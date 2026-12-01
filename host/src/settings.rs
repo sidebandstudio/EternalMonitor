@@ -58,8 +58,10 @@ pub struct SettingsFile {
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
     pub keep_running_in_tray: bool,
+    /// The tray icon has opened or quit the app, so the notice after a
+    /// close to the tray stops.
     #[serde(default)]
-    pub tray_hint_shown: bool,
+    pub tray_icon_used: bool,
     /// Streaming sessions of five minutes or more, counted up to the
     /// one-time "How's EternalMonitor working for you?" card.
     #[serde(default)]
@@ -182,7 +184,7 @@ impl Default for SettingsFile {
             vdd_orientation: Default::default(),
             start_on_boot: false,
             keep_running_in_tray: true,
-            tray_hint_shown: false,
+            tray_icon_used: false,
             feedback_sessions: 0,
             feedback_ask_done: false,
             star_clicked: false,
@@ -332,7 +334,7 @@ mod tests {
         let parsed: SettingsFile = serde_json::from_str(old).unwrap();
         assert!(parsed.require_pairing);
         assert!(parsed.keep_running_in_tray);
-        assert!(!parsed.tray_hint_shown);
+        assert!(!parsed.tray_icon_used);
         assert!(parsed.auth_token_hex.is_empty());
         assert!(
             serde_json::from_str::<SettingsFile>(old)
@@ -347,7 +349,7 @@ mod tests {
             max_dgram: 1200,
             stream_audio: false,
             keep_running_in_tray: false,
-            tray_hint_shown: true,
+            tray_icon_used: true,
             require_pairing: false,
             auth_token_hex: "0123456789abcdef0123456789abcdef".into(),
             ..Default::default()
@@ -356,7 +358,7 @@ mod tests {
         let parsed: SettingsFile = serde_json::from_str(&json).unwrap();
         assert!(!parsed.require_pairing);
         assert!(!parsed.keep_running_in_tray);
-        assert!(parsed.tray_hint_shown);
+        assert!(parsed.tray_icon_used);
         assert_eq!(parsed.auth_token_hex, settings.auth_token_hex);
         assert!(
             !serde_json::from_str::<SettingsFile>(&json)

@@ -330,7 +330,7 @@ pub struct AnalyzerApp {
     settings_error: Option<String>,
     settings_start_on_boot: bool,
     settings_keep_running_in_tray: bool,
-    tray_hint_shown: bool,
+    tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
     settings_hevc_enabled: bool,
@@ -526,7 +526,7 @@ impl AnalyzerApp {
             settings_error: None,
             settings_start_on_boot: start_on_boot,
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
-            tray_hint_shown: persisted.tray_hint_shown,
+            tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
             settings_hevc_enabled: persisted.hevc_enabled,
@@ -626,7 +626,7 @@ impl AnalyzerApp {
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
             keep_running_in_tray: self.settings_keep_running_in_tray,
-            tray_hint_shown: self.tray_hint_shown,
+            tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
             listen_on: self.control.shared.listen_on.lock().clone(),
@@ -1153,7 +1153,7 @@ impl eframe::App for AnalyzerApp {
         {
             update_toast::imp::shutdown();
             self.tray.set_enabled(false);
-            self.record_tray_hint();
+            self.record_tray_icon_use();
         }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
@@ -1247,8 +1247,8 @@ impl eframe::App for AnalyzerApp {
         #[cfg(windows)]
         {
             self.tray.retry_icon();
-            self.record_tray_hint();
-            self.tray.offer_first_hide_hint(self.tray_hint_shown);
+            self.record_tray_icon_use();
+            self.tray.offer_hide_hint(self.tray_icon_used);
         }
         for version in self.update_notices.try_iter() {
             update_toast::show(ctx, &version);
@@ -1287,9 +1287,9 @@ fn update_tick_in_logic(viewport: &egui::ViewportInfo) -> bool {
 
 impl AnalyzerApp {
     #[cfg(windows)]
-    fn record_tray_hint(&mut self) {
-        if update_toast::imp::take_tray_hint_shown() {
-            self.tray_hint_shown = true;
+    fn record_tray_icon_use(&mut self) {
+        if self.tray.take_icon_used() && !self.tray_icon_used {
+            self.tray_icon_used = true;
             self.settings_dirty_at = Some(Instant::now());
         }
     }

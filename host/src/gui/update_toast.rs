@@ -57,8 +57,6 @@ pub(super) mod imp {
         tray: None,
         update: None,
         last_tray_attempt: None,
-        hint_pending: false,
-        hint_shown: false,
         update_balloon: false,
     });
 
@@ -68,8 +66,6 @@ pub(super) mod imp {
         tray: Option<isize>,
         update: Option<isize>,
         last_tray_attempt: Option<Instant>,
-        hint_pending: bool,
-        hint_shown: bool,
         update_balloon: bool,
     }
 
@@ -79,9 +75,6 @@ pub(super) mod imp {
             let mut icons = ICONS.lock();
             if icons.shutdown {
                 return;
-            }
-            if icons.tray.is_some() {
-                icons.hint_pending = false;
             }
             (icons.tray, icons.update.take())
         };
@@ -182,7 +175,6 @@ pub(super) mod imp {
             let mut icons = ICONS.lock();
             icons.tray_enabled = false;
             icons.last_tray_attempt = None;
-            icons.hint_pending = false;
             icons.update_balloon = false;
             icons.tray.take()
         };
@@ -204,7 +196,6 @@ pub(super) mod imp {
             if taskbar_created {
                 // Explorer discarded the old icon and any balloon it had queued.
                 icons.tray = None;
-                icons.hint_pending = false;
                 icons.update_balloon = false;
                 icons.last_tray_attempt = None;
             }
@@ -250,28 +241,19 @@ pub(super) mod imp {
     pub(in crate::gui) fn show_tray_hint(title: &str, body: &str) {
         let hwnd = {
             let mut icons = ICONS.lock();
-            if icons.shutdown || icons.hint_pending {
+            if icons.shutdown {
                 return;
             }
             let Some(hwnd) = icons.tray else {
                 return;
             };
-            icons.hint_pending = true;
+            // The hint replaces an update notice still on screen.
+            icons.update_balloon = false;
             HWND(hwnd as _)
         };
-        // Offer the hint again on the next hide if the shell can't show it now.
-        if !unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) }.unwrap_or(false) {
-            ICONS.lock().hint_pending = false;
+        if let Err(error) = unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) } {
+            tracing::warn!(%error, "Could not show the system tray hint");
         }
-    }
-
-    pub(in crate::gui) fn tray_balloon_callback(shown: bool) {
-        let mut icons = ICONS.lock();
-        icons.hint_shown |= std::mem::take(&mut icons.hint_pending) && shown;
-    }
-
-    pub(in crate::gui) fn take_tray_hint_shown() -> bool {
-        std::mem::take(&mut ICONS.lock().hint_shown)
     }
 
     unsafe fn app_icon() -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {

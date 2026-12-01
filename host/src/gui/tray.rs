@@ -45,8 +45,8 @@ fn sign_in_target(
     }
 }
 
-fn needs_hint(hid_window: bool, hint_shown: bool) -> bool {
-    hid_window && !hint_shown
+fn needs_hint(closed_to_tray: bool, icon_used: bool) -> bool {
+    closed_to_tray && !icon_used
 }
 
 #[cfg(windows)]
@@ -57,12 +57,12 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-    use windows::core::{w, HSTRING};
+    use windows::core::{w, HSTRING, PCSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Shell::{
         DefSubclassProc, RemoveWindowSubclass, SHQueryUserNotificationState, SetWindowSubclass,
-        NIN_BALLOONHIDE, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT,
-        QUNS_ACCEPTS_NOTIFICATIONS,
+        NIN_BALLOONUSERCLICK, NIN_SELECT, QUNS_ACCEPTS_NOTIFICATIONS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, DestroyMenu, IsIconic, IsWindowVisible, PostMessageW,
@@ -84,7 +84,8 @@ mod imp {
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
 
-    static HID_WINDOW: AtomicBool = AtomicBool::new(false);
+    static CLOSED_TO_TRAY: AtomicBool = AtomicBool::new(false);
+    static ICON_USED: AtomicBool = AtomicBool::new(false);
 
     pub(in crate::gui) struct Tray(Option<HWND>);
 
@@ -112,6 +113,7 @@ mod imp {
                 }
             });
             let tray = Self(hwnd);
+            dark_menus();
             tray.set_enabled(enabled);
             tray
         }
@@ -160,17 +162,24 @@ mod imp {
             })
         }
 
-        pub(in crate::gui) fn offer_first_hide_hint(&self, hint_shown: bool) {
-            if needs_hint(HID_WINDOW.swap(false, Ordering::Relaxed), hint_shown)
+        /// After each close to the tray until the icon has been used once:
+        /// Do Not Disturb drops the notice without a word to the app.
+        pub(in crate::gui) fn offer_hide_hint(&self, icon_used: bool) {
+            if needs_hint(CLOSED_TO_TRAY.swap(false, Ordering::Relaxed), icon_used)
                 && self.is_hidden()
                 && unsafe { SHQueryUserNotificationState() }
                     .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
             {
                 icons::show_tray_hint(
                     "EternalMonitor is still running",
-                    "Your iPad stays connected. Click the icon in the system tray to open EternalMonitor, or right-click it to quit.",
+                    "Your iPad stays connected. Open it from the tray icon (under ^) or by starting it again. Right-click the icon to quit.",
                 );
             }
+        }
+
+        /// Whether the tray icon opened or quit the app since the last call.
+        pub(in crate::gui) fn take_icon_used(&self) -> bool {
+            ICON_USED.swap(false, Ordering::Relaxed)
         }
     }
 
@@ -193,7 +202,46 @@ mod imp {
         }
         let _ = ShowWindow(hwnd, SW_HIDE);
         renderer::pause_present_proof();
-        HID_WINDOW.store(true, Ordering::Relaxed);
+    }
+
+    /// Menus are dark whatever the Windows app mode, like the window.
+    /// uxtheme exports these by ordinal only, from Windows 10 1903: 135
+    /// SetPreferredAppMode and 136 FlushMenuThemes. Called before each menu
+    /// in case something set the mode back.
+    fn dark_menus() {
+        type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
+        type FlushMenuThemes = unsafe extern "system" fn();
+        type Export = unsafe extern "system" fn() -> isize;
+        static EXPORTS: std::sync::OnceLock<Option<(SetPreferredAppMode, FlushMenuThemes)>> =
+            std::sync::OnceLock::new();
+        const FORCE_DARK: i32 = 2;
+        let exports = EXPORTS.get_or_init(|| {
+            let build: u32 = crate::diagnostics::registry_string(
+                "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                "CurrentBuildNumber",
+            )
+            .trim()
+            .parse()
+            .unwrap_or(0);
+            if build < 18362 {
+                return None;
+            }
+            unsafe {
+                let module = LoadLibraryW(w!("uxtheme.dll")).ok()?;
+                let set_mode = GetProcAddress(module, PCSTR(135 as *const u8))?;
+                let flush = GetProcAddress(module, PCSTR(136 as *const u8))?;
+                Some((
+                    std::mem::transmute::<Export, SetPreferredAppMode>(set_mode),
+                    std::mem::transmute::<Export, FlushMenuThemes>(flush),
+                ))
+            }
+        });
+        if let Some((set_mode, flush)) = exports {
+            unsafe {
+                set_mode(FORCE_DARK);
+                flush();
+            }
+        }
     }
 
     unsafe fn open_window(hwnd: HWND) {
@@ -207,6 +255,7 @@ mod imp {
     }
 
     unsafe fn popup_menu(hwnd: HWND, location: WPARAM) -> windows::core::Result<()> {
+        dark_menus();
         let menu = CreatePopupMenu()?;
         let choice: windows::core::Result<usize> = (|| {
             for (id, shown) in [
@@ -229,8 +278,14 @@ mod imp {
         })();
         let _ = DestroyMenu(menu);
         match choice? {
-            MENU_OPEN => open_window(hwnd),
-            MENU_QUIT => PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))?,
+            MENU_OPEN => {
+                ICON_USED.store(true, Ordering::Relaxed);
+                open_window(hwnd);
+            }
+            MENU_QUIT => {
+                ICON_USED.store(true, Ordering::Relaxed);
+                PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))?;
+            }
             _ => {}
         }
         Ok(())
@@ -252,6 +307,7 @@ mod imp {
                 ) =>
             {
                 hide_window(hwnd);
+                CLOSED_TO_TRAY.store(true, Ordering::Relaxed);
                 return LRESULT(0);
             }
             HIDE_WINDOW => {
@@ -268,11 +324,11 @@ mod imp {
             }
             CALLBACK => {
                 match (lparam.0 & 0xffff) as u32 {
-                    NIN_BALLOONSHOW => icons::tray_balloon_callback(true),
-                    NIN_BALLOONHIDE => icons::tray_balloon_callback(false),
-                    NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | NIN_BALLOONUSERCLICK => {
+                    NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP => {
+                        ICON_USED.store(true, Ordering::Relaxed);
                         open_window(hwnd);
                     }
+                    NIN_BALLOONUSERCLICK => open_window(hwnd),
                     WM_CONTEXTMENU => {
                         if let Err(error) = popup_menu(hwnd, wparam) {
                             tracing::warn!(%error, "Could not open the system tray menu");
@@ -323,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_hide_offers_the_hint() {
+    fn each_close_to_the_tray_offers_the_hint_until_the_icon_is_used() {
         assert!(needs_hint(true, false));
         assert!(!needs_hint(false, false));
         assert!(!needs_hint(true, true));
