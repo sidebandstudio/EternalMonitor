@@ -34,6 +34,7 @@ pub(super) mod imp {
         Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON,
         NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
         NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+        NOTIFY_ICON_DATA_FLAGS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadIconW,
@@ -105,7 +106,7 @@ pub(super) mod imp {
     pub(in crate::gui) fn add_tray_icon(hwnd: HWND, callback: u32) -> windows::core::Result<()> {
         let mut tray = TRAY.lock();
         *tray = None;
-        unsafe { add_icon(hwnd, callback, "EternalMonitor")? };
+        unsafe { add_icon(hwnd, callback, "EternalMonitor", NIF_TIP | NIF_SHOWTIP)? };
         hide();
         *tray = Some(hwnd.0 as isize);
         Ok(())
@@ -133,9 +134,14 @@ pub(super) mod imp {
         LoadIconW(instance, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))
     }
 
-    unsafe fn add_icon(hwnd: HWND, callback: u32, tooltip: &str) -> windows::core::Result<()> {
+    unsafe fn add_icon(
+        hwnd: HWND,
+        callback: u32,
+        tooltip: &str,
+        tooltip_flags: NOTIFY_ICON_DATA_FLAGS,
+    ) -> windows::core::Result<()> {
         let mut data = icon_data(hwnd);
-        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
+        data.uFlags = NIF_ICON | NIF_MESSAGE | tooltip_flags;
         data.uCallbackMessage = callback;
         data.hIcon = app_icon()?;
         copy(&mut data.szTip, tooltip);
@@ -197,7 +203,7 @@ pub(super) mod imp {
         )?;
         // Add the icon and set its version first; the balloon is a separate
         // modify, which the shell shows more reliably than one sent with NIM_ADD.
-        if let Err(error) = add_icon(hwnd, CALLBACK, "EternalMonitor update available") {
+        if let Err(error) = add_icon(hwnd, CALLBACK, "EternalMonitor update available", NIF_TIP) {
             let _ = DestroyWindow(hwnd);
             return Err(error);
         }
