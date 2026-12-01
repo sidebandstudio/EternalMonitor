@@ -58,18 +58,19 @@ mod imp {
 
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     use windows::core::{w, HSTRING, PCSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Shell::{
         DefSubclassProc, RemoveWindowSubclass, SHQueryUserNotificationState, SetWindowSubclass,
         NIN_BALLOONUSERCLICK, NIN_SELECT, QUNS_ACCEPTS_NOTIFICATIONS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, IsIconic, IsWindowVisible, PostMessageW,
-        RegisterWindowMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu, MF_STRING,
-        SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, TPM_LAYOUTRTL,
-        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-        WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_SYSCOMMAND,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, IsIconic,
+        IsWindowVisible, PostMessageW, RegisterWindowMessageW, SetForegroundWindow, ShowWindow,
+        TrackPopupMenu, MF_STRING, SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+        SW_SHOWMINNOACTIVE, TPM_LAYOUTRTL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+        WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_SYSCOMMAND,
     };
 
     use super::{hides_on_close, needs_hint, sign_in_target, Command, IconStatus, TrayCommand};
@@ -112,6 +113,9 @@ mod imp {
                     None
                 }
             });
+            if let Some(hwnd) = hwnd {
+                forward_close_requests(hwnd);
+            }
             let tray = Self(hwnd);
             dark_menus();
             tray.set_enabled(enabled);
@@ -185,6 +189,61 @@ mod imp {
 
     fn is_hidden(hwnd: HWND) -> bool {
         unsafe { !IsWindowVisible(hwnd).as_bool() && IsIconic(hwnd).as_bool() }
+    }
+
+    /// A normal `taskkill` asks the process's visible windows to close. In the
+    /// tray the window is hidden, which leaves winit's event target, and that
+    /// ignores WM_CLOSE: pass it on to the window.
+    fn forward_close_requests(window: HWND) {
+        unsafe extern "system" fn find(candidate: HWND, found: LPARAM) -> BOOL {
+            let mut class = [0u16; 64];
+            let length = GetClassNameW(candidate, &mut class) as usize;
+            if String::from_utf16_lossy(&class[..length]) == "Winit Thread Event Target" {
+                *(found.0 as *mut HWND) = candidate;
+                return false.into();
+            }
+            true.into()
+        }
+        let mut target = HWND::default();
+        unsafe {
+            let _ = EnumThreadWindows(
+                GetCurrentThreadId(),
+                Some(find),
+                LPARAM(&mut target as *mut HWND as isize),
+            );
+            if target.is_invalid()
+                || !SetWindowSubclass(
+                    target,
+                    Some(event_target_proc),
+                    SUBCLASS_ID,
+                    window.0 as usize,
+                )
+                .as_bool()
+            {
+                tracing::warn!("Could not pass close requests on to the window");
+            }
+        }
+    }
+
+    unsafe extern "system" fn event_target_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        window: usize,
+    ) -> LRESULT {
+        match message {
+            WM_CLOSE => {
+                let _ = PostMessageW(HWND(window as _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                return LRESULT(0);
+            }
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(event_target_proc), id);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
     }
 
     fn refresh_icon(hwnd: HWND, taskbar_created: bool) {
