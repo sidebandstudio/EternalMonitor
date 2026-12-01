@@ -1,6 +1,37 @@
 //! Keep the root window's close paths distinct, and own its Windows tray icon.
 
 use super::sign_in::Command;
+use std::time::{Duration, Instant};
+
+const ICON_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum IconStatus {
+    Disabled,
+    Available,
+    Missing,
+}
+
+impl IconStatus {
+    pub(super) fn should_retry(self, last_attempt: Option<Instant>, now: Instant) -> bool {
+        self == Self::Missing
+            && last_attempt.is_none_or(|last| now.duration_since(last) >= ICON_RETRY_INTERVAL)
+    }
+
+    fn should_restore_taskbar(self, hidden: bool) -> bool {
+        self == Self::Missing && hidden
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Balloon {
+    Hint,
+    Update,
+}
+
+pub(super) fn hint_was_shown(pending: Option<Balloon>, shown: bool) -> bool {
+    pending == Some(Balloon::Hint) && shown
+}
 
 fn hides_on_close(system_close: bool, tray_available: bool) -> bool {
     system_close && tray_available
@@ -40,17 +71,18 @@ mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{
         DefSubclassProc, RemoveWindowSubclass, SHQueryUserNotificationState, SetWindowSubclass,
-        NIN_BALLOONUSERCLICK, NIN_SELECT, QUNS_ACCEPTS_NOTIFICATIONS,
+        NIN_BALLOONHIDE, NIN_BALLOONSHOW, NIN_BALLOONUSERCLICK, NIN_SELECT,
+        QUNS_ACCEPTS_NOTIFICATIONS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, DestroyMenu, IsIconic, IsWindowVisible, PostMessageW,
         RegisterWindowMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu, MF_STRING,
-        SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_LAYOUTRTL, TPM_NONOTIFY,
-        TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP,
-        WM_NCDESTROY, WM_NULL, WM_SYSCOMMAND,
+        SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, TPM_LAYOUTRTL,
+        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+        WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_SYSCOMMAND,
     };
 
-    use super::{hides_on_close, needs_hint, sign_in_target, Command, TrayCommand};
+    use super::{hides_on_close, needs_hint, sign_in_target, Command, IconStatus, TrayCommand};
     use crate::gui::{renderer, update_toast::imp as icons};
     use crate::i18n::{self, tr};
 
@@ -62,7 +94,6 @@ mod imp {
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
 
-    static ENABLED: AtomicBool = AtomicBool::new(false);
     static HID_WINDOW: AtomicBool = AtomicBool::new(false);
 
     pub(in crate::gui) struct Tray(Option<HWND>);
@@ -99,18 +130,22 @@ mod imp {
             let Some(hwnd) = self.0 else {
                 return;
             };
-            ENABLED.store(enabled, Ordering::Relaxed);
             if enabled {
-                add_icon(hwnd);
+                icons::enable_tray();
+                refresh_icon(hwnd, false);
             } else {
-                icons::remove_tray_icon();
+                icons::disable_tray();
+            }
+        }
+
+        pub(in crate::gui) fn retry_icon(&self) {
+            if let Some(hwnd) = self.0 {
+                refresh_icon(hwnd, false);
             }
         }
 
         pub(in crate::gui) fn is_hidden(&self) -> bool {
-            self.0.is_some_and(|hwnd| unsafe {
-                !IsWindowVisible(hwnd).as_bool() && IsIconic(hwnd).as_bool()
-            })
+            self.0.is_some_and(is_hidden)
         }
 
         pub(in crate::gui) fn sign_in_command(&self, command: Option<Command>) -> bool {
@@ -135,20 +170,28 @@ mod imp {
             })
         }
 
-        pub(in crate::gui) fn show_first_hide_hint(&self, hint_shown: bool) -> bool {
-            needs_hint(HID_WINDOW.swap(false, Ordering::Relaxed), hint_shown)
+        pub(in crate::gui) fn offer_first_hide_hint(&self, hint_shown: bool) {
+            if needs_hint(HID_WINDOW.swap(false, Ordering::Relaxed), hint_shown)
+                && self.is_hidden()
                 && unsafe { SHQueryUserNotificationState() }
                     .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
-                && icons::tray_balloon(
+            {
+                icons::show_tray_hint(
                     "EternalMonitor is still running",
                     "Your iPad stays connected. Click the icon in the system tray to open EternalMonitor, or right-click it to quit.",
-                )
+                );
+            }
         }
     }
 
-    fn add_icon(hwnd: HWND) {
-        if let Err(error) = icons::add_tray_icon(hwnd, CALLBACK) {
-            tracing::warn!(%error, "Could not add the system tray icon");
+    fn is_hidden(hwnd: HWND) -> bool {
+        unsafe { !IsWindowVisible(hwnd).as_bool() && IsIconic(hwnd).as_bool() }
+    }
+
+    fn refresh_icon(hwnd: HWND, taskbar_created: bool) {
+        let status = icons::refresh_tray(hwnd, CALLBACK, taskbar_created);
+        if status != IconStatus::Available && status.should_restore_taskbar(is_hidden(hwnd)) {
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWMINNOACTIVE) };
         }
     }
 
@@ -235,6 +278,8 @@ mod imp {
             }
             CALLBACK => {
                 match (lparam.0 & 0xffff) as u32 {
+                    NIN_BALLOONSHOW => icons::tray_balloon_callback(true),
+                    NIN_BALLOONHIDE => icons::tray_balloon_callback(false),
                     NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | NIN_BALLOONUSERCLICK => {
                         open_window(hwnd);
                     }
@@ -248,15 +293,11 @@ mod imp {
                 return LRESULT(0);
             }
             WM_NCDESTROY => {
-                icons::remove_tray_icon();
+                icons::disable_tray();
                 let _ = RemoveWindowSubclass(hwnd, Some(window_proc), id);
             }
-            message
-                if message as usize == taskbar_created
-                    && taskbar_created != 0
-                    && ENABLED.load(Ordering::Relaxed) =>
-            {
-                add_icon(hwnd);
+            message if message as usize == taskbar_created && taskbar_created != 0 => {
+                refresh_icon(hwnd, true);
             }
             _ => {}
         }
@@ -296,5 +337,31 @@ mod tests {
         assert!(needs_hint(true, false));
         assert!(!needs_hint(false, false));
         assert!(!needs_hint(true, true));
+    }
+
+    #[test]
+    fn a_missing_icon_retries_every_two_seconds() {
+        let now = Instant::now();
+        assert!(IconStatus::Missing.should_retry(None, now));
+        assert!(!IconStatus::Missing.should_retry(Some(now), now + Duration::from_millis(1999)));
+        assert!(IconStatus::Missing.should_retry(Some(now), now + Duration::from_secs(2)));
+        assert!(!IconStatus::Available.should_retry(None, now));
+        assert!(!IconStatus::Disabled.should_retry(None, now));
+    }
+
+    #[test]
+    fn only_a_hidden_window_with_a_missing_icon_needs_its_taskbar_button_back() {
+        assert!(IconStatus::Missing.should_restore_taskbar(true));
+        assert!(!IconStatus::Missing.should_restore_taskbar(false));
+        assert!(!IconStatus::Available.should_restore_taskbar(true));
+        assert!(!IconStatus::Disabled.should_restore_taskbar(true));
+    }
+
+    #[test]
+    fn only_a_show_callback_for_a_pending_hint_counts() {
+        assert!(hint_was_shown(Some(Balloon::Hint), true));
+        assert!(!hint_was_shown(Some(Balloon::Hint), false));
+        assert!(!hint_was_shown(Some(Balloon::Update), true));
+        assert!(!hint_was_shown(None, true));
     }
 }

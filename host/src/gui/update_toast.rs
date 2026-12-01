@@ -23,7 +23,7 @@ pub fn hide() {
 
 #[cfg(windows)]
 pub(super) mod imp {
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::time::Instant;
 
     use eframe::egui;
     use parking_lot::Mutex;
@@ -31,9 +31,9 @@ pub(super) mod imp {
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON,
-        NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-        NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_SHOWTIP, NIF_TIP,
+        NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+        NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
         NOTIFY_ICON_DATA_FLAGS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -42,15 +42,55 @@ pub(super) mod imp {
         WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WNDCLASSW,
     };
 
+    use crate::gui::tray::{hint_was_shown, Balloon, IconStatus};
+
     const CALLBACK: u32 = WM_APP + 1;
     /// `NIN_SELECT | NINF_KEY`: Enter or Space on the icon.
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const ICON_ID: u32 = 1;
     static CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
-    static WINDOW: AtomicIsize = AtomicIsize::new(0);
-    // Serialize icon creation so a background update and a setting change
-    // cannot leave two notification icons up.
-    static TRAY: Mutex<Option<isize>> = parking_lot::const_mutex(None);
+    // Shutdown and removal share the lock with icon creation and HWND publication.
+    static ICONS: Mutex<Icons> = parking_lot::const_mutex(Icons {
+        shutdown: false,
+        tray_enabled: false,
+        tray: None,
+        update: None,
+        last_tray_attempt: None,
+        pending_balloon: None,
+        hint_shown: false,
+    });
+
+    struct Icons {
+        shutdown: bool,
+        tray_enabled: bool,
+        tray: Option<isize>,
+        update: Option<isize>,
+        last_tray_attempt: Option<Instant>,
+        pending_balloon: Option<Balloon>,
+        hint_shown: bool,
+    }
+
+    impl Icons {
+        fn hide_update(&mut self) {
+            if let Some(hwnd) = self.update.take() {
+                let hwnd = HWND(hwnd as _);
+                unsafe {
+                    // The process may exit before the worker handles WM_CLOSE.
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+                    let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+
+        fn disable_tray(&mut self) {
+            self.tray_enabled = false;
+            self.last_tray_attempt = None;
+            self.pending_balloon = None;
+            if let Some(hwnd) = self.tray.take() {
+                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(hwnd as _))) };
+            }
+        }
+    }
 
     pub fn show(ctx: &egui::Context, version: &str) {
         hide();
@@ -76,16 +116,7 @@ pub(super) mod imp {
     }
 
     pub fn hide() {
-        let hwnd = WINDOW.swap(0, Ordering::SeqCst);
-        if hwnd != 0 {
-            let hwnd = HWND(hwnd as _);
-            unsafe {
-                // Delete synchronously: the process may exit before the
-                // notification thread runs again.
-                let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
-                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
-        }
+        ICONS.lock().hide_update();
     }
 
     fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -103,29 +134,85 @@ pub(super) mod imp {
         target[wide.len()] = 0;
     }
 
-    pub(in crate::gui) fn add_tray_icon(hwnd: HWND, callback: u32) -> windows::core::Result<()> {
-        let mut tray = TRAY.lock();
-        *tray = None;
-        unsafe { add_icon(hwnd, callback, "EternalMonitor", NIF_TIP | NIF_SHOWTIP)? };
-        hide();
-        *tray = Some(hwnd.0 as isize);
-        Ok(())
+    pub(in crate::gui) fn shutdown() {
+        let mut icons = ICONS.lock();
+        icons.shutdown = true;
+        icons.disable_tray();
+        icons.hide_update();
     }
 
-    pub(in crate::gui) fn remove_tray_icon() {
-        let mut tray = TRAY.lock();
-        if let Some(hwnd) = tray.take() {
-            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(hwnd as _))) };
+    pub(in crate::gui) fn enable_tray() {
+        let mut icons = ICONS.lock();
+        if !icons.shutdown {
+            icons.tray_enabled = true;
         }
     }
 
-    pub(in crate::gui) fn has_tray_icon() -> bool {
-        TRAY.lock().is_some()
+    pub(in crate::gui) fn disable_tray() {
+        ICONS.lock().disable_tray();
     }
 
-    pub(in crate::gui) fn tray_balloon(title: &str, body: &str) -> bool {
-        TRAY.lock()
-            .is_some_and(|hwnd| unsafe { balloon(HWND(hwnd as _), title, body).unwrap_or(false) })
+    pub(in crate::gui) fn refresh_tray(
+        hwnd: HWND,
+        callback: u32,
+        taskbar_created: bool,
+    ) -> IconStatus {
+        let mut icons = ICONS.lock();
+        if !icons.tray_enabled {
+            return IconStatus::Disabled;
+        }
+        if taskbar_created {
+            // Explorer discarded the old icon and any balloon it had queued.
+            icons.tray = None;
+            icons.pending_balloon = None;
+            icons.last_tray_attempt = None;
+        }
+        if icons.tray.is_some() {
+            return IconStatus::Available;
+        }
+        let now = Instant::now();
+        if IconStatus::Missing.should_retry(icons.last_tray_attempt, now) {
+            icons.last_tray_attempt = Some(now);
+            match unsafe { add_icon(hwnd, callback, "EternalMonitor", NIF_TIP | NIF_SHOWTIP) } {
+                Ok(()) => {
+                    icons.hide_update();
+                    icons.tray = Some(hwnd.0 as isize);
+                    return IconStatus::Available;
+                }
+                Err(error) => tracing::warn!(%error, "Could not add the system tray icon"),
+            }
+        }
+        IconStatus::Missing
+    }
+
+    pub(in crate::gui) fn has_tray_icon() -> bool {
+        ICONS.lock().tray.is_some()
+    }
+
+    pub(in crate::gui) fn show_tray_hint(title: &str, body: &str) {
+        let mut icons = ICONS.lock();
+        // An update awaiting a callback takes priority. The hint is due again
+        // on the next hide unless Windows confirms it was shown.
+        if icons.pending_balloon == Some(Balloon::Update) {
+            return;
+        }
+        if let Some(hwnd) = icons.tray {
+            // The hint is useful at the moment the window hides. If the
+            // shell cannot show it then, offer it on the next hide.
+            if unsafe { balloon(HWND(hwnd as _), title, body, NIF_REALTIME) }.unwrap_or(false) {
+                icons.pending_balloon = Some(Balloon::Hint);
+            }
+        }
+    }
+
+    pub(in crate::gui) fn tray_balloon_callback(shown: bool) {
+        let mut icons = ICONS.lock();
+        let pending = icons.pending_balloon.take();
+        icons.hint_shown |= hint_was_shown(pending, shown);
+    }
+
+    pub(in crate::gui) fn take_tray_hint_shown() -> bool {
+        std::mem::take(&mut ICONS.lock().hint_shown)
     }
 
     unsafe fn app_icon() -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
@@ -157,9 +244,14 @@ pub(super) mod imp {
         Ok(())
     }
 
-    unsafe fn balloon(hwnd: HWND, title: &str, body: &str) -> windows::core::Result<bool> {
+    unsafe fn balloon(
+        hwnd: HWND,
+        title: &str,
+        body: &str,
+        extra_flags: NOTIFY_ICON_DATA_FLAGS,
+    ) -> windows::core::Result<bool> {
         let mut data = icon_data(hwnd);
-        data.uFlags = NIF_INFO;
+        data.uFlags = NIF_INFO | extra_flags;
         data.hBalloonIcon = app_icon()?;
         data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
         copy(&mut data.szInfoTitle, title);
@@ -168,10 +260,21 @@ pub(super) mod imp {
     }
 
     unsafe fn run(title: &str) -> windows::core::Result<()> {
-        let tray = TRAY.lock();
+        let mut icons = ICONS.lock();
+        if icons.shutdown {
+            return Ok(());
+        }
         let body = "Click to open EternalMonitor and update.";
-        if let Some(hwnd) = *tray {
-            let shown = balloon(HWND(hwnd as _), title, body)?;
+        if let Some(hwnd) = icons.tray {
+            let shown = balloon(
+                HWND(hwnd as _),
+                title,
+                body,
+                NOTIFY_ICON_DATA_FLAGS::default(),
+            )?;
+            if shown {
+                icons.pending_balloon = Some(Balloon::Update);
+            }
             tracing::info!(shown, "Update notification");
             return Ok(());
         }
@@ -203,13 +306,15 @@ pub(super) mod imp {
         )?;
         // Add the icon and set its version first; the balloon is a separate
         // modify, which the shell shows more reliably than one sent with NIM_ADD.
+        icons.hide_update();
         if let Err(error) = add_icon(hwnd, CALLBACK, "EternalMonitor update available", NIF_TIP) {
+            drop(icons);
             let _ = DestroyWindow(hwnd);
             return Err(error);
         }
-        WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-        let shown = balloon(hwnd, title, body);
-        drop(tray);
+        icons.update = Some(hwnd.0 as isize);
+        let shown = balloon(hwnd, title, body, NOTIFY_ICON_DATA_FLAGS::default());
+        drop(icons);
         let shown = match shown {
             Ok(shown) => shown,
             Err(error) => {
@@ -244,10 +349,14 @@ pub(super) mod imp {
                 ]
                 .contains(&event)
                 {
-                    if let Some(ctx) = CONTEXT.lock().clone() {
-                        bring_forward(&ctx);
+                    let mut icons = ICONS.lock();
+                    if icons.update == Some(hwnd.0 as isize) {
+                        icons.hide_update();
+                        drop(icons);
+                        if let Some(ctx) = CONTEXT.lock().clone() {
+                            bring_forward(&ctx);
+                        }
                     }
-                    hide();
                 }
                 LRESULT(0)
             }
@@ -256,9 +365,11 @@ pub(super) mod imp {
                 LRESULT(0)
             }
             WM_DESTROY => {
-                let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
-                let _ =
-                    WINDOW.compare_exchange(hwnd.0 as isize, 0, Ordering::SeqCst, Ordering::SeqCst);
+                let mut icons = ICONS.lock();
+                if icons.update == Some(hwnd.0 as isize) {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+                    icons.update = None;
+                }
                 PostQuitMessage(0);
                 LRESULT(0)
             }

@@ -376,7 +376,7 @@ impl AnalyzerApp {
     }
 
     fn status_header(&mut self, ui: &mut Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-        let state = StreamState::of(snap, client);
+        let state = StreamState::of(snap.pipeline_running, client);
         let quality = self
             .quality
             .update(client.session_id, client.report.as_ref());

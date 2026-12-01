@@ -202,8 +202,8 @@ enum StreamState {
 }
 
 impl StreamState {
-    fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
-        if !snap.pipeline_running {
+    fn of(pipeline_running: bool, client: &ClientSnapshot) -> Self {
+        if !pipeline_running {
             StreamState::Off
         } else if client.info.is_none() {
             StreamState::Ready
@@ -1147,8 +1147,10 @@ impl AnalyzerApp {
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
         #[cfg(windows)]
-        self.tray.set_enabled(false);
-        update_toast::hide();
+        {
+            update_toast::imp::shutdown();
+            self.record_tray_hint();
+        }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
@@ -1167,7 +1169,6 @@ impl eframe::App for AnalyzerApp {
             i18n::activate(language);
         }
         i18n::begin_pass();
-        self.flush_settings_if_due();
         // Work that must go on while the window is minimised is in `logic`.
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
@@ -1209,7 +1210,6 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &snap, &client);
                                 self.update_banner(ui, &snap, &client);
                                 self.restart_banner(ui);
                                 match self.page {
@@ -1241,19 +1241,18 @@ impl eframe::App for AnalyzerApp {
 
         #[cfg(windows)]
         {
-            if self.tray.show_first_hide_hint(self.tray_hint_shown) {
-                self.tray_hint_shown = true;
-                self.settings_dirty_at = Some(Instant::now());
-            }
-            if self.settings_dirty_at.is_some() && self.tray.is_hidden() {
-                self.flush_settings_if_due();
-            }
+            self.tray.retry_icon();
+            self.record_tray_hint();
+            self.tray.offer_first_hide_hint(self.tray_hint_shown);
         }
+        self.flush_settings_if_due();
 
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
-        self.observe_session(&ClientSnapshot::take(&self.control));
+        let client = ClientSnapshot::take(&self.control);
+        self.observe_session(&client);
+        self.tick_updates(ctx, &client);
         // The new copy runs: this one leaves.
         if self.restart.poll() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1272,6 +1271,14 @@ impl eframe::App for AnalyzerApp {
 }
 
 impl AnalyzerApp {
+    #[cfg(windows)]
+    fn record_tray_hint(&mut self) {
+        if update_toast::imp::take_tray_hint_shown() {
+            self.tray_hint_shown = true;
+            self.settings_dirty_at = Some(Instant::now());
+        }
+    }
+
     /// A sign-in start, at every pass and while minimised: whether the user
     /// took the window, and in the grace, whether a warning brings it back.
     fn sign_in_logic(&mut self, ctx: &egui::Context) {
@@ -1560,7 +1567,7 @@ impl AnalyzerApp {
 }
 
 fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-    let state = StreamState::of(snap, client);
+    let state = StreamState::of(snap.pipeline_running, client);
     let (title, detail) = match state {
         StreamState::Off => (
             tr("Stopped").to_string(),
@@ -1975,10 +1982,7 @@ pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
 /// in the driver saves it again.
 pub fn quitting_from_outside() {
     #[cfg(windows)]
-    {
-        update_toast::imp::remove_tray_icon();
-        update_toast::hide();
-    }
+    update_toast::imp::shutdown();
     renderer::abandon();
 }
 
