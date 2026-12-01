@@ -48,6 +48,10 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
+        // Windows shows these as the app's name: notifications, Task
+        // Manager and the firewall prompt. Unset, they read "eternal-host".
+        res.set("FileDescription", "EternalMonitor");
+        res.set("ProductName", "EternalMonitor");
         res.compile().expect("Failed to compile Windows resources");
     }
 }

@@ -270,6 +270,19 @@ fn cable_notice_stays_hidden_while_an_ipad_streams_over_usb() {
 }
 
 #[test]
+fn update_tick_uses_logic_only_when_eframe_skips_the_ui() {
+    let mut viewport = egui::ViewportInfo::default();
+    assert!(!update_tick_in_logic(&viewport));
+    viewport.minimized = Some(true);
+    assert!(update_tick_in_logic(&viewport));
+    viewport.minimized = Some(false);
+    viewport.occluded = Some(false);
+    assert!(!update_tick_in_logic(&viewport));
+    viewport.occluded = Some(true);
+    assert!(update_tick_in_logic(&viewport));
+}
+
+#[test]
 fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
     let mut snap = StatsSnapshot::take();
     snap.pipeline_running = true;

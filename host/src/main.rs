@@ -380,7 +380,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))));
 
     // Sleep, shutdown and sign-out end the iPad's session with a goodbye. An
-    // installer closing the app takes the quit path, as closing the window does.
+    // installer closing the app takes the quit path, as Quit EternalMonitor does.
     #[cfg(windows)]
     eternal_host::power::watch(gui_control.shared.clone(), {
         let quit_once = std::sync::Arc::clone(&quit_once);

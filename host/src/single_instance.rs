@@ -303,8 +303,8 @@ fn same_file(image: &str, exe: &str) -> bool {
         == exe
 }
 
-/// Restores and focuses the running host's window: one titled
-/// "EternalMonitor" whose process runs this same executable.
+/// Restores and focuses the running host's window, including one hidden
+/// in the tray. Find it by its title and the running executable.
 #[cfg(windows)]
 pub fn show_existing() {
     use windows::core::PWSTR;

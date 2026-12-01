@@ -1964,7 +1964,10 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     let copied = copied_text(&window).expect("Copy message copies");
     let version = env!("CARGO_PKG_VERSION");
     let subject = format!("Subject: EternalMonitor {version} for Windows: Something I like");
-    assert!(copied.starts_with(&format!("To: hello@sideband.studio\n{subject}")), "{copied}");
+    assert!(
+        copied.starts_with(&format!("To: hello@sideband.studio\n{subject}")),
+        "{copied}"
+    );
     assert!(copied.contains("Drawing on the iPad in Krita feels great."));
     assert!(copied.contains("Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"));
     assert!(!copied.contains("Test iPad Pro") && !copied.contains("192.0.2.10"));
