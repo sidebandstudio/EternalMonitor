@@ -23,16 +23,6 @@ impl IconStatus {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Balloon {
-    Hint,
-    Update,
-}
-
-pub(super) fn hint_was_shown(pending: Option<Balloon>, shown: bool) -> bool {
-    pending == Some(Balloon::Hint) && shown
-}
-
 fn hides_on_close(system_close: bool, tray_available: bool) -> bool {
     system_close && tray_available
 }
@@ -60,7 +50,7 @@ fn needs_hint(hid_window: bool, hint_shown: bool) -> bool {
 }
 
 #[cfg(windows)]
-pub(super) use imp::Tray;
+pub(super) use imp::{post_shutdown, Tray};
 
 #[cfg(windows)]
 mod imp {
@@ -89,12 +79,19 @@ mod imp {
     const CALLBACK: u32 = WM_APP + 2;
     const HIDE_WINDOW: u32 = WM_APP + 3;
     const OPEN_WINDOW: u32 = WM_APP + 4;
+    const REMOVE_ICON: u32 = WM_APP + 5;
     const SUBCLASS_ID: usize = 1;
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
 
     static HID_WINDOW: AtomicBool = AtomicBool::new(false);
+
+    pub(in crate::gui) fn post_shutdown() {
+        if let Some(hwnd) = icons::tray_window() {
+            let _ = unsafe { PostMessageW(hwnd, REMOVE_ICON, WPARAM(0), LPARAM(0)) };
+        }
+    }
 
     pub(in crate::gui) struct Tray(Option<HWND>);
 
@@ -190,7 +187,7 @@ mod imp {
 
     fn refresh_icon(hwnd: HWND, taskbar_created: bool) {
         let status = icons::refresh_tray(hwnd, CALLBACK, taskbar_created);
-        if status != IconStatus::Available && status.should_restore_taskbar(is_hidden(hwnd)) {
+        if status == IconStatus::Missing && status.should_restore_taskbar(is_hidden(hwnd)) {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWMINNOACTIVE) };
         }
     }
@@ -276,6 +273,10 @@ mod imp {
                 open_window(hwnd);
                 return LRESULT(0);
             }
+            REMOVE_ICON => {
+                icons::disable_tray();
+                return LRESULT(0);
+            }
             CALLBACK => {
                 match (lparam.0 & 0xffff) as u32 {
                     NIN_BALLOONSHOW => icons::tray_balloon_callback(true),
@@ -355,13 +356,5 @@ mod tests {
         assert!(!IconStatus::Missing.should_restore_taskbar(false));
         assert!(!IconStatus::Available.should_restore_taskbar(true));
         assert!(!IconStatus::Disabled.should_restore_taskbar(true));
-    }
-
-    #[test]
-    fn only_a_show_callback_for_a_pending_hint_counts() {
-        assert!(hint_was_shown(Some(Balloon::Hint), true));
-        assert!(!hint_was_shown(Some(Balloon::Hint), false));
-        assert!(!hint_was_shown(Some(Balloon::Update), true));
-        assert!(!hint_was_shown(None, true));
     }
 }

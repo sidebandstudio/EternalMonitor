@@ -12,7 +12,6 @@ use super::widgets::{self, Tone, GAP};
 use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, StatsSnapshot, StreamState};
 use crate::handoff::Handoff;
 use crate::i18n::{tr, trf};
-use crate::stats::PIPELINE_STATS;
 use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
 
 /// The popup's last line: what Update now does from here.
@@ -79,9 +78,13 @@ impl PopupGate {
 impl AnalyzerApp {
     /// A queued update starts once streaming stops; the window closes for
     /// Setup.
-    pub(super) fn tick_updates(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
-        let pipeline_running = PIPELINE_STATS.lock().pipeline_running;
-        let streaming = StreamState::of(pipeline_running, client) == StreamState::Streaming;
+    pub(super) fn tick_updates(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) {
+        let streaming = StreamState::of(snap, client) == StreamState::Streaming;
         if self.updates.tick(streaming) {
             // Setup is waiting for this process to exit. Close the normal way
             // so the stream, virtual display and mDNS shut down cleanly.
@@ -96,7 +99,7 @@ impl AnalyzerApp {
         snap: &StatsSnapshot,
         client: &ClientSnapshot,
     ) {
-        let streaming = StreamState::of(snap.pipeline_running, client) == StreamState::Streaming;
+        let streaming = StreamState::of(snap, client) == StreamState::Streaming;
         if streaming {
             // A connected iPad means the versions work together.
             crate::updates::clear_mismatch();

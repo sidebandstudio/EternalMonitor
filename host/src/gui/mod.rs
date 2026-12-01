@@ -202,8 +202,8 @@ enum StreamState {
 }
 
 impl StreamState {
-    fn of(pipeline_running: bool, client: &ClientSnapshot) -> Self {
-        if !pipeline_running {
+    fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
+        if !snap.pipeline_running {
             StreamState::Off
         } else if client.info.is_none() {
             StreamState::Ready
@@ -315,6 +315,7 @@ pub struct AnalyzerApp {
     settings_check_updates: bool,
     settings_beta_updates: bool,
     updates: crate::updates::Updater,
+    update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
     /// When an iPad last had a session, for the popup's quiet period. Starts
@@ -488,6 +489,7 @@ impl AnalyzerApp {
 
         #[cfg(windows)]
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
+        let (send_update_notice, update_notices) = std::sync::mpsc::channel();
         let updates = {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
@@ -497,7 +499,7 @@ impl AnalyzerApp {
                 control.shared.handoff.clone(),
                 std::sync::Arc::new(move |version: Option<&str>| {
                     if let Some(version) = version {
-                        update_toast::show(&ctx, version);
+                        let _ = send_update_notice.send(version.to_owned());
                     }
                     ctx.request_repaint();
                 }),
@@ -510,6 +512,7 @@ impl AnalyzerApp {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
+            update_notices,
             updates,
             update_popup_open: false,
             ipad_last_seen: Some(popup_now()),
@@ -1149,6 +1152,7 @@ impl eframe::App for AnalyzerApp {
         #[cfg(windows)]
         {
             update_toast::imp::shutdown();
+            self.tray.set_enabled(false);
             self.record_tray_hint();
         }
         if self.settings_dirty_at.take().is_some() {
@@ -1210,6 +1214,7 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
+                                self.tick_updates(ui.ctx(), &snap, &client);
                                 self.update_banner(ui, &snap, &client);
                                 self.restart_banner(ui);
                                 match self.page {
@@ -1245,6 +1250,9 @@ impl eframe::App for AnalyzerApp {
             self.record_tray_hint();
             self.tray.offer_first_hide_hint(self.tray_hint_shown);
         }
+        for version in self.update_notices.try_iter() {
+            update_toast::show(ctx, &version);
+        }
         self.flush_settings_if_due();
 
         // Holds no lock: a second screen record writer that could not start
@@ -1252,7 +1260,9 @@ impl eframe::App for AnalyzerApp {
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
         self.observe_session(&client);
-        self.tick_updates(ctx, &client);
+        if ctx.input(|i| update_tick_in_logic(i.viewport())) {
+            self.tick_updates(ctx, &StatsSnapshot::take(), &client);
+        }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1268,6 +1278,11 @@ impl eframe::App for AnalyzerApp {
         }
         self.sign_in_logic(ctx);
     }
+}
+
+fn update_tick_in_logic(viewport: &egui::ViewportInfo) -> bool {
+    // Match eframe's visibility check for the root viewport.
+    viewport.visible() == Some(false)
 }
 
 impl AnalyzerApp {
@@ -1567,7 +1582,7 @@ impl AnalyzerApp {
 }
 
 fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-    let state = StreamState::of(snap.pipeline_running, client);
+    let state = StreamState::of(snap, client);
     let (title, detail) = match state {
         StreamState::Off => (
             tr("Stopped").to_string(),
@@ -1982,7 +1997,10 @@ pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
 /// in the driver saves it again.
 pub fn quitting_from_outside() {
     #[cfg(windows)]
-    update_toast::imp::shutdown();
+    {
+        update_toast::imp::shutdown();
+        tray::post_shutdown();
+    }
     renderer::abandon();
 }
 
