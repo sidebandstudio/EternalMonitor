@@ -50,7 +50,7 @@ fn needs_hint(hid_window: bool, hint_shown: bool) -> bool {
 }
 
 #[cfg(windows)]
-pub(super) use imp::{post_shutdown, Tray};
+pub(super) use imp::Tray;
 
 #[cfg(windows)]
 mod imp {
@@ -79,19 +79,12 @@ mod imp {
     const CALLBACK: u32 = WM_APP + 2;
     const HIDE_WINDOW: u32 = WM_APP + 3;
     const OPEN_WINDOW: u32 = WM_APP + 4;
-    const REMOVE_ICON: u32 = WM_APP + 5;
     const SUBCLASS_ID: usize = 1;
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
 
     static HID_WINDOW: AtomicBool = AtomicBool::new(false);
-
-    pub(in crate::gui) fn post_shutdown() {
-        if let Some(hwnd) = icons::tray_window() {
-            let _ = unsafe { PostMessageW(hwnd, REMOVE_ICON, WPARAM(0), LPARAM(0)) };
-        }
-    }
 
     pub(in crate::gui) struct Tray(Option<HWND>);
 
@@ -271,10 +264,6 @@ mod imp {
             }
             OPEN_WINDOW => {
                 open_window(hwnd);
-                return LRESULT(0);
-            }
-            REMOVE_ICON => {
-                icons::disable_tray();
                 return LRESULT(0);
             }
             CALLBACK => {

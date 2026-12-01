@@ -191,10 +191,6 @@ pub(super) mod imp {
         }
     }
 
-    pub(in crate::gui) fn tray_window() -> Option<HWND> {
-        ICONS.lock().tray.map(|hwnd| HWND(hwnd as _))
-    }
-
     pub(in crate::gui) fn refresh_tray(
         hwnd: HWND,
         callback: u32,

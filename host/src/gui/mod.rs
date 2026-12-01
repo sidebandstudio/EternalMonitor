@@ -1997,11 +1997,16 @@ pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
 /// in the driver saves it again.
 pub fn quitting_from_outside() {
     #[cfg(windows)]
-    {
-        update_toast::imp::shutdown();
-        tray::post_shutdown();
-    }
+    remove_icons();
     renderer::abandon();
+}
+
+/// Removes the tray and update icons from the thread that is quitting: the
+/// window's own thread may be stuck in the graphics driver.
+#[cfg(windows)]
+fn remove_icons() {
+    update_toast::imp::shutdown();
+    update_toast::imp::disable_tray();
 }
 
 /// Launch the GUI window. Blocks the calling thread.
@@ -2060,6 +2065,7 @@ pub fn run_gui(
             renderer::last_pass,
             renderer::window_held,
             move || {
+                remove_icons();
                 renderer::abandon();
                 quit_while_stuck();
             },
