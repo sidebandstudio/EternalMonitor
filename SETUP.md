@@ -63,8 +63,11 @@ Click **Next** to go on, or **Skip setup** to keep the usual settings. To see
 it again, click **Run setup again** in **Settings**. **Language** in
 **Settings** changes the language at any time.
 
-The window then says **Ready for your iPad**. Keep this window open while you
-use the iPad. You can minimize it. Closing it stops streaming.
+The window then says **Ready for your iPad**. Keep EternalMonitor running while
+you use the iPad. Closing the window keeps it running in the system tray. To
+quit, right-click its tray icon and choose **Quit EternalMonitor**. To have
+closing the window quit instead, turn off **Keep running in the system tray**
+in **Settings**.
 
 To open it later, use the desktop shortcut or search for **EternalMonitor** in
 the Start menu. To have it open whenever you sign in to Windows, go to

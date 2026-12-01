@@ -240,19 +240,20 @@ pub(super) mod imp {
 
     pub(in crate::gui) fn show_tray_hint(title: &str, body: &str) {
         let hwnd = {
-            let mut icons = ICONS.lock();
+            let icons = ICONS.lock();
             if icons.shutdown {
                 return;
             }
             let Some(hwnd) = icons.tray else {
                 return;
             };
-            // The hint replaces an update notice still on screen.
-            icons.update_balloon = false;
             HWND(hwnd as _)
         };
-        if let Err(error) = unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) } {
-            tracing::warn!(%error, "Could not show the system tray hint");
+        match unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) } {
+            // The hint took the place of an update notice still on screen.
+            Ok(true) => ICONS.lock().update_balloon = false,
+            Ok(false) => tracing::warn!("Could not show the system tray hint"),
+            Err(error) => tracing::warn!(%error, "Could not show the system tray hint"),
         }
     }
 

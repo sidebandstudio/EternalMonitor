@@ -33,8 +33,9 @@ https://testflight.apple.com/join/ppc9QfXc
 
 2. Connect over Wi-Fi
 ---------------------
-1. Keep this EternalMonitor window open. It says "Ready for your iPad".
-   You can minimize it. Closing it stops streaming.
+1. Keep EternalMonitor running. Its window says "Ready for your iPad".
+   Closing the window keeps it running in the system tray. To quit,
+   right-click its tray icon and choose Quit EternalMonitor.
 2. Open EternalMonitor on the iPad. The first time, it asks to find devices
    on your local network. Tap Allow.
 3. Tap your PC under "Found on this network". Or tap "Scan QR code" and
