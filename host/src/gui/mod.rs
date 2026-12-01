@@ -32,6 +32,8 @@ pub(crate) mod renderer;
 mod setup;
 mod sign_in;
 mod theme;
+#[cfg(any(windows, test))]
+mod tray;
 mod update_banner;
 mod update_toast;
 mod widgets;
@@ -326,6 +328,10 @@ pub struct AnalyzerApp {
     /// pairing reset).
     settings_error: Option<String>,
     settings_start_on_boot: bool,
+    settings_keep_running_in_tray: bool,
+    tray_hint_shown: bool,
+    #[cfg(windows)]
+    tray: tray::Tray,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
     settings_vdd_orientation: crate::vdd_settings::Orientation,
@@ -480,6 +486,8 @@ impl AnalyzerApp {
             set_startup_registry(true)
         });
 
+        #[cfg(windows)]
+        let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
         let updates = {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
@@ -514,6 +522,10 @@ impl AnalyzerApp {
             settings_fps_target: fps_target,
             settings_error: None,
             settings_start_on_boot: start_on_boot,
+            settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            tray_hint_shown: persisted.tray_hint_shown,
+            #[cfg(windows)]
+            tray,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
@@ -567,6 +579,16 @@ impl AnalyzerApp {
         let _ = self.settings_file().save();
     }
 
+    fn flush_settings_if_due(&mut self) {
+        if self
+            .settings_dirty_at
+            .is_some_and(|dirty_at| dirty_at.elapsed() >= Duration::from_millis(800))
+        {
+            self.settings_dirty_at = None;
+            self.persist_settings();
+        }
+    }
+
     fn settings_file(&self) -> SettingsFile {
         let encoder_override = ENCODER_CHOICES
             .iter()
@@ -600,6 +622,8 @@ impl AnalyzerApp {
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
+            keep_running_in_tray: self.settings_keep_running_in_tray,
+            tray_hint_shown: self.tray_hint_shown,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
             listen_on: self.control.shared.listen_on.lock().clone(),
@@ -1122,6 +1146,8 @@ impl AnalyzerApp {
 
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
+        #[cfg(windows)]
+        self.tray.set_enabled(false);
         update_toast::hide();
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
@@ -1141,13 +1167,7 @@ impl eframe::App for AnalyzerApp {
             i18n::activate(language);
         }
         i18n::begin_pass();
-        if let Some(dirty_at) = self.settings_dirty_at {
-            if dirty_at.elapsed() >= Duration::from_millis(800) {
-                self.settings_dirty_at = None;
-                self.persist_settings();
-            }
-        }
-        // (A debounced write still pending at window close is flushed by on_exit.)
+        self.flush_settings_if_due();
         // Work that must go on while the window is minimised is in `logic`.
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
@@ -1219,6 +1239,17 @@ impl eframe::App for AnalyzerApp {
         // encoder. Minimised, this keeps `logic` running.
         ctx.request_repaint_after(Duration::from_millis(200));
 
+        #[cfg(windows)]
+        {
+            if self.tray.show_first_hide_hint(self.tray_hint_shown) {
+                self.tray_hint_shown = true;
+                self.settings_dirty_at = Some(Instant::now());
+            }
+            if self.settings_dirty_at.is_some() && self.tray.is_hidden() {
+                self.flush_settings_if_due();
+            }
+        }
+
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
@@ -1249,7 +1280,10 @@ impl AnalyzerApp {
         };
         let now = Instant::now();
         let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
-        sign_in.observe(now, ctx.cumulative_frame_nr(), focused, minimized);
+        if sign_in.observe(now, ctx.cumulative_frame_nr(), focused, minimized) {
+            #[cfg(windows)]
+            self.tray.show_after_second_launch();
+        }
         if minimized == Some(true) && sign_in.in_grace() {
             // Nothing draws a minimised window: draw its warnings offscreen.
             let needs_user = self.setup.is_some() || self.warning_offscreen(ctx);
@@ -1257,7 +1291,7 @@ impl AnalyzerApp {
                 .sign_in
                 .as_mut()
                 .and_then(|sign_in| sign_in.decide(now, true, needs_user));
-            sign_in_command(ctx, command);
+            self.sign_in_command(ctx, command);
         }
         if self.sign_in.as_ref().is_some_and(sign_in::SignIn::done) {
             self.sign_in = None;
@@ -1287,7 +1321,7 @@ impl AnalyzerApp {
             sign_in.user_input();
         }
         let command = sign_in.decide(Instant::now(), renderer::drawing(), needs_user);
-        sign_in_command(ctx, command);
+        self.sign_in_command(ctx, command);
     }
 
     /// Whether the banners the Stream page starts with would show a warning
@@ -1323,17 +1357,20 @@ impl AnalyzerApp {
         output.drop_without_applying_deltas();
         shown
     }
-}
-
-fn sign_in_command(ctx: &egui::Context, command: Option<sign_in::Command>) {
-    match command {
-        Some(sign_in::Command::Minimise) => {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+    fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
+        #[cfg(windows)]
+        if self.tray.sign_in_command(command) {
+            return;
         }
-        Some(sign_in::Command::Restore) => {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+        match command {
+            Some(sign_in::Command::Minimise) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+            }
+            Some(sign_in::Command::Restore) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+            }
+            None => {}
         }
-        None => {}
     }
 }
 
@@ -1937,6 +1974,11 @@ pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
 /// without counting, so the next launch avoids no backend, and nothing still
 /// in the driver saves it again.
 pub fn quitting_from_outside() {
+    #[cfg(windows)]
+    {
+        update_toast::imp::remove_tray_icon();
+        update_toast::hide();
+    }
     renderer::abandon();
 }
 

@@ -22,7 +22,7 @@ pub fn hide() {
 }
 
 #[cfg(windows)]
-mod imp {
+pub(super) mod imp {
     use std::sync::atomic::{AtomicIsize, Ordering};
 
     use eframe::egui;
@@ -31,7 +31,7 @@ mod imp {
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_LARGE_ICON,
+        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON,
         NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
         NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
     };
@@ -47,6 +47,9 @@ mod imp {
     const ICON_ID: u32 = 1;
     static CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
     static WINDOW: AtomicIsize = AtomicIsize::new(0);
+    // Serialize icon creation so a background update and a setting change
+    // cannot leave two notification icons up.
+    static TRAY: Mutex<Option<isize>> = parking_lot::const_mutex(None);
 
     pub fn show(ctx: &egui::Context, version: &str) {
         hide();
@@ -99,7 +102,73 @@ mod imp {
         target[wide.len()] = 0;
     }
 
+    pub(in crate::gui) fn add_tray_icon(hwnd: HWND, callback: u32) -> windows::core::Result<()> {
+        let mut tray = TRAY.lock();
+        *tray = None;
+        unsafe { add_icon(hwnd, callback, "EternalMonitor")? };
+        hide();
+        *tray = Some(hwnd.0 as isize);
+        Ok(())
+    }
+
+    pub(in crate::gui) fn remove_tray_icon() {
+        let mut tray = TRAY.lock();
+        if let Some(hwnd) = tray.take() {
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(hwnd as _))) };
+        }
+    }
+
+    pub(in crate::gui) fn has_tray_icon() -> bool {
+        TRAY.lock().is_some()
+    }
+
+    pub(in crate::gui) fn tray_balloon(title: &str, body: &str) -> bool {
+        TRAY.lock()
+            .is_some_and(|hwnd| unsafe { balloon(HWND(hwnd as _), title, body).unwrap_or(false) })
+    }
+
+    unsafe fn app_icon() -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        // winresource embeds the app icon as resource 1.
+        LoadIconW(instance, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))
+    }
+
+    unsafe fn add_icon(hwnd: HWND, callback: u32, tooltip: &str) -> windows::core::Result<()> {
+        let mut data = icon_data(hwnd);
+        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
+        data.uCallbackMessage = callback;
+        data.hIcon = app_icon()?;
+        copy(&mut data.szTip, tooltip);
+        if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
+            return Err(windows::core::Error::from_win32());
+        }
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        if !Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool() {
+            let error = windows::core::Error::from_win32();
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    unsafe fn balloon(hwnd: HWND, title: &str, body: &str) -> windows::core::Result<bool> {
+        let mut data = icon_data(hwnd);
+        data.uFlags = NIF_INFO;
+        data.hBalloonIcon = app_icon()?;
+        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+        copy(&mut data.szInfoTitle, title);
+        copy(&mut data.szInfo, body);
+        Ok(Shell_NotifyIconW(NIM_MODIFY, &data).as_bool())
+    }
+
     unsafe fn run(title: &str) -> windows::core::Result<()> {
+        let tray = TRAY.lock();
+        let body = "Click to open EternalMonitor and update.";
+        if let Some(hwnd) = *tray {
+            let shown = balloon(HWND(hwnd as _), title, body)?;
+            tracing::info!(shown, "Update notification");
+            return Ok(());
+        }
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("EternalMonitorUpdateNotice");
         let window_class = WNDCLASSW {
@@ -126,29 +195,22 @@ mod imp {
             instance,
             None,
         )?;
-        // winresource embeds the app icon as resource 1.
-        let icon =
-            LoadIconW(instance, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))?;
         // Add the icon and set its version first; the balloon is a separate
         // modify, which the shell shows more reliably than one sent with NIM_ADD.
-        let mut data = icon_data(hwnd);
-        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-        data.uCallbackMessage = CALLBACK;
-        data.hIcon = icon;
-        copy(&mut data.szTip, "EternalMonitor update available");
-        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
+        if let Err(error) = add_icon(hwnd, CALLBACK, "EternalMonitor update available") {
             let _ = DestroyWindow(hwnd);
-            return Err(windows::core::Error::from_win32());
+            return Err(error);
         }
         WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-        let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
-        data.uFlags = NIF_INFO;
-        data.hBalloonIcon = icon;
-        data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
-        copy(&mut data.szInfoTitle, title);
-        copy(&mut data.szInfo, "Click to open EternalMonitor and update.");
-        let shown = Shell_NotifyIconW(NIM_MODIFY, &data).as_bool();
+        let shown = balloon(hwnd, title, body);
+        drop(tray);
+        let shown = match shown {
+            Ok(shown) => shown,
+            Err(error) => {
+                let _ = DestroyWindow(hwnd);
+                return Err(error);
+            }
+        };
         tracing::info!(shown, "Update notification");
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
