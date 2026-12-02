@@ -21,6 +21,8 @@ pub(super) struct PacketInfo {
     // Each socket remembers a bounded set of source addresses it cannot
     // use for particular peers. A new bind starts with a clean cache.
     rejected_routes: Mutex<VecDeque<(SocketAddrV4, Ipv4Addr)>>,
+    // Lets the send path skip the lock until a source is first rejected.
+    any_rejected: AtomicBool,
 }
 
 impl PacketInfo {
@@ -31,20 +33,26 @@ impl PacketInfo {
         send: impl FnOnce() -> io::Result<usize>,
     ) -> Option<io::Result<usize>> {
         let route = (destination, source);
-        let mut rejected = self.rejected_routes.lock();
-        if rejected.contains(&route) {
+        if self.any_rejected.load(Ordering::Relaxed) && self.rejected_routes.lock().contains(&route)
+        {
             return None;
         }
+        // The send runs without the lock: other senders on this socket
+        // never wait on it.
         let result = send();
         if result.as_ref().is_err_and(|error| {
             error
                 .raw_os_error()
                 .is_some_and(|code| platform::SOURCE_ERRORS.contains(&code))
         }) {
-            if rejected.len() == REJECTED_ROUTE_LIMIT {
-                rejected.pop_front();
+            let mut rejected = self.rejected_routes.lock();
+            if !rejected.contains(&route) {
+                if rejected.len() == REJECTED_ROUTE_LIMIT {
+                    rejected.pop_front();
+                }
+                rejected.push_back(route);
             }
-            rejected.push_back(route);
+            self.any_rejected.store(true, Ordering::Relaxed);
         }
         Some(result)
     }
@@ -69,6 +77,7 @@ pub(super) fn enable(socket: &UdpSocket) -> Option<PacketInfo> {
         Ok(receiver) => Some(PacketInfo {
             receiver,
             rejected_routes: Mutex::default(),
+            any_rejected: AtomicBool::new(false),
         }),
         Err(error) => {
             warn_setup(&error);
