@@ -8,6 +8,8 @@ pub mod congestion;
 pub mod fault;
 pub mod link;
 pub mod pacer;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod packet_info;
 pub mod pointer;
 pub mod retransmit;
 pub mod session;
@@ -900,6 +902,8 @@ fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSoc
         }
     }
     raw.set_nonblocking(true)?;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    packet_info::configure_before_bind(&raw, bind_addr);
     raw.bind(&bind_addr.into())?;
     Ok(raw.into())
 }
@@ -1072,17 +1076,19 @@ async fn repair_while_pacing(
         tokio::select! {
             biased;
             _ = &mut timer => break,
-            received = links.udp.socket.recv_from(&mut bytes) => {
+            received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
                 if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
                     #[cfg(feature = "test-hooks")]
-                    probe::taken(peer);
-                    let actions = shared.session.lock().handle_datagram(PeerId::udp(peer), &header,
+                    if let Some(addr) = peer.addr {
+                        probe::taken(addr);
+                    }
+                    let actions = shared.session.lock().handle_datagram(peer, &header,
                         message, len, config, now());
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }
-                if deferred.len() < 64 { deferred.push_back(LinkEvent::Datagram(PeerId::udp(peer), bytes[..len].to_vec())); }
+                if deferred.len() < 64 { deferred.push_back(LinkEvent::Datagram(peer, bytes[..len].to_vec())); }
             }
         }
     }
@@ -1125,6 +1131,12 @@ fn abr_session_started(abr: &mut AbrController, on: LinkId) {
     abr.new_session((on != LinkId::Udp).then(link::tunnel_congestion_drops));
 }
 
+fn update_media_route(shared: &SharedControl, updated_route: Option<PeerId>) {
+    if let Some(target) = updated_route {
+        *shared.target_addr.lock() = target;
+    }
+}
+
 /// Carries out everything the session decided. Every path that feeds the
 /// session ends here, so none can drop a decision: a NACK served while a
 /// frame was paced once sent only its repair, and lost the IDR of a session
@@ -1137,6 +1149,7 @@ async fn act(
     config: &impl ConfigSource,
     supervisor: &StreamSupervisor,
 ) {
+    update_media_route(shared, actions.updated_route);
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
         state.fault.clear();
@@ -1399,6 +1412,7 @@ async fn execute_actions(
         let unspecified = PeerId {
             link: LinkId::Udp,
             addr: None,
+            local_ip: None,
         };
         *shared.target_addr.lock() = unspecified;
         PIPELINE_STATS
@@ -1718,6 +1732,7 @@ mod tests {
             .encode_into(&mut original);
             state.retransmit_ring.insert(1, frame_seq, vec![original]);
         }
+        let target_addr = std::sync::Arc::clone(&shared.target_addr);
         let pacing = tokio::spawn(async move {
             let config = SharedConfigSource {
                 shared: &shared,
@@ -1782,12 +1797,16 @@ mod tests {
                 .unwrap();
         }
         let deferred = pacing.await.unwrap();
+        let target = *target_addr.lock();
+        assert_eq!(target.addr, Some(peer));
+        assert_eq!(target.local_ip, Some(std::net::Ipv4Addr::LOCALHOST));
         assert_eq!(deferred.len(), pending.len());
         for (event, expected) in deferred.into_iter().zip(pending) {
             let LinkEvent::Datagram(source, bytes) = event else {
                 panic!("unexpected disconnect");
             };
-            assert_eq!(source, PeerId::udp(peer));
+            assert_eq!(source.addr, Some(peer));
+            assert_eq!(source.local_ip, Some(std::net::Ipv4Addr::LOCALHOST));
             assert_eq!(parse_control(&bytes).unwrap().1, expected);
         }
     }

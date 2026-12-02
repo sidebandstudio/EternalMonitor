@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,13 +41,20 @@ pub enum LinkId {
 pub struct PeerId {
     pub link: LinkId,
     pub addr: Option<SocketAddr>,
+    /// The local destination of the packet that established this route.
+    pub(crate) local_ip: Option<Ipv4Addr>,
 }
 
 impl PeerId {
+    pub(super) fn same_endpoint(self, other: Self) -> bool {
+        self.link == other.link && self.addr == other.addr
+    }
+
     pub fn udp(addr: SocketAddr) -> Self {
         Self {
             link: LinkId::Udp,
             addr: Some(addr),
+            local_ip: None,
         }
     }
 
@@ -55,6 +62,7 @@ impl PeerId {
         Self {
             link: LinkId::Usb { device_id },
             addr: None,
+            local_ip: None,
         }
     }
 }
@@ -79,11 +87,36 @@ pub trait Link {
 
 pub struct UdpLink {
     pub(crate) socket: UdpSocket,
+    bound_ip: Option<Ipv4Addr>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    packet_info: Option<super::packet_info::PacketInfo>,
 }
 
 impl UdpLink {
     pub fn new(socket: UdpSocket) -> Self {
-        Self { socket }
+        let bound_ip = match socket.local_addr() {
+            Ok(SocketAddr::V4(addr)) if !addr.ip().is_unspecified() => Some(*addr.ip()),
+            _ => None,
+        };
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let packet_info = super::packet_info::enable(&socket);
+        Self {
+            socket,
+            bound_ip,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            packet_info,
+        }
+    }
+
+    pub(crate) async fn receive_into(&self, buffer: &mut [u8]) -> io::Result<(usize, PeerId)> {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(packet_info) = &self.packet_info {
+            return super::packet_info::receive(&self.socket, packet_info, buffer).await;
+        }
+        let (len, addr) = self.socket.recv_from(buffer).await?;
+        let mut peer = PeerId::udp(addr);
+        peer.local_ip = self.bound_ip;
+        Ok((len, peer))
     }
 }
 
@@ -94,8 +127,8 @@ impl Link for UdpLink {
 
     async fn receive(&mut self) -> io::Result<Inbound> {
         let mut buffer = [0; 2048];
-        let (len, peer) = self.socket.recv_from(&mut buffer).await?;
-        Ok((PeerId::udp(peer), buffer[..len].to_vec()))
+        let (len, peer) = self.receive_into(&mut buffer).await?;
+        Ok((peer, buffer[..len].to_vec()))
     }
 
     async fn send(&self, peer: PeerId, datagram: &[u8]) -> io::Result<()> {
@@ -123,7 +156,18 @@ impl UdpLink {
         loop {
             // Charge the task for the send outside the socket wait timer.
             tokio::task::consume_budget().await;
-            match self.socket.try_send_to(datagram, addr) {
+            // From the address the peer's HELLO arrived on, when known.
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            let sent = super::packet_info::try_send(
+                &self.socket,
+                &self.packet_info,
+                peer.local_ip,
+                addr,
+                datagram,
+            );
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            let sent = self.socket.try_send_to(datagram, addr);
+            match sent {
                 Ok(_) => break,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     let blocked_at = Instant::now();
@@ -721,7 +765,7 @@ impl Link for FramedLink {
     }
 
     async fn send(&self, peer: PeerId, datagram: &[u8]) -> io::Result<()> {
-        if peer != self.peer {
+        if !peer.same_endpoint(self.peer) {
             return Err(invalid("USB destination"));
         }
         if self.is_closed() {
@@ -1490,7 +1534,8 @@ mod tests {
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         client.send_to(b"packet", address).await.unwrap();
         let (peer, bytes) = link.receive().await.unwrap();
-        assert_eq!(peer, PeerId::udp(client.local_addr().unwrap()));
+        assert_eq!(peer.addr, Some(client.local_addr().unwrap()));
+        assert_eq!(peer.local_ip, Some(Ipv4Addr::LOCALHOST));
         link.send(peer, &bytes).await.unwrap();
         let mut buffer = [0; 32];
         let (len, source) = client.recv_from(&mut buffer).await.unwrap();
