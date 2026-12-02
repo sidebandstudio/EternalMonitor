@@ -604,6 +604,7 @@ impl AnalyzerApp {
                 }
                 Some(
                     SupervisorCommand::StartFromHeader { .. }
+                    | SupervisorCommand::RestartIfOn
                     | SupervisorCommand::RestartStream { .. }
                     | SupervisorCommand::Shutdown,
                 ) => {
@@ -909,6 +910,7 @@ fn header_button(command: SupervisorCommand) -> (Icon, &'static str, Tone) {
         SupervisorCommand::Stop => (Icon::Stop, tr("Stop"), Tone::Danger),
         SupervisorCommand::Restart => (Icon::Refresh, tr("Restart"), Tone::Secondary),
         SupervisorCommand::StartFromHeader { .. }
+        | SupervisorCommand::RestartIfOn
         | SupervisorCommand::RestartStream { .. }
         | SupervisorCommand::Shutdown => {
             unreachable!("command has no header button")
