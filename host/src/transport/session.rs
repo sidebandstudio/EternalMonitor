@@ -1242,7 +1242,6 @@ impl Session {
         // The media target: the client's advertised listen port at its source IP
         // (normally identical to the source port; 0 = malformed, use the source).
         let media_target = PeerId {
-            link: source.link,
             addr: source.addr.map(|addr| {
                 SocketAddr::new(
                     addr.ip(),
@@ -1253,6 +1252,7 @@ impl Session {
                     },
                 )
             }),
+            ..source
         };
 
         if let Some(session) = self.active.as_ref() {
@@ -1547,6 +1547,10 @@ impl Session {
 
         let t2 = crate::clock::host_now_us();
         let session_id = session.session_id;
+        let destination = PeerId {
+            local_ip: session.peer.local_ip,
+            ..source
+        };
         let msg_seq = self.next_msg_seq();
         let pong = ControlMessage::Pong(eternal_wire::v2::control::Pong {
             t1_us: ping.t1_us,
@@ -1554,7 +1558,7 @@ impl Session {
             t3_us: crate::clock::host_now_us(),
         });
         actions.replies.push((
-            source,
+            destination,
             eternal_wire::v2::control::encode_control(session_id, msg_seq, &pong),
         ));
         actions
@@ -1790,7 +1794,11 @@ impl Session {
             return actions;
         }
         ended.last_sent = now;
-        actions.replies.push((source, ended.goodbye.clone()));
+        let destination = PeerId {
+            local_ip: ended.peer.local_ip,
+            ..source
+        };
+        actions.replies.push((destination, ended.goodbye.clone()));
         actions
     }
 
@@ -4060,10 +4068,7 @@ mod tests {
             HelloStatus::Unauthorized
         );
         assert!(session.tick(&config, false, now).client_lost);
-        let usb = PeerId {
-            link: LinkId::Usb { device_id: 1 },
-            addr: None,
-        };
+        let usb = PeerId::usb(1);
         let code = config.0.lock().code();
         let accepted = pair_send(&mut session, &config, usb, pair_hello(2), now);
         assert_eq!(pair_ack(&accepted).status, HelloStatus::Ok);
@@ -4132,10 +4137,7 @@ mod tests {
         let config = pair_config(true);
         let now = Instant::now();
         let wifi = addr([192, 0, 2, 1], 50000);
-        let usb = PeerId {
-            link: LinkId::Usb { device_id: 1 },
-            addr: None,
-        };
+        let usb = PeerId::usb(1);
         let mut session = Session::new(10);
         let mut send = |peer, nonce, token: [u8; 16], code| {
             let mut hello = pair_hello(nonce);
@@ -5468,23 +5470,62 @@ mod tests {
     fn an_address_change_with_the_same_device_id_brings_no_new_budget() {
         let mut session = Session::new(1234);
         let now = Instant::now();
-        datagram(
-            &mut session,
-            addr([10, 0, 0, 5], 50000),
-            0,
-            identified_hello(1, 77),
-            now,
-        );
+        let peer = PeerId {
+            local_ip: Some("192.0.2.1".parse().unwrap()),
+            ..addr([10, 0, 0, 5], 50000)
+        };
+        datagram(&mut session, peer, 0, identified_hello(1, 77), now);
         let first = session.session_id().unwrap();
         assert!(session.may_send_media(first, UNANSWERED_MEDIA_BUDGET, now));
 
         let later = now + Duration::from_millis(50);
-        let moved = addr([10, 0, 0, 9], 50000);
+        let moved = PeerId {
+            local_ip: Some("192.0.2.2".parse().unwrap()),
+            ..addr([10, 0, 0, 9], 50000)
+        };
         let actions = datagram(&mut session, moved, 0, identified_hello(2, 77), later);
         assert_eq!(actions.new_target, Some(moved));
+        assert_eq!(actions.replies[0].0, moved);
+        assert_eq!(session.peer(), Some(moved));
         let second = session.session_id().unwrap();
         assert_ne!(first, second);
         assert!(!session.may_send_media(second, 1, later));
+    }
+
+    #[test]
+    fn superseding_hello_replaces_the_local_ip_for_media_and_control() {
+        let now = Instant::now();
+        let first = PeerId {
+            local_ip: Some("192.0.2.1".parse().unwrap()),
+            ..addr([192, 0, 2, 5], 50001)
+        };
+        let second = PeerId {
+            local_ip: Some("192.0.2.2".parse().unwrap()),
+            ..first
+        };
+        let mut session = Session::new(1234);
+        let opened = datagram(&mut session, first, 0, identified_hello(1, 77), now);
+        let old_id = session.session_id().unwrap();
+        assert_eq!(opened.replies[0].0, first);
+        assert_eq!(opened.new_target.unwrap().local_ip, first.local_ip);
+
+        let replaced = datagram(&mut session, second, 0, identified_hello(2, 77), now);
+        let new_id = session.session_id().unwrap();
+        assert_ne!(old_id, new_id);
+        assert_eq!(ended(&replaced).reason, EndReason::Superseded);
+        assert_eq!(replaced.replies[0].0, second);
+        let media = replaced.new_target.unwrap();
+        assert_eq!(media.local_ip, second.local_ip);
+        assert_eq!(media.addr.unwrap().port(), 50000);
+
+        // A late control packet doesn't retarget the live session, nor
+        // does control arriving on the old local IP change its reply path.
+        assert!(datagram(&mut session, first, old_id, ping(), now)
+            .replies
+            .is_empty());
+        let pong = datagram(&mut session, first, new_id, ping(), now);
+        assert_eq!(pong.replies[0].0, second);
+        assert_eq!(session.tick(&TestConfig, true, now).replies[0].0, second);
     }
 
     /// Media to clients not yet heard counts against one host-wide budget,

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,6 +41,8 @@ pub enum LinkId {
 pub struct PeerId {
     pub link: LinkId,
     pub addr: Option<SocketAddr>,
+    /// The local destination of the packet that established this route.
+    pub(crate) local_ip: Option<Ipv4Addr>,
 }
 
 impl PeerId {
@@ -48,6 +50,7 @@ impl PeerId {
         Self {
             link: LinkId::Udp,
             addr: Some(addr),
+            local_ip: None,
         }
     }
 
@@ -55,6 +58,7 @@ impl PeerId {
         Self {
             link: LinkId::Usb { device_id },
             addr: None,
+            local_ip: None,
         }
     }
 }
@@ -79,11 +83,28 @@ pub trait Link {
 
 pub struct UdpLink {
     pub(crate) socket: UdpSocket,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    packet_info: Option<super::packet_info::PacketInfo>,
 }
 
 impl UdpLink {
     pub fn new(socket: UdpSocket) -> Self {
-        Self { socket }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let packet_info = super::packet_info::enable(&socket);
+        Self {
+            socket,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            packet_info,
+        }
+    }
+
+    pub(crate) async fn receive_into(&self, buffer: &mut [u8]) -> io::Result<(usize, PeerId)> {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(packet_info) = &self.packet_info {
+            return super::packet_info::receive(&self.socket, packet_info, buffer).await;
+        }
+        let (len, addr) = self.socket.recv_from(buffer).await?;
+        Ok((len, PeerId::udp(addr)))
     }
 }
 
@@ -94,8 +115,8 @@ impl Link for UdpLink {
 
     async fn receive(&mut self) -> io::Result<Inbound> {
         let mut buffer = [0; 2048];
-        let (len, peer) = self.socket.recv_from(&mut buffer).await?;
-        Ok((PeerId::udp(peer), buffer[..len].to_vec()))
+        let (len, peer) = self.receive_into(&mut buffer).await?;
+        Ok((peer, buffer[..len].to_vec()))
     }
 
     async fn send(&self, peer: PeerId, datagram: &[u8]) -> io::Result<()> {
@@ -107,7 +128,17 @@ impl Link for UdpLink {
         if let Some(error) = super::probe::fail(addr, datagram) {
             return Err(error);
         }
-        self.socket.send_to(datagram, addr).await?;
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let sent = super::packet_info::send(
+            &self.socket,
+            &self.packet_info,
+            peer.local_ip,
+            addr,
+            datagram,
+        );
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let sent = self.socket.send_to(datagram, addr);
+        sent.await?;
         #[cfg(feature = "test-hooks")]
         super::probe::sent(addr);
         Ok(())

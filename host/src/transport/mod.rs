@@ -8,6 +8,8 @@ pub mod congestion;
 pub mod fault;
 pub mod link;
 pub mod pacer;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod packet_info;
 pub mod pointer;
 pub mod retransmit;
 pub mod session;
@@ -1034,17 +1036,19 @@ async fn repair_while_pacing(
         tokio::select! {
             biased;
             _ = &mut timer => break,
-            received = links.udp.socket.recv_from(&mut bytes) => {
+            received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
                 if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
                     #[cfg(feature = "test-hooks")]
-                    probe::taken(peer);
-                    let actions = shared.session.lock().handle_datagram(PeerId::udp(peer), &header,
+                    if let Some(addr) = peer.addr {
+                        probe::taken(addr);
+                    }
+                    let actions = shared.session.lock().handle_datagram(peer, &header,
                         message, len, config, now());
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }
-                if deferred.len() < 64 { deferred.push_back(LinkEvent::Datagram(PeerId::udp(peer), bytes[..len].to_vec())); }
+                if deferred.len() < 64 { deferred.push_back(LinkEvent::Datagram(peer, bytes[..len].to_vec())); }
             }
         }
     }
@@ -1327,6 +1331,7 @@ async fn execute_actions(
         let unspecified = PeerId {
             link: LinkId::Udp,
             addr: None,
+            local_ip: None,
         };
         *shared.target_addr.lock() = unspecified;
         PIPELINE_STATS
