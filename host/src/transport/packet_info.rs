@@ -79,7 +79,9 @@ pub(super) async fn receive(
     }
 }
 
-pub(super) async fn send(
+/// Sends without waiting, from `local_ip` when packet info is on. A full
+/// socket buffer returns `WouldBlock`, so the caller can time the wait.
+pub(super) fn try_send(
     socket: &UdpSocket,
     info: &Option<PacketInfo>,
     local_ip: Option<Ipv4Addr>,
@@ -87,13 +89,12 @@ pub(super) async fn send(
     datagram: &[u8],
 ) -> io::Result<usize> {
     if let (Some(_), Some(local_ip), SocketAddr::V4(destination)) = (info, local_ip, addr) {
-        let sent = socket
-            .async_io(Interest::WRITABLE, || {
-                platform::send(socket, destination, local_ip, datagram)
-            })
-            .await;
+        let sent = socket.try_io(Interest::WRITABLE, || {
+            platform::send(socket, destination, local_ip, datagram)
+        });
         match sent {
             Ok(_) => return sent,
+            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => return sent,
             // The caller already handles congestion. A second send would
             // use the same full socket buffer.
             Err(ref error) if super::congestion::is_no_buffer_space(error) => return sent,
@@ -104,7 +105,7 @@ pub(super) async fn send(
             }
         }
     }
-    socket.send_to(datagram, addr).await
+    socket.try_send_to(datagram, addr)
 }
 
 #[cfg(unix)]

@@ -120,6 +120,18 @@ impl Link for UdpLink {
     }
 
     async fn send(&self, peer: PeerId, datagram: &[u8]) -> io::Result<()> {
+        let mut waited = Duration::ZERO;
+        self.send_with_wait(peer, datagram, &mut waited).await
+    }
+}
+
+impl UdpLink {
+    pub(super) async fn send_with_wait(
+        &self,
+        peer: PeerId,
+        datagram: &[u8],
+        waited: &mut Duration,
+    ) -> io::Result<()> {
         let Some(addr) = peer.addr.filter(|_| peer.link == LinkId::Udp) else {
             return Err(invalid("UDP destination"));
         };
@@ -128,17 +140,32 @@ impl Link for UdpLink {
         if let Some(error) = super::probe::fail(addr, datagram) {
             return Err(error);
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let sent = super::packet_info::send(
-            &self.socket,
-            &self.packet_info,
-            peer.local_ip,
-            addr,
-            datagram,
-        );
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        let sent = self.socket.send_to(datagram, addr);
-        sent.await?;
+
+        loop {
+            // Charge the task for the send outside the socket wait timer.
+            tokio::task::consume_budget().await;
+            // From the address the peer's HELLO arrived on, when known.
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            let sent = super::packet_info::try_send(
+                &self.socket,
+                &self.packet_info,
+                peer.local_ip,
+                addr,
+                datagram,
+            );
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            let sent = self.socket.try_send_to(datagram, addr);
+            match sent {
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let blocked_at = Instant::now();
+                    let ready = self.socket.writable().await;
+                    *waited += blocked_at.elapsed();
+                    ready?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
         #[cfg(feature = "test-hooks")]
         super::probe::sent(addr);
         Ok(())
@@ -832,6 +859,33 @@ mod tests {
     use super::*;
     use eternal_wire::v2::control::{encode_control, ControlMessage, Ping};
     use eternal_wire::v2::media::MEDIA_HEADER_SIZE;
+
+    #[tokio::test]
+    async fn a_writable_socket_can_yield_without_counting_a_wait() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let peer = PeerId::udp(receiver.local_addr().unwrap());
+        let link = UdpLink::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        link.socket.writable().await.unwrap();
+
+        let mut waited = Duration::ZERO;
+        let mut yields = 0;
+        {
+            let sends = async {
+                for _ in 0..512 {
+                    link.send_with_wait(peer, &[0], &mut waited).await.unwrap();
+                }
+            };
+            tokio::pin!(sends);
+            std::future::poll_fn(|cx| {
+                let result = sends.as_mut().poll(cx);
+                yields += usize::from(result.is_pending());
+                result
+            })
+            .await;
+        }
+        assert!(yields > 0);
+        assert_eq!(waited, Duration::ZERO);
+    }
 
     #[test]
     fn audio_queue_drops_old_packets_and_marks_recovery_without_growing_latency() {

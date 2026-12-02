@@ -38,6 +38,12 @@ pub struct PipelineStats {
     pub nal_bytes_last: usize,
     pub bitrate_bps: u32,
     pub codec_name: String,
+    /// The encoder override this pipeline applied (one FFmpeg has); empty
+    /// for Automatic. Pending Settings edits wait for a Restart.
+    pub encoder_override: String,
+    /// The encoder that last opened in this pipeline. Empty until one opens
+    /// and once the pipeline stops; kept while a session reopens.
+    pub active_encoder: String,
     /// True when a hardware encoder failed to open and the pipeline fell back to libx264
     /// (CPU) encoding. Surfaced as a warning banner in the GUI so a tester is never silently
     /// stuck on slow software encoding.
@@ -45,10 +51,10 @@ pub struct PipelineStats {
     /// Pictures given to an encoder again to bring out a keyframe it held
     /// (see `encoder::holds_last_frame`), for the connected viewer.
     pub keyframe_resubmits: u64,
-    /// NVENC refused to open because the NVIDIA driver is older than the
-    /// linked FFmpeg's NVENC needs. The fallback notice then says to update
-    /// it.
+    /// Simulates an outdated NVIDIA driver in GUI snapshots.
     pub nvidia_driver_outdated: bool,
+    /// What to tell the user after an NVENC open failed on this pipeline.
+    pub(crate) nvidia_driver_notice: Option<crate::encoder::NvidiaDriverUpdate>,
     /// The processor encodes because startup's GPU detection did not return
     /// in time. The fallback notice then says the driver did not answer.
     pub gpu_detection_stalled: bool,
@@ -87,6 +93,9 @@ pub struct PipelineStats {
 
     // Pipeline state
     pub pipeline_running: bool,
+    pub stream_status: Option<crate::supervisor::StreamStatus>,
+    /// Advances when the supervisor begins a start attempt.
+    pub(crate) stream_start_attempt: u64,
     pub start_time: Option<Instant>,
 
     // mDNS
@@ -119,9 +128,12 @@ impl PipelineStats {
             nal_bytes_last: 0,
             bitrate_bps: 0,
             codec_name: String::new(),
+            encoder_override: String::new(),
+            active_encoder: String::new(),
             using_software_fallback: false,
             keyframe_resubmits: 0,
             nvidia_driver_outdated: false,
+            nvidia_driver_notice: None,
             gpu_detection_stalled: false,
             driver_update_vendors: Vec::new(),
             encode_timestamps: VecDeque::with_capacity(128),
@@ -150,6 +162,8 @@ impl PipelineStats {
             encode_time_history: VecDeque::with_capacity(HISTORY_LEN),
 
             pipeline_running: false,
+            stream_status: None,
+            stream_start_attempt: 0,
             start_time: None,
 
             mdns_active: false,
@@ -167,9 +181,12 @@ impl PipelineStats {
         self.codec_name = previous.codec_name;
         self.using_software_fallback = previous.using_software_fallback;
         self.nvidia_driver_outdated = previous.nvidia_driver_outdated;
+        self.nvidia_driver_notice = previous.nvidia_driver_notice;
         self.gpu_detection_stalled = previous.gpu_detection_stalled;
         self.driver_update_vendors = previous.driver_update_vendors;
         self.mdns_active = previous.mdns_active;
+        self.stream_status = previous.stream_status;
+        self.stream_start_attempt = previous.stream_start_attempt;
         previous.audio
     }
 
@@ -192,6 +209,12 @@ impl PipelineStats {
         self.latency_ms = 0.0;
     }
 
+    pub(crate) fn nvidia_driver_update(&self) -> Option<crate::encoder::NvidiaDriverUpdate> {
+        self.nvidia_driver_notice.or(self
+            .nvidia_driver_outdated
+            .then_some(crate::encoder::NvidiaDriverUpdate::Unknown))
+    }
+
     pub fn mark_pipeline_started(&mut self) {
         self.pipeline_running = true;
         self.start_time = Some(Instant::now());
@@ -199,6 +222,16 @@ impl PipelineStats {
 
     pub fn mark_pipeline_stopped(&mut self) {
         self.pipeline_running = false;
+        self.active_encoder.clear();
+    }
+
+    /// Records an encoder open and returns whether the live pipeline accepted it.
+    pub fn note_encoder_opened(&mut self, encoder_name: &str, current: bool) -> bool {
+        if !self.pipeline_running || !current {
+            return false;
+        }
+        self.active_encoder = encoder_name.to_string();
+        true
     }
 
     pub fn set_gpu_name(&mut self, gpu_name: String) {
@@ -357,5 +390,39 @@ mod tests {
         assert_eq!(stats.encode_frame_count, 0);
         assert_eq!(stats.transport_packets_sent, 0);
         assert!(stats.encode_time_history.is_empty());
+    }
+
+    /// The NVIDIA driver notice names the card that encodes: none once the
+    /// stream stops or restarts.
+    #[test]
+    fn the_open_encoder_is_forgotten_on_stop_and_restart() {
+        let mut stats = PipelineStats {
+            active_encoder: "h264_qsv".into(),
+            ..PipelineStats::default()
+        };
+        stats.mark_pipeline_stopped();
+        assert_eq!(stats.active_encoder, "");
+        stats.active_encoder = "h264_qsv".into();
+        stats.reset_for_restart();
+        assert_eq!(stats.active_encoder, "");
+    }
+
+    /// Stop leaves an encoder thread opening Quick Sync in the background:
+    /// when the open returns, the stopped stream does not take it.
+    #[test]
+    fn an_encoder_open_that_returns_after_stop_or_restart_is_not_noted() {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        stats.note_encoder_opened("h264_qsv", true);
+        assert_eq!(stats.active_encoder, "h264_qsv");
+        stats.mark_pipeline_stopped();
+        stats.note_encoder_opened("h264_qsv", true);
+        assert_eq!(stats.active_encoder, "", "opened after Stop");
+        stats.reset_for_restart();
+        stats.mark_pipeline_started();
+        stats.note_encoder_opened("h264_qsv", false);
+        assert_eq!(stats.active_encoder, "", "the replaced generation's open");
+        stats.note_encoder_opened("h264_amf", true);
+        assert_eq!(stats.active_encoder, "h264_amf");
     }
 }
