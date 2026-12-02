@@ -864,6 +864,8 @@ fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSoc
         }
     }
     raw.set_nonblocking(true)?;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    packet_info::configure_before_bind(&raw, bind_addr);
     raw.bind(&bind_addr.into())?;
     Ok(raw.into())
 }

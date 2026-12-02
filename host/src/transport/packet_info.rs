@@ -15,6 +15,17 @@ pub(super) use platform::PacketInfo;
 static RECEIVE_WARNED: AtomicBool = AtomicBool::new(false);
 static SEND_WARNED: AtomicBool = AtomicBool::new(false);
 
+pub(super) fn configure_before_bind(socket: &socket2::Socket, address: SocketAddr) {
+    if !matches!(address, SocketAddr::V4(addr) if addr.ip().is_unspecified()) {
+        return;
+    }
+    // Some kernels attach metadata when the datagram is queued. A HELLO
+    // can reach the port between bind and the link starting its first read.
+    if let Err(error) = platform::enable_option(socket) {
+        warn_setup(&error);
+    }
+}
+
 pub(super) fn enable(socket: &UdpSocket) -> Option<PacketInfo> {
     if !matches!(socket.local_addr(), Ok(SocketAddr::V4(addr)) if addr.ip().is_unspecified()) {
         return None;
@@ -22,11 +33,15 @@ pub(super) fn enable(socket: &UdpSocket) -> Option<PacketInfo> {
     match PacketInfo::enable(socket) {
         Ok(info) => Some(info),
         Err(error) => {
-            if !RECEIVE_WARNED.swap(true, Ordering::Relaxed) {
-                tracing::warn!(%error, "Could not enable UDP packet info; using the default reply address");
-            }
+            warn_setup(&error);
             None
         }
+    }
+}
+
+fn warn_setup(error: &io::Error) {
+    if !RECEIVE_WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(%error, "Could not enable UDP packet info; using the default reply address");
     }
 }
 
@@ -127,22 +142,27 @@ mod platform {
 
     pub struct PacketInfo;
 
+    pub fn enable_option(socket: &impl AsRawFd) -> io::Result<()> {
+        let on: libc::c_int = 1;
+        // SAFETY: the socket is live and the option value is a C int.
+        let result = unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::IPPROTO_IP,
+                libc::IP_PKTINFO,
+                ptr::from_ref(&on).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if result == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     impl PacketInfo {
         pub fn enable(socket: &UdpSocket) -> io::Result<Self> {
-            let on: libc::c_int = 1;
-            // SAFETY: the socket is live and the option value is a C int.
-            let result = unsafe {
-                libc::setsockopt(
-                    socket.as_raw_fd(),
-                    libc::IPPROTO_IP,
-                    libc::IP_PKTINFO,
-                    ptr::from_ref(&on).cast(),
-                    size_of::<libc::c_int>() as libc::socklen_t,
-                )
-            };
-            if result == -1 {
-                return Err(io::Error::last_os_error());
-            }
+            enable_option(socket)?;
             Ok(Self)
         }
 
@@ -244,12 +264,28 @@ mod platform {
     const CONTROL_LEN: usize = size_of::<CMSGHDR>() + size_of::<IN_PKTINFO>();
     const _: () = assert!(std::mem::offset_of!(Control, info) == size_of::<CMSGHDR>());
 
-    fn socket_handle(socket: &UdpSocket) -> SOCKET {
+    fn socket_handle(socket: &impl AsRawSocket) -> SOCKET {
         SOCKET(socket.as_raw_socket() as usize)
     }
 
     fn last_error() -> io::Error {
         io::Error::from_raw_os_error(unsafe { WSAGetLastError() }.0)
+    }
+
+    pub fn enable_option(socket: &impl AsRawSocket) -> io::Result<()> {
+        // SAFETY: IP_PKTINFO takes a 32-bit on/off value and the socket is live.
+        let result = unsafe {
+            setsockopt(
+                socket_handle(socket),
+                IPPROTO_IP.0,
+                IP_PKTINFO,
+                Some(&1u32.to_ne_bytes()),
+            )
+        };
+        if result == SOCKET_ERROR {
+            return Err(last_error());
+        }
+        Ok(())
     }
 
     pub struct PacketInfo {
@@ -258,6 +294,7 @@ mod platform {
 
     impl PacketInfo {
         pub fn enable(socket: &UdpSocket) -> io::Result<Self> {
+            enable_option(socket)?;
             let socket = socket_handle(socket);
             let mut receive_msg: LPFN_WSARECVMSG = None;
             let mut written = 0;
@@ -281,12 +318,6 @@ mod platform {
             }
             if written != size_of::<LPFN_WSARECVMSG>() as u32 || receive_msg.is_none() {
                 return Err(io::Error::new(io::ErrorKind::Unsupported, "WSARecvMsg"));
-            }
-            // SAFETY: IP_PKTINFO takes a 32-bit on/off value.
-            if unsafe { setsockopt(socket, IPPROTO_IP.0, IP_PKTINFO, Some(&1u32.to_ne_bytes())) }
-                == SOCKET_ERROR
-            {
-                return Err(last_error());
             }
             Ok(Self { receive_msg })
         }
@@ -420,8 +451,8 @@ mod tests {
     #[tokio::test]
     async fn wildcard_udp_replies_from_the_received_destination() {
         let socket = super::super::bind_stream_socket((Ipv4Addr::UNSPECIFIED, 0).into()).unwrap();
-        let mut host = UdpLink::new(UdpSocket::from_std(socket).unwrap());
-        let port = host.socket.local_addr().unwrap().port();
+        let socket = UdpSocket::from_std(socket).unwrap();
+        let port = socket.local_addr().unwrap().port();
         // Linux makes all of 127/8 local. A plain send there would normally
         // use 127.0.0.1, so the test catches loss of source selection.
         // macOS and Windows need an explicitly configured second address.
@@ -434,10 +465,20 @@ mod tests {
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         client.connect(host_addr).await.unwrap();
 
+        // The first HELLO was queued before the stream or standby link started.
+        client.send(b"hello").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), socket.peek_from(&mut [0; 16]))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut host = UdpLink::new(socket);
+
         // Repeated reads exercise readiness rearming on the same socket.
-        for _ in 0..2 {
+        for queued in [true, false] {
             tokio::time::timeout(Duration::from_secs(2), async {
-                client.send(b"hello").await.unwrap();
+                if !queued {
+                    client.send(b"hello").await.unwrap();
+                }
                 let (peer, datagram) = host.receive().await.unwrap();
                 assert_eq!(peer.addr, Some(client.local_addr().unwrap()));
                 assert_eq!(peer.local_ip, Some(host_ip));
