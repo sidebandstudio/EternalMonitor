@@ -7,11 +7,9 @@
 //! liveness hold and expiry, keyframe-request rate limiting) unit-testable
 //! without sockets.
 
-use std::net::SocketAddr;
-
-use super::link::{LinkId, PeerId};
 use std::time::{Duration, Instant};
 
+use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
     KeyframeRequest, Nack, ReceiverReport, StreamConfig, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE,
@@ -166,6 +164,8 @@ pub struct Actions {
     /// The media target changed (new session or takeover): update
     /// `SharedControl::target_addr` and reset connection stats.
     pub new_target: Option<PeerId>,
+    /// The current session learned its local reply address.
+    pub(super) updated_route: Option<PeerId>,
     /// Ask the encoder for an IDR (new/superseded session, keyframe request,
     /// a client heard again after a hold).
     pub force_idr: bool,
@@ -1069,6 +1069,25 @@ impl Session {
         config: &impl ConfigSource,
         now: Instant,
     ) -> Actions {
+        let message = match message {
+            ControlMessage::Hello2(hello) => {
+                let hello_len = datagram
+                    .map(|(_, len)| len)
+                    .filter(|_| source.link == LinkId::Udp);
+                return self.handle_hello(source, hello, hello_len, config, now);
+            }
+            ControlMessage::Identify(request) => {
+                return self.answer_identify(source, request, config, now);
+            }
+            message @ (ControlMessage::Bye(_)
+            | ControlMessage::KeyframeRequest(_)
+            | ControlMessage::ReceiverReport(_)
+            | ControlMessage::Ping(_)
+            | ControlMessage::InputEvent(_)
+            | ControlMessage::Nack(_)) => message,
+            // Host-outbound types arriving inbound: ignore.
+            _ => return Actions::default(),
+        };
         // HELLO2 is the only message that legitimately carries no session id
         // (it is asking for one). Everything else is authenticated by the id
         // the handshake minted, not just by source IP: an IP is shared by
@@ -1077,39 +1096,34 @@ impl Session {
         // INPUT_EVENT moved the mouse and clicked, a stray RECEIVER_REPORT
         // steered the bitrate, and a late BYE from a superseded session tore
         // down the one that replaced it.
-        if !matches!(
-            message,
-            ControlMessage::Hello2(_) | ControlMessage::Identify(_)
-        ) {
-            match self.active.as_ref() {
-                Some(session)
-                    if session.session_id == header_session_id && !session.awaiting_takeover => {}
-                _ if matches!(message, ControlMessage::Bye(_)) => return Actions::default(),
-                _ => return self.answer_ended(source, header_session_id, now),
+        let session = match self.active.as_mut() {
+            Some(session)
+                if session.session_id == header_session_id && !session.awaiting_takeover =>
+            {
+                session
             }
+            _ if matches!(message, ControlMessage::Bye(_)) => return Actions::default(),
+            _ => return self.answer_ended(source, header_session_id, now),
+        };
+        if !session.peer.same_endpoint(source) {
+            return Actions::default();
         }
-        // Answers over USB stay whole.
-        let hello_len = datagram
-            .map(|(_, len)| len)
-            .filter(|_| source.link == LinkId::Udp);
-        match message {
-            ControlMessage::Hello2(hello) => {
-                self.handle_hello(source, hello, hello_len, config, now)
-            }
-            ControlMessage::Identify(request) => self.answer_identify(source, request, config, now),
-            ControlMessage::Bye(reason) => self.handle_bye(source, reason, now),
-            ControlMessage::KeyframeRequest(request) => self.handle_keyframe(source, request, now),
-            ControlMessage::ReceiverReport(report) => {
-                self.handle_report(source, report, config, now)
-            }
-            ControlMessage::Ping(ping) => self.handle_ping(source, ping, now),
+        let updated_route = session.learn_local_ip(source);
+        let mut actions = match message {
+            ControlMessage::Bye(reason) => self.handle_bye(reason, now),
+            ControlMessage::KeyframeRequest(request) => self.handle_keyframe(request, now),
+            ControlMessage::ReceiverReport(report) => self.handle_report(report, config, now),
+            ControlMessage::Ping(ping) => self.handle_ping(ping, now),
             ControlMessage::InputEvent(event) => {
-                self.handle_input(source, event, datagram.map(|(seq, _)| seq), now)
+                self.handle_input(event, datagram.map(|(seq, _)| seq), now)
             }
-            ControlMessage::Nack(nack) => self.handle_nack(source, nack, now),
-            // Host-outbound types arriving inbound: ignore.
+            ControlMessage::Nack(nack) => self.handle_nack(nack, now),
             _ => Actions::default(),
+        };
+        if !actions.client_lost {
+            actions.updated_route = updated_route;
         }
+        actions
     }
 
     /// Test helper: send as the currently-connected client.
@@ -1125,20 +1139,11 @@ impl Session {
         self.handle_control(source, id, message, config, now)
     }
 
-    fn handle_input(
-        &mut self,
-        source: PeerId,
-        event: InputEvent,
-        msg_seq: Option<u32>,
-        now: Instant,
-    ) -> Actions {
+    fn handle_input(&mut self, event: InputEvent, msg_seq: Option<u32>, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(session) = self.active.as_mut() else {
             return actions;
         };
-        if !session_peer_matches(session, source) {
-            return actions;
-        }
         // Only relay input the client declared it wants to send — a session
         // that connected view-only stays view-only until it re-handshakes.
         if session.info.feature_caps & FEATURE_WANTS_INPUT == 0 {
@@ -1158,13 +1163,12 @@ impl Session {
         actions
     }
 
-    fn handle_nack(&mut self, source: PeerId, nack: Nack, now: Instant) -> Actions {
+    fn handle_nack(&mut self, nack: Nack, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(session) = self.active.as_mut() else {
             return actions;
         };
-        if !session_peer_matches(session, source)
-            || session.peer.link != LinkId::Udp
+        if session.peer.link != LinkId::Udp
             || session.info.feature_caps & FEATURE_SUPPORTS_NACK == 0
             || nack.validate().is_err()
         {
@@ -1177,7 +1181,7 @@ impl Session {
 
     fn handle_hello(
         &mut self,
-        source: PeerId,
+        mut source: PeerId,
         hello: eternal_wire::v2::control::Hello2,
         hello_len: Option<usize>,
         config: &impl ConfigSource,
@@ -1213,19 +1217,23 @@ impl Session {
         // a simultaneous GUI token reset must not issue a new secret to an old token.
         let mut pairing = config.pairing().map(|state| state.lock());
         let token = pairing.as_ref().map_or([0; 16], |state| state.ack_token());
-        if let Some(session) = self.active.as_ref() {
-            if session.peer == source
+        if let Some(session) = self.active.as_mut() {
+            if session.peer.same_endpoint(source)
                 && session.accepted_hello == hello
                 && session.auth_token == token
             {
                 // Exact replay of an accepted handshake. In particular, losing the
                 // first code-based ACK must not require the now-rotated code.
+                let updated_route = session.learn_local_ip(source);
+                source.local_ip = source.local_ip.or(session.peer.local_ip);
                 if let Some(Closed::NotStreaming(state)) = closed {
                     drop(pairing);
-                    return self
-                        .answer_not_streaming(source, state, &hello, hello_len, config, now);
+                    actions =
+                        self.answer_not_streaming(source, state, &hello, hello_len, config, now);
+                } else {
+                    actions.replies.push((source, session.ack.clone()));
                 }
-                actions.replies.push((source, session.ack.clone()));
+                actions.updated_route = updated_route;
                 return actions;
             }
         }
@@ -1250,22 +1258,6 @@ impl Session {
             return self.answer_not_streaming(source, state, &hello, hello_len, config, now);
         }
 
-        // The media target: the client's advertised listen port at its source IP
-        // (normally identical to the source port; 0 = malformed, use the source).
-        let media_target = PeerId {
-            addr: source.addr.map(|addr| {
-                SocketAddr::new(
-                    addr.ip(),
-                    if hello.listen_port != 0 {
-                        hello.listen_port
-                    } else {
-                        addr.port()
-                    },
-                )
-            }),
-            ..source
-        };
-
         if let Some(session) = self.active.as_ref() {
             if session.same_device(source, hello.device_id) {
                 if matches!(session.peer.link, LinkId::Usb { .. }) && source.link == LinkId::Udp {
@@ -1280,6 +1272,9 @@ impl Session {
                 // A different device while one is streaming: reject.
                 info!(peer = %source, "Second client rejected while a session is active");
                 return self.refuse(source, HelloStatus::Busy, &hello, hello_len, config, now);
+            }
+            if session.peer.same_endpoint(source) {
+                source.local_ip = source.local_ip.or(session.peer.local_ip);
             }
         }
 
@@ -1392,21 +1387,20 @@ impl Session {
                 [0; 16]
             },
         );
-        self.active.as_mut().unwrap().ack = ack.clone();
+        let session = self.active.as_mut().unwrap();
+        session.ack = ack.clone();
         actions.replies.push((source, ack));
-        actions.new_target = Some(media_target);
+        actions.new_target = Some(session.media_target());
         actions.force_idr = true;
         actions
     }
 
-    fn handle_bye(&mut self, source: PeerId, reason: ByeReason, now: Instant) -> Actions {
+    fn handle_bye(&mut self, reason: ByeReason, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(session) = self.active.as_mut() else {
             return actions;
         };
-        if !session_peer_matches(session, source) {
-            return actions;
-        }
+        let source = session.peer;
         info!(peer = %source, ?reason, "Client said goodbye");
         if reason == ByeReason::Superseded
             && source.link == LinkId::Udp
@@ -1426,19 +1420,11 @@ impl Session {
         actions
     }
 
-    fn handle_keyframe(
-        &mut self,
-        source: PeerId,
-        request: KeyframeRequest,
-        now: Instant,
-    ) -> Actions {
+    fn handle_keyframe(&mut self, request: KeyframeRequest, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(session) = self.active.as_mut() else {
             return actions;
         };
-        if !session_peer_matches(session, source) {
-            return actions;
-        }
         actions.force_idr = session.heard(Heard::Keyframe, now);
         info!(reason = ?request.reason, "Keyframe request received");
         // Only a client that was told the host takes it asks; anything else
@@ -1481,26 +1467,23 @@ impl Session {
 
     fn handle_report(
         &mut self,
-        source: PeerId,
         report: ReceiverReport,
         config: &impl ConfigSource,
         now: Instant,
     ) -> Actions {
         let mut actions = Actions::default();
         if let Some(session) = self.active.as_mut() {
-            if session_peer_matches(session, source) {
-                actions.force_idr = session.heard(Heard::Report, now);
-                session.last_report = Some(report);
-                session.frames_received |= report.frames_complete > 0;
-                session.frags_received |= report.frags_received > 0;
-                actions.report = Some(report);
-                // ABR only closes the Wi-Fi interval on a current-epoch report.
-                if source.link != LinkId::Udp || report.stream_epoch == config.stream_epoch() {
-                    actions.frames_sent_since_report = session
-                        .frames_sent
-                        .saturating_sub(session.frames_sent_at_report);
-                    session.frames_sent_at_report = session.frames_sent;
-                }
+            actions.force_idr = session.heard(Heard::Report, now);
+            session.last_report = Some(report);
+            session.frames_received |= report.frames_complete > 0;
+            session.frags_received |= report.frags_received > 0;
+            actions.report = Some(report);
+            // ABR only closes the Wi-Fi interval on a current-epoch report.
+            if session.peer.link != LinkId::Udp || report.stream_epoch == config.stream_epoch() {
+                actions.frames_sent_since_report = session
+                    .frames_sent
+                    .saturating_sub(session.frames_sent_at_report);
+                session.frames_sent_at_report = session.frames_sent;
             }
         }
         actions
@@ -1554,28 +1537,17 @@ impl Session {
         actions
     }
 
-    fn handle_ping(
-        &mut self,
-        source: PeerId,
-        ping: eternal_wire::v2::control::Ping,
-        now: Instant,
-    ) -> Actions {
+    fn handle_ping(&mut self, ping: eternal_wire::v2::control::Ping, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(session) = self.active.as_mut() else {
             return actions;
         };
-        if !session_peer_matches(session, source) {
-            return actions;
-        }
         actions.force_idr = session.heard(Heard::Ping, now);
         session.lateness(ping.t1_us, now);
 
         let t2 = crate::clock::host_now_us();
         let session_id = session.session_id;
-        let destination = PeerId {
-            local_ip: session.peer.local_ip,
-            ..source
-        };
+        let destination = session.peer;
         let msg_seq = self.next_msg_seq();
         let pong = ControlMessage::Pong(eternal_wire::v2::control::Pong {
             t1_us: ping.t1_us,
@@ -1809,9 +1781,7 @@ impl Session {
         let Some(ended) = self.ended_for_liveness.as_mut() else {
             return actions;
         };
-        let from_client = ended.session_id == session_id
-            && ended.peer.link == source.link
-            && ended.peer.addr.map(|a| a.ip()) == source.addr.map(|a| a.ip());
+        let from_client = ended.session_id == session_id && ended.peer.same_endpoint(source);
         if !from_client
             || now.saturating_duration_since(ended.ended_at) >= ENDED_REPLY_FOR
             || now.saturating_duration_since(ended.last_sent) < ENDED_REPLY_GAP
@@ -1819,11 +1789,8 @@ impl Session {
             return actions;
         }
         ended.last_sent = now;
-        let destination = PeerId {
-            local_ip: ended.peer.local_ip,
-            ..source
-        };
-        actions.replies.push((destination, ended.goodbye.clone()));
+        ended.peer.local_ip = ended.peer.local_ip.or(source.local_ip);
+        actions.replies.push((ended.peer, ended.goodbye.clone()));
         actions
     }
 
@@ -2250,20 +2217,38 @@ impl ActiveSession {
         if self.info.device_id != 0 && device_id != 0 {
             self.info.device_id == device_id
         } else {
-            session_peer_matches(self, source)
+            // Older clients report no device ID and may reconnect from a new port.
+            self.peer.link == source.link
+                && self.peer.addr.map(|a| a.ip()) == source.addr.map(|a| a.ip())
         }
     }
-}
 
-fn session_peer_matches(session: &ActiveSession, source: PeerId) -> bool {
-    session.peer.link == source.link
-        && session.peer.addr.map(|a| a.ip()) == source.addr.map(|a| a.ip())
+    fn learn_local_ip(&mut self, source: PeerId) -> Option<PeerId> {
+        if self.peer.local_ip.is_none() {
+            self.peer.local_ip = Some(source.local_ip?);
+            return Some(self.media_target());
+        }
+        None
+    }
+
+    fn media_target(&self) -> PeerId {
+        // A zero advertised port leaves media on the HELLO's source port.
+        let mut target = self.peer;
+        if let Some(addr) = target.addr.as_mut() {
+            let port = self.accepted_hello.listen_port;
+            if port != 0 {
+                addr.set_port(port);
+            }
+        }
+        target
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use eternal_wire::v2::control::{Hello2, KeyframeReason, CAP_DECODE_H264};
+    use std::net::SocketAddr;
 
     struct TestConfig;
 
@@ -4171,6 +4156,87 @@ mod tests {
     }
 
     #[test]
+    fn accepted_pairing_hello_replays_and_learns_the_local_ip() {
+        let config = pair_config(true);
+        let mut session = Session::new(10);
+        let peer = addr([192, 0, 2, 1], 50001);
+        let routed = PeerId {
+            local_ip: Some([192, 0, 2, 2].into()),
+            ..peer
+        };
+        let mut hello = pair_hello(1);
+        hello.pairing_code = config.0.lock().code();
+        let now = Instant::now();
+        let accepted = pair_send(&mut session, &config, peer, hello.clone(), now);
+        assert_eq!(pair_ack(&accepted).status, HelloStatus::Ok);
+        assert_ne!(config.0.lock().code(), hello.pairing_code);
+
+        let other_port = pair_send(
+            &mut session,
+            &config,
+            addr([192, 0, 2, 1], 50002),
+            hello.clone(),
+            now,
+        );
+        assert_eq!(pair_ack(&other_port).status, HelloStatus::Unauthorized);
+        let replay = pair_send(&mut session, &config, routed, hello.clone(), now);
+        assert_eq!(
+            replay.replies,
+            vec![(routed, accepted.replies[0].1.clone())]
+        );
+        assert!(replay.new_target.is_none());
+        assert_eq!(
+            replay.updated_route,
+            Some(PeerId {
+                local_ip: routed.local_ip,
+                ..accepted.new_target.unwrap()
+            })
+        );
+        assert_eq!(session.peer(), Some(routed));
+        assert_eq!(session.session_id(), Some(pair_ack(&accepted).session_id));
+
+        let replay = pair_send(&mut session, &config, peer, hello, now);
+        assert_eq!(
+            replay.replies,
+            vec![(routed, accepted.replies[0].1.clone())]
+        );
+        assert!(replay.updated_route.is_none());
+    }
+
+    #[test]
+    fn session_control_learns_and_keeps_the_local_ip() {
+        let mut session = Session::new(1234);
+        let now = Instant::now();
+        let peer = addr([192, 0, 2, 1], 50000);
+        let routed = PeerId {
+            local_ip: Some([192, 0, 2, 2].into()),
+            ..peer
+        };
+        datagram(&mut session, peer, 0, identified_hello(1, 77), now);
+        let id = session.session_id().unwrap();
+
+        let wrong_port = PeerId {
+            addr: Some(([192, 0, 2, 1], 50001).into()),
+            ..routed
+        };
+        assert!(datagram(&mut session, wrong_port, id, ping(), now)
+            .replies
+            .is_empty());
+        assert_eq!(session.peer(), Some(peer));
+
+        let promoted = datagram(&mut session, routed, id, ping(), now);
+        assert_eq!(promoted.replies[0].0, routed);
+        assert_eq!(promoted.updated_route, Some(routed));
+        assert!(promoted.new_target.is_none());
+        assert_eq!(session.session_id(), Some(id));
+
+        let missing = datagram(&mut session, peer, id, ping(), now);
+        assert_eq!(missing.replies[0].0, routed);
+        assert!(missing.updated_route.is_none());
+        assert_eq!(session.peer(), Some(routed));
+    }
+
+    #[test]
     fn pairing_required_code_rotation_retry_token_and_regeneration() {
         let config = pair_config(true);
         let mut session = Session::new(10);
@@ -5128,13 +5194,10 @@ mod tests {
         let answer = late(&mut session, peer, id, report(1), 1_000);
         assert_eq!(answer, vec![(peer, goodbye.clone())]);
         assert!(late(&mut session, peer, id, report(1), 1_900).is_empty());
-        // Another port on the same iPad is the same client.
+        // Only the endpoint that established the session gets its goodbye.
         let other_port = addr([10, 0, 0, 5], 50001);
         let ping = ControlMessage::Ping(eternal_wire::v2::control::Ping { t1_us: 1 });
-        assert_eq!(
-            late(&mut session, other_port, id, ping.clone(), 2_000),
-            vec![(other_port, goodbye.clone())]
-        );
+        assert!(late(&mut session, other_port, id, ping.clone(), 2_000).is_empty());
         // Another address, another session id, or the client's own goodbye.
         assert!(late(
             &mut session,

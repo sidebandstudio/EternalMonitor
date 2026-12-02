@@ -1,19 +1,54 @@
 //! Preserve the local IPv4 address of a UDP flow on a wildcard socket.
 //! Use Tokio's readiness even when the individual I/O calls go to the OS.
 
+use std::collections::VecDeque;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parking_lot::Mutex;
 use tokio::io::Interest;
 use tokio::net::UdpSocket;
 
 use super::link::PeerId;
 
-pub(super) use platform::PacketInfo;
-
 static RECEIVE_WARNED: AtomicBool = AtomicBool::new(false);
 static SEND_WARNED: AtomicBool = AtomicBool::new(false);
+const REJECTED_ROUTE_LIMIT: usize = 64;
+
+pub(super) struct PacketInfo {
+    receiver: platform::PacketInfo,
+    // Each socket remembers a bounded set of source addresses it cannot
+    // use for particular peers. A new bind starts with a clean cache.
+    rejected_routes: Mutex<VecDeque<(SocketAddrV4, Ipv4Addr)>>,
+}
+
+impl PacketInfo {
+    fn try_send_from(
+        &self,
+        destination: SocketAddrV4,
+        source: Ipv4Addr,
+        send: impl FnOnce() -> io::Result<usize>,
+    ) -> Option<io::Result<usize>> {
+        let route = (destination, source);
+        let mut rejected = self.rejected_routes.lock();
+        if rejected.contains(&route) {
+            return None;
+        }
+        let result = send();
+        if result.as_ref().is_err_and(|error| {
+            error
+                .raw_os_error()
+                .is_some_and(|code| platform::SOURCE_ERRORS.contains(&code))
+        }) {
+            if rejected.len() == REJECTED_ROUTE_LIMIT {
+                rejected.pop_front();
+            }
+            rejected.push_back(route);
+        }
+        Some(result)
+    }
+}
 
 pub(super) fn configure_before_bind(socket: &socket2::Socket, address: SocketAddr) {
     if !matches!(address, SocketAddr::V4(addr) if addr.ip().is_unspecified()) {
@@ -30,8 +65,11 @@ pub(super) fn enable(socket: &UdpSocket) -> Option<PacketInfo> {
     if !matches!(socket.local_addr(), Ok(SocketAddr::V4(addr)) if addr.ip().is_unspecified()) {
         return None;
     }
-    match PacketInfo::enable(socket) {
-        Ok(info) => Some(info),
+    match platform::PacketInfo::enable(socket) {
+        Ok(receiver) => Some(PacketInfo {
+            receiver,
+            rejected_routes: Mutex::default(),
+        }),
         Err(error) => {
             warn_setup(&error);
             None
@@ -51,7 +89,7 @@ pub(super) async fn receive(
     buffer: &mut [u8],
 ) -> io::Result<(usize, PeerId)> {
     let received = socket
-        .async_io(Interest::READABLE, || info.receive(socket, buffer))
+        .async_io(Interest::READABLE, || info.receiver.receive(socket, buffer))
         .await;
     match received {
         Ok((len, addr, local_ip)) => {
@@ -88,10 +126,17 @@ pub(super) fn try_send(
     addr: SocketAddr,
     datagram: &[u8],
 ) -> io::Result<usize> {
-    if let (Some(_), Some(local_ip), SocketAddr::V4(destination)) = (info, local_ip, addr) {
-        let sent = socket.try_io(Interest::WRITABLE, || {
-            platform::send(socket, destination, local_ip, datagram)
-        });
+    let pinned = match (info, local_ip, addr) {
+        (Some(info), Some(local_ip), SocketAddr::V4(destination)) => {
+            info.try_send_from(destination, local_ip, || {
+                socket.try_io(Interest::WRITABLE, || {
+                    platform::send(socket, destination, local_ip, datagram)
+                })
+            })
+        }
+        _ => None,
+    };
+    if let Some(sent) = pinned {
         match sent {
             Ok(_) => return sent,
             Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => return sent,
@@ -142,6 +187,8 @@ mod platform {
     };
 
     pub struct PacketInfo;
+
+    pub(super) const SOURCE_ERRORS: [i32; 2] = [libc::EINVAL, libc::EADDRNOTAVAIL];
 
     pub fn enable_option(socket: &impl AsRawFd) -> io::Result<()> {
         let on: libc::c_int = 1;
@@ -252,7 +299,8 @@ mod platform {
     use windows::Win32::Networking::WinSock::{
         setsockopt, WSAGetLastError, WSAIoctl, WSASendMsg, AF_INET, CMSGHDR, IN_ADDR, IN_ADDR_0,
         IN_PKTINFO, IPPROTO_IP, IP_PKTINFO, LPFN_WSARECVMSG, SIO_GET_EXTENSION_FUNCTION_POINTER,
-        SOCKADDR_IN, SOCKET, SOCKET_ERROR, WSABUF, WSAID_WSARECVMSG, WSAMSG,
+        SOCKADDR_IN, SOCKET, SOCKET_ERROR, WSABUF, WSAEADDRNOTAVAIL, WSAEINVAL, WSAID_WSARECVMSG,
+        WSAMSG,
     };
 
     #[repr(C)]
@@ -272,6 +320,8 @@ mod platform {
     fn last_error() -> io::Error {
         io::Error::from_raw_os_error(unsafe { WSAGetLastError() }.0)
     }
+
+    pub(super) const SOURCE_ERRORS: [i32; 2] = [WSAEINVAL.0, WSAEADDRNOTAVAIL.0];
 
     pub fn enable_option(socket: &impl AsRawSocket) -> io::Result<()> {
         // SAFETY: IP_PKTINFO takes a 32-bit on/off value and the socket is live.
@@ -448,6 +498,52 @@ mod tests {
     use super::*;
     use crate::transport::link::{Link, UdpLink};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn rejected_source_is_skipped_for_that_peer_on_the_same_socket() {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+        let info = enable(&socket).unwrap();
+        let source = Ipv4Addr::LOCALHOST;
+        let other_source = Ipv4Addr::new(192, 0, 2, 1);
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let SocketAddr::V4(peer) = receiver.local_addr().unwrap() else {
+            unreachable!();
+        };
+        let other_peer = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), peer.port());
+
+        for (peer, code) in [peer, other_peer].into_iter().zip(platform::SOURCE_ERRORS) {
+            let attempt =
+                info.try_send_from(peer, source, || Err(io::Error::from_raw_os_error(code)));
+            assert_eq!(attempt.unwrap().unwrap_err().raw_os_error(), Some(code));
+            assert!(info
+                .try_send_from(peer, source, || panic!("repeated failed send"))
+                .is_none());
+            let transient =
+                info.try_send_from(peer, other_source, || Err(io::ErrorKind::WouldBlock.into()));
+            assert_eq!(
+                transient.unwrap().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            assert_eq!(
+                info.try_send_from(peer, other_source, || Ok(1))
+                    .unwrap()
+                    .unwrap(),
+                1
+            );
+        }
+
+        socket.writable().await.unwrap();
+        assert_eq!(
+            try_send(&socket, &Some(info), Some(source), peer.into(), b"reply").unwrap(),
+            5
+        );
+        let mut bytes = [0; 16];
+        let n = tokio::time::timeout(Duration::from_secs(2), receiver.recv(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&bytes[..n], b"reply");
+    }
 
     #[tokio::test]
     async fn wildcard_udp_replies_from_the_received_destination() {

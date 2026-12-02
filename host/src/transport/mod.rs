@@ -1131,6 +1131,12 @@ fn abr_session_started(abr: &mut AbrController, on: LinkId) {
     abr.new_session((on != LinkId::Udp).then(link::tunnel_congestion_drops));
 }
 
+fn update_media_route(shared: &SharedControl, updated_route: Option<PeerId>) {
+    if let Some(target) = updated_route {
+        *shared.target_addr.lock() = target;
+    }
+}
+
 /// Carries out everything the session decided. Every path that feeds the
 /// session ends here, so none can drop a decision: a NACK served while a
 /// frame was paced once sent only its repair, and lost the IDR of a session
@@ -1143,6 +1149,7 @@ async fn act(
     config: &impl ConfigSource,
     supervisor: &StreamSupervisor,
 ) {
+    update_media_route(shared, actions.updated_route);
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
         state.fault.clear();
@@ -1725,6 +1732,7 @@ mod tests {
             .encode_into(&mut original);
             state.retransmit_ring.insert(1, frame_seq, vec![original]);
         }
+        let target_addr = std::sync::Arc::clone(&shared.target_addr);
         let pacing = tokio::spawn(async move {
             let config = SharedConfigSource {
                 shared: &shared,
@@ -1789,12 +1797,16 @@ mod tests {
                 .unwrap();
         }
         let deferred = pacing.await.unwrap();
+        let target = *target_addr.lock();
+        assert_eq!(target.addr, Some(peer));
+        assert_eq!(target.local_ip, Some(std::net::Ipv4Addr::LOCALHOST));
         assert_eq!(deferred.len(), pending.len());
         for (event, expected) in deferred.into_iter().zip(pending) {
             let LinkEvent::Datagram(source, bytes) = event else {
                 panic!("unexpected disconnect");
             };
-            assert_eq!(source, PeerId::udp(peer));
+            assert_eq!(source.addr, Some(peer));
+            assert_eq!(source.local_ip, Some(std::net::Ipv4Addr::LOCALHOST));
             assert_eq!(parse_control(&bytes).unwrap().1, expected);
         }
     }
