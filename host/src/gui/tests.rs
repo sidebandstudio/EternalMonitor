@@ -370,7 +370,7 @@ fn update_tick_uses_logic_only_when_eframe_skips_the_ui() {
 #[test]
 fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
     let mut snap = StatsSnapshot::take();
-    snap.pipeline_running = true;
+    snap.stream_status = Some(StreamStatus::Running);
     let mut client = ClientSnapshot {
         info: Some(ClientInfo {
             device_name: "iPad".into(),
