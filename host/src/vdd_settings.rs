@@ -541,6 +541,19 @@ pub fn best_offered(requested: VddMode, offered: &[(u32, u32)]) -> Option<(u32, 
 /// `gpu` is the DXGI adapter description the driver matches its render
 /// adapter by; without it the driver chooses.
 pub fn render(modes: &[VddMode], gpu: Option<&str>) -> String {
+    render_with(modes, gpu, false)
+}
+
+/// The driver's own log at its default level, for Windows 10 only, so the
+/// host can read why Windows added no monitor (`crate::vdd_driver_log`).
+/// The driver reads `<logging>` anywhere in the file when it starts. Only
+/// the host's whole-file write has it: the next whole write without it, as
+/// on Windows 11, drops it.
+const DRIVER_LOG: &str = "    <options>\n        <logging>true</logging>\n    </options>\n";
+
+/// [`render`], with the driver's own log on when `driver_log` is set.
+/// Without it, the bytes are exactly [`render`]'s, as 0.3.6 wrote them.
+pub fn render_with(modes: &[VddMode], gpu: Option<&str>, driver_log: bool) -> String {
     let global_refresh = modes.first().map_or(60, |m| m.refresh_hz);
     let mut xml = String::with_capacity(512);
     xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -565,6 +578,9 @@ pub fn render(modes: &[VddMode], gpu: Option<&str>) -> String {
     }
     xml.push_str("    </resolutions>\n");
     xml.push_str(CURSOR);
+    if driver_log {
+        xml.push_str(DRIVER_LOG);
+    }
     xml.push_str("</vdd_settings>\n");
     xml
 }
@@ -826,6 +842,23 @@ pub enum RegValue {
 /// The settings folder the driver uses without `VDDPATH`, and the one this
 /// host writes to.
 const DRIVER_FOLDER: &str = r"C:\VirtualDisplayDriver";
+
+/// The driver's folder, where it reads its settings and writes its log: its
+/// `VDDPATH` when set, else `C:\VirtualDisplayDriver`. None when `VDDPATH`
+/// couldn't be read, or is empty.
+pub fn driver_folder(vddpath: &RegValue) -> Option<std::path::PathBuf> {
+    match vddpath {
+        RegValue::Absent => Some(DRIVER_FOLDER.into()),
+        RegValue::Present(path) if !path.trim().is_empty() => Some(path.trim().into()),
+        _ => None,
+    }
+}
+
+/// [`driver_folder`] for this PC now.
+#[cfg(windows)]
+pub fn driver_folder_now() -> Option<std::path::PathBuf> {
+    driver_folder(&registry_value("VDDPATH", true))
+}
 
 /// The cursor values the driver reads from its registry key before the
 /// file (`EnabledQuery`, `GetIntegerSetting`).
@@ -1417,6 +1450,19 @@ pub fn write_with_pin(
     modes: &[VddMode],
     wanted: Option<&str>,
 ) -> io::Result<PinOutcome> {
+    write_with_pin_logged(path, record, owned, modes, wanted, false)
+}
+
+/// [`write_with_pin`], with the driver's own log on when `driver_log` is
+/// set ([`render_with`]): on Windows 10 only.
+pub fn write_with_pin_logged(
+    path: &Path,
+    record: &Path,
+    owned: bool,
+    modes: &[VddMode],
+    wanted: Option<&str>,
+    driver_log: bool,
+) -> io::Result<PinOutcome> {
     let (named, legacy) = match read_settings(path) {
         Ok((current, legacy)) => match named_gpu(&current) {
             Ok(named) => (named, legacy),
@@ -1434,7 +1480,11 @@ pub fn write_with_pin(
         PinChange::Write(card) => (Some(card), PinOutcome::Named),
         PinChange::Reset => (None, PinOutcome::Reset),
     };
-    let write = || write_settings(path, legacy, || write_to(path, modes, name.as_deref()));
+    let write = || {
+        write_settings(path, legacy, || {
+            write_to_with(path, modes, name.as_deref(), driver_log)
+        })
+    };
     match outcome {
         PinOutcome::Named => record_around(record, name.as_deref(), &ours, write)?,
         PinOutcome::Reset => record_around(record, None, &ours, write)?,
@@ -1707,11 +1757,21 @@ fn write_settings(
 /// Write atomically (tmp + rename) so the driver never reads a torn file.
 /// Creates the directory if the driver hasn't made it yet.
 pub fn write_to(path: &Path, modes: &[VddMode], gpu: Option<&str>) -> io::Result<()> {
+    write_to_with(path, modes, gpu, false)
+}
+
+/// [`write_to`], with the driver's own log on when `driver_log` is set.
+fn write_to_with(
+    path: &Path,
+    modes: &[VddMode],
+    gpu: Option<&str>,
+    driver_log: bool,
+) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "settings path has no parent")
     })?;
     std::fs::create_dir_all(parent)?;
-    replace(path, &render(modes, gpu))
+    replace(path, &render_with(modes, gpu, driver_log))
 }
 
 /// The new contents reach the disk before they replace the file, so an
@@ -3981,5 +4041,84 @@ mod tests {
         assert_eq!(utc_date(at(951_868_800)), "20000301");
         assert_eq!(utc_date(at(1_709_251_199)), "20240229");
         assert_eq!(utc_date(at(1_794_096_000)), "20261108");
+    }
+
+    /// Windows 11 writes the bytes 0.3.6 wrote. The fixtures are the output
+    /// of 0.3.6's `render`, built on its own from the release candidate
+    /// before this change (base 7984d165), for these modes and cards.
+    #[test]
+    fn the_file_is_the_one_0_3_6_wrote_without_the_driver_log() {
+        let modes = [
+            (2420, 1668, 120),
+            (2420, 1668, 60),
+            (1920, 1080, 60),
+            (1600, 1200, 60),
+        ]
+        .map(|(width, height, refresh_hz)| VddMode {
+            width,
+            height,
+            refresh_hz,
+        });
+        // A Windows checkout may turn the fixtures' line ends into CRLF.
+        let fixture = |text: &str| text.replace("\r\n", "\n");
+        let none = fixture(include_str!(
+            "../tests/fixtures/vdd_settings-0.3.6-render.xml"
+        ));
+        let gpu = fixture(include_str!(
+            "../tests/fixtures/vdd_settings-0.3.6-render-gpu.xml"
+        ));
+        let card = "NVIDIA GeForce RTX 3060 & <Co>";
+        assert_eq!(render(&modes, None), none);
+        assert_eq!(render_with(&modes, None, false), none);
+        assert_eq!(render(&modes, Some(card)), gpu);
+        assert_eq!(render_with(&modes, Some(card), false), gpu);
+    }
+
+    /// Windows 10 only: the driver's own log is one `<options><logging>`
+    /// block in the host's whole-file write, and everything else is byte for
+    /// byte the file every other Windows gets. The next write without it
+    /// drops it.
+    #[test]
+    fn the_driver_log_block_is_the_only_difference() {
+        let modes = modes_for_client(1668, 2420, 120);
+        for gpu in [None, Some("NVIDIA GeForce RTX 3060")] {
+            let plain = render(&modes, gpu);
+            assert!(!plain.contains("logging"));
+            let logged = render_with(&modes, gpu, true);
+            assert_eq!(logged.replace(DRIVER_LOG, ""), plain);
+            assert!(logged.ends_with(&format!("{DRIVER_LOG}</vdd_settings>\n")));
+            assert!(!logged.contains("debuglogging"), "the default level only");
+            assert_eq!(named_gpu(&logged), named_gpu(&plain));
+            assert_eq!(cursor_set_by(&logged), cursor_set_by(&plain));
+        }
+        let dir = temp_dir("vdd-settings-driver-log-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vdd_settings.xml");
+        let record = dir.join("pins.txt");
+        write_with_pin_logged(&path, &record, true, &modes, None, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            render_with(&modes, None, true)
+        );
+        write_with_pin(&path, &record, true, &modes, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            render(&modes, None)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_drivers_folder_follows_vddpath() {
+        assert_eq!(
+            driver_folder(&RegValue::Absent),
+            Some(std::path::PathBuf::from(DRIVER_FOLDER))
+        );
+        assert_eq!(
+            driver_folder(&RegValue::Present(r"D:\VDD".into())),
+            Some(std::path::PathBuf::from(r"D:\VDD"))
+        );
+        assert_eq!(driver_folder(&RegValue::Present(" ".into())), None);
+        assert_eq!(driver_folder(&RegValue::Failed), None);
     }
 }

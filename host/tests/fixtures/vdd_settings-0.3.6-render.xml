@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vdd_settings>
+    <monitors>
+        <count>1</count>
+    </monitors>
+    <global>
+        <g_refresh_rate>120</g_refresh_rate>
+    </global>
+    <resolutions>
+        <resolution>
+            <width>2420</width>
+            <height>1668</height>
+            <refresh_rate>120</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>2420</width>
+            <height>1668</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1920</width>
+            <height>1080</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1600</width>
+            <height>1200</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+    </resolutions>
+    <cursor>
+        <HardwareCursor>true</HardwareCursor>
+        <CursorMaxY>128</CursorMaxY>
+        <CursorMaxX>128</CursorMaxX>
+        <AlphaCursorSupport>true</AlphaCursorSupport>
+        <XorCursorSupportLevel>2</XorCursorSupportLevel>
+    </cursor>
+</vdd_settings>
