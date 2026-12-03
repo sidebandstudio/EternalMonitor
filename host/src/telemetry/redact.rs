@@ -148,14 +148,10 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     // the driver's log it reads (vdd_driver_log.rs). Keys no other line
     // uses, so no other line's values are kept by them.
     "win10_start",
-    "win10_attempt",
-    "win10_attempts",
-    "win10_retry",
-    "win10_disable",
+    "win10_try",
+    "win10_policy",
     "win10_waited_ms",
     "win10_uptime_s",
-    "win10_enables",
-    "win10_dispatch",
     "vdd_log",
     "vdd_log_adapter",
     "vdd_log_adapter_status",
@@ -2058,26 +2054,23 @@ mod tests {
                 "INFO The stream's transport loop moved again phase=input stalled_ms=2750",
             ),
             (
-                "no_monitor",
-                "INFO Second screen start before Windows 11: win10_start=no_monitor \
-                 win10_attempts=2 win10_retry=ran win10_disable=ok win10_waited_ms=10400 \
-                 win10_uptime_s=5321 win10_enables=3 win10_dispatch=ran vdd_log=found vdd_log_adapter=init_failed \
-                 vdd_log_adapter_status=0xc00000bb vdd_log_monitor=none \
-                 vdd_log_monitor_status=none vdd_log_iddcx=0x1500",
+                "retry_next",
+                "INFO Second screen start before Windows 11: win10_start=no_monitor win10_try=1 \
+                 win10_policy=retry_next win10_waited_ms=10400 win10_uptime_s=5321 vdd_log=found \
+                 vdd_log_adapter=init_failed vdd_log_adapter_status=0xc00000bb \
+                 vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=0x1500",
             ),
             (
-                "skipped_disable_failed",
-                "INFO Second screen start before Windows 11: win10_start=no_monitor \
-                 win10_attempts=1 win10_retry=skipped_disable_failed win10_disable=not_off \
-                 win10_waited_ms=10400 win10_uptime_s=none win10_enables=1 win10_dispatch=not_run \
-                 vdd_log=user_setting \
+                "not_written",
+                "INFO Second screen start before Windows 11: win10_start=attached win10_try=2 \
+                 win10_policy=none win10_waited_ms=240 win10_uptime_s=none vdd_log=not_written \
                  vdd_log_adapter=unknown vdd_log_adapter_status=none vdd_log_monitor=none \
                  vdd_log_monitor_status=none vdd_log_iddcx=unknown",
             ),
             (
                 "attempted",
                 "WARN Virtual display failure snapshot device=no_monitor render=unknown \
-                 win10_attempt=1 vdd_log=no_start vdd_log_adapter=pending \
+                 win10_try=1 vdd_log=partial vdd_log_adapter=pending \
                  vdd_log_adapter_status=unparsed vdd_log_monitor=attempted \
                  vdd_log_monitor_status=0xc0000001 vdd_log_iddcx=0x1500",
             ),
@@ -2102,7 +2095,7 @@ mod tests {
         let new = DIAGNOSTIC_KEYS
             .iter()
             .filter(|key| key.starts_with("win10_") || key.starts_with("vdd_log"));
-        assert_eq!(new.count(), 15);
+        assert_eq!(new.count(), 11);
         assert!(!DIAGNOSTIC_KEYS.contains(&"monitor"));
         let names = maria();
         assert_eq!(
@@ -2113,11 +2106,6 @@ mod tests {
             redact("INFO Capture using adapter adapter=maria GPU", &names),
             "INFO Capture using adapter adapter=maria GPU",
             "kept in 0.3.6 too"
-        );
-        assert_eq!(
-            redact("win10_start=ended maria", &names),
-            "win10_start=ended maria",
-            "the value runs to the next field"
         );
         assert_eq!(
             redact("note=maria win10_start=ended", &names),

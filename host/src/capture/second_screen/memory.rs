@@ -962,7 +962,7 @@ mod tests {
         note_windows, notice_failure, remembered_failure, retries_later, set_facts,
         set_task_health, start_proving, windows_notice, windows_unsupported, Driver, Failure, Step,
         TurnedOn, BLOCKED_EXTEND_RETRY, EXTEND_TIMEOUT, PANEL_LOST_BEFORE, PROVE_TIMEOUT,
-        WINDOWS_10, WINDOWS_10_FAILED, WINDOWS_10_IPAD_NOTICE, WINDOWS_10_RESTART_GAP,
+        WINDOWS_10, WINDOWS_10_FAILED, WINDOWS_10_IPAD_NOTICE,
     };
     use super::*;
     use crate::capture::tests::{connect_viewer, hybrid_laptop, refuse_moved_mirror, NVIDIA};
@@ -2767,10 +2767,8 @@ mod tests {
         }
 
         fn device(&self) -> Option<crate::vdd_device::DeviceState> {
-            if !self.on() {
-                return Some(crate::vdd_device::DeviceState::Problem(22));
-            }
-            (self.start == Start::NoMonitor).then_some(crate::vdd_device::DeviceState::NoMonitor)
+            (self.start == Start::NoMonitor && self.on())
+                .then_some(crate::vdd_device::DeviceState::NoMonitor)
         }
 
         fn report(&self, _failure: Failure) {
@@ -2837,6 +2835,12 @@ mod tests {
             let (memory, start) = app_run(&path, Duration::ZERO);
             let shared = second_screen_with(memory);
             note_windows(&shared, Some(19045), false, true);
+            // The app run's first start with no monitor is tried again at
+            // the next connection (second_screen.rs): this is the second.
+            shared
+                .vdd_worker
+                .windows_10_no_monitor
+                .store(1, std::sync::atomic::Ordering::Relaxed);
             connect_viewer(&shared);
             // No monitor is what Windows 10 does: no more specific cause.
             let driver = match how {
@@ -2860,22 +2864,11 @@ mod tests {
                 log.contains("couldn't start on Windows 10"),
                 "{how:?}: {log}"
             );
-            // No monitor turns the device off and on once more first.
-            let enables = if matches!(how, Start::NoMonitor) {
-                2
-            } else {
-                1
-            };
-            assert_eq!(driver.display.enables.get(), enables, "{how:?}");
+            assert_eq!(driver.display.enables.get(), 1, "{how:?}");
             let failed = driver.now();
             let waited = failed - start;
             match how {
-                // Two short waits around the restart's gap.
-                Start::NoMonitor => assert!(
-                    waited > WINDOWS_10_RESTART_GAP
-                        && waited < ATTACH_TIMEOUT + WINDOWS_10_RESTART_GAP,
-                    "{waited:?}"
-                ),
+                Start::NoMonitor => assert!(waited < ATTACH_TIMEOUT, "{waited:?}"),
                 Start::TimesOut => assert!(waited >= ATTACH_TIMEOUT, "{waited:?}"),
                 _ => {}
             }
@@ -2921,7 +2914,7 @@ mod tests {
                 "{how:?}: {log}"
             );
             assert!(windows_notice(&shared, soon), "{how:?}");
-            assert_eq!(driver.display.enables.get(), enables, "{how:?}: no Enable");
+            assert_eq!(driver.display.enables.get(), 1, "{how:?}: no Enable");
 
             // Once 0.3.4 would try again, the second screen is tried, and
             // streams.

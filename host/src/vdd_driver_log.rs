@@ -78,9 +78,10 @@ pub struct DriverLog {
     /// `found`, `missing` (no log folder or file: logging off, or another
     /// folder), `unreadable` (it exists, and couldn't be read), `empty`
     /// (nothing new since the Enable), or `no_start` (new lines, but no
-    /// driver start); or, when the host didn't turn the log on for the
-    /// start, why not: `custom_path` (the driver reads another folder),
-    /// `user_setting` (the file has its owner's `<logging>`), `write_failed`.
+    /// driver start), or `partial` (read from the newest file found, while
+    /// some entries or their details couldn't be read); or `not_written`:
+    /// the host left the settings file to the user's modes, or couldn't
+    /// write it, so it didn't turn the log on for the start.
     pub read: &'static str,
     pub adapter: Step,
     pub monitor: Monitor,
@@ -89,11 +90,6 @@ pub struct DriverLog {
 }
 
 impl DriverLog {
-    /// The driver's folder couldn't be read (`VDDPATH`).
-    pub fn unread_folder() -> Self {
-        Self::unread("unreadable")
-    }
-
     /// Nothing read, for this reason (`vdd_log`).
     pub fn unread(read: &'static str) -> Self {
         Self {
@@ -166,7 +162,9 @@ impl NoFile {
 /// its length.
 /// With none found, it is missing, unless an entry or its details couldn't
 /// be read: then it may be there, and is unreadable.
-fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
+/// Found with an entry or its details unread, it is `partial`: a newer
+/// file may be among those.
+fn newest(folder: &Path) -> Result<(PathBuf, u64, bool), NoFile> {
     let entries = std::fs::read_dir(folder).map_err(|error| NoFile::of(&error))?;
     let mut failed = false;
     let mut best: Option<(Option<std::time::SystemTime>, PathBuf, u64)> = None;
@@ -187,7 +185,9 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
         if !meta.is_file() {
             continue;
         }
-        let candidate = (meta.modified().ok(), entry.path(), meta.len());
+        let modified = meta.modified().ok();
+        failed |= modified.is_none();
+        let candidate = (modified, entry.path(), meta.len());
         if best
             .as_ref()
             .is_none_or(|b| (&candidate.0, &candidate.1) > (&b.0, &b.1))
@@ -196,7 +196,7 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
         }
     }
     match best {
-        Some((_, path, len)) => Ok((path, len)),
+        Some((_, path, len)) => Ok((path, len, failed)),
         None if failed => Err(NoFile::Unreadable),
         None => Err(NoFile::Missing),
     }
@@ -205,7 +205,7 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
 /// The driver's log in `folder` now, to read what an Enable adds after it.
 pub fn mark(folder: &Path) -> Mark {
     match newest(folder) {
-        Ok((file, len)) => Mark {
+        Ok((file, len, _)) => Mark {
             file: Some(file),
             len,
         },
@@ -217,7 +217,7 @@ pub fn mark(folder: &Path) -> Mark {
 /// file, or the whole of a newer one (a new day). At most [`MOST_READ`], the
 /// end of it, and only whole lines.
 pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
-    let (file, len) = match newest(folder) {
+    let (file, len, partial) = match newest(folder) {
         Ok(newest) => newest,
         Err(NoFile::Missing) => return DriverLog::unread("missing"),
         Err(NoFile::Unreadable) => return DriverLog::unread("unreadable"),
@@ -230,7 +230,7 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     let from = start.max(len.saturating_sub(MOST_READ));
     // From inside a line (the end of the file was mid-line at the mark, or
     // the read is cut to its end): the rest of that line is not a line.
-    match read_from(&file, from.saturating_sub(1)) {
+    let read = match read_from(&file, from.saturating_sub(1)) {
         Ok(bytes) if from == 0 => parse(&whole_lines(&String::from_utf8_lossy(&bytes), false)),
         Ok(bytes) => {
             let mid_line = bytes.first() != Some(&b'\n');
@@ -241,6 +241,14 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
             NoFile::Missing => "missing",
             NoFile::Unreadable => "unreadable",
         }),
+    };
+    if partial {
+        DriverLog {
+            read: "partial",
+            ..read
+        }
+    } else {
+        read
     }
 }
 

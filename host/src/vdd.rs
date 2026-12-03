@@ -68,43 +68,6 @@ enum TaskOutcome {
 /// found, or why there is none.
 pub(crate) type EnableReport = Result<crate::vdd_device::DeviceState, &'static str>;
 
-/// Whether a request's scheduled task ran: started in Task Scheduler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dispatch {
-    /// Task Scheduler started it.
-    Ran,
-    /// No task started: the gate refused or skipped it, the caller's check
-    /// ended it on its turn, the display guard kept the display as it was,
-    /// or the wrapper stopped before `Run()` (a disabled task, an earlier
-    /// instance that did not finish, missing tasks).
-    NotRun,
-    /// The wrapper can't say: it was stopped while it waited, or failed
-    /// with an error this host doesn't know.
-    Unknown,
-}
-
-/// What the task wrapper's error says about whether it started the task
-/// (`vdd_task.ps1`): its errors before `Run()` and after it are distinct.
-#[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
-fn dispatch_from_stderr(stderr: &str) -> Dispatch {
-    let stderr = stderr.trim();
-    if stderr.contains("0x80070002")
-        || stderr.starts_with("Previous VDD task timed out")
-        || stderr.starts_with("VDD task cannot be started")
-        || stderr.starts_with("VDD task did not start")
-    {
-        Dispatch::NotRun
-    } else if stderr.starts_with("VDD task timed out:") && stderr.ends_with("(queued)") {
-        // Requested, and Task Scheduler had not started it yet: it may
-        // still run.
-        Dispatch::Unknown
-    } else if stderr.starts_with("VDD task timed out:") || stderr.starts_with("VDD task failed:") {
-        Dispatch::Ran
-    } else {
-        Dispatch::Unknown
-    }
-}
-
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
 impl TaskOutcome {
     /// For an Enable task that ran and did not succeed.
@@ -368,14 +331,7 @@ pub const TASK_DISABLE: &str = "EternalMonitor VDD Disable";
 /// the caller falls back to the primary display.
 #[cfg(windows)]
 fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
-    run_task_with(task, progress, &mut Dispatch::NotRun)
-}
-
-/// [`run_task`], saying in `dispatch` whether Task Scheduler started it.
-#[cfg(windows)]
-fn run_task_with(task: &str, progress: &mut dyn FnMut(), dispatch: &mut Dispatch) -> TaskOutcome {
     use std::os::windows::process::CommandExt;
-    *dispatch = Dispatch::NotRun;
     #[cfg(debug_assertions)]
     if let Some(outcome) = simulated_enable_failure(task) {
         warn!(task, ?outcome, "Simulating a failed VDD task");
@@ -436,7 +392,6 @@ fn run_task_with(task: &str, progress: &mut dyn FnMut(), dispatch: &mut Dispatch
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                *dispatch = Dispatch::Unknown;
                 return TaskOutcome::TimedOut;
             }
         }
@@ -450,7 +405,6 @@ fn run_task_with(task: &str, progress: &mut dyn FnMut(), dispatch: &mut Dispatch
                 took_ms = started.elapsed().as_millis() as u64,
                 "Completed VDD scheduled task"
             );
-            *dispatch = Dispatch::Ran;
             TaskOutcome::Done
         }
         Ok(out) => {
@@ -463,12 +417,10 @@ fn run_task_with(task: &str, progress: &mut dyn FnMut(), dispatch: &mut Dispatch
                 stdout = %String::from_utf8_lossy(&out.stdout).trim_end(),
                 "VDD scheduled task failed"
             );
-            *dispatch = dispatch_from_stderr(&stderr);
             TaskOutcome::from_stderr(&stderr)
         }
         Err(error) => {
             warn!(task, error = %error, "Failed to read the VDD task result");
-            *dispatch = Dispatch::Unknown;
             TaskOutcome::Failed(None)
         }
     }
@@ -509,17 +461,6 @@ fn refused(health: VddTaskHealth) -> EnableReport {
     })
 }
 
-/// Whether an Enable that failed never ran: the gate refused it (a task
-/// that hung, missing tasks) or the tasks are gone, so no Enable task
-/// touched the device.
-#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
-pub(crate) fn enable_refused(report: EnableReport) -> bool {
-    matches!(
-        report,
-        Err("display task not responding" | "display tasks missing" | "display task not run")
-    )
-}
-
 /// Why an Enable failed, for its log line's `reason=`: `task_missing` (the
 /// installer's tasks are gone), `task_failed` (the task ran and failed; the
 /// device state it found, when it said, is in the report), `task_queued` (the
@@ -545,52 +486,6 @@ pub(crate) fn enable(progress: impl FnMut()) -> Result<(), EnableReport> {
         Ok(())
     } else {
         Err(ran.map_or_else(|| refused(task_health()), TaskOutcome::report))
-    }
-}
-
-/// [`enable`] for a Windows 10 start, which needs to know whether a task
-/// ran: `go_on`, asked once this request holds the turn, just before the
-/// gate and the task, can still stop it. The device's state and the gate
-/// are as after [`enable`]; only the dispatch is told apart.
-#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
-pub(crate) fn enable_dispatched(
-    go_on: impl FnOnce() -> bool,
-    progress: impl FnMut(),
-) -> (Dispatch, Result<(), EnableReport>) {
-    #[cfg(windows)]
-    {
-        let mut ran = None;
-        let mut dispatch = Dispatch::NotRun;
-        let mut stopped = false;
-        let done = TASKS.set_enabled_unless(
-            true,
-            Purpose::Attempt,
-            progress,
-            || {},
-            || {
-                stopped = !go_on();
-                stopped
-            },
-            |enabled, progress| {
-                let outcome = run_on_turn_with(enabled, Purpose::Attempt, progress, &mut dispatch);
-                ran = Some(outcome);
-                outcome
-            },
-        );
-        if stopped {
-            return (Dispatch::NotRun, Err(Err("display task not run")));
-        }
-        let result = if done {
-            Ok(())
-        } else {
-            Err(ran.map_or_else(|| refused(task_health()), TaskOutcome::report))
-        };
-        (dispatch, result)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (go_on, progress);
-        (Dispatch::NotRun, Err(Err("display task not run")))
     }
 }
 
@@ -629,18 +524,6 @@ fn request_on_turn(
 /// Run the driver task for `enabled`, once the gate let a request run.
 #[cfg(windows)]
 fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> TaskOutcome {
-    run_on_turn_with(enabled, purpose, progress, &mut Dispatch::NotRun)
-}
-
-/// [`run_on_turn`], saying in `dispatch` whether Task Scheduler started
-/// the task: not when the display guard kept the display as it was.
-#[cfg(windows)]
-fn run_on_turn_with(
-    enabled: bool,
-    purpose: Purpose,
-    progress: &mut dyn FnMut(),
-    dispatch: &mut Dispatch,
-) -> TaskOutcome {
     let mut outcome = TaskOutcome::Failed(None);
     // Read here, after the gate decided and before the task runs.
     let display_off = TASKS.gate.lock().known_enabled == Some(false);
@@ -655,13 +538,7 @@ fn run_on_turn_with(
         };
         outcome = crate::display_guard::around(
             change,
-            || {
-                run_task_with(
-                    if enabled { TASK_ENABLE } else { TASK_DISABLE },
-                    progress,
-                    dispatch,
-                )
-            },
+            || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
             |outcome| *outcome == TaskOutcome::Done,
             // Left on: the next turn off tries again.
             || TaskOutcome::Failed(None),
@@ -828,43 +705,6 @@ fn log_screens(warn: bool, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The wrapper's errors before `Run()` started no task; those after it
-    /// did; any other can't say (`vdd_task.ps1`).
-    #[test]
-    fn the_wrapper_says_whether_it_started_the_task() {
-        for (stderr, dispatch) in [
-            (
-                "VDD task cannot be started: EternalMonitor VDD Enable\r\n",
-                Dispatch::NotRun,
-            ),
-            (
-                "VDD task did not start: EternalMonitor VDD Enable",
-                Dispatch::NotRun,
-            ),
-            (
-                "Previous VDD task timed out: EternalMonitor VDD Disable (in progress)",
-                Dispatch::NotRun,
-            ),
-            ("Exception from HRESULT: 0x80070002", Dispatch::NotRun),
-            (
-                "VDD task timed out: EternalMonitor VDD Enable (in progress)",
-                Dispatch::Ran,
-            ),
-            (
-                "VDD task timed out: EternalMonitor VDD Enable (queued)",
-                Dispatch::Unknown,
-            ),
-            (
-                "VDD task failed: EternalMonitor VDD Enable, result=5",
-                Dispatch::Ran,
-            ),
-            ("Access is denied.", Dispatch::Unknown),
-            ("", Dispatch::Unknown),
-        ] {
-            assert_eq!(dispatch_from_stderr(stderr), dispatch, "{stderr}");
-        }
-    }
 
     #[test]
     fn a_device_already_off_is_not_disabled_again() {

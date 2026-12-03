@@ -541,6 +541,19 @@ pub fn best_offered(requested: VddMode, offered: &[(u32, u32)]) -> Option<(u32, 
 /// `gpu` is the DXGI adapter description the driver matches its render
 /// adapter by; without it the driver chooses.
 pub fn render(modes: &[VddMode], gpu: Option<&str>) -> String {
+    render_with(modes, gpu, false)
+}
+
+/// The driver's own log at its default level, for Windows 10 only, so the
+/// host can read why Windows added no monitor (`crate::vdd_driver_log`).
+/// The driver reads `<logging>` anywhere in the file when it starts. Only
+/// the host's whole-file write has it: the next whole write without it, as
+/// on Windows 11, drops it.
+const DRIVER_LOG: &str = "    <options>\n        <logging>true</logging>\n    </options>\n";
+
+/// [`render`], with the driver's own log on when `driver_log` is set.
+/// Without it, the bytes are exactly [`render`]'s, as 0.3.6 wrote them.
+pub fn render_with(modes: &[VddMode], gpu: Option<&str>, driver_log: bool) -> String {
     let global_refresh = modes.first().map_or(60, |m| m.refresh_hz);
     let mut xml = String::with_capacity(512);
     xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -565,20 +578,12 @@ pub fn render(modes: &[VddMode], gpu: Option<&str>) -> String {
     }
     xml.push_str("    </resolutions>\n");
     xml.push_str(CURSOR);
+    if driver_log {
+        xml.push_str(DRIVER_LOG);
+    }
     xml.push_str("</vdd_settings>\n");
     xml
 }
-
-/// The driver's own log, at its default level, for one Windows 10 start
-/// only, so the host can read why Windows added no monitor
-/// (`crate::vdd_driver_log`). The driver reads `<logging>` anywhere in the
-/// file when it starts. The comment marks the block as this host's: the
-/// host takes exactly this block out again once the start is over, and at
-/// any later start that is not one ([`drop_driver_log`]), and never touches
-/// a `<logging>` it did not write.
-pub(crate) const DRIVER_LOG: &str =
-    "    <!-- EternalMonitor: Windows 10 diagnostics, removed after the start -->\n    \
-                                     <options>\n        <logging>true</logging>\n    </options>\n";
 
 /// The driver's hardware cursor, as its own sample file sets it. Without
 /// `<cursor>` the driver leaves it off, and Windows draws the pointer into
@@ -853,226 +858,6 @@ pub fn driver_folder(vddpath: &RegValue) -> Option<std::path::PathBuf> {
 #[cfg(windows)]
 pub fn driver_folder_now() -> Option<std::path::PathBuf> {
     driver_folder(&registry_value("VDDPATH", true))
-}
-
-/// The comment that opens this host's block ([`DRIVER_LOG`]), as XML reads it.
-const DRIVER_LOG_MARK: &str = " EternalMonitor: Windows 10 diagnostics, removed after the start ";
-
-/// Where a settings file, read as XML, closes its root and holds `<logging>`
-/// elements: this host's block, and any other, which is its owner's.
-/// Comments and other text never count: only the parser's own events do.
-struct LoggingSpots {
-    /// Where the line holding the closing `</vdd_settings>` begins.
-    root_end: usize,
-    /// The owner's outermost `<logging>` elements.
-    owner: Vec<std::ops::Range<usize>>,
-    /// This host's whole block, its lines' ends included.
-    ours: Option<std::ops::Range<usize>>,
-}
-
-/// How many bytes of `text` spell `pattern`, a `\r` before any `\n` in
-/// `text` allowed (a CRLF copy of the block).
-fn spelled_len(text: &str, pattern: &str) -> Option<usize> {
-    let (text, pattern) = (text.as_bytes(), pattern.as_bytes());
-    let (mut at, mut want) = (0, 0);
-    while want < pattern.len() {
-        match text.get(at)? {
-            b'\r' if pattern[want] == b'\n' && text.get(at + 1) == Some(&b'\n') => at += 1,
-            &byte if byte == pattern[want] => {
-                at += 1;
-                want += 1;
-            }
-            _ => return None,
-        }
-    }
-    Some(at)
-}
-
-/// Where the line holding `at` begins, past spaces and tabs only.
-fn line_start(xml: &str, at: usize) -> usize {
-    let before = xml[..at].trim_end_matches([' ', '\t']);
-    if before.is_empty() || before.ends_with('\n') {
-        before.len()
-    } else {
-        at
-    }
-}
-
-fn logging_spots(xml: &str) -> Option<LoggingSpots> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-    let mut depth = 0usize;
-    let (mut root_end, mut ours) = (None, None);
-    let mut owner = Vec::new();
-    let mut logging: Option<(usize, usize)> = None;
-    loop {
-        let before = reader.buffer_position() as usize;
-        let event = reader.read_event().ok()?;
-        let after = reader.buffer_position() as usize;
-        match event {
-            Event::Comment(text) if depth == 1 && ours.is_none() => {
-                if text.as_ref() == DRIVER_LOG_MARK.as_bytes() {
-                    let start = line_start(xml, before);
-                    ours = spelled_len(&xml[start..], DRIVER_LOG).map(|len| start..start + len);
-                }
-            }
-            Event::Start(tag) => {
-                if tag.local_name().as_ref() == b"logging" && logging.is_none() {
-                    logging = Some((before, depth));
-                }
-                depth += 1;
-            }
-            Event::Empty(tag) => {
-                if tag.local_name().as_ref() == b"logging" && logging.is_none() {
-                    owner.push(before..after);
-                }
-            }
-            Event::End(_) => {
-                depth = depth.checked_sub(1)?;
-                if let Some((start, _)) = logging.filter(|&(_, at)| at == depth) {
-                    owner.push(start..after);
-                    logging = None;
-                }
-                if depth == 0 && root_end.is_none() {
-                    root_end = Some(line_start(xml, before));
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    let ours_range = ours.clone();
-    owner.retain(|range| {
-        !ours_range
-            .as_ref()
-            .is_some_and(|ours| ours.start <= range.start && range.end <= ours.end)
-    });
-    Some(LoggingSpots {
-        root_end: root_end?,
-        owner,
-        ours,
-    })
-}
-
-/// `xml` with this host's driver log block ([`DRIVER_LOG`]) on the line
-/// before the root closes, unless it has a `<logging>` element of its
-/// owner's, or the block, or isn't XML this host can read. None when it
-/// isn't added.
-pub fn with_driver_log(xml: &str) -> Option<String> {
-    let spots = logging_spots(xml)?;
-    if !spots.owner.is_empty() || spots.ours.is_some() {
-        return None;
-    }
-    let (head, tail) = xml.split_at(spots.root_end);
-    let newline = if head.is_empty() || head.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    Some(format!("{head}{newline}{DRIVER_LOG}{tail}"))
-}
-
-/// `xml` without this host's driver log block, when it has it, in either
-/// line end.
-pub fn without_driver_log(xml: &str) -> Option<String> {
-    let ours = logging_spots(xml)?.ours?;
-    Some(format!("{}{}", &xml[..ours.start], &xml[ours.end..]))
-}
-
-/// The owner's own `<logging>` elements in `xml`, as written: a Windows 10
-/// start keeps them through the host's mode write.
-pub fn owner_logging(xml: &str) -> Vec<String> {
-    logging_spots(xml).map_or_else(Vec::new, |spots| {
-        spots
-            .owner
-            .into_iter()
-            .map(|range| xml[range].to_string())
-            .collect()
-    })
-}
-
-/// `xml` with `elements`, the owner's `<logging>` from before the host
-/// wrote it, each on its own line before the root closes. None when `xml`
-/// has a `<logging>` already, or isn't XML this host can read.
-pub fn with_owner_logging(xml: &str, elements: &[String]) -> Option<String> {
-    let spots = logging_spots(xml)?;
-    if elements.is_empty() || !spots.owner.is_empty() || spots.ours.is_some() {
-        return None;
-    }
-    let (head, tail) = xml.split_at(spots.root_end);
-    let lines: String = elements
-        .iter()
-        .map(|element| format!("    {element}\n"))
-        .collect();
-    Some(format!("{head}{lines}{tail}"))
-}
-
-/// What a Windows 10 start's mode write left of the owner's `<logging>`
-/// (`owner`, read before it): put back when the write dropped it. True when
-/// the file has an owner's `<logging>` now.
-pub fn keep_owner_logging(path: &Path, owner: &[String]) -> io::Result<bool> {
-    if owner.is_empty() {
-        return Ok(false);
-    }
-    let (current, legacy) = read_settings(path)?;
-    if let Some(updated) = with_owner_logging(&current, owner) {
-        write_settings(path, legacy, || replace(path, &updated))?;
-    }
-    Ok(true)
-}
-
-/// The owner's own `<logging>` in the file at `path`, before a write.
-pub fn owner_logging_in(path: &Path) -> Vec<String> {
-    read_settings(path).map_or_else(|_| Vec::new(), |(xml, _)| owner_logging(&xml))
-}
-
-/// Whether the driver reads its settings, and writes its log, in the folder
-/// this host writes to: `VDDPATH` unset or naming `C:\VirtualDisplayDriver`.
-pub fn default_folder(vddpath: &RegValue) -> bool {
-    match vddpath {
-        RegValue::Absent => true,
-        RegValue::Present(path) => path
-            .trim()
-            .trim_end_matches('\\')
-            .eq_ignore_ascii_case(DRIVER_FOLDER),
-        RegValue::Failed => false,
-    }
-}
-
-/// [`default_folder`] for this PC now.
-#[cfg(windows)]
-pub fn default_folder_now() -> bool {
-    default_folder(&registry_value("VDDPATH", true))
-}
-
-/// For a Windows 10 start, just before its Enable: add this host's driver
-/// log block ([`with_driver_log`]), to this host's file or to one whose
-/// modes are the user's. True when added.
-pub fn add_driver_log(path: &Path) -> io::Result<bool> {
-    let (current, legacy) = read_settings(path)?;
-    let Some(updated) = with_driver_log(&current) else {
-        return Ok(false);
-    };
-    write_settings(path, legacy, || replace(path, &updated))?;
-    Ok(true)
-}
-
-/// Take this host's driver log block out of the file, after the Windows 10
-/// start it was for, or at any later start that is not one (an app that
-/// ended during the start left it). A file without it is not written. True
-/// when it was taken out.
-pub fn drop_driver_log(path: &Path) -> io::Result<bool> {
-    let (current, legacy) = match read_settings(path) {
-        Ok(read) => read,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let Some(updated) = without_driver_log(&current) else {
-        return Ok(false);
-    };
-    write_settings(path, legacy, || replace(path, &updated))?;
-    Ok(true)
 }
 
 /// The cursor values the driver reads from its registry key before the
@@ -1665,6 +1450,19 @@ pub fn write_with_pin(
     modes: &[VddMode],
     wanted: Option<&str>,
 ) -> io::Result<PinOutcome> {
+    write_with_pin_logged(path, record, owned, modes, wanted, false)
+}
+
+/// [`write_with_pin`], with the driver's own log on when `driver_log` is
+/// set ([`render_with`]): on Windows 10 only.
+pub fn write_with_pin_logged(
+    path: &Path,
+    record: &Path,
+    owned: bool,
+    modes: &[VddMode],
+    wanted: Option<&str>,
+    driver_log: bool,
+) -> io::Result<PinOutcome> {
     let (named, legacy) = match read_settings(path) {
         Ok((current, legacy)) => match named_gpu(&current) {
             Ok(named) => (named, legacy),
@@ -1682,7 +1480,11 @@ pub fn write_with_pin(
         PinChange::Write(card) => (Some(card), PinOutcome::Named),
         PinChange::Reset => (None, PinOutcome::Reset),
     };
-    let write = || write_settings(path, legacy, || write_to(path, modes, name.as_deref()));
+    let write = || {
+        write_settings(path, legacy, || {
+            write_to_with(path, modes, name.as_deref(), driver_log)
+        })
+    };
     match outcome {
         PinOutcome::Named => record_around(record, name.as_deref(), &ours, write)?,
         PinOutcome::Reset => record_around(record, None, &ours, write)?,
@@ -1955,11 +1757,21 @@ fn write_settings(
 /// Write atomically (tmp + rename) so the driver never reads a torn file.
 /// Creates the directory if the driver hasn't made it yet.
 pub fn write_to(path: &Path, modes: &[VddMode], gpu: Option<&str>) -> io::Result<()> {
+    write_to_with(path, modes, gpu, false)
+}
+
+/// [`write_to`], with the driver's own log on when `driver_log` is set.
+fn write_to_with(
+    path: &Path,
+    modes: &[VddMode],
+    gpu: Option<&str>,
+    driver_log: bool,
+) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "settings path has no parent")
     })?;
     std::fs::create_dir_all(parent)?;
-    replace(path, &render(modes, gpu))
+    replace(path, &render_with(modes, gpu, driver_log))
 }
 
 /// The new contents reach the disk before they replace the file, so an
@@ -4231,50 +4043,11 @@ mod tests {
         assert_eq!(utc_date(at(1_794_096_000)), "20261108");
     }
 
-    /// Windows 10 only: the driver's own log is turned on with one
-    /// `<options><logging>` block, and everything else is byte for byte the
-    /// file every other Windows gets, which never has it.
-    #[test]
-    fn the_driver_log_block_is_the_only_difference() {
-        let modes = modes_for_client(1668, 2420, 120);
-        for gpu in [None, Some("NVIDIA GeForce RTX 3060")] {
-            let plain = render(&modes, gpu);
-            assert_eq!(render(&modes, gpu), plain);
-            assert!(!plain.contains("logging"));
-            let logged = with_driver_log(&plain).unwrap();
-            assert_eq!(logged.replace(DRIVER_LOG, ""), plain);
-            assert!(logged.contains("<logging>true</logging>"));
-            assert!(
-                !logged.contains("debuglogging"),
-                "the driver's default level only"
-            );
-            assert_eq!(named_gpu(&logged), named_gpu(&plain));
-            assert_eq!(cursor_set_by(&logged), cursor_set_by(&plain));
-        }
-        let dir = temp_dir("vdd-settings-driver-log-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("vdd_settings.xml");
-        let record = dir.join("pins.txt");
-        write_with_pin(&path, &record, true, &modes, None).unwrap();
-        assert!(add_driver_log(&path).unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            with_driver_log(&render(&modes, None)).unwrap()
-        );
-        // A later start's full write drops it.
-        write_with_pin(&path, &record, true, &modes, None).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            render(&modes, None)
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Windows 11 writes the bytes 0.3.6 wrote. The fixtures are the output
     /// of 0.3.6's `render`, built on its own from the release candidate
     /// before this change (base 7984d165), for these modes and cards.
     #[test]
-    fn the_file_is_the_one_0_3_6_wrote_without_a_windows_10_start() {
+    fn the_file_is_the_one_0_3_6_wrote_without_the_driver_log() {
         let modes = [
             (2420, 1668, 120),
             (2420, 1668, 60),
@@ -4288,62 +4061,50 @@ mod tests {
         });
         // A Windows checkout may turn the fixtures' line ends into CRLF.
         let fixture = |text: &str| text.replace("\r\n", "\n");
-        let none = &fixture(include_str!(
+        let none = fixture(include_str!(
             "../tests/fixtures/vdd_settings-0.3.6-render.xml"
         ));
-        let gpu = &fixture(include_str!(
+        let gpu = fixture(include_str!(
             "../tests/fixtures/vdd_settings-0.3.6-render-gpu.xml"
         ));
-        assert_eq!(render(&modes, None), *none);
-        assert_eq!(render(&modes, Some("NVIDIA GeForce RTX 3060 & <Co>")), *gpu);
-        // No stale block: nothing to take out, nothing written.
-        assert_eq!(without_driver_log(none), None);
-        assert_eq!(without_driver_log(gpu), None);
-        let dir = temp_dir("vdd-settings-baseline-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("vdd_settings.xml");
-        std::fs::write(&path, gpu).unwrap();
-        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
-        assert!(!drop_driver_log(&path).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), *gpu);
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().modified().unwrap(),
-            written
-        );
-        let _ = std::fs::remove_dir_all(&dir);
+        let card = "NVIDIA GeForce RTX 3060 & <Co>";
+        assert_eq!(render(&modes, None), none);
+        assert_eq!(render_with(&modes, None, false), none);
+        assert_eq!(render(&modes, Some(card)), gpu);
+        assert_eq!(render_with(&modes, Some(card), false), gpu);
     }
 
-    /// The block this host adds for a Windows 10 start comes out again
-    /// whole, from its own file and from one whose modes are the user's,
-    /// and a `<logging>` the owner wrote is never added to or taken out.
+    /// Windows 10 only: the driver's own log is one `<options><logging>`
+    /// block in the host's whole-file write, and everything else is byte for
+    /// byte the file every other Windows gets. The next write without it
+    /// drops it.
     #[test]
-    fn the_driver_log_block_comes_and_goes_and_a_users_logging_stays() {
+    fn the_driver_log_block_is_the_only_difference() {
         let modes = modes_for_client(1668, 2420, 120);
-        let ours = render(&modes, Some("A"));
-        let logged = with_driver_log(&ours).unwrap();
-        assert!(logged.ends_with(&format!("{DRIVER_LOG}</vdd_settings>\n")));
-        assert_eq!(without_driver_log(&logged).as_deref(), Some(ours.as_str()));
-        assert_eq!(with_driver_log(&logged), None, "once");
-        // The vendor's own file has <logging>false</logging>: the owner's.
-        let vendor = include_str!("../tests/fixtures/vdd_settings-25.5.2.xml");
-        assert_eq!(with_driver_log(vendor), None);
-        assert_eq!(without_driver_log(vendor), None);
-        let user = ours.replace(
-            "</vdd_settings>",
-            "    <options><logging>true</logging></options>\n</vdd_settings>",
-        );
-        assert_eq!(with_driver_log(&user), None);
-        assert_eq!(without_driver_log(&user), None, "the user's stays");
-        let dir = temp_dir("vdd-settings-driver-log-file-test");
+        for gpu in [None, Some("NVIDIA GeForce RTX 3060")] {
+            let plain = render(&modes, gpu);
+            assert!(!plain.contains("logging"));
+            let logged = render_with(&modes, gpu, true);
+            assert_eq!(logged.replace(DRIVER_LOG, ""), plain);
+            assert!(logged.ends_with(&format!("{DRIVER_LOG}</vdd_settings>\n")));
+            assert!(!logged.contains("debuglogging"), "the default level only");
+            assert_eq!(named_gpu(&logged), named_gpu(&plain));
+            assert_eq!(cursor_set_by(&logged), cursor_set_by(&plain));
+        }
+        let dir = temp_dir("vdd-settings-driver-log-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("vdd_settings.xml");
-        std::fs::write(&path, &ours).unwrap();
-        assert!(add_driver_log(&path).unwrap());
-        assert!(!add_driver_log(&path).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), logged);
-        assert!(drop_driver_log(&path).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), ours);
-        assert!(!drop_driver_log(&dir.join("none.xml")).unwrap(), "no file");
+        let record = dir.join("pins.txt");
+        write_with_pin_logged(&path, &record, true, &modes, None, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            render_with(&modes, None, true)
+        );
+        write_with_pin(&path, &record, true, &modes, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            render(&modes, None)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4359,82 +4120,5 @@ mod tests {
         );
         assert_eq!(driver_folder(&RegValue::Present(" ".into())), None);
         assert_eq!(driver_folder(&RegValue::Failed), None);
-    }
-
-    /// Review r3: a comment after the root that names `</vdd_settings>`
-    /// is not the root's end, and a copy of the file with CRLF line ends
-    /// still loses exactly the host's block.
-    #[test]
-    fn the_block_goes_inside_the_real_root_and_comes_out_in_either_line_end() {
-        let modes = modes_for_client(1668, 2420, 120);
-        let ours = render(&modes, Some("A"));
-        let commented = format!("{ours}<!-- copied from </vdd_settings> of the old PC -->\n");
-        let logged = with_driver_log(&commented).unwrap();
-        assert!(logged.ends_with(&format!(
-            "{DRIVER_LOG}</vdd_settings>\n<!-- copied from </vdd_settings> of the old PC -->\n"
-        )));
-        assert_eq!(named_gpu(&logged), named_gpu(&ours));
-        assert_eq!(
-            without_driver_log(&logged).as_deref(),
-            Some(commented.as_str())
-        );
-        let crlf = with_driver_log(&ours).unwrap().replace('\n', "\r\n");
-        assert_eq!(
-            without_driver_log(&crlf).as_deref(),
-            Some(ours.replace('\n', "\r\n").as_str())
-        );
-        // The marker inside another comment, or as text, is not the block.
-        let quoted = ours.replace(
-            "</vdd_settings>",
-            &format!("<!-- was:{DRIVER_LOG} -->\n</vdd_settings>").replace("<!--  ", "<!-- "),
-        );
-        assert_eq!(without_driver_log(&quoted), None);
-        // Not XML this host can read: never edited.
-        assert_eq!(with_driver_log("<vdd_settings><a></vdd_settings>"), None);
-        assert_eq!(with_driver_log("not xml"), None);
-    }
-
-    /// Review r3: on Windows 10 the owner's own `<logging>`, as the vendor's
-    /// file has it, survives the host's mode write, and the host's block is
-    /// never added beside it.
-    #[test]
-    fn the_owners_logging_is_kept_through_the_mode_write() {
-        let vendor = include_str!("../tests/fixtures/vdd_settings-25.5.2.xml");
-        let owner = owner_logging(vendor);
-        assert_eq!(owner.len(), 1, "the outermost element: {owner:?}");
-        assert!(owner[0].starts_with("<logging>") && owner[0].contains("<logging>false</logging>"));
-        let modes = modes_for_client(1668, 2420, 120);
-        let dir = temp_dir("vdd-settings-owner-logging-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("vdd_settings.xml");
-        let record = dir.join("pins.txt");
-        std::fs::write(&path, vendor).unwrap();
-        let before = owner_logging_in(&path);
-        assert_eq!(before, owner);
-        write_with_pin(&path, &record, true, &modes, None).unwrap();
-        assert!(
-            owner_logging_in(&path).is_empty(),
-            "the full write drops it"
-        );
-        assert!(keep_owner_logging(&path, &before).unwrap());
-        let kept = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(owner_logging(&kept), owner);
-        assert!(kept.starts_with(&render(&modes, None).replace("</vdd_settings>\n", "")));
-        assert!(!add_driver_log(&path).unwrap(), "never beside the owner's");
-        assert!(!kept.contains(DRIVER_LOG_MARK));
-        // Kept once.
-        assert!(keep_owner_logging(&path, &before).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), kept);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn only_the_default_folder_is_the_one_this_host_writes() {
-        assert!(default_folder(&RegValue::Absent));
-        assert!(default_folder(&RegValue::Present(
-            r"c:\virtualdisplaydriver\".into()
-        )));
-        assert!(!default_folder(&RegValue::Present(r"D:\VDD".into())));
-        assert!(!default_folder(&RegValue::Failed));
     }
 }
