@@ -36,6 +36,7 @@
   "index.get.title": "दो ऐप, दोनों मुफ़्त।",
   "index.get.windowsText": "इस पर अभी कोड साइनिंग नहीं है, इसलिए Windows चलाने से पहले पूछता है।",
   "common.req.windows": "Windows 10 (1809 या नया) या 11, 64-बिट",
+  "common.req.secondScreen": "दूसरी स्क्रीन के लिए Windows 11 चाहिए",
   "common.req.gpu": "NVIDIA, AMD या Intel ग्राफ़िक्स",
   "index.get.usb": "USB के लिए: Apple का मुफ़्त <0>Apple Devices</0> ऐप (Windows 10 22H2 या 11)",
   "index.get.ipadText": "सार्वजनिक TestFlight बीटा, सबके लिए खुला।",

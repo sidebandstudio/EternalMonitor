@@ -36,6 +36,7 @@
   "index.get.title": "两个应用，都免费。",
   "index.get.windowsText": "它还没有代码签名，所以运行前 Windows 会先询问你。",
   "common.req.windows": "Windows 10（1809 或更高版本）或 11，64 位",
+  "common.req.secondScreen": "第二屏幕需要 Windows 11",
   "common.req.gpu": "NVIDIA、AMD 或 Intel 显卡",
   "index.get.usb": "使用 USB：Apple 免费的 <0>Apple Devices</0> 应用（Windows 10 22H2 或 11）",
   "index.get.ipadText": "公开的 TestFlight 测试版，人人都能加入。",

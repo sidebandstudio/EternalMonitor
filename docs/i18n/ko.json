@@ -36,6 +36,7 @@
   "index.get.title": "두 앱 모두 무료.",
   "index.get.windowsText": "아직 코드 서명이 없어서 실행 전에 Windows가 확인을 요청합니다.",
   "common.req.windows": "Windows 10(1809 이상) 또는 11, 64비트",
+  "common.req.secondScreen": "두 번째 화면에는 Windows 11이 필요합니다",
   "common.req.gpu": "NVIDIA, AMD 또는 Intel 그래픽",
   "index.get.usb": "USB 사용 시: Apple의 무료 앱 <0>Apple Devices</0>(Windows 10 22H2 또는 11)",
   "index.get.ipadText": "누구나 참여할 수 있는 공개 TestFlight 베타.",
