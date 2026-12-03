@@ -39,6 +39,7 @@ pub mod troubleshooting;
 pub mod updates;
 pub mod vdd;
 pub mod vdd_device;
+pub mod vdd_driver_log;
 pub mod vdd_settings;
 pub mod vdd_snapshot;
 

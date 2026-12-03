@@ -962,7 +962,7 @@ mod tests {
         note_windows, notice_failure, remembered_failure, retries_later, set_facts,
         set_task_health, start_proving, windows_notice, windows_unsupported, Driver, Failure, Step,
         TurnedOn, BLOCKED_EXTEND_RETRY, EXTEND_TIMEOUT, PANEL_LOST_BEFORE, PROVE_TIMEOUT,
-        WINDOWS_10, WINDOWS_10_FAILED, WINDOWS_10_IPAD_NOTICE,
+        WINDOWS_10, WINDOWS_10_FAILED, WINDOWS_10_IPAD_NOTICE, WINDOWS_10_RESTART_GAP,
     };
     use super::*;
     use crate::capture::tests::{connect_viewer, hybrid_laptop, refuse_moved_mirror, NVIDIA};
@@ -2858,11 +2858,22 @@ mod tests {
                 log.contains("couldn't start on Windows 10"),
                 "{how:?}: {log}"
             );
-            assert_eq!(driver.display.enables.get(), 1, "{how:?}");
+            // No monitor turns the device off and on once more first.
+            let enables = if matches!(how, Start::NoMonitor) {
+                2
+            } else {
+                1
+            };
+            assert_eq!(driver.display.enables.get(), enables, "{how:?}");
             let failed = driver.now();
             let waited = failed - start;
             match how {
-                Start::NoMonitor => assert!(waited < ATTACH_TIMEOUT, "{waited:?}"),
+                // Two short waits around the restart's gap.
+                Start::NoMonitor => assert!(
+                    waited > WINDOWS_10_RESTART_GAP
+                        && waited < ATTACH_TIMEOUT + WINDOWS_10_RESTART_GAP,
+                    "{waited:?}"
+                ),
                 Start::TimesOut => assert!(waited >= ATTACH_TIMEOUT, "{waited:?}"),
                 _ => {}
             }
@@ -2908,7 +2919,7 @@ mod tests {
                 "{how:?}: {log}"
             );
             assert!(windows_notice(&shared, soon), "{how:?}");
-            assert_eq!(driver.display.enables.get(), 1, "{how:?}: no Enable");
+            assert_eq!(driver.display.enables.get(), enables, "{how:?}: no Enable");
 
             // Once 0.3.4 would try again, the second screen is tried, and
             // streams.

@@ -576,7 +576,7 @@ fn capture_is_current(shared: &SharedControl, generation: u64) -> bool {
 }
 
 #[cfg(windows)]
-const VDD_SETTINGS_PATH: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
+pub(crate) const VDD_SETTINGS_PATH: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
 
 /// In the app data folder: the graphics card this host last named in the
 /// driver's settings file.
@@ -605,8 +605,14 @@ struct VddRequest {
 /// diagnostics no Intel + NVIDIA laptop got the second screen; that card
 /// choice is a suspect, not a confirmed cause. Failure is non-fatal — the
 /// driver's built-in choices apply. Returns the card asked for, or why none.
+/// `driver_log` (Windows 10 only) also turns the driver's own log on
+/// (`crate::vdd_driver_log`).
 #[cfg(windows)]
-fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRequest {
+fn prepare_vdd_settings(
+    shared: &SharedControl,
+    outputs: &[OutputInfo],
+    driver_log: bool,
+) -> VddRequest {
     let main_screen = outputs
         .iter()
         .find(|output| output.is_primary)
@@ -640,7 +646,9 @@ fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRe
                     turned_modes(shared, crate::vdd_settings::default_modes()),
                 )
             });
-            let written = crate::vdd_settings::write_with_pin(path, record, owned, &modes, gpu);
+            let written = crate::vdd_settings::write_with_pin_logged(
+                path, record, owned, &modes, gpu, driver_log,
+            );
             match &written {
                 Ok(_) => {
                     let choice = shared.vdd_resolutions.lock().choices.chosen(device);
@@ -654,6 +662,9 @@ fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRe
                         requested = ?wanted_vdd(shared).0,
                         "Wrote virtual display mode list for the connected client"
                     );
+                    if driver_log {
+                        info!("Turned the virtual display driver's own log on, on Windows 10");
+                    }
                 }
                 Err(error) => warn!(
                     %error,
@@ -1044,16 +1055,23 @@ fn settle_vdd_mode(
 
 /// Log how Windows sees the displays, before the Disable task removes the
 /// virtual one. One record per failure; see `vdd_snapshot`. `request` is
-/// what the worker asked of the driver before its Enable.
+/// what the worker asked of the driver before its Enable. `windows_10`: on
+/// Windows 10, the try and the driver's log, after the snapshot's own
+/// fields.
 #[cfg(windows)]
-fn log_failure_snapshot(device: crate::vdd::EnableReport, request: Option<&VddRequest>) {
+fn log_failure_snapshot(
+    device: crate::vdd::EnableReport,
+    request: Option<&VddRequest>,
+    windows_10: Option<&str>,
+) {
     let (pin, before) = request.map_or((Err("no settings prepared"), &[][..]), |request| {
         (request.pin.clone(), &request.before[..])
     });
     let snapshot = crate::vdd_snapshot::collect(device, pin, before);
     warn!(
-        "Virtual display failure snapshot {}",
-        crate::vdd_snapshot::line(&snapshot)
+        "Virtual display failure snapshot {}{}",
+        crate::vdd_snapshot::line(&snapshot),
+        windows_10.unwrap_or("")
     );
 }
 

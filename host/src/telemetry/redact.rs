@@ -144,6 +144,20 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     "heard",
     "late_input",
     "max_late_ms",
+    // The Windows 10 second screen start (capture/second_screen.rs) and
+    // the driver's log it reads (vdd_driver_log.rs).
+    "win10_start",
+    "win10_attempt",
+    "attempts",
+    "waited_ms",
+    "uptime_s",
+    "enables",
+    "driver_log",
+    "adapter",
+    "adapter_status",
+    "monitor",
+    "monitor_status",
+    "iddcx",
     // renderer_rule.
     "applied",
     "rule",
@@ -2038,6 +2052,24 @@ mod tests {
             (
                 "2750",
                 "INFO The stream's transport loop moved again phase=input stalled_ms=2750",
+            ),
+            (
+                "no_monitor",
+                "INFO Second screen start before Windows 11: win10_start=no_monitor attempts=2 \
+                 waited_ms=10400 uptime_s=5321 enables=3 driver_log=found adapter=init_failed \
+                 adapter_status=0xc00000bb monitor=none monitor_status=none iddcx=0x1500",
+            ),
+            (
+                "found",
+                "INFO Second screen start before Windows 11: win10_start=attached attempts=1 \
+                 waited_ms=240 uptime_s=none enables=1 driver_log=found adapter=ok \
+                 adapter_status=none monitor=created monitor_status=none iddcx=unknown",
+            ),
+            (
+                "pending",
+                "WARN Virtual display failure snapshot vdd_device=no_monitor render=unknown \
+                 win10_attempt=1 driver_log=no_start adapter=pending adapter_status=none \
+                 monitor=arrival_failed monitor_status=0xc0000001 iddcx=0x1500",
             ),
         ];
         for (name, message) in cases {
