@@ -44,6 +44,9 @@ function Reset-Fixture {
         BindsNothing = $false
         # Device changes made during the build check, and during the removal of a device.
         OnBuildCheck = $null; OnRemove = @{}
+        # Device changes made while the script checks a device's package, or reads whether any
+        # device runs just before a removal; each gets the instance id whose driver is read.
+        OnPackageCheck = $null; OnRunningCheck = $null
         Build = '22631'
         Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareID=@('PCI\GPU');Class='Display';Inf='oem1.inf';Problem=0;Present=$true})
     }
@@ -65,6 +68,11 @@ function Get-PnpDevice {
 }
 function Get-PnpDeviceProperty {
     [CmdletBinding()] param([string]$InstanceId,[string]$KeyName)
+    $callers = @((Get-PSCallStack).FunctionName)
+    if ($global:EMRepair.OnPackageCheck -and $callers -contains 'Test-OwnPackage') { & $global:EMRepair.OnPackageCheck $InstanceId }
+    if ($global:EMRepair.OnRunningCheck -and $callers -contains 'Get-Working' -and $callers -notcontains 'Get-Survivor') {
+        & $global:EMRepair.OnRunningCheck $InstanceId
+    }
     $device = $global:EMRepair.Devices | Where-Object { $_.InstanceId -eq $InstanceId }
     $value = switch ($KeyName) {
         'DEVPKEY_Device_DriverInfPath' { $device.Inf }
@@ -259,6 +267,19 @@ try {
     Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
     $global:EMRepair.OnRemove = @{$d2 = { Set-Vdd $d1 Problem 0 }}
     Expect 'kept device starts during a removal' 12 (Removes $d2) $d1 { @(Working).Count -eq 2 }
+    # The package check reads files: a device that starts during it is read again before the
+    # removal, stays, and is the one kept.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnPackageCheck = { param($id) if ($id -eq $d2) { Set-Vdd $d2 Problem 0 } }
+    Expect 'device starts during its package check' 12 '' $d2 { @(Working).Count -eq 2 }
+    # A device without a driver that Windows binds, and that starts, before its last read stays.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd $null 0 | Out-Null
+    $global:EMRepair.OnRunningCheck = { param($id) Set-Vdd $d2 Inf 'oem40.inf'; Set-Vdd $d2 Class 'Display' }
+    Expect 'device without a driver bound and started before its last read' 12 '' $d2 { @(Working).Count -eq 2 }
+    # One that is still off at its last read goes, as before.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnPackageCheck = { param($id) }
+    Expect 'device still off after its package check' 0 (Removes $d2) $d1 { Only $d1 }
     # One that goes meanwhile is skipped.
     Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
     $global:EMRepair.OnRemove = @{$d2 = { $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object InstanceId -ne $d3) }}
@@ -387,7 +408,7 @@ try {
         elseif (!@(Get-SetupFailures $broken[$case])) { $failures += "The Setup checks pass a broken copy: $case" }
     }
     if ($failures) { throw "Repair checks failed:`n  " + ($failures -join "`n  ") }
-    Write-Output "PASS: working, beside classless / no package / classless with package / driver error / not present, three off, off beside running, two running, broken beside running, removal not done / still registered / query failed then retried, started during the build check or a removal, kept device started during a removal, gone during a removal, another package, package not comparable, broken on another package, still registered without hardware ids, old build (off, classless, driver error), not owned, not owned with extras, changed, unregistered, files missing, no driver with package gone (one, two then next Setup), package bound to no device (new device, old build), missing device, every device broken, failed replacement, removal not done and retried, rejected package, restart, rerun, before the vendor setup (removed, nothing left, removal fails, old build, bound meanwhile), fresh install, Setup wiring; $($broken.Count) broken Setup copies rejected"
+    Write-Output "PASS: working, beside classless / no package / classless with package / driver error / not present, three off, off beside running, two running, broken beside running, removal not done / still registered / query failed then retried, started during the build check or a removal, kept device started during a removal, started during its package check, bound and started before its last read, still off after its package check, gone during a removal, another package, package not comparable, broken on another package, still registered without hardware ids, old build (off, classless, driver error), not owned, not owned with extras, changed, unregistered, files missing, no driver with package gone (one, two then next Setup), package bound to no device (new device, old build), missing device, every device broken, failed replacement, removal not done and retried, rejected package, restart, rerun, before the vendor setup (removed, nothing left, removal fails, old build, bound meanwhile), fresh install, Setup wiring; $($broken.Count) broken Setup copies rejected"
 } finally {
     $env:windir = $windir
     Remove-Item $root -Recurse -Force

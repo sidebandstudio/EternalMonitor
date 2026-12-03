@@ -52,7 +52,8 @@ function Get-Inf($device) { (Get-PnpDeviceProperty -InstanceId $device.InstanceI
 function Test-Driverless($device) { $device.Class -ne 'Display' -or (Get-Inf $device) -notmatch '^oem[0-9]+\.inf$' }
 
 # Bound to the package this install registered: Windows publishes an exact copy of the vendor's
-# MttVDD.inf as %windir%\INF\oemN.inf. A package it cannot compare is not this one.
+# MttVDD.inf as %windir%\INF\oemN.inf. A package it cannot compare is not this one. An INF with
+# the same bytes counts as this driver whatever catalog signed it: it is the same vendor driver.
 function Test-OwnPackage($device) {
     try {
         $inf = Get-Inf $device
@@ -113,11 +114,19 @@ function Complete-Repair([string]$Done) {
         if (!$device) { continue }
         # A working device goes only when it is off, bound to this install's package, and no
         # device runs.
-        if (Test-Healthy $device) {
-            $running = @(Get-Working | Where-Object { [int]$_.Problem -eq 0 }).Count -gt 0
-            if ($running -or [int]$device.Problem -ne 22 -or !(Test-OwnPackage $device)) { continue }
-        }
+        $healthy = Test-Healthy $device
+        if ($healthy -and ([int]$device.Problem -ne 22 -or !(Test-OwnPackage $device))) { continue }
         if (!$canRemove) { $failed += $cannotRemove; break }
+        # The package check reads files, and devices start meanwhile. So whether a device runs,
+        # and then this device, are read once more, last, with nothing slow before the removal.
+        # A device whose state changed stays for the next run to decide. Windows has no removal
+        # that holds only while a device is off, so one that starts after this last read can
+        # still go.
+        $running = @(Get-Working | Where-Object { [int]$_.Problem -eq 0 }).Count -gt 0
+        $device = Get-Device $id
+        if (!$device) { continue }
+        $now = Test-Healthy $device
+        if ($now -ne $healthy -or ($now -and ($running -or [int]$device.Problem -ne 22))) { continue }
         try { Remove-Device $id } catch { $failed += $_.Exception.Message }
     }
     $keep = Get-Survivor
