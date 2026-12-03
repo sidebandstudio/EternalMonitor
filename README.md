@@ -40,8 +40,8 @@ on the iPad, and every tap, keystroke and Pencil stroke goes back to the PC.
    on Windows 10 (version 1809 or later) or Windows 11, 64-bit, with NVIDIA, AMD
    or Intel graphics. If Windows SmartScreen asks, choose **More info**, then
    **Run anyway**. The [release page](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.6)
-   lists the file's SHA-256. Second screen needs Windows 11; mirroring works on
-   Windows 10.
+   lists the file's SHA-256. Mirroring works on Windows 10. Second screen is built
+   for Windows 11 and only works on some Windows 10 PCs.
 2. **Install the iPad app.** On an iPad with iPadOS 17 or later, install
    **TestFlight** from the App Store, then open the
    [EternalMonitor TestFlight link](https://testflight.apple.com/join/ppc9QfXc)
