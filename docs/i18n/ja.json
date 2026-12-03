@@ -36,6 +36,7 @@
   "index.get.title": "2 つのアプリ、どちらも無料。",
   "index.get.windowsText": "まだコード署名がないため、実行前に Windows が確認を求めます。",
   "common.req.windows": "Windows 10（1809 以降）または 11、64 ビット",
+  "common.req.secondScreen": "セカンドスクリーンにはWindows 11が必要です",
   "common.req.gpu": "NVIDIA、AMD、Intel のグラフィックス",
   "index.get.usb": "USB の場合：Apple の無料アプリ <0>Apple Devices</0>（Windows 10 22H2 または 11）",
   "index.get.ipadText": "誰でも参加できる TestFlight の公開ベータ。",

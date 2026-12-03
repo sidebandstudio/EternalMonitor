@@ -36,6 +36,7 @@
   "index.get.title": "Два приложения, оба бесплатные.",
   "index.get.windowsText": "Оно пока не подписано, поэтому Windows спрашивает перед запуском.",
   "common.req.windows": "Windows 10 (1809 или новее) или 11, 64-разрядная",
+  "common.req.secondScreen": "Для второго экрана нужна Windows 11",
   "common.req.gpu": "Видеокарта NVIDIA, AMD или Intel",
   "index.get.usb": "Для USB: бесплатное приложение Apple <0>Apple Devices</0> (Windows 10 22H2 или 11)",
   "index.get.ipadText": "Открытая бета в TestFlight, доступна всем.",

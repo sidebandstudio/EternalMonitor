@@ -7,9 +7,9 @@
     "note": "Adds Portrait for the second screen, shows a picture when mirroring a screen turned to Portrait, and sends diagnostics to EternalMonitor's new support address."
   },
   "ipad": {
-    "version": "0.3.4",
-    "build": 698,
+    "version": "0.3.6",
+    "build": 1074,
     "testflight": "https://testflight.apple.com/join/ppc9QfXc",
-    "note": "Keeps the last clear picture after a lost Wi-Fi frame instead of smeared blocks, and comes in 11 languages. Works with Windows 0.3.4 and 0.3.3."
+    "note": "Reconnects to your PC by itself, says why a stream stopped, and sends diagnostics to EternalMonitor's new support address. Works with Windows 0.3.6, 0.3.5, 0.3.4 and 0.3.3."
   }
 }

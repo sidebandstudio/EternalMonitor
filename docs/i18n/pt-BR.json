@@ -36,6 +36,7 @@
   "index.get.title": "Dois apps, ambos gratuitos.",
   "index.get.windowsText": "Ele ainda não tem assinatura de código, então o Windows pergunta antes de executá-lo.",
   "common.req.windows": "Windows 10 (1809 ou posterior) ou 11, 64 bits",
+  "common.req.secondScreen": "A segunda tela requer Windows 11",
   "common.req.gpu": "Placa de vídeo NVIDIA, AMD ou Intel",
   "index.get.usb": "Para USB: o app gratuito <0>Apple Devices</0> da Apple (Windows 10 22H2 ou 11)",
   "index.get.ipadText": "Um beta público no TestFlight, aberto a todos.",

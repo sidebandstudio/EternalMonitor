@@ -36,6 +36,7 @@
   "index.get.title": "Zwei Apps, beide kostenlos.",
   "index.get.windowsText": "Sie ist noch nicht signiert, deshalb fragt Windows vor dem Start nach.",
   "common.req.windows": "Windows 10 (1809 oder neuer) oder 11, 64 Bit",
+  "common.req.secondScreen": "Der zweite Bildschirm benötigt Windows 11",
   "common.req.gpu": "Grafik von NVIDIA, AMD oder Intel",
   "index.get.usb": "Für USB: Apples kostenlose App <0>Apple Devices</0> (Windows 10 22H2 oder 11)",
   "index.get.ipadText": "Eine öffentliche TestFlight-Beta, offen für alle.",
