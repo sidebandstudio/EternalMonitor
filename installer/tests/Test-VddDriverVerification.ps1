@@ -17,9 +17,9 @@ function Get-PnpDeviceProperty {
     }
     [pscustomobject]@{Data=$value}
 }
-function Expect-Failure([string]$Message) {
+function Expect-Failure([string]$Message, [string]$Kept) {
     $failure = $null
-    try { & $script } catch { $failure = $_.Exception.Message }
+    try { if ($Kept) { & $script -KeptPath $Kept } else { & $script } } catch { $failure = $_.Exception.Message }
     if (!$failure -or $failure -notlike "*$Message*") { throw "Expected '$Message', got '$failure'" }
 }
 $gpu = [pscustomobject]@{InstanceId='PCI\GPU';HardwareIds=@('PCI\GPU');Inf='oem1.inf';Version='1.0';Problem=0}
@@ -37,12 +37,26 @@ $vdd.Problem = 0
 & $script
 $vdd.Problem = 52
 Expect-Failure 'device problem 52'
-# One working device is enough: the repair step removes the broken ones beside it.
-$orphan = [pscustomobject]@{InstanceId='ROOT\DISPLAY\0001';HardwareIds=@('Root\MttVDD');Inf='oem33.inf';Version='23.40.36.27';Problem=43}
-$vdd.Problem = 22
-$global:EMVddFixture = @($gpu,$orphan,$vdd)
-if ((& $script) -notlike '*ROOT\DISPLAY\0002*') { throw 'The working device beside a broken one was not verified' }
-# None works: the first reason is reported.
-$vdd.Inf = $null
-Expect-Failure 'device problem 43'
-Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active, rejected driver, working beside broken and none working cases'
+
+# Setup checks only the device the repair step kept, named in a file.
+$keptFile = Join-Path $env:TEMP ('em-vdd-kept-' + [guid]::NewGuid().ToString('N') + '.txt')
+try {
+    $vdd.Problem = 22
+    $broken = [pscustomobject]@{InstanceId='ROOT\DISPLAY\0001';HardwareIds=@('Root\MttVDD');Inf=$null;Version=$null;Problem=0}
+    $global:EMVddFixture = @($gpu,$broken,$vdd)
+    [IO.File]::WriteAllText($keptFile, "ROOT\DISPLAY\0002`r`n")
+    if ((& $script -KeptPath $keptFile) -notlike '*ROOT\DISPLAY\0002*') { throw 'The kept device beside a broken one was not verified' }
+    Expect-Failure 'not bound'
+    [IO.File]::WriteAllText($keptFile, 'ROOT\DISPLAY\0001')
+    Expect-Failure 'not bound' $keptFile
+    $vdd.Problem = 43; [IO.File]::WriteAllText($keptFile, 'ROOT\DISPLAY\0002')
+    Expect-Failure 'device problem 43' $keptFile
+    # The repair step kept nothing, or named a device that is gone.
+    [IO.File]::WriteAllText($keptFile, 'ROOT\DISPLAY\0009')
+    Expect-Failure 'device is absent' $keptFile
+    Remove-Item $keptFile
+    Expect-Failure 'device is absent' $keptFile
+} finally {
+    if (Test-Path $keptFile) { Remove-Item $keptFile }
+}
+Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active and rejected driver cases; kept device beside a broken one, kept device unbound or failing, none kept'
