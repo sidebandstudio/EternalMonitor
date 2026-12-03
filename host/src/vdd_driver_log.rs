@@ -88,8 +88,9 @@ pub struct DriverLog {
     /// some entries or their details couldn't be read, or there were more
     /// than the cap), `unreadable_before` (the folder couldn't be read
     /// before the Enable, so nothing after is taken for this start's),
-    /// `timeout` (the mark took too long) or `busy` (the helper still ran
-    /// an earlier job that hung, so nothing was read); or `not_written`:
+    /// `no_mark` (the pre-Enable mark hadn't finished when the read began,
+    /// so nothing is parsed) or `busy` (the helper still ran an earlier
+    /// job, so nothing was read); or `not_written`:
     /// the host left the settings file to the user's modes, or couldn't
     /// write it, so it didn't turn the log on for the start.
     pub read: &'static str,
@@ -217,21 +218,6 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64, bool), NoFile> {
     }
 }
 
-/// How long the display worker waits for the mark before an Enable: small
-/// next to the Enable task's own seconds.
-pub const MARK_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// How a job given to the [`Helper`] went.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Job<T> {
-    Done(T),
-    /// It didn't answer in time; it goes on, and the helper stays busy.
-    TimedOut,
-    /// The helper still ran an earlier job (or its thread couldn't start):
-    /// this one didn't run.
-    Busy,
-}
-
 /// The one thread at a time that touches the driver's log folder, which
 /// may sit on a stalled disk or a share. A job that hangs keeps it busy,
 /// and every later job is turned away rather than queued, so hangs never
@@ -278,24 +264,6 @@ impl Helper {
         true
     }
 
-    /// [`Helper::start`] `work`, and its answer if it comes within `limit`.
-    pub fn wait<T: Send + 'static>(
-        &'static self,
-        limit: std::time::Duration,
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> Job<T> {
-        let (answer, answered) = std::sync::mpsc::channel();
-        if !self.start(move || {
-            let _ = answer.send(work());
-        }) {
-            return Job::Busy;
-        }
-        match answered.recv_timeout(limit) {
-            Ok(value) => Job::Done(value),
-            Err(_) => Job::TimedOut,
-        }
-    }
-
     /// The most of its threads that ran at once.
     pub fn peak(&self) -> usize {
         self.peak.load(std::sync::atomic::Ordering::SeqCst)
@@ -305,6 +273,47 @@ impl Helper {
 impl Default for Helper {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The mark for a start, sent to the [`Helper`] without waiting for it: the
+/// display worker goes straight on to its Enable. The read after the start
+/// uses it only if it finished by then.
+pub struct PendingMark(Option<std::sync::Arc<std::sync::Mutex<Option<Option<Mark>>>>>);
+
+impl PendingMark {
+    /// `scan` on `helper`, for later; None from it: the folder is unknown.
+    pub fn dispatch(
+        helper: &'static Helper,
+        scan: impl FnOnce() -> Option<Mark> + Send + 'static,
+    ) -> Self {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let done = std::sync::Arc::clone(&slot);
+        let started = helper.start(move || {
+            let mark = scan();
+            *done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mark);
+        });
+        Self(started.then_some(slot))
+    }
+
+    /// The mark, or why there is none to read from (`vdd_log`): `busy` (the
+    /// helper still ran an earlier job, so it never started), `no_mark`
+    /// (it hadn't finished), `unreadable` (the folder is unknown).
+    pub fn take(self) -> Result<Mark, &'static str> {
+        let Some(slot) = self.0 else {
+            return Err("busy");
+        };
+        let mark = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match mark {
+            None => Err("no_mark"),
+            Some(None) => Err("unreadable"),
+            Some(Some(mark)) => Ok(mark),
+        }
     }
 }
 
@@ -704,33 +713,50 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A job that blocks past its limit doesn't hold up its caller, and
-    /// while it blocks every later job, across starts, is turned away:
-    /// never more than one helper thread.
+    /// A mark that stalls never holds up its caller, its read reports
+    /// `no_mark`, and while it stalls every later job, across starts, is
+    /// turned away: never more than one helper thread.
     #[test]
-    fn one_blocked_helper_turns_later_jobs_away() {
+    fn one_stalled_helper_turns_later_jobs_away() {
         let helper: &'static Helper = Box::leak(Box::new(Helper::new()));
         let (release, released) = std::sync::mpsc::channel::<()>();
         let started = std::time::Instant::now();
-        let first = helper.wait(std::time::Duration::from_millis(50), move || {
+        let stalled = PendingMark::dispatch(helper, move || {
             let _ = released.recv();
-            1
+            Some(Mark::default())
         });
-        assert_eq!(first, Job::TimedOut);
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(200),
+            "no wait"
+        );
+        assert_eq!(stalled.take(), Err("no_mark"));
         for _ in 0..5 {
-            assert_eq!(helper.wait(MARK_LIMIT, || 2), Job::Busy);
+            assert_eq!(
+                PendingMark::dispatch(helper, || Some(Mark::default())).take(),
+                Err("busy")
+            );
             assert!(!helper.start(|| {}));
         }
-        assert_eq!(helper.peak(), 1);
+        // Its thread may not have counted itself yet: never more than one.
+        assert!(helper.peak() <= 1);
         drop(release);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let mut after = Job::Busy;
-        while after == Job::Busy && std::time::Instant::now() < deadline {
+        let mut mark = PendingMark(None);
+        while std::time::Instant::now() < deadline {
+            mark = PendingMark::dispatch(helper, || None);
+            if mark.0.is_some() {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
-            after = helper.wait(MARK_LIMIT, || 3);
         }
-        assert_eq!(after, Job::Done(3), "free again once the job ended");
+        assert!(mark.0.is_some(), "free again once the job ended");
+        // A finished mark is read; one whose folder is unknown says so.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let slot = mark.0.clone().unwrap();
+        while slot.lock().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(mark.take(), Err("unreadable"));
         assert_eq!(helper.peak(), 1);
     }
 

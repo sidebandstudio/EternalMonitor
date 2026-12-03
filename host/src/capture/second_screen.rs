@@ -1970,8 +1970,8 @@ pub(crate) trait Driver {
     /// the displays before it.
     fn prepare(&self, outputs: &[OutputInfo]);
     /// [`Driver::prepare`] on Windows 10, which also turns the driver's own
-    /// log on when it writes the whole settings file, and notes where that
-    /// log ends, within [`crate::vdd_driver_log::MARK_LIMIT`].
+    /// log on when it writes the whole settings file, and sends the mark of
+    /// where that log ends to the helper thread without waiting for it.
     fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
         self.prepare(outputs)
     }
@@ -2814,9 +2814,10 @@ struct WindowsDriver<'a> {
     shared: &'a SharedControl,
     /// What the last `prepare` asked of the driver, for the snapshots.
     request: std::cell::RefCell<Option<super::VddRequest>>,
-    /// Windows 10: where the driver's log ended before the Enable, or why
-    /// nothing will be read for the start (`vdd_log`).
-    windows_10: std::cell::RefCell<Option<Result<crate::vdd_driver_log::Mark, &'static str>>>,
+    /// Windows 10: the mark sent before the Enable, or why nothing will be
+    /// read for the start (`vdd_log`).
+    windows_10:
+        std::cell::RefCell<Option<Result<crate::vdd_driver_log::PendingMark, &'static str>>>,
 }
 
 /// The driver's log folder, in the driver's folder (`VDDPATH`). Windows 10
@@ -2872,21 +2873,16 @@ impl Driver for WindowsDriver<'_> {
     }
 
     fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
-        use crate::vdd_driver_log::{Job, HELPER, MARK_LIMIT};
+        use crate::vdd_driver_log::{PendingMark, HELPER};
         let request = super::prepare_vdd_settings(self.shared, outputs, true);
-        // Only a log this start turned on is marked, by the one helper
-        // thread within MARK_LIMIT, `VDDPATH` read there too, no lock held.
+        // Only a log this start turned on is marked: sent to the one helper
+        // thread, `VDDPATH` read there too, and not waited for.
         let mark = if request.driver_log != "on" {
             Err(request.driver_log)
         } else {
-            match HELPER.wait(MARK_LIMIT, || {
+            Ok(PendingMark::dispatch(&HELPER, || {
                 driver_log_folder().map(|folder| crate::vdd_driver_log::mark(&folder))
-            }) {
-                Job::Done(Some(mark)) => Ok(mark),
-                Job::Done(None) => Err("unreadable"),
-                Job::TimedOut => Err("timeout"),
-                Job::Busy => Err("busy"),
-            }
+            }))
         };
         *self.request.borrow_mut() = Some(request);
         *self.windows_10.borrow_mut() = Some(mark);
@@ -2897,7 +2893,9 @@ impl Driver for WindowsDriver<'_> {
         let Some(mark) = self.windows_10.borrow_mut().take() else {
             return;
         };
-        let mark = match mark {
+        // A mark that didn't finish by now (or never started): nothing is
+        // parsed as this start's.
+        let mark = match mark.and_then(crate::vdd_driver_log::PendingMark::take) {
             Ok(mark) => mark,
             Err(why) => return log_windows_10_driver_log(outcome, DriverLog::unread(why)),
         };
@@ -3157,6 +3155,10 @@ mod tests {
         /// Runs once, at the next listing: what happens elsewhere while the
         /// worker lists the displays.
         on_outputs: Cell<Option<&'a dyn Fn()>>,
+        /// Windows 10: the driver log's mark stalls on its helper until this
+        /// channel's sender is dropped.
+        stalled_mark: Option<std::sync::Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
+        mark: RefCell<Option<crate::vdd_driver_log::PendingMark>>,
     }
 
     impl<'a> FakeDriver<'a> {
@@ -3187,6 +3189,8 @@ mod tests {
                 size: Cell::new(None),
                 sets: RefCell::new(Vec::new()),
                 on_outputs: Cell::new(None),
+                stalled_mark: None,
+                mark: RefCell::new(None),
             }
         }
 
@@ -3251,10 +3255,28 @@ mod tests {
         fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
             assert!(outputs.iter().any(|output| output.is_primary));
             self.calls.borrow_mut().push(Call::PrepareWindows10);
+            if let Some(stall) = &self.stalled_mark {
+                let stall = std::sync::Arc::clone(stall);
+                let helper: &'static crate::vdd_driver_log::Helper =
+                    Box::leak(Box::new(crate::vdd_driver_log::Helper::new()));
+                *self.mark.borrow_mut() = Some(crate::vdd_driver_log::PendingMark::dispatch(
+                    helper,
+                    move || {
+                        let _ = stall.lock().recv();
+                        Some(crate::vdd_driver_log::Mark::default())
+                    },
+                ));
+            }
         }
 
         fn after_windows_10_start(&self, outcome: &'static str) {
             self.calls.borrow_mut().push(Call::LogRead);
+            if let Some(Err(why)) = self.mark.borrow_mut().take().map(|m| m.take()) {
+                return log_windows_10_driver_log(
+                    outcome,
+                    crate::vdd_driver_log::DriverLog::unread(why),
+                );
+            }
             log_windows_10_driver_log(
                 outcome,
                 crate::vdd_driver_log::parse(
@@ -3541,6 +3563,57 @@ mod tests {
         assert!(
             windows_10_lines(&lines)[0].contains("win10_start=enable_failed win10_waited_ms=0 ")
         );
+    }
+
+    /// Windows 10: the driver log's mark stalls on its helper (a hung disk
+    /// or share). The worker never waits for it: the start, its fallback
+    /// line and its state run as on the base, and the read after it parses
+    /// nothing, saying the mark never finished.
+    #[test]
+    fn a_stalled_mark_never_holds_up_a_windows_10_start() {
+        let shared = second_screen_selected();
+        note_windows(&shared, Some(19045), false, true);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let (release, stall) = std::sync::mpsc::channel::<()>();
+        let on_sleep = |_: Duration| {};
+        let mut driver = FakeDriver::new(secs(2.0), None, &on_sleep);
+        driver.device_until_attached = Some(DeviceState::NoMonitor);
+        driver.stalled_mark = Some(std::sync::Arc::new(Mutex::new(stall)));
+        let started = Instant::now();
+        let all = messages(|| attach(&shared, &driver, ATTACH_TIMEOUT));
+        assert!(
+            started.elapsed() < secs(1.0),
+            "no wait: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            driver.calls(),
+            [
+                Call::PrepareWindows10,
+                Call::Enable,
+                Call::Report(Failure::AttachTimeout),
+                Call::Disable,
+                Call::LogRead,
+            ]
+        );
+        assert_eq!(remembered_failure(&shared), Some(WINDOWS_10_FAILED));
+        let fallback = all
+            .iter()
+            .position(|line| line.starts_with("Windows added no monitor"))
+            .expect("the fallback line");
+        let lines = windows_10_lines(&all);
+        assert_eq!(lines.len(), 2, "{all:?}");
+        assert!(all.iter().position(|line| line == lines[0]).unwrap() > fallback);
+        assert!(
+            lines[1].starts_with(
+                "Second screen driver log before Windows 11: win10_start=no_monitor vdd_log=no_mark \
+                 vdd_log_adapter=unknown "
+            ),
+            "{}",
+            lines[1]
+        );
+        drop(release);
     }
 
     /// The early end needs a device that runs with no monitor all along. A
