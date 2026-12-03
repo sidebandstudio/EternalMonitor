@@ -596,6 +596,9 @@ struct VddRequest {
     instance: crate::vdd_settings::DriverRun,
     settings: Option<String>,
     cursor: crate::vdd_settings::DriverCursor,
+    /// The driver's own log for this start (`windows_10_driver_log`): `on`
+    /// on a Windows 10 start that turned it on, else why not, or `off`.
+    driver_log: &'static str,
 }
 
 /// Before each enable: name the main screen's graphics card for the driver
@@ -637,6 +640,15 @@ fn prepare_vdd_settings(
         .and_then(|exe| exe.parent().map(crate::vdd_settings::driver_owned))
         .unwrap_or(false);
     *shared.vdd_prepared.lock() = None;
+    // Windows 10: the driver's own log, only where the driver reads this
+    // host's file, and never over the owner's own `<logging>`, which the
+    // mode write keeps.
+    let custom_folder = driver_log && !crate::vdd_settings::default_folder_now();
+    let owner_logging = if driver_log && !custom_folder {
+        crate::vdd_settings::owner_logging_in(path)
+    } else {
+        Vec::new()
+    };
     let applied = match &record {
         None => Err(std::io::Error::other("no app data folder")),
         Some(record) if crate::settings::SettingsFile::load().vdd_match_resolution => {
@@ -691,7 +703,7 @@ fn prepare_vdd_settings(
         }
         Err(_) => {}
     }
-    windows_10_driver_log(path, driver_log);
+    let driver_log = windows_10_driver_log(path, driver_log, custom_folder, &owner_logging);
     // The driver reads this file when it starts; a driver already running
     // keeps what it read then.
     let settings = std::fs::read_to_string(path).ok();
@@ -710,6 +722,7 @@ fn prepare_vdd_settings(
         "The virtual display's pointer settings"
     );
     VddRequest {
+        driver_log,
         pin: crate::vdd_settings::pin_result(wanted, &applied),
         before,
         instance,
@@ -719,37 +732,69 @@ fn prepare_vdd_settings(
 }
 
 /// The driver's own log for a Windows 10 start (`driver_log`): this host's
-/// block in the settings file, whichever path wrote it, unless the file has
-/// its owner's `<logging>`. Any other start takes a block left by an app
-/// that ended during a Windows 10 start out again; a file without one is
-/// not written, so Windows 11 files keep their bytes.
+/// block in the settings file, whichever path wrote it, unless the driver
+/// reads another folder (`custom_folder`: no edit at all) or the file has
+/// its owner's `<logging>` (`owner`, read before the mode write, which is
+/// put back if that write dropped it). Any other start takes a block left
+/// by an app that ended during a Windows 10 start out again; a file without
+/// one is not written, so Windows 11 files keep their bytes. Returns `on`,
+/// `custom_path`, `user_setting`, `write_failed`, or `off` for any other
+/// start.
 #[cfg(windows)]
-fn windows_10_driver_log(path: &std::path::Path, driver_log: bool) {
-    let changed = if driver_log {
-        crate::vdd_settings::add_driver_log(path)
-    } else {
-        crate::vdd_settings::drop_driver_log(path)
-    };
-    match changed {
-        Ok(true) if driver_log => {
-            info!("Turned the virtual display driver's own log on for this Windows 10 start")
+fn windows_10_driver_log(
+    path: &std::path::Path,
+    driver_log: bool,
+    custom_folder: bool,
+    owner: &[String],
+) -> &'static str {
+    if !driver_log {
+        drop_driver_log(path);
+        return "off";
+    }
+    if custom_folder {
+        info!("The virtual display driver reads another folder — leaving its own log off");
+        return "custom_path";
+    }
+    if !owner.is_empty() {
+        if let Err(error) = crate::vdd_settings::keep_owner_logging(path, owner) {
+            warn!(%error, "Could not keep the driver log setting in vdd_settings.xml");
         }
+        info!("vdd_settings.xml sets the driver's own log — leaving it as it is");
+        return "user_setting";
+    }
+    match crate::vdd_settings::add_driver_log(path) {
+        Ok(true) => {
+            info!("Turned the virtual display driver's own log on for this Windows 10 start");
+            "on"
+        }
+        Ok(false) if !crate::vdd_settings::owner_logging_in(path).is_empty() => "user_setting",
+        Ok(false) => "on",
+        Err(error) => {
+            warn!(%error, "Could not turn the virtual display driver's own log on");
+            "write_failed"
+        }
+    }
+}
+
+/// Take this host's driver log block out of the settings file at `path`.
+#[cfg(windows)]
+fn drop_driver_log(path: &std::path::Path) {
+    match crate::vdd_settings::drop_driver_log(path) {
         Ok(true) => info!("Took a Windows 10 start's driver log setting out of vdd_settings.xml"),
         Ok(false) => {}
         Err(error) => warn!(
             %error,
-            driver_log,
-            "Could not change the virtual display driver's own log setting"
+            "Could not take the driver log setting out of vdd_settings.xml"
         ),
     }
 }
 
-/// After a Windows 10 start: its driver log setting comes out of the file.
-/// The driver deletes its log files at its next start without it, so the
-/// start's log is read before this.
+/// After a Windows 10 start that turned the driver's own log on: the
+/// setting comes out of the file. The driver deletes its log files at its
+/// next start without it, so the start's log is read before this.
 #[cfg(windows)]
 pub(crate) fn end_windows_10_driver_log() {
-    windows_10_driver_log(std::path::Path::new(VDD_SETTINGS_PATH), false);
+    drop_driver_log(std::path::Path::new(VDD_SETTINGS_PATH));
 }
 
 /// Where the record of the driver's last start is kept.

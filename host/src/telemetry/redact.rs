@@ -155,6 +155,7 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     "win10_waited_ms",
     "win10_uptime_s",
     "win10_enables",
+    "win10_dispatch",
     "vdd_log",
     "vdd_log_adapter",
     "vdd_log_adapter_status",
@@ -2060,7 +2061,7 @@ mod tests {
                 "no_monitor",
                 "INFO Second screen start before Windows 11: win10_start=no_monitor \
                  win10_attempts=2 win10_retry=ran win10_disable=ok win10_waited_ms=10400 \
-                 win10_uptime_s=5321 win10_enables=3 vdd_log=found vdd_log_adapter=init_failed \
+                 win10_uptime_s=5321 win10_enables=3 win10_dispatch=ran vdd_log=found vdd_log_adapter=init_failed \
                  vdd_log_adapter_status=0xc00000bb vdd_log_monitor=none \
                  vdd_log_monitor_status=none vdd_log_iddcx=0x1500",
             ),
@@ -2068,7 +2069,8 @@ mod tests {
                 "skipped_disable_failed",
                 "INFO Second screen start before Windows 11: win10_start=no_monitor \
                  win10_attempts=1 win10_retry=skipped_disable_failed win10_disable=not_off \
-                 win10_waited_ms=10400 win10_uptime_s=none win10_enables=1 vdd_log=unreadable \
+                 win10_waited_ms=10400 win10_uptime_s=none win10_enables=1 win10_dispatch=not_run \
+                 vdd_log=user_setting \
                  vdd_log_adapter=unknown vdd_log_adapter_status=none vdd_log_monitor=none \
                  vdd_log_monitor_status=none vdd_log_iddcx=unknown",
             ),
@@ -2100,7 +2102,7 @@ mod tests {
         let new = DIAGNOSTIC_KEYS
             .iter()
             .filter(|key| key.starts_with("win10_") || key.starts_with("vdd_log"));
-        assert_eq!(new.count(), 14);
+        assert_eq!(new.count(), 15);
         assert!(!DIAGNOSTIC_KEYS.contains(&"monitor"));
         let names = maria();
         assert_eq!(

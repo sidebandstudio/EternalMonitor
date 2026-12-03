@@ -78,7 +78,9 @@ pub struct DriverLog {
     /// `found`, `missing` (no log folder or file: logging off, or another
     /// folder), `unreadable` (it exists, and couldn't be read), `empty`
     /// (nothing new since the Enable), or `no_start` (new lines, but no
-    /// driver start).
+    /// driver start); or, when the host didn't turn the log on for the
+    /// start, why not: `custom_path` (the driver reads another folder),
+    /// `user_setting` (the file has its owner's `<logging>`), `write_failed`.
     pub read: &'static str,
     pub adapter: Step,
     pub monitor: Monitor,
@@ -92,7 +94,8 @@ impl DriverLog {
         Self::unread("unreadable")
     }
 
-    fn unread(read: &'static str) -> Self {
+    /// Nothing read, for this reason (`vdd_log`).
+    pub fn unread(read: &'static str) -> Self {
         Self {
             read,
             adapter: Step::Unknown,
@@ -161,24 +164,42 @@ impl NoFile {
 
 /// The newest `log_*.txt` among the first [`MOST_ENTRIES`] in `folder`, and
 /// its length.
+/// With none found, it is missing, unless an entry or its details couldn't
+/// be read: then it may be there, and is unreadable.
 fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
     let entries = std::fs::read_dir(folder).map_err(|error| NoFile::of(&error))?;
-    entries
-        .take(MOST_ENTRIES)
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("log_") && name.ends_with(".txt")
-        })
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            meta.is_file()
-                .then(|| (meta.modified().ok(), entry.path(), meta.len()))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-        .map(|(_, path, len)| (path, len))
-        .ok_or(NoFile::Missing)
+    let mut failed = false;
+    let mut best: Option<(Option<std::time::SystemTime>, PathBuf, u64)> = None;
+    for entry in entries.take(MOST_ENTRIES) {
+        let Ok(entry) = entry else {
+            failed = true;
+            continue;
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("log_") && name.ends_with(".txt")) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            failed = true;
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let candidate = (meta.modified().ok(), entry.path(), meta.len());
+        if best
+            .as_ref()
+            .is_none_or(|b| (&candidate.0, &candidate.1) > (&b.0, &b.1))
+        {
+            best = Some(candidate);
+        }
+    }
+    match best {
+        Some((_, path, len)) => Ok((path, len)),
+        None if failed => Err(NoFile::Unreadable),
+        None => Err(NoFile::Missing),
+    }
 }
 
 /// The driver's log in `folder` now, to read what an Enable adds after it.
@@ -207,8 +228,15 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
         0
     };
     let from = start.max(len.saturating_sub(MOST_READ));
-    match read_from(&file, from) {
-        Ok(text) => parse(&whole_lines(&text, from > start)),
+    // From inside a line (the end of the file was mid-line at the mark, or
+    // the read is cut to its end): the rest of that line is not a line.
+    match read_from(&file, from.saturating_sub(1)) {
+        Ok(bytes) if from == 0 => parse(&whole_lines(&String::from_utf8_lossy(&bytes), false)),
+        Ok(bytes) => {
+            let mid_line = bytes.first() != Some(&b'\n');
+            let text = String::from_utf8_lossy(bytes.get(1..).unwrap_or_default());
+            parse(&whole_lines(&text, mid_line))
+        }
         Err(error) => DriverLog::unread(match NoFile::of(&error) {
             NoFile::Missing => "missing",
             NoFile::Unreadable => "unreadable",
@@ -216,13 +244,13 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
     }
 }
 
-fn read_from(file: &Path, from: u64) -> std::io::Result<String> {
+fn read_from(file: &Path, from: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(file)?;
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.take(MOST_READ).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    file.take(MOST_READ + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// `text` without a line still being written at its end and, when the read
@@ -466,6 +494,26 @@ mod tests {
             Step::Ok,
             "the last start"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mark taken while the driver was writing a line: the rest of that
+    /// line is not read as a line of its own, even when it reads like one.
+    #[test]
+    fn a_mark_inside_a_line_skips_that_line() {
+        let dir = temp_folder("vdd-driver-log-mid-line");
+        let file = dir.join("log_2026-12-03.txt");
+        let half = "[2026-12-03 10:00:00] [ERROR] Earlier: ";
+        std::fs::write(&file, half).unwrap();
+        let before = mark(&dir);
+        let rest = "Failed to initialize adapter. Status: -1073741637\r\n";
+        std::fs::write(&file, format!("{half}{rest}")).unwrap();
+        assert_eq!(read_since(&dir, &before).read, "empty");
+        assert_eq!(read_since(&dir, &before).adapter, Step::Unknown);
+        // A mark at a line's end reads the next line whole.
+        let at_end = mark(&dir);
+        std::fs::write(&file, format!("{half}{rest}{}", crlf(WORKED))).unwrap();
+        assert_eq!(read_since(&dir, &at_end).adapter, Step::Ok);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
