@@ -4120,9 +4120,8 @@ mod tests {
         let gpu = &fixture(include_str!(
             "../tests/fixtures/vdd_settings-0.3.6-render-gpu.xml"
         ));
-        assert_eq!(render(&modes, None), none);
-        assert_eq!(render(&modes, None), none);
-        assert_eq!(render(&modes, Some("NVIDIA GeForce RTX 3060 & <Co>")), gpu);
+        assert_eq!(render(&modes, None), *none);
+        assert_eq!(render(&modes, Some("NVIDIA GeForce RTX 3060 & <Co>")), *gpu);
         // No stale block: nothing to take out, nothing written.
         assert_eq!(without_driver_log(none), None);
         assert_eq!(without_driver_log(gpu), None);
@@ -4132,7 +4131,7 @@ mod tests {
         std::fs::write(&path, gpu).unwrap();
         let written = std::fs::metadata(&path).unwrap().modified().unwrap();
         assert!(!drop_driver_log(&path).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), gpu);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), *gpu);
         assert_eq!(
             std::fs::metadata(&path).unwrap().modified().unwrap(),
             written
