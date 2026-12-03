@@ -84,10 +84,10 @@ function Get-Failures([string]$Text) {
 
     # Repair and verify run their scripts on every Windows, with nothing before them, and hand
     # every failure to FailVddStep: a script that can't start or exits non-zero (repair: any
-    # code but 0 and 12, with its message for 10 and 11; 12, extra devices kept, is logged).
+    # code but 0 and 12, with its message for 10, 11 and 13; 12, extra devices kept, is logged).
     $steps = [ordered]@{
-        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not ExecAndLogOutput\([^;]*?vdd-driver-repair\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode, nil\) then\s*ExitCode := -1;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*11: Message := [^\n]*\n\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
-        'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not Exec\([^;]*?vdd-driver-verify\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode\) or \(ExitCode <> 0\) then\s*FailVddStep\(''[^\n]*\);\s*end;$'
+        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not ExecAndLogOutput\([^;]*?vdd-driver-repair\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode, nil\) then\s*ExitCode := -1;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*11: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
+        'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not Exec\([^;]*?vdd-driver-verify\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode\) or \(ExitCode <> 0\) then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
     }
     foreach ($routine in $steps.Keys) {
         if ((Get-Routine $Text $routine) -notmatch $steps[$routine]) {
@@ -122,7 +122,8 @@ $broken = [ordered]@{
     'repair skipped' = Add-AfterBegin $iss 'procedure RepairVddDriver;' '  exit;'
     'failure fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if False then begin')
     'failure passes Windows 11' = [regex]::Replace($iss, '\r?\n  RaiseException\(Message\);', '')
-    'verify fails by itself' = $iss.Replace("FailVddStep('Windows did not finish", "RaiseException('Windows did not finish")
+    'verify fails by itself' = $iss.Replace('FailVddStep(VddNotBoundMessage);', 'RaiseException(VddNotBoundMessage);')
+    'unbound package gets the repair message' = $iss.Replace('    13: Message := VddNotBoundMessage;', '')
     'repair fails by itself' = $iss.Replace('  FailVddStep(Message);', '  VddInstallFailed := True; RaiseException(Message);')
     'cutoff off by one' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := Windows.Build > FirstWindows11Build;')
     'failure only logged on Windows 11' = $iss.Replace('  if not IsWindows11 then begin', '  if True then begin')

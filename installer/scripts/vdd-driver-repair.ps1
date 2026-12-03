@@ -16,10 +16,10 @@
 #   - When EternalMonitor installed the driver and a device works (bound and off or running), the
 #     device that stays is a running one if any, else the lowest instance id. Devices without a
 #     driver, with a driver error, or no longer present are removed. Working devices that are off
-#     (code 22) are removed too, but only while none runs: the app turns its devices off when it
-#     quits, so a device running during Setup belongs to someone else. A running device is never
-#     removed. Working devices that stay beside it are a conflict, reported with exit 12, which
-#     Setup logs and ignores.
+#     (code 22) and bound to this install's own package are removed too, but only while none
+#     runs: the app turns its devices off when it quits, so a device running during Setup
+#     belongs to someone else. A running device is never removed. Working devices that stay
+#     beside it are a conflict, reported with exit 12, which Setup logs and ignores.
 #   - When none works, the package is staged and bound in place, or a device is added to replace
 #     the broken ones, which are removed once it works.
 #   - A driver another app installed is never changed.
@@ -32,7 +32,7 @@
 #
 # Exit codes, which Setup turns into its messages (installer/EternalMonitor.iss):
 #   0 working or repaired   1 repair failed   10 another app installed the driver   11 files missing
-#   12 working, extra devices kept
+#   12 working, extra devices kept   13 Windows bound the package to no device
 param([switch]$RemoveDriverless, [string]$KeptPath)
 $ErrorActionPreference = 'Stop'
 $hardwareId = 'Root\MttVDD'
@@ -44,9 +44,21 @@ function Get-VddDevices {
     @(Get-PnpDevice | Where-Object { $_.HardwareID -contains $hardwareId } | Sort-Object InstanceId)
 }
 
-function Test-Driverless($device) {
-    $inf = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath').Data
-    $device.Class -ne 'Display' -or $inf -notmatch '^oem[0-9]+\.inf$'
+# One device by instance id, whatever its hardware ids now say. A query that fails stops the run.
+function Get-Device([string]$Id) { @(Get-PnpDevice | Where-Object { $_.InstanceId -eq $Id })[0] }
+
+function Get-Inf($device) { (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath').Data }
+
+function Test-Driverless($device) { $device.Class -ne 'Display' -or (Get-Inf $device) -notmatch '^oem[0-9]+\.inf$' }
+
+# Bound to the package this install registered: Windows publishes an exact copy of the vendor's
+# MttVDD.inf as %windir%\INF\oemN.inf. A package it cannot compare is not this one.
+function Test-OwnPackage($device) {
+    try {
+        $inf = Get-Inf $device
+        ($inf -match '^oem[0-9]+\.inf$') -and
+            (Get-FileHash (Join-Path $env:windir "INF\$inf")).Hash -eq (Get-FileHash (Join-Path $registration.InstallLocation 'MttVDD.inf')).Hash
+    } catch { $false }
 }
 
 # Present, bound to an installed driver package, and either off (code 22, between streams) or running.
@@ -68,17 +80,10 @@ function Invoke-PnpUtil([string[]]$Arguments) {
 # or not, so a removal counts only once Windows no longer lists the device at all.
 function Remove-Device([string]$Id) {
     Invoke-PnpUtil @('/remove-device', $Id)
-    if (@(Get-VddDevices | Where-Object { $_.InstanceId -eq $Id }).Count -gt 0) {
+    if (Get-Device $Id) {
         throw "Windows did not remove the Virtual Display Driver device $Id."
     }
     Write-Output "Removed the Virtual Display Driver device $Id."
-}
-
-# Tries each removal, then fails if one did not happen.
-function Remove-Devices([string[]]$Ids) {
-    $failed = @()
-    foreach ($id in $Ids) { try { Remove-Device $id } catch { $failed += $_.Exception.Message } }
-    if ($failed) { throw ($failed -join ' ') }
 }
 
 function Test-CanRemove { [int](Get-CimInstance -ClassName Win32_OperatingSystem).BuildNumber -ge $firstRemoveBuild }
@@ -86,22 +91,44 @@ $cannotRemove = "This Windows build cannot remove a device: pnputil /remove-devi
 
 function Save-Kept([string]$Id) { if ($KeptPath) { [IO.File]::WriteAllText($KeptPath, $Id) } }
 
+# Windows took the package and bound it to no device, as when its publisher prompt is not
+# approved, such as in session 0.
+function Exit-Unbound {
+    [Console]::Error.WriteLine('Windows did not bind the Virtual Display Driver package to any device.')
+    exit 13
+}
+
 # A running device stays if there is one, else the lowest instance id.
 function Get-Survivor { (Get-Working | Sort-Object { [int]$_.Problem -ne 0 }, InstanceId)[0].InstanceId }
 
-# Removes the devices the rules allow beside the one that stays, which works, and exits.
+# Removes the devices the rules allow beside the one that stays, which works, and exits. Devices
+# start and stop meanwhile, so each one, and whether any device runs, is read again just before
+# it goes, and the device that stays is chosen again from what is left.
 function Complete-Repair([string]$Done) {
+    $canRemove = Test-CanRemove
     $keep = Get-Survivor
+    $failed = @()
+    foreach ($id in @(Get-VddDevices | Where-Object { $_.InstanceId -ne $keep } | ForEach-Object { $_.InstanceId })) {
+        $device = Get-Device $id
+        if (!$device) { continue }
+        # A working device goes only when it is off, bound to this install's package, and no
+        # device runs.
+        if (Test-Healthy $device) {
+            $running = @(Get-Working | Where-Object { [int]$_.Problem -eq 0 }).Count -gt 0
+            if ($running -or [int]$device.Problem -ne 22 -or !(Test-OwnPackage $device)) { continue }
+        }
+        if (!$canRemove) { $failed += $cannotRemove; break }
+        try { Remove-Device $id } catch { $failed += $_.Exception.Message }
+    }
+    $keep = Get-Survivor
+    if (!$keep) { throw "No working Virtual Display Driver device is left. $failed" }
     Save-Kept $keep
-    # A working device that is not running is off. Those go only while no device runs.
-    $running = @(Get-Working | Where-Object { [int]$_.Problem -eq 0 }).Count -gt 0
-    $remove = @(Get-VddDevices | Where-Object { $_.InstanceId -ne $keep -and (!$running -or !(Test-Healthy $_)) } |
-        ForEach-Object { $_.InstanceId })
-    if ($remove) { if (Test-CanRemove) { Remove-Devices $remove } else { Write-Output $cannotRemove } }
+    if ($failed -and $canRemove) { throw ($failed -join ' ') }
+    if ($failed) { Write-Output $cannotRemove }
     Write-Output "$Done $keep"
     $kept = @(Get-VddDevices | Where-Object { $_.InstanceId -ne $keep } | ForEach-Object { $_.InstanceId })
     if ($kept) {
-        Write-Output "Conflict: kept the other Virtual Display Driver devices $($kept -join ', '). A device runs, or Windows cannot remove them."
+        Write-Output "Conflict: kept the other Virtual Display Driver devices $($kept -join ', '). A device runs, one is bound to another driver package, or Windows cannot remove them."
         exit 12
     }
     exit 0
@@ -113,7 +140,14 @@ try {
         $driverless = @(Get-VddDevices | Where-Object { Test-Driverless $_ } | ForEach-Object { $_.InstanceId })
         if (!$driverless) { Write-Output 'No Virtual Display Driver device without a driver.'; exit 0 }
         if (!(Test-CanRemove)) { Write-Output $cannotRemove; exit 12 }
-        Remove-Devices $driverless
+        $failed = @()
+        foreach ($id in $driverless) {
+            # Bound since it was listed: it stays.
+            $device = Get-Device $id
+            if (!$device -or !(Test-Driverless $device)) { continue }
+            try { Remove-Device $id } catch { $failed += $_.Exception.Message }
+        }
+        if ($failed) { throw ($failed -join ' ') }
         exit 0
     }
 
@@ -160,7 +194,10 @@ try {
 
     # Still nothing works: add a device as the vendor install does, and bind it. A device that
     # does not start must be removed again, and so must the broken ones once it works.
-    if (!(Test-CanRemove)) { throw "$cannotRemove Setup does not replace the broken Virtual Display Driver device." }
+    if (!(Test-CanRemove)) {
+        if (!@(Get-VddDevices | Where-Object { $_.Present -and !(Test-Driverless $_) })) { Exit-Unbound }
+        throw "$cannotRemove Setup does not replace the broken Virtual Display Driver device."
+    }
     $broken = @(Get-VddDevices | ForEach-Object { $_.InstanceId })
     $process = Start-Process -FilePath $nefcon -WindowStyle Hidden -Wait -PassThru `
         -ArgumentList "--create-device-node --hardware-id $hardwareId --class-name Display --class-guid $classGuid"
@@ -173,7 +210,9 @@ try {
     # A failure here is judged by the device's state below, which undoes the new device.
     try { Invoke-PnpUtil @('/add-driver', $inf, '/install') } catch {}
     if (@(Get-Working | Where-Object { $_.InstanceId -eq $new }).Count -eq 0) {
+        $unbound = Test-Driverless (Get-Device $new)
         Remove-Device $new | Out-Null
+        if ($unbound) { Exit-Unbound }
         throw 'Windows did not start the new Virtual Display Driver device.'
     }
     # The new device works: only now remove the broken ones.

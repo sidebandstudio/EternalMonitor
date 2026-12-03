@@ -301,6 +301,8 @@ const
   VddRegistryKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1';
   { The repair step writes the instance id of the device it kept here. }
   VddKeptPath = '{tmp}\vdd-kept.txt';
+  { The check, and the repair step when Windows bound the package to no device. }
+  VddNotBoundMessage = 'Windows did not finish installing the virtual display driver. Run setup while signed into Windows and approve its publisher prompt. If the driver already exists, repair it before trying again.';
 
 function ReadVddRegistration(var Directory, Version: String): Boolean;
 begin
@@ -361,7 +363,7 @@ begin
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\vdd-driver-verify.ps1') + '" -KeptPath "' + ExpandConstant(VddKeptPath) + '"',
       '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    FailVddStep('Windows did not finish installing the virtual display driver. Run setup while signed into Windows and approve its publisher prompt. If the driver already exists, repair it before trying again.');
+    FailVddStep(VddNotBoundMessage);
 end;
 
 procedure RepairVddDriver;
@@ -389,6 +391,7 @@ begin
   case ExitCode of
     10: Message := 'Another app installed the virtual display driver, and none of its displays works. EternalMonitor does not change another app''s driver. Repair it in that app, or uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
     11: Message := 'The virtual display driver''s files are missing. Uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
+    13: Message := VddNotBoundMessage;
   else
     Message := 'Setup could not repair the virtual display driver. Restart the PC and run this setup again. If it still fails, uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
   end;

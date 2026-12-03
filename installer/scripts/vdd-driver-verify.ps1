@@ -7,14 +7,16 @@
 # not fail Setup. Without -KeptPath every device is checked.
 param([string]$KeptPath)
 $ErrorActionPreference = 'Stop'
-$devices = @(Get-PnpDevice -Class Display -PresentOnly | Where-Object {
-    $ids = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds').Data
-    $ids -contains 'Root\MttVDD'
-})
+$devices = @(Get-PnpDevice -Class Display -PresentOnly)
+# The kept device first, so another device that goes meanwhile is never looked at.
 if ($KeptPath) {
     $kept = if (Test-Path $KeptPath) { [IO.File]::ReadAllText($KeptPath).Trim() }
     $devices = @($devices | Where-Object { $kept -and $_.InstanceId -eq $kept })
 }
+$devices = @($devices | Where-Object {
+    $ids = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds').Data
+    $ids -contains 'Root\MttVDD'
+})
 if ($devices.Count -eq 0) { throw 'The Virtual Display Driver device is absent.' }
 foreach ($device in $devices) {
     $inf = (Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName 'DEVPKEY_Device_DriverInfPath').Data

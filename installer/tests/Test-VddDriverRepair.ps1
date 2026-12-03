@@ -7,7 +7,13 @@ $ErrorActionPreference = 'Stop'
 $source = if ($RepairPath) { $RepairPath } else { Join-Path $PSScriptRoot '..\scripts\vdd-driver-repair.ps1' }
 $iss = Get-Content -Raw $(if ($IssPath) { $IssPath } else { Join-Path $PSScriptRoot '..\EternalMonitor.iss' })
 $root = Join-Path $env:TEMP ('em-driver-repair-test-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force "$root\scripts", "$root\driver", "$root\vendor" | Out-Null
+New-Item -ItemType Directory -Force "$root\scripts", "$root\driver", "$root\vendor", "$root\windows\INF" | Out-Null
+# Published INFs are read from %windir%\INF, here a scratch folder: oem33 and oem40 are copies
+# of the vendor's MttVDD.inf, oem77 is another app's.
+$windir = $env:windir
+$env:windir = "$root\windows"
+foreach ($name in 'oem33', 'oem40') { [IO.File]::WriteAllText("$root\windows\INF\$name.inf", 'MttVDD 25.05.03') }
+[IO.File]::WriteAllText("$root\windows\INF\oem77.inf", 'another package')
 $script = "$root\scripts\vdd-driver-repair.ps1"
 Copy-Item $source $script
 $vendor = "$root\vendor"
@@ -17,7 +23,8 @@ $marker = "$root\driver\installed-by-eternalmonitor.txt"
 $keptFile = "$root\kept.txt"
 
 function Reset-Fixture {
-    foreach ($file in $nefcon, $inf) { [IO.File]::WriteAllText($file, 'test fixture; never executed') }
+    [IO.File]::WriteAllText($nefcon, 'test fixture; never executed')
+    [IO.File]::WriteAllText($inf, 'MttVDD 25.05.03')
     [IO.File]::WriteAllText($marker, "$vendor\unins000.exe`r`n25.05.03")
     [IO.File]::WriteAllText($keptFile, 'left by an earlier run')
     $global:EMRepair = @{
@@ -31,6 +38,12 @@ function Reset-Fixture {
         # reports removing that stay registered but no longer present, and a PnP query that
         # fails once, right after a removal.
         Sticky = @(); Phantom = @(); FailQueryAfterRemove = $false; QueryFails = $false
+        # Devices pnputil reports removing that stay registered without their hardware ids.
+        Stripped = @()
+        # Whether staging binds the package to any device.
+        BindsNothing = $false
+        # Device changes made during the build check, and during the removal of a device.
+        OnBuildCheck = $null; OnRemove = @{}
         Build = '22631'
         Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareID=@('PCI\GPU');Class='Display';Inf='oem1.inf';Problem=0;Present=$true})
     }
@@ -63,10 +76,13 @@ function Get-ItemProperty { [CmdletBinding()] param([string[]]$Path) $global:EMR
 function Get-CimInstance {
     [CmdletBinding()] param([string]$ClassName)
     if ($ClassName -ne 'Win32_OperatingSystem') { throw "Unexpected CIM class $ClassName" }
+    if ($global:EMRepair.OnBuildCheck) { & $global:EMRepair.OnBuildCheck }
     [pscustomobject]@{BuildNumber=$global:EMRepair.Build}
 }
+function Set-Vdd([string]$Id, [string]$Property, $Value) { ($global:EMRepair.Devices | Where-Object InstanceId -eq $Id).$Property = $Value }
 # Binds the staged package to every device without a driver, as Windows does; they start.
 function Bind-Driverless {
+    if ($global:EMRepair.BindsNothing) { return }
     foreach ($device in Get-Vdd | Where-Object { !$_.Inf }) {
         $device.Inf = 'oem40.inf'; $device.Class = 'Display'
         $device.Problem = if ($global:EMRepair.NewStarts) { 0 } else { 43 }
@@ -84,7 +100,9 @@ function global:pnputil.exe {
         '/remove-device' {
             $id = $args[1]
             $global:LASTEXITCODE = 0
+            if ($global:EMRepair.OnRemove[$id]) { & $global:EMRepair.OnRemove[$id] }
             if ($global:EMRepair.Sticky -contains $id) { $global:LASTEXITCODE = 259 }
+            elseif ($global:EMRepair.Stripped -contains $id) { Set-Vdd $id HardwareID @() }
             elseif ($global:EMRepair.Phantom -contains $id) { ($global:EMRepair.Devices | Where-Object { $_.InstanceId -eq $id }).Present = $false }
             else { $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object { $_.InstanceId -ne $id }) }
             if ($global:EMRepair.FailQueryAfterRemove) { $global:EMRepair.QueryFails = $true }
@@ -165,7 +183,9 @@ function Get-SetupFailures([string]$Text) {
         $failures += 'Setup does not check the device the repair step kept'
     }
     if ($repair -notmatch "10: Message := 'Another app installed" -or $repair -notmatch '11: Message' -or
-        $repair -notmatch 'FailVddStep\(Message\);' -or $repair -notmatch '(?s)if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;') {
+        $repair -notmatch 'FailVddStep\(Message\);' -or $repair -notmatch '(?s)if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;' -or
+        $repair -notmatch '13: Message := VddNotBoundMessage;' -or $verify -notmatch 'FailVddStep\(VddNotBoundMessage\);' -or
+        $Text -notmatch "(?m)^\s*VddNotBoundMessage = '[^']*approve its publisher prompt[^']*';") {
         $failures += 'Setup does not report each repair failure, or fails when extra devices are kept'
     }
     $failures
@@ -226,6 +246,37 @@ try {
     Expect 'device query fails after a removal' 1 (Removes $d2) $d1
     Rerun; Expect 'device query fails after a removal, rerun' 0 '' $d1 { Only $d1 }
 
+    # Devices change between choosing what to remove and removing it, so each is read again
+    # first. One that starts during the build check stays, and is the one kept.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnBuildCheck = { Set-Vdd $d2 Problem 0 }
+    Expect 'device starts during the build check' 12 '' $d2 { @(Working).Count -eq 2 }
+    # One that starts while another is removed stays.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnRemove = @{$d2 = { Set-Vdd $d3 Problem 0 }}
+    Expect 'device starts during a removal' 12 (Removes $d2) $d3 { @(Working).Count -eq 2 }
+    # Once any device runs, the devices still to go that are off stay.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnRemove = @{$d2 = { Set-Vdd $d1 Problem 0 }}
+    Expect 'kept device starts during a removal' 12 (Removes $d2) $d1 { @(Working).Count -eq 2 }
+    # One that goes meanwhile is skipped.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
+    $global:EMRepair.OnRemove = @{$d2 = { $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object InstanceId -ne $d3) }}
+    Expect 'device goes during a removal' 0 (Removes $d2) $d1 { Only $d1 }
+    # A working device that is off goes only when bound to this install's own package, which
+    # Windows publishes as an exact copy of the vendor's MttVDD.inf.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem77.inf' 22 | Out-Null
+    Expect 'device off, bound to another package' 12 '' $d1 { @(Working).Count -eq 2 }
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Remove-Item $inf
+    Expect 'package cannot be compared' 12 '' $d1 { @(Working).Count -eq 2 }
+    # A broken device goes whatever its package.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem77.inf' 43 | Out-Null
+    Expect 'broken device bound to another package' 0 (Removes $d2) $d1 { Only $d1 }
+    # A removal leaves the device registered without its hardware ids: it is looked up by
+    # instance id, so that is not a removal either.
+    Reset-Fixture; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; $global:EMRepair.Stripped = @($d2)
+    Expect 'extra device still registered without hardware ids' 1 (Removes $d2) $d1 { @($global:EMRepair.Devices | Where-Object InstanceId -eq $d2).Count -eq 1 }
+
     # Windows 10 before build 19041 has no pnputil /remove-device: nothing is removed, and
     # Setup goes on. Nor is a broken device replaced, which would need removing it.
     Reset-Fixture; $global:EMRepair.Build = '18363'; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null
@@ -258,6 +309,12 @@ try {
     Expect 'two devices without a driver, package missing' 12 $stage $d1 { @(Working).Count -eq 2 }
     foreach ($device in Working) { $device.Problem = 22 }
     Rerun; Expect 'two devices without a driver, next Setup' 0 (Removes $d2) $d1 { Only $d1 }
+    # The package is staged but Windows binds it to no device, as when its publisher prompt
+    # is not approved: the new device is removed, and Setup is told with its own exit code.
+    Reset-Fixture; $global:EMRepair.BindsNothing = $true
+    Expect 'package bound to no device' 13 "$stage, nefconw --create-device-node, $stage, $(Removes $d1)" '' { @(Get-Vdd).Count -eq 0 }
+    Reset-Fixture; $global:EMRepair.BindsNothing = $true; $global:EMRepair.Build = '18363'; Add-Vdd $null 28 'Display' | Out-Null
+    Expect 'package bound to no device, old build' 13 $stage '' { @(Get-Vdd).Count -eq 1 }
     # Removed in Device Manager, with or without its package.
     foreach ($inStore in $true, $false) {
         Reset-Fixture; $global:EMRepair.InStore = $inStore
@@ -302,6 +359,10 @@ try {
     Expect 'before the vendor setup, removal fails' 1 (Removes $d1, $d2) '*' { @(Get-Vdd).Count -eq 1 } $clear
     Reset-Fixture; $global:EMRepair.Build = '18363'; Add-Vdd $null 0 | Out-Null
     Expect 'before the vendor setup, old build' 12 '' '*' { @(Get-Vdd).Count -eq 1 } $clear
+    # A device bound after it was listed stays.
+    Reset-Fixture; $global:EMRepair.Registration = $null; Add-Vdd $null 0 | Out-Null
+    $global:EMRepair.OnBuildCheck = { Set-Vdd $d1 Inf 'oem33.inf'; Set-Vdd $d1 Class 'Display' }
+    Expect 'before the vendor setup, device bound meanwhile' 0 '' '*' { Only $d1 } $clear
     # A fresh install after the package was deleted and the app uninstalled: the device left
     # without a driver goes, the vendor setup adds one and binds only that, and the repair
     # step finds it alone.
@@ -318,15 +379,17 @@ try {
         'check before the repair' = [regex]::Replace($iss, '(?s)(procedure RecordVddOwnership;.*?\nbegin\r?\n)', "`$1  VerifyVddDriver;`n")
         'kept device not passed' = $iss.Replace("vdd-driver-verify.ps1') + '`" -KeptPath `"' + ExpandConstant(VddKeptPath) + '`"'", "vdd-driver-verify.ps1') + '`"'")
         'kept path outside the temp folder' = $iss.Replace("VddKeptPath = '{tmp}\vdd-kept.txt';", "VddKeptPath = '{app}\vdd-kept.txt';")
-        'kept extras fail Setup' = $iss.Replace('if ExitCode = 12 then begin', 'if ExitCode = 13 then begin')
+        'kept extras fail Setup' = $iss.Replace('if ExitCode = 12 then begin', 'if ExitCode = 14 then begin')
+        'unbound package gets the repair message' = $iss.Replace('    13: Message := VddNotBoundMessage;', '')
     }
     foreach ($case in $broken.Keys) {
         if ($broken[$case] -ceq $iss) { $failures += "The '$case' copy is the real Setup; update this test" }
         elseif (!@(Get-SetupFailures $broken[$case])) { $failures += "The Setup checks pass a broken copy: $case" }
     }
     if ($failures) { throw "Repair checks failed:`n  " + ($failures -join "`n  ") }
-    Write-Output "PASS: working, beside classless / no package / classless with package / driver error / not present, three off, off beside running, two running, broken beside running, removal not done / still registered / query failed then retried, old build (off, classless, driver error), not owned, not owned with extras, changed, unregistered, files missing, no driver with package gone (one, two then next Setup), missing device, every device broken, failed replacement, removal not done and retried, rejected package, restart, rerun, before the vendor setup (removed, nothing left, removal fails, old build), fresh install, Setup wiring; $($broken.Count) broken Setup copies rejected"
+    Write-Output "PASS: working, beside classless / no package / classless with package / driver error / not present, three off, off beside running, two running, broken beside running, removal not done / still registered / query failed then retried, started during the build check or a removal, kept device started during a removal, gone during a removal, another package, package not comparable, broken on another package, still registered without hardware ids, old build (off, classless, driver error), not owned, not owned with extras, changed, unregistered, files missing, no driver with package gone (one, two then next Setup), package bound to no device (new device, old build), missing device, every device broken, failed replacement, removal not done and retried, rejected package, restart, rerun, before the vendor setup (removed, nothing left, removal fails, old build, bound meanwhile), fresh install, Setup wiring; $($broken.Count) broken Setup copies rejected"
 } finally {
+    $env:windir = $windir
     Remove-Item $root -Recurse -Force
     Remove-Item function:global:pnputil.exe -ErrorAction SilentlyContinue
     Remove-Variable EMRepair -Scope Global -ErrorAction SilentlyContinue

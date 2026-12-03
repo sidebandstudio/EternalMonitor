@@ -9,6 +9,7 @@ function Get-PnpDevice {
 function Get-PnpDeviceProperty {
     [CmdletBinding()] param([string]$InstanceId,[string]$KeyName)
     $device = $global:EMVddFixture | Where-Object { $_.InstanceId -eq $InstanceId }
+    if ($device.Vanished) { throw "No device $InstanceId" }
     $value = switch ($KeyName) {
         'DEVPKEY_Device_HardwareIds' { $device.HardwareIds }
         'DEVPKEY_Device_DriverInfPath' { $device.Inf }
@@ -51,6 +52,11 @@ try {
     Expect-Failure 'not bound' $keptFile
     $vdd.Problem = 43; [IO.File]::WriteAllText($keptFile, 'ROOT\DISPLAY\0002')
     Expect-Failure 'device problem 43' $keptFile
+    # Another device goes while the check runs: its properties are never read.
+    $vanished = [pscustomobject]@{InstanceId='ROOT\DISPLAY\0003';HardwareIds=$null;Inf=$null;Version=$null;Problem=0;Vanished=$true}
+    $vdd.Problem = 22; $global:EMVddFixture = @($gpu,$vanished,$vdd)
+    if ((& $script -KeptPath $keptFile) -notlike '*ROOT\DISPLAY\0002*') { throw 'A device that went during the check failed it' }
+    $global:EMVddFixture = @($gpu,$broken,$vdd); $vdd.Problem = 43
     # The repair step kept nothing, or named a device that is gone.
     [IO.File]::WriteAllText($keptFile, 'ROOT\DISPLAY\0009')
     Expect-Failure 'device is absent' $keptFile
@@ -59,4 +65,4 @@ try {
 } finally {
     if (Test-Path $keptFile) { Remove-Item $keptFile }
 }
-Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active and rejected driver cases; kept device beside a broken one, kept device unbound or failing, none kept'
+Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active and rejected driver cases; kept device beside a broken one, kept device unbound or failing, another device gone during the check, none kept'
