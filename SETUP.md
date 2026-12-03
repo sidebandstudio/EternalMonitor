@@ -9,8 +9,9 @@ iPad. Then you connect them over Wi-Fi or with a USB cable.
 
 ## What you need
 
-- A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Second
-  screen needs Windows 11; mirroring works on Windows 10.
+- A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring
+  works on Windows 10. Second screen is built for Windows 11 and only works on
+  some Windows 10 PCs.
 - An NVIDIA, AMD or Intel graphics card. Without one that can encode video,
   the picture uses the processor and may lag.
 - An iPad with iPadOS 17 or later.

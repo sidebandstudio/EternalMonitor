@@ -907,6 +907,8 @@ small { font-size: 0.875rem; }
 .channel-switch a[aria-current] { background: var(--text); color: var(--bg); }
 .no-js .channel-switch { display: none; }
 .channel-note { margin-top: 14px; color: var(--muted); }
+/* Windows 10's Second screen note under the requirements, at the list's size. */
+.win10-note { margin-top: 10px; font-size: 0.875rem; line-height: 1.55; }
 /* On Stable, a handwritten note beside the switch with an arrow to Beta. The
    arrow's ink is a filled outline (the pen's width varies); a mask along its
    centre line draws it in once, then the two strokes of the head. Beta hides
