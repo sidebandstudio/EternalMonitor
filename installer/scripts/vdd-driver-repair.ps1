@@ -1,13 +1,18 @@
-# Puts back the Virtual Display Driver's device when EternalMonitor installed the driver and no
-# working device is left. Setup keeps an existing driver instead of running the vendor setup
-# again, so a device removed in Device Manager, or left without its driver or with a driver
-# error, stayed broken through every reinstall. Run elevated by the installer, before the
-# scheduled tasks disable the device again.
+# Leaves exactly one working Virtual Display Driver device when EternalMonitor installed the
+# driver. Setup keeps an existing driver instead of running the vendor setup again, so a device
+# removed in Device Manager, or left without its driver or with a driver error, stayed broken
+# through every reinstall. Run elevated by the installer, before the scheduled tasks disable the
+# device again.
 #
-# It changes nothing while any device works, and nothing for a driver another app installed.
-# The driver package is staged first, and a replacement device must work before the broken
-# ones are removed, so a failure leaves the devices as they were. A rerun after success does
-# nothing.
+# Extra devices are removed too. A device whose driver package was deleted from the driver store
+# loses its Display class, and neither the vendor's remove step nor our uninstall finds it. The
+# next vendor setup adds a second device, and the package binds to both: each makes a monitor, and
+# Windows clones the two (#302). So devices are matched by hardware id in every class.
+#
+# It changes nothing while exactly one device exists and works, and nothing for a driver another
+# app installed. The driver package is staged first, and a replacement device must work before the
+# broken ones are removed, so a failure leaves a working device in place. A removal that fails is
+# retried on the next run. A rerun after success does nothing.
 #
 # Exit codes, which Setup turns into its messages (installer/EternalMonitor.iss):
 #   0 working or repaired   1 repair failed   10 another app installed the driver   11 files missing
@@ -15,11 +20,9 @@ $ErrorActionPreference = 'Stop'
 $hardwareId = 'Root\MttVDD'
 $classGuid = '4D36E968-E325-11CE-BFC1-08002BE10318'
 
+# Every class: a device without its driver reports no class.
 function Get-VddDevices {
-    @(Get-PnpDevice -Class Display -PresentOnly | Where-Object {
-        $ids = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_HardwareIds').Data
-        $ids -contains $hardwareId
-    })
+    @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains $hardwareId } | Sort-Object InstanceId)
 }
 
 # Bound to an installed driver package, and either off (code 22, between streams) or running.
@@ -47,8 +50,27 @@ function Remove-Device([string]$Id) {
     }
 }
 
+# Removes every device but $Keep, which works. Each is tried, and a failure fails the run after
+# the rest, so the next run retries it with $Keep still working.
+function Remove-Others([string]$Keep) {
+    $failed = @()
+    foreach ($id in @(Get-VddDevices | Where-Object { $_.InstanceId -ne $Keep } | ForEach-Object { $_.InstanceId })) {
+        try { Remove-Device $id } catch { $failed += $_.Exception.Message }
+    }
+    if ($failed) { throw ($failed -join ' ') }
+}
+
+# The lowest instance id among the working devices stays.
+function Exit-WithOne([string]$Done) {
+    $keep = (Get-Working)[0].InstanceId
+    Remove-Others $keep
+    Write-Output "$Done $keep"
+    exit 0
+}
+
 try {
-    if (@(Get-Working).Count -gt 0) {
+    $working = @(Get-Working)
+    if ($working.Count -gt 0 -and @(Get-VddDevices).Count -eq 1) {
         Write-Output 'Virtual Display Driver device is installed.'
         exit 0
     }
@@ -62,9 +84,16 @@ try {
     $owned = $registration -and (Test-Path $marker) -and
         ([IO.File]::ReadAllText($marker) -eq ((Join-Path $registration.InstallLocation 'unins000.exe') + "`r`n" + $registration.DisplayVersion))
     if (!$owned) {
+        # Another app's devices stay as they are, extra ones included.
+        if ($working.Count -gt 0) {
+            Write-Output 'Another app installed the Virtual Display Driver. EternalMonitor leaves its devices alone.'
+            exit 0
+        }
         [Console]::Error.WriteLine('Another app installed the Virtual Display Driver. EternalMonitor leaves it alone.')
         exit 10
     }
+    if ($working.Count -gt 0) { Exit-WithOne 'Removed extra Virtual Display Driver devices and kept' }
+
     $inf = Join-Path $registration.InstallLocation 'MttVDD.inf'
     $nefcon = Join-Path $registration.InstallLocation 'nefconw.exe'
     if (!(Test-Path $inf) -or !(Test-Path $nefcon)) {
@@ -75,10 +104,7 @@ try {
     # Stage the package and bind it to matching devices. This alone repairs a device whose
     # driver package was deleted, and nothing is removed if it fails.
     Invoke-PnpUtil @('/add-driver', $inf, '/install')
-    if (@(Get-Working).Count -gt 0) {
-        Write-Output 'Repaired the Virtual Display Driver by reinstalling its driver package.'
-        exit 0
-    }
+    if (@(Get-Working).Count -gt 0) { Exit-WithOne 'Repaired the Virtual Display Driver by reinstalling its driver package:' }
 
     # Still nothing works: add a device as the vendor install does, and bind it.
     $broken = @(Get-VddDevices | ForEach-Object { $_.InstanceId })
@@ -97,7 +123,7 @@ try {
         throw 'Windows did not start the new Virtual Display Driver device.'
     }
     # The new device works: only now remove the broken ones, by instance.
-    foreach ($id in $broken) { Remove-Device $id }
+    Remove-Others $new
     Write-Output "Repaired the Virtual Display Driver device: $new"
     exit 0
 } catch {

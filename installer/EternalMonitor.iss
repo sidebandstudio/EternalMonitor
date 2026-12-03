@@ -367,8 +367,9 @@ var
   Message: String;
 begin
   { Setup keeps an existing driver instead of running its setup again. When
-    Setup installed it and no device works, put one back (exit codes in the
-    script). A driver another app installed is left alone. }
+    Setup installed it, leave exactly one working device: put one back when
+    none works, and remove the others (exit codes in the script). A driver
+    another app installed is left alone. }
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\vdd-driver-repair.ps1') + '"',
       '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then

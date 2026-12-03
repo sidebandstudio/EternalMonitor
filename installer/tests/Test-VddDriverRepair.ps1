@@ -24,27 +24,29 @@ function Reset-Fixture {
         InStore = $true; StageExit = 0
         # Whether a device the package binds to then starts.
         NewStarts = $true
-        # pnputil reports removing a device that stays (259 or a pending restart).
-        RemoveSticks = $false
-        Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareIds=@('PCI\GPU');Inf='oem1.inf';Problem=0})
+        # Devices pnputil reports removing that stay (259 or a pending restart).
+        Sticky = @()
+        Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareID=@('PCI\GPU');Class='Display';Inf='oem1.inf';Problem=0})
     }
 }
+# A device without a driver has no class (Windows reports it as Unknown) once its package
+# is gone from the driver store; one with a driver is a Display device.
 function Add-Vdd([string]$Inf, [int]$Problem) {
     $id = 'ROOT\DISPLAY\{0:D4}' -f ($global:EMRepair.Next++)
-    $global:EMRepair.Devices += [pscustomobject]@{InstanceId=$id;HardwareIds=@('Root\MttVDD');Inf=$(if ($Inf) { $Inf } else { $null });Problem=$Problem}
+    $global:EMRepair.Devices += [pscustomobject]@{InstanceId=$id;HardwareID=@('Root\MttVDD');Class=$(if ($Inf) { 'Display' } else { '' });Inf=$(if ($Inf) { $Inf } else { $null });Problem=$Problem}
     $id
 }
-function Get-Vdd { @($global:EMRepair.Devices | Where-Object { $_.HardwareIds -contains 'Root\MttVDD' }) }
+function Get-Vdd { @($global:EMRepair.Devices | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) }
+# All classes: a Display-only query misses the classless devices.
 function Get-PnpDevice {
     [CmdletBinding()] param([string]$Class,[switch]$PresentOnly)
-    if ($Class -ne 'Display' -or !$PresentOnly) { throw 'Must query present display devices' }
+    if ($Class -or !$PresentOnly) { throw 'Must query present devices of every class' }
     $global:EMRepair.Devices
 }
 function Get-PnpDeviceProperty {
     [CmdletBinding()] param([string]$InstanceId,[string]$KeyName)
     $device = $global:EMRepair.Devices | Where-Object { $_.InstanceId -eq $InstanceId }
     $value = switch ($KeyName) {
-        'DEVPKEY_Device_HardwareIds' { $device.HardwareIds }
         'DEVPKEY_Device_DriverInfPath' { $device.Inf }
         default { throw "Unexpected property $KeyName" }
     }
@@ -54,7 +56,7 @@ function Get-ItemProperty { [CmdletBinding()] param([string[]]$Path) $global:EMR
 # Binds the staged package to every driverless device, as Windows does.
 function Bind-Driverless {
     foreach ($device in Get-Vdd | Where-Object { !$_.Inf }) {
-        $device.Inf = 'oem40.inf'
+        $device.Inf = 'oem40.inf'; $device.Class = 'Display'
         $device.Problem = if ($global:EMRepair.NewStarts) { 0 } else { 43 }
     }
 }
@@ -69,7 +71,7 @@ function global:pnputil.exe {
         }
         '/remove-device' {
             $id = $args[1]
-            if ($global:EMRepair.RemoveSticks) { $global:LASTEXITCODE = 259; return }
+            if ($global:EMRepair.Sticky -contains $id) { $global:LASTEXITCODE = 259; return }
             $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object { $_.InstanceId -ne $id })
             $global:LASTEXITCODE = 0
         }
@@ -91,7 +93,7 @@ function Start-Process {
         }
         '--remove-device-node' {
             if (!$global:EMRepair.InStore -and (Get-Vdd | Where-Object { !$_.Inf })) { $exit = 1 }
-            else { $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object { $_.HardwareIds -notcontains 'Root\MttVDD' }) }
+            else { $global:EMRepair.Devices = @($global:EMRepair.Devices | Where-Object { $_.HardwareID -notcontains 'Root\MttVDD' }) }
         }
         '--install-driver' { $global:EMRepair.InStore = $true; Bind-Driverless }
         default { throw "Unexpected nefconw verb $verb" }
@@ -112,6 +114,9 @@ function Expect([string]$Case, $Code, [string]$Calls, [scriptblock]$State = { $t
     }
 }
 function Working { @(Get-Vdd | Where-Object { $_.Inf -and $_.Problem -in @(0, 22) }) }
+# The next Setup run, on the devices this one left.
+function Rerun { $global:EMRepair.Calls = @(); $global:EMRepair.Sticky = @() }
+function Only([string]$Id) { @(Get-Vdd).Count -eq 1 -and (Working).InstanceId -eq $Id }
 $stage = 'pnputil /add-driver'
 try {
     # Between streams the device is off with code 22; running is fine too.
@@ -119,13 +124,32 @@ try {
         Reset-Fixture; Add-Vdd 'oem33.inf' $problem | Out-Null
         Expect "working device, code $problem" 0 ''
     }
-    # A working device next to a broken one: nothing is touched.
-    Reset-Fixture; $good = Add-Vdd 'oem33.inf' 22; Add-Vdd 'oem33.inf' 43 | Out-Null
-    Expect 'working and broken devices' 0 '' { @(Get-Vdd).Count -eq 2 }
+    # A working device next to a broken one: the broken one goes, without staging anything.
+    Reset-Fixture; $good = Add-Vdd 'oem33.inf' 22; $bad = Add-Vdd 'oem33.inf' 43
+    Expect 'working and broken devices' 0 "pnputil /remove-device $bad" { Only $good }
+    # Two working devices make two monitors, which Windows clones (#302). The lower id stays.
+    Reset-Fixture; $good = Add-Vdd 'oem33.inf' 22; $extra = Add-Vdd 'oem33.inf' 22
+    Expect 'two working devices' 0 "pnputil /remove-device $extra" { Only $good }
+    Rerun; Expect 'two working devices, rerun' 0 '' { Only $good }
+    # The vendor setup added a device beside one whose package was deleted, and bound only
+    # its own: the classless one is found and removed too.
+    Reset-Fixture; $orphan = Add-Vdd $null 0; $good = Add-Vdd 'oem33.inf' 0
+    Expect 'working device beside a classless one' 0 "pnputil /remove-device $orphan" { Only $good }
+    # Each extra is tried, and one that stays fails the run with the working device kept.
+    # The next run removes it.
+    Reset-Fixture; $good = Add-Vdd 'oem33.inf' 22; $stuck = Add-Vdd 'oem33.inf' 22; $extra = Add-Vdd $null 0
+    $global:EMRepair.Sticky = @($stuck)
+    Expect 'extra device not removed' 1 "pnputil /remove-device $stuck, pnputil /remove-device $extra" {
+        @(Get-Vdd).Count -eq 2 -and @(Working).Count -eq 2 }
+    Rerun; Expect 'extra device not removed, retried' 0 "pnputil /remove-device $stuck" { Only $good }
+    Rerun; Expect 'extra device not removed, done' 0 '' { Only $good }
 
-    # A driver another app installed is never changed.
+    # A driver another app installed is never changed, extra devices included: they work,
+    # so Setup goes on.
     Reset-Fixture; Remove-Item $marker; Add-Vdd 'oem33.inf' 43 | Out-Null
     Expect 'no ownership marker' 10 '' { @(Get-Vdd).Count -eq 1 }
+    Reset-Fixture; Remove-Item $marker; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd $null 0 | Out-Null
+    Expect 'not owned, extra devices' 0 '' { @(Get-Vdd).Count -eq 3 -and @(Working).Count -eq 2 }
     Reset-Fixture; [IO.File]::WriteAllText($marker, "$vendor\unins000.exe`r`n24.12.24")
     Expect 'vendor install changed since Setup recorded it' 10 ''
     Reset-Fixture; $global:EMRepair.Registration = $null
@@ -137,6 +161,9 @@ try {
     # binds it, and nothing is removed. nefconw's remove fails in this state.
     Reset-Fixture; $global:EMRepair.InStore = $false; $kept = Add-Vdd $null 28
     Expect 'driverless device, package missing' 0 $stage { (Working).InstanceId -eq $kept }
+    # Several such devices: the package binds to all of them, and one stays.
+    Reset-Fixture; $global:EMRepair.InStore = $false; $kept = Add-Vdd $null 28; $second = Add-Vdd $null 0; $third = Add-Vdd $null 28
+    Expect 'driverless devices, package missing' 0 "$stage, pnputil /remove-device $second, pnputil /remove-device $third" { Only $kept }
     # Removed in Device Manager, with or without its package.
     foreach ($inStore in $true, $false) {
         Reset-Fixture; $global:EMRepair.InStore = $inStore
@@ -151,11 +178,13 @@ try {
     Expect 'replacement fails' 1 "$stage, nefconw --create-device-node, $stage, pnputil /remove-device ROOT\DISPLAY\0002" {
         @(Get-Vdd).Count -eq 1 -and @(Get-Vdd)[0].InstanceId -eq $old -and @(Get-Vdd)[0].Problem -eq 43 }
     # pnputil reports removing a broken device that stays: not a success.
-    Reset-Fixture; $old = Add-Vdd 'oem33.inf' 43; $global:EMRepair.RemoveSticks = $true
+    Reset-Fixture; $old = Add-Vdd 'oem33.inf' 43; $global:EMRepair.Sticky = @($old)
     Expect 'broken device not removed' 1 "$stage, nefconw --create-device-node, $stage, pnputil /remove-device $old" {
         @(Get-Vdd).Count -eq 2 -and @(Working).Count -eq 1 }
+    # The next run keeps the replacement and removes the broken device.
+    Rerun; Expect 'broken device not removed, retried' 0 "pnputil /remove-device $old" { Only 'ROOT\DISPLAY\0002' }
     # The same when undoing a replacement that did not start.
-    Reset-Fixture; $old = Add-Vdd 'oem33.inf' 43; $global:EMRepair.NewStarts = $false; $global:EMRepair.RemoveSticks = $true
+    Reset-Fixture; $old = Add-Vdd 'oem33.inf' 43; $global:EMRepair.NewStarts = $false; $global:EMRepair.Sticky = @('ROOT\DISPLAY\0002')
     Expect 'failed replacement not removed' 1 "$stage, nefconw --create-device-node, $stage, pnputil /remove-device ROOT\DISPLAY\0002"
     # Windows rejects the package: nothing else happens.
     Reset-Fixture; $old = Add-Vdd 'oem33.inf' 52; $global:EMRepair.StageExit = 5
@@ -182,7 +211,7 @@ try {
         $failures += 'Setup does not report each repair failure'
     }
     if ($failures) { throw "Repair checks failed:`n  " + ($failures -join "`n  ") }
-    Write-Output 'PASS: working, working beside broken, not owned, changed, unregistered, files missing, driverless with package gone, missing device, driver error, failed replacement, removal not done, rejected package, restart, rerun, Setup wiring'
+    Write-Output 'PASS: working, working beside broken, two working, beside classless, extra not removed and retried, not owned, not owned with extras, changed, unregistered, files missing, driverless with package gone, several driverless, missing device, driver error, failed replacement, removal not done and retried, rejected package, restart, rerun, Setup wiring'
 } finally {
     Remove-Item $root -Recurse -Force
     Remove-Item function:global:pnputil.exe -ErrorAction SilentlyContinue
