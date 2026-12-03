@@ -31,6 +31,9 @@ const MOST_ENTRIES: usize = 512;
 pub struct Mark {
     file: Option<PathBuf>,
     len: u64,
+    /// The folder couldn't be read then: what is there later may be from
+    /// any start, so none of it is read as this one's.
+    unreadable: bool,
 }
 
 /// An NTSTATUS from the driver's log, or a number that isn't one: the
@@ -78,8 +81,11 @@ pub struct DriverLog {
     /// `found`, `missing` (no log folder or file: logging off, or another
     /// folder), `unreadable` (it exists, and couldn't be read), `empty`
     /// (nothing new since the Enable), or `no_start` (new lines, but no
-    /// driver start), or `partial` (read from the newest file found, while
-    /// some entries or their details couldn't be read); or `not_written`:
+    /// driver start), `partial` (read from the newest file found, while
+    /// some entries or their details couldn't be read, or there were more
+    /// than the cap), `unreadable_before` (the folder couldn't be read
+    /// before the Enable, so nothing after is taken for this start's), or
+    /// `timeout` (the mark or the read took too long); or `not_written`:
     /// the host left the settings file to the user's modes, or couldn't
     /// write it, so it didn't turn the log on for the start.
     pub read: &'static str,
@@ -168,7 +174,12 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64, bool), NoFile> {
     let entries = std::fs::read_dir(folder).map_err(|error| NoFile::of(&error))?;
     let mut failed = false;
     let mut best: Option<(Option<std::time::SystemTime>, PathBuf, u64)> = None;
-    for entry in entries.take(MOST_ENTRIES) {
+    for (seen, entry) in entries.enumerate() {
+        // Past the cap: a newer file may be among those not looked at.
+        if seen == MOST_ENTRIES {
+            failed = true;
+            break;
+        }
         let Ok(entry) = entry else {
             failed = true;
             continue;
@@ -202,14 +213,56 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64, bool), NoFile> {
     }
 }
 
+/// How long the display worker waits for the mark before an Enable.
+pub const MARK_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long it waits for the read after a start.
+pub const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `work` on a thread of its own, its answer if it comes within `limit`:
+/// a folder on a stalled disk or a share never holds up the display
+/// worker. A late answer is dropped with its thread.
+pub fn within<T: Send + 'static>(
+    limit: std::time::Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("vdd-driver-log".into())
+        .spawn(move || {
+            let _ = answer.send(work());
+        })
+        .ok()?;
+    answered.recv_timeout(limit).ok()
+}
+
+/// [`mark`] within [`MARK_LIMIT`]; None when it took longer.
+pub fn mark_within(folder: PathBuf) -> Option<Mark> {
+    within(MARK_LIMIT, move || mark(&folder))
+}
+
+/// [`read_since`] within [`READ_LIMIT`]; `timeout` when it took longer, or
+/// when the mark did (`mark` None).
+pub fn read_within(folder: PathBuf, mark: Option<Mark>) -> DriverLog {
+    let Some(mark) = mark else {
+        return DriverLog::unread("timeout");
+    };
+    within(READ_LIMIT, move || read_since(&folder, &mark))
+        .unwrap_or_else(|| DriverLog::unread("timeout"))
+}
+
 /// The driver's log in `folder` now, to read what an Enable adds after it.
 pub fn mark(folder: &Path) -> Mark {
     match newest(folder) {
         Ok((file, len, _)) => Mark {
             file: Some(file),
             len,
+            unreadable: false,
         },
-        Err(_) => Mark::default(),
+        Err(NoFile::Missing) => Mark::default(),
+        Err(NoFile::Unreadable) => Mark {
+            unreadable: true,
+            ..Mark::default()
+        },
     }
 }
 
@@ -217,6 +270,9 @@ pub fn mark(folder: &Path) -> Mark {
 /// file, or the whole of a newer one (a new day). At most [`MOST_READ`], the
 /// end of it, and only whole lines.
 pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
+    if mark.unreadable {
+        return DriverLog::unread("unreadable_before");
+    }
     let (file, len, partial) = match newest(folder) {
         Ok(newest) => newest,
         Err(NoFile::Missing) => return DriverLog::unread("missing"),
@@ -523,6 +579,81 @@ mod tests {
         std::fs::write(&file, format!("{half}{rest}{}", crlf(WORKED))).unwrap();
         assert_eq!(read_since(&dir, &at_end).adapter, Step::Ok);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder that couldn't be read before the Enable: whatever is there
+    /// after may be from another start, so nothing is read as this one's.
+    #[test]
+    fn an_unreadable_mark_reads_nothing_as_this_start() {
+        let dir = temp_folder("vdd-driver-log-unreadable-mark");
+        std::fs::write(dir.join("log_2026-12-03.txt"), crlf(WORKED)).unwrap();
+        let mark = Mark {
+            unreadable: true,
+            ..Mark::default()
+        };
+        let log = read_since(&dir, &mark);
+        assert_eq!(log.read, "unreadable_before");
+        assert_eq!(log.adapter, Step::Unknown);
+        // A log that was missing then, and is there now, is this start's.
+        assert_eq!(read_since(&dir, &Mark::default()).adapter, Step::Ok);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// More files than the cap: the newest may be among those not looked
+    /// at, so the read says partial.
+    #[test]
+    fn a_folder_past_the_entry_cap_reads_as_partial() {
+        let dir = temp_folder("vdd-driver-log-many");
+        for day in 0..=MOST_ENTRIES {
+            std::fs::write(dir.join(format!("log_{day:04}.txt")), "").unwrap();
+        }
+        std::fs::write(dir.join("log_9999.txt"), crlf(WORKED)).unwrap();
+        let log = read_since(&dir, &Mark::default());
+        assert_eq!(log.read, "partial");
+        std::fs::remove_dir_all(&dir).unwrap();
+        // At the cap exactly: all were looked at.
+        let dir = temp_folder("vdd-driver-log-cap");
+        for day in 1..MOST_ENTRIES {
+            std::fs::write(dir.join(format!("log_{day:04}.txt")), "").unwrap();
+        }
+        std::fs::write(dir.join("log_9999.txt"), crlf(WORKED)).unwrap();
+        assert_ne!(read_since(&dir, &Mark::default()).read, "partial");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One start that wrote more than the read cap: only the end is read,
+    /// from a whole line.
+    #[test]
+    fn a_start_past_the_read_cap_reads_its_end() {
+        let dir = temp_folder("vdd-driver-log-long");
+        let file = dir.join("log_2026-12-03.txt");
+        let filler =
+            "[x] [INFO] Driver Starting\r\n[x] [ERROR] Failed to initialize adapter. Status: 1\r\n"
+                .repeat(((MOST_READ as usize) / 40) + 10);
+        std::fs::write(&file, format!("{filler}{}", crlf(WORKED))).unwrap();
+        assert!(std::fs::metadata(&file).unwrap().len() > MOST_READ);
+        let log = read_since(&dir, &Mark::default());
+        assert_eq!(log.adapter, Step::Ok, "the end, the last start");
+        assert_eq!(log.read, "found");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A read that blocks past its limit doesn't hold up its caller.
+    #[test]
+    fn a_blocked_read_times_out() {
+        let started = std::time::Instant::now();
+        let answer = within(std::time::Duration::from_millis(50), || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            1
+        });
+        assert_eq!(answer, None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(within(READ_LIMIT, || 2), Some(2));
+        assert_eq!(read_within(PathBuf::from("/none"), None).read, "timeout");
+        assert_eq!(
+            read_within(PathBuf::from("/none/Logs"), Some(Mark::default())).read,
+            "missing"
+        );
     }
 
     #[test]

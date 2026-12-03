@@ -337,11 +337,6 @@ pub(crate) struct State {
     /// When a connection last began mirroring for that, for the iPad's
     /// notice ([`windows_notice`]).
     windows_held_at: Option<Instant>,
-    /// On Windows 10, the app run's first start that Windows added no
-    /// monitor for, with no more specific cause, failed: it was neither
-    /// saved nor held, and the next connection tries the second screen
-    /// again ([`note_connected`]).
-    windows_10_try_again: bool,
     /// The driver tasks' health in a unit test, in place of the app's
     /// ([`State::task_health`]): tests running at once share the app's.
     #[cfg(test)]
@@ -1047,17 +1042,6 @@ pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
         log_windows_hold(windows);
         return;
     }
-    // Windows 10: the first start with no monitor in this app run is tried
-    // again with this connection, as a new start.
-    if *status == VddStatus::Failed && std::mem::take(&mut state.windows_10_try_again) {
-        tracing::info!(
-            "Client connected — Windows added no monitor for the second screen's last start on \
-             Windows 10, trying it once more"
-        );
-        *status = VddStatus::WaitingForClient;
-        state.failure = None;
-        return;
-    }
     // The mirror would show nothing: the second screen is the only picture.
     // Not after a lost panel: the next try takes it again.
     if *status == VddStatus::Failed && blocked && state.failure != Some(PANEL_LOST) {
@@ -1707,15 +1691,9 @@ pub(crate) struct Worker {
     /// A cancelled start logged its snapshot; see `snapshot_cancelled_attach`.
     #[cfg(any(windows, test, debug_assertions))]
     cancelled_snapshot: std::sync::atomic::AtomicBool,
-    /// This app run's Windows 10 starts that turned the device on, for
-    /// their line (`win10_try`).
+    /// This app run's Enables on Windows 10, for the start line.
     #[cfg(any(windows, test, debug_assertions))]
-    windows_10_tries: std::sync::atomic::AtomicU32,
-    /// This app run's Windows 10 starts that Windows added no monitor for,
-    /// with no more specific cause: only the first is tried again at the
-    /// next connection.
-    #[cfg(any(windows, test, debug_assertions))]
-    windows_10_no_monitor: std::sync::atomic::AtomicU32,
+    windows_10_enables: std::sync::atomic::AtomicU32,
     /// The fake display an end-to-end test installed, in place of the driver.
     #[cfg(debug_assertions)]
     fake: Mutex<Option<fake::FakeDisplay>>,
@@ -1992,10 +1970,9 @@ pub(crate) trait Driver {
     /// the displays before it.
     fn prepare(&self, outputs: &[OutputInfo]);
     /// [`Driver::prepare`] on Windows 10, which also turns the driver's own
-    /// log on when it writes the whole settings file; `attempt` is the
-    /// app run's Windows 10 try. Where the driver's log ends is noted
-    /// after it.
-    fn prepare_windows_10(&self, outputs: &[OutputInfo], _attempt: u32) {
+    /// log on when it writes the whole settings file, and notes where that
+    /// log ends.
+    fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
         self.prepare(outputs)
     }
     /// Windows 10: what the driver logged since [`Driver::prepare_windows_10`].
@@ -2250,21 +2227,16 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             .and_then(|paths| identified_output(outputs, &paths))
     };
     let was_on = identify(&outputs).is_some();
-    if !selected() || !claim_start(shared, |_| {}) {
+    // Windows 10 with the driver, read with the claim: its own log, and one
+    // line for the start. Windows 11 and the tester's override as before.
+    let mut windows_10 = false;
+    if !selected() || !claim_start(shared, |state| windows_10 = state.windows == Windows::Tried) {
         return;
     }
-    // Windows 10 with the driver: its own log on, and one line for the
-    // start. Windows 11 and the tester's override run as before.
-    let windows_10 = (shared.second_screen.lock().windows == Windows::Tried).then(|| {
-        shared
-            .vdd_worker
-            .windows_10_tries
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            + 1
-    });
-    match windows_10 {
-        Some(attempt) => driver.prepare_windows_10(&outputs, attempt),
-        None => driver.prepare(&outputs),
+    if windows_10 {
+        driver.prepare_windows_10(&outputs);
+    } else {
+        driver.prepare(&outputs);
     }
     let before: Vec<String> = outputs
         .into_iter()
@@ -2280,9 +2252,15 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
     };
+    if windows_10 {
+        shared
+            .vdd_worker
+            .windows_10_enables
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Err(report) = enabled {
-        if let Some(attempt) = windows_10 {
-            log_windows_10_start(driver, "enable_failed", attempt, "none", Duration::ZERO);
+        if windows_10 {
+            log_windows_10_start(shared, driver, "enable_failed", Duration::ZERO);
         }
         warn!(
             second_screen_fallback = "enable_failed",
@@ -2346,17 +2324,18 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         AttachResult::Attached(_) if super::simulated_attach_timeout() => AttachResult::TimedOut,
         result => result,
     };
-    let outcome = match (&result, turned_on) {
-        (AttachResult::Attached(_), _) => "attached",
-        (AttachResult::Cancelled, _) => "cancelled",
-        (AttachResult::NoMonitor, _) => "no_monitor",
-        (AttachResult::TimedOut, TurnedOn::PanelLost) => "panel_lost",
-        (AttachResult::TimedOut, TurnedOn::Alone) => "vdd_only",
-        (AttachResult::TimedOut, TurnedOn::Beside) => "timed_out",
-    };
-    let waited = driver.now().duration_since(waiting_since);
-    // `win10_policy`: what a Windows 10 start with no monitor did next.
-    let mut policy = "none";
+    if windows_10 {
+        let outcome = match (&result, turned_on) {
+            (AttachResult::Attached(_), _) => "attached",
+            (AttachResult::Cancelled, _) => "cancelled",
+            (AttachResult::NoMonitor, _) => "no_monitor",
+            (AttachResult::TimedOut, TurnedOn::PanelLost) => "panel_lost",
+            (AttachResult::TimedOut, TurnedOn::Alone) => "vdd_only",
+            (AttachResult::TimedOut, TurnedOn::Beside) => "timed_out",
+        };
+        let waited = driver.now().duration_since(waiting_since);
+        log_windows_10_start(shared, driver, outcome, waited);
+    }
     match result {
         AttachResult::Cancelled if quitting(shared) => {
             info!("Quitting while the virtual display started — the quit turns it off");
@@ -2449,34 +2428,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             // Alone too: the same notice and wait, in a record every
             // version reads.
             state.failure = Some("attach_timeout");
-            // Windows 10, no monitor and no more specific cause: the app
-            // run's first such failure is neither saved nor held, and the
-            // next connection tries again; a second is, as before.
-            let windows_10_no_monitor = matches!(ended, AttachResult::NoMonitor)
-                && state.windows == Windows::Tried
-                && !blocked
-                && no_specific_cause(copied_problem, state.task_health());
-            let first = windows_10_no_monitor
-                && shared
-                    .vdd_worker
-                    .windows_10_no_monitor
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    == 0;
-            if first {
-                info!(
-                    "Windows added no monitor for the second screen on Windows 10 — not \
-                     remembering it, so the next connection tries the second screen again"
-                );
-                state.windows_10_try_again = true;
-                policy = "retry_next";
-            } else {
-                state.remember("attach_timeout", now, false, blocked);
-                if windows_10_no_monitor {
-                    policy = "held";
-                }
-            }
+            state.remember("attach_timeout", now, false, blocked);
             // The mirror shows nothing: the next connection tries again.
-            if !blocked && !first {
+            if !blocked {
                 state.windows_10_failed("attach_timeout", copied_problem, now);
             }
             if blocked && copied {
@@ -2490,24 +2444,19 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             }
         }
     }
-    if let Some(attempt) = windows_10 {
-        log_windows_10_start(driver, outcome, attempt, policy, waited);
-    }
 }
 
 /// The one line for each second screen start on Windows 10: how it ended
-/// (`win10_start`), the app run's Windows 10 try it was (`win10_try`),
-/// whether a start with no monitor is tried again at the next connection
-/// or held (`win10_policy`: `retry_next`, `held`, `none`), the wait for a
-/// monitor after the Enable, how long Windows had run, and what the
+/// (`win10_start`), the wait for a monitor after the Enable, how long
+/// Windows had run, this app run's Enables on Windows 10, and what the
 /// driver's own log says about its adapter and monitor
-/// ([`crate::vdd_driver_log`]).
+/// ([`crate::vdd_driver_log`]). Diagnostics only: the start is handled as
+/// on 0.3.6.
 #[cfg(any(windows, test, debug_assertions))]
 fn log_windows_10_start(
+    shared: &SharedControl,
     driver: &impl Driver,
     outcome: &'static str,
-    attempt: u32,
-    policy: &'static str,
     waited: Duration,
 ) {
     let log = driver
@@ -2516,9 +2465,13 @@ fn log_windows_10_start(
     let uptime = driver
         .uptime()
         .map_or("none".to_string(), |uptime| uptime.as_secs().to_string());
+    let enables = shared
+        .vdd_worker
+        .windows_10_enables
+        .load(std::sync::atomic::Ordering::Relaxed);
     info!(
-        "Second screen start before Windows 11: win10_start={outcome} win10_try={attempt} \
-         win10_policy={policy} win10_waited_ms={} win10_uptime_s={uptime} {log}",
+        "Second screen start before Windows 11: win10_start={outcome} win10_waited_ms={} \
+         win10_uptime_s={uptime} win10_enables={enables} {log}",
         waited.as_millis() as u64
     );
 }
@@ -2847,12 +2800,21 @@ struct WindowsDriver<'a> {
     shared: &'a SharedControl,
     /// What the last `prepare` asked of the driver, for the snapshots.
     request: std::cell::RefCell<Option<super::VddRequest>>,
-    /// Windows 10: the app run's try of this start, and where the driver's
-    /// log ended just before its Enable.
-    windows_10: std::cell::RefCell<Option<(u32, crate::vdd_driver_log::Mark)>>,
+    /// Windows 10: where the driver's log ended before the Enable (None
+    /// when the mark took too long), and its read once taken, for the
+    /// snapshot and the start line alike.
+    windows_10: std::cell::RefCell<Option<Windows10Log>>,
 }
 
-/// The driver's log folder, in the driver's folder (`VDDPATH`).
+/// One Windows 10 start's driver log, as [`WindowsDriver`] keeps it.
+#[cfg(windows)]
+struct Windows10Log {
+    mark: Option<crate::vdd_driver_log::Mark>,
+    read: Option<crate::vdd_driver_log::DriverLog>,
+}
+
+/// The driver's log folder, in the driver's folder (`VDDPATH`). Windows 10
+/// only: a registry read.
 #[cfg(windows)]
 fn driver_log_folder() -> Option<std::path::PathBuf> {
     crate::vdd_settings::driver_folder_now().map(|folder| crate::vdd_driver_log::folder_in(&folder))
@@ -2903,29 +2865,39 @@ impl Driver for WindowsDriver<'_> {
         *self.request.borrow_mut() = Some(super::prepare_vdd_settings(self.shared, outputs, false));
     }
 
-    fn prepare_windows_10(&self, outputs: &[OutputInfo], attempt: u32) {
-        *self.request.borrow_mut() = Some(super::prepare_vdd_settings(self.shared, outputs, true));
-        let mark = driver_log_folder().map_or_else(Default::default, |folder| {
-            crate::vdd_driver_log::mark(&folder)
-        });
-        *self.windows_10.borrow_mut() = Some((attempt, mark));
+    fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
+        let request = super::prepare_vdd_settings(self.shared, outputs, true);
+        // Only a log this start turned on is marked and read, on a thread
+        // of its own within a deadline, with no lock held.
+        let mark = (request.driver_log == "on")
+            .then(driver_log_folder)
+            .flatten()
+            .and_then(crate::vdd_driver_log::mark_within);
+        *self.request.borrow_mut() = Some(request);
+        *self.windows_10.borrow_mut() = Some(Windows10Log { mark, read: None });
     }
 
     fn driver_log(&self) -> Option<crate::vdd_driver_log::DriverLog> {
-        let windows_10 = self.windows_10.borrow();
-        let (_, mark) = windows_10.as_ref()?;
+        let mut windows_10 = self.windows_10.borrow_mut();
+        let log = windows_10.as_mut()?;
+        if let Some(read) = log.read {
+            return Some(read);
+        }
         let written = self
             .request
             .borrow()
             .as_ref()
             .map_or("off", |r| r.driver_log);
-        if written != "on" {
-            return Some(crate::vdd_driver_log::DriverLog::unread(written));
-        }
-        Some(match driver_log_folder() {
-            Some(folder) => crate::vdd_driver_log::read_since(&folder, mark),
-            None => crate::vdd_driver_log::DriverLog::unread("unreadable"),
-        })
+        let read = if written != "on" {
+            crate::vdd_driver_log::DriverLog::unread(written)
+        } else {
+            match driver_log_folder() {
+                Some(folder) => crate::vdd_driver_log::read_within(folder, log.mark.clone()),
+                None => crate::vdd_driver_log::DriverLog::unread("unreadable"),
+            }
+        };
+        log.read = Some(read);
+        Some(read)
     }
 
     fn uptime(&self) -> Option<Duration> {
@@ -3008,18 +2980,10 @@ impl Driver for WindowsDriver<'_> {
             // card and the paths it got.
             Failure::Unproven(_) => Ok(crate::vdd_device::query()),
         };
-        // Windows 10: which try, and what the driver logged for it.
-        let windows_10 = self
-            .windows_10
-            .borrow()
-            .as_ref()
-            .map(|(attempt, _)| *attempt);
-        let extra = windows_10.map(|attempt| {
-            let log = self
-                .driver_log()
-                .map_or("vdd_log=unread".to_string(), |log| log.fields());
-            format!(" win10_try={attempt} {log}")
-        });
+        // Windows 10: what the driver logged for the start.
+        drop(request);
+        let extra = self.driver_log().map(|log| format!(" {}", log.fields()));
+        let request = self.request.borrow();
         super::log_failure_snapshot(device, request.as_ref(), extra.as_deref());
     }
 
@@ -3134,8 +3098,8 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Call {
         Prepare,
-        /// Windows 10's prepare, with the driver's log on, for this try.
-        PrepareWindows10(u32),
+        /// Windows 10's prepare, with the driver's log on.
+        PrepareWindows10,
         /// Windows 10: the driver's log read.
         LogRead,
         Enable,
@@ -3275,11 +3239,9 @@ mod tests {
             self.calls.borrow_mut().push(Call::Prepare);
         }
 
-        fn prepare_windows_10(&self, outputs: &[OutputInfo], attempt: u32) {
+        fn prepare_windows_10(&self, outputs: &[OutputInfo]) {
             assert!(outputs.iter().any(|output| output.is_primary));
-            self.calls
-                .borrow_mut()
-                .push(Call::PrepareWindows10(attempt));
+            self.calls.borrow_mut().push(Call::PrepareWindows10);
         }
 
         fn driver_log(&self) -> Option<crate::vdd_driver_log::DriverLog> {
@@ -3437,38 +3399,35 @@ mod tests {
             .collect()
     }
 
-    /// The one Windows 10 start line among `lines`.
-    fn windows_10_line(lines: &[String]) -> String {
-        let line = windows_10_lines(lines);
-        assert_eq!(line.len(), 1, "{lines:?}");
-        line[0].clone()
-    }
-
-    /// The iPad leaves and connects again, as a new session.
-    fn connect_again(shared: &SharedControl) {
-        disconnect(shared);
-        connect_viewer(shared);
-        note_connected(shared, Instant::now());
+    /// A start on `build` (`forced`: the tester's override), with the
+    /// driver, whose device runs with no monitor: the driver's calls, the
+    /// Windows 10 lines, and the state after.
+    fn start_with_no_monitor(
+        build: Option<u32>,
+        forced: bool,
+    ) -> (Vec<Call>, Vec<String>, SharedControl) {
+        let shared = second_screen_selected();
+        note_windows(&shared, build, forced, true);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let on_sleep = |_: Duration| {};
+        let mut driver = FakeDriver::new(secs(2.0), None, &on_sleep);
+        driver.device_until_attached = Some(DeviceState::NoMonitor);
+        let lines = messages(|| attach(&shared, &driver, ATTACH_TIMEOUT));
+        let windows_10: Vec<String> = windows_10_lines(&lines).into_iter().cloned().collect();
+        (driver.calls(), windows_10, shared)
     }
 
     /// Windows 11, an unknown build, and the tester's override on Windows
-    /// 10: a device that runs with no monitor ends exactly as before. One
-    /// prepare without the driver's log, one Enable, the snapshot, one
-    /// Disable, the failure remembered, and no Windows 10 line or log read.
-    /// The next connection mirrors.
+    /// 10: a start whose device runs with no monitor makes exactly the
+    /// base's calls (no driver log read), logs no Windows 10 line, and is
+    /// remembered as before.
     #[test]
-    fn a_start_with_no_monitor_off_windows_10_is_as_before() {
+    fn a_start_off_windows_10_is_as_before() {
         for (build, forced) in [(Some(22631), false), (None, false), (Some(19045), true)] {
-            let shared = second_screen_selected();
-            note_windows(&shared, build, forced, true);
-            connect_viewer(&shared);
-            assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
-            let on_sleep = |_: Duration| {};
-            let mut driver = FakeDriver::new(secs(2.0), None, &on_sleep);
-            driver.device_until_attached = Some(DeviceState::NoMonitor);
-            let lines = messages(|| attach(&shared, &driver, ATTACH_TIMEOUT));
+            let (calls, lines, shared) = start_with_no_monitor(build, forced);
             assert_eq!(
-                driver.calls(),
+                calls,
                 [
                     Call::Prepare,
                     Call::Enable,
@@ -3477,159 +3436,80 @@ mod tests {
                 ],
                 "{build:?} {forced}"
             );
-            assert!(windows_10_lines(&lines).is_empty(), "{lines:?}");
-            let state = shared.second_screen.lock();
-            assert_eq!(state.windows, Windows::Supported);
-            assert!(!state.windows_10_try_again);
-            drop(state);
-            assert_eq!(*shared.vdd_status.lock(), VddStatus::Failed);
+            assert!(lines.is_empty(), "{lines:?}");
+            assert_eq!(shared.second_screen.lock().windows, Windows::Supported);
             assert_eq!(remembered_failure(&shared), Some("attach_timeout"));
-            connect_again(&shared);
             assert_eq!(
-                next_step(&shared, Instant::now()),
-                Step::Nothing,
-                "{build:?}"
+                shared
+                    .vdd_worker
+                    .windows_10_enables
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                0
             );
         }
     }
 
-    /// Windows 10 with the driver: the app run's first start that Windows
-    /// adds no monitor for, with no more specific cause, mirrors as any
-    /// failed start does, but is neither saved nor held: no "needs Windows
-    /// 11" notice. The next connection tries the second screen again, as a
-    /// new start with its own settings, and here it attaches.
+    /// Windows 10 with the driver: the start is handled as on the base, with
+    /// the hold after it, and its only additions are the driver's log in
+    /// the prepare and one line, which reads that log once.
     #[test]
-    fn windows_10_tries_a_first_start_with_no_monitor_again_at_the_next_connection() {
-        let shared = second_screen_selected();
-        note_windows(&shared, Some(19045), false, true);
-        connect_viewer(&shared);
-        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
-        let on_sleep = |_: Duration| {};
-        let mut never = FakeDriver::new(secs(2.0), None, &on_sleep);
-        never.device_until_attached = Some(DeviceState::NoMonitor);
-        let lines = messages(|| attach(&shared, &never, ATTACH_TIMEOUT));
+    fn a_windows_10_start_is_the_bases_with_its_line() {
+        let (calls, lines, shared) = start_with_no_monitor(Some(19045), false);
         assert_eq!(
-            never.calls(),
+            calls,
             [
-                Call::PrepareWindows10(1),
+                Call::PrepareWindows10,
                 Call::Enable,
-                Call::Report(Failure::AttachTimeout),
-                Call::Disable,
                 Call::LogRead,
+                Call::Report(Failure::AttachTimeout),
+                Call::Disable
             ]
         );
-        assert_eq!(*shared.vdd_status.lock(), VddStatus::Failed, "the mirror");
         let state = shared.second_screen.lock();
         assert_eq!(
-            (state.windows, state.failure),
-            (Windows::Tried, Some("attach_timeout"))
+            state.windows,
+            Windows::Failed("attach_timeout"),
+            "as on the base"
         );
-        assert!(state.windows_10_try_again);
+        assert_eq!(state.failure, Some(WINDOWS_10_FAILED));
         drop(state);
-        assert!(!windows_unsupported(&shared) && !windows_notice(&shared, Instant::now()));
-        let line = windows_10_line(&lines);
+        assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
-            line.starts_with(
-                "Second screen start before Windows 11: win10_start=no_monitor win10_try=1 \
-                 win10_policy=retry_next win10_waited_ms="
-            ) && line.ends_with(
-                " vdd_log=found vdd_log_adapter=pending vdd_log_adapter_status=none \
-                 vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=0x1500"
-            ),
-            "{line}"
+            lines[0].starts_with(
+                "Second screen start before Windows 11: win10_start=no_monitor win10_waited_ms="
+            ) && lines[0].contains(" win10_uptime_s=")
+                && lines[0].ends_with(
+                    " win10_enables=1 vdd_log=found vdd_log_adapter=pending \
+                     vdd_log_adapter_status=none vdd_log_monitor=none vdd_log_monitor_status=none \
+                     vdd_log_iddcx=0x1500"
+                ),
+            "{}",
+            lines[0]
         );
-        // The same session goes on mirroring.
-        assert_eq!(next_step(&shared, Instant::now()), Step::Nothing);
-        connect_again(&shared);
-        assert_eq!(
-            next_step(&shared, Instant::now()),
-            Step::Attach,
-            "tried again"
-        );
+        // One that attaches, and one whose Enable fails, have their lines.
+        let shared = second_screen_selected();
+        note_windows(&shared, Some(19045), false, true);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let on_sleep = |_: Duration| {};
         let works = FakeDriver::new(secs(2.0), Some(secs(0.5)), &on_sleep);
         let lines = messages(|| attach(&shared, &works, ATTACH_TIMEOUT));
-        assert_eq!(works.calls()[0], Call::PrepareWindows10(2));
+        assert_eq!(
+            works.calls()[..3],
+            [Call::PrepareWindows10, Call::Enable, Call::LogRead]
+        );
         assert_eq!(shared.vdd_output.lock().as_deref(), Some("virtual"));
-        assert_eq!(shared.second_screen.lock().failure, None);
+        assert!(windows_10_lines(&lines)[0].contains("win10_start=attached "));
+        let shared = second_screen_selected();
+        note_windows(&shared, Some(19045), false, true);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let mut fails = FakeDriver::new(secs(2.0), None, &on_sleep);
+        fails.enable_fails = Some(Err("display task failed"));
+        let lines = messages(|| attach(&shared, &fails, ATTACH_TIMEOUT));
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
         assert!(
-            windows_10_line(&lines).contains("win10_start=attached win10_try=2 win10_policy=none ")
-        );
-    }
-
-    /// Windows 10: a second start with no monitor in the same app run is
-    /// saved and held as before, with the "needs Windows 11" notices; the
-    /// next connection mirrors without trying.
-    #[test]
-    fn windows_10_holds_after_a_second_start_with_no_monitor() {
-        let shared = second_screen_selected();
-        note_windows(&shared, Some(19045), false, true);
-        connect_viewer(&shared);
-        let on_sleep = |_: Duration| {};
-        for attempt in 1..=2 {
-            if attempt == 2 {
-                connect_again(&shared);
-            }
-            assert_eq!(
-                next_step(&shared, Instant::now()),
-                Step::Attach,
-                "{attempt}"
-            );
-            let mut never = FakeDriver::new(secs(2.0), None, &on_sleep);
-            never.device_until_attached = Some(DeviceState::NoMonitor);
-            let lines = messages(|| attach(&shared, &never, ATTACH_TIMEOUT));
-            let policy = if attempt == 1 { "retry_next" } else { "held" };
-            assert!(
-                windows_10_line(&lines).contains(&format!(
-                    "win10_start=no_monitor win10_try={attempt} win10_policy={policy} "
-                )),
-                "{lines:?}"
-            );
-        }
-        let state = shared.second_screen.lock();
-        assert_eq!(state.windows, Windows::Failed("attach_timeout"));
-        assert_eq!(state.failure, Some(WINDOWS_10_FAILED));
-        assert!(!state.windows_10_try_again);
-        drop(state);
-        assert!(windows_unsupported(&shared) && windows_notice(&shared, Instant::now()));
-        connect_again(&shared);
-        assert_eq!(next_step(&shared, Instant::now()), Step::Nothing, "held");
-    }
-
-    /// Windows 10: a start with no monitor while the driver tasks name a
-    /// more specific cause, or one that only timed out, keeps the handling
-    /// it had, and does not use up the app run's next-connection try.
-    #[test]
-    fn windows_10_retries_only_a_start_with_no_monitor_and_no_specific_cause() {
-        let shared = second_screen_selected();
-        note_windows(&shared, Some(19045), false, true);
-        set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
-        connect_viewer(&shared);
-        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
-        let on_sleep = |_: Duration| {};
-        let mut never = FakeDriver::new(secs(2.0), None, &on_sleep);
-        never.device_until_attached = Some(DeviceState::NoMonitor);
-        let lines = messages(|| attach(&shared, &never, ATTACH_TIMEOUT));
-        assert!(windows_10_line(&lines).contains("win10_policy=none "));
-        assert!(!shared.second_screen.lock().windows_10_try_again);
-        // A device that can't be read times out: not this rule either.
-        let shared = second_screen_selected();
-        note_windows(&shared, Some(19045), false, true);
-        connect_viewer(&shared);
-        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
-        let unread = FakeDriver::new(secs(2.0), None, &on_sleep);
-        let lines = messages(|| attach(&shared, &unread, ATTACH_TIMEOUT));
-        assert!(windows_10_line(&lines)
-            .contains("win10_start=timed_out win10_try=1 win10_policy=none "));
-        assert_eq!(
-            shared.second_screen.lock().windows,
-            Windows::Failed("attach_timeout")
-        );
-        assert_eq!(
-            shared
-                .vdd_worker
-                .windows_10_no_monitor
-                .load(std::sync::atomic::Ordering::Relaxed),
-            0
+            windows_10_lines(&lines)[0].contains("win10_start=enable_failed win10_waited_ms=0 ")
         );
     }
 

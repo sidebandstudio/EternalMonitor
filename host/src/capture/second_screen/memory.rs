@@ -2835,12 +2835,6 @@ mod tests {
             let (memory, start) = app_run(&path, Duration::ZERO);
             let shared = second_screen_with(memory);
             note_windows(&shared, Some(19045), false, true);
-            // The app run's first start with no monitor is tried again at
-            // the next connection (second_screen.rs): this is the second.
-            shared
-                .vdd_worker
-                .windows_10_no_monitor
-                .store(1, std::sync::atomic::Ordering::Relaxed);
             connect_viewer(&shared);
             // No monitor is what Windows 10 does: no more specific cause.
             let driver = match how {
