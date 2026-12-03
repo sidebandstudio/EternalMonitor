@@ -2,12 +2,15 @@
 //! Windows 10 only.
 //!
 //! The bundled driver (VirtualDrivers Virtual-Display-Driver 24.12.24, which
-//! the 25.05.03 Setup installs) writes `Logs\log_<date>.txt` beside its
-//! settings file when `<logging>true</logging>` is in them. At its default
-//! level it logs its start, the IddCx version Windows has, and the NTSTATUS
-//! of a failed adapter or monitor setup. The host turns that on only on
-//! Windows 10, where Windows usually adds no monitor for the running device
-//! and the host can't tell why from outside the driver.
+//! the 25.05.03 Setup installs) writes `Logs\log_<date>.txt` in its folder
+//! (`VDDPATH`, else `C:\VirtualDisplayDriver`) when its settings say
+//! `<logging>true</logging>`. At that default level it logs its start, the
+//! IddCx version Windows has, and the NTSTATUS of a failed adapter or
+//! monitor setup; the monitor's success lines are debug lines, so at this
+//! level a monitor setup with no failure line reads as attempted. The host
+//! turns the log on only for a Windows 10 start, where Windows usually adds
+//! no monitor for the running device and the host can't tell why from
+//! outside the driver.
 //!
 //! Only fixed tokens and numbers leave this module: the driver's lines are
 //! never logged, so no path or name in them reaches the host's log.
@@ -18,12 +21,24 @@ use std::path::{Path, PathBuf};
 /// writes about 2 KiB at the default level.
 const MOST_READ: u64 = 64 * 1024;
 
+/// How many folder entries are looked at for the newest log file. The
+/// driver writes one file a day.
+const MOST_ENTRIES: usize = 512;
+
 /// The driver's log as it was just before an Enable: its newest file and
 /// that file's length then.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mark {
     file: Option<PathBuf>,
     len: u64,
+}
+
+/// An NTSTATUS from the driver's log, or a number that isn't one: the
+/// driver writes it as a signed 32-bit decimal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Code(u32),
+    Unparsed,
 }
 
 /// How the driver's adapter setup went, as its log says.
@@ -34,11 +49,11 @@ pub enum Step {
     /// Started and not finished by the time the log was read.
     Pending,
     Ok,
-    /// `IddCxAdapterInitAsync` failed, with this NTSTATUS.
-    InitFailed(u32),
+    /// `IddCxAdapterInitAsync` failed.
+    InitFailed(Status),
     /// Windows reported a failed adapter setup to the driver
-    /// (`EvtIddCxAdapterInitFinished`), with this NTSTATUS.
-    FinishFailed(u32),
+    /// (`EvtIddCxAdapterInitFinished`).
+    FinishFailed(Status),
 }
 
 /// How the driver's monitor setup went, as its log says.
@@ -46,19 +61,24 @@ pub enum Step {
 pub enum Monitor {
     /// The driver never got to it.
     None,
+    /// It began (`Creating Monitor:`), and no failure was logged.
+    Attempted,
+    /// The driver's own success line after `IddCxMonitorCreate`, a debug
+    /// line.
     Created,
-    /// `IddCxMonitorCreate` failed, with this NTSTATUS.
-    CreateFailed(u32),
-    /// `IddCxMonitorArrival` failed, with this NTSTATUS.
-    ArrivalFailed(u32),
+    /// `IddCxMonitorCreate` failed.
+    CreateFailed(Status),
+    /// `IddCxMonitorArrival` failed.
+    ArrivalFailed(Status),
 }
 
 /// What one start added to the driver's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DriverLog {
-    /// `found`, `missing` (no log file: logging off, or another settings
-    /// folder), `unreadable`, `empty` (nothing new since the Enable), or
-    /// `no_start` (new lines, but no driver start).
+    /// `found`, `missing` (no log folder or file: logging off, or another
+    /// folder), `unreadable` (it exists, and couldn't be read), `empty`
+    /// (nothing new since the Enable), or `no_start` (new lines, but no
+    /// driver start).
     pub read: &'static str,
     pub adapter: Step,
     pub monitor: Monitor,
@@ -67,6 +87,11 @@ pub struct DriverLog {
 }
 
 impl DriverLog {
+    /// The driver's folder couldn't be read (`VDDPATH`).
+    pub fn unread_folder() -> Self {
+        Self::unread("unreadable")
+    }
+
     fn unread(read: &'static str) -> Self {
         Self {
             read,
@@ -76,8 +101,10 @@ impl DriverLog {
         }
     }
 
-    /// The log line's fields: `driver_log`, `adapter`, `adapter_status`,
-    /// `monitor`, `monitor_status` and `iddcx`, each a token or a number.
+    /// The log line's fields, each a token or a number, under keys that no
+    /// other line uses: `vdd_log`, `vdd_log_adapter`,
+    /// `vdd_log_adapter_status`, `vdd_log_monitor`, `vdd_log_monitor_status`
+    /// and `vdd_log_iddcx`.
     pub fn fields(&self) -> String {
         let (adapter, adapter_status) = match self.adapter {
             Step::Unknown => ("unknown", None),
@@ -88,15 +115,19 @@ impl DriverLog {
         };
         let (monitor, monitor_status) = match self.monitor {
             Monitor::None => ("none", None),
+            Monitor::Attempted => ("attempted", None),
             Monitor::Created => ("created", None),
             Monitor::CreateFailed(status) => ("create_failed", Some(status)),
             Monitor::ArrivalFailed(status) => ("arrival_failed", Some(status)),
         };
-        let status =
-            |status: Option<u32>| status.map_or("none".to_string(), |s| format!("0x{s:08x}"));
+        let status = |status: Option<Status>| match status {
+            None => "none".to_string(),
+            Some(Status::Unparsed) => "unparsed".to_string(),
+            Some(Status::Code(code)) => format!("0x{code:08x}"),
+        };
         format!(
-            "driver_log={} adapter={adapter} adapter_status={} monitor={monitor} monitor_status={} \
-             iddcx={}",
+            "vdd_log={} vdd_log_adapter={adapter} vdd_log_adapter_status={} \
+             vdd_log_monitor={monitor} vdd_log_monitor_status={} vdd_log_iddcx={}",
             self.read,
             status(adapter_status),
             status(monitor_status),
@@ -106,15 +137,34 @@ impl DriverLog {
     }
 }
 
-/// The driver's log folder, beside the settings file at `settings`.
-pub fn folder(settings: &Path) -> Option<PathBuf> {
-    Some(settings.parent()?.join("Logs"))
+/// The driver's log folder, in its folder.
+pub fn folder_in(driver_folder: &Path) -> PathBuf {
+    driver_folder.join("Logs")
 }
 
-/// The newest `log_*.txt` in `folder`, and its length.
-fn newest(folder: &Path) -> Option<(PathBuf, u64)> {
-    std::fs::read_dir(folder)
-        .ok()?
+/// Why the newest log file can't be named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoFile {
+    Missing,
+    Unreadable,
+}
+
+impl NoFile {
+    fn of(error: &std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Self::Missing
+        } else {
+            Self::Unreadable
+        }
+    }
+}
+
+/// The newest `log_*.txt` among the first [`MOST_ENTRIES`] in `folder`, and
+/// its length.
+fn newest(folder: &Path) -> Result<(PathBuf, u64), NoFile> {
+    let entries = std::fs::read_dir(folder).map_err(|error| NoFile::of(&error))?;
+    entries
+        .take(MOST_ENTRIES)
         .filter_map(Result::ok)
         .filter(|entry| {
             let name = entry.file_name();
@@ -128,35 +178,41 @@ fn newest(folder: &Path) -> Option<(PathBuf, u64)> {
         })
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
         .map(|(_, path, len)| (path, len))
+        .ok_or(NoFile::Missing)
 }
 
 /// The driver's log in `folder` now, to read what an Enable adds after it.
 pub fn mark(folder: &Path) -> Mark {
     match newest(folder) {
-        Some((file, len)) => Mark {
+        Ok((file, len)) => Mark {
             file: Some(file),
             len,
         },
-        None => Mark::default(),
+        Err(_) => Mark::default(),
     }
 }
 
 /// What the driver logged in `folder` since `mark`: the rest of the marked
 /// file, or the whole of a newer one (a new day). At most [`MOST_READ`], the
-/// end of it.
+/// end of it, and only whole lines.
 pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
-    let Some((file, len)) = newest(folder) else {
-        return DriverLog::unread("missing");
+    let (file, len) = match newest(folder) {
+        Ok(newest) => newest,
+        Err(NoFile::Missing) => return DriverLog::unread("missing"),
+        Err(NoFile::Unreadable) => return DriverLog::unread("unreadable"),
     };
-    let from = if mark.file.as_ref() == Some(&file) && mark.len <= len {
+    let start = if mark.file.as_ref() == Some(&file) && mark.len <= len {
         mark.len
     } else {
         0
     };
-    let from = from.max(len.saturating_sub(MOST_READ));
+    let from = start.max(len.saturating_sub(MOST_READ));
     match read_from(&file, from) {
-        Ok(text) => parse(&text),
-        Err(_) => DriverLog::unread("unreadable"),
+        Ok(text) => parse(&whole_lines(&text, from > start)),
+        Err(error) => DriverLog::unread(match NoFile::of(&error) {
+            NoFile::Missing => "missing",
+            NoFile::Unreadable => "unreadable",
+        }),
     }
 }
 
@@ -169,19 +225,29 @@ fn read_from(file: &Path, from: u64) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The NTSTATUS after `label` on `line`: the driver writes it as a signed
-/// decimal (`-1073741637`).
-fn status_after(line: &str, label: &str) -> Option<u32> {
+/// `text` without a line still being written at its end and, when the read
+/// began inside a line (`cut`), without that line's end at its start.
+fn whole_lines(text: &str, cut: bool) -> String {
+    let text = match text.rfind('\n') {
+        Some(end) => &text[..=end],
+        None => "",
+    };
+    let text = if cut {
+        text.find('\n').map_or("", |start| &text[start + 1..])
+    } else {
+        text
+    };
+    text.to_string()
+}
+
+/// The NTSTATUS after `label` on `line`, when `label` is there.
+fn status_after(line: &str, label: &str) -> Option<Status> {
     let rest = &line[line.find(label)? + label.len()..];
-    let number: String = rest
-        .trim_start()
-        .chars()
-        .take_while(|c| *c == '-' || c.is_ascii_digit())
-        .collect();
-    number
-        .parse::<i64>()
-        .ok()
-        .map(|status| status as i32 as u32)
+    let number = rest.trim();
+    Some(match number.parse::<i32>() {
+        Ok(status) => Status::Code(status as u32),
+        Err(_) => Status::Unparsed,
+    })
 }
 
 /// What the driver's lines since an Enable say. The last of each kind
@@ -199,18 +265,16 @@ pub fn parse(text: &str) -> DriverLog {
             adapter = Step::Pending;
             monitor = Monitor::None;
         } else if let Some(at) = line.find("IDDCX Version: 0x") {
-            let hex: String = line[at + "IDDCX Version: 0x".len()..]
-                .chars()
-                .take_while(char::is_ascii_hexdigit)
-                .take(8)
-                .collect();
-            iddcx = u32::from_str_radix(&hex, 16).ok();
+            let hex = line[at + "IDDCX Version: 0x".len()..].trim();
+            iddcx = (hex.len() <= 8)
+                .then(|| u32::from_str_radix(hex, 16).ok())
+                .flatten();
         } else if let Some(status) = status_after(line, "Failed to initialize adapter. Status:") {
             adapter = Step::InitFailed(status);
         } else if let Some(status) = status_after(line, "Adapter initialization failed. Status:") {
             adapter = Step::FinishFailed(status);
         } else if line.contains("Finished Setting up adapter.") {
-            if adapter == Step::Pending || adapter == Step::Unknown {
+            if matches!(adapter, Step::Pending | Step::Unknown) {
                 adapter = Step::Ok;
             }
         } else if let Some(status) = status_after(line, "Failed to create monitor. Status:") {
@@ -218,8 +282,12 @@ pub fn parse(text: &str) -> DriverLog {
         } else if let Some(status) = status_after(line, "Failed to report monitor arrival. Status:")
         {
             monitor = Monitor::ArrivalFailed(status);
+        } else if line.contains("Monitor created successfully.") {
+            if monitor == Monitor::Attempted {
+                monitor = Monitor::Created;
+            }
         } else if line.contains("Creating Monitor:") {
-            monitor = Monitor::Created;
+            monitor = Monitor::Attempted;
         }
     }
     let read = match (started, any) {
@@ -239,13 +307,15 @@ pub fn parse(text: &str) -> DriverLog {
 mod tests {
     use super::*;
 
-    /// The driver's default-level lines for a start that worked, as
-    /// 24.12.24's `Driver.cpp` writes them (debug lines are off).
+    /// A start that worked, at the default level, as 24.12.24's `vddlog`
+    /// writes it: `[%Y-%m-%d %X] [TYPE] message`. It opens the file in text
+    /// mode ("a"), so each line ends in CRLF on Windows: see [`crlf`].
     const WORKED: &str = "\
 [2026-12-03 10:00:00] [INFO] Driver Starting
 [2026-12-03 10:00:00] [INFO] VDD Path: C:\\VirtualDisplayDriver
 [2026-12-03 10:00:00] [INFO] IDDCX Version: 0x1500
 [2026-12-03 10:00:00] [PIPE] Starting Pipe
+[2026-12-03 10:00:00] [PIPE] Pipe created
 [2026-12-03 10:00:00] [INFO] Using vdd_settings.xml
 [2026-12-03 10:00:00] [INFO] Loading GPU from vdd_settings.xml
 [2026-12-03 10:00:01] [INFO] Applied Adapter configs.
@@ -253,59 +323,100 @@ mod tests {
 [2026-12-03 10:00:01] [INFO] Finished Setting up adapter.
 ";
 
+    /// `text` with the line ends the driver writes on Windows.
+    fn crlf(text: &str) -> String {
+        text.replace('\n', "\r\n")
+    }
+
     #[test]
-    fn a_start_that_worked_reads_as_set_up() {
-        let log = parse(WORKED);
+    fn a_start_that_worked_reads_as_set_up_and_its_monitor_as_attempted() {
+        assert_eq!(parse(&crlf(WORKED)), parse(WORKED));
+        let log = parse(&crlf(WORKED));
         assert_eq!(
             log,
             DriverLog {
                 read: "found",
                 adapter: Step::Ok,
-                monitor: Monitor::Created,
+                monitor: Monitor::Attempted,
                 iddcx: Some(0x1500),
             }
         );
         assert_eq!(
             log.fields(),
-            "driver_log=found adapter=ok adapter_status=none monitor=created \
-             monitor_status=none iddcx=0x1500"
+            "vdd_log=found vdd_log_adapter=ok vdd_log_adapter_status=none \
+             vdd_log_monitor=attempted vdd_log_monitor_status=none vdd_log_iddcx=0x1500"
         );
     }
 
-    /// Upstream #477 (Windows 10 1809): `Failed to initialize adapter.
-    /// Status: -1073741637`, STATUS_NOT_SUPPORTED.
+    /// With debug lines on, the driver's own success line counts.
     #[test]
-    fn a_failed_adapter_init_keeps_its_status() {
-        let log = parse(
-            "[2026-12-03 10:00:00] [INFO] Driver Starting\n\
-             [2026-12-03 10:00:00] [INFO] IDDCX Version: 0x1300\n\
-             [2026-12-03 10:00:00] [ERROR] Failed to initialize adapter. Status: -1073741637\n",
+    fn only_the_drivers_success_line_reads_as_created() {
+        let text = format!("{WORKED}[2026-12-03 10:00:01] [DEBUG] Monitor created successfully.\n");
+        // The success line comes after "Creating Monitor:" in the driver.
+        let text = text.replace(
+            "[2026-12-03 10:00:01] [INFO] Finished Setting up adapter.\n",
+            "",
+        ) + "[2026-12-03 10:00:01] [INFO] Finished Setting up adapter.\n";
+        assert_eq!(parse(&text).monitor, Monitor::Created);
+        assert_eq!(
+            parse("[x] [DEBUG] Monitor created successfully.\n").monitor,
+            Monitor::None,
+            "without the attempt before it"
         );
-        assert_eq!(log.adapter, Step::InitFailed(0xC000_00BB));
-        assert_eq!(log.monitor, Monitor::None);
+    }
+
+    /// The line upstream #477 (Windows 10 1809) posted, as posted: its
+    /// number is out of range for an NTSTATUS, so it is not read as one.
+    #[test]
+    fn an_out_of_range_status_is_unparsed_not_wrapped() {
+        let log = parse(&crlf(
+            "[2026-03-19 09:12:44] [INFO] Driver Starting\n\
+             [2026-03-19 09:12:44] [ERROR] Failed to initialize adapter. Status: -10737414637\n",
+        ));
+        assert_eq!(log.adapter, Step::InitFailed(Status::Unparsed));
         assert!(log
             .fields()
-            .contains("adapter=init_failed adapter_status=0xc00000bb"));
+            .contains("vdd_log_adapter=init_failed vdd_log_adapter_status=unparsed"));
+        // STATUS_NOT_SUPPORTED, as the driver writes an NTSTATUS.
+        let log = parse("[x] [ERROR] Failed to initialize adapter. Status: -1073741637\n");
+        assert_eq!(log.adapter, Step::InitFailed(Status::Code(0xC000_00BB)));
+        // i32 bounds, and text after the number.
+        let log = parse("[x] [ERROR] Failed to initialize adapter. Status: 2147483648\n");
+        assert_eq!(log.adapter, Step::InitFailed(Status::Unparsed));
+        let log = parse("[x] [ERROR] Failed to initialize adapter. Status: -5 x\n");
+        assert_eq!(log.adapter, Step::InitFailed(Status::Unparsed));
     }
 
     #[test]
-    fn a_failed_adapter_finish_and_monitor_steps_keep_their_status() {
+    fn a_failed_finish_and_monitor_steps_keep_their_status() {
         let log = parse(
             "[x] [INFO] Driver Starting\n\
              [x] [ERROR] Adapter initialization failed. Status: -1071775735\n\
              [x] [INFO] Finished Setting up adapter.\n",
         );
-        assert_eq!(log.adapter, Step::FinishFailed(-1071775735i32 as u32));
+        assert_eq!(
+            log.adapter,
+            Step::FinishFailed(Status::Code(-1071775735i32 as u32))
+        );
         let log = parse(
             "[x] [INFO] Driver Starting\n\
+             [x] [INFO] Applied Adapter configs.\n\
              [x] [INFO] Creating Monitor: 1\n\
              [x] [ERROR] Failed to report monitor arrival. Status: -1073741823\n",
         );
-        assert_eq!(log.monitor, Monitor::ArrivalFailed(0xC000_0001));
+        assert_eq!(
+            log.monitor,
+            Monitor::ArrivalFailed(Status::Code(0xC000_0001))
+        );
         assert_eq!(log.adapter, Step::Pending, "never finished");
-        let log =
-            parse("[x] [INFO] Driver Starting\n[x] [ERROR] Failed to create monitor. Status: 5\n");
-        assert_eq!(log.monitor, Monitor::CreateFailed(5));
+        let log = parse(
+            "[x] [INFO] Driver Starting\n[x] [INFO] Creating Monitor: 1\n\
+             [x] [ERROR] Failed to create monitor. Status: -1073741670\n",
+        );
+        assert_eq!(
+            log.monitor,
+            Monitor::CreateFailed(Status::Code(0xC000_009A))
+        );
     }
 
     /// The driver's host process stayed loaded, or nothing new was logged.
@@ -314,14 +425,29 @@ mod tests {
         assert_eq!(parse("[x] [INFO] Creating Monitor: 1\n").read, "no_start");
         assert_eq!(parse("").read, "empty");
         assert_eq!(parse("").adapter, Step::Unknown);
+        assert_eq!(parse("[x] [INFO] IDDCX Version: 0x1500ZZ\n").iddcx, None);
     }
 
-    /// Only what was added after the mark is read, and a new day's file is
-    /// read whole.
+    #[test]
+    fn only_whole_lines_are_read() {
+        assert_eq!(whole_lines("a\nb\npart", false), "a\nb\n");
+        assert_eq!(whole_lines("rt\nb\nc\n", true), "b\nc\n");
+        assert_eq!(whole_lines("no end", false), "");
+        assert_eq!(whole_lines("cut\n", true), "");
+    }
+
+    fn temp_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Only what was added after the mark is read, a line still being
+    /// written is left for later, and a new day's file is read whole.
     #[test]
     fn only_what_a_start_added_is_read() {
-        let dir = std::env::temp_dir().join(format!("vdd-driver-log-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = temp_folder("vdd-driver-log");
         let file = dir.join("log_2026-12-03.txt");
         std::fs::write(
             &file,
@@ -331,24 +457,51 @@ mod tests {
         let before = mark(&dir);
         assert_eq!(read_since(&dir, &before).read, "empty", "nothing new");
         let mut text = std::fs::read_to_string(&file).unwrap();
-        text.push_str(WORKED);
+        text.push_str(&crlf(WORKED));
+        text.push_str("[x] [ERROR] Failed to initialize adap");
         std::fs::write(&file, text).unwrap();
-        assert_eq!(read_since(&dir, &before).adapter, Step::Ok);
+        assert_eq!(read_since(&dir, &before).adapter, Step::Ok, "half a line");
         assert_eq!(
             read_since(&dir, &Mark::default()).adapter,
             Step::Ok,
-            "last start"
+            "the last start"
         );
-        assert_eq!(read_since(&dir.join("none"), &before).read, "missing");
-        std::fs::remove_file(&file).unwrap();
-        let _ = std::fs::remove_dir(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn the_folder_is_beside_the_settings() {
+    fn a_missing_folder_or_file_is_missing() {
+        let dir = temp_folder("vdd-driver-log-none");
         assert_eq!(
-            folder(Path::new("/vdd/vdd_settings.xml")),
-            Some(PathBuf::from("/vdd/Logs"))
+            read_since(&dir.join("Logs"), &Mark::default()).read,
+            "missing"
         );
+        std::fs::write(dir.join("other.txt"), "x\n").unwrap();
+        assert_eq!(read_since(&dir, &Mark::default()).read, "missing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder that is there but can't be listed is unreadable, not
+    /// missing.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_be_read_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_folder("vdd-driver-log-denied");
+        std::fs::write(dir.join("log_2026-12-03.txt"), WORKED).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::read_dir(&dir).is_err();
+        let read = read_since(&dir, &Mark::default()).read;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Root reads anything.
+        if denied {
+            assert_eq!(read, "unreadable");
+        }
+    }
+
+    #[test]
+    fn the_logs_are_in_the_drivers_folder() {
+        assert_eq!(folder_in(Path::new("/vdd")), PathBuf::from("/vdd/Logs"));
     }
 }

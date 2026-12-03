@@ -2767,8 +2767,10 @@ mod tests {
         }
 
         fn device(&self) -> Option<crate::vdd_device::DeviceState> {
-            (self.start == Start::NoMonitor && self.on())
-                .then_some(crate::vdd_device::DeviceState::NoMonitor)
+            if !self.on() {
+                return Some(crate::vdd_device::DeviceState::Problem(22));
+            }
+            (self.start == Start::NoMonitor).then_some(crate::vdd_device::DeviceState::NoMonitor)
         }
 
         fn report(&self, _failure: Failure) {

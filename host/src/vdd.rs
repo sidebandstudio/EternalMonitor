@@ -461,6 +461,17 @@ fn refused(health: VddTaskHealth) -> EnableReport {
     })
 }
 
+/// Whether an Enable that failed never ran: the gate refused it (a task
+/// that hung, missing tasks) or the tasks are gone, so no Enable task
+/// touched the device.
+#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
+pub(crate) fn enable_refused(report: EnableReport) -> bool {
+    matches!(
+        report,
+        Err("display task not responding" | "display tasks missing" | "display task not run")
+    )
+}
+
 /// Why an Enable failed, for its log line's `reason=`: `task_missing` (the
 /// installer's tasks are gone), `task_failed` (the task ran and failed; the
 /// device state it found, when it said, is in the report), `task_queued` (the
