@@ -37,4 +37,12 @@ $vdd.Problem = 0
 & $script
 $vdd.Problem = 52
 Expect-Failure 'device problem 52'
-Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active and rejected driver cases'
+# One working device is enough: the repair step removes the broken ones beside it.
+$orphan = [pscustomobject]@{InstanceId='ROOT\DISPLAY\0001';HardwareIds=@('Root\MttVDD');Inf='oem33.inf';Version='23.40.36.27';Problem=43}
+$vdd.Problem = 22
+$global:EMVddFixture = @($gpu,$orphan,$vdd)
+if ((& $script) -notlike '*ROOT\DISPLAY\0002*') { throw 'The working device beside a broken one was not verified' }
+# None works: the first reason is reported.
+$vdd.Inf = $null
+Expect-Failure 'device problem 43'
+Write-Output 'PASS: absent, unbound disabled, missing version, bound disabled, active, rejected driver, working beside broken and none working cases'

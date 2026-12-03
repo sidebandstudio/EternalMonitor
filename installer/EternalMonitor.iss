@@ -191,6 +191,7 @@ Source: "scripts\vdd-tasks-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignorev
 Source: "scripts\vdd-driver-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-verify.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-repair.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\vdd-driver-record.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-toggle.ps1";       DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\display-guard.ps1";    DestDir: "{app}\scripts"; Flags: ignoreversion
 #endif
@@ -217,7 +218,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""E
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\display-guard.ps1"" -Action save -Path ""{tmp}\display-layout.json"""; Flags: runhidden waituntilterminated logoutput
 ; The vendor setup prompts to uninstall an existing installation even with silent
 ; switches. Preserve an existing driver and install only when it is absent.
-Filename: "{app}\driver\vdd-setup-x64.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; StatusMsg: "{cm:DriverStatus}"; Flags: waituntilterminated; Check: NeedsVddInstall; AfterInstall: RecordVddOwnership
+; The devices before and after it show which ones are EternalMonitor's (vdd-driver-record.ps1).
+Filename: "{app}\driver\vdd-setup-x64.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; StatusMsg: "{cm:DriverStatus}"; Flags: waituntilterminated; BeforeInstall: SaveVddDevices; Check: NeedsVddInstall; AfterInstall: RecordVddOwnership
 ; Register the enable/disable scheduled tasks and leave the virtual display OFF by default —
 ; EternalMonitor turns it on only while streaming to it, so there's no phantom monitor.
 ; A preserved driver whose device was removed or broke is repaired first.
@@ -245,6 +247,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 Type: files; Name: "{app}\language.txt"
 #ifdef IncludeDriver
 Type: files; Name: "{app}\driver\installed-by-eternalmonitor.txt"
+Type: files; Name: "{app}\driver\eternalmonitor-devices.txt"
 #endif
 
 [Code]
@@ -367,15 +370,21 @@ var
   Message: String;
 begin
   { Setup keeps an existing driver instead of running its setup again. When
-    Setup installed it, leave exactly one working device: put one back when
-    none works, and remove the others (exit codes in the script). A driver
-    another app installed is left alone. }
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Setup installed it, leave one working device: put one back when none
+    works, and remove the extra ones that are EternalMonitor's (exit codes in
+    the script). A driver another app installed is left alone. }
+  if not ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\vdd-driver-repair.ps1') + '"',
-      '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      '', SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) then
     ExitCode := -1;
   if ExitCode = 0 then
     exit;
+  { A working device is kept beside extra ones the script may not remove.
+    Second screen may mirror on this PC, but Setup goes on. }
+  if ExitCode = 12 then begin
+    Log('Virtual Display Driver repair kept extra devices. The script logged which and why.');
+    exit;
+  end;
   case ExitCode of
     10: Message := 'Another app installed the virtual display driver, and none of its displays works. EternalMonitor does not change another app''s driver. Repair it in that app, or uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
     11: Message := 'The virtual display driver''s files are missing. Uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
@@ -432,11 +441,19 @@ begin
     VerifyVddDriver;
 end;
 
+{ Before the vendor setup: the devices it does not add or bring back. }
+procedure SaveVddDevices;
+begin
+  RunVddTaskStep('vdd-driver-record.ps1', '-Action save -Path "' + ExpandConstant('{tmp}\vdd-devices-before.txt') + '"',
+    'Virtual Display Driver device list');
+end;
+
+{ The marker and the device record come first, so the repair step can remove
+  a broken device beside the new one; the check then needs one working device. }
 procedure RecordVddOwnership;
 var
   Directory, Version: String;
 begin
-  VerifyVddDriver;
   if not ReadVddRegistration(Directory, Version) then
     RaiseException('Virtual Display Driver installation did not register successfully.');
   if not FileExists(AddBackslash(Directory) + 'unins000.exe') then
@@ -444,6 +461,9 @@ begin
   if not SaveStringToFile(ExpandConstant('{app}\driver\installed-by-eternalmonitor.txt'),
       AddBackslash(Directory) + 'unins000.exe' + #13#10 + Version, False) then
     RaiseException('Could not record Virtual Display Driver installation ownership.');
+  RunVddTaskStep('vdd-driver-record.ps1', '-Action record -Path "' + ExpandConstant('{tmp}\vdd-devices-before.txt') + '"',
+    'Virtual Display Driver device record');
+  VerifyVddDriver;
 end;
 
 #endif
