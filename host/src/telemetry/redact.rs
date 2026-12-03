@@ -2055,23 +2055,25 @@ mod tests {
             (
                 "no_monitor",
                 "INFO Second screen start before Windows 11: win10_start=no_monitor \
-                 win10_waited_ms=10400 win10_uptime_s=5321 win10_enables=3 vdd_log=found \
-                 vdd_log_adapter=init_failed vdd_log_adapter_status=0xc00000bb \
+                 win10_waited_ms=10400 win10_uptime_s=5321 win10_enables=3",
+            ),
+            (
+                "init_failed",
+                "INFO Second screen driver log before Windows 11: win10_start=no_monitor \
+                 vdd_log=found vdd_log_adapter=init_failed vdd_log_adapter_status=0xc00000bb \
                  vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=0x1500",
             ),
             (
-                "not_written",
-                "INFO Second screen start before Windows 11: win10_start=attached \
-                 win10_waited_ms=240 win10_uptime_s=none win10_enables=2 vdd_log=not_written \
-                 vdd_log_adapter=unknown vdd_log_adapter_status=none vdd_log_monitor=none \
-                 vdd_log_monitor_status=none vdd_log_iddcx=unknown",
+                "busy",
+                "INFO Second screen driver log before Windows 11: win10_start=attached \
+                 vdd_log=busy vdd_log_adapter=unknown vdd_log_adapter_status=none \
+                 vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=unknown",
             ),
             (
                 "attempted",
-                "WARN Virtual display failure snapshot device=no_monitor render=unknown \
-                 vdd_log=timeout vdd_log_adapter=pending \
-                 vdd_log_adapter_status=unparsed vdd_log_monitor=attempted \
-                 vdd_log_monitor_status=0xc0000001 vdd_log_iddcx=0x1500",
+                "INFO Second screen driver log before Windows 11: win10_start=timed_out \
+                 vdd_log=partial vdd_log_adapter=pending vdd_log_adapter_status=unparsed \
+                 vdd_log_monitor=attempted vdd_log_monitor_status=0xc0000001 vdd_log_iddcx=0x1500",
             ),
         ];
         for (name, message) in cases {

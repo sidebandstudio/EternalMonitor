@@ -34,6 +34,9 @@ pub struct Mark {
     /// The folder couldn't be read then: what is there later may be from
     /// any start, so none of it is read as this one's.
     unreadable: bool,
+    /// Some entries couldn't be read then, or there were more than the
+    /// cap: a file hidden then may be the one found later.
+    partial: bool,
 }
 
 /// An NTSTATUS from the driver's log, or a number that isn't one: the
@@ -84,8 +87,9 @@ pub struct DriverLog {
     /// driver start), `partial` (read from the newest file found, while
     /// some entries or their details couldn't be read, or there were more
     /// than the cap), `unreadable_before` (the folder couldn't be read
-    /// before the Enable, so nothing after is taken for this start's), or
-    /// `timeout` (the mark or the read took too long); or `not_written`:
+    /// before the Enable, so nothing after is taken for this start's),
+    /// `timeout` (the mark took too long) or `busy` (the helper still ran
+    /// an earlier job that hung, so nothing was read); or `not_written`:
     /// the host left the settings file to the user's modes, or couldn't
     /// write it, so it didn't turn the log on for the start.
     pub read: &'static str,
@@ -213,50 +217,105 @@ fn newest(folder: &Path) -> Result<(PathBuf, u64, bool), NoFile> {
     }
 }
 
-/// How long the display worker waits for the mark before an Enable.
-pub const MARK_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
-/// How long it waits for the read after a start.
-pub const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long the display worker waits for the mark before an Enable: small
+/// next to the Enable task's own seconds.
+pub const MARK_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// `work` on a thread of its own, its answer if it comes within `limit`:
-/// a folder on a stalled disk or a share never holds up the display
-/// worker. A late answer is dropped with its thread.
-pub fn within<T: Send + 'static>(
-    limit: std::time::Duration,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    let (answer, answered) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("vdd-driver-log".into())
-        .spawn(move || {
+/// How a job given to the [`Helper`] went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job<T> {
+    Done(T),
+    /// It didn't answer in time; it goes on, and the helper stays busy.
+    TimedOut,
+    /// The helper still ran an earlier job (or its thread couldn't start):
+    /// this one didn't run.
+    Busy,
+}
+
+/// The one thread at a time that touches the driver's log folder, which
+/// may sit on a stalled disk or a share. A job that hangs keeps it busy,
+/// and every later job is turned away rather than queued, so hangs never
+/// pile up threads.
+pub struct Helper {
+    busy: std::sync::atomic::AtomicBool,
+    /// Its threads running now, and the most at once, for tests.
+    running: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+/// The process's helper.
+pub static HELPER: Helper = Helper::new();
+
+impl Helper {
+    pub const fn new() -> Self {
+        Self {
+            busy: std::sync::atomic::AtomicBool::new(false),
+            running: std::sync::atomic::AtomicUsize::new(0),
+            peak: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// Run `work` on the helper's thread, unless it is busy. False when it
+    /// didn't run.
+    pub fn start(&'static self, work: impl FnOnce() + Send + 'static) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.busy.swap(true, SeqCst) {
+            return false;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("vdd-driver-log".into())
+            .spawn(move || {
+                let running = self.running.fetch_add(1, SeqCst) + 1;
+                self.peak.fetch_max(running, SeqCst);
+                work();
+                self.running.fetch_sub(1, SeqCst);
+                self.busy.store(false, SeqCst);
+            });
+        if spawned.is_err() {
+            self.busy.store(false, SeqCst);
+            return false;
+        }
+        true
+    }
+
+    /// [`Helper::start`] `work`, and its answer if it comes within `limit`.
+    pub fn wait<T: Send + 'static>(
+        &'static self,
+        limit: std::time::Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Job<T> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        if !self.start(move || {
             let _ = answer.send(work());
-        })
-        .ok()?;
-    answered.recv_timeout(limit).ok()
+        }) {
+            return Job::Busy;
+        }
+        match answered.recv_timeout(limit) {
+            Ok(value) => Job::Done(value),
+            Err(_) => Job::TimedOut,
+        }
+    }
+
+    /// The most of its threads that ran at once.
+    pub fn peak(&self) -> usize {
+        self.peak.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
-/// [`mark`] within [`MARK_LIMIT`]; None when it took longer.
-pub fn mark_within(folder: PathBuf) -> Option<Mark> {
-    within(MARK_LIMIT, move || mark(&folder))
-}
-
-/// [`read_since`] within [`READ_LIMIT`]; `timeout` when it took longer, or
-/// when the mark did (`mark` None).
-pub fn read_within(folder: PathBuf, mark: Option<Mark>) -> DriverLog {
-    let Some(mark) = mark else {
-        return DriverLog::unread("timeout");
-    };
-    within(READ_LIMIT, move || read_since(&folder, &mark))
-        .unwrap_or_else(|| DriverLog::unread("timeout"))
+impl Default for Helper {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// The driver's log in `folder` now, to read what an Enable adds after it.
 pub fn mark(folder: &Path) -> Mark {
     match newest(folder) {
-        Ok((file, len, _)) => Mark {
+        Ok((file, len, partial)) => Mark {
             file: Some(file),
             len,
             unreadable: false,
+            partial,
         },
         Err(NoFile::Missing) => Mark::default(),
         Err(NoFile::Unreadable) => Mark {
@@ -274,7 +333,14 @@ pub fn read_since(folder: &Path, mark: &Mark) -> DriverLog {
         return DriverLog::unread("unreadable_before");
     }
     let (file, len, partial) = match newest(folder) {
-        Ok(newest) => newest,
+        Ok((file, len, partial)) => {
+            // A file other than the marked one, after a scan that may have
+            // missed it: it may be an older start's.
+            if mark.partial && mark.file.as_ref() != Some(&file) {
+                return DriverLog::unread("partial");
+            }
+            (file, len, partial || mark.partial)
+        }
         Err(NoFile::Missing) => return DriverLog::unread("missing"),
         Err(NoFile::Unreadable) => return DriverLog::unread("unreadable"),
     };
@@ -638,22 +704,57 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A read that blocks past its limit doesn't hold up its caller.
+    /// A job that blocks past its limit doesn't hold up its caller, and
+    /// while it blocks every later job, across starts, is turned away:
+    /// never more than one helper thread.
     #[test]
-    fn a_blocked_read_times_out() {
+    fn one_blocked_helper_turns_later_jobs_away() {
+        let helper: &'static Helper = Box::leak(Box::new(Helper::new()));
+        let (release, released) = std::sync::mpsc::channel::<()>();
         let started = std::time::Instant::now();
-        let answer = within(std::time::Duration::from_millis(50), || {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+        let first = helper.wait(std::time::Duration::from_millis(50), move || {
+            let _ = released.recv();
             1
         });
-        assert_eq!(answer, None);
+        assert_eq!(first, Job::TimedOut);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
-        assert_eq!(within(READ_LIMIT, || 2), Some(2));
-        assert_eq!(read_within(PathBuf::from("/none"), None).read, "timeout");
-        assert_eq!(
-            read_within(PathBuf::from("/none/Logs"), Some(Mark::default())).read,
-            "missing"
-        );
+        for _ in 0..5 {
+            assert_eq!(helper.wait(MARK_LIMIT, || 2), Job::Busy);
+            assert!(!helper.start(|| {}));
+        }
+        assert_eq!(helper.peak(), 1);
+        drop(release);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut after = Job::Busy;
+        while after == Job::Busy && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            after = helper.wait(MARK_LIMIT, || 3);
+        }
+        assert_eq!(after, Job::Done(3), "free again once the job ended");
+        assert_eq!(helper.peak(), 1);
+    }
+
+    /// A pre-Enable scan that was partial carries forward: a file other
+    /// than the marked one isn't read as this start's, and the marked one
+    /// is read as partial.
+    #[test]
+    fn a_partial_mark_reads_as_partial() {
+        let dir = temp_folder("vdd-driver-log-partial-mark");
+        let file = dir.join("log_2026-12-03.txt");
+        std::fs::write(&file, crlf(WORKED)).unwrap();
+        let marked = Mark {
+            partial: true,
+            ..mark(&dir)
+        };
+        let other = Mark {
+            file: Some(dir.join("log_2026-12-02.txt")),
+            partial: true,
+            ..Mark::default()
+        };
+        assert_eq!(read_since(&dir, &other).read, "partial");
+        assert_eq!(read_since(&dir, &other).adapter, Step::Unknown);
+        assert_eq!(read_since(&dir, &marked).read, "partial");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

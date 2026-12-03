@@ -1062,23 +1062,15 @@ fn settle_vdd_mode(
 /// Log how Windows sees the displays, before the Disable task removes the
 /// virtual one. One record per failure; see `vdd_snapshot`. `request` is
 /// what the worker asked of the driver before its Enable.
-///
-/// `windows_10`: on Windows 10, the try and the driver's log, after the
-/// snapshot's own fields.
 #[cfg(windows)]
-fn log_failure_snapshot(
-    device: crate::vdd::EnableReport,
-    request: Option<&VddRequest>,
-    windows_10: Option<&str>,
-) {
+fn log_failure_snapshot(device: crate::vdd::EnableReport, request: Option<&VddRequest>) {
     let (pin, before) = request.map_or((Err("no settings prepared"), &[][..]), |request| {
         (request.pin.clone(), &request.before[..])
     });
     let snapshot = crate::vdd_snapshot::collect(device, pin, before);
     warn!(
-        "Virtual display failure snapshot {}{}",
-        crate::vdd_snapshot::line(&snapshot),
-        windows_10.unwrap_or("")
+        "Virtual display failure snapshot {}",
+        crate::vdd_snapshot::line(&snapshot)
     );
 }
 
