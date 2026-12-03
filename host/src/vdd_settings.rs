@@ -4112,8 +4112,14 @@ mod tests {
             height,
             refresh_hz,
         });
-        let none = include_str!("../tests/fixtures/vdd_settings-0.3.6-render.xml");
-        let gpu = include_str!("../tests/fixtures/vdd_settings-0.3.6-render-gpu.xml");
+        // A Windows checkout may turn the fixtures' line ends into CRLF.
+        let fixture = |text: &str| text.replace("\r\n", "\n");
+        let none = &fixture(include_str!(
+            "../tests/fixtures/vdd_settings-0.3.6-render.xml"
+        ));
+        let gpu = &fixture(include_str!(
+            "../tests/fixtures/vdd_settings-0.3.6-render-gpu.xml"
+        ));
         assert_eq!(render(&modes, None), none);
         assert_eq!(render(&modes, None), none);
         assert_eq!(render(&modes, Some("NVIDIA GeForce RTX 3060 & <Co>")), gpu);
