@@ -65,6 +65,7 @@ impl AnalyzerApp {
                     ui.add_enabled_ui(vdd_match, |ui| {
                         widgets::segmented(
                             ui,
+                            "orientation",
                             &mut orientation,
                             &[
                                 (Orientation::Landscape, tr("Landscape")),
@@ -92,7 +93,12 @@ impl AnalyzerApp {
                 230.0,
                 |ui| {
                     ui.add_enabled_ui(fps_env.is_none(), |ui| {
-                        widgets::segmented(ui, &mut fps, &[(30, "30"), (60, "60"), (90, "90"), (120, "120")]);
+                        widgets::segmented(
+                            ui,
+                            "fps",
+                            &mut fps,
+                            &[(30, "30"), (60, "60"), (90, "90"), (120, "120")],
+                        );
                     });
                 },
             );

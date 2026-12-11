@@ -343,7 +343,7 @@ impl AnalyzerApp {
             if inputs.len() > 3 { 360.0 } else { 270.0 },
             |ui| {
                 ui.add_enabled_ui(input_env.is_none(), |ui| {
-                    widgets::segmented(ui, &mut input, &inputs);
+                    widgets::segmented(ui, "encoder-input", &mut input, &inputs);
                 });
             },
         );
