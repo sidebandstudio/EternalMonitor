@@ -531,9 +531,10 @@ pub fn segmented<T: PartialEq + Copy>(
     }
     // The selected pill slides to the chosen segment.
     if let Some(selected) = options.iter().position(|(option, _)| *value == *option) {
-        let sliding_index =
-            ui.ctx()
-                .animate_value_with_time(base_id.with("pill"), selected as f32, 0.16);
+        let sliding_index = ui
+            .ctx()
+            .animate_value_with_time(base_id.with("pill"), selected as f32, 0.16)
+            .clamp(0.0, (options.len() - 1) as f32);
         let pill = Rect::from_min_size(
             pos2(
                 outer.left() + pad + segment_width * sliding_index,
