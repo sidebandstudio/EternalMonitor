@@ -588,6 +588,7 @@ impl AnalyzerApp {
             // A particular monitor (chosen in Settings) is still a mirror.
             widgets::segmented(
                 ui,
+                "screen-mode",
                 &mut second,
                 &[
                     (false, tr(CAPTURE_AUTO_LABEL)),

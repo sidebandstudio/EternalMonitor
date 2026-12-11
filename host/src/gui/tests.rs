@@ -1550,3 +1550,75 @@ fn only_warning_and_error_banners_need_the_user() {
     // Only for the pass that drew it.
     assert!(!drawn(None));
 }
+
+#[test]
+fn a_segmented_choice_keeps_its_pill_when_the_page_moves() {
+    #[derive(Clone, Copy)]
+    struct Place {
+        space_above: f32,
+        notice_above: bool,
+        space_left: f32,
+    }
+    const PAST_ANY_SLIDE: f64 = 1.0;
+
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    let options = [(0, "Landscape"), (1, "Portrait")];
+    let top = Place {
+        space_above: 100.0,
+        notice_above: false,
+        space_left: 0.0,
+    };
+    let scrolled = Place {
+        space_above: 60.0,
+        ..top
+    };
+    let under_notice = Place {
+        notice_above: true,
+        ..top
+    };
+    let moved_right = Place {
+        space_left: 50.0,
+        ..top
+    };
+    let mut time = 0.0;
+    let mut pill_x = |place: Place, mut value: i32| -> f32 {
+        time += PAST_ANY_SLIDE;
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            if place.notice_above {
+                ui.label("Notice");
+            }
+            ui.add_space(place.space_above);
+            ui.horizontal(|ui| {
+                ui.add_space(place.space_left);
+                widgets::segmented(ui, "orientation", &mut value, &options);
+            });
+        });
+        let x = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) if r.fill == SURFACE_HOVER => Some(r.rect.left()),
+                _ => None,
+            })
+            .expect("the selected pill is drawn");
+        output.drop_without_applying_deltas();
+        x
+    };
+
+    let landscape = pill_x(top, 0);
+    pill_x(scrolled, 1);
+    let portrait = pill_x(scrolled, 1);
+    assert!(portrait > landscape);
+    assert_eq!(pill_x(top, 1), portrait);
+
+    pill_x(under_notice, 0);
+    pill_x(under_notice, 0);
+    assert_eq!(pill_x(top, 0), landscape);
+
+    assert_eq!(pill_x(moved_right, 0), landscape + 50.0);
+}
