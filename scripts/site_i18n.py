@@ -22,7 +22,8 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 LANGS = ["en", "es", "ar", "zh-Hans", "hi", "ru", "ja", "pt-BR", "fr", "de", "ko"]
 TRANSLATED = ["index.html", "download.html"]
-UNTRANSLATED = ["privacy.html", "known-issues.html", "updates.html", "compatibility.html", "ipad-second-monitor-windows.html", "alternatives.html"]
+UNTRANSLATED = ["privacy.html", "known-issues.html", "updates.html", "compatibility.html", "ipad-second-monitor-windows.html",
+                "alternatives.html", "ipad-drawing-tablet-windows.html", "sidecar-for-windows.html", "press.html"]
 ATTRS = ["alt", "aria-label", "placeholder", "content", "title"]
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 ICONS = {"svg", "img"}

@@ -305,6 +305,9 @@ def update_page(html, latest, size):
         (r'(<a id="release-notes-link" href=")[^"]*(")', f"https://github.com/{REPO}/releases/tag/{tag}",
          "#release-notes-link"),
         (r'(<code id="sha256-value">)[^<]*(<)', windows["sha256"], "#sha256-value"),
+        # The page's structured data, for search engines.
+        (r'("softwareVersion": ")[^"]*(")', windows["version"], "softwareVersion"),
+        (r'("downloadUrl": ")[^"]*(")', windows["installer"], "downloadUrl"),
         (r'(<span data-ipad-version>)[^<]*(<)', f"v{ipad['version']}, build {ipad['build']}", "[data-ipad-version]"),
         (r'(<form id="feedback-form"[^>]*\bdata-release=")[^"]*(")',
          f"Windows {tag} · iPad v{ipad['version']}, TestFlight build {ipad['build']}", "feedback data-release"),

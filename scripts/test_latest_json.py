@@ -134,7 +134,8 @@ class LatestJsonTest(unittest.TestCase):
         page = (self.tmp / "docs/download.html").read_text()
         for text in ("data-win-version>v0.3.2<", "releases/download/v0.3.2/EternalMonitor-Setup.exe\" id=\"download-btn\"",
                      "releases/tag/v0.3.2\"", f">{SHA['0.3.2']}<", "data-ipad-version>v0.3.2, build 316<",
-                     "EternalMonitor-Setup.exe · 59.9 MB", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316"):
+                     "EternalMonitor-Setup.exe · 59.9 MB", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316",
+                     '"softwareVersion": "0.3.2"', '"downloadUrl": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.2/'):
             self.assertIn(text, page)
         self.assertIn("Published update: Windows 0.3.2, iPad 0.3.2 build 316", out)
         self.assertIn("git switch -c rollback-windows-0.3.2-ipad-0.3.2-build-316", out)

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+
+PackageIdentifier: SidebandStudio.EternalMonitor
+PackageVersion: 0.3.6
+PackageLocale: en-US
+Publisher: Sideband Studio
+PublisherUrl: https://sideband.studio
+PublisherSupportUrl: https://github.com/sidebandstudio/EternalMonitor/issues
+PrivacyUrl: https://eternalmonitor.dev/privacy.html
+Author: Sideband Studio
+PackageName: EternalMonitor
+PackageUrl: https://eternalmonitor.dev/
+License: MIT
+LicenseUrl: https://github.com/sidebandstudio/EternalMonitor/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Sideband Studio
+ShortDescription: Use your iPad as a second monitor, a mirror or an Apple Pencil drawing tablet for your Windows PC.
+Description: |-
+  EternalMonitor turns an iPad into a second screen or a mirror for a Windows PC, over Wi-Fi or a USB cable.
+  The PC encodes the picture on NVIDIA, AMD or Intel graphics, at up to 120 fps on iPads with ProMotion.
+  Apple Pencil reaches Windows as a Windows Ink pen with pressure and tilt, and touch and keyboard control the PC.
+  Get the iPad app through its public TestFlight beta: https://eternalmonitor.dev/download.html#ipad
+Moniker: eternalmonitor
+Tags:
+- ipad
+- second-monitor
+- second-screen
+- extended-display
+- screen-mirroring
+- sidecar
+- apple-pencil
+- drawing-tablet
+- windows-ink
+- open-source
+ReleaseNotesUrl: https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.6
+Documentations:
+- DocumentLabel: Setup guide
+  DocumentUrl: https://eternalmonitor.dev/ipad-second-monitor-windows.html
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

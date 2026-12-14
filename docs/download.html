@@ -74,6 +74,31 @@
   <link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "https://eternalmonitor.dev/#app",
+    "name": "EternalMonitor",
+    "url": "https://eternalmonitor.dev/download.html",
+    "operatingSystem": "Windows 10, Windows 11, iPadOS 17",
+    "applicationCategory": "UtilitiesApplication",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "softwareVersion": "0.3.6",
+    "downloadUrl": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe",
+    "releaseNotes": "https://eternalmonitor.dev/updates.html",
+    "license": "https://github.com/sidebandstudio/EternalMonitor/blob/main/LICENSE",
+    "author": {
+      "@type": "Organization",
+      "name": "Sideband Studio",
+      "url": "https://sideband.studio"
+    }
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="common.skip">Skip to content</a>
@@ -191,7 +216,7 @@
       <article class="card dl-card" id="windows-beta">
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="assets/platform-windows-night.webp" srcset="assets/platform-windows-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <h2>Windows</h2>
+          <h2>Windows <span class="visually-hidden" data-i18n="download.beta.badge">Beta</span></h2>
           <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
         </div>
         <p class="channel-note" data-i18n="download.beta.note">Beta: the newest fixes, built every night. For testing; you can go back to Stable anytime.</p>
@@ -419,8 +444,11 @@ xcodegen generate
         <a href="updates.html" data-i18n="nav.updates">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">Setup guide</a>
         <a href="ipad-second-monitor-windows.html" data-i18n="footer.guide">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">Drawing guide</a>
+        <a href="sidecar-for-windows.html" data-i18n="footer.sidecar">Sidecar for Windows</a>
         <a href="compatibility.html" data-i18n="footer.compatibility">Compatibility</a>
         <a href="alternatives.html" data-i18n="footer.alternatives">Alternatives</a>
+        <a href="press.html" data-i18n="footer.press">Press kit</a>
         <a href="privacy.html" data-i18n="footer.privacy">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

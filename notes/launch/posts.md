@@ -60,8 +60,10 @@ What it does:
 - Updates take one click.
 
 You need Windows 10 (1809 or later) or 11 with NVIDIA, AMD or Intel graphics,
-and an iPad on iPadOS 17 or later. The Windows installer is on GitHub and
-eternalmonitor.dev, and the iPad app comes through TestFlight. The Windows
+and an iPad on iPadOS 17 or later. Second screen is built for Windows 11;
+mirroring works on both. The Windows installer is on GitHub and
+eternalmonitor.dev, and the iPad app comes through TestFlight. The setup guide
+is at https://eternalmonitor.dev/ipad-second-monitor-windows.html. The Windows
 installer has been downloaded over 2,000 times so far.
 
 Repo: https://github.com/sidebandstudio/EternalMonitor
@@ -107,7 +109,7 @@ open source (MIT), with no account.
 
 Setup in CSP takes one setting: Preferences > Tablet > Using tablet service >
 Tablet PC. The full guide, including pressure settings, is here:
-https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/pencil-drawing.md
+https://eternalmonitor.dev/ipad-drawing-tablet-windows.html
 
 The Windows app is on eternalmonitor.dev, and the iPad app comes through
 TestFlight. Apple Pencil 1st generation, 2nd generation and Pro all send
