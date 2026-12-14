@@ -430,7 +430,7 @@
       return (n / 1048576).toFixed(1) + ' MB';
     };
 
-    fetch('latest.json', { cache: 'no-cache' })
+    fetch('/latest.json', { cache: 'no-cache' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (latest) {
         var win = latest && latest.windows;

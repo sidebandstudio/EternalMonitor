@@ -11,7 +11,10 @@ email addresses (docs/i18n.js explains the tags).
     site_i18n.py extract   rewrite en.json from the HTML and script.js
 
 After changing English copy, run extract, then update the same keys in every
-language file; check (and the CI test) fails until they match.
+language file; check (and the CI test) fails until they match. After editing
+the English pages or any language file, run scripts/site_pages.py build: it
+writes the translated copies of the pages (docs/<code>/) that search engines
+read, and its check fails until they match too.
 """
 import json
 import re

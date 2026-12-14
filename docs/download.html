@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -55,6 +64,18 @@
   <title data-i18n="download.title">Download EternalMonitor for Windows and iPad</title>
   <meta name="description" content="Get the EternalMonitor Windows installer and the iPad app from TestFlight. Free and open source. Tell us what you think." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/download.html">
+  <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
+  <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
+  <link rel="alternate" hreflang="ar" href="https://eternalmonitor.dev/ar/download.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://eternalmonitor.dev/zh-hans/download.html">
+  <link rel="alternate" hreflang="hi" href="https://eternalmonitor.dev/hi/download.html">
+  <link rel="alternate" hreflang="ru" href="https://eternalmonitor.dev/ru/download.html">
+  <link rel="alternate" hreflang="ja" href="https://eternalmonitor.dev/ja/download.html">
+  <link rel="alternate" hreflang="pt-BR" href="https://eternalmonitor.dev/pt-br/download.html">
+  <link rel="alternate" hreflang="fr" href="https://eternalmonitor.dev/fr/download.html">
+  <link rel="alternate" hreflang="de" href="https://eternalmonitor.dev/de/download.html">
+  <link rel="alternate" hreflang="ko" href="https://eternalmonitor.dev/ko/download.html">
+  <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/download.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="Download EternalMonitor">

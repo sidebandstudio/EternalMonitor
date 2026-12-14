@@ -110,7 +110,7 @@ class CheckVersionsTest(unittest.TestCase):
 
     def test_script_that_ignores_latest_json_fails(self):
         script = self.tmp / "docs/script.js"
-        script.write_text(script.read_text().replace("fetch('latest.json'", "fetch('other.json'"))
+        script.write_text(script.read_text().replace("fetch('/latest.json'", "fetch('/other.json'"))
         result = self.run_check()
         self.assertNotEqual(result.returncode, 0, result.stdout)
 

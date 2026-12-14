@@ -2,9 +2,11 @@
 /* Checks the website's language loading in headless Chrome when the network
    is slow or blocked: English never waits for a script, English comes back
    with no download, late answers never override a newer choice, and a
-   timeout leaves a whole English page. docs/ is served from disk through
-   Playwright's request routing (no server, no port); everything off-site is
-   blocked.
+   timeout leaves a whole English page. Then the pages scripts/site_pages.py
+   writes in one language (docs/<code>/): they show at once, match what
+   docs/i18n.js does to the English page, and their switcher goes to the other
+   languages' pages. docs/ is served from disk through Playwright's request
+   routing (no server, no port); everything off-site is blocked.
 
    Playwright is not a dependency of this repository. Run with one installed:
      NODE_PATH=/path/to/node_modules node scripts/site_i18n_browser.js
@@ -32,16 +34,21 @@ const open = async (browser, { locale = 'en-US', saved, rules = {} } = {}) => {
   const context = await browser.newContext({ locale, viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const requests = [];
   const errors = [];
+  const missing = [];
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin + '/' !== SITE) return route.abort();
-    const file = decodeURIComponent(url.pathname.slice(1)) || 'index.html';
+    let file = decodeURIComponent(url.pathname.slice(1));
+    if (file === '' || file.endsWith('/')) file += 'index.html';
     requests.push(file);
     const rule = rules[file] || {};
     if (rule.delay) await sleep(rule.delay);
     if (rule.block) return route.abort().catch(() => {});
     const full = path.join(DOCS, file);
-    if (!full.startsWith(DOCS) || !fs.existsSync(full)) return route.fulfill({ status: 404, body: 'not found' }).catch(() => {});
+    if (!full.startsWith(DOCS) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      missing.push(file);
+      return route.fulfill({ status: 404, body: 'not found' }).catch(() => {});
+    }
     return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(full) }).catch(() => {});
   });
   await context.addInitScript(saved => {
@@ -51,7 +58,7 @@ const open = async (browser, { locale = 'en-US', saved, rules = {} } = {}) => {
   const page = await context.newPage();
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
-  return { context, page, requests, errors };
+  return { context, page, requests, errors, missing };
 };
 
 // What a visitor sees and the parts of the page that follow the language.
@@ -267,6 +274,107 @@ const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html
     check(s.lang === 'fr' && s.saved === 'fr', '?lang=fr selects and saves French', s);
     await v.page.goto(SITE + 'index.html', { waitUntil: 'networkidle' });
     check((await state(v.page)).lang === 'fr', 'French carries to the next page');
+    await done(v);
+  }
+
+  console.log('# 5. Pages written in one language (docs/<code>/, scripts/site_pages.py)');
+  const FOLDERS = { en: '', es: 'es/', ar: 'ar/', 'zh-Hans': 'zh-hans/', hi: 'hi/', ru: 'ru/', ja: 'ja/', 'pt-BR': 'pt-br/', fr: 'fr/', de: 'de/', ko: 'ko/' };
+  const where = (lang, name) => FOLDERS[lang] + (name === 'index.html' ? '' : name);
+  const strings = lang => JSON.parse(fs.readFileSync(path.join(DOCS, 'i18n', lang + '.json'), 'utf8'));
+  // Every translated text and attribute, with each URL as the path it opens
+  // outside the language folder, to compare a written page with what
+  // i18n.js does to the English one.
+  const translatedCopy = page => page.evaluate(() => {
+    const strip = u => {
+      const url = new URL(u, location.href);
+      return url.pathname.replace(/^\/(es|ar|zh-hans|hi|ru|ja|pt-br|fr|de|ko)\//, '/').replace(/\/index\.html$/, '/') + url.search + url.hash;
+    };
+    const norm = el => {
+      const c = el.cloneNode(true);
+      [c, ...c.querySelectorAll('*')].forEach(n => {
+        ['href', 'src'].forEach(a => { if (n.hasAttribute(a)) n.setAttribute(a, strip(n.getAttribute(a))); });
+        if (n.hasAttribute('srcset')) n.setAttribute('srcset', n.getAttribute('srcset').replace(/(^|,)\s*(\S+)/g, (m, s, u) => s + strip(u)));
+      });
+      return c.outerHTML;
+    };
+    const out = {};
+    document.querySelectorAll('[data-i18n]').forEach((el, i) => { out['text' + i] = norm(el); });
+    ['alt', 'aria-label', 'placeholder', 'content', 'title'].forEach(a => document.querySelectorAll(`[data-i18n-${a}]`).forEach((el, i) => { out[a + i] = el.getAttribute(a); }));
+    out.lang = document.documentElement.lang;
+    out.dir = document.documentElement.dir || 'ltr';
+    out.switcher = (document.querySelector('[data-lang-name]') || {}).textContent;
+    return out;
+  });
+  for (const name of ['index.html', 'download.html']) {
+    for (const lang of ['ja', 'ar', 'pt-BR', 'de']) {
+      const rt = await open(browser, { saved: lang });
+      await rt.page.goto(SITE + name, { waitUntil: 'networkidle' });
+      await rt.page.waitForFunction(l => document.documentElement.lang === l, lang);
+      const runtime = await translatedCopy(rt.page);
+      await done(rt);
+      const v = await open(browser);
+      await v.page.goto(SITE + where(lang, name), { waitUntil: 'networkidle' });
+      await v.page.waitForFunction(() => window.emI18n);
+      const written = await translatedCopy(v.page);
+      const d = diff(runtime, written);
+      check(d.length === 0 && Object.keys(runtime).length === Object.keys(written).length && Object.keys(runtime).length > 50,
+        `${where(lang, name) || './'}: the same text and attributes i18n.js gives ${name} in ${lang}`, d);
+      const inFolder = v.requests.filter(r => /^(es|ar|zh-hans|hi|ru|ja|pt-br|fr|de|ko)\//.test(r) && !/\/(index|download)\.html$/.test(r));
+      check(v.missing.length === 0 && inFolder.length === 0 && v.requests.includes(`i18n/${lang}.json`),
+        `${where(lang, name) || './'}: every file it loads comes from the site root and exists`, { missing: v.missing, inFolder });
+      await done(v);
+    }
+  }
+  {
+    // Shown at once: nothing to wait for, nothing hidden, nothing saved.
+    const v = await open(browser, { saved: 'de', rules: { 'i18n.js': { delay: 4200 }, 'i18n/ja.json': { delay: 4200 } } });
+    const started = Date.now();
+    await v.page.goto(SITE + 'ja/download.html?lang=fr', { waitUntil: 'domcontentloaded' });
+    const s = await state(v.page);
+    const took = Date.now() - started;
+    const ja = strings('ja');
+    check(took < 3000 && s.visible && s.lang === 'ja' && s.dir !== 'rtl' && s.classes === 'not-english' && s.title === ja['download.title'] &&
+      s.h1 === ja['download.heading'] && s.switcher === '日本語' && s.toggleShown && !s.i18nRan && s.saved === 'de',
+      `ja/download.html: Japanese in ${took} ms while i18n.js is still loading; ?lang= and the visit save nothing`, s);
+    check(!v.requests.some(r => r.startsWith('i18n/')), 'no language file asked for before i18n.js runs', v.requests);
+    // i18n.js at 4.2 s, then ja.json 4.2 s later.
+    await v.page.waitForFunction(() => window.emI18n && window.emI18n.t('download.title', '') !== '', null, { timeout: 12000 }).catch(() => {});
+    await sleep(300);
+    const t = await v.page.evaluate(() => window.emI18n && window.emI18n.t('download.ipad.version', 'v{version}, build {build}'));
+    check(t === ja['download.ipad.version'], 'emI18n.t gives script.js Japanese once the strings load in the background', t);
+    const latest = JSON.parse(fs.readFileSync(path.join(DOCS, 'latest.json'), 'utf8'));
+    const line = await v.page.textContent('[data-ipad-version]');
+    check(v.requests.includes('latest.json') && line === ja['download.ipad.version'].replace('{version}', latest.ipad.version).replace('{build}', latest.ipad.build),
+      'script.js read /latest.json and redrew the iPad build in Japanese', line);
+    const after = await state(v.page);
+    check(after.lang === 'ja' && after.visible && after.saved === 'de' && after.switcher === '日本語', 'and the page stays Japanese, saving nothing', after);
+    await done(v);
+  }
+  {
+    const v = await open(browser, { rules: { 'i18n.js': { delay: 4200 } } });
+    await v.page.goto(SITE + 'ar/', { waitUntil: 'domcontentloaded' });
+    const s = await state(v.page);
+    check(s.visible && s.lang === 'ar' && s.dir === 'rtl' && s.h1 === strings('ar')['index.hero.title'], 'ar/: Arabic, right to left, at once', s);
+    await done(v);
+  }
+  for (const [name, start, hash] of [['download.html', 'ja/download.html', ''], ['index.html', 'ja/#faq', '#faq']]) {
+    const v = await open(browser);
+    await v.page.goto(SITE + start, { waitUntil: 'networkidle' });
+    const links = await v.page.$$eval('.lang-menu a', as => as.map(a => [a.getAttribute('data-lang-code'), a.getAttribute('href'), a.hasAttribute('aria-current')]));
+    const want = Object.keys(FOLDERS).map(code => [code, '/' + where(code, name) + hash, code === 'ja']);
+    check(JSON.stringify(links) === JSON.stringify(want), `${start}: the switcher links to the page in each language`, links);
+    const toggle = await v.page.getAttribute('[data-lang-english]', 'href');
+    check(toggle === '/' + where('en', name) + hash, `${start}: English goes to the English page`, toggle);
+    await v.page.click('.lang-button');
+    await Promise.all([v.page.waitForURL(SITE + where('de', name) + hash), v.page.click('.lang-menu a[data-lang-code="de"]')]);
+    await v.page.waitForLoadState('networkidle');
+    const de = await state(v.page);
+    check(de.lang === 'de' && de.saved === 'de' && de.switcher === 'Deutsch', `${start}: picking Deutsch opens ${where('de', name) || './'} and saves it`, de);
+    await Promise.all([v.page.waitForURL(SITE + where('en', name) + hash), v.page.click('[data-lang-english]')]);
+    await v.page.waitForLoadState('networkidle');
+    const en = await state(v.page);
+    check(en.lang === 'en' && en.saved === 'en' && en.h1 === ENGLISH[name] && !en.toggleShown && en.switcher === 'English',
+      `${start}: the English link opens the English page and saves English`, en);
     await done(v);
   }
 
