@@ -1578,7 +1578,14 @@ html.js .reveal.visible { opacity: 1; transform: none; }
 .compare-table th, .compare-table td { padding: 12px 16px; text-align: start; vertical-align: top; }
 .compare-table thead th { font-weight: 500; color: var(--text); border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
 .compare-table tbody th { font-weight: 500; color: var(--text); white-space: nowrap; }
-.compare-table td { color: var(--muted); min-width: 9em; }
+.compare-table td { color: var(--muted); }
+/* The many-column table keeps readable cells and scrolls; a two-column one
+   wraps to fit a phone. */
+.compare-table.wide td { min-width: 9em; }
+@media (max-width: 600px) {
+  .compare-table:not(.wide) th, .compare-table:not(.wide) td { padding: 10px 12px; }
+  .compare-table:not(.wide) tbody th { white-space: normal; }
+}
 .compare-table tbody tr + tr > * { border-top: 1px solid var(--border); }
 .compare-table .ours > * { background: rgba(var(--accent-rgb), 0.06); }
 .compare-table .ours th { color: var(--accent); }

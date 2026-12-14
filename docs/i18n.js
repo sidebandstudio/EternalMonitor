@@ -224,10 +224,14 @@
 
   /* --- The switcher ---------------------------------------------------------- */
   // On a fixed page: this page in another language, from its hreflang links
-  // (only the path, so a copy of the site served elsewhere stays there).
+  // (only the path, so a copy of the site served elsewhere stays there), with
+  // the page's own query (?channel=beta) and hash.
   var pageIn = function (lang) {
     var link = document.querySelector('link[rel="alternate"][hreflang="' + lang + '"]');
-    return (link ? new URL(link.href).pathname : '/') + window.location.hash;
+    var query = new URLSearchParams(window.location.search);
+    query.delete('lang');
+    var search = query.toString();
+    return (link ? new URL(link.href).pathname : '/') + (search ? '?' + search : '') + window.location.hash;
   };
 
   var wire = function () {

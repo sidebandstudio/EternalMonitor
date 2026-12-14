@@ -460,6 +460,9 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
     except (OSError, site_pages.SiteError) as error:
         restore()
         sys.exit(f"latest_json.py: could not write the pages ({error}), so every file was restored")
+    except BaseException:
+        restore()
+        raise
     try:
         check = subprocess.run(["bash", str(root / "scripts/check-versions.sh")], capture_output=True, text=True)
         problem = None if check.returncode == 0 else \

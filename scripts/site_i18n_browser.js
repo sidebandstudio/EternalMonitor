@@ -378,6 +378,18 @@ const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html
     await done(v);
   }
 
+  // A query the page reads (?channel=beta) goes with the visitor to the other
+  // language; a ?lang= does not.
+  {
+    const v = await open(browser);
+    await v.page.goto(SITE + 'ja/download.html?channel=beta&lang=es#ipad', { waitUntil: 'networkidle' });
+    const links = await v.page.$$eval('.lang-menu a', as => as.map(a => a.getAttribute('href')));
+    const toggle = await v.page.getAttribute('[data-lang-english]', 'href');
+    check(links.includes('/de/download.html?channel=beta#ipad') && toggle === '/download.html?channel=beta#ipad',
+      'ja/download.html?channel=beta: the switcher and English keep the channel and drop lang', { links, toggle });
+    await done(v);
+  }
+
   // Aborted requests log "Failed to load resource" by design; anything else is a bug.
   const real = allErrors.filter(e => !/Failed to load resource/.test(e));
   check(real.length === 0, 'no script errors', real);

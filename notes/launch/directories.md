@@ -78,10 +78,11 @@ microsoft/winget-pkgs and open a pull request, or run
 the author to sign Microsoft's contributor license agreement on the first pull
 request.
 
-The validation pipeline installs the package unattended. Setup installs the
-virtual display driver, and on a PC that hasn't trusted the driver's publisher
-yet Windows asks for approval first. If validation stalls on that prompt, the
-pull request comes back with an installation error.
+Hold the pull request until Setup can install unattended. The validation
+pipeline installs the package with no one at the screen, and Setup's virtual
+display driver stops on Windows' publisher approval prompt on any PC that
+doesn't trust the driver's publisher yet. A headless Setup run already stalls
+there, so a submission today would come back with an installation error.
 
 For each new release, copy the folder, change `PackageVersion`, `InstallerUrl`,
 `InstallerSha256`, `ReleaseDate` and `ReleaseNotesUrl`, and run
