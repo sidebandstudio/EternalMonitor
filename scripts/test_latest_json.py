@@ -15,11 +15,15 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import latest_json  # noqa: E402
+import site_pages  # noqa: E402
 import testflight_review  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# docs/download.html's language copies, which the tool writes again from it.
+COPIES = [f"docs/{site_pages.folder(lang)}/download.html" for lang in site_pages.site_i18n.LANGS[1:]]
 FILES = ["scripts/check-versions.sh", "scripts/manifest_fields.py", "host/Cargo.toml", "proto/Cargo.toml",
-         "ios/project.yml", "docs/download.html", "docs/latest.json", "docs/script.js"]
+         "ios/project.yml", "docs/download.html", "docs/latest.json", "docs/script.js", "docs/i18n.js",
+         *[f"docs/i18n/{lang}.json" for lang in site_pages.site_i18n.LANGS[1:]], *COPIES]
 # The optional fields the Rust and Swift tests read too.
 EXAMPLE = json.loads((ROOT / "proto/testdata/latest_remote_config.json").read_text())
 SHA = {"0.3.2": "2" * 64, "0.3.3": "3" * 64, "0.3.4": "4" * 64}
@@ -118,7 +122,7 @@ class LatestJsonTest(unittest.TestCase):
         return out.getvalue()
 
     def fails(self, *argv, live=None):
-        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html")}
+        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", *COPIES)}
         with self.assertRaises(SystemExit) as raised, contextlib.redirect_stdout(io.StringIO()):
             self.run_tool(*argv, live=live)
         for name, text in before.items():
@@ -141,6 +145,21 @@ class LatestJsonTest(unittest.TestCase):
         self.assertIn("gh pr create --base main", out)
         self.assertIn("App Store Connect was not checked", out)
         self.assertEqual(self.downloads, [])
+
+    def test_language_copies_offer_the_same_release(self):
+        out = self.run_tool("rollback", "--windows", "0.3.2", "--ipad", "0.3.2")
+        want = site_pages.outputs(self.tmp / "docs", ["download.html"])
+        for name in COPIES:
+            page = (self.tmp / name).read_text()
+            self.assertEqual(page, want[self.tmp / name], name)
+            for text in ("releases/download/v0.3.2/EternalMonitor-Setup.exe\" id=\"download-btn\"", f">{SHA['0.3.2']}<",
+                         "data-ipad-version>v0.3.2, build 316<", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316"):
+                self.assertIn(text, page, name)
+        self.assertIn("git add docs/latest.json docs/download.html " + " ".join(COPIES) + "\n", out)
+
+    def test_copies_that_cannot_be_written_restore_every_file(self):
+        (self.tmp / "docs/i18n/ja.json").unlink()
+        self.assertIn("could not write the pages", self.fails("rollback", "--windows", "0.3.2", "--ipad", "0.3.2"))
 
     def test_windows_only_rollback_keeps_the_ipad(self):
         self.publish_state(manifest("0.3.3", "0.3.2", 316, note="Fixes Second screen.", recommended=True))
@@ -346,7 +365,7 @@ class LatestJsonTest(unittest.TestCase):
     def test_a_version_check_that_cannot_start_restores_both_files(self):
         self.bump_tree("0.3.4")
         with mock.patch.object(latest_json.subprocess, "run", side_effect=FileNotFoundError("bash")):
-            self.assertIn("both files were restored", self.fails("publish", "--windows", "0.3.4"))
+            self.assertIn("every file was restored", self.fails("publish", "--windows", "0.3.4"))
 
     def test_publish_newer_than_the_tree_is_refused(self):
         self.assertIn("newer than this tree", self.fails("publish", "--windows", "0.3.4"))

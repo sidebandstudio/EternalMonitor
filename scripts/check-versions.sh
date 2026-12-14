@@ -97,7 +97,7 @@ except ValueError as error:
 # The download page's script must take the release from latest.json, not a
 # tag of its own, or the page could offer another version than this check saw.
 script = (root / "docs/script.js").read_text()
-if "fetch('latest.json'" not in script:
+if "fetch('/latest.json'" not in script:
     fail("docs/script.js must read latest.json")
 pinned = re.findall(r"releases/(?:tags|download)/v\d+\.\d+\.\d+|['\"]v\d+\.\d+\.\d+['\"]", script)
 if pinned:
