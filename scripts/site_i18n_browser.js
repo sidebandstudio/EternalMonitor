@@ -389,6 +389,19 @@ const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html
       'ja/download.html?channel=beta: the switcher and English keep the channel and drop lang', { links, toggle });
     await done(v);
   }
+  {
+    // Beta picked after the page loaded (script.js rewrites the address).
+    const v = await open(browser);
+    await v.page.goto(SITE + 'ja/download.html', { waitUntil: 'networkidle' });
+    await v.page.evaluate(() => history.replaceState(null, '', '?channel=beta#ipad'));
+    await v.page.click('.lang-button');
+    await Promise.all([v.page.waitForURL(SITE + 'de/download.html?channel=beta#ipad'), v.page.click('.lang-menu a[data-lang-code="de"]')]);
+    check(true, 'ja/download.html: Beta picked after load goes with the visitor to Deutsch');
+    await v.page.evaluate(() => history.replaceState(null, '', '?channel=beta'));
+    await Promise.all([v.page.waitForURL(SITE + 'download.html?channel=beta'), v.page.click('[data-lang-english]')]);
+    check(true, 'de/download.html: Beta picked after load goes with the visitor to English');
+    await done(v);
+  }
 
   // Aborted requests log "Failed to load resource" by design; anything else is a bug.
   const real = allErrors.filter(e => !/Failed to load resource/.test(e));

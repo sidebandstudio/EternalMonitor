@@ -239,7 +239,9 @@
     var english = document.querySelector('[data-lang-english]');
     if (english && fixed) {
       english.href = pageIn('en');
-      english.addEventListener('click', function () { save('en'); });
+      // The address may have changed since (Beta picked, a new hash), so the
+      // link is brought up to date as it is followed.
+      english.addEventListener('click', function () { english.href = pageIn('en'); save('en'); });
     } else if (english) {
       english.addEventListener('click', function (e) { e.preventDefault(); choose('en'); });
     }
@@ -282,8 +284,10 @@
       if (!a) return;
       var lang = a.getAttribute('data-lang-code');
       if (fixed) {
-        // The link goes to the page in that language; the choice is saved for
-        // the English-only pages and the next visit.
+        // The link goes to the page in that language, with the address as it
+        // is now; the choice is saved for the English-only pages and the next
+        // visit.
+        a.href = pageIn(lang);
         save(lang);
         if (lang !== current) return;
       }

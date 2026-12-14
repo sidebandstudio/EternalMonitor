@@ -431,7 +431,7 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
         parser.error("rollback takes the iPad build from docs/latest.json's history")
 
     manifest, page = root / "docs/latest.json", root / "docs/download.html"
-    before = {manifest: manifest.read_text(), page: page.read_text()}
+    before = {manifest: manifest.read_text(encoding="utf-8"), page: page.read_text(encoding="utf-8")}
     try:
         current = json.loads(before[manifest])
         if args.skip_live_check:
@@ -448,14 +448,15 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
             if text is None:
                 path.unlink(missing_ok=True)
             else:
-                path.write_text(text)
+                path.write_text(text, encoding="utf-8")
 
     try:
-        manifest.write_text(json.dumps(latest, indent=2, ensure_ascii=False) + "\n")
-        page.write_text(html)
+        manifest.write_text(json.dumps(latest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        page.write_text(html, encoding="utf-8")
         # The page's language copies offer the same release.
         copies = site_pages.outputs(root / "docs", ["download.html"])
-        before.update({path: path.read_text() if path.exists() else None for path in copies if path not in before})
+        before.update({path: path.read_text(encoding="utf-8") if path.exists() else None
+                       for path in copies if path not in before})
         site_pages.write(copies)
     except (OSError, site_pages.SiteError) as error:
         restore()
