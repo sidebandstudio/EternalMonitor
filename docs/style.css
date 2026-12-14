@@ -1586,6 +1586,9 @@ html.js .reveal.visible { opacity: 1; transform: none; }
   .compare-table:not(.wide) th, .compare-table:not(.wide) td { padding: 10px 12px; }
   .compare-table:not(.wide) tbody th { white-space: normal; }
 }
+@media (max-width: 360px) {
+  .compare-table:not(.wide) th, .compare-table:not(.wide) td { padding: 8px; }
+}
 .compare-table tbody tr + tr > * { border-top: 1px solid var(--border); }
 .compare-table .ours > * { background: rgba(var(--accent-rgb), 0.06); }
 .compare-table .ours th { color: var(--accent); }

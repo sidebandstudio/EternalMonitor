@@ -50,7 +50,7 @@
   "index.faq.free.a": "是的。免费，以 MIT 许可开源，无需账号。",
   "index.faq.mac.q": "能在 Mac 上用吗？",
   "index.faq.usb.q": "USB 还是 Wi-Fi？",
-  "index.faq.usb.a": "先用 Wi-Fi。数据线能让画面更稳定，还能给 iPad 充电；它需要电脑上打开 Apple 免费的 Apple Devices 应用（Windows 10 22H2 或 11）。",
+  "index.faq.usb.a": "先用 Wi-Fi。数据线能让画面更稳定，还可以给 iPad 充电；它需要电脑上打开 Apple 免费的 Apple Devices 应用（Windows 10 22H2 或 11）。",
   "index.faq.compare.q": "和 Sidecar、Duet Display 或 spacedesk 比起来怎么样？",
   "index.faq.compare.a": "Apple 的 Sidecar 需要 Mac，<0>这里是它和 EternalMonitor 的对比</0>。Duet Display、spacedesk 等其他 Windows 方案请看<1>对比页面</1>。",
   "index.faq.draw.q": "能在我的绘画软件里画画吗？",

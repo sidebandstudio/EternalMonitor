@@ -50,7 +50,7 @@
   "index.faq.free.a": "Sí. Gratis, de código abierto con licencia MIT y sin cuenta.",
   "index.faq.mac.q": "¿Funciona con una Mac?",
   "index.faq.usb.q": "¿USB o Wi-Fi?",
-  "index.faq.usb.a": "Wi-Fi para empezar. Un cable da una imagen más estable y carga el iPad; necesita la app gratuita Apple Devices de Apple abierta en el PC (Windows 10 22H2 u 11).",
+  "index.faq.usb.a": "Wi-Fi para empezar. Un cable da una imagen más estable y puede cargar el iPad; necesita la app gratuita Apple Devices de Apple abierta en el PC (Windows 10 22H2 u 11).",
   "index.faq.compare.q": "¿Cómo se compara con Sidecar, Duet Display o spacedesk?",
   "index.faq.compare.a": "Sidecar de Apple necesita una Mac; <0>así se compara con EternalMonitor</0>. Para Duet Display, spacedesk y las demás opciones para Windows, consulta <1>la comparación</1>.",
   "index.faq.draw.q": "¿Puedo dibujar en mi app de arte?",

@@ -162,6 +162,22 @@ class LatestJsonTest(unittest.TestCase):
         (self.tmp / "docs/i18n/ja.json").unlink()
         self.assertIn("could not write the pages", self.fails("rollback", "--windows", "0.3.2", "--ipad", "0.3.2"))
 
+    def test_an_unexpected_failure_while_writing_restores_every_file(self):
+        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", *COPIES)}
+        real = latest_json.site_pages.write
+
+        def half_then_fail(copies):
+            real(dict(list(copies.items())[:3]))
+            raise KeyboardInterrupt
+        latest_json.site_pages.write = half_then_fail
+        try:
+            with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+                self.run_tool("rollback", "--windows", "0.3.2", "--ipad", "0.3.2")
+        finally:
+            latest_json.site_pages.write = real
+        for name, text in before.items():
+            self.assertEqual((self.tmp / name).read_text(), text, name)
+
     def test_windows_only_rollback_keeps_the_ipad(self):
         self.publish_state(manifest("0.3.3", "0.3.2", 316, note="Fixes Second screen.", recommended=True))
         self.run_tool("rollback", "--windows", "0.3.2")

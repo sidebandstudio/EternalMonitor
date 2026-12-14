@@ -50,7 +50,7 @@
   "index.faq.free.a": "Да. Бесплатно, с открытым кодом под лицензией MIT, без учётной записи.",
   "index.faq.mac.q": "Работает ли с Mac?",
   "index.faq.usb.q": "USB или Wi-Fi?",
-  "index.faq.usb.a": "Для начала Wi-Fi. Кабель даёт более стабильную картинку и заряжает iPad; для него на ПК должно быть открыто бесплатное приложение Apple Devices (Windows 10 22H2 или 11).",
+  "index.faq.usb.a": "Для начала Wi-Fi. Кабель даёт более стабильную картинку и может заряжать iPad; для него на ПК должно быть открыто бесплатное приложение Apple Devices (Windows 10 22H2 или 11).",
   "index.faq.compare.q": "Чем он отличается от Sidecar, Duet Display или spacedesk?",
   "index.faq.compare.a": "Sidecar от Apple работает только с Mac; <0>вот его сравнение с EternalMonitor</0>. Про Duet Display, spacedesk и другие варианты для Windows читайте в <1>сравнении</1>.",
   "index.faq.draw.q": "Можно ли рисовать в моём графическом редакторе?",

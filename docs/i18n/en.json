@@ -94,7 +94,7 @@
   "index.faq.mac.q": "Does it work with a Mac?",
   "index.faq.mac.answer": "Not yet. Mac support is <0>coming soon</0>, for iPad and iPhone Duo; Apple's Sidecar doesn't work with an iPhone Duo. Until then, use <1>Sidecar</1> with an iPad.",
   "index.faq.usb.q": "USB or Wi-Fi?",
-  "index.faq.usb.a": "Wi-Fi to start. A cable gives a steadier picture and charges the iPad; it needs Apple's free Apple Devices app open on the PC (Windows 10 22H2 or 11).",
+  "index.faq.usb.a": "Wi-Fi to start. A cable gives a steadier picture and can charge the iPad; it needs Apple's free Apple Devices app open on the PC (Windows 10 22H2 or 11).",
   "index.faq.compare.q": "How does it compare with Sidecar, Duet Display or spacedesk?",
   "index.faq.compare.a": "Apple's Sidecar needs a Mac; <0>here is how it compares with EternalMonitor</0>. For Duet Display, spacedesk and the other Windows options, see <1>the comparison</1>.",
   "index.faq.draw.q": "Can I draw in my art app?",

@@ -50,7 +50,7 @@
   "index.faq.free.a": "نعم. مجاني ومفتوح المصدر بترخيص MIT، ولا يحتاج إلى حساب.",
   "index.faq.mac.q": "هل يعمل مع Mac؟",
   "index.faq.usb.q": "USB أم Wi-Fi؟",
-  "index.faq.usb.a": "ابدأ بـ Wi-Fi. الكابل يعطي صورة أكثر ثباتًا ويشحن iPad، ويحتاج إلى فتح تطبيق Apple Devices المجاني من Apple على الكمبيوتر (Windows 10 22H2 أو 11).",
+  "index.faq.usb.a": "ابدأ بـ Wi-Fi. الكابل يعطي صورة أكثر ثباتًا ويمكنه شحن iPad، ويحتاج إلى فتح تطبيق Apple Devices المجاني من Apple على الكمبيوتر (Windows 10 22H2 أو 11).",
   "index.faq.compare.q": "كيف يقارن مع Sidecar أو Duet Display أو spacedesk؟",
   "index.faq.compare.a": "يحتاج Sidecar من Apple إلى جهاز Mac؛ <0>إليك مقارنته مع EternalMonitor</0>. ولمقارنة Duet Display وspacedesk وباقي خيارات Windows، راجع <1>صفحة المقارنة</1>.",
   "index.faq.draw.q": "هل يمكنني الرسم في تطبيق الرسم الذي أستخدمه؟",
