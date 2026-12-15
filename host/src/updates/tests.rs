@@ -316,7 +316,7 @@ fn the_published_release_body_carries_the_installer_hash() {
         "**Recommended update.** Updating is highly recommended for everyone.",
         "download **EternalMonitor-Setup.exe** below and run it",
         "It installs over your current version and keeps your settings.",
-        "open TestFlight and tap **Update**",
+        "update EternalMonitor in the App Store, or in TestFlight if you're in the beta",
         "(https://eternalmonitor.dev/download.html)",
         "RELEASE_NOTES.md",
     ] {

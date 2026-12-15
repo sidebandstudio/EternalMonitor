@@ -117,9 +117,9 @@ impl AnalyzerApp {
                 Icon::Download,
                 &format!("EternalMonitor {version} is available"),
                 if self.updates.installs_in_place() {
-                    "Windows will ask for permission, then EternalMonitor restarts. Update the iPad app in TestFlight too."
+                    "Windows will ask for permission, then EternalMonitor restarts. Update the iPad app too."
                 } else {
-                    "Update now opens the download page. Install the new version, then open EternalMonitor again. Update the iPad app in TestFlight too."
+                    "Update now opens the download page. Install the new version, then open EternalMonitor again. Update the iPad app too."
                 },
                 190.0,
                 |ui| {
@@ -232,7 +232,7 @@ impl AnalyzerApp {
                 ACCENT,
                 Icon::Check,
                 &format!("EternalMonitor is updated to {version}"),
-                "If the iPad app asks for an update, open TestFlight on the iPad and tap Update.",
+                "If the iPad app asks for an update, update it in the App Store, or in TestFlight if you're in the beta.",
                 60.0,
                 |ui| {
                     if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
