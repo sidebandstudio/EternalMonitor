@@ -209,9 +209,15 @@ struct UpdateSettingsSection: View {
                 .tracking(1.1)
                 .foregroundStyle(Theme.textFaint)
         } footer: {
-            Text("Updates install through TestFlight. In TestFlight, open EternalMonitor and turn on Automatic Updates to get new versions without asking. Update EternalMonitor on your PC at the same time.")
-                .font(.app(13, relativeTo: .footnote))
-                .foregroundStyle(Theme.textFaint)
+            Group {
+                if updates.distribution == .appStore {
+                    Text("Updates install through the App Store. Update EternalMonitor on your PC at the same time.")
+                } else {
+                    Text("Updates install through TestFlight. In TestFlight, open EternalMonitor and turn on Automatic Updates to get new versions without asking. Update EternalMonitor on your PC at the same time.")
+                }
+            }
+            .font(.app(13, relativeTo: .footnote))
+            .foregroundStyle(Theme.textFaint)
         }
         .listRowBackground(Theme.surfaceRaised)
     }
@@ -233,10 +239,16 @@ struct VersionMismatchAction: View {
     let mismatch: VersionMismatch?
 
     var body: some View {
-        if mismatch?.opensTestFlight == true {
-            Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
-                .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                .accessibilityIdentifier("mismatch.openTestFlight")
+        if mismatch?.opensIPadUpdate == true {
+            if Distribution.current == .appStore {
+                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: { Text(verbatim: "Open App Store") }
+                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    .accessibilityIdentifier("mismatch.openAppStore")
+            } else {
+                Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
+                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    .accessibilityIdentifier("mismatch.openTestFlight")
+            }
         }
     }
 }

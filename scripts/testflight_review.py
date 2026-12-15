@@ -277,6 +277,10 @@ def run(result_path, notes_path, review, env=os.environ, connect=AppStoreConnect
     if result.get("mode") != "upload":
         review.update(status="SKIPPED", reason=f"build was not uploaded (mode {result.get('mode')})")
         return
+    if result.get("distribution", "TestFlight") != "TestFlight":
+        # An App Store build has no TestFlight wording; testers keep the beta.
+        review.update(status="SKIPPED", reason=f"{result['distribution']} build, not for TestFlight testers")
+        return
     notes = pathlib.Path(notes_path).read_text()
     if not notes.strip() or len(notes) > MAX_NOTES:
         raise AscError(f"TestFlight notes must be 1 to {MAX_NOTES} characters")

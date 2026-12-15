@@ -249,6 +249,9 @@ final class UpdateChecker: ObservableObject {
     }
 
     let installed: InstalledApp
+    /// An App Store build takes its updates from the App Store, so the
+    /// manifest's iPad entry, a TestFlight build, is never offered to it.
+    let distribution: Distribution
     private let defaults: UserDefaults
     private let source: Source
     private var checking = false
@@ -256,14 +259,16 @@ final class UpdateChecker: ObservableObject {
     private let installationID: () -> String
 
     init(defaults: UserDefaults = .standard, source: Source = UpdateChecker.defaultSource, installed: InstalledApp = .current,
-         now: Date = Date(), installationID: @escaping () -> String = { DiagnosticsUpload.shared.installationID }) {
+         now: Date = Date(), installationID: @escaping () -> String = { DiagnosticsUpload.shared.installationID },
+         distribution: Distribution = .current) {
         self.defaults = defaults
         self.source = source
         self.installed = installed
         self.installationID = installationID
+        self.distribution = distribution
         automatic = defaults.object(forKey: Key.automatic) as? Bool ?? true
         windowsVersion = defaults.string(forKey: Key.windowsVersion)
-        if let version = defaults.string(forKey: Key.version) {
+        if distribution == .testFlight, let version = defaults.string(forKey: Key.version) {
             let found = UpdateManifest.IPad(
                 version: version,
                 build: defaults.integer(forKey: Key.build),
@@ -393,7 +398,7 @@ final class UpdateChecker: ObservableObject {
         RemoteConfig.save(RemoteConfig.parse(data), to: defaults, now: now)
         windowsVersion = UpdateManifest.windowsVersion(data)
         defaults.set(windowsVersion, forKey: Key.windowsVersion)
-        guard let found = UpdateManifest.parse(data), installed.isOlder(than: found) else {
+        guard distribution == .testFlight, let found = UpdateManifest.parse(data), installed.isOlder(than: found) else {
             available = nil
             for key in Key.saved { defaults.removeObject(forKey: key) }
             return

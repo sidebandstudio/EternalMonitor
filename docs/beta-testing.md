@@ -152,6 +152,12 @@ DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer \
   scripts/testflight-local.sh
 ```
 
+Add `--app-store` for the build sent to App Review. It sets `EMDistribution` to
+`AppStore`, so the app never mentions TestFlight or the beta, and the review
+step leaves it out of TestFlight groups. The workflow's `app_store` input does
+the same. App Review runs store builds in the sandbox TestFlight uses, so the
+app can't tell the two apart at run time.
+
 The wrapper generates the Xcode project and runs these two operations with the
 selected key. The export plist's `destination: upload` performs the upload:
 

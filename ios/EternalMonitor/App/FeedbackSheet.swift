@@ -77,7 +77,8 @@ private struct MailComposer: UIViewControllerRepresentable {
     }
 }
 
-/// When Mail isn't set up: the message to copy, the address, and TestFlight.
+/// When Mail isn't set up: the message to copy, the address, and, in a
+/// TestFlight build, TestFlight's own feedback.
 struct FeedbackCopySheet: View {
     let request: FeedbackRequest
     @Environment(\.dismiss) private var dismiss
@@ -130,7 +131,9 @@ struct FeedbackCopySheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("To add diagnostics, open Settings, then Diagnostics, tap Copy diagnostics and paste them into your email.")
-                        Text("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback.")
+                        if Distribution.current == .testFlight {
+                            Text("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback.")
+                        }
                     }
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.textFaint)
