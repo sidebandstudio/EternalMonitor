@@ -38,8 +38,10 @@ rollout go. A platform's config (docs/remote-config.md) is kept unless
 --windows-config or --ipad-config names a JSON file to use instead, or
 "none" to remove it; either may be given without a release to change only
 the config. Every optional field is checked by scripts/manifest_fields.py,
-as check-versions.sh checks it. scripts/check-versions.sh must pass, or both
-files are restored. Then the git commands for the pull request are printed.
+as check-versions.sh checks it. docs/download.html's language copies
+(docs/<code>/download.html, scripts/site_pages.py) are written again from it.
+scripts/check-versions.sh must pass, or every file is restored. Then the git
+commands for the pull request are printed.
 """
 import argparse
 import hashlib
@@ -57,6 +59,7 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import manifest_fields  # noqa: E402
+import site_pages  # noqa: E402
 import testflight_review  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -305,6 +308,9 @@ def update_page(html, latest, size):
         (r'(<a id="release-notes-link" href=")[^"]*(")', f"https://github.com/{REPO}/releases/tag/{tag}",
          "#release-notes-link"),
         (r'(<code id="sha256-value">)[^<]*(<)', windows["sha256"], "#sha256-value"),
+        # The page's structured data, for search engines.
+        (r'("softwareVersion": ")[^"]*(")', windows["version"], "softwareVersion"),
+        (r'("downloadUrl": ")[^"]*(")', windows["installer"], "downloadUrl"),
         (r'(<span data-ipad-version>)[^<]*(<)', f"v{ipad['version']}, build {ipad['build']}", "[data-ipad-version]"),
         (r'(<form id="feedback-form"[^>]*\bdata-release=")[^"]*(")',
          f"Windows {tag} · iPad v{ipad['version']}, TestFlight build {ipad['build']}", "feedback data-release"),
@@ -375,7 +381,7 @@ def build_manifest(args, current, release, download, connect, root):
     return latest, size, changes
 
 
-def pull_request_commands(command, changes, latest, skipped_live_check=False):
+def pull_request_commands(command, changes, latest, skipped_live_check=False, pages=()):
     verb = "Roll back the update manifest to" if command == "rollback" else "Publish"
     title = f"{verb} {' and '.join(changes)}"
     slug = re.sub(r"[^a-z0-9.]+", "-", f"{command} {' '.join(changes)}".lower()).strip("-")
@@ -385,7 +391,7 @@ def pull_request_commands(command, changes, latest, skipped_live_check=False):
             f"build {latest['ipad']['build']}. Written by scripts/latest_json.py; scripts/check-versions.sh passes.")
     if skipped_live_check:
         body += f" The check against {LIVE} was skipped (--skip-live-check)."
-    return [f"git switch -c {slug}", "git add docs/latest.json docs/download.html",
+    return [f"git switch -c {slug}", " ".join(["git add docs/latest.json docs/download.html", *pages]),
             f"git commit -m {shlex.quote(title)}", f"git push -u origin {slug}",
             f"gh pr create --base main --title {shlex.quote(title)} --body {shlex.quote(body)}"]
 
@@ -425,7 +431,7 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
         parser.error("rollback takes the iPad build from docs/latest.json's history")
 
     manifest, page = root / "docs/latest.json", root / "docs/download.html"
-    before = {manifest: manifest.read_text(), page: page.read_text()}
+    before = {manifest: manifest.read_text(encoding="utf-8"), page: page.read_text(encoding="utf-8")}
     try:
         current = json.loads(before[manifest])
         if args.skip_live_check:
@@ -437,21 +443,41 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
         html = update_page(before[page], latest, size)
     except (ManifestError, testflight_review.AscError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"latest_json.py: {error}")
+    def restore():
+        for path, text in before.items():
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(text, encoding="utf-8")
+
     try:
-        manifest.write_text(json.dumps(latest, indent=2, ensure_ascii=False) + "\n")
-        page.write_text(html)
+        manifest.write_text(json.dumps(latest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        page.write_text(html, encoding="utf-8")
+        # The page's language copies offer the same release.
+        copies = site_pages.outputs(root / "docs", ["download.html"])
+        before.update({path: path.read_text(encoding="utf-8") if path.exists() else None
+                       for path in copies if path not in before})
+        site_pages.write(copies)
+    except (OSError, site_pages.SiteError) as error:
+        restore()
+        sys.exit(f"latest_json.py: could not write the pages ({error}), so every file was restored")
+    except BaseException:
+        restore()
+        raise
+    try:
         check = subprocess.run(["bash", str(root / "scripts/check-versions.sh")], capture_output=True, text=True)
         problem = None if check.returncode == 0 else \
-            f"failed, so both files were restored:\n{check.stdout}{check.stderr}"
+            f"failed, so every file was restored:\n{check.stdout}{check.stderr}"
     except OSError as error:
-        problem = f"could not run ({error}), so both files were restored"
+        problem = f"could not run ({error}), so every file was restored"
     if problem is not None:
-        for path, text in before.items():
-            path.write_text(text)
+        restore()
         sys.exit(f"scripts/check-versions.sh {problem}")
     print(check.stdout, end="")
-    print(f"docs/latest.json and docs/download.html now name {' and '.join(changes)}. Open the pull request:\n")
-    print("\n".join(pull_request_commands(args.command, changes, latest, args.skip_live_check)))
+    print(f"docs/latest.json, docs/download.html and its language copies now name {' and '.join(changes)}. "
+          "Open the pull request:\n")
+    pages = [path.relative_to(root).as_posix() for path in copies if path != page]
+    print("\n".join(pull_request_commands(args.command, changes, latest, args.skip_live_check, pages)))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -80,7 +89,7 @@
     "@type": "TechArticle",
     "headline": "EternalMonitor compatibility: tested PCs and iPads",
     "url": "https://eternalmonitor.dev/compatibility.html",
-    "dateModified": "2026-10-31",
+    "dateModified": "2026-12-14",
     "about": {
       "@type": "SoftwareApplication",
       "name": "EternalMonitor",
@@ -240,7 +249,7 @@
 
       <article class="post" id="report" aria-labelledby="report-title">
         <h2 id="report-title">Tested it on your setup? Add it to the list</h2>
-        <p>The form asks for your PC, graphics card, iPad, connection and how it went.</p>
+        <p>The form asks for your PC, graphics card, iPad, connection and how it went. No GitHub account? Send the same details from the <a href="download.html#feedback">feedback form</a> or by email to <a href="mailto:hello@sideband.studio?subject=My%20EternalMonitor%20setup">hello@sideband.studio</a>, and we can add it to the list.</p>
         <div class="studio-actions">
           <a href="https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml" class="btn btn-primary" target="_blank" rel="noopener">Add your setup</a>
           <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary" target="_blank" rel="noopener">
@@ -248,7 +257,7 @@
             Star on GitHub <span class="count" data-stars></span>
           </a>
         </div>
-        <p>Next: <a href="ipad-second-monitor-windows.html">set up an iPad as a second monitor</a>, <a href="alternatives.html">compare the alternatives</a>, or <a href="download.html">download EternalMonitor</a>.</p>
+        <p>Next: <a href="ipad-second-monitor-windows.html">set up an iPad as a second monitor</a>, <a href="ipad-drawing-tablet-windows.html">draw with Apple Pencil</a>, <a href="alternatives.html">compare the alternatives</a>, or <a href="download.html">download EternalMonitor</a>.</p>
       </article>
     </section>
   </main>
@@ -263,8 +272,11 @@
         <a href="updates.html">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
         <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
         <a href="compatibility.html" aria-current="page">Compatibility</a>
         <a href="alternatives.html">Alternatives</a>
+        <a href="press.html">Press kit</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
