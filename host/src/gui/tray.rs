@@ -13,7 +13,10 @@ use std::time::Duration;
 use eframe::egui;
 use parking_lot::Mutex;
 
-use crate::control::{CaptureTarget, SharedControl};
+#[cfg(any(windows, test))]
+use crate::control::CaptureTarget;
+use crate::control::SharedControl;
+#[cfg(any(windows, test))]
 use crate::stats::PIPELINE_STATS;
 
 /// User action chosen from the tray icon or its right-click panel.
@@ -28,6 +31,7 @@ pub enum TrayAction {
     Quit,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StatusTone {
     Live,
@@ -37,6 +41,7 @@ pub(crate) enum StatusTone {
 }
 
 /// Point-in-time state displayed in the tray menu and tooltip.
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TraySnapshot {
     pub pipeline_running: bool,
@@ -46,6 +51,7 @@ pub(crate) struct TraySnapshot {
     pub capture_blocked: bool,
 }
 
+#[cfg(any(windows, test))]
 impl TraySnapshot {
     pub(crate) fn take(shared: &SharedControl) -> Self {
         let stats = PIPELINE_STATS.lock();
@@ -88,6 +94,7 @@ impl TraySnapshot {
     }
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     Header,
@@ -96,6 +103,7 @@ pub(crate) enum EntryKind {
     Divider,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuEntry {
     pub kind: EntryKind,
@@ -108,11 +116,13 @@ pub(crate) struct MenuEntry {
 }
 
 /// Pure menu description built from [`TraySnapshot`] (shared with unit tests).
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuModel {
     pub entries: Vec<MenuEntry>,
 }
 
+#[cfg(any(windows, test))]
 impl MenuModel {
     pub(crate) fn from_snapshot(snap: &TraySnapshot) -> Self {
         let (tone, status_text) = snap.status_line();
@@ -256,6 +266,7 @@ impl MenuModel {
 }
 
 /// Work-area bounds in physical pixels `(left, top, right, bottom)`.
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bounds {
     pub left: i32,
@@ -265,6 +276,7 @@ pub(crate) struct Bounds {
 }
 
 /// Places a popup of size `(width, height)` near `(cursor_x, cursor_y)` inside `work`.
+#[cfg(any(windows, test))]
 pub(crate) fn place_popup(
     cursor_x: i32,
     cursor_y: i32,
@@ -349,7 +361,7 @@ impl TrayHandle {
         self.rx.try_recv().ok()
     }
 
-    pub fn close(mut self) {
+    pub fn close(#[cfg_attr(not(windows), allow(unused_mut))] mut self) {
         #[cfg(windows)]
         if let Some(inner) = self.inner.take() {
             inner.close();
