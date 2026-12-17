@@ -51,7 +51,7 @@ pub(crate) struct TraySnapshot {
     pub capture_blocked: bool,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 impl TraySnapshot {
     pub(crate) fn take(shared: &SharedControl) -> Self {
         let stats = PIPELINE_STATS.lock();
@@ -76,7 +76,10 @@ impl TraySnapshot {
             capture_blocked,
         }
     }
+}
 
+#[cfg(any(windows, test))]
+impl TraySnapshot {
     pub(crate) fn status_line(&self) -> (StatusTone, String) {
         if !self.pipeline_running && !self.waiting_for_port {
             (StatusTone::Stopped, "Stopped".to_string())
