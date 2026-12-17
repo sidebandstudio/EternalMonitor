@@ -7,8 +7,11 @@
 //! standard Win32 menus stay light or system-grey.
 
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Condvar, Mutex as StdMutex};
+use std::time::Duration;
 
 use eframe::egui;
+use parking_lot::Mutex;
 
 use crate::control::{CaptureTarget, SharedControl};
 use crate::stats::PIPELINE_STATS;
@@ -293,25 +296,53 @@ pub(crate) fn place_popup(
     (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
 }
 
-/// Owns the persistent system tray icon for the lifetime of the GUI.
+/// Owns the persistent system tray icon for the lifetime of the host.
 pub struct TrayHandle {
     rx: Receiver<TrayAction>,
+    wake_ctx: Arc<Mutex<Option<egui::Context>>>,
+    wake_signal: Arc<(StdMutex<bool>, Condvar)>,
     #[cfg(windows)]
     inner: Option<imp::TrayOwner>,
 }
 
 impl TrayHandle {
-    pub fn start(ctx: &egui::Context, shared: SharedControl) -> Self {
+    pub fn start(shared: SharedControl) -> Self {
         let (tx, rx) = mpsc::channel();
+        let wake_ctx = Arc::new(Mutex::new(None));
+        let wake_signal = Arc::new((StdMutex::new(false), Condvar::new()));
         #[cfg(windows)]
-        let inner = imp::start(ctx.clone(), shared, tx);
+        let inner = imp::start(shared, tx, Arc::clone(&wake_ctx), Arc::clone(&wake_signal));
         #[cfg(not(windows))]
-        let _ = (ctx, shared, tx);
+        let _ = (shared, tx);
         Self {
             rx,
+            wake_ctx,
+            wake_signal,
             #[cfg(windows)]
             inner,
         }
+    }
+
+    /// Connects the egui context once the GUI window exists so tray actions
+    /// wake the event loop immediately.
+    pub fn attach_egui(&self, ctx: &egui::Context) {
+        *self.wake_ctx.lock() = Some(ctx.clone());
+    }
+
+    /// Blocks up to `timeout`, waking early when a tray action arrives.
+    pub fn wait_timeout(&self, timeout: Duration) {
+        let (lock, condvar) = &*self.wake_signal;
+        let Ok(mut notified) = lock.lock() else {
+            return;
+        };
+        if !*notified {
+            if let Ok((guard, _)) = condvar.wait_timeout(notified, timeout) {
+                notified = guard;
+            } else {
+                return;
+            }
+        }
+        *notified = false;
     }
 
     pub fn try_recv(&self) -> Option<TrayAction> {
@@ -340,7 +371,7 @@ mod imp {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::mpsc::Sender;
-    use std::sync::Arc;
+    use std::sync::{Arc, Condvar, Mutex as StdMutex};
 
     use eframe::egui::{self, Color32};
     use parking_lot::Mutex;
@@ -435,7 +466,8 @@ mod imp {
     }
 
     struct TrayState {
-        ctx: egui::Context,
+        wake_ctx: Arc<Mutex<Option<egui::Context>>>,
+        wake_signal: Arc<(StdMutex<bool>, Condvar)>,
         shared: SharedControl,
         tx: Sender<TrayAction>,
         tray_hwnd: Arc<AtomicIsize>,
@@ -462,9 +494,10 @@ mod imp {
     }
 
     pub(crate) fn start(
-        ctx: egui::Context,
         shared: SharedControl,
         tx: Sender<TrayAction>,
+        wake_ctx: Arc<Mutex<Option<egui::Context>>>,
+        wake_signal: Arc<(StdMutex<bool>, Condvar)>,
     ) -> Option<TrayOwner> {
         let tray_hwnd = Arc::new(AtomicIsize::new(0));
         let hwnd_slot = Arc::clone(&tray_hwnd);
@@ -472,7 +505,9 @@ mod imp {
         let spawned = std::thread::Builder::new()
             .name("tray-icon".into())
             .spawn(move || {
-                if let Err(error) = unsafe { run(ctx, shared, tx, hwnd_slot, ready_tx) } {
+                if let Err(error) =
+                    unsafe { run(shared, tx, wake_ctx, wake_signal, hwnd_slot, ready_tx) }
+                {
                     tracing::warn!(%error, "Could not start the system tray icon");
                 }
             });
@@ -550,9 +585,10 @@ mod imp {
     }
 
     unsafe fn run(
-        ctx: egui::Context,
         shared: SharedControl,
         tx: Sender<TrayAction>,
+        wake_ctx: Arc<Mutex<Option<egui::Context>>>,
+        wake_signal: Arc<(StdMutex<bool>, Condvar)>,
         tray_hwnd_slot: Arc<AtomicIsize>,
         ready_tx: Sender<()>,
     ) -> windows::core::Result<()> {
@@ -578,7 +614,8 @@ mod imp {
         let font_handles = load_embedded_fonts();
 
         let state = Box::new(TrayState {
-            ctx,
+            wake_ctx,
+            wake_signal,
             shared,
             tx,
             tray_hwnd: Arc::clone(&tray_hwnd_slot),
@@ -793,7 +830,13 @@ mod imp {
             }
         }
         let _ = state.tx.send(action);
-        state.ctx.request_repaint();
+        if let Ok(mut notified) = state.wake_signal.0.lock() {
+            *notified = true;
+            state.wake_signal.1.notify_all();
+        }
+        if let Some(ctx) = state.wake_ctx.lock().as_ref() {
+            ctx.request_repaint();
+        }
     }
 
     unsafe fn state_from_hwnd<'a>(hwnd: HWND) -> Option<&'a TrayState> {

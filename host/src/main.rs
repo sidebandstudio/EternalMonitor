@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // From here, a later launch asks this one to show and focus its window
     // (including when started in the background or suspended to the tray).
-    let show_requests = eternal_host::single_instance::show_requests();
+    let mut show_requests = eternal_host::single_instance::show_requests();
 
     // Anchor the process-wide media clock before anything else runs.
     clock::init();
@@ -303,6 +303,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    *shared.wake_adapter.lock() =
+        eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
+
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -439,17 +442,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         info!("Termination signal received — shutting down cleanly");
-    } else if let Err(e) = gui::run_gui(gui_control.clone(), at_sign_in, show_requests, {
-        let quit_once = std::sync::Arc::clone(&quit_once);
-        Box::new(move || {
-            let quit = quit_once.lock().take();
-            if let Some(quit) = quit {
-                quit(None);
-            }
-        })
-    }) {
-        error!(error = %e, "GUI exited with error");
-        window_error = Some(format!("Window error: {e}"));
+    } else {
+        let tray = gui::TrayHandle::start(gui_control.shared.clone());
+        let launch_window = if at_sign_in {
+            matches!(
+                gui::wait_in_tray(&gui_control, &tray, &mut show_requests),
+                gui::TrayWaitOutcome::OpenWindow
+            )
+        } else {
+            true
+        };
+        if !launch_window {
+            tray.close();
+        } else if let Err(e) = gui::run_gui(gui_control.clone(), Some(tray), show_requests, {
+            let quit_once = std::sync::Arc::clone(&quit_once);
+            Box::new(move || {
+                let quit = quit_once.lock().take();
+                if let Some(quit) = quit {
+                    quit(None);
+                }
+            })
+        }) {
+            error!(error = %e, "GUI exited with error");
+            window_error = Some(format!("Window error: {e}"));
+        }
     }
 
     // The quit path ends the process. Without it, the first-paint watcher
