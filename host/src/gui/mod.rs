@@ -32,6 +32,7 @@ pub(crate) mod renderer;
 mod setup;
 mod sign_in;
 mod theme;
+mod tray;
 mod update_banner;
 mod update_toast;
 mod widgets;
@@ -389,6 +390,18 @@ pub struct AnalyzerApp {
     /// Where the warnings are drawn while the window is minimised in
     /// [`sign_in::GRACE`], to see whether it would show one.
     offscreen: Option<egui::Context>,
+    /// System tray icon and dark context menu, when running the real desktop GUI.
+    tray: Option<tray::TrayHandle>,
+    /// Show requests from a later launch (`single_instance::show_requests`).
+    show_requests: Option<ShowRequests>,
+    /// Whether closing the window should suspend to the system tray instead of quitting.
+    suspend_on_close: bool,
+    /// Set by explicit Quit / Restart / Update handoff so `Close` exits the process.
+    allow_close: bool,
+    /// True while the window is hidden in the system tray.
+    suspended_to_tray: bool,
+    /// Applied on the first frame when started at sign-in in background.
+    start_hidden_pending: bool,
 }
 
 impl AnalyzerApp {
@@ -551,6 +564,12 @@ impl AnalyzerApp {
             setup: crate::settings::fresh_install().then(setup::Setup::default),
             sign_in: None,
             offscreen: None,
+            tray: None,
+            show_requests: None,
+            suspend_on_close: false,
+            allow_close: false,
+            suspended_to_tray: false,
+            start_hidden_pending: false,
         }
     }
 
@@ -559,6 +578,29 @@ impl AnalyzerApp {
     /// `show_requests` hears later launches asking to show it.
     pub fn started_at_sign_in(mut self, show_requests: ShowRequests) -> Self {
         self.sign_in = Some(sign_in::SignIn::new(show_requests));
+        self
+    }
+
+    /// Attaches the system tray icon and enables suspend-to-tray on window close.
+    pub fn with_tray(mut self, tray: tray::TrayHandle) -> Self {
+        self.tray = Some(tray);
+        self.suspend_on_close = true;
+        self
+    }
+
+    /// Listens for show requests from later single-instance launches.
+    pub fn with_show_requests(mut self, show_requests: ShowRequests) -> Self {
+        self.show_requests = Some(show_requests);
+        self
+    }
+
+    /// Starts the app suspended in the system tray (used when launched at Windows sign-in).
+    pub fn start_in_tray(mut self, ctx: &egui::Context) -> Self {
+        self.suspended_to_tray = true;
+        self.start_hidden_pending = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        info!("Started at sign-in: running in background in the system tray");
         self
     }
 
@@ -1123,6 +1165,9 @@ impl AnalyzerApp {
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
         update_toast::hide();
+        if let Some(tray) = self.tray.take() {
+            tray.close();
+        }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
@@ -1189,7 +1234,6 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &snap, &client);
                                 self.update_banner(ui, &snap, &client);
                                 self.restart_banner(ui);
                                 match self.page {
@@ -1211,21 +1255,43 @@ impl eframe::App for AnalyzerApp {
     }
 
     /// eframe calls this before every UI pass and, while the window is
-    /// minimised and runs no UI pass, on its own: the work here goes on
-    /// whether or not the window is drawn.
+    /// minimised or suspended to the tray and runs no UI pass, on its own:
+    /// the work here goes on whether or not the window is drawn.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Live numbers refresh five times a second. Input and animations
         // repaint on their own, and a quieter window leaves the GPU to the
-        // encoder. Minimised, this keeps `logic` running.
+        // encoder. Minimised or hidden, this keeps `logic` running.
         ctx.request_repaint_after(Duration::from_millis(200));
+
+        if self.start_hidden_pending {
+            self.start_hidden_pending = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.allow_close
+            && self.suspend_on_close
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.suspend_to_tray(ctx);
+        }
+
+        if self.show_requests.as_mut().is_some_and(|ask| ask()) {
+            self.restore_from_tray(ctx);
+        }
+
+        self.handle_tray_actions(ctx);
 
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
-        self.observe_session(&ClientSnapshot::take(&self.control));
+        let snap = StatsSnapshot::take();
+        let client = ClientSnapshot::take(&self.control);
+        self.observe_session(&client);
+        self.tick_updates(ctx, &snap, &client);
         // The new copy runs: this one leaves.
         if self.restart.poll() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.quit_app(ctx);
         }
         if self.restart.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1237,6 +1303,65 @@ impl eframe::App for AnalyzerApp {
             self.persist_settings();
         }
         self.sign_in_logic(ctx);
+    }
+}
+
+impl AnalyzerApp {
+    fn suspend_to_tray(&mut self, ctx: &egui::Context) {
+        if self.settings_dirty_at.take().is_some() {
+            self.persist_settings();
+        }
+        self.suspended_to_tray = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        info!("Window suspended to the system tray");
+    }
+
+    fn restore_from_tray(&mut self, ctx: &egui::Context) {
+        self.suspended_to_tray = false;
+        self.start_hidden_pending = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+        info!("Window restored from the system tray");
+    }
+
+    pub(super) fn quit_app(&mut self, ctx: &egui::Context) {
+        self.allow_close = true;
+        update_toast::hide();
+        if let Some(tray) = self.tray.take() {
+            tray.close();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn handle_tray_actions(&mut self, ctx: &egui::Context) {
+        let mut actions = Vec::new();
+        if let Some(tray) = &self.tray {
+            while let Some(action) = tray.try_recv() {
+                actions.push(action);
+            }
+        }
+        for action in actions {
+            match action {
+                tray::TrayAction::Open => self.restore_from_tray(ctx),
+                tray::TrayAction::SetMirror => {
+                    let running = PIPELINE_STATS.lock().pipeline_running;
+                    self.set_second_screen(false, running);
+                }
+                tray::TrayAction::SetExtend => {
+                    let running = PIPELINE_STATS.lock().pipeline_running;
+                    self.set_second_screen(true, running);
+                }
+                tray::TrayAction::StartStream => self.control.request_start(),
+                tray::TrayAction::StopStream => self.control.request_stop(),
+                tray::TrayAction::RestartStream => self.restart_stream(),
+                tray::TrayAction::Quit => {
+                    self.quit_app(ctx);
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -1941,24 +2066,30 @@ pub fn quitting_from_outside() {
 }
 
 /// Launch the GUI window. Blocks the calling thread.
-/// Runs the window until it closes; `sign_in` when Windows started this
-/// launch at sign-in, with its show requests. `quit_while_stuck` is the app's quit
-/// path, for a Cancel in the graphics driver notice while the window's
-/// thread is stuck before its first frame; it ends the process.
+/// Runs the window until it quits; `at_sign_in` starts the window suspended in
+/// the system tray, and `show_requests` hears later launches asking to show it.
+/// `quit_while_stuck` is the app's quit path, for a Cancel in the graphics
+/// driver notice while the window's thread is stuck before its first frame; it
+/// ends the process.
 pub fn run_gui(
     control: GuiControl,
-    sign_in: Option<ShowRequests>,
+    at_sign_in: bool,
+    show_requests: ShowRequests,
     quit_while_stuck: Box<dyn FnOnce() + Send>,
 ) -> eframe::Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("EternalMonitor")
+        .with_inner_size([1000.0, 640.0])
+        .with_min_inner_size([820.0, 560.0])
+        .with_icon(std::sync::Arc::new(icon));
+    if at_sign_in {
+        viewport = viewport.with_visible(false);
+    }
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("EternalMonitor")
-            .with_inner_size([1000.0, 640.0])
-            .with_min_inner_size([820.0, 560.0])
-            .with_icon(std::sync::Arc::new(icon)),
+        viewport,
         ..Default::default()
     };
     // The window's thread makes its first graphics call only once the
@@ -2013,11 +2144,16 @@ pub fn run_gui(
         "EternalMonitor",
         options,
         Box::new(move |cc| {
-            let app = AnalyzerApp::new(cc, control);
-            Ok(Box::new(match sign_in {
-                Some(show_requests) => app.started_at_sign_in(show_requests),
-                None => app,
-            }))
+            let tray = tray::TrayHandle::start(&cc.egui_ctx, control.shared.clone());
+            let app = AnalyzerApp::new(cc, control)
+                .with_tray(tray)
+                .with_show_requests(show_requests);
+            let app = if at_sign_in {
+                app.start_in_tray(&cc.egui_ctx)
+            } else {
+                app
+            };
+            Ok(Box::new(app))
         }),
     );
     #[cfg(windows)]

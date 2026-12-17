@@ -349,7 +349,7 @@ impl AnalyzerApp {
             },
         );
         if quit {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.quit_app(ui.ctx());
         }
     }
 

@@ -88,8 +88,7 @@ impl AnalyzerApp {
         if self.updates.tick(streaming) {
             // Setup is waiting for this process to exit. Close the normal way
             // so the stream, virtual display and mDNS shut down cleanly.
-            update_toast::hide();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.quit_app(ctx);
         }
     }
 

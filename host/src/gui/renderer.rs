@@ -748,15 +748,15 @@ pub(super) fn remember_window(cc: &eframe::CreationContext<'_>) {
 pub(super) fn window_held() -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetGUIThreadInfo, GetWindowThreadProcessId, IsIconic, GUITHREADINFO, GUI_INMENUMODE,
-        GUI_INMOVESIZE,
+        GetGUIThreadInfo, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GUITHREADINFO,
+        GUI_INMENUMODE, GUI_INMOVESIZE,
     };
     let hwnd = WINDOW.load(Ordering::SeqCst);
     if hwnd == 0 {
         return false;
     }
     let hwnd = HWND(hwnd as _);
-    if unsafe { IsIconic(hwnd) }.as_bool() {
+    if unsafe { IsIconic(hwnd) }.as_bool() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
         return true;
     }
     let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
