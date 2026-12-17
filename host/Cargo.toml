@@ -32,7 +32,7 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls", "jso
 ring = "0.17"
 
 # mDNS service advertisement
-mdns-sd = "0.13.11"
+mdns-sd = "0.23.0"
 
 # Shared state
 parking_lot = "0.12"

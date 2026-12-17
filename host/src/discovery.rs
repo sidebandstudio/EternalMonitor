@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
+use mdns_sd::{ServiceDaemon, ServiceInfo};
 use tracing::{error, info, warn};
 
 use crate::stats::PIPELINE_STATS;
@@ -62,12 +62,6 @@ pub fn advertise_service(
             return None;
         }
     };
-    // The host only serves IPv4 (0.0.0.0:port). Leaving IPv6 enabled causes
-    // mdns-sd 0.13.11's handle_query (`if !out.answers_count() > 0`) to send
-    // empty replies on every incoming IPv6 mDNS query, spinning kernel sendto.
-    if let Err(e) = mdns.disable_interface(IfKind::IPv6) {
-        warn!(error = %e, "Failed to disable IPv6 interfaces on mDNS daemon");
-    }
 
     let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
     let host_fqdn = format!("{}.local.", host);
