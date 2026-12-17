@@ -401,6 +401,9 @@ pub struct AnalyzerApp {
     allow_close: bool,
     /// True while the window is hidden in the system tray.
     suspended_to_tray: bool,
+    /// One-shot deadline after startup to trim cold GPU/shader init pages
+    /// from the Windows working set once the first frames have painted.
+    startup_trim_at: Option<Instant>,
 }
 
 impl AnalyzerApp {
@@ -568,6 +571,7 @@ impl AnalyzerApp {
             suspend_on_close: false,
             allow_close: false,
             suspended_to_tray: false,
+            startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         }
     }
 
@@ -1284,6 +1288,12 @@ impl eframe::App for AnalyzerApp {
         if gpu_switch != self.saved_gpu_switch {
             self.saved_gpu_switch = gpu_switch;
             self.persist_settings();
+        }
+        if self.startup_trim_at.is_some_and(|at| Instant::now() >= at) {
+            self.startup_trim_at = None;
+            if !self.suspended_to_tray {
+                trim_working_set();
+            }
         }
         self.sign_in_logic(ctx);
     }

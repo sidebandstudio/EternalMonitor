@@ -13,10 +13,10 @@ use std::time::Duration;
 use eframe::egui;
 use parking_lot::Mutex;
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 use crate::control::CaptureTarget;
 use crate::control::SharedControl;
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 use crate::stats::PIPELINE_STATS;
 
 /// User action chosen from the tray icon or its right-click panel.
