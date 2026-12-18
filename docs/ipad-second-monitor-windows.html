@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -196,7 +205,7 @@
       <article class="post" id="what-you-need" aria-labelledby="what-you-need-title">
         <h2 id="what-you-need-title">What you need</h2>
         <ul class="post-list">
-          <li>A 64-bit PC with Windows 10 version 1809 or later, or Windows 11.</li>
+          <li>A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring works on Windows 10. Second screen is built for Windows 11 and <a href="known-issues.html#second-screen-windows-10">only works on some Windows 10 PCs</a>.</li>
           <li>NVIDIA, AMD or Intel graphics. Supported cards encode the video in hardware.</li>
           <li>An iPad with iPadOS 17 or later.</li>
           <li>For Wi-Fi, the PC and the iPad on the same home or office network. Guest networks usually keep devices apart.</li>
@@ -254,6 +263,7 @@
         <h2 id="extend-or-mirror-title">Extend or mirror</h2>
         <p>At first the iPad mirrors your main screen. To make it a second screen, go to the <strong>Stream</strong> page in the PC window and, next to <strong>Use the iPad as</strong>, click <strong>Second screen</strong>. The iPad reconnects by itself. Drag a window past the edge of your main screen and it moves onto the iPad.</p>
         <p><strong>Arrange screens</strong>, next to that choice, opens Windows' Display settings, where you drag the iPad to the side of your monitor it sits on. The second screen exists only while the iPad is connected.</p>
+        <p>Coming from Sidecar on a Mac? <a href="sidecar-for-windows.html">Here is how the two compare</a>.</p>
         <p>To mirror again, click <strong>Mirror my screen</strong>. With more than one monitor, pick the one to mirror in <strong>Settings</strong>, under <strong>How the iPad shows your PC</strong>. On the iPad, choose <strong>Picture: Fill</strong> in Settings to fill the screen and trim the edges, or <strong>Fit</strong> to see all of it with bars.</p>
       </article>
     </section>
@@ -262,9 +272,9 @@
       <div class="bento">
         <article class="demo demo-w4" aria-labelledby="d-second-screen">
           <div class="demo-media">
-            <picture class="demo-poster">
+            <picture class="demo-poster" aria-hidden="true">
               <source media="(max-width: 600px)" srcset="assets/demos/second-screen-m.webp" width="728" height="1040">
-              <img src="assets/demos/second-screen.webp" width="1480" height="1040" alt="" loading="lazy" decoding="async">
+              <img src="assets/demos/second-screen.webp" width="1480" height="1040" alt="An iPad in front of a Windows monitor, used as a second screen with a window dragged onto it" loading="lazy" decoding="async">
             </picture>
             <video class="demo-film" muted loop playsinline preload="none" width="1480" height="1040" aria-label="Film: in the Windows app, the pointer picks Second screen. The iPad in front of the monitor stops mirroring and becomes a second display, and a reference sheet of night paintings is dragged off the monitor onto it, where it stays.">
               <source media="(max-width: 600px)" src="assets/demos/second-screen-m.webm" type='video/webm; codecs="vp9"'>
@@ -275,13 +285,13 @@
           </div>
           <div class="demo-foot">
             <h3 id="d-second-screen">Extend your desktop</h3>
-            <a class="demo-more" href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#step-5-use-the-ipad-as-a-second-screen-optional" aria-label="Explore the second screen" target="_blank" rel="noopener">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
+            <a class="demo-more" href="#extend-or-mirror" aria-label="Explore the second screen">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
           </div>
         </article>
         <article class="demo demo-w2" aria-labelledby="d-pair">
           <div class="demo-media">
-            <picture class="demo-poster">
-              <img src="assets/demos/pair.webp" width="728" height="1040" alt="" loading="lazy" decoding="async">
+            <picture class="demo-poster" aria-hidden="true">
+              <img src="assets/demos/pair.webp" width="728" height="1040" alt="The EternalMonitor iPad app scanning the QR code on a Windows PC's screen to connect" loading="lazy" decoding="async">
             </picture>
             <video class="demo-film" muted loop playsinline preload="none" width="728" height="1040" aria-label="Film: in the Windows app, the pointer clicks QR code and the Scan to connect dialog opens. On the iPad, a finger taps Scan QR code, the camera finds the code on the PC's screen, and the iPad starts showing the PC while the Windows app says it is streaming to the iPad Pro over Wi-Fi.">
               <source src="assets/demos/pair.webm" type='video/webm; codecs="vp9"'>
@@ -313,7 +323,7 @@
           <li>Open the drawing app normally, not with <strong>Run as administrator</strong>, or Windows blocks the pen.</li>
           <li>Pressure works with Apple Pencil (1st or 2nd generation) and Apple Pencil Pro.</li>
         </ul>
-        <p>The <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/pencil-drawing.md" target="_blank" rel="noopener">drawing guide</a> has the details.</p>
+        <p>The <a href="ipad-drawing-tablet-windows.html">drawing guide</a> sets up Clip Studio Paint, Krita and Photoshop.</p>
       </article>
     </section>
 
@@ -321,9 +331,9 @@
       <div class="bento">
         <article class="demo demo-w3" aria-labelledby="d-pencil">
           <div class="demo-media">
-            <picture class="demo-poster">
+            <picture class="demo-poster" aria-hidden="true">
               <source media="(max-width: 600px)" srcset="assets/demos/pencil-m.webp" width="728" height="1040">
-              <img src="assets/demos/pencil.webp" width="1104" height="1040" alt="" loading="lazy" decoding="async">
+              <img src="assets/demos/pencil.webp" width="1104" height="1040" alt="An iPad showing a Windows painting, with Apple Pencil strokes that change width with pressure" loading="lazy" decoding="async">
             </picture>
             <video class="demo-film" muted loop playsinline preload="none" width="1104" height="1040" aria-label="Film: the iPad app shows the PC's painting full screen. An Apple Pencil paints blades of grass that swell where it presses and thin where it lifts, then tilts over to shade moonlight on the water.">
               <source media="(max-width: 600px)" src="assets/demos/pencil-m.webm" type='video/webm; codecs="vp9"'>
@@ -334,14 +344,14 @@
           </div>
           <div class="demo-foot">
             <h3 id="d-pencil">Apple Pencil, with pressure and tilt</h3>
-            <a class="demo-more" href="https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/pencil-drawing.md" aria-label="Explore Apple Pencil drawing" target="_blank" rel="noopener">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
+            <a class="demo-more" href="ipad-drawing-tablet-windows.html" aria-label="Explore Apple Pencil drawing">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
           </div>
         </article>
         <article class="demo demo-w3" aria-labelledby="d-feedback">
           <div class="demo-media">
-            <picture class="demo-poster">
+            <picture class="demo-poster" aria-hidden="true">
               <source media="(max-width: 600px)" srcset="assets/demos/feedback-m.webp" width="728" height="1040">
-              <img src="assets/demos/feedback.webp" width="1104" height="1040" alt="" loading="lazy" decoding="async">
+              <img src="assets/demos/feedback.webp" width="1104" height="1040" alt="The EternalMonitor Windows app's Send feedback panel with a note typed in" loading="lazy" decoding="async">
             </picture>
             <video class="demo-film" muted loop playsinline preload="none" width="1104" height="1040" aria-label="Film: in the Windows app, Send feedback opens a panel, Something I like is picked and a short note is typed, then Open in my email app is clicked and the app says the email app should open with the message ready.">
               <source media="(max-width: 600px)" src="assets/demos/feedback-m.webm" type='video/webm; codecs="vp9"'>
@@ -428,8 +438,11 @@
         <a href="updates.html">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
         <a href="ipad-second-monitor-windows.html" aria-current="page">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
         <a href="compatibility.html">Compatibility</a>
         <a href="alternatives.html">Alternatives</a>
+        <a href="press.html">Press kit</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -80,7 +89,7 @@
     "@type": "Article",
     "headline": "Ways to use an iPad as a display for a Windows PC",
     "url": "https://eternalmonitor.dev/alternatives.html",
-    "dateModified": "2026-10-31",
+    "dateModified": "2026-12-14",
     "author": {
       "@type": "Organization",
       "name": "Sideband Studio",
@@ -149,12 +158,30 @@
     <section class="container posts policy compare">
       <article class="post" id="sidecar" aria-labelledby="sidecar-title">
         <h2 id="sidecar-title">First, Sidecar is for a Mac</h2>
-        <p>Apple's Sidecar extends or mirrors a Mac onto an iPad, over Wi-Fi or a cable. It needs a Mac with macOS Catalina or later, so it does not work with a Windows PC. Windows has no built-in way to use an iPad as a screen either, so each option below runs an app on the PC. On the iPad, most use their own app; Deskreen uses the web browser. Source: <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Apple Support</a>.</p>
+        <p>Apple's Sidecar extends or mirrors a Mac onto an iPad, over Wi-Fi or a cable. It needs a Mac with macOS Catalina or later, so it does not work with a Windows PC. Windows has no built-in way to use an iPad as a screen either, so each option below runs an app on the PC. On the iPad, most use their own app; Deskreen uses the web browser. Source: <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Apple Support</a>. For Sidecar itself, <a href="sidecar-for-windows.html">here is how it compares with EternalMonitor</a>.</p>
       </article>
 
       <article class="post" id="compared" aria-labelledby="compared-title">
         <h2 id="compared-title">The options</h2>
         <p>Prices and plans change. Follow each source for the current terms.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="compared-title">
+          <table class="compare-table wide">
+            <thead>
+              <tr><th scope="col">App</th><th scope="col">Price</th><th scope="col">Open source</th><th scope="col">Wi-Fi</th><th scope="col">USB</th><th scope="col">Extend</th><th scope="col">Mirror</th><th scope="col">Pencil pressure</th></tr>
+            </thead>
+            <tbody>
+              <tr class="ours"><th scope="row"><a href="#eternalmonitor">EternalMonitor</a></th><td>Free</td><td>Yes, MIT</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, with tilt</td></tr>
+              <tr><th scope="row"><a href="#duet">Duet Display</a></th><td>Paid plans, 7-day trial</td><td>Not stated</td><td>Duet Air and higher plans</td><td>Yes</td><td>Yes</td><td>Yes</td><td>With Duet Pro</td></tr>
+              <tr><th scope="row"><a href="#spacedesk">spacedesk</a></th><td>Free for private use</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row"><a href="#splashtop">Splashtop Wired XDisplay</a></th><td>Free</td><td>Not stated</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Not stated</td></tr>
+              <tr><th scope="row"><a href="#twomon">Twomon SE</a></th><td>$9.99</td><td>Not stated</td><td>Not stated</td><td>Yes</td><td>Yes</td><td>Not stated</td><td>Not stated</td></tr>
+              <tr><th scope="row"><a href="#luna">Luna Display</a></th><td>$89.99 adapter</td><td>Not stated</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Not stated</td><td>Not stated for Windows</td></tr>
+              <tr><th scope="row"><a href="#any-display">Any Display</a></th><td>Trial, then one-time purchase</td><td>Not stated</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes, with tilt</td></tr>
+              <tr><th scope="row"><a href="#deskreen">Deskreen</a></th><td>Free, Pro plan offered</td><td>Yes, AGPL-3.0</td><td>Yes, in a web browser</td><td>Not stated</td><td>With a virtual display adapter</td><td>Yes</td><td>Not stated</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-note">Each name links to its details below, with the maker's sources.</p>
 
         <div class="post-update" id="eternalmonitor">
           <h3>EternalMonitor, by Sideband Studio</h3>
@@ -164,7 +191,7 @@
             <div><dt>Connection</dt><dd>Wi-Fi or USB cable. Plugging in the cable takes over a running Wi-Fi session.</dd></div>
             <div><dt>Extend or mirror</dt><dd>Both.</dd></div>
             <div><dt>Pencil pressure</dt><dd>Yes, with tilt, as Windows Ink. Drawing mode ignores your palm on the canvas.</dd></div>
-            <div><dt>Needs</dt><dd>Windows 10 version 1809 or later, or Windows 11, 64-bit. iPadOS 17 or later.</dd></div>
+            <div><dt>Needs</dt><dd>Windows 10 version 1809 or later, or Windows 11, 64-bit. Second screen is built for Windows 11 and only works on some Windows 10 PCs. iPadOS 17 or later.</dd></div>
             <div><dt>Sources</dt><dd><a href="download.html">Download page</a>, <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">setup guide</a></dd></div>
           </dl>
         </div>
@@ -268,7 +295,7 @@
           <li><strong>Free and open source.</strong> MIT license, no account, and code you can read.</li>
           <li><strong>Your graphics card does the work.</strong> On supported graphics, NVIDIA NVENC, AMD AMF or Intel Quick Sync encode H.264 or HEVC at 30, 60, 90 or 120 fps, with 120 on iPads with ProMotion.</li>
           <li><strong>Wi-Fi or USB.</strong> A cable takes over a running Wi-Fi session and can charge the iPad from a USB-C port. Unplug it and the stream goes back to Wi-Fi.</li>
-          <li><strong>Apple Pencil as a real pen.</strong> Windows receives pressure and tilt as Windows Ink, and Drawing mode ignores your palm on the canvas.</li>
+          <li><strong>Apple Pencil as a real pen.</strong> Windows receives pressure and tilt as Windows Ink, and Drawing mode ignores your palm on the canvas. The <a href="ipad-drawing-tablet-windows.html">drawing guide</a> sets up Clip Studio Paint, Krita and Photoshop.</li>
           <li><strong>Loss repair for real Wi-Fi.</strong> The iPad asks again for a missing packet right away, so one dropped packet rarely costs a frame.</li>
           <li><strong>PC audio.</strong> Sound plays on the iPad, and you can mute it without stopping the video.</li>
           <li><strong>Updates in one click.</strong> On Windows, <strong>Update now</strong> checks the download and installs it.</li>
@@ -300,8 +327,11 @@
         <a href="updates.html">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
         <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
         <a href="compatibility.html">Compatibility</a>
         <a href="alternatives.html" aria-current="page">Alternatives</a>
+        <a href="press.html">Press kit</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

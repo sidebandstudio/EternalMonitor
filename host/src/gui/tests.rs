@@ -1743,3 +1743,150 @@ fn only_warning_and_error_banners_need_the_user() {
     // Only for the pass that drew it.
     assert!(!drawn(None));
 }
+
+#[test]
+fn a_segmented_choice_keeps_its_pill_when_the_page_moves() {
+    #[derive(Clone, Copy)]
+    struct Place {
+        space_above: f32,
+        notice_above: bool,
+        space_left: f32,
+    }
+
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    let options = [(0, "Landscape"), (1, "Portrait")];
+    let top = Place {
+        space_above: 100.0,
+        notice_above: false,
+        space_left: 0.0,
+    };
+    let scrolled = Place {
+        space_above: 60.0,
+        ..top
+    };
+    let under_notice = Place {
+        notice_above: true,
+        ..top
+    };
+    let moved_right = Place {
+        space_left: 50.0,
+        ..top
+    };
+    let mut time = 0.0;
+    let mut pill_x = |place: Place, mut value: i32| -> f32 {
+        pill_x_a_second_later(&ctx, &mut time, |ui| {
+            if place.notice_above {
+                ui.label("Notice");
+            }
+            ui.add_space(place.space_above);
+            ui.horizontal(|ui| {
+                ui.add_space(place.space_left);
+                widgets::segmented(ui, "orientation", &mut value, &options);
+            });
+        })
+    };
+
+    let landscape = pill_x(top, 0);
+    pill_x(scrolled, 1);
+    let portrait = pill_x(scrolled, 1);
+    assert!(portrait > landscape);
+    assert_eq!(pill_x(top, 1), portrait);
+
+    pill_x(under_notice, 0);
+    pill_x(under_notice, 0);
+    assert_eq!(pill_x(top, 0), landscape);
+
+    assert_eq!(pill_x(moved_right, 0), landscape + 50.0);
+}
+
+#[test]
+fn a_segmented_pill_stays_in_the_control_when_an_option_goes_away() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    let with_auto = [(0, "Automatic"), (1, "Auto"), (2, "BGRA"), (3, "YUV420")];
+    let without_auto = [(0, "Automatic"), (2, "BGRA"), (3, "YUV420")];
+    let mut time = 0.0;
+    let mut pill_x = |options: &[(i32, &str)], mut value: i32| -> f32 {
+        pill_x_a_second_later(&ctx, &mut time, |ui| {
+            widgets::segmented(ui, "encoder-input", &mut value, options);
+        })
+    };
+
+    pill_x(&with_auto, 1);
+    pill_x(&with_auto, 3);
+    let once_auto_is_gone = pill_x(&without_auto, 3);
+    assert_eq!(once_auto_is_gone, pill_x(&without_auto, 3));
+}
+
+#[test]
+fn keyboard_focus_stays_on_its_segment_when_an_option_goes_away() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    let with_auto = [(0, "Automatic"), (1, "Auto"), (2, "BGRA"), (3, "YUV420")];
+    let without_auto = [(0, "Automatic"), (2, "BGRA"), (3, "YUV420")];
+    let mut value = 1;
+    let mut time = 0.0;
+    let mut press = |key: Option<egui::Key>, value: &mut i32| {
+        time += 1.0;
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let options: &[(i32, &str)] = if *value == 1 {
+            &with_auto
+        } else {
+            &without_auto
+        };
+        ctx.run_ui(input, |ui| {
+            widgets::segmented(ui, "encoder-input", value, options);
+        })
+        .drop_without_applying_deltas();
+    };
+
+    press(None, &mut value);
+    // Tab to Automatic, Auto, then BGRA, and choose it.
+    for _ in 0..3 {
+        press(Some(egui::Key::Tab), &mut value);
+    }
+    press(Some(egui::Key::Enter), &mut value);
+    assert_eq!(value, 2);
+    // Auto is gone, so BGRA moves into Auto's place. Enter again keeps BGRA.
+    press(None, &mut value);
+    press(Some(egui::Key::Enter), &mut value);
+    assert_eq!(value, 2);
+}
+
+fn pill_x_a_second_later(
+    ctx: &egui::Context,
+    time: &mut f64,
+    draw: impl FnMut(&mut egui::Ui),
+) -> f32 {
+    *time += 1.0;
+    let input = egui::RawInput {
+        time: Some(*time),
+        ..Default::default()
+    };
+    let output = ctx.run_ui(input, draw);
+    let x = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(r) if r.fill == SURFACE_HOVER => Some(r.rect.left()),
+            _ => None,
+        })
+        .expect("the selected pill is drawn");
+    output.drop_without_applying_deltas();
+    x
+}

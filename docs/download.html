@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -55,17 +64,30 @@
   <title data-i18n="download.title">Download EternalMonitor for Windows and iPad</title>
   <meta name="description" content="Get the EternalMonitor Windows installer and the iPad app from TestFlight. Free and open source. Tell us what you think." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/download.html">
+  <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
+  <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
+  <link rel="alternate" hreflang="ar" href="https://eternalmonitor.dev/ar/download.html">
+  <link rel="alternate" hreflang="zh-Hans" href="https://eternalmonitor.dev/zh-hans/download.html">
+  <link rel="alternate" hreflang="hi" href="https://eternalmonitor.dev/hi/download.html">
+  <link rel="alternate" hreflang="ru" href="https://eternalmonitor.dev/ru/download.html">
+  <link rel="alternate" hreflang="ja" href="https://eternalmonitor.dev/ja/download.html">
+  <link rel="alternate" hreflang="pt-BR" href="https://eternalmonitor.dev/pt-br/download.html">
+  <link rel="alternate" hreflang="fr" href="https://eternalmonitor.dev/fr/download.html">
+  <link rel="alternate" hreflang="de" href="https://eternalmonitor.dev/de/download.html">
+  <link rel="alternate" hreflang="ko" href="https://eternalmonitor.dev/ko/download.html">
+  <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/download.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="Download EternalMonitor">
-  <meta property="og:description" content="The Windows installer and the iPad TestFlight beta. Free and open source.">
+  <meta property="og:title" content="Download EternalMonitor for Windows and iPad" data-i18n-content="download.title">
+  <meta property="og:description" content="Get the EternalMonitor Windows installer and the iPad app from TestFlight. Free and open source. Tell us what you think." data-i18n-content="download.description">
+  <meta property="og:locale" content="en_US" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Download EternalMonitor">
-  <meta name="twitter:description" content="The Windows installer and the iPad TestFlight beta. Free and open source.">
+  <meta name="twitter:title" content="Download EternalMonitor for Windows and iPad" data-i18n-content="download.title">
+  <meta name="twitter:description" content="Get the EternalMonitor Windows installer and the iPad app from TestFlight. Free and open source. Tell us what you think." data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -74,6 +96,31 @@
   <link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": "https://eternalmonitor.dev/#app",
+    "name": "EternalMonitor",
+    "url": "https://eternalmonitor.dev/",
+    "operatingSystem": "Windows 10 (1809 or later), Windows 11, iPadOS 17 or later",
+    "applicationCategory": "UtilitiesApplication",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "softwareVersion": "0.3.6",
+    "downloadUrl": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe",
+    "releaseNotes": "https://eternalmonitor.dev/updates.html",
+    "license": "https://github.com/sidebandstudio/EternalMonitor/blob/main/LICENSE",
+    "author": {
+      "@type": "Organization",
+      "name": "Sideband Studio",
+      "url": "https://sideband.studio"
+    }
+  }
+  </script>
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="common.skip">Skip to content</a>
@@ -161,9 +208,11 @@
         </div>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="common.req.windows">Windows 10 (1809 or later) or 11, 64-bit</li>
+          <li data-i18n="common.req.secondScreen">Second screen is built for Windows 11 and only works on some Windows 10 PCs</li>
           <li data-i18n="common.req.gpu">NVIDIA, AMD or Intel graphics</li>
           <li data-i18n="download.usb">For USB: Apple's free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app, open while you stream (Windows 10 22H2 or 11)</li>
         </ul>
+        <p class="channel-note win10-note" data-i18n="download.win10.note">Using Windows 10? Mirroring works fully. Second screen uses a display driver built for Windows 11, so on Windows 10 it only works on some PCs, and not every time. You can still try it, and if it can't start, EternalMonitor mirrors your screen instead. If Second screen doesn't work for you, contact us by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>, and we'll still help as much as we can.</p>
         <div class="dl-actions">
           <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe" id="download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="common.downloadWindows">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>
@@ -189,15 +238,17 @@
       <article class="card dl-card" id="windows-beta">
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="assets/platform-windows-night.webp" srcset="assets/platform-windows-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <h2>Windows</h2>
-          <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
+          <h2>Windows <span class="visually-hidden" data-i18n="download.beta.badge">Beta</span></h2>
+          <span class="badge badge-accent" aria-hidden="true" data-i18n="download.beta.badge">Beta</span>
         </div>
         <p class="channel-note" data-i18n="download.beta.note">Beta: the newest fixes, built every night. For testing; you can go back to Stable anytime.</p>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="common.req.windows">Windows 10 (1809 or later) or 11, 64-bit</li>
+          <li data-i18n="common.req.secondScreen">Second screen is built for Windows 11 and only works on some Windows 10 PCs</li>
           <li data-i18n="common.req.gpu">NVIDIA, AMD or Intel graphics</li>
           <li data-i18n="download.usb">For USB: Apple's free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app, open while you stream (Windows 10 22H2 or 11)</li>
         </ul>
+        <p class="channel-note win10-note" data-i18n="download.win10.note">Using Windows 10? Mirroring works fully. Second screen uses a display driver built for Windows 11, so on Windows 10 it only works on some PCs, and not every time. You can still try it, and if it can't start, EternalMonitor mirrors your screen instead. If Second screen doesn't work for you, contact us by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>, and we'll still help as much as we can.</p>
         <div class="dl-actions">
           <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/beta/EternalMonitor-Setup-beta.exe" id="beta-download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="download.beta.download">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>
@@ -241,7 +292,7 @@
                   </ul>
         <div class="dl-actions">
           <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">Join the TestFlight beta</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">Current TestFlight build: <span data-ipad-version>v0.3.4, build 698</span>. Open to everyone.</p>
+          <p class="dl-meta" data-i18n="download.ipad.build">Current TestFlight build: <span data-ipad-version>v0.3.6, build 1074</span>. Open to everyone.</p>
         </div>
         <ol class="install-steps" aria-label="How to install on the iPad" data-i18n-aria-label="download.ipad.stepsLabel">
           <li data-i18n="download.ipad.step1">Install <strong>TestFlight</strong> from the App Store on your iPad.</li>
@@ -314,7 +365,7 @@
             </div>
           </div>
 
-          <form id="feedback-form" action="mailto:hello@sideband.studio" method="post" enctype="text/plain" data-release="Windows v0.3.6 · iPad v0.3.4, TestFlight build 698">
+          <form id="feedback-form" action="mailto:hello@sideband.studio" method="post" enctype="text/plain" data-release="Windows v0.3.6 · iPad v0.3.6, TestFlight build 1074">
             <fieldset class="field">
               <legend data-i18n="download.form.kind">What is it about?</legend>
               <div class="chips">
@@ -415,8 +466,11 @@ xcodegen generate
         <a href="updates.html" data-i18n="nav.updates">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">Setup guide</a>
         <a href="ipad-second-monitor-windows.html" data-i18n="footer.guide">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">Drawing guide</a>
+        <a href="sidecar-for-windows.html" data-i18n="footer.sidecar">Sidecar alternative</a>
         <a href="compatibility.html" data-i18n="footer.compatibility">Compatibility</a>
         <a href="alternatives.html" data-i18n="footer.alternatives">Alternatives</a>
+        <a href="press.html" data-i18n="footer.press">Press kit</a>
         <a href="privacy.html" data-i18n="footer.privacy">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

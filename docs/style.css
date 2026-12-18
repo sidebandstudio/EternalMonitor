@@ -907,6 +907,8 @@ small { font-size: 0.875rem; }
 .channel-switch a[aria-current] { background: var(--text); color: var(--bg); }
 .no-js .channel-switch { display: none; }
 .channel-note { margin-top: 14px; color: var(--muted); }
+/* Windows 10's Second screen note under the requirements, at the list's size. */
+.win10-note { margin-top: 10px; font-size: 0.875rem; line-height: 1.55; }
 /* On Stable, a handwritten note beside the switch with an arrow to Beta. The
    arrow's ink is a filled outline (the pen's width varies); a mask along its
    centre line draws it in once, then the two strokes of the head. Beta hides
@@ -1561,6 +1563,36 @@ html.js .reveal.visible { opacity: 1; transform: none; }
 }
 .guide-clip { max-width: 760px; }
 .guide-films { padding-bottom: clamp(16px, 3vw, 32px); }
+
+/* Comparison tables: one line per app or feature, scrolling sideways inside
+   their own box on narrow screens so the page never does. */
+.table-scroll {
+  margin-top: 20px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compare-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.compare-table th, .compare-table td { padding: 12px 16px; text-align: start; vertical-align: top; }
+.compare-table thead th { font-weight: 500; color: var(--text); border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
+.compare-table tbody th { font-weight: 500; color: var(--text); white-space: nowrap; }
+.compare-table td { color: var(--muted); }
+/* The many-column table keeps readable cells and scrolls; a two-column one
+   wraps to fit a phone. */
+.compare-table.wide td { min-width: 9em; }
+@media (max-width: 600px) {
+  .compare-table:not(.wide) th, .compare-table:not(.wide) td { padding: 10px 12px; }
+  .compare-table:not(.wide) tbody th { white-space: normal; }
+}
+@media (max-width: 360px) {
+  .compare-table:not(.wide) th, .compare-table:not(.wide) td { padding: 8px; }
+}
+.compare-table tbody tr + tr > * { border-top: 1px solid var(--border); }
+.compare-table .ours > * { background: rgba(var(--accent-rgb), 0.06); }
+.compare-table .ours th { color: var(--accent); }
+.policy .post .table-note { margin-top: 12px; font-size: 0.875rem; color: var(--faint); }
 
 /* --- Discord link and the "Built by engineers from" strip ------------------------
    Kept in one block at the end of the file. The Discord link reuses .nav-link. The

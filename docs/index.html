@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,25 +56,38 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
   <script src="i18n.js" async></script>
-  <title data-i18n="index.title">EternalMonitor: your iPad as a second screen for your Windows PC</title>
+  <title data-i18n="index.title">EternalMonitor: free iPad second monitor for Windows</title>
   <meta name="description" content="Mirror your Windows PC or add the iPad as a real second screen, over USB or Wi-Fi. Apple Pencil, touch and keyboard go back to the PC. Free and open source." data-i18n-content="index.description">
   <link rel="canonical" href="https://eternalmonitor.dev/">
+  <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/">
+  <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/">
+  <link rel="alternate" hreflang="ar" href="https://eternalmonitor.dev/ar/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://eternalmonitor.dev/zh-hans/">
+  <link rel="alternate" hreflang="hi" href="https://eternalmonitor.dev/hi/">
+  <link rel="alternate" hreflang="ru" href="https://eternalmonitor.dev/ru/">
+  <link rel="alternate" hreflang="ja" href="https://eternalmonitor.dev/ja/">
+  <link rel="alternate" hreflang="pt-BR" href="https://eternalmonitor.dev/pt-br/">
+  <link rel="alternate" hreflang="fr" href="https://eternalmonitor.dev/fr/">
+  <link rel="alternate" hreflang="de" href="https://eternalmonitor.dev/de/">
+  <link rel="alternate" hreflang="ko" href="https://eternalmonitor.dev/ko/">
+  <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="EternalMonitor: your iPad as a second screen for Windows">
-  <meta property="og:description" content="Mirror your PC or add a real second screen, over USB or Wi-Fi. Pencil, touch and keyboard go back to the PC. Free and open source.">
+  <meta property="og:title" content="EternalMonitor: free iPad second monitor for Windows" data-i18n-content="index.title">
+  <meta property="og:description" content="Mirror your Windows PC or add the iPad as a real second screen, over USB or Wi-Fi. Apple Pencil, touch and keyboard go back to the PC. Free and open source." data-i18n-content="index.description">
+  <meta property="og:locale" content="en_US" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="EternalMonitor">
-  <meta name="twitter:description" content="Your iPad as a second screen for your Windows PC. Free and open source.">
+  <meta name="twitter:description" content="Mirror your Windows PC or add the iPad as a real second screen, over USB or Wi-Fi. Apple Pencil, touch and keyboard go back to the PC. Free and open source." data-i18n-content="index.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -77,14 +99,155 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "EternalMonitor",
-    "operatingSystem": "Windows, iPadOS",
-    "applicationCategory": "UtilitiesApplication",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-    "license": "https://github.com/sidebandstudio/EternalMonitor/blob/main/LICENSE",
-    "url": "https://eternalmonitor.dev/",
-    "author": { "@type": "Organization", "name": "Sideband Studio", "url": "https://sideband.studio", "email": "hello@sideband.studio" }
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://eternalmonitor.dev/#site",
+        "name": "EternalMonitor",
+        "url": "https://eternalmonitor.dev/",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "Organization",
+        "@id": "https://eternalmonitor.dev/#org",
+        "name": "Sideband Studio",
+        "url": "https://sideband.studio",
+        "email": "hello@sideband.studio",
+        "sameAs": [
+          "https://github.com/sidebandstudio",
+          "https://discord.gg/Xc7NykBZ6z"
+        ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://eternalmonitor.dev/#app",
+        "name": "EternalMonitor",
+        "description": "Use an iPad as a second monitor, a mirror or a pen display for a Windows PC, over USB or Wi-Fi. Apple Pencil, touch and keyboard go back to the PC. Free and open source.",
+        "url": "https://eternalmonitor.dev/",
+        "image": "https://eternalmonitor.dev/assets/og.png",
+        "screenshot": [
+          "https://eternalmonitor.dev/assets/demos/second-screen.webp",
+          "https://eternalmonitor.dev/assets/demos/pencil.webp",
+          "https://eternalmonitor.dev/assets/ipad-app.webp"
+        ],
+        "operatingSystem": "Windows 10 (1809 or later), Windows 11, iPadOS 17 or later",
+        "applicationCategory": "UtilitiesApplication",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "isAccessibleForFree": true,
+        "license": "https://github.com/sidebandstudio/EternalMonitor/blob/main/LICENSE",
+        "downloadUrl": "https://eternalmonitor.dev/download.html",
+        "releaseNotes": "https://eternalmonitor.dev/updates.html",
+        "featureList": [
+          "Second screen that extends the Windows desktop onto an iPad",
+          "Mirror a Windows screen on an iPad",
+          "USB cable or Wi-Fi",
+          "Apple Pencil pressure and tilt as Windows Ink, with palm rejection",
+          "Hardware encoding on supported NVIDIA, AMD and Intel graphics",
+          "Up to 120 fps on iPads with ProMotion",
+          "PC audio on the iPad",
+          "11 languages"
+        ],
+        "sameAs": [
+          "https://github.com/sidebandstudio/EternalMonitor"
+        ],
+        "author": {
+          "@id": "https://eternalmonitor.dev/#org"
+        },
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Extend your desktop",
+        "description": "In the Windows app, the pointer picks Second screen. The iPad in front of the monitor stops mirroring and becomes a second display, and a reference sheet of night paintings is dragged off the monitor onto it, where it stays.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/second-screen.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/second-screen.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Pair with a QR code",
+        "description": "In the Windows app, the pointer clicks QR code and the Scan to connect dialog opens. On the iPad, a finger taps Scan QR code, the camera finds the code on the PC's screen, and the iPad starts showing the PC while the Windows app says it is streaming to the iPad Pro over Wi-Fi.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/pair.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/pair.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Fit or fill the iPad",
+        "description": "The iPad app shows a PC picture with bars above and below, a finger taps the picture button and it fills the screen, then fits again.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/fit.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/fit.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Your graphics card does the work",
+        "description": "The Windows app's Performance page on three PCs in turn, one with an NVIDIA, one with an AMD and one with an Intel graphics card, each encoding its own stream.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/performance.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/performance.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Apple Pencil, with pressure and tilt",
+        "description": "The iPad app shows the PC's painting full screen. An Apple Pencil paints blades of grass that swell where it presses and thin where it lifts, then tilts over to shade moonlight on the water.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/pencil.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/pencil.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Send feedback from the app",
+        "description": "In the Windows app, Send feedback opens a panel, Something I like is picked and a short note is typed, then Open in my email app is clicked and the app says the email app should open with the message ready.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/feedback.webp",
+        "contentUrl": "https://eternalmonitor.dev/assets/demos/feedback.mp4",
+        "uploadDate": "2026-10-30",
+        "duration": "PT8S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "name": "Pair an iPad with a Windows PC in EternalMonitor",
+        "description": "On the iPad, the PC's address is typed in, the six-digit pairing code from the PC is entered once, and the PC's picture appears over Wi-Fi.",
+        "thumbnailUrl": "https://eternalmonitor.dev/assets/connect-clip-poster.jpg",
+        "contentUrl": "https://eternalmonitor.dev/assets/connect-clip.mp4",
+        "uploadDate": "2026-10-23",
+        "duration": "PT17S",
+        "publisher": {
+          "@id": "https://eternalmonitor.dev/#org"
+        }
+      }
+    ]
   }
   </script>
 </head>
@@ -157,13 +320,13 @@
           <div class="rig-fit">
           <div class="rig">
             <div class="rig-laptop" aria-hidden="true">
-              <img class="scr on" data-for="second usb" src="assets/hero/laptop-second-usb.webp" srcset="assets/hero/laptop-second-usb.webp 539w, assets/hero/laptop-second-usb@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" fetchpriority="high" alt="">
+              <img class="scr on" data-for="second usb" src="assets/hero/laptop-second-usb.webp" srcset="assets/hero/laptop-second-usb.webp 539w, assets/hero/laptop-second-usb@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" fetchpriority="high" alt="The EternalMonitor app on a Windows laptop, streaming its second screen to an iPad over USB" data-i18n-alt="index.alt.heroLaptop">
               <img class="scr" data-for="mirror usb" data-src="assets/hero/laptop-mirror-usb.webp" data-srcset="assets/hero/laptop-mirror-usb.webp 539w, assets/hero/laptop-mirror-usb@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
               <img class="scr" data-for="second wifi" data-src="assets/hero/laptop-second-wifi.webp" data-srcset="assets/hero/laptop-second-wifi.webp 539w, assets/hero/laptop-second-wifi@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
               <img class="scr" data-for="mirror wifi" data-src="assets/hero/laptop-mirror-wifi.webp" data-srcset="assets/hero/laptop-mirror-wifi.webp 539w, assets/hero/laptop-mirror-wifi@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
             </div>
             <div class="rig-ipad" aria-hidden="true">
-              <img class="scr on" data-for="second" src="assets/hero/ipad-second.webp" srcset="assets/hero/ipad-second.webp 446w, assets/hero/ipad-second@2x.webp 892w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="892" height="616" decoding="async" alt="">
+              <img class="scr on" data-for="second" src="assets/hero/ipad-second.webp" srcset="assets/hero/ipad-second.webp 446w, assets/hero/ipad-second@2x.webp 892w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="892" height="616" decoding="async" alt="An iPad used as a second monitor for a Windows PC, showing a reference sheet" data-i18n-alt="index.alt.heroIpad">
               <span class="scr mirror" data-for="mirror">
                 <img class="scr" data-for="usb" data-src="assets/hero/laptop-mirror-usb.webp" data-srcset="assets/hero/laptop-mirror-usb.webp 539w, assets/hero/laptop-mirror-usb@2x.webp 1078w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="1078" height="593" alt="">
                 <img class="scr" data-for="wifi" data-src="assets/hero/laptop-mirror-wifi.webp" data-srcset="assets/hero/laptop-mirror-wifi.webp 539w, assets/hero/laptop-mirror-wifi@2x.webp 1078w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="1078" height="593" alt="">
@@ -223,9 +386,9 @@
         <div class="bento reveal">
           <article class="demo demo-w4" aria-labelledby="d-second-screen">
             <div class="demo-media">
-              <picture class="demo-poster">
+              <picture class="demo-poster" aria-hidden="true">
                 <source media="(max-width: 600px)" srcset="assets/demos/second-screen-m.webp" width="728" height="1040">
-                <img src="assets/demos/second-screen.webp" width="1480" height="1040" alt="" loading="lazy" decoding="async">
+                <img src="assets/demos/second-screen.webp" width="1480" height="1040" alt="An iPad in front of a Windows monitor, used as a second screen with a window dragged onto it" data-i18n-alt="index.alt.secondScreen" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.secondScreen.label" muted loop playsinline preload="none" width="1480" height="1040" aria-label="Film: in the Windows app, the pointer picks Second screen. The iPad in front of the monitor stops mirroring and becomes a second display, and a reference sheet of night paintings is dragged off the monitor onto it, where it stays.">
                 <source media="(max-width: 600px)" src="assets/demos/second-screen-m.webm" type='video/webm; codecs="vp9"'>
@@ -236,13 +399,13 @@
             </div>
             <div class="demo-foot">
               <h3 id="d-second-screen" data-i18n="index.film.secondScreen.title">Extend your desktop</h3>
-              <a class="demo-more" href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#step-5-use-the-ipad-as-a-second-screen-optional" aria-label="Explore the second screen" data-i18n-aria-label="index.film.secondScreen.more" target="_blank" rel="noopener" data-i18n="index.films.explore">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
+              <a class="demo-more" href="ipad-second-monitor-windows.html#extend-or-mirror" aria-label="Explore the second screen" data-i18n-aria-label="index.film.secondScreen.more" data-i18n="index.films.explore">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
             </div>
           </article>
           <article class="demo demo-w2" aria-labelledby="d-pair">
             <div class="demo-media">
-              <picture class="demo-poster">
-                <img src="assets/demos/pair.webp" width="728" height="1040" alt="" loading="lazy" decoding="async">
+              <picture class="demo-poster" aria-hidden="true">
+                <img src="assets/demos/pair.webp" width="728" height="1040" alt="The EternalMonitor iPad app scanning the QR code on a Windows PC's screen to connect" data-i18n-alt="index.alt.pair" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.pair.label" muted loop playsinline preload="none" width="728" height="1040" aria-label="Film: in the Windows app, the pointer clicks QR code and the Scan to connect dialog opens. On the iPad, a finger taps Scan QR code, the camera finds the code on the PC's screen, and the iPad starts showing the PC while the Windows app says it is streaming to the iPad Pro over Wi-Fi.">
                 <source src="assets/demos/pair.webm" type='video/webm; codecs="vp9"'>
@@ -256,8 +419,8 @@
           </article>
           <article class="demo demo-w2" aria-labelledby="d-fit">
             <div class="demo-media">
-              <picture class="demo-poster">
-                <img src="assets/demos/fit.webp" width="728" height="1040" alt="" loading="lazy" decoding="async">
+              <picture class="demo-poster" aria-hidden="true">
+                <img src="assets/demos/fit.webp" width="728" height="1040" alt="The EternalMonitor iPad app switching the PC picture between Fit and Fill" data-i18n-alt="index.alt.fit" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.fit.label" muted loop playsinline preload="none" width="728" height="1040" aria-label="Film: the iPad app shows a PC picture with bars above and below, a finger taps the picture button and it fills the screen, then fits again.">
                 <source src="assets/demos/fit.webm" type='video/webm; codecs="vp9"'>
@@ -271,9 +434,9 @@
           </article>
           <article class="demo demo-w4" aria-labelledby="d-performance">
             <div class="demo-media">
-              <picture class="demo-poster">
+              <picture class="demo-poster" aria-hidden="true">
                 <source media="(max-width: 600px)" srcset="assets/demos/performance-m.webp" width="728" height="1040">
-                <img src="assets/demos/performance.webp" width="1480" height="1040" alt="" loading="lazy" decoding="async">
+                <img src="assets/demos/performance.webp" width="1480" height="1040" alt="The EternalMonitor Windows app's Performance page, encoding on NVIDIA, AMD and Intel graphics" data-i18n-alt="index.alt.performance" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.performance.label" muted loop playsinline preload="none" width="1480" height="1040" aria-label="Film: the Windows app's Performance page on three PCs in turn, one with an NVIDIA, one with an AMD and one with an Intel graphics card, each encoding its own stream.">
                 <source media="(max-width: 600px)" src="assets/demos/performance-m.webm" type='video/webm; codecs="vp9"'>
@@ -289,9 +452,9 @@
           </article>
           <article class="demo demo-w3" aria-labelledby="d-pencil">
             <div class="demo-media">
-              <picture class="demo-poster">
+              <picture class="demo-poster" aria-hidden="true">
                 <source media="(max-width: 600px)" srcset="assets/demos/pencil-m.webp" width="728" height="1040">
-                <img src="assets/demos/pencil.webp" width="1104" height="1040" alt="" loading="lazy" decoding="async">
+                <img src="assets/demos/pencil.webp" width="1104" height="1040" alt="An iPad showing a Windows painting, with Apple Pencil strokes that change width with pressure" data-i18n-alt="index.alt.pencil" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.pencil.label" muted loop playsinline preload="none" width="1104" height="1040" aria-label="Film: the iPad app shows the PC's painting full screen. An Apple Pencil paints blades of grass that swell where it presses and thin where it lifts, then tilts over to shade moonlight on the water.">
                 <source media="(max-width: 600px)" src="assets/demos/pencil-m.webm" type='video/webm; codecs="vp9"'>
@@ -302,14 +465,14 @@
             </div>
             <div class="demo-foot">
               <h3 id="d-pencil" data-i18n="index.film.pencil.title">Apple Pencil, with pressure and tilt</h3>
-              <a class="demo-more" href="https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/pencil-drawing.md" aria-label="Explore Apple Pencil drawing" data-i18n-aria-label="index.film.pencil.more" target="_blank" rel="noopener" data-i18n="index.films.explore">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
+              <a class="demo-more" href="ipad-drawing-tablet-windows.html" aria-label="Explore Apple Pencil drawing" data-i18n-aria-label="index.film.pencil.more" data-i18n="index.films.explore">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
             </div>
           </article>
           <article class="demo demo-w3" aria-labelledby="d-feedback">
             <div class="demo-media">
-              <picture class="demo-poster">
+              <picture class="demo-poster" aria-hidden="true">
                 <source media="(max-width: 600px)" srcset="assets/demos/feedback-m.webp" width="728" height="1040">
-                <img src="assets/demos/feedback.webp" width="1104" height="1040" alt="" loading="lazy" decoding="async">
+                <img src="assets/demos/feedback.webp" width="1104" height="1040" alt="The EternalMonitor Windows app's Send feedback panel with a note typed in" data-i18n-alt="index.alt.feedback" loading="lazy" decoding="async">
               </picture>
               <video class="demo-film" data-i18n-aria-label="index.film.feedback.label" muted loop playsinline preload="none" width="1104" height="1040" aria-label="Film: in the Windows app, Send feedback opens a panel, Something I like is picked and a short note is typed, then Open in my email app is clicked and the app says the email app should open with the message ready.">
                 <source media="(max-width: 600px)" src="assets/demos/feedback-m.webm" type='video/webm; codecs="vp9"'>
@@ -396,6 +559,7 @@
             <p data-i18n="index.get.windowsText">It isn't code-signed yet, so Windows asks before it runs.</p>
             <ul class="specs">
               <li data-i18n="common.req.windows">Windows 10 (1809 or later) or 11, 64-bit</li>
+              <li data-i18n="common.req.secondScreen">Second screen is built for Windows 11 and only works on some Windows 10 PCs</li>
               <li data-i18n="common.req.gpu">NVIDIA, AMD or Intel graphics</li>
               <li data-i18n="index.get.usb">For USB: Apple's free <strong>Apple Devices</strong> app (Windows 10 22H2 or 11)</li>
             </ul>
@@ -454,7 +618,15 @@
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB or Wi-Fi?</summary>
-            <div><p data-i18n="index.faq.usb.a">Wi-Fi to start. A cable gives a steadier picture and charges the iPad; it needs Apple's free Apple Devices app open on the PC (Windows 10 22H2 or 11).</p></div>
+            <div><p data-i18n="index.faq.usb.a">Wi-Fi to start. A cable gives a steadier picture and can charge the iPad; it needs Apple's free Apple Devices app open on the PC (Windows 10 22H2 or 11).</p></div>
+          </details>
+          <details>
+            <summary data-i18n="index.faq.compare.q">How does it compare with Sidecar, Duet Display or spacedesk?</summary>
+            <div><p data-i18n="index.faq.compare.a">Apple's Sidecar needs a Mac; <a href="sidecar-for-windows.html">here is how it compares with EternalMonitor</a>. For Duet Display, spacedesk and the other Windows options, see <a href="alternatives.html">the comparison</a>.</p></div>
+          </details>
+          <details>
+            <summary data-i18n="index.faq.draw.q">Can I draw in my art app?</summary>
+            <div><p data-i18n="index.faq.draw.a">Yes. Apple Pencil reaches Windows as a Windows Ink pen, with pressure and tilt, so art apps that read Windows Ink can use it. The <a href="ipad-drawing-tablet-windows.html">drawing guide</a> shows the setting in Clip Studio Paint, Krita and Photoshop.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">Is the stream encrypted?</summary>
@@ -503,8 +675,11 @@
         <a href="updates.html" data-i18n="nav.updates">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">Setup guide</a>
         <a href="ipad-second-monitor-windows.html" data-i18n="footer.guide">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">Drawing guide</a>
+        <a href="sidecar-for-windows.html" data-i18n="footer.sidecar">Sidecar alternative</a>
         <a href="compatibility.html" data-i18n="footer.compatibility">Compatibility</a>
         <a href="alternatives.html" data-i18n="footer.alternatives">Alternatives</a>
+        <a href="press.html" data-i18n="footer.press">Press kit</a>
         <a href="privacy.html" data-i18n="footer.privacy">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

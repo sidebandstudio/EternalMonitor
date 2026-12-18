@@ -23,7 +23,14 @@
    links, versions and code stay in the HTML. The page's English is kept the
    first time an element is translated and put back from there, so English
    never needs a download. scripts/site_i18n.py checks every language file
-   against docs/i18n/en.json, and en.json against the HTML. */
+   against docs/i18n/en.json, and en.json against the HTML.
+
+   docs/<code>/index.html and docs/<code>/download.html are those pages
+   already in one language, written by scripts/site_pages.py so search engines
+   find every language. Their <html> has data-page-lang: the bootstrap loads
+   nothing and saves nothing there, the switcher's links go to the same page
+   in the other languages (saving the choice), and the strings load in the
+   background only for the text docs/script.js writes. */
 (function () {
   'use strict';
 
@@ -38,9 +45,10 @@
   var root = document.documentElement;
   var boot = window.emLang || { lang: 'en' };
   var translated = !!boot.translated;
+  var fixed = !!boot.fixed;  // a page written in one language (see above)
   var save = function (lang) { try { localStorage.setItem(STORE, lang); } catch (e) {} };
 
-  var current = 'en';  // the language the page shows
+  var current = fixed ? boot.lang : 'en';  // the language the page shows
   var latest = 0;      // the newest request; answers to older ones are dropped
   var cache = {};
   var remember = function (lang, strings) {
@@ -49,7 +57,7 @@
     return strings;
   };
   var load = function (lang) {
-    return cache[lang] || remember(lang, fetch('i18n/' + lang + '.json')
+    return cache[lang] || remember(lang, fetch('/i18n/' + lang + '.json')
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }));
   };
   if (boot.strings) remember(boot.lang, boot.strings);
@@ -215,10 +223,26 @@
   };
 
   /* --- The switcher ---------------------------------------------------------- */
+  // On a fixed page: this page in another language, from its hreflang links
+  // (only the path, so a copy of the site served elsewhere stays there), with
+  // the page's own query (?channel=beta) and hash.
+  var pageIn = function (lang) {
+    var link = document.querySelector('link[rel="alternate"][hreflang="' + lang + '"]');
+    var query = new URLSearchParams(window.location.search);
+    query.delete('lang');
+    var search = query.toString();
+    return (link ? new URL(link.href).pathname : '/') + (search ? '?' + search : '') + window.location.hash;
+  };
+
   var wire = function () {
     var box = document.querySelector('[data-lang]');
     var english = document.querySelector('[data-lang-english]');
-    if (english) {
+    if (english && fixed) {
+      english.href = pageIn('en');
+      // The address may have changed since (Beta picked, a new hash), so the
+      // link is brought up to date as it is followed.
+      english.addEventListener('click', function () { english.href = pageIn('en'); save('en'); });
+    } else if (english) {
       english.addEventListener('click', function (e) { e.preventDefault(); choose('en'); });
     }
     if (!box) return;
@@ -230,7 +254,7 @@
       url.searchParams.set('lang', l[0]);
       var li = document.createElement('li');
       var a = document.createElement('a');
-      a.href = url.pathname + url.search + url.hash;
+      a.href = fixed ? pageIn(l[0]) : url.pathname + url.search + url.hash;
       a.lang = l[0];
       a.hreflang = l[0];
       a.textContent = l[1];
@@ -258,9 +282,18 @@
     menu.addEventListener('click', function (e) {
       var a = e.target.closest('a[data-lang-code]');
       if (!a) return;
+      var lang = a.getAttribute('data-lang-code');
+      if (fixed) {
+        // The link goes to the page in that language, with the address as it
+        // is now; the choice is saved for the English-only pages and the next
+        // visit.
+        a.href = pageIn(lang);
+        save(lang);
+        if (lang !== current) return;
+      }
       e.preventDefault();
       close(true);
-      choose(a.getAttribute('data-lang-code'));
+      if (!fixed) choose(lang);
     });
     menu.addEventListener('keydown', function (e) {
       var i = links.indexOf(document.activeElement);
@@ -278,7 +311,11 @@
   };
 
   domReady.then(wire);
-  if (boot.strings) {
+  if (fixed) {
+    // The page is in its language already; the strings are for script.js,
+    // which redraws its text on em:language.
+    Promise.all([load(boot.lang), domReady]).then(function (r) { show(boot.lang, r[0]); }, function () {});
+  } else if (boot.strings) {
     var first = request(boot.lang, boot.strings);
     // The bootstrap's 3 s limit, or its strings failing: English, and an
     // answer that comes in later is dropped.

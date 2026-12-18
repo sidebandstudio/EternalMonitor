@@ -11,6 +11,15 @@
        docs/i18n.js explains; every page has this same script. */
     (function () {
       var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
       var match = function (tag) {
         var p = String(tag || '').toLowerCase().split(/[-_]/);
         // Traditional Chinese has no translation: null means English.
@@ -47,7 +56,7 @@
         root.dir = 'ltr';
       };
       boot.timer = setTimeout(english, 3000);
-      boot.strings = fetch('i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
       boot.strings.catch(english);
     })();
   </script>
@@ -193,6 +202,13 @@
           <p class="do"><strong>What to do:</strong> in Windows <strong>Settings</strong>, open <strong>System</strong>, then <strong>Display</strong>, select the iPad's screen and pick a larger <strong>Display resolution</strong> if one is listed. If none is, use <strong>Mirror my screen</strong> for now.</p>
         </article>
 
+        <article class="issue" id="second-screen-windows-10">
+          <h3><a href="#second-screen-windows-10">Second screen only works on some Windows 10 PCs</a></h3>
+          <p>The display driver that Second screen uses is built for Windows 11. On Windows 10 it starts on some PCs, not on others, and on some only at times. When it doesn't start, the PC window says <strong>Second screen needs Windows 11, so the iPad shows your main screen instead</strong>, and the iPad mirrors your main screen.</p>
+          <p class="do"><strong>What to do:</strong> if your PC can run Windows 11, update in <strong>Settings</strong>, <strong>Windows Update</strong>. Otherwise use <strong>Mirror my screen</strong>, which works on Windows 10. To see your version, open <strong>Settings</strong>, <strong>System</strong>, <strong>About</strong>.</p>
+          <p>If Second screen doesn't work for you, contact us by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>, and we'll still help as much as we can.</p>
+        </article>
+
         <article class="issue" id="second-screen-fails">
           <h3><a href="#second-screen-fails">The second screen doesn't start on some PCs</a></h3>
           <p>The PC window then says <strong>The second screen couldn't start, so your main screen is mirrored</strong>, and a second line says why.</p>
@@ -265,7 +281,7 @@
         <article class="issue" id="clip-studio-paint">
           <h3><a href="#clip-studio-paint">Clip Studio Paint needs one setting</a></h3>
           <p>Without it, pressure doesn't work.</p>
-          <p class="do"><strong>What to do:</strong> in Clip Studio Paint choose <strong>Preferences</strong>, then <strong>Tablet</strong>, then <strong>Tablet PC</strong>. The <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/pencil-drawing.md" target="_blank" rel="noopener">drawing guide</a> has the details.</p>
+          <p class="do"><strong>What to do:</strong> in Clip Studio Paint choose <strong>Preferences</strong>, then <strong>Tablet</strong>, then <strong>Tablet PC</strong>. The <a href="ipad-drawing-tablet-windows.html#clip-studio-paint">drawing guide</a> has the details.</p>
         </article>
 
         <article class="issue" id="stroke-stops">
@@ -284,11 +300,15 @@
       <nav class="footer-links" aria-label="Footer">
         <a href="./">Home</a>
         <a href="download.html">Download</a>
+        <a href="known-issues.html" aria-current="page">Known issues</a>
         <a href="updates.html">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
         <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
         <a href="compatibility.html">Compatibility</a>
         <a href="alternatives.html">Alternatives</a>
+        <a href="press.html">Press kit</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
         <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>

@@ -184,6 +184,7 @@ impl AnalyzerApp {
                         let before = draft.kind;
                         widgets::segmented(
                             ui,
+                            "feedback-kind",
                             &mut draft.kind,
                             &[
                                 (Kind::Problem, Kind::Problem.label()),
