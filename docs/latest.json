@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "windows": {
-    "version": "0.3.6",
-    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe",
-    "sha256": "10f24605c41224626626cd5043cf64078468e080a96b4a899f02c8a3a1b40149",
-    "note": "Adds Portrait for the second screen, shows a picture when mirroring a screen turned to Portrait, and sends diagnostics to EternalMonitor's new support address."
+    "version": "0.3.7",
+    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.7/EternalMonitor-Setup.exe",
+    "sha256": "acada1f209e1a96ec13443e240081ba67454f049020d777d27b87ad4eebf2792",
+    "note": "Close the window and keep streaming. Right-click the icon near the clock to switch screens, stop or restart. This update also improves connections and keeps paired iPads when settings change."
   },
   "ipad": {
     "version": "0.3.6",
