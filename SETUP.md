@@ -66,10 +66,17 @@ it again, click **Run setup again** in **Settings**. **Language** in
 **Settings** changes the language at any time.
 
 The window then says **Ready for your iPad**. Keep EternalMonitor running while
-you use the iPad. Closing the window keeps it running in the system tray. To
-quit, right-click its tray icon and choose **Quit EternalMonitor**. To have
-closing the window quit instead, turn off **Keep running in the system tray**
-in **Settings**.
+you use the iPad. You can close the window and keep your iPad connected.
+
+Click the EternalMonitor icon near the clock to reopen the window. If the
+icon is hidden, click the up arrow first. Right-click the icon to switch
+between **Mirror my screen** and **Second screen**, or to restart the stream.
+
+<img src="docs/assets/windows-tray.png" width="334" alt="The Windows tray shows a connected iPad, Second screen selected and a separate Stop button.">
+
+- **Stop** disconnects the iPad. Choose **Start** when you want to connect again.
+- **Quit** exits EternalMonitor. To exit every time you close the window,
+  turn off **Keep running in the system tray** in **Settings**.
 
 To open it later, use the desktop shortcut or search for **EternalMonitor** in
 the Start menu. To have it open whenever you sign in to Windows, go to

@@ -342,7 +342,7 @@ pub enum SupervisorCommand {
     Stop,
     /// Start a fresh pipeline from Stopped/Failed.
     Start,
-    /// Start only if the header click hasn't been superseded by an attempt.
+    /// Start only if no start attempt or Stop has superseded the click.
     /// A superseded Restart still resets the failure budget.
     StartFromHeader {
         restart: bool,

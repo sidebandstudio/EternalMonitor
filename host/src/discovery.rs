@@ -329,6 +329,29 @@ mod tests {
     use super::*;
 
     /// A DNS packet with one question per `(name, type)`.
+    #[test]
+    fn bonjour_keeps_the_service_and_version_the_ipad_looks_for() {
+        // NetworkScanner browses this type and reads the version from TXT.
+        // The minute refresh must recreate the same instance, including
+        // automatic address updates after the PC changes networks.
+        for port in [9876, 54321] {
+            let info = build_service_info(port, "test-pc.local.", "EternalMonitor (test-pc)")
+                .expect("the host can construct a Bonjour record");
+            assert_eq!(
+                info.get_fullname(),
+                "EternalMonitor (test-pc)._eternaldisplay._udp.local."
+            );
+            assert_eq!(info.get_hostname(), "test-pc.local.");
+            assert_eq!(info.get_port(), port);
+            assert!(info.is_addr_auto());
+            assert_eq!(info.get_property_val_str("proto"), Some("2"));
+            assert_eq!(
+                info.get_property_val_str("version"),
+                Some(env!("CARGO_PKG_VERSION"))
+            );
+        }
+    }
+
     fn query(flags: u16, questions: &[(&str, u16)]) -> Vec<u8> {
         let mut packet = vec![0, 0];
         packet.extend_from_slice(&flags.to_be_bytes());

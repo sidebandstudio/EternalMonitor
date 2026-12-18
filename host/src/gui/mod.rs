@@ -374,6 +374,8 @@ pub struct AnalyzerApp {
     settings_encoder_choice: String, // display label, e.g. "Auto" or "NVENC"
     /// DXGI `DeviceName` of the chosen capture display; empty string means auto (primary).
     settings_capture_display: String,
+    // Return to the monitor the user chose when leaving Second screen.
+    last_mirror: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
@@ -566,6 +568,11 @@ impl AnalyzerApp {
             settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
+            last_mirror: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+                String::new()
+            } else {
+                settings_capture_display.clone()
+            },
             settings_capture_display,
             available_outputs,
             restart_pending: false,
@@ -748,6 +755,9 @@ impl AnalyzerApp {
         if self.settings_capture_display == display {
             return;
         }
+        if display != CAPTURE_VIRTUAL_SENTINEL {
+            self.last_mirror.clone_from(&display);
+        }
         self.settings_capture_display = display;
         *self.control.shared.capture_target.lock() = if self.settings_capture_display.is_empty() {
             CaptureTarget::PrimaryAuto
@@ -767,17 +777,17 @@ impl AnalyzerApp {
     /// The Stream page's mirror / second screen choice. It applies straight
     /// away: a running stream restarts and the iPad reconnects by itself.
     fn set_second_screen(&mut self, second: bool, running: bool) {
-        let display = if second {
-            CAPTURE_VIRTUAL_SENTINEL.to_string()
-        } else {
-            String::new()
-        };
-        if self.settings_capture_display == display {
+        let Some(display) = mode_target(&self.settings_capture_display, &self.last_mirror, second)
+        else {
             return;
-        }
-        self.set_capture_display(display);
+        };
+        self.set_capture_display(display.to_owned());
         if running {
-            self.restart_stream();
+            // Stop may still be queued when the tray or window changes mode.
+            // Recheck the display driver, but never turn streaming back on.
+            self.prepare_stream_restart();
+            self.control
+                .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
         }
     }
 
@@ -1296,6 +1306,8 @@ impl eframe::App for AnalyzerApp {
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
         self.observe_session(&client);
+        #[cfg(windows)]
+        self.tray_controls(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &StatsSnapshot::take(), &client);
         }
@@ -1313,6 +1325,18 @@ impl eframe::App for AnalyzerApp {
             self.persist_settings();
         }
         self.sign_in_logic(ctx);
+    }
+}
+
+/// Every named Windows output is a mirror. Selecting the current mode
+/// cannot change the shared monitor or trigger another restart.
+fn mode_target<'a>(current: &str, last_mirror: &'a str, second: bool) -> Option<&'a str> {
+    if (current == CAPTURE_VIRTUAL_SENTINEL) == second {
+        None
+    } else if second {
+        Some(CAPTURE_VIRTUAL_SENTINEL)
+    } else {
+        Some(last_mirror)
     }
 }
 

@@ -114,5 +114,20 @@
   "You can switch at any time on the Stream page.": "「ストリーム」ページでいつでも切り替えられます。",
   "Your iPad and this PC are on the same local network.": "iPadとこのPCが同じローカルネットワークにあります。",
   "{display} (not connected)": "{display}（未接続）",
-  "{size} (native)": "{size}（ネイティブ）"
+  "{size} (native)": "{size}（ネイティブ）",
+  "Open": "開く",
+  "Start": "開始",
+  "Restart stream": "配信を再起動",
+  "Quit": "終了",
+  "Starting stream…": "配信を開始中…",
+  "Waiting for port": "ポートの空きを待機中",
+  "Restarting stream…": "配信を再起動中…",
+  "Stopping stream…": "配信を停止中…",
+  "Retrying automatically": "自動的に再試行します",
+  "Mirroring until the second screen is available.": "セカンドスクリーンの準備ができるまでミラーリングします。",
+  "Move windows onto your iPad.": "ウインドウを iPad に移動できます。",
+  "Second screen unavailable. Mirroring instead.": "セカンドスクリーンが使えないためミラーリング中です。",
+  "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "ウインドウを閉じても iPad の接続は維持されます。通知領域のアイコンを右クリックすると、配信の操作やアプリの終了ができます。",
+  "EternalMonitor is still running": "EternalMonitor は引き続き動作しています",
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad の接続は維持されます。時計の近くにあるアイコンをクリックするとウインドウが開きます。右クリックで配信の操作やアプリの終了ができます。"
 }

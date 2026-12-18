@@ -257,7 +257,8 @@ pub(super) mod imp {
         }
     }
 
-    unsafe fn app_icon() -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    pub(in crate::gui) unsafe fn app_icon(
+    ) -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         // winresource embeds the app icon as resource 1.
         LoadIconW(instance, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))

@@ -94,7 +94,7 @@ pub struct PipelineStats {
     // Pipeline state
     pub pipeline_running: bool,
     pub stream_status: Option<crate::supervisor::StreamStatus>,
-    /// Advances when the supervisor begins a start attempt.
+    /// Advances at each start attempt and when the user stops streaming.
     pub(crate) stream_start_attempt: u64,
     pub start_time: Option<Instant>,
 

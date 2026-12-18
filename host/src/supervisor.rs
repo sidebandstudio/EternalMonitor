@@ -693,7 +693,12 @@ pub(crate) fn finish_pipeline_effect(
         let mut stats = stats.lock();
         stats.mark_pipeline_stopped();
         stats.stream_status = Some(status);
-        if matches!(effect, Effect::Start | Effect::Restart) {
+        // Invalidate the old Start/Restart buttons in the same critical
+        // section as the status change. A click from before Stop must not
+        // restart the stream just because no new attempt has begun yet.
+        if matches!(effect, Effect::Start | Effect::Restart)
+            || (*effect == Effect::StopPipeline && *state == SupervisorState::Stopped)
+        {
             stats.stream_start_attempt += 1;
         }
     }
@@ -1314,6 +1319,27 @@ mod tests {
             machine.state,
             SupervisorState::Running { generation: 2 }
         ));
+    }
+
+    #[test]
+    fn stop_wins_over_a_stale_tray_or_header_restart() {
+        let stats = parking_lot::Mutex::new(PipelineStats::new());
+        let mut machine = Machine::new(1);
+        let shared = SharedControl::new(0, 8_000_000);
+        let click = |restart| SupervisorCommand::StartFromHeader {
+            restart,
+            attempt: stats.lock().stream_start_attempt,
+        };
+        let stale = click(true);
+        let effect = machine.on_queued_command(SupervisorCommand::Stop, &stats);
+        assert_eq!(effect, Effect::StopPipeline);
+        finish_pipeline_effect(&effect, &machine.state, &shared, &stats, &mut None, 1);
+        assert_eq!(machine.on_queued_command(stale, &stats), Effect::None);
+        assert_eq!(machine.state, SupervisorState::Stopped);
+        assert_eq!(
+            machine.on_queued_command(click(false), &stats),
+            Effect::Start
+        );
     }
 
     #[test]

@@ -589,30 +589,33 @@ impl AnalyzerApp {
                 });
             }
 
-            match action {
-                Some(SupervisorCommand::Stop) => self.control.request_stop(),
-                Some(button @ (SupervisorCommand::Start | SupervisorCommand::Restart)) => {
-                    let restart = button == SupervisorCommand::Restart;
-                    if restart {
-                        self.prepare_stream_restart();
-                    }
-                    self.control
-                        .request_pipeline_start(SupervisorCommand::StartFromHeader {
-                            restart,
-                            attempt: snap.stream_start_attempt,
-                        });
-                }
-                Some(
-                    SupervisorCommand::StartFromHeader { .. }
-                    | SupervisorCommand::RestartIfOn
-                    | SupervisorCommand::RestartStream { .. }
-                    | SupervisorCommand::Shutdown,
-                ) => {
-                    unreachable!("command has no header button")
-                }
-                None => {}
+            if let Some(command) = action {
+                self.run_header_command(command, snap.stream_start_attempt);
             }
         });
+    }
+
+    /// The Stream page and tray submit the attempt the user saw. An
+    /// automatic recovery may already have started a newer one.
+    pub(super) fn run_header_command(&mut self, command: SupervisorCommand, attempt: u64) {
+        match command {
+            SupervisorCommand::Stop => self.control.request_stop(),
+            SupervisorCommand::Start | SupervisorCommand::Restart => {
+                let restart = command == SupervisorCommand::Restart;
+                if restart {
+                    self.prepare_stream_restart();
+                }
+                self.control
+                    .request_pipeline_start(SupervisorCommand::StartFromHeader {
+                        restart,
+                        attempt,
+                    });
+            }
+            SupervisorCommand::StartFromHeader { .. }
+            | SupervisorCommand::RestartIfOn
+            | SupervisorCommand::RestartStream { .. }
+            | SupervisorCommand::Shutdown => unreachable!("command has no header button"),
+        }
     }
 
     /// Mirror or second screen, named as on the iPad. Always above the fold:
@@ -920,7 +923,7 @@ fn header_button(command: SupervisorCommand) -> (Icon, &'static str, Tone) {
 }
 
 impl StreamState {
-    fn header_commands(self) -> &'static [SupervisorCommand] {
+    pub(super) fn header_commands(self) -> &'static [SupervisorCommand] {
         use SupervisorCommand::{Restart, Start, Stop};
         match self {
             Self::Off => &[Start],

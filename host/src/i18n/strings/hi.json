@@ -114,5 +114,20 @@
   "You can switch at any time on the Stream page.": "आप स्ट्रीम पेज पर कभी भी बदल सकते हैं।",
   "Your iPad and this PC are on the same local network.": "आपका iPad और यह PC एक ही लोकल नेटवर्क पर हैं।",
   "{display} (not connected)": "{display} (कनेक्ट नहीं)",
-  "{size} (native)": "{size} (मूल)"
+  "{size} (native)": "{size} (मूल)",
+  "Open": "खोलें",
+  "Start": "शुरू करें",
+  "Restart stream": "स्ट्रीम फिर शुरू करें",
+  "Quit": "ऐप बंद करें",
+  "Starting stream…": "स्ट्रीम शुरू हो रही है…",
+  "Waiting for port": "पोर्ट की प्रतीक्षा है",
+  "Restarting stream…": "स्ट्रीम फिर शुरू हो रही है…",
+  "Stopping stream…": "स्ट्रीम रुक रही है…",
+  "Retrying automatically": "अपने आप फिर कोशिश होगी",
+  "Mirroring until the second screen is available.": "दूसरी स्क्रीन तैयार होने तक स्क्रीन मिरर हो रही है।",
+  "Move windows onto your iPad.": "विंडो को अपने iPad पर ले जाएँ।",
+  "Second screen unavailable. Mirroring instead.": "दूसरी स्क्रीन उपलब्ध नहीं है। स्क्रीन मिरर हो रही है।",
+  "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "विंडो बंद करने पर भी आपका iPad कनेक्ट रहता है। स्ट्रीम को नियंत्रित करने या ऐप बंद करने के लिए सिस्टम ट्रे के आइकन पर राइट-क्लिक करें।",
+  "EternalMonitor is still running": "EternalMonitor अब भी चल रहा है",
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "आपका iPad कनेक्ट रहता है। विंडो खोलने के लिए घड़ी के पास वाले आइकन पर क्लिक करें। स्ट्रीम को नियंत्रित करने या ऐप बंद करने के लिए राइट-क्लिक करें।"
 }

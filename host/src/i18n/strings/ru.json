@@ -114,5 +114,20 @@
   "You can switch at any time on the Stream page.": "Переключить можно в любой момент на странице «Трансляция».",
   "Your iPad and this PC are on the same local network.": "iPad и этот ПК в одной локальной сети.",
   "{display} (not connected)": "{display} (не подключён)",
-  "{size} (native)": "{size} (родное)"
+  "{size} (native)": "{size} (родное)",
+  "Open": "Открыть",
+  "Start": "Запуск",
+  "Restart stream": "Перезапустить поток",
+  "Quit": "Выход",
+  "Starting stream…": "Запуск трансляции…",
+  "Waiting for port": "Ожидание порта",
+  "Restarting stream…": "Перезапуск трансляции…",
+  "Stopping stream…": "Остановка трансляции…",
+  "Retrying automatically": "Автоматическая повторная попытка",
+  "Mirroring until the second screen is available.": "Повтор экрана, пока второй экран не будет готов.",
+  "Move windows onto your iPad.": "Перемещайте окна на iPad.",
+  "Second screen unavailable. Mirroring instead.": "Второй экран недоступен. Включён повтор экрана.",
+  "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "Когда вы закрываете окно, iPad остаётся подключённым. Чтобы управлять трансляцией или выйти, щёлкните правой кнопкой мыши по значку в области уведомлений.",
+  "EternalMonitor is still running": "EternalMonitor продолжает работать",
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad остаётся подключённым. Чтобы открыть окно, щёлкните по значку рядом с часами. Чтобы управлять трансляцией или выйти, щёлкните правой кнопкой мыши."
 }

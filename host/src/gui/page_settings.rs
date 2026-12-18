@@ -244,7 +244,7 @@ impl AnalyzerApp {
                 widgets::setting_row(
                     ui,
                     tr("Keep running in the system tray"),
-                    "Closing the window leaves EternalMonitor running in the system tray, so your iPad stays connected. To quit, right-click its icon and choose Quit EternalMonitor.",
+                    tr("Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit."),
                     64.0,
                     |ui| {
                         widgets::toggle(ui, &mut keep_running, "Keep running in the system tray");

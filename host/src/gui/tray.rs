@@ -1,5 +1,9 @@
 //! Keep the root window's close paths distinct, and own its Windows tray icon.
 
+mod menu;
+#[cfg(windows)]
+mod popup;
+
 use super::sign_in::Command;
 use std::time::{Duration, Instant};
 
@@ -53,11 +57,73 @@ fn needs_hint(closed_to_tray: bool, icon_used: bool) -> bool {
 pub(super) use imp::Tray;
 
 #[cfg(windows)]
+impl super::AnalyzerApp {
+    /// The app's normal logic tick runs even when the host is minimized. Use
+    /// its one copy of settings and stream state, never a second tray worker.
+    pub(super) fn tray_controls(&mut self, client: &super::ClientSnapshot) {
+        use menu::TrayAction;
+        let mut show_at = None;
+        while let Some(event) = popup::next() {
+            match event {
+                popup::Event::Show(location) => show_at = Some(location),
+                popup::Event::Act(action) => {
+                    self.tray.used();
+                    match action {
+                        TrayAction::Open => self.tray.open(),
+                        TrayAction::Quit => self.tray.quit(),
+                        TrayAction::Stream(command, attempt) => {
+                            self.run_header_command(command, attempt)
+                        }
+                        TrayAction::Mode(second) => {
+                            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+                            self.set_second_screen(second, running);
+                        }
+                    }
+                }
+            }
+        }
+        if show_at.is_none() && !popup::is_open() {
+            return;
+        }
+        let stats = super::StatsSnapshot::take();
+        let state = super::StreamState::of(&stats, client);
+        let second = self.settings_capture_display == super::CAPTURE_VIRTUAL_SENTINEL;
+        let live = matches!(
+            state,
+            super::StreamState::Streaming | super::StreamState::Paused
+        );
+        let view = menu::TraySnapshot {
+            state,
+            attempt: stats.stream_start_attempt,
+            second,
+            vdd: *self.control.shared.vdd_status.lock(),
+            device: client
+                .info
+                .as_ref()
+                .map(|info| info.device_name.clone())
+                .unwrap_or_default(),
+            link: client.link_name(),
+            fps: self.control.shared.effective_fps(),
+            display: if live && !stats.capture_display.is_empty() {
+                stats.capture_display
+            } else {
+                self.settings_capture_display.clone()
+            },
+        };
+        if let Some(location) = show_at {
+            self.tray.show_menu(location, view);
+        } else {
+            popup::update(view);
+        }
+    }
+}
+
+#[cfg(windows)]
 mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-    use windows::core::{w, HSTRING, PCSTR};
+    use windows::core::{w, PCSTR};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -66,24 +132,23 @@ mod imp {
         NIN_BALLOONUSERCLICK, NIN_SELECT, QUNS_ACCEPTS_NOTIFICATIONS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetClassNameW, IsIconic,
-        IsWindowVisible, PostMessageW, RegisterWindowMessageW, SetForegroundWindow, ShowWindow,
-        TrackPopupMenu, MF_STRING, SC_CLOSE, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-        SW_SHOWMINNOACTIVE, TPM_LAYOUTRTL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-        WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_SYSCOMMAND,
+        EnumThreadWindows, GetClassNameW, IsIconic, IsWindowVisible, PostMessageW,
+        RegisterWindowMessageW, SetForegroundWindow, ShowWindow, SC_CLOSE, SW_HIDE, SW_MINIMIZE,
+        SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP,
+        WM_NCDESTROY, WM_SYSCOMMAND,
     };
 
-    use super::{hides_on_close, needs_hint, sign_in_target, Command, IconStatus, TrayCommand};
+    use super::{
+        hides_on_close, menu::TraySnapshot, needs_hint, popup, sign_in_target, Command, IconStatus,
+        TrayCommand,
+    };
     use crate::gui::{renderer, update_toast::imp as icons};
-    use crate::i18n::{self, tr};
 
     const CALLBACK: u32 = WM_APP + 2;
     const HIDE_WINDOW: u32 = WM_APP + 3;
     const OPEN_WINDOW: u32 = WM_APP + 4;
     const SUBCLASS_ID: usize = 1;
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
-    const MENU_OPEN: usize = 1;
-    const MENU_QUIT: usize = 2;
 
     static CLOSED_TO_TRAY: AtomicBool = AtomicBool::new(false);
     static ICON_USED: AtomicBool = AtomicBool::new(false);
@@ -115,9 +180,13 @@ mod imp {
             });
             if let Some(hwnd) = hwnd {
                 forward_close_requests(hwnd);
+                let ctx = cc.egui_ctx.clone();
+                popup::install_waker(move || ctx.request_repaint());
             }
             let tray = Self(hwnd);
-            dark_menus();
+            if !popup::high_contrast() {
+                dark_menus();
+            }
             tray.set_enabled(enabled);
             tray
         }
@@ -130,7 +199,38 @@ mod imp {
                 icons::enable_tray();
                 refresh_icon(hwnd, false);
             } else {
+                popup::close();
                 icons::disable_tray();
+            }
+        }
+
+        pub(super) fn used(&self) {
+            ICON_USED.store(true, Ordering::Relaxed);
+        }
+
+        pub(super) fn open(&self) {
+            self.post(OPEN_WINDOW);
+        }
+
+        pub(super) fn quit(&self) {
+            self.post(WM_CLOSE);
+        }
+
+        pub(super) fn show_menu(&self, location: WPARAM, view: TraySnapshot) {
+            let Some(hwnd) = self.0.filter(|_| icons::has_tray_icon()) else {
+                return;
+            };
+            if !popup::high_contrast() {
+                match popup::show(location, view.clone()) {
+                    Ok(()) => return,
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not show quick controls, using the system menu")
+                    }
+                }
+            }
+            if let Err(error) = unsafe { popup::system_menu(hwnd, location, &view) } {
+                tracing::warn!(%error, "Could not open the system tray menu");
+                self.open();
             }
         }
 
@@ -175,8 +275,8 @@ mod imp {
                     .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
             {
                 icons::show_tray_hint(
-                    "EternalMonitor is still running",
-                    "Your iPad stays connected. Open it from the tray icon (under ^) or by starting it again. Right-click the icon to quit.",
+                    super::menu::label("EternalMonitor is still running"),
+                    super::menu::label("Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit."),
                 );
             }
         }
@@ -304,6 +404,7 @@ mod imp {
     }
 
     unsafe fn open_window(hwnd: HWND) {
+        popup::close();
         let command = if IsIconic(hwnd).as_bool() {
             SW_RESTORE
         } else {
@@ -311,43 +412,6 @@ mod imp {
         };
         let _ = ShowWindow(hwnd, command);
         let _ = SetForegroundWindow(hwnd);
-    }
-
-    unsafe fn popup_menu(hwnd: HWND, location: WPARAM) -> windows::core::Result<()> {
-        dark_menus();
-        let menu = CreatePopupMenu()?;
-        let choice: windows::core::Result<usize> = (|| {
-            for (id, shown) in [
-                (MENU_OPEN, tr("Open EternalMonitor")),
-                (MENU_QUIT, tr("Quit EternalMonitor")),
-            ] {
-                let text = HSTRING::from(i18n::logical(shown).unwrap_or(shown));
-                AppendMenuW(menu, MF_STRING, id, &text)?;
-            }
-            let x = location.0 as i16 as i32;
-            let y = (location.0 >> 16) as i16 as i32;
-            let mut flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
-            if i18n::is_rtl() {
-                flags |= TPM_LAYOUTRTL;
-            }
-            let _ = SetForegroundWindow(hwnd);
-            let choice = TrackPopupMenu(menu, flags, x, y, 0, hwnd, None).0 as usize;
-            let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-            Ok(choice)
-        })();
-        let _ = DestroyMenu(menu);
-        match choice? {
-            MENU_OPEN => {
-                ICON_USED.store(true, Ordering::Relaxed);
-                open_window(hwnd);
-            }
-            MENU_QUIT => {
-                ICON_USED.store(true, Ordering::Relaxed);
-                PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))?;
-            }
-            _ => {}
-        }
-        Ok(())
     }
 
     unsafe extern "system" fn window_proc(
@@ -389,15 +453,14 @@ mod imp {
                     }
                     NIN_BALLOONUSERCLICK => open_window(hwnd),
                     WM_CONTEXTMENU => {
-                        if let Err(error) = popup_menu(hwnd, wparam) {
-                            tracing::warn!(%error, "Could not open the system tray menu");
-                        }
+                        popup::queue(popup::Event::Show(wparam));
                     }
                     _ => {}
                 }
                 return LRESULT(0);
             }
             WM_NCDESTROY => {
+                popup::shutdown();
                 icons::disable_tray();
                 let _ = RemoveWindowSubclass(hwnd, Some(window_proc), id);
             }

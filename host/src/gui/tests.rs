@@ -1890,3 +1890,20 @@ fn pill_x_a_second_later(
     output.drop_without_applying_deltas();
     x
 }
+
+#[test]
+fn choosing_mirror_never_silently_switches_to_the_primary_monitor() {
+    let output = r"\\.\DISPLAY2";
+    assert_eq!(mode_target(output, output, false), None);
+    assert_eq!(mode_target("", "", false), None);
+    assert_eq!(
+        mode_target(output, output, true),
+        Some(CAPTURE_VIRTUAL_SENTINEL)
+    );
+    assert_eq!(mode_target(CAPTURE_VIRTUAL_SENTINEL, output, true), None);
+    assert_eq!(
+        mode_target(CAPTURE_VIRTUAL_SENTINEL, output, false),
+        Some(output)
+    );
+    assert_eq!(mode_target(CAPTURE_VIRTUAL_SENTINEL, "", false), Some(""));
+}
