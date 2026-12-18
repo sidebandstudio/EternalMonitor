@@ -62,6 +62,16 @@ class CheckVersionsTest(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_the_beta_tab_cannot_fall_back_to_an_old_stable_installer(self):
+        page = self.tmp / "docs/download.html"
+        html, count = re.subn(r'href="[^"]*" id="beta-stable-btn"',
+                              'href="wrong-installer.exe" id="beta-stable-btn"', page.read_text())
+        self.assertEqual(count, 1)
+        page.write_text(html)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("beta fallback", result.stdout + result.stderr)
+
     def test_next_release_passes_without_touching_the_script(self):
         self.publish_next_release()
         result = self.run_check()
