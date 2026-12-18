@@ -490,6 +490,8 @@ mod tests {
 
         let saved = SettingsFile {
             auth_token_hex: crate::pairing::token_hex(&[1; 16]),
+            keep_running_in_tray: false,
+            tray_icon_used: true,
             target_fps: 30,
             listen_on: ListenOn::Adapter("Ethernet".into()),
             window_drawing: WindowDrawing::Vulkan,
