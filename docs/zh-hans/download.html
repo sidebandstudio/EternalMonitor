@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">下载 EternalMonitor Windows 版和 iPad 版</title>
-  <meta name="description" content="获取 EternalMonitor Windows 安装程序和 TestFlight 上的 iPad 应用。免费且开源。告诉我们你的想法。" data-i18n-content="download.description">
+  <meta name="description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/zh-hans/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="下载 EternalMonitor Windows 版和 iPad 版" data-i18n-content="download.title">
-  <meta property="og:description" content="获取 EternalMonitor Windows 安装程序和 TestFlight 上的 iPad 应用。免费且开源。告诉我们你的想法。" data-i18n-content="download.description">
+  <meta property="og:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
   <meta property="og:locale" content="zh_CN" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/zh-hans/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="下载 EternalMonitor Windows 版和 iPad 版" data-i18n-content="download.title">
-  <meta name="twitter:description" content="获取 EternalMonitor Windows 安装程序和 TestFlight 上的 iPad 应用。免费且开源。告诉我们你的想法。" data-i18n-content="download.description">
+  <meta name="twitter:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -276,21 +276,25 @@
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-ipad-night.webp" srcset="/assets/platform-ipad-night@2x.webp 2x" alt="" width="56" height="56"></span>
           <h2>iPad</h2>
-          <span class="badge badge-accent" data-i18n="download.ipad.badge">TestFlight 测试版</span>
+          <span class="badge badge-accent">App Store</span>
         </div>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="download.ipad.req">运行 iPadOS 17 或更高版本的 iPad</li>
-          <li data-i18n="download.ipad.testflight">TestFlight，可在 App Store 免费下载</li>
-                  </ul>
+          <li data-i18n="download.ipad.pc">已在 Windows 电脑上安装 EternalMonitor</li>
+        </ul>
         <div class="dl-actions">
-          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">加入 TestFlight 测试版</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">当前 TestFlight 版本：<span data-ipad-version>v0.3.6, build 1074</span>。人人都能加入。</p>
+          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">在 App Store 下载</a>
+          <p class="dl-meta" data-i18n="download.ipad.step3">打开 EternalMonitor。电脑出现后轻点它、扫描它的二维码，或插上数据线。</p>
         </div>
-        <ol class="install-steps" aria-label="如何在 iPad 上安装" data-i18n-aria-label="download.ipad.stepsLabel">
-          <li data-i18n="download.ipad.step1">在 iPad 上从 App Store 安装 <strong>TestFlight</strong>。</li>
-          <li data-i18n="download.ipad.step2">在 iPad 上打开邀请链接，然后轻点 <strong>接受</strong> 和 <strong>安装</strong>。</li>
-          <li data-i18n="download.ipad.step3">打开 EternalMonitor。电脑出现后轻点它、扫描它的二维码，或插上数据线。</li>
-        </ol>
+        <details class="ipad-beta">
+          <summary data-i18n="download.ipad.badge">TestFlight 测试版</summary>
+          <ol class="install-steps" aria-label="如何在 iPad 上安装" data-i18n-aria-label="download.ipad.stepsLabel">
+            <li data-i18n="download.ipad.step1">在 iPad 上从 App Store 安装 <strong>TestFlight</strong>。</li>
+            <li data-i18n="download.ipad.step2">在 iPad 上打开邀请链接，然后轻点 <strong>接受</strong> 和 <strong>安装</strong>。</li>
+          </ol>
+          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">加入 TestFlight 测试版</a>
+          <p class="dl-meta" data-i18n="download.ipad.build">当前 TestFlight 版本：<span data-ipad-version>v0.3.6, build 1074</span>。人人都能加入。</p>
+        </details>
       </article>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">稳定版和测试版的所有构建都在 <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub 发布页面</a>。</p>

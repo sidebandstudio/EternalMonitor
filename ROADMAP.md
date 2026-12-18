@@ -23,8 +23,6 @@ Version 0.3.4 is in testing. It brings:
 
 - **Signed Windows installer.** Code signing is built into the release pipeline
   and turns on once the signing account is set up.
-- **iPad app on the App Store.** The iPad app installs through TestFlight today.
-  An App Store release is planned.
 - **Community compatibility list.** Measured results from the PCs and iPads
   people use: which setups work, how smooth they feel and the latency the apps
   report, published on the [compatibility page](https://eternalmonitor.dev/compatibility.html).

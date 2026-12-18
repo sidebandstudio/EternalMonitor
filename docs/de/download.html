@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">EternalMonitor für Windows und iPad herunterladen</title>
-  <meta name="description" content="Hol dir den EternalMonitor-Installer für Windows und die iPad-App über TestFlight. Kostenlos und Open Source. Sag uns, wie du es findest." data-i18n-content="download.description">
+  <meta name="description" content="Lade EternalMonitor für Windows und die iPad-App aus dem App Store. Kostenlos und quelloffen." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/de/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="EternalMonitor für Windows und iPad herunterladen" data-i18n-content="download.title">
-  <meta property="og:description" content="Hol dir den EternalMonitor-Installer für Windows und die iPad-App über TestFlight. Kostenlos und Open Source. Sag uns, wie du es findest." data-i18n-content="download.description">
+  <meta property="og:description" content="Lade EternalMonitor für Windows und die iPad-App aus dem App Store. Kostenlos und quelloffen." data-i18n-content="download.description">
   <meta property="og:locale" content="de_DE" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/de/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="EternalMonitor für Windows und iPad herunterladen" data-i18n-content="download.title">
-  <meta name="twitter:description" content="Hol dir den EternalMonitor-Installer für Windows und die iPad-App über TestFlight. Kostenlos und Open Source. Sag uns, wie du es findest." data-i18n-content="download.description">
+  <meta name="twitter:description" content="Lade EternalMonitor für Windows und die iPad-App aus dem App Store. Kostenlos und quelloffen." data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -276,21 +276,25 @@
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-ipad-night.webp" srcset="/assets/platform-ipad-night@2x.webp 2x" alt="" width="56" height="56"></span>
           <h2>iPad</h2>
-          <span class="badge badge-accent" data-i18n="download.ipad.badge">TestFlight-Beta</span>
+          <span class="badge badge-accent">App Store</span>
         </div>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="download.ipad.req">Ein iPad mit iPadOS 17 oder neuer</li>
-          <li data-i18n="download.ipad.testflight">TestFlight, kostenlos im App Store</li>
-                  </ul>
+          <li data-i18n="download.ipad.pc">EternalMonitor auf deinem Windows-PC</li>
+        </ul>
         <div class="dl-actions">
-          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">Der TestFlight-Beta beitreten</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">Aktueller TestFlight-Build: <span data-ipad-version>v0.3.6, build 1074</span>. Offen für alle.</p>
+          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">Im App Store laden</a>
+          <p class="dl-meta" data-i18n="download.ipad.step3">Öffne EternalMonitor. Tippe auf deinen PC, wenn er erscheint, scanne seinen QR-Code oder schließ ein Kabel an.</p>
         </div>
-        <ol class="install-steps" aria-label="So installierst du es auf dem iPad" data-i18n-aria-label="download.ipad.stepsLabel">
-          <li data-i18n="download.ipad.step1">Installiere <strong>TestFlight</strong> aus dem App Store auf deinem iPad.</li>
-          <li data-i18n="download.ipad.step2">Öffne den Einladungslink auf dem iPad und tippe auf <strong>Akzeptieren</strong> und <strong>Installieren</strong>.</li>
-          <li data-i18n="download.ipad.step3">Öffne EternalMonitor. Tippe auf deinen PC, wenn er erscheint, scanne seinen QR-Code oder schließ ein Kabel an.</li>
-        </ol>
+        <details class="ipad-beta">
+          <summary data-i18n="download.ipad.badge">TestFlight-Beta</summary>
+          <ol class="install-steps" aria-label="So installierst du es auf dem iPad" data-i18n-aria-label="download.ipad.stepsLabel">
+            <li data-i18n="download.ipad.step1">Installiere <strong>TestFlight</strong> aus dem App Store auf deinem iPad.</li>
+            <li data-i18n="download.ipad.step2">Öffne den Einladungslink auf dem iPad und tippe auf <strong>Akzeptieren</strong> und <strong>Installieren</strong>.</li>
+          </ol>
+          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">Der TestFlight-Beta beitreten</a>
+          <p class="dl-meta" data-i18n="download.ipad.build">Aktueller TestFlight-Build: <span data-ipad-version>v0.3.6, build 1074</span>. Offen für alle.</p>
+        </details>
       </article>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Alle Builds, Stabil und Beta, findest du auf der <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub-Releases-Seite</a>.</p>

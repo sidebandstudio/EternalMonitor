@@ -34,7 +34,7 @@ on the iPad, and every tap, keystroke and Pencil stroke goes back to the PC.
 ## Quick start
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-v0.3.6-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe)
-[![Get the iPad app on TestFlight](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![Download on the App Store](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
 1. **Install the Windows app.** Run [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe)
    on Windows 10 (version 1809 or later) or Windows 11, 64-bit, with NVIDIA, AMD
@@ -42,10 +42,8 @@ on the iPad, and every tap, keystroke and Pencil stroke goes back to the PC.
    **Run anyway**. The [release page](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.6)
    lists the file's SHA-256. Mirroring works on Windows 10. Second screen is built
    for Windows 11 and only works on some Windows 10 PCs.
-2. **Install the iPad app.** On an iPad with iPadOS 17 or later, install
-   **TestFlight** from the App Store, then open the
-   [EternalMonitor TestFlight link](https://testflight.apple.com/join/ppc9QfXc)
-   on the iPad and tap **Install**.
+2. **Install the iPad app.** On an iPad with iPadOS 17 or later, open
+   [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Get**.
 3. **Connect.** With both apps open on the same network, tap your PC on the iPad
    or scan the QR code the PC shows. For USB, on Windows 10 22H2 or Windows 11,
    plug in the cable and keep Apple's free
@@ -89,10 +87,9 @@ If EternalMonitor is useful to you, a star helps other people find it.
   screen, a display change or a stream restart. Both apps say what happened and
   what to do, and **Send feedback** writes an email to the studio with your setup
   filled in.
-- **Updates in one click.** A popup tells you when a new version is out. On
-  Windows, **Update now** checks the download and installs it with one Windows
-  prompt; on the iPad, it opens TestFlight. The Windows app runs without a
-  console window.
+- **Updates.** On Windows, **Update now** verifies and installs the download
+  with one Windows prompt. Get iPad updates from the App Store or, if you
+  joined the [beta](https://testflight.apple.com/join/ppc9QfXc), from TestFlight.
 
 This README and the [website](https://eternalmonitor.dev) are available in 11 languages.
 
@@ -112,8 +109,7 @@ permission, it goes on the compatibility page.
 
 ## Status
 
-The current release is v0.3.6 for Windows, with v0.3.6 (build 1074) for the
-iPad. It adds Portrait for the second screen, shows a picture when mirroring a
+The current release is v0.3.6 for Windows and iPad. It adds Portrait for the second screen, shows a picture when mirroring a
 screen turned to Portrait, and sends diagnostics to EternalMonitor's new support
 address. Both apps come in 11 languages. [RELEASE_NOTES.md](RELEASE_NOTES.md) covers every version,
 and [ROADMAP.md](ROADMAP.md) what comes next.
