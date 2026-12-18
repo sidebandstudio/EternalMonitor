@@ -148,8 +148,8 @@ What this window says, and what to do:
   the message above it; the picture comes back by itself.
 - "Your PC is showing the lock screen or a permission prompt": unlock the
   PC or answer the prompt. The picture comes back by itself.
-- "Update the iPad app to connect": on the iPad, open TestFlight and tap
-  Update.
+- "Update the iPad app to connect": on the iPad, update EternalMonitor in
+  the App Store, or in TestFlight if you're in the beta.
 
 Getting help
 ------------
