@@ -380,7 +380,7 @@
         'iPad: ' + (value('fb-ipad') || 'not given'),
         'PC: ' + (value('fb-pc') || 'not given'),
         'Connection: ' + (value('fb-connection') || 'not sure'),
-        'Release: ' + (form.getAttribute('data-release') || 'not given'),
+        'Website downloads (Windows and iPad beta): ' + (form.getAttribute('data-release') || 'not given'),
         'Sent from eternalmonitor.dev/download.html'
       );
       return lines.join('\n');

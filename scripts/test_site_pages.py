@@ -48,6 +48,22 @@ class RealSiteTest(unittest.TestCase):
                 path = DOCS / name if lang == "en" else DOCS / site_pages.folder(lang) / name
                 yield name, lang, path.read_text(encoding="utf-8")
 
+    def test_ipad_download_opens_the_store_and_keeps_beta_separate(self):
+        store = "https://apps.apple.com/app/id6774838098"
+        for name, lang, text in self.pages():
+            with self.subTest(page=name, lang=lang):
+                links = [node.attrs for node in site_i18n.Tree(text).root.walk() if node.tag == "a"]
+                buttons = {link.get("data-i18n"): link.get("href") for link in links}
+                self.assertEqual(buttons["common.appStore"], store)
+                if name == "index.html":
+                    self.assertEqual(buttons["index.hero.getIpad"], store)
+                else:
+                    primary = next(link for link in links if link.get("id") == "app-store-link")
+                    self.assertEqual(primary["href"], store)
+                    self.assertIn("btn-primary", primary["class"].split())
+                    self.assertIn('id="testflight-link"', text.split('<details class="ipad-beta">')[1].split("</details>")[0])
+                    self.assertTrue(buttons["common.joinBeta"].startswith("https://testflight.apple.com/join/"))
+
     def test_every_page_links_every_language(self):
         for name, lang, text in self.pages():
             with self.subTest(page=name, lang=lang):

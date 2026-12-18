@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">EternalMonitor の Windows 版と iPad 版をダウンロード</title>
-  <meta name="description" content="EternalMonitor の Windows インストーラーと、TestFlight の iPad アプリを入手できます。無料のオープンソースです。ご感想をお聞かせください。" data-i18n-content="download.description">
+  <meta name="description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/ja/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="EternalMonitor の Windows 版と iPad 版をダウンロード" data-i18n-content="download.title">
-  <meta property="og:description" content="EternalMonitor の Windows インストーラーと、TestFlight の iPad アプリを入手できます。無料のオープンソースです。ご感想をお聞かせください。" data-i18n-content="download.description">
+  <meta property="og:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
   <meta property="og:locale" content="ja_JP" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ja/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="EternalMonitor の Windows 版と iPad 版をダウンロード" data-i18n-content="download.title">
-  <meta name="twitter:description" content="EternalMonitor の Windows インストーラーと、TestFlight の iPad アプリを入手できます。無料のオープンソースです。ご感想をお聞かせください。" data-i18n-content="download.description">
+  <meta name="twitter:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -276,21 +276,25 @@
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-ipad-night.webp" srcset="/assets/platform-ipad-night@2x.webp 2x" alt="" width="56" height="56"></span>
           <h2>iPad</h2>
-          <span class="badge badge-accent" data-i18n="download.ipad.badge">TestFlight ベータ</span>
+          <span class="badge badge-accent">App Store</span>
         </div>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="download.ipad.req">iPadOS 17 以降の iPad</li>
-          <li data-i18n="download.ipad.testflight">TestFlight（App Store で無料）</li>
-                  </ul>
+          <li data-i18n="download.ipad.pc">Windows PC にインストールした EternalMonitor</li>
+        </ul>
         <div class="dl-actions">
-          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight ベータに参加</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">現在の TestFlight ビルド：<span data-ipad-version>v0.3.6, build 1074</span>。どなたでも参加できます。</p>
+          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">App Store からダウンロード</a>
+          <p class="dl-meta" data-i18n="download.ipad.step3">EternalMonitor を開きます。PC が表示されたらタップするか、QR コードをスキャンするか、ケーブルをつなぎます。</p>
         </div>
-        <ol class="install-steps" aria-label="iPad へのインストール方法" data-i18n-aria-label="download.ipad.stepsLabel">
-          <li data-i18n="download.ipad.step1">iPad の App Store から <strong>TestFlight</strong> をインストールします。</li>
-          <li data-i18n="download.ipad.step2">iPad で招待リンクを開き、<strong>同意する</strong>、<strong>インストール</strong>の順にタップします。</li>
-          <li data-i18n="download.ipad.step3">EternalMonitor を開きます。PC が表示されたらタップするか、QR コードをスキャンするか、ケーブルをつなぎます。</li>
-        </ol>
+        <details class="ipad-beta">
+          <summary data-i18n="download.ipad.badge">TestFlight ベータ</summary>
+          <ol class="install-steps" aria-label="iPad へのインストール方法" data-i18n-aria-label="download.ipad.stepsLabel">
+            <li data-i18n="download.ipad.step1">iPad の App Store から <strong>TestFlight</strong> をインストールします。</li>
+            <li data-i18n="download.ipad.step2">iPad で招待リンクを開き、<strong>同意する</strong>、<strong>インストール</strong>の順にタップします。</li>
+          </ol>
+          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight ベータに参加</a>
+          <p class="dl-meta" data-i18n="download.ipad.build">現在の TestFlight ビルド：<span data-ipad-version>v0.3.6, build 1074</span>。どなたでも参加できます。</p>
+        </details>
       </article>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">安定版とベータの全ビルドは<a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub のリリースページ</a>にあります。</p>

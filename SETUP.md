@@ -84,14 +84,12 @@ the Start menu. To have it open whenever you sign in to Windows, go to
 
 ## Step 2: Install EternalMonitor on your iPad
 
-The iPad app installs through Apple's TestFlight app. Use v0.3.6, build 1074,
-with the current stable Windows release. The beta is open to anyone with the
-invite link.
+1. On your iPad, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098).
+2. Tap **Get**, then **Open**.
 
-1. On the iPad, install **TestFlight** from the App Store.
-2. Open the [EternalMonitor TestFlight invite](https://testflight.apple.com/join/ppc9QfXc),
-   then tap **Accept** and **Install**.
-3. Open **EternalMonitor** on the iPad.
+To try beta versions instead, install **TestFlight** and open the
+[EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc)
+on your iPad. Tap **Accept**, then **Install**.
 
 ## Step 3: Connect over Wi-Fi
 
@@ -229,7 +227,7 @@ or in the controls while streaming.
 
 ## Keep both apps up to date
 
-Update both devices when a new version comes out. Each app tells you.
+Keep both devices up to date.
 
 **On the PC:** a banner says **EternalMonitor 0.3.2 is available** (with the
 new version number), and Windows shows one notification. Click **Update now**.
@@ -242,7 +240,10 @@ After **Later** it comes back at most every three days.
 In the PC window's **Settings**, **Check for updates automatically** turns the
 daily check on or off. **Check now** checks right away.
 
-**On the iPad:** the connect screen says **A new version is ready in
+**On the iPad:** open [EternalMonitor in the App Store](https://apps.apple.com/app/id6774838098)
+and tap **Update** if an update is available.
+
+**For beta testers:** the connect screen says **A new version is ready in
 TestFlight**. Tap **Open TestFlight**, then **Update**. The app's settings show
 the same message under **Updates**. A small window also says **A new version of
 EternalMonitor is ready**. After **Later** it comes back at most every three
