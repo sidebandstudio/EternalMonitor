@@ -305,6 +305,7 @@ def update_page(html, latest, size):
     edits = [
         (r'(<[^>]*\bid="release-version"[^>]*>)[^<]*(<)', tag, "#release-version"),
         (r'(<a href=")[^"]*(" id="download-btn")', windows["installer"], "#download-btn"),
+        (r'(<a href=")[^"]*(" id="beta-stable-btn")', windows["installer"], "#beta-stable-btn"),
         (r'(<a id="release-notes-link" href=")[^"]*(")', f"https://github.com/{REPO}/releases/tag/{tag}",
          "#release-notes-link"),
         (r'(<code id="sha256-value">)[^<]*(<)', windows["sha256"], "#sha256-value"),

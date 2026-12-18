@@ -84,8 +84,8 @@ body:
     id: ipad-version
     attributes:
       label: iPad app version
-      description: Shown at the bottom of the app's settings on the iPad. The number in brackets is the TestFlight build.
-      placeholder: 0.3.3 (364)
+      description: Copy the version and build number from the bottom of Settings on the iPad. Include where you installed the app.
+      placeholder: 0.3.6 (1115) from the App Store
     validations:
       required: true
   - type: dropdown

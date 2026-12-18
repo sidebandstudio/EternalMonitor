@@ -13,7 +13,8 @@ deploy still in progress. If that runs out, rerun the workflow once Pages
 has finished.
 latest.json may not name a version newer than the tag. It normally names the
 previous release here: it carries this installer's SHA-256, so it is updated
-only after this workflow publishes and Apple approves the matching iPad build.
+only after this workflow publishes the installer. The iPad entry can follow
+separately after Apple approves the TestFlight build.
 --strict (final tags) also refuses RELEASE_NOTES.md while its newest section
 still reads "Released [date set at release].", and exits 1 on a problem;
 otherwise each problem is printed as a GitHub Actions warning and the step
@@ -85,7 +86,7 @@ def problems(tag, site=SITE, get=fetch, sleep=time.sleep, waits=WAITS):
     elif have > want:
         found.append(f"{site}/latest.json publishes {published}, newer than {tag}")
     else:
-        print(f"latest.json publishes {published}; {tag} replaces it after TestFlight approval")
+        print(f"latest.json publishes {published}; {tag} replaces it after installer verification")
     return found
 
 

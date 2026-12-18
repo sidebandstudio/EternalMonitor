@@ -30,7 +30,7 @@ if not re.fullmatch(r"\d+\.\d+\.\d+", version):
 print(f"Release version: {version}")
 
 # docs/latest.json tells both apps about updates. It must name exactly what
-# docs/download.html offers, so the publish-after-TestFlight PR updates both.
+# docs/download.html offers. Update both files for each published platform.
 import json
 
 def fail(message):
@@ -63,6 +63,7 @@ checks = {
     "Windows version": (f"v{published}", element(html, "release-version")),
     "installer URL": (windows.get("installer"), installer),
     "download button": (windows.get("installer"), element(html, "download-btn", "href")),
+    "beta fallback": (windows.get("installer"), element(html, "beta-stable-btn", "href")),
     "SHA-256": (windows.get("sha256"), element(html, "sha256-value")),
     "TestFlight link": (ipad.get("testflight"), element(html, "testflight-link", "href")),
 }

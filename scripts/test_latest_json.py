@@ -153,7 +153,9 @@ class LatestJsonTest(unittest.TestCase):
         for name in COPIES:
             page = (self.tmp / name).read_text()
             self.assertEqual(page, want[self.tmp / name], name)
-            for text in ("releases/download/v0.3.2/EternalMonitor-Setup.exe\" id=\"download-btn\"", f">{SHA['0.3.2']}<",
+            for text in ('releases/download/v0.3.2/EternalMonitor-Setup.exe" id="download-btn"',
+                         'releases/download/v0.3.2/EternalMonitor-Setup.exe" id="beta-stable-btn"',
+                         f">{SHA['0.3.2']}<",
                          "data-ipad-version>v0.3.2, build 316<", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316"):
                 self.assertIn(text, page, name)
         self.assertIn("git add docs/latest.json docs/download.html " + " ".join(COPIES) + "\n", out)

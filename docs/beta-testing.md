@@ -80,16 +80,13 @@ https://testflight.apple.com/join/ppc9QfXc
 
 ### Current setup
 
-The App Store Connect app and CI signing credentials are configured for
-`sidebandstudio/EternalMonitor`. iPad v0.3.6, build 1074, is the current update.
-Apple approved it for external testing. It belongs to `FriendsExternal`, whose
-public link and automatic tester notification are enabled. The current Windows installer is
-[v0.3.6](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.6),
-which works with this build.
+The [download page](https://eternalmonitor.dev/download.html) lists the current
+Windows installer and the iPad build available to external testers. The
+`FriendsExternal` group has a public link and automatic tester notifications.
+Verify the build's external testing status in App Store Connect before announcing it.
 
-Build 166 was the previous 0.3.1 release. It does not include the Apple Pencil
-placement fix, Fill or in-app updates. Verify App Store Connect's external build
-state before describing any new upload as available to external testers.
+For everyday use, install [EternalMonitor from the App Store](https://apps.apple.com/app/id6774838098).
+The App Store and TestFlight can have different builds of the same version.
 
 ### Automated archive and upload
 
@@ -211,13 +208,16 @@ a first build:
    review status beside it accurate. The current link is
    `https://testflight.apple.com/join/ppc9QfXc`.
 
-### Publish the update after Apple approves the build
+### Publish available updates
 
-Both apps learn about updates from `docs/latest.json`
-(https://eternalmonitor.dev/latest.json). Bump it in the same pull request
-that publishes the matching downloads on `docs/download.html`, and only after
-Apple approves the TestFlight build. Bumping it earlier makes every PC ask to
-update before the matching iPad build can be installed.
+Keep [the update manifest](https://eternalmonitor.dev/latest.json) and the
+download pages in the same pull request. Publish Windows once the stable
+installer is available and works with the current iPad app. If a feature
+requires a newer iPad app, wait until people can install it.
+
+Publish the iPad entry only after Apple approves the build for external
+testing. It can trail Windows during review. Use the TestFlight build number
+even if the App Store has a newer build.
 
 1. Run `python3 scripts/latest_json.py publish --windows 0.3.4 --ipad 0.3.4
    --build 401`, with an optional `--note` (one line, at most 200
@@ -225,7 +225,8 @@ update before the matching iPad build can be installed.
    release and checks it against the asset's digest, checks in App Store
    Connect that Apple approved the build (set `ASC_KEY_ID`, `ASC_ISSUER_ID`
    and `ASC_KEY_PATH`), and writes both `docs/download.html` and
-   `docs/latest.json`. Either platform can go alone.
+   `docs/latest.json`. For Windows alone, omit `--ipad` and `--build`.
+   For TestFlight alone, omit `--windows`.
    It also reads https://eternalmonitor.dev/latest.json and refuses anything
    older than what is live there, since this checkout's copy may be behind;
    `--skip-live-check` goes ahead when the site cannot be read.
@@ -251,21 +252,16 @@ for people you want inside the developer account.
 
 ### What to send the tester
 
-Two links:
-
-- The v0.3.6 Windows installer from the release page or
-  eternalmonitor.dev/download.html.
-- The TestFlight public link for iPad v0.3.6, build 1074, which Apple approved
-  for external testing.
+- [Windows installer](https://eternalmonitor.dev/download.html)
+- [iPad TestFlight invitation](https://testflight.apple.com/join/ppc9QfXc)
 
 Tell them where feedback goes: the form at
 https://eternalmonitor.dev/download.html#feedback (it opens their mail app
 addressed to hello@sideband.studio), TestFlight's Send Beta Feedback, or a
 GitHub issue.
 
-Use the matching release pair. v0.1 and v2 builds cannot stream together.
-v0.3 keeps the v2 prefix and negotiates new features, but mixing older builds
-is not a supported beta-test configuration.
+Use the versions listed on the download page. v0.1 and v2 builds cannot stream
+together. v0.3 keeps the v2 prefix and negotiates new features.
 
 ## Second screen vs mirror
 
@@ -281,8 +277,9 @@ so its display task is registered.
 
 ## Build parity and release status
 
-Hand out the Windows installer and iPad app from the same release, and record
-both versions and the TestFlight build number. v0.3.0-rc.1 passed the automated
+Record both versions and the TestFlight build number. When testing a feature
+that needs changes on both devices, use the builds from the same release.
+v0.3.0-rc.1 passed the automated
 gates on the reference PC and a physical iPad on 2026-09-24; see
 `docs/hardware-verification.md`. The checks there that need a person are what testers
 should focus on. Do not present an unsigned archive or older release as the

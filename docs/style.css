@@ -1469,6 +1469,10 @@ fieldset { border: 0; min-width: 0; }
   line-height: 1.1;
 }
 .post-list { margin-top: 24px; list-style: none; display: grid; gap: 12px; }
+.post-tray { margin-top: 24px; display: grid; gap: 24px; align-items: center; }
+.post-tray .post-list { margin-top: 0; }
+.post-tray img { justify-self: center; }
+@media (min-width: 780px) { .post-tray { grid-template-columns: 1fr 334px; gap: 32px; } }
 .post-list li { position: relative; padding-left: 22px; color: var(--muted); }
 .post-list li::before {
   content: "";
