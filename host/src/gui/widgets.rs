@@ -475,7 +475,8 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Mutually exclusive options in one pill-shaped control.
+/// Mutually exclusive options in one pill-shaped control. Each option is
+/// keyed by its label, so labels must differ within one control.
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -520,8 +521,8 @@ pub fn segmented<T: PartialEq + Copy>(
         .collect();
     let responses: Vec<Response> = rects
         .iter()
-        .enumerate()
-        .map(|(i, rect)| ui.interact(*rect, base_id.with(i), Sense::click()))
+        .zip(options)
+        .map(|(rect, (_, label))| ui.interact(*rect, base_id.with(*label), Sense::click()))
         .collect();
     for (response, (option, _)) in responses.iter().zip(options) {
         if response.clicked() && *value != *option {

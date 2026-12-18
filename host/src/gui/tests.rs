@@ -1626,6 +1626,55 @@ fn a_segmented_pill_stays_in_the_control_when_an_option_goes_away() {
     assert_eq!(once_auto_is_gone, pill_x(&without_auto, 3));
 }
 
+#[test]
+fn keyboard_focus_stays_on_its_segment_when_an_option_goes_away() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    let with_auto = [(0, "Automatic"), (1, "Auto"), (2, "BGRA"), (3, "YUV420")];
+    let without_auto = [(0, "Automatic"), (2, "BGRA"), (3, "YUV420")];
+    let mut value = 1;
+    let mut time = 0.0;
+    let mut press = |key: Option<egui::Key>, value: &mut i32| {
+        time += 1.0;
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let options: &[(i32, &str)] = if *value == 1 {
+            &with_auto
+        } else {
+            &without_auto
+        };
+        ctx.run_ui(input, |ui| {
+            widgets::segmented(ui, "encoder-input", value, options);
+        })
+        .drop_without_applying_deltas();
+    };
+
+    press(None, &mut value);
+    // Tab to Automatic, Auto, then BGRA, and choose it.
+    for _ in 0..3 {
+        press(Some(egui::Key::Tab), &mut value);
+    }
+    press(Some(egui::Key::Enter), &mut value);
+    assert_eq!(value, 2);
+    // Auto is gone, so BGRA moves into Auto's place. Enter again keeps BGRA.
+    press(None, &mut value);
+    press(Some(egui::Key::Enter), &mut value);
+    assert_eq!(value, 2);
+}
+
 fn pill_x_a_second_later(
     ctx: &egui::Context,
     time: &mut f64,
