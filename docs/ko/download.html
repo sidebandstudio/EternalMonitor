@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">Windows와 iPad용 EternalMonitor 다운로드</title>
-  <meta name="description" content="EternalMonitor Windows 설치 프로그램과 TestFlight의 iPad 앱을 받으세요. 무료 오픈 소스입니다. 의견을 들려주세요." data-i18n-content="download.description">
+  <meta name="description" content="Windows용 EternalMonitor를 다운로드하고 App Store에서 iPad 앱을 받으세요. 무료 오픈 소스 앱입니다." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/ko/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="Windows와 iPad용 EternalMonitor 다운로드" data-i18n-content="download.title">
-  <meta property="og:description" content="EternalMonitor Windows 설치 프로그램과 TestFlight의 iPad 앱을 받으세요. 무료 오픈 소스입니다. 의견을 들려주세요." data-i18n-content="download.description">
+  <meta property="og:description" content="Windows용 EternalMonitor를 다운로드하고 App Store에서 iPad 앱을 받으세요. 무료 오픈 소스 앱입니다." data-i18n-content="download.description">
   <meta property="og:locale" content="ko_KR" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ko/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Windows와 iPad용 EternalMonitor 다운로드" data-i18n-content="download.title">
-  <meta name="twitter:description" content="EternalMonitor Windows 설치 프로그램과 TestFlight의 iPad 앱을 받으세요. 무료 오픈 소스입니다. 의견을 들려주세요." data-i18n-content="download.description">
+  <meta name="twitter:description" content="Windows용 EternalMonitor를 다운로드하고 App Store에서 iPad 앱을 받으세요. 무료 오픈 소스 앱입니다." data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -276,21 +276,25 @@
         <div class="card-head">
           <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-ipad-night.webp" srcset="/assets/platform-ipad-night@2x.webp 2x" alt="" width="56" height="56"></span>
           <h2>iPad</h2>
-          <span class="badge badge-accent" data-i18n="download.ipad.badge">TestFlight 베타</span>
+          <span class="badge badge-accent">App Store</span>
         </div>
         <ul class="specs" aria-label="Requirements">
           <li data-i18n="download.ipad.req">iPadOS 17 이상의 iPad</li>
-          <li data-i18n="download.ipad.testflight">TestFlight, App Store에서 무료</li>
-                  </ul>
+          <li data-i18n="download.ipad.pc">Windows PC에 설치된 EternalMonitor</li>
+        </ul>
         <div class="dl-actions">
-          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight 베타 참여</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">현재 TestFlight 빌드: <span data-ipad-version>v0.3.6, build 1074</span>. 누구나 참여할 수 있습니다.</p>
+          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">App Store에서 다운로드</a>
+          <p class="dl-meta" data-i18n="download.ipad.step3">EternalMonitor를 여세요. PC가 나타나면 탭하거나, QR 코드를 스캔하거나, 케이블을 연결하세요.</p>
         </div>
-        <ol class="install-steps" aria-label="iPad에 설치하는 방법" data-i18n-aria-label="download.ipad.stepsLabel">
-          <li data-i18n="download.ipad.step1">iPad의 App Store에서 <strong>TestFlight</strong>를 설치하세요.</li>
-          <li data-i18n="download.ipad.step2">iPad에서 초대 링크를 열고 <strong>수락</strong>과 <strong>설치</strong>를 탭하세요.</li>
-          <li data-i18n="download.ipad.step3">EternalMonitor를 여세요. PC가 나타나면 탭하거나, QR 코드를 스캔하거나, 케이블을 연결하세요.</li>
-        </ol>
+        <details class="ipad-beta">
+          <summary data-i18n="download.ipad.badge">TestFlight 베타</summary>
+          <ol class="install-steps" aria-label="iPad에 설치하는 방법" data-i18n-aria-label="download.ipad.stepsLabel">
+            <li data-i18n="download.ipad.step1">iPad의 App Store에서 <strong>TestFlight</strong>를 설치하세요.</li>
+            <li data-i18n="download.ipad.step2">iPad에서 초대 링크를 열고 <strong>수락</strong>과 <strong>설치</strong>를 탭하세요.</li>
+          </ol>
+          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight 베타 참여</a>
+          <p class="dl-meta" data-i18n="download.ipad.build">현재 TestFlight 빌드: <span data-ipad-version>v0.3.6, build 1074</span>. 누구나 참여할 수 있습니다.</p>
+        </details>
       </article>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">안정 버전과 베타의 모든 빌드는 <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub 릴리스 페이지</a>에 있습니다.</p>

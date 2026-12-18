@@ -27,9 +27,8 @@ These versions work together even when their version numbers differ.
 
 1. Install the iPad app
 -----------------------
-On the iPad, install TestFlight from the App Store. Then open this invite on
-the iPad and tap Accept and Install:
-https://testflight.apple.com/join/ppc9QfXc
+On your iPad, open EternalMonitor in the App Store. Tap Get, then Open.
+https://apps.apple.com/app/id6774838098
 
 2. Connect over Wi-Fi
 ---------------------
@@ -91,8 +90,8 @@ settings so you can choose which side the iPad is on. To mirror again, click
 ----------
 When a new version is out, this window says "EternalMonitor ... is
 available". Click "Update now" and click Yes when Windows asks. If you are
-streaming, the update waits until you stop. On the iPad, tap "Open
-TestFlight", then Update.
+streaming, the update waits until you stop. On the iPad, update the app in
+the App Store, or in TestFlight if you joined the beta.
 
 If something goes wrong
 -----------------------

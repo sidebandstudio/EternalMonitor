@@ -893,6 +893,10 @@ small { font-size: 0.875rem; }
 .dl-actions { margin-top: 22px; }
 .dl-meta { margin-top: 10px; font-size: 0.875rem; color: var(--faint); }
 .dl-meta a { color: var(--muted); }
+.ipad-beta { margin-top: 22px; border-top: 1px solid var(--border); }
+.ipad-beta summary { padding-block: 16px; color: var(--muted); cursor: pointer; font-weight: 500; }
+.ipad-beta summary:hover, .ipad-beta[open] summary { color: var(--text); }
+.ipad-beta .install-steps { margin: 0 0 16px; }
 /* Stable or Beta: links shaped like the home page's .sw switches. */
 .channel-switch { margin-top: 28px; }
 .channel-switch a {
