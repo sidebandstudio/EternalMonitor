@@ -70,7 +70,7 @@ pub struct SettingsFile {
     pub window_drawing: crate::troubleshooting::WindowDrawing,
     /// A graphics card switch made from the Stream page, for its outcome
     /// after the relaunch and for Undo.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
     /// The window's language: a code such as `de`, `system` for the
     /// Windows display language, or none until one is picked in the app,
@@ -117,10 +117,39 @@ fn read_window_drawing<'de, D: Deserializer<'de>>(
     enum_or_default(d, "window_drawing")
 }
 
-pub(crate) fn read_gpu_preference<'de, D: Deserializer<'de>>(
+/// An unrecognized switch still has valid Undo data. Only a choice we
+/// understand can be checked against Windows after relaunch, even when
+/// the saved choice defaults to Automatic and Windows has no entry.
+fn read_gpu_switch<'de, D: Deserializer<'de>>(
     d: D,
-) -> Result<crate::gpu_preference::Preference, D::Error> {
-    enum_or_default(d, "gpu_switch.preference")
+) -> Result<Option<crate::gpu_preference::SwitchRecord>, D::Error> {
+    use crate::gpu_preference::{Preference, SwitchRecord};
+
+    #[derive(Deserialize)]
+    struct SavedSwitch {
+        before: Option<String>,
+        #[serde(default, deserialize_with = "read_preference")]
+        preference: Option<Preference>,
+        gpu: String,
+        #[serde(default)]
+        checking: bool,
+        #[serde(default)]
+        failed: bool,
+    }
+
+    fn read_preference<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Preference>, D::Error> {
+        enum_or_default(d, "gpu_switch.preference")
+    }
+
+    Ok(
+        Option::<SavedSwitch>::deserialize(d)?.map(|saved| SwitchRecord {
+            before: saved.before,
+            preference: saved.preference.unwrap_or_default(),
+            gpu: saved.gpu,
+            checking: saved.checking && saved.preference.is_some(),
+            failed: saved.failed,
+        }),
+    )
 }
 
 /// The encoder input on disk. `encoder_input` keeps to the values every
@@ -482,8 +511,40 @@ mod tests {
             s.encoder_input = EncoderInput::Automatic
         });
         check("/gpu_switch/preference", |s| {
-            s.gpu_switch.as_mut().unwrap().preference = Preference::Automatic;
+            let record = s.gpu_switch.as_mut().unwrap();
+            record.preference = Preference::Automatic;
+            record.checking = false;
         });
+    }
+
+    #[test]
+    fn only_a_recognized_gpu_switch_keeps_its_pending_check() {
+        use crate::gpu_preference::{
+            settle, started_after_switch, Outcome, Preference, SwitchRecord,
+        };
+        let saved = SettingsFile {
+            gpu_switch: Some(SwitchRecord::new(
+                None,
+                Some("GpuPreference=1;".into()),
+                Preference::Automatic,
+                "GPU",
+            )),
+            ..Default::default()
+        };
+        let mut file = serde_json::to_value(&saved).unwrap();
+        let known: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(known.gpu_switch, saved.gpu_switch);
+
+        for unexpected in [serde_json::json!({"future": 1}), serde_json::Value::Null] {
+            file["gpu_switch"]["preference"] = unexpected;
+            let reopened: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+            let mut record = reopened.gpu_switch.unwrap();
+            assert_eq!(record.before.as_deref(), Some("GpuPreference=1;"));
+            assert!(!record.checking);
+            started_after_switch(&mut record, None);
+            assert!(!settle(&mut record, Outcome::StillUnsupported));
+            assert!(!record.failed);
+        }
     }
 
     /// A settings file from before Automatic keeps the input it names, so

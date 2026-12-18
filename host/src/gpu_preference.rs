@@ -341,7 +341,6 @@ pub struct SwitchRecord {
     /// EternalMonitor's own `UserGpuPreferences` value before the first
     /// switch; `None` when there was none. Undo puts exactly this back.
     pub before: Option<String>,
-    #[serde(deserialize_with = "crate::settings::read_gpu_preference")]
     pub preference: Preference,
     /// The card the switch was for.
     pub gpu: String,
