@@ -313,10 +313,11 @@ fn the_published_release_body_carries_the_installer_hash() {
     assert_eq!(template.matches("SHA-256").count(), 1);
     assert!(template.contains("**EternalMonitor-Setup.exe SHA-256:**\n```\n{{SHA256}}\n```"));
     for words in [
-        "**Recommended update.** Updating is highly recommended for everyone.",
+        "**Recommended for Windows users.**",
         "download **EternalMonitor-Setup.exe** below and run it",
         "It installs over your current version and keeps your settings.",
-        "open TestFlight and tap **Update**",
+        "[EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098)",
+        "If you joined the beta, check TestFlight for updates.",
         "(https://eternalmonitor.dev/download.html)",
         "RELEASE_NOTES.md",
     ] {

@@ -32,6 +32,8 @@ pub(crate) mod renderer;
 mod setup;
 mod sign_in;
 mod theme;
+#[cfg(any(windows, test))]
+mod tray;
 mod update_banner;
 mod update_toast;
 mod widgets;
@@ -56,6 +58,7 @@ use crate::i18n::{self, tr, trf, Lang};
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
+use crate::supervisor::StreamStatus;
 use crate::transport::link::{LinkId, PeerId};
 use crate::transport::session::ClientInfo;
 use crate::troubleshooting::{Overrides, WindowDrawing};
@@ -83,8 +86,10 @@ struct StatsSnapshot {
     nal_bytes_last: usize,
     bitrate_bps: u32,
     codec_name: String,
+    encoder_override: String,
+    active_encoder: String,
     using_software_fallback: bool,
-    nvidia_driver_outdated: bool,
+    nvidia_driver_update: Option<crate::encoder::NvidiaDriverUpdate>,
     gpu_detection_stalled: bool,
     driver_update_vendors: Vec<crate::gpu::GpuVendor>,
     gpu_name: String,
@@ -105,6 +110,8 @@ struct StatsSnapshot {
     bandwidth_mbps: f64,
     encode_time_history: Vec<f64>,
     pipeline_running: bool,
+    stream_status: Option<StreamStatus>,
+    stream_start_attempt: u64,
     uptime_secs: f64,
     mdns_active: bool,
 }
@@ -123,8 +130,10 @@ impl StatsSnapshot {
             nal_bytes_last: s.nal_bytes_last,
             bitrate_bps: s.bitrate_bps,
             codec_name: s.codec_name.clone(),
+            encoder_override: s.encoder_override.clone(),
+            active_encoder: s.active_encoder.clone(),
             using_software_fallback: s.using_software_fallback,
-            nvidia_driver_outdated: s.nvidia_driver_outdated,
+            nvidia_driver_update: s.nvidia_driver_update(),
             gpu_detection_stalled: s.gpu_detection_stalled,
             driver_update_vendors: s.driver_update_vendors.clone(),
             gpu_name: s.gpu_name.clone(),
@@ -145,6 +154,8 @@ impl StatsSnapshot {
             bandwidth_mbps: s.bandwidth_mbps,
             encode_time_history: s.encode_time_history.iter().copied().collect(),
             pipeline_running: s.pipeline_running,
+            stream_status: s.stream_status,
+            stream_start_attempt: s.stream_start_attempt,
             uptime_secs: s.uptime_secs(),
             mdns_active: s.mdns_active,
         }
@@ -189,9 +200,13 @@ impl ClientSnapshot {
 }
 
 /// What the header says about the stream as a whole.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamState {
     Off,
+    Starting,
+    Recovering,
+    WaitingForPort,
+    ShuttingDown,
     Ready,
     Streaming,
     /// An iPad is connected, but Windows withholds the screen, so its
@@ -201,28 +216,47 @@ enum StreamState {
 
 impl StreamState {
     fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
-        if !snap.pipeline_running {
-            StreamState::Off
-        } else if client.info.is_none() {
-            StreamState::Ready
-        } else if client.capture_block.is_some() {
-            StreamState::Paused
+        let status = snap.stream_status.unwrap_or(if snap.pipeline_running {
+            StreamStatus::Running
         } else {
-            StreamState::Streaming
+            StreamStatus::Stopped
+        });
+        Self::from_status(
+            status,
+            client.info.is_some(),
+            client.capture_block.is_some(),
+        )
+    }
+
+    fn from_status(status: StreamStatus, connected: bool, capture_blocked: bool) -> Self {
+        match status {
+            StreamStatus::Stopped => Self::Off,
+            StreamStatus::Starting => Self::Starting,
+            StreamStatus::Recovering => Self::Recovering,
+            StreamStatus::WaitingForPort => Self::WaitingForPort,
+            StreamStatus::ShuttingDown => Self::ShuttingDown,
+            StreamStatus::Running if !connected => Self::Ready,
+            StreamStatus::Running if capture_blocked => Self::Paused,
+            StreamStatus::Running => Self::Streaming,
         }
     }
 
     fn color(self) -> Color32 {
         match self {
-            StreamState::Off => TEXT_FAINT,
+            Self::Off | Self::WaitingForPort | Self::ShuttingDown => TEXT_FAINT,
             StreamState::Ready | StreamState::Streaming => ACCENT,
-            StreamState::Paused => WARNING,
+            Self::Paused | Self::Recovering | Self::Starting => WARNING,
         }
     }
 
     fn dot(self) -> widgets::Dot {
         match self {
-            StreamState::Off | StreamState::Paused => widgets::Dot::Idle,
+            Self::Off
+            | Self::Paused
+            | Self::Starting
+            | Self::Recovering
+            | Self::WaitingForPort
+            | Self::ShuttingDown => widgets::Dot::Idle,
             StreamState::Ready => widgets::Dot::Ready,
             StreamState::Streaming => widgets::Dot::Live,
         }
@@ -313,6 +347,7 @@ pub struct AnalyzerApp {
     settings_check_updates: bool,
     settings_beta_updates: bool,
     updates: crate::updates::Updater,
+    update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
     /// When an iPad last had a session, for the popup's quiet period. Starts
@@ -326,6 +361,10 @@ pub struct AnalyzerApp {
     /// pairing reset).
     settings_error: Option<String>,
     settings_start_on_boot: bool,
+    settings_keep_running_in_tray: bool,
+    tray_icon_used: bool,
+    #[cfg(windows)]
+    tray: tray::Tray,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
     settings_vdd_orientation: crate::vdd_settings::Orientation,
@@ -335,6 +374,8 @@ pub struct AnalyzerApp {
     settings_encoder_choice: String, // display label, e.g. "Auto" or "NVENC"
     /// DXGI `DeviceName` of the chosen capture display; empty string means auto (primary).
     settings_capture_display: String,
+    // Return to the monitor the user chose when leaving Second screen.
+    last_mirror: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
@@ -480,6 +521,9 @@ impl AnalyzerApp {
             set_startup_registry(true)
         });
 
+        #[cfg(windows)]
+        let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
+        let (send_update_notice, update_notices) = std::sync::mpsc::channel();
         let updates = {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
@@ -489,7 +533,7 @@ impl AnalyzerApp {
                 control.shared.handoff.clone(),
                 std::sync::Arc::new(move |version: Option<&str>| {
                     if let Some(version) = version {
-                        update_toast::show(&ctx, version);
+                        let _ = send_update_notice.send(version.to_owned());
                     }
                     ctx.request_repaint();
                 }),
@@ -502,6 +546,7 @@ impl AnalyzerApp {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
+            update_notices,
             updates,
             update_popup_open: false,
             ipad_last_seen: Some(popup_now()),
@@ -514,11 +559,20 @@ impl AnalyzerApp {
             settings_fps_target: fps_target,
             settings_error: None,
             settings_start_on_boot: start_on_boot,
+            settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            tray_icon_used: persisted.tray_icon_used,
+            #[cfg(windows)]
+            tray,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
+            last_mirror: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+                String::new()
+            } else {
+                settings_capture_display.clone()
+            },
             settings_capture_display,
             available_outputs,
             restart_pending: false,
@@ -567,6 +621,16 @@ impl AnalyzerApp {
         let _ = self.settings_file().save();
     }
 
+    fn flush_settings_if_due(&mut self) {
+        if self
+            .settings_dirty_at
+            .is_some_and(|dirty_at| dirty_at.elapsed() >= Duration::from_millis(800))
+        {
+            self.settings_dirty_at = None;
+            self.persist_settings();
+        }
+    }
+
     fn settings_file(&self) -> SettingsFile {
         let encoder_override = ENCODER_CHOICES
             .iter()
@@ -600,6 +664,8 @@ impl AnalyzerApp {
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
+            keep_running_in_tray: self.settings_keep_running_in_tray,
+            tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
             listen_on: self.control.shared.listen_on.lock().clone(),
@@ -689,6 +755,9 @@ impl AnalyzerApp {
         if self.settings_capture_display == display {
             return;
         }
+        if display != CAPTURE_VIRTUAL_SENTINEL {
+            self.last_mirror.clone_from(&display);
+        }
         self.settings_capture_display = display;
         *self.control.shared.capture_target.lock() = if self.settings_capture_display.is_empty() {
             CaptureTarget::PrimaryAuto
@@ -708,17 +777,17 @@ impl AnalyzerApp {
     /// The Stream page's mirror / second screen choice. It applies straight
     /// away: a running stream restarts and the iPad reconnects by itself.
     fn set_second_screen(&mut self, second: bool, running: bool) {
-        let display = if second {
-            CAPTURE_VIRTUAL_SENTINEL.to_string()
-        } else {
-            String::new()
-        };
-        if self.settings_capture_display == display {
+        let Some(display) = mode_target(&self.settings_capture_display, &self.last_mirror, second)
+        else {
             return;
-        }
-        self.set_capture_display(display);
+        };
+        self.set_capture_display(display.to_owned());
         if running {
-            self.restart_stream();
+            // Stop may still be queued when the tray or window changes mode.
+            // Recheck the display driver, but never turn streaming back on.
+            self.prepare_stream_restart();
+            self.control
+                .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
         }
     }
 
@@ -875,10 +944,14 @@ impl AnalyzerApp {
     }
 
     fn restart_stream(&mut self) {
+        self.prepare_stream_restart();
+        self.control.request_restart();
+    }
+
+    fn prepare_stream_restart(&mut self) {
         self.restart_pending = false;
         // The user may have updated a driver, as the fallback notice asks.
         crate::encoder::forget_launch_failures();
-        self.control.request_restart();
     }
 
     /// The Stream page notice: move EternalMonitor onto the card the screen
@@ -1122,7 +1195,12 @@ impl AnalyzerApp {
 
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
-        update_toast::hide();
+        #[cfg(windows)]
+        {
+            update_toast::imp::shutdown();
+            self.tray.set_enabled(false);
+            self.record_tray_icon_use();
+        }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
@@ -1141,13 +1219,6 @@ impl eframe::App for AnalyzerApp {
             i18n::activate(language);
         }
         i18n::begin_pass();
-        if let Some(dirty_at) = self.settings_dirty_at {
-            if dirty_at.elapsed() >= Duration::from_millis(800) {
-                self.settings_dirty_at = None;
-                self.persist_settings();
-            }
-        }
-        // (A debounced write still pending at window close is flushed by on_exit.)
         // Work that must go on while the window is minimised is in `logic`.
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
@@ -1219,10 +1290,27 @@ impl eframe::App for AnalyzerApp {
         // encoder. Minimised, this keeps `logic` running.
         ctx.request_repaint_after(Duration::from_millis(200));
 
+        #[cfg(windows)]
+        {
+            self.tray.retry_icon();
+            self.record_tray_icon_use();
+            self.tray.offer_hide_hint(self.tray_icon_used);
+        }
+        for version in self.update_notices.try_iter() {
+            update_toast::show(ctx, &version);
+        }
+        self.flush_settings_if_due();
+
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
-        self.observe_session(&ClientSnapshot::take(&self.control));
+        let client = ClientSnapshot::take(&self.control);
+        self.observe_session(&client);
+        #[cfg(windows)]
+        self.tray_controls(&client);
+        if ctx.input(|i| update_tick_in_logic(i.viewport())) {
+            self.tick_updates(ctx, &StatsSnapshot::take(), &client);
+        }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1240,7 +1328,32 @@ impl eframe::App for AnalyzerApp {
     }
 }
 
+/// Every named Windows output is a mirror. Selecting the current mode
+/// cannot change the shared monitor or trigger another restart.
+fn mode_target<'a>(current: &str, last_mirror: &'a str, second: bool) -> Option<&'a str> {
+    if (current == CAPTURE_VIRTUAL_SENTINEL) == second {
+        None
+    } else if second {
+        Some(CAPTURE_VIRTUAL_SENTINEL)
+    } else {
+        Some(last_mirror)
+    }
+}
+
+fn update_tick_in_logic(viewport: &egui::ViewportInfo) -> bool {
+    // Match eframe's visibility check for the root viewport.
+    viewport.visible() == Some(false)
+}
+
 impl AnalyzerApp {
+    #[cfg(windows)]
+    fn record_tray_icon_use(&mut self) {
+        if self.tray.take_icon_used() && !self.tray_icon_used {
+            self.tray_icon_used = true;
+            self.settings_dirty_at = Some(Instant::now());
+        }
+    }
+
     /// A sign-in start, at every pass and while minimised: whether the user
     /// took the window, and in the grace, whether a warning brings it back.
     fn sign_in_logic(&mut self, ctx: &egui::Context) {
@@ -1249,7 +1362,10 @@ impl AnalyzerApp {
         };
         let now = Instant::now();
         let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
-        sign_in.observe(now, ctx.cumulative_frame_nr(), focused, minimized);
+        if sign_in.observe(now, ctx.cumulative_frame_nr(), focused, minimized) {
+            #[cfg(windows)]
+            self.tray.show_after_second_launch();
+        }
         if minimized == Some(true) && sign_in.in_grace() {
             // Nothing draws a minimised window: draw its warnings offscreen.
             let needs_user = self.setup.is_some() || self.warning_offscreen(ctx);
@@ -1257,7 +1373,7 @@ impl AnalyzerApp {
                 .sign_in
                 .as_mut()
                 .and_then(|sign_in| sign_in.decide(now, true, needs_user));
-            sign_in_command(ctx, command);
+            self.sign_in_command(ctx, command);
         }
         if self.sign_in.as_ref().is_some_and(sign_in::SignIn::done) {
             self.sign_in = None;
@@ -1287,7 +1403,7 @@ impl AnalyzerApp {
             sign_in.user_input();
         }
         let command = sign_in.decide(Instant::now(), renderer::drawing(), needs_user);
-        sign_in_command(ctx, command);
+        self.sign_in_command(ctx, command);
     }
 
     /// Whether the banners the Stream page starts with would show a warning
@@ -1323,17 +1439,20 @@ impl AnalyzerApp {
         output.drop_without_applying_deltas();
         shown
     }
-}
-
-fn sign_in_command(ctx: &egui::Context, command: Option<sign_in::Command>) {
-    match command {
-        Some(sign_in::Command::Minimise) => {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+    fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
+        #[cfg(windows)]
+        if self.tray.sign_in_command(command) {
+            return;
         }
-        Some(sign_in::Command::Restore) => {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+        match command {
+            Some(sign_in::Command::Minimise) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+            }
+            Some(sign_in::Command::Restore) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+            }
+            None => {}
         }
-        None => {}
     }
 }
 
@@ -1525,9 +1644,18 @@ impl AnalyzerApp {
 fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
     let state = StreamState::of(snap, client);
     let (title, detail) = match state {
-        StreamState::Off => (
+        StreamState::Off | StreamState::ShuttingDown => (
             tr("Stopped").to_string(),
             tr("Streaming is off").to_string(),
+        ),
+        StreamState::Starting => ("Starting stream…".to_string(), String::new()),
+        StreamState::Recovering => (
+            "Restarting stream…".to_string(),
+            "Trying again automatically.".to_string(),
+        ),
+        StreamState::WaitingForPort => (
+            "Waiting".to_string(),
+            "Waiting for the stream port…".to_string(),
         ),
         StreamState::Ready => (
             tr("Ready").to_string(),
@@ -1937,7 +2065,17 @@ pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
 /// without counting, so the next launch avoids no backend, and nothing still
 /// in the driver saves it again.
 pub fn quitting_from_outside() {
+    #[cfg(windows)]
+    remove_icons();
     renderer::abandon();
+}
+
+/// Removes the tray and update icons from the thread that is quitting: the
+/// window's own thread may be stuck in the graphics driver.
+#[cfg(windows)]
+fn remove_icons() {
+    update_toast::imp::shutdown();
+    update_toast::imp::disable_tray();
 }
 
 /// Launch the GUI window. Blocks the calling thread.
@@ -1996,6 +2134,7 @@ pub fn run_gui(
             renderer::last_pass,
             renderer::window_held,
             move || {
+                remove_icons();
                 renderer::abandon();
                 quit_while_stuck();
             },

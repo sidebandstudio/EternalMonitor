@@ -596,6 +596,10 @@ struct VddRequest {
     instance: crate::vdd_settings::DriverRun,
     settings: Option<String>,
     cursor: crate::vdd_settings::DriverCursor,
+    /// The driver's own log for this start: `on` when a Windows 10 start's
+    /// whole-file write turned it on, `not_written` when that start left
+    /// the file to the user's modes or could not write it, else `off`.
+    driver_log: &'static str,
 }
 
 /// Before each enable: name the main screen's graphics card for the driver
@@ -605,8 +609,14 @@ struct VddRequest {
 /// diagnostics no Intel + NVIDIA laptop got the second screen; that card
 /// choice is a suspect, not a confirmed cause. Failure is non-fatal — the
 /// driver's built-in choices apply. Returns the card asked for, or why none.
+/// `driver_log` (Windows 10 only): the whole-file write also turns the
+/// driver's own log on (`crate::vdd_driver_log`).
 #[cfg(windows)]
-fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRequest {
+fn prepare_vdd_settings(
+    shared: &SharedControl,
+    outputs: &[OutputInfo],
+    driver_log: bool,
+) -> VddRequest {
     let main_screen = outputs
         .iter()
         .find(|output| output.is_primary)
@@ -631,6 +641,7 @@ fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRe
         .and_then(|exe| exe.parent().map(crate::vdd_settings::driver_owned))
         .unwrap_or(false);
     *shared.vdd_prepared.lock() = None;
+    let mut logged = if driver_log { "not_written" } else { "off" };
     let applied = match &record {
         None => Err(std::io::Error::other("no app data folder")),
         Some(record) if crate::settings::SettingsFile::load().vdd_match_resolution => {
@@ -640,9 +651,14 @@ fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRe
                     turned_modes(shared, crate::vdd_settings::default_modes()),
                 )
             });
-            let written = crate::vdd_settings::write_with_pin(path, record, owned, &modes, gpu);
+            let written = crate::vdd_settings::write_with_pin_logged(
+                path, record, owned, &modes, gpu, driver_log,
+            );
             match &written {
                 Ok(_) => {
+                    if driver_log {
+                        logged = "on";
+                    }
                     let choice = shared.vdd_resolutions.lock().choices.chosen(device);
                     *shared.vdd_prepared.lock() = Some(PreparedModes {
                         device,
@@ -703,6 +719,7 @@ fn prepare_vdd_settings(shared: &SharedControl, outputs: &[OutputInfo]) -> VddRe
         "The virtual display's pointer settings"
     );
     VddRequest {
+        driver_log: logged,
         pin: crate::vdd_settings::pin_result(wanted, &applied),
         before,
         instance,

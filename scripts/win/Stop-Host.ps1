@@ -11,15 +11,32 @@ if ($p.Path -ne $record.path -or $p.StartTime.ToUniversalTime().Ticks.ToString()
 $graceful = $false
 Write-Output ('Stopping verified host PID {0}, window={1}, title={2}' -f $p.Id,$p.MainWindowHandle,$p.MainWindowTitle)
 if (!$Force) {
-    if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
-        Write-Output 'Requesting window close'
-        $graceful = $p.CloseMainWindow()
-    } else {
-        Write-Output 'Preparing console-control delivery'
-        Add-Type @'
+    Add-Type @'
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public static class EMHostConsole {
+    delegate bool EnumProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    // The host's window by its title, also when it is hidden in the system
+    // tray: Process.MainWindowHandle then picks another of its windows.
+    public static bool CloseWindow(uint pid, string title) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, data) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != pid) return true;
+            var text = new StringBuilder(256);
+            GetWindowText(window, text, text.Capacity);
+            if (text.ToString() != title) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found != IntPtr.Zero && PostMessage(found, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool FreeConsole();
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool AttachConsole(uint pid);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
@@ -34,6 +51,13 @@ public static class EMHostConsole {
     }
 }
 '@
+    if ([EMHostConsole]::CloseWindow([uint32]$p.Id, 'EternalMonitor')) {
+        Write-Output 'Requesting window close'
+        $graceful = $true
+    } elseif ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+        Write-Output 'Requesting main window close'
+        $graceful = $p.CloseMainWindow()
+    } else {
         Write-Output 'Sending Ctrl+C'
         $graceful = [EMHostConsole]::Stop([uint32]$p.Id)
     }

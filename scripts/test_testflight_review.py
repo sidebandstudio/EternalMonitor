@@ -275,6 +275,16 @@ class TestFlightReviewTest(unittest.TestCase):
         tr.run(self.result, self.notes, review, env={"GITHUB_EVENT_NAME": "push"}, connect=refuse)
         self.assertEqual(review["status"], "SKIPPED")
 
+    def test_an_app_store_build_never_reaches_testflight_testers(self):
+        def refuse(env):
+            raise AssertionError("connected")
+        self.result.write_text(json.dumps({"mode": "upload", "version": "0.3.7", "build": 1200,
+                                           "distribution": "AppStore"}))
+        review = {}
+        tr.run(self.result, self.notes, review, env={"GITHUB_EVENT_NAME": "workflow_dispatch"}, connect=refuse)
+        self.assertEqual(review["status"], "SKIPPED")
+        self.assertIn("AppStore", review["reason"])
+
     def test_cli_writes_the_review_without_secrets(self):
         out = self.tmp / "review.json"
         env = {k: v for k, v in os.environ.items() if not k.startswith("ASC_")}

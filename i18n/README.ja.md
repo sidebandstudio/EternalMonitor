@@ -32,14 +32,14 @@ EternalMonitor は iPad を Windows PC のモニターにします。無料で�
 
 ## クイックスタート
 
-[![Windows 版をダウンロード](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![TestFlight で iPad アプリを入手](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![Windows 版をダウンロード](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![App Store からダウンロード](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **Windows アプリをインストール。** NVIDIA、AMD、Intel のグラフィックスを搭載した 64 ビットの Windows 10（バージョン 1809 以降）または Windows 11 で [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe) を実行します。Windows SmartScreen が表示されたら、**詳細情報**、**実行**の順に選びます。ファイルの SHA-256 は[リリースページ](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3)に記載されています。
-2. **iPad アプリをインストール。** iPadOS 17 以降の iPad に App Store から **TestFlight** をインストールします。iPad で [EternalMonitor の TestFlight リンク](https://testflight.apple.com/join/ppc9QfXc)を開き、**インストール**をタップします。
+1. **Windows アプリをインストール。** NVIDIA、AMD、Intel のグラフィックスを搭載した 64 ビットの Windows 10（バージョン 1809 以降）または Windows 11 で [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) を実行します。Windows SmartScreen が表示されたら、**詳細情報**、**実行**の順に選びます。ファイルの SHA-256 は[リリースページ](https://github.com/sidebandstudio/EternalMonitor/releases/latest)に記載されています。 ミラーリングは Windows 10 と 11 で利用できます。セカンドスクリーンには Windows 11 をお勧めします。
+2. **iPad アプリをインストール。** iPadOS 17 以降の iPad で [App Store の EternalMonitor](https://apps.apple.com/app/id6774838098) を開き、**入手** をタップします。
 3. **接続。** 両アプリを同じネットワークで開き、iPad で PC をタップするか、PC に表示された QR コードをスキャンします。Windows 10 22H2 または Windows 11 で USB を使う場合はケーブルを接続し、Apple の無料アプリ [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) を PC で開いたままにします。
 
-[セットアップガイド](../SETUP.md)では正確なボタン名を使って各手順を説明しています。[ダウンロードページ](https://eternalmonitor.dev/download.html)には組み合わせて使う Windows 版と iPad 版が掲載されています。
+[セットアップガイド](../SETUP.md)では正確なボタン名を使って各手順を説明しています。[ダウンロードページ](https://eternalmonitor.dev/ja/download.html)には組み合わせて使う Windows 版と iPad 版が掲載されています。
 
 EternalMonitor が役に立ったら、スターを付けると他の人が見つけやすくなります。
 
@@ -57,7 +57,7 @@ EternalMonitor が役に立ったら、スターを付けると他の人が見�
 - **全体を表示または画面いっぱい。** **全体を表示** (Fit) は PC の画面全体を表示し、縦横比の違いによる余白に帯を表示します。**画面いっぱい** (Fill) は iPad の画面全体を使い、収まらない端を切り取ります。
 - **ペアリング。** 最初の Wi-Fi 接続時に 6 桁のコードか QR スキャンが必要です。その後は iPad が PC を記憶します。USB ではコードは不要です。
 - **自動復帰と問題の説明。** ロック画面、ディスプレイの変更、配信の再起動後に映像が自動で戻ります。両アプリが状況と対処法を表示し、**フィードバックを送信** (Send feedback) で環境情報を入力済みのメールをスタジオ宛てに作成します。
-- **ワンクリックで更新。** 新しいバージョンが出るとポップアップで通知します。Windows では **今すぐアップデート** (Update now) でダウンロードを検証し、Windows の確認画面 1 回でインストールします。iPad では TestFlight が開きます。Windows アプリはコンソールウィンドウなしで実行されます。
+- **ワンクリックで更新。** Windows では **今すぐ更新** でダウンロードしたファイルを検証してインストールします。iPad では App Store、ベータ版では [TestFlight](https://testflight.apple.com/join/ppc9QfXc) から更新できます。
 
 この README と[ウェブサイト](https://eternalmonitor.dev)は 11 言語で利用できます。
 
@@ -74,9 +74,11 @@ EternalMonitor が役に立ったら、スターを付けると他の人が見�
 
 ## 状況
 
-現在のリリースは Windows 版 v0.3.3 と iPad 版 v0.3.3 (build 364) です。Intel と NVIDIA のグラフィックスを搭載したより多くのノート PC で **セカンドスクリーン** (Second screen) が使えます。iPad はまず PC のメイン画面を表示し、Windows がセカンドスクリーンを追加すると切り替わります。[RELEASE_NOTES.md](../RELEASE_NOTES.md) は各バージョンを、[ROADMAP.md](../ROADMAP.md) は今後の予定を説明します。
+Windows 版 0.3.7 以降では、ウインドウを閉じても iPad の接続が維持されます。時計の近くのアイコンを右クリックすると、表示モードの切り替え、配信の停止、アプリの終了ができます。
 
-v0.3.3 のリリースチェックは Windows、macOS、iPad シミュレーターで合格しました。[docs/hardware-verification.md](../docs/hardware-verification.md) には v0.3.0 からの実際の PC と iPad での検証結果を記録しています。
+[RELEASE_NOTES.md](../RELEASE_NOTES.md) は各バージョンを、[ROADMAP.md](../ROADMAP.md) は今後の予定を説明します。
+
+[docs/hardware-verification.md](../docs/hardware-verification.md) には v0.3.0 からの実際の PC と iPad での検証結果を記録しています。
 
 Windows と iPad の診断情報には、デバイスの詳細、アプリのエラー、配信の統計が含まれます。レポートにはグラフィックカードとディスプレイの名前、ネットワークアドレスが含まれますが、画面の内容、音声、ペアリングの認証情報は含まれません。0.3.4 から、Windows の送信データから PC の名前、ユーザー名、ユーザーフォルダー、iPad の名前、オーディオデバイス名が取り除かれ、各オーディオデバイスの種類だけが残ります。iPad の送信データからは PC の名前が取り除かれます。自動共有は **設定** (Settings) で無効にできます。診断情報は最大 30 日間保存され、それより早く削除される場合もあります。削除済みまたは期限切れの診断情報は、日次バックアップにさらに最大 7 日間残る場合があります。[自動診断](../SETUP.md#automatic-diagnostics)と[プライバシー通知](https://eternalmonitor.dev/privacy.html)を参照してください。iPad では **設定** (Settings) > **サポート** (Support) > **診断** (Diagnostics) を開き、レポートをコピーまたは書き出せます。
 
@@ -205,7 +207,7 @@ issue、アイデア、修正、ドキュメント、翻訳、新機能など、
 
 質問、セットアップの相談、アイデアは [Sideband Discord](https://discord.gg/Xc7NykBZ6z) へお寄せください。[hello@sideband.studio](mailto:hello@sideband.studio) にメールを送ることもできます。
 
-不具合を見つけた場合は、両アプリのバージョンとホストのログを添えて [issue を作成](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)するか、スタジオにメールを送る[ダウンロードページのフィードバックフォーム](https://eternalmonitor.dev/download.html#feedback)を使ってください。セキュリティの問題は Discord や issue ではなく、[SECURITY.md](../SECURITY.md) の説明に従って非公開で報告してください。
+不具合を見つけた場合は、両アプリのバージョンとホストのログを添えて [issue を作成](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)するか、スタジオにメールを送る[ダウンロードページのフィードバックフォーム](https://eternalmonitor.dev/ja/download.html#feedback)を使ってください。セキュリティの問題は Discord や issue ではなく、[SECURITY.md](../SECURITY.md) の説明に従って非公開で報告してください。
 
 ## ライセンス
 

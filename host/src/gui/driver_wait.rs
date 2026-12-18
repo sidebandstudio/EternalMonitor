@@ -315,10 +315,9 @@ impl Watch {
     }
 
     /// Whether the notice should be up at `at`, given the window thread's
-    /// last UI pass and whether the window is held now (minimized, or its
-    /// title bar or system menu held, when a working window runs no UI pass
-    /// either). Counted from the latest of the start and the last time it
-    /// was held: `limit` without a UI pass, or `proof_within` of UI passes
+    /// last UI pass and whether the window is held now (minimized, in the tray,
+    /// or its title bar or system menu held). Counted from the latest of the
+    /// start and the last time it was held: `limit` without a UI pass, or `proof_within` of UI passes
     /// without the window confirmed drawing.
     pub(super) fn look(&mut self, at: Instant, last_pass: Option<Instant>, held: bool) -> bool {
         if held {

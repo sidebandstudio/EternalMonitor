@@ -1,5 +1,7 @@
 //! Settings, grouped by what they change.
 
+use std::time::Instant;
+
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Ui};
 
 use super::fonts::name_family;
@@ -236,6 +238,23 @@ impl AnalyzerApp {
                 );
                 if boot != self.settings_start_on_boot {
                     self.set_start_on_boot(boot);
+                }
+                widgets::divider(ui);
+                let mut keep_running = self.settings_keep_running_in_tray;
+                widgets::setting_row(
+                    ui,
+                    tr("Keep running in the system tray"),
+                    tr("Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit."),
+                    64.0,
+                    |ui| {
+                        widgets::toggle(ui, &mut keep_running, "Keep running in the system tray");
+                    },
+                );
+                if keep_running != self.settings_keep_running_in_tray {
+                    self.settings_keep_running_in_tray = keep_running;
+                    self.settings_dirty_at = Some(Instant::now());
+                    #[cfg(windows)]
+                    self.tray.set_enabled(keep_running);
                 }
                 widgets::divider(ui);
             }

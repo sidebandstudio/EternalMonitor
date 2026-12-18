@@ -70,15 +70,16 @@ impl SignIn {
     /// At every pass, and while minimised: the window's state (`frame` is
     /// egui's frame number) and requests from later launches. The user
     /// taking the window (a later launch, a restore, focus gained) ends it.
+    /// Returns true when a later launch asked to show the window.
     pub(super) fn observe(
         &mut self,
         now: Instant,
         frame: u64,
         focused: Option<bool>,
         minimized: Option<bool>,
-    ) {
+    ) -> bool {
         if self.done() {
-            return;
+            return false;
         }
         let asked = (self.show_requests)();
         if frame >= 1 {
@@ -100,6 +101,7 @@ impl SignIn {
             // another startup app's window closes; the field log tells.
             self.end("the window was activated after its first second");
         }
+        asked
     }
 
     /// A click or key press in the window.

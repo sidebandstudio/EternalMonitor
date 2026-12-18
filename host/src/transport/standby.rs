@@ -217,6 +217,7 @@ async fn carry_out(
     shared: &SharedControl,
     actions: super::session::Actions,
 ) {
+    super::update_media_route(shared, actions.updated_route);
     if let Some(end) = &actions.ended {
         crate::diagnostics::log_session_end(end, shared);
     }
@@ -303,6 +304,7 @@ async fn answer(
             super::now(),
         )
     };
+    super::update_media_route(shared, actions.updated_route);
     if let Some(end) = &actions.ended {
         crate::diagnostics::log_session_end(end, shared);
     }

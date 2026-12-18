@@ -144,6 +144,19 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     "heard",
     "late_input",
     "max_late_ms",
+    // The Windows 10 second screen start (capture/second_screen.rs) and
+    // the driver's log it reads (vdd_driver_log.rs). Keys no other line
+    // uses, so no other line's values are kept by them.
+    "win10_start",
+    "win10_waited_ms",
+    "win10_uptime_s",
+    "win10_enables",
+    "vdd_log",
+    "vdd_log_adapter",
+    "vdd_log_adapter_status",
+    "vdd_log_monitor",
+    "vdd_log_monitor_status",
+    "vdd_log_iddcx",
     // renderer_rule.
     "applied",
     "rule",
@@ -2039,6 +2052,29 @@ mod tests {
                 "2750",
                 "INFO The stream's transport loop moved again phase=input stalled_ms=2750",
             ),
+            (
+                "no_monitor",
+                "INFO Second screen start before Windows 11: win10_start=no_monitor \
+                 win10_waited_ms=10400 win10_uptime_s=5321 win10_enables=3",
+            ),
+            (
+                "init_failed",
+                "INFO Second screen driver log before Windows 11: win10_start=no_monitor \
+                 vdd_log=found vdd_log_adapter=init_failed vdd_log_adapter_status=0xc00000bb \
+                 vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=0x1500",
+            ),
+            (
+                "busy",
+                "INFO Second screen driver log before Windows 11: win10_start=attached \
+                 vdd_log=busy vdd_log_adapter=unknown vdd_log_adapter_status=none \
+                 vdd_log_monitor=none vdd_log_monitor_status=none vdd_log_iddcx=unknown",
+            ),
+            (
+                "attempted",
+                "INFO Second screen driver log before Windows 11: win10_start=timed_out \
+                 vdd_log=partial vdd_log_adapter=pending vdd_log_adapter_status=unparsed \
+                 vdd_log_monitor=attempted vdd_log_monitor_status=0xc0000001 vdd_log_iddcx=0x1500",
+            ),
         ];
         for (name, message) in cases {
             let line = format!("{STAMP}  {message}");
@@ -2049,6 +2085,33 @@ mod tests {
                 assert_eq!(redact(&line, &names), line, "{name}");
             }
         }
+    }
+
+    /// The Windows 10 line's keys are its own (`win10_*`, `vdd_log*`): no
+    /// other line's values are kept because of them. `adapter=` keeps its
+    /// hardware description, as 0.3.6 already kept it, and a field that is
+    /// not a diagnostic one, such as `monitor=`, still loses a name.
+    #[test]
+    fn the_windows_10_keys_change_no_other_line() {
+        let new = DIAGNOSTIC_KEYS
+            .iter()
+            .filter(|key| key.starts_with("win10_") || key.starts_with("vdd_log"));
+        assert_eq!(new.count(), 10);
+        assert!(!DIAGNOSTIC_KEYS.contains(&"monitor"));
+        let names = maria();
+        assert_eq!(
+            redact("monitor=maria screen", &names),
+            "monitor=%USERNAME% screen"
+        );
+        assert_eq!(
+            redact("INFO Capture using adapter adapter=maria GPU", &names),
+            "INFO Capture using adapter adapter=maria GPU",
+            "kept in 0.3.6 too"
+        );
+        assert_eq!(
+            redact("note=maria win10_start=ended", &names),
+            "note=%USERNAME% win10_start=ended"
+        );
     }
 
     /// xorshift64*: enough to vary the fuzz lines, and the same every run.

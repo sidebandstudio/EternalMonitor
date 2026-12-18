@@ -720,6 +720,14 @@ pub(super) fn drawing() -> bool {
     PRESENT.lock().is_ok_and(|tracker| tracker.confirmed)
 }
 
+/// A tray hide can end a visible span between two UI passes.
+#[cfg(windows)]
+pub(super) fn pause_present_proof() {
+    if let Ok(mut tracker) = PRESENT.lock() {
+        tracker.span = None;
+    }
+}
+
 /// When the window's thread last began a UI pass. None before the first.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn last_pass() -> Option<Instant> {
@@ -741,9 +749,9 @@ pub(super) fn remember_window(cc: &eframe::CreationContext<'_>) {
     let _ = cc;
 }
 
-/// Whether the window is minimized, or its thread is in the move/size or
-/// menu loop Windows runs while the title bar is held: no UI pass runs then
-/// in a working window either. Read from another thread, live.
+/// Whether the window is minimized (including in the tray), or its thread
+/// is in the move/size or menu loop Windows runs while the title bar is
+/// held. A working window runs no UI pass then. Read from another thread.
 #[cfg(windows)]
 pub(super) fn window_held() -> bool {
     use windows::Win32::Foundation::HWND;

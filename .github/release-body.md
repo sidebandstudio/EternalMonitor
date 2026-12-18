@@ -1,8 +1,8 @@
-**Recommended update.** Updating is highly recommended for everyone.
+**Recommended for Windows users.**
 
-**On your Windows PC:** download **EternalMonitor-Setup.exe** below and run it. It installs over your current version and keeps your settings.
+On Windows, download **EternalMonitor-Setup.exe** below and run it. It installs over your current version and keeps your settings.
 
-**On your iPad:** open TestFlight and tap **Update** next to EternalMonitor. Update both, so the PC and the iPad app stay on the same version.
+On iPad, get [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098). If you joined the beta, check TestFlight for updates.
 
 You can also download the installer from the [download page](https://eternalmonitor.dev/download.html).
 

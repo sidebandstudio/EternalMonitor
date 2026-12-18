@@ -32,14 +32,14 @@ EternalMonitor는 iPad를 Windows PC의 모니터로 바꿉니다. 무료이며 
 
 ## 빠른 시작
 
-[![Windows용 다운로드](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![TestFlight에서 iPad 앱 받기](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![Windows용 다운로드](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![App Store에서 다운로드](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **Windows 앱 설치.** NVIDIA, AMD 또는 Intel 그래픽이 있는 64비트 Windows 10(버전 1809 이상) 또는 Windows 11에서 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)를 실행하세요. Windows SmartScreen이 묻는다면 **추가 정보**를 선택한 다음 **실행**을 선택하세요. 파일의 SHA-256은 [릴리스 페이지](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3)에 있습니다.
-2. **iPad 앱 설치.** iPadOS 17 이상을 사용하는 iPad에서 App Store의 **TestFlight**를 설치하세요. iPad에서 [EternalMonitor TestFlight 링크](https://testflight.apple.com/join/ppc9QfXc)를 열고 **설치**를 탭하세요.
+1. **Windows 앱 설치.** NVIDIA, AMD 또는 Intel 그래픽이 있는 64비트 Windows 10(버전 1809 이상) 또는 Windows 11에서 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)를 실행하세요. Windows SmartScreen이 묻는다면 **추가 정보**를 선택한 다음 **실행**을 선택하세요. 파일의 SHA-256은 [릴리스 페이지](https://github.com/sidebandstudio/EternalMonitor/releases/latest)에 있습니다. 미러링은 Windows 10과 11에서 사용할 수 있습니다. 두 번째 화면을 사용하려면 Windows 11을 권장합니다.
+2. **iPad 앱 설치.** iPadOS 17 이상이 설치된 iPad에서 [App Store의 EternalMonitor](https://apps.apple.com/app/id6774838098)를 열고 **받기**를 탭하세요.
 3. **연결.** 두 앱을 같은 네트워크에서 열고 iPad에서 PC를 탭하거나 PC에 표시된 QR 코드를 스캔하세요. Windows 10 22H2 또는 Windows 11에서 USB를 사용하려면 케이블을 연결하고 Apple의 무료 [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) 앱을 PC에서 열어 두세요.
 
-[설정 가이드](../SETUP.md)는 정확한 버튼 이름과 함께 각 단계를 안내합니다. [다운로드 페이지](https://eternalmonitor.dev/download.html)에는 함께 사용하는 Windows와 iPad 버전이 나와 있습니다.
+[설정 가이드](../SETUP.md)는 정확한 버튼 이름과 함께 각 단계를 안내합니다. [다운로드 페이지](https://eternalmonitor.dev/ko/download.html)에는 함께 사용하는 Windows와 iPad 버전이 나와 있습니다.
 
 EternalMonitor가 유용하다면 별을 눌러 다른 사람들이 찾을 수 있도록 도와주세요.
 
@@ -57,7 +57,7 @@ EternalMonitor가 유용하다면 별을 눌러 다른 사람들이 찾을 수 �
 - **맞춤 또는 채우기.** **맞춤** (Fit)은 PC 화면 전체를 표시하고 화면 비율이 다른 곳에 여백을 둡니다. **채우기** (Fill)는 iPad 화면 전체를 사용하고 맞지 않는 가장자리를 잘라냅니다.
 - **페어링.** 처음 Wi-Fi로 연결할 때 6자리 코드 또는 QR 스캔을 요청합니다. 이후 iPad가 PC를 기억합니다. USB에는 코드가 필요하지 않습니다.
 - **복구 및 안내.** 잠금 화면, 디스플레이 변경 또는 스트림 재시작 후 화면이 자동으로 돌아옵니다. 두 앱이 상황과 조치 방법을 안내하며, **피드백 보내기** (Send feedback)는 설정 정보가 채워진 이메일을 스튜디오에 작성합니다.
-- **한 번의 클릭으로 업데이트.** 새 버전이 나오면 팝업으로 알려줍니다. Windows에서 **지금 업데이트** (Update now)는 다운로드를 확인하고 Windows 확인 창 한 번으로 설치합니다. iPad에서는 TestFlight를 엽니다. Windows 앱은 콘솔 창 없이 실행됩니다.
+- **한 번의 클릭으로 업데이트.** Windows에서는 **지금 업데이트**를 누르면 다운로드한 파일을 확인하고 설치합니다. iPad에서는 App Store에서, 베타 버전은 [TestFlight](https://testflight.apple.com/join/ppc9QfXc)에서 업데이트하세요.
 
 이 README와 [웹사이트](https://eternalmonitor.dev)는 11개 언어로 제공됩니다.
 
@@ -74,9 +74,11 @@ EternalMonitor가 유용하다면 별을 눌러 다른 사람들이 찾을 수 �
 
 ## 상태
 
-현재 릴리스는 Windows용 v0.3.3과 iPad용 v0.3.3 (build 364)입니다. Intel과 NVIDIA 그래픽이 있는 더 많은 노트북에서 **두 번째 화면** (Second screen)을 사용할 수 있습니다. iPad에 PC의 기본 화면이 바로 표시되며 Windows가 두 번째 화면을 추가하면 전환됩니다. [RELEASE_NOTES.md](../RELEASE_NOTES.md)는 각 버전을, [ROADMAP.md](../ROADMAP.md)는 앞으로의 계획을 설명합니다.
+Windows용 0.3.7부터 창을 닫아도 iPad가 연결된 상태로 유지됩니다. 시계 옆 아이콘을 마우스 오른쪽 버튼으로 클릭하면 화면 모드를 바꾸거나 스트리밍을 중지하거나 앱을 종료할 수 있습니다.
 
-v0.3.3 릴리스 검사는 Windows, macOS 및 iPad 시뮬레이터에서 통과했습니다. [docs/hardware-verification.md](../docs/hardware-verification.md)에는 v0.3.0부터 실제 PC와 iPad에서 수행한 검증 결과가 기록되어 있습니다.
+[RELEASE_NOTES.md](../RELEASE_NOTES.md)는 각 버전을, [ROADMAP.md](../ROADMAP.md)는 앞으로의 계획을 설명합니다.
+
+[docs/hardware-verification.md](../docs/hardware-verification.md)에는 v0.3.0부터 실제 PC와 iPad에서 수행한 검증 결과가 기록되어 있습니다.
 
 Windows와 iPad 진단에는 기기 정보, 앱 오류와 스트림 통계가 포함됩니다. 보고서에는 그래픽 카드와 디스플레이 이름 및 네트워크 주소가 포함되지만 화면 내용, 오디오와 페어링 자격 증명은 제외됩니다. 0.3.4부터 Windows가 전송하는 데이터에서는 PC 이름, 사용자 이름, 사용자 폴더, iPad 이름과 오디오 기기 이름이 제거되고 각 오디오 기기의 종류만 남습니다. iPad가 전송하는 데이터에서는 PC 이름이 제거됩니다. 설정에서 자동 공유를 끌 수 있습니다. 진단 정보는 최대 30일 동안 보관되며 더 일찍 삭제될 수 있습니다. 삭제되거나 만료된 진단 정보는 일일 백업에 최대 7일 더 남을 수 있습니다. [자동 진단](../SETUP.md#automatic-diagnostics)과 [개인정보 처리방침](https://eternalmonitor.dev/privacy.html)을 참조하세요. iPad에서 **설정** (Settings) > **지원** (Support) > **진단** (Diagnostics)을 열어 보고서를 복사하거나 내보내세요.
 
@@ -205,7 +207,7 @@ scripts/soak.sh 1800              # 30-minute frame-rate and memory check
 
 질문, 설정 도움말과 아이디어는 [Sideband Discord](https://discord.gg/Xc7NykBZ6z)에서 나눌 수 있습니다. [hello@sideband.studio](mailto:hello@sideband.studio)로 이메일을 보낼 수도 있습니다.
 
-버그를 발견했다면 두 앱의 버전과 호스트 로그를 첨부해 [이슈를 열거나](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) 스튜디오에 이메일을 보내는 [다운로드 페이지의 피드백 양식](https://eternalmonitor.dev/download.html#feedback)을 사용하세요. 보안 문제는 Discord나 이슈가 아닌 [SECURITY.md](../SECURITY.md)에 설명된 방법으로 비공개로 신고하세요.
+버그를 발견했다면 두 앱의 버전과 호스트 로그를 첨부해 [이슈를 열거나](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) 스튜디오에 이메일을 보내는 [다운로드 페이지의 피드백 양식](https://eternalmonitor.dev/ko/download.html#feedback)을 사용하세요. 보안 문제는 Discord나 이슈가 아닌 [SECURITY.md](../SECURITY.md)에 설명된 방법으로 비공개로 신고하세요.
 
 ## 라이선스
 
