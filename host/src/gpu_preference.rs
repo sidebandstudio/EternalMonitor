@@ -22,9 +22,10 @@ use serde::{Deserialize, Serialize};
 pub type AdapterId = (i32, u32);
 
 /// The per-app graphics preference, as Windows stores it in `GpuPreference`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Preference {
     /// No preference: Windows decides (value 0 or none).
+    #[default]
     Automatic,
     /// 1: the integrated adapter.
     PowerSaving,
@@ -340,6 +341,7 @@ pub struct SwitchRecord {
     /// EternalMonitor's own `UserGpuPreferences` value before the first
     /// switch; `None` when there was none. Undo puts exactly this back.
     pub before: Option<String>,
+    #[serde(deserialize_with = "crate::settings::read_gpu_preference")]
     pub preference: Preference,
     /// The card the switch was for.
     pub gpu: String,
