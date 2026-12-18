@@ -32,14 +32,14 @@
 
 ## البدء السريع
 
-[![تنزيل لنظام Windows](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![الحصول على تطبيق iPad عبر TestFlight](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![تنزيل لنظام Windows](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![تنزيل من App Store](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **ثبّت تطبيق Windows.** شغّل [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe) على Windows 10 (الإصدار 1809 أو أحدث) أو Windows 11 بمعمارية 64 بت وبطاقة رسومات NVIDIA أو AMD أو Intel. إذا سأل Windows SmartScreen، اختر **مزيد من المعلومات** ثم **التشغيل على أي حال**. تعرض [صفحة الإصدار](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3) قيمة SHA-256 للملف.
-2. **ثبّت تطبيق iPad.** على iPad يعمل بنظام iPadOS 17 أو أحدث، ثبّت **TestFlight** من App Store، ثم افتح [رابط EternalMonitor على TestFlight](https://testflight.apple.com/join/ppc9QfXc) على iPad واضغط **تثبيت**.
+1. **ثبّت تطبيق Windows.** شغّل [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) على Windows 10 (الإصدار 1809 أو أحدث) أو Windows 11 بمعمارية 64 بت وبطاقة رسومات NVIDIA أو AMD أو Intel. إذا سأل Windows SmartScreen، اختر **مزيد من المعلومات** ثم **التشغيل على أي حال**. تعرض [صفحة الإصدار](https://github.com/sidebandstudio/EternalMonitor/releases/latest) قيمة SHA-256 للملف. يعمل عرض الشاشة نفسها على Windows 10 و11. نوصي باستخدام Windows 11 للشاشة الثانية.
+2. **ثبّت تطبيق iPad.** على جهاز iPad يعمل بنظام iPadOS 17 أو أحدث، افتح [EternalMonitor في App Store](https://apps.apple.com/app/id6774838098) واضغط على **تنزيل**.
 3. **اتصل.** افتح التطبيقين على الشبكة نفسها، ثم اضغط على جهاز الكمبيوتر في iPad أو امسح رمز QR الذي يعرضه الكمبيوتر. لاستخدام USB على Windows 10 22H2 أو Windows 11، وصّل الكابل وأبقِ تطبيق [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) المجاني من Apple مفتوحًا على الكمبيوتر.
 
-يشرح [دليل الإعداد](../SETUP.md) كل خطوة مع أسماء الأزرار الدقيقة. تعرض [صفحة التنزيل](https://eternalmonitor.dev/download.html) إصدارات Windows وiPad التي تعمل معًا.
+يشرح [دليل الإعداد](../SETUP.md) كل خطوة مع أسماء الأزرار الدقيقة. تعرض [صفحة التنزيل](https://eternalmonitor.dev/ar/download.html) إصدارات Windows وiPad التي تعمل معًا.
 
 إذا كان EternalMonitor مفيدًا لك، فإن إضافة نجمة تساعد الآخرين على العثور عليه.
 
@@ -57,7 +57,7 @@
 - **ملاءمة أو ملء.** يعرض خيار **ملاءمة** (Fit) صورة الكمبيوتر كاملة مع أشرطة عند اختلاف الأبعاد. يستخدم خيار **ملء** (Fill) شاشة iPad كلها ويقص الحواف التي لا تتسع لها.
 - **الاقتران.** يطلب أول اتصال عبر Wi-Fi رمزًا من ستة أرقام أو مسح رمز QR. بعد ذلك يتذكر iPad الكمبيوتر. لا يحتاج USB إلى رمز.
 - **الاستعادة والتوضيح.** تعود الصورة تلقائيًا بعد شاشة القفل أو تغيير الشاشة أو إعادة تشغيل البث. يوضح التطبيقان ما حدث وما يجب فعله، ويُعد خيار **إرسال ملاحظات** (Send feedback) رسالة بريد إلى الاستوديو تتضمن تفاصيل إعدادك.
-- **التحديث بنقرة واحدة.** تنبهك نافذة منبثقة عند صدور نسخة جديدة. في Windows يتحقق خيار **التحديث الآن** (Update now) من التنزيل ويثبته بمطالبة واحدة من Windows؛ وعلى iPad يفتح TestFlight. يعمل تطبيق Windows دون نافذة وحدة تحكم.
+- **التحديث بنقرة واحدة.** في Windows، اختر **التحديث الآن** للتحقق من الملف وتثبيته. على iPad، استخدم App Store أو [TestFlight](https://testflight.apple.com/join/ppc9QfXc) إذا كنت تختبر النسخة التجريبية.
 
 يتوفر ملف README هذا و[الموقع](https://eternalmonitor.dev) بـ11 لغة.
 
@@ -74,9 +74,11 @@
 
 ## الحالة
 
-الإصدار الحالي هو v0.3.3 لنظام Windows وv0.3.3 (build 364) لجهاز iPad. يتيح **شاشة ثانية** (Second screen) على مزيد من الحواسيب المحمولة ذات بطاقات Intel وNVIDIA: يعرض iPad شاشة الكمبيوتر الرئيسية فورًا، ثم ينتقل إلى الشاشة الثانية عندما يضيفها Windows. يشرح [RELEASE_NOTES.md](../RELEASE_NOTES.md) كل إصدار، ويعرض [ROADMAP.md](../ROADMAP.md) ما سيأتي لاحقًا.
+بدءًا من Windows 0.3.7، يظل iPad متصلاً عند إغلاق النافذة. انقر بزر الماوس الأيمن على الأيقونة بجوار الساعة لتغيير وضع العرض أو إيقاف البث أو الخروج.
 
-اجتازت اختبارات الإصدار v0.3.3 على Windows وmacOS ومحاكيات iPad. يسجل [docs/hardware-verification.md](../docs/hardware-verification.md) نتائج الاختبارات العملية على كمبيوتر وiPad فعليين منذ v0.3.0.
+يشرح [RELEASE_NOTES.md](../RELEASE_NOTES.md) كل إصدار، ويعرض [ROADMAP.md](../ROADMAP.md) ما سيأتي لاحقًا.
+
+يسجل [docs/hardware-verification.md](../docs/hardware-verification.md) نتائج الاختبارات العملية على كمبيوتر وiPad فعليين منذ v0.3.0.
 
 تتضمن تشخيصات Windows وiPad تفاصيل الجهاز وأخطاء التطبيق وإحصاءات البث. تشمل التقارير أسماء بطاقات الرسوميات وشاشات العرض وعناوين الشبكة، لكنها تستثني محتوى الشاشة والصوت وبيانات الاقتران. بدءًا من الإصدار 0.3.4، تزيل البيانات المرسلة من Windows اسم الكمبيوتر واسم المستخدم ومجلد المستخدم واسم iPad وأسماء أجهزة الصوت، مع الاحتفاظ بنوع كل جهاز صوت فقط، بينما تزيل البيانات المرسلة من iPad اسم الكمبيوتر. يمكنك تعطيل المشاركة التلقائية في الإعدادات. تُحتفظ التشخيصات لمدة تصل إلى 30 يومًا وقد تُحذف قبل ذلك. قد تبقى التشخيصات المحذوفة أو المنتهية في النسخ الاحتياطية اليومية لمدة تصل إلى 7 أيام إضافية. راجع [التشخيصات التلقائية](../SETUP.md#automatic-diagnostics) و[إشعار الخصوصية](https://eternalmonitor.dev/privacy.html). على iPad، افتح **الإعدادات** (Settings) > **الدعم** (Support) > **التشخيصات** (Diagnostics) لنسخ تقرير أو تصديره.
 
@@ -205,7 +207,7 @@ scripts/soak.sh 1800              # 30-minute frame-rate and memory check
 
 يتيح [خادم Sideband في Discord](https://discord.gg/Xc7NykBZ6z) طرح الأسئلة وطلب المساعدة في الإعداد ومشاركة الأفكار. يمكنك أيضًا مراسلتنا على [hello@sideband.studio](mailto:hello@sideband.studio).
 
-هل وجدت خطأ؟ [افتح بلاغًا](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) يتضمن إصداري التطبيقين وسجل المضيف، أو استخدم [نموذج الملاحظات في صفحة التنزيل](https://eternalmonitor.dev/download.html#feedback) الذي يرسل بريدًا إلى الاستوديو. أبلغ عن المشكلات الأمنية بصفة خاصة كما هو موضح في [SECURITY.md](../SECURITY.md)، وليس على Discord أو في بلاغ.
+هل وجدت خطأ؟ [افتح بلاغًا](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) يتضمن إصداري التطبيقين وسجل المضيف، أو استخدم [نموذج الملاحظات في صفحة التنزيل](https://eternalmonitor.dev/ar/download.html#feedback) الذي يرسل بريدًا إلى الاستوديو. أبلغ عن المشكلات الأمنية بصفة خاصة كما هو موضح في [SECURITY.md](../SECURITY.md)، وليس على Discord أو في بلاغ.
 
 ## الترخيص
 

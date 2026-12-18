@@ -32,14 +32,14 @@ EternalMonitor превращает iPad в монитор для ПК с Window
 
 ## Быстрый старт
 
-[![Скачать для Windows](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![Получить приложение iPad в TestFlight](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![Скачать для Windows](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![Загрузить в App Store](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **Установите приложение Windows.** Запустите [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe) в 64-разрядной Windows 10 (версии 1809 или новее) или Windows 11 с графикой NVIDIA, AMD или Intel. Если Windows SmartScreen запросит подтверждение, выберите **Подробнее**, затем **Выполнить в любом случае**. SHA-256 файла указан на [странице выпуска](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3).
-2. **Установите приложение iPad.** На iPad с iPadOS 17 или новее установите **TestFlight** из App Store, затем откройте на iPad [ссылку EternalMonitor в TestFlight](https://testflight.apple.com/join/ppc9QfXc) и нажмите **Установить**.
+1. **Установите приложение Windows.** Запустите [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) в 64-разрядной Windows 10 (версии 1809 или новее) или Windows 11 с графикой NVIDIA, AMD или Intel. Если Windows SmartScreen запросит подтверждение, выберите **Подробнее**, затем **Выполнить в любом случае**. SHA-256 файла указан на [странице выпуска](https://github.com/sidebandstudio/EternalMonitor/releases/latest). Повтор экрана работает в Windows 10 и 11. Для второго экрана рекомендуем Windows 11.
+2. **Установите приложение iPad.** На iPad с iPadOS 17 или новее откройте [EternalMonitor в App Store](https://apps.apple.com/app/id6774838098) и нажмите **Загрузить**.
 3. **Подключитесь.** Откройте оба приложения в одной сети и нажмите на свой ПК на iPad или отсканируйте QR-код, показанный на ПК. Для USB в Windows 10 22H2 или Windows 11 подключите кабель и оставьте на ПК открытым бесплатное приложение Apple [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k).
 
-[Руководство по настройке](../SETUP.md) описывает каждый шаг с точными названиями кнопок. На [странице загрузки](https://eternalmonitor.dev/download.html) указаны совместимые версии для Windows и iPad.
+[Руководство по настройке](../SETUP.md) описывает каждый шаг с точными названиями кнопок. На [странице загрузки](https://eternalmonitor.dev/ru/download.html) указаны совместимые версии для Windows и iPad.
 
 Если EternalMonitor вам полезен, звезда поможет другим найти его.
 
@@ -57,7 +57,7 @@ EternalMonitor превращает iPad в монитор для ПК с Window
 - **Вписать или заполнить.** Режим **Вписать** (Fit) показывает изображение ПК целиком, добавляя полосы при несовпадении пропорций. Режим **Заполнить** (Fill) занимает весь экран iPad и обрезает края, которые не помещаются.
 - **Сопряжение.** При первом подключении по Wi-Fi потребуется шестизначный код или сканирование QR. После этого iPad запоминает ПК. Для USB код не нужен.
 - **Восстановление и объяснение ошибок.** Изображение возвращается автоматически после экрана блокировки, смены дисплея или перезапуска трансляции. Оба приложения объясняют, что произошло и что делать, а кнопка **Отправить отзыв** (Send feedback) создаёт письмо студии с данными вашей конфигурации.
-- **Обновление одним нажатием.** Всплывающее окно сообщает о новой версии. В Windows кнопка **Обновить сейчас** (Update now) проверяет загрузку и устанавливает её с одним запросом Windows; на iPad она открывает TestFlight. Приложение Windows работает без окна консоли.
+- **Обновление одним нажатием.** В Windows кнопка **Обновить сейчас** запускает проверку и установку загруженного файла. На iPad обновляйте приложение в App Store, а бета-версию — в [TestFlight](https://testflight.apple.com/join/ppc9QfXc).
 
 Этот README и [сайт](https://eternalmonitor.dev) доступны на 11 языках.
 
@@ -74,9 +74,11 @@ EternalMonitor превращает iPad в монитор для ПК с Window
 
 ## Состояние
 
-Текущий выпуск: v0.3.3 для Windows и v0.3.3 (build 364) для iPad. Он добавляет **Второй экран** (Second screen) на большее число ноутбуков с графикой Intel и NVIDIA: iPad сразу показывает основной экран ПК, а затем переключается на второй экран, когда Windows его добавит. В [RELEASE_NOTES.md](../RELEASE_NOTES.md) описаны все версии, а в [ROADMAP.md](../ROADMAP.md) — планы развития.
+Начиная с версии 0.3.7 для Windows при закрытии окна iPad остаётся подключённым. Щёлкните правой кнопкой мыши по значку рядом с часами, чтобы сменить режим экрана, остановить трансляцию или выйти.
 
-Проверки выпуска v0.3.3 прошли в Windows, macOS и симуляторах iPad. В [docs/hardware-verification.md](../docs/hardware-verification.md) записаны результаты практических проверок на настоящих ПК и iPad начиная с v0.3.0.
+В [RELEASE_NOTES.md](../RELEASE_NOTES.md) описаны все версии, а в [ROADMAP.md](../ROADMAP.md) — планы развития.
+
+В [docs/hardware-verification.md](../docs/hardware-verification.md) записаны результаты практических проверок на настоящих ПК и iPad начиная с v0.3.0.
 
 Диагностические данные Windows и iPad содержат сведения об устройствах, ошибки приложений и статистику трансляции. Отчёты включают названия видеокарт и дисплеев и сетевые адреса, но не содержат изображение экрана, звук и данные сопряжения. Начиная с версии 0.3.4 из данных, отправляемых Windows, удаляются имя ПК, имя пользователя, папка пользователя, имя iPad и названия аудиоустройств, при этом сохраняется только тип каждого аудиоустройства; из данных, отправляемых iPad, удаляется имя ПК. Автоматическую отправку можно отключить в настройках. Диагностические данные хранятся до 30 дней и могут быть удалены раньше. Удалённые или устаревшие данные могут оставаться в ежедневных резервных копиях ещё до 7 дней. См. [Автоматическая диагностика](../SETUP.md#automatic-diagnostics) и [уведомление о конфиденциальности](https://eternalmonitor.dev/privacy.html). На iPad откройте **Настройки** (Settings) > **Поддержка** (Support) > **Диагностика** (Diagnostics), чтобы скопировать или экспортировать отчёт.
 
@@ -205,7 +207,7 @@ scripts/soak.sh 1800              # 30-minute frame-rate and memory check
 
 В [Sideband Discord](https://discord.gg/Xc7NykBZ6z) можно задать вопросы, получить помощь с настройкой и поделиться идеями. Также можно написать на [hello@sideband.studio](mailto:hello@sideband.studio).
 
-Нашли ошибку? [Создайте issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose), указав версии обоих приложений и приложив журнал хоста, или используйте [форму обратной связи на странице загрузки](https://eternalmonitor.dev/download.html#feedback), которая отправляет письмо студии. О проблемах безопасности сообщайте в частном порядке, как описано в [SECURITY.md](../SECURITY.md), а не в Discord или issue.
+Нашли ошибку? [Создайте issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose), указав версии обоих приложений и приложив журнал хоста, или используйте [форму обратной связи на странице загрузки](https://eternalmonitor.dev/ru/download.html#feedback), которая отправляет письмо студии. О проблемах безопасности сообщайте в частном порядке, как описано в [SECURITY.md](../SECURITY.md), а не в Discord или issue.
 
 ## Лицензия
 

@@ -64,6 +64,18 @@ class RealSiteTest(unittest.TestCase):
                     self.assertIn('id="testflight-link"', text.split('<details class="ipad-beta">')[1].split("</details>")[0])
                     self.assertTrue(buttons["common.joinBeta"].startswith("https://testflight.apple.com/join/"))
 
+    def test_readmes_offer_current_windows_and_store_downloads_in_every_language(self):
+        root = DOCS.parent
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                path = root / "README.md" if lang == "en" else root / "i18n" / f"README.{lang}.md"
+                text = path.read_text(encoding="utf-8")
+                quick_start = text.split('<a id="download"></a>', 1)[1].split("## ", 2)[1]
+                self.assertIn("https://apps.apple.com/app/id6774838098", quick_start)
+                self.assertNotIn("testflight.apple.com", quick_start)
+                self.assertIn("releases/latest/download/EternalMonitor-Setup.exe", quick_start)
+                self.assertNotIn("releases/download/v", quick_start)
+
     def test_every_page_links_every_language(self):
         for name, lang, text in self.pages():
             with self.subTest(page=name, lang=lang):

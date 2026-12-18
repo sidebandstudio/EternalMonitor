@@ -32,14 +32,14 @@ EternalMonitor 将 iPad 变成 Windows 电脑的显示器。它免费、基于 M
 
 ## 快速开始
 
-[![下载 Windows 版](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![通过 TestFlight 获取 iPad 应用](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![下载 Windows 版](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![在 App Store 下载](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **安装 Windows 应用。** 在配备 NVIDIA、AMD 或 Intel 显卡的 64 位 Windows 10（版本 1809 或更高）或 Windows 11 上运行 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)。如果 Windows SmartScreen 提示，请选择**更多信息**，然后选择**仍要运行**。[发行页面](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3)列出了文件的 SHA-256。
-2. **安装 iPad 应用。** 在运行 iPadOS 17 或更高版本的 iPad 上，从 App Store 安装 **TestFlight**，然后在 iPad 上打开 [EternalMonitor TestFlight 链接](https://testflight.apple.com/join/ppc9QfXc)并轻点**安装**。
+1. **安装 Windows 应用。** 在配备 NVIDIA、AMD 或 Intel 显卡的 64 位 Windows 10（版本 1809 或更高）或 Windows 11 上运行 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)。如果 Windows SmartScreen 提示，请选择**更多信息**，然后选择**仍要运行**。[发行页面](https://github.com/sidebandstudio/EternalMonitor/releases/latest)列出了文件的 SHA-256。 Windows 10 和 11 均支持镜像显示。要使用第二屏幕，建议使用 Windows 11。
+2. **安装 iPad 应用。** 在运行 iPadOS 17 或更高版本的 iPad 上，打开 [App Store 中的 EternalMonitor](https://apps.apple.com/app/id6774838098)，然后轻点**获取**。
 3. **连接。** 在同一网络上打开两个应用，在 iPad 上轻点你的电脑，或扫描电脑显示的 QR 码。在 Windows 10 22H2 或 Windows 11 上使用 USB 时，请连接线缆，并在电脑上保持 Apple 的免费应用 [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) 打开。
 
-[设置指南](../SETUP.md)使用准确的按钮名称介绍每个步骤。[下载页面](https://eternalmonitor.dev/download.html)列出了配合使用的 Windows 和 iPad 版本。
+[设置指南](../SETUP.md)使用准确的按钮名称介绍每个步骤。[下载页面](https://eternalmonitor.dev/zh-hans/download.html)列出了配合使用的 Windows 和 iPad 版本。
 
 如果 EternalMonitor 对你有帮助，点一颗星可以帮助其他人找到它。
 
@@ -57,7 +57,7 @@ EternalMonitor 将 iPad 变成 Windows 电脑的显示器。它免费、基于 M
 - **适应或填充。** **适应** (Fit) 显示完整的电脑画面，宽高比不同时会留边。**填充** (Fill) 使用 iPad 的整个屏幕，并裁剪放不下的边缘。
 - **配对。** 首次通过 Wi-Fi 连接时需要输入六位数代码或扫描 QR 码。之后 iPad 会记住电脑。USB 无需代码。
 - **恢复并说明问题。** 锁屏、显示器变更或串流重启后，画面会自动恢复。两个应用都会说明发生了什么以及如何处理，**发送反馈** (Send feedback) 会生成一封填好设备配置信息的邮件发给工作室。
-- **一键更新。** 新版本发布时会弹窗提示。在 Windows 上，**立即更新** (Update now) 会检查下载并安装，只需确认一次 Windows 提示；在 iPad 上则会打开 TestFlight。Windows 应用运行时不会打开控制台窗口。
+- **一键更新。** 在 Windows 上，**立即更新**会验证并安装下载的文件。在 iPad 上，请通过 App Store 更新。测试版用户请使用 [TestFlight](https://testflight.apple.com/join/ppc9QfXc)。
 
 本 README 和[网站](https://eternalmonitor.dev)提供 11 种语言。
 
@@ -74,9 +74,11 @@ EternalMonitor 将 iPad 变成 Windows 电脑的显示器。它免费、基于 M
 
 ## 状态
 
-当前版本为 Windows v0.3.3 和 iPad v0.3.3 (build 364)。它让更多配备 Intel 和 NVIDIA 显卡的笔记本电脑支持**第二屏幕** (Second screen)：iPad 会立即显示电脑主屏幕，等 Windows 添加第二屏幕后切换过去。[RELEASE_NOTES.md](../RELEASE_NOTES.md) 介绍各版本，[ROADMAP.md](../ROADMAP.md) 介绍后续计划。
+从 Windows 版 0.3.7 开始，关闭窗口后，iPad 仍会保持连接。右键单击时钟旁的图标即可切换显示模式、停止串流或退出应用。
 
-v0.3.3 的发行检查已在 Windows、macOS 和 iPad 模拟器上通过。[docs/hardware-verification.md](../docs/hardware-verification.md) 记录了从 v0.3.0 起在真实电脑和 iPad 上进行的实测结果。
+[RELEASE_NOTES.md](../RELEASE_NOTES.md) 介绍各版本，[ROADMAP.md](../ROADMAP.md) 介绍后续计划。
+
+[docs/hardware-verification.md](../docs/hardware-verification.md) 记录了从 v0.3.0 起在真实电脑和 iPad 上进行的实测结果。
 
 Windows 和 iPad 的诊断信息包括设备详情、应用错误和串流统计数据。报告包含显卡和显示器名称及网络地址，但不包含屏幕内容、音频或配对凭据。从 0.3.4 起，Windows 上传的数据会移除电脑名称、用户名、用户文件夹、iPad 名称和音频设备名称，仅保留每个音频设备的类型；iPad 上传的数据会移除电脑名称。可在**设置** (Settings) 中关闭自动共享。诊断信息最多保留 30 天，也可能提前删除。已删除或过期的诊断信息可能在每日备份中再保留最多 7 天。参见[自动诊断](../SETUP.md#automatic-diagnostics)和[隐私声明](https://eternalmonitor.dev/privacy.html)。在 iPad 上，打开**设置** (Settings) > **支持** (Support) > **诊断** (Diagnostics) 以复制或导出报告。
 
@@ -205,7 +207,7 @@ scripts/soak.sh 1800              # 30-minute frame-rate and memory check
 
 你可以在 [Sideband Discord](https://discord.gg/Xc7NykBZ6z) 提问、寻求设置帮助或分享想法。也可以发送邮件至 [hello@sideband.studio](mailto:hello@sideband.studio)。
 
-发现错误？请[提交 issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)，附上两个应用的版本和主机日志，或使用会向工作室发送邮件的[下载页面反馈表单](https://eternalmonitor.dev/download.html#feedback)。安全问题请按照 [SECURITY.md](../SECURITY.md) 中的说明私下报告，不要在 Discord 或 issue 中公开。
+发现错误？请[提交 issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)，附上两个应用的版本和主机日志，或使用会向工作室发送邮件的[下载页面反馈表单](https://eternalmonitor.dev/zh-hans/download.html#feedback)。安全问题请按照 [SECURITY.md](../SECURITY.md) 中的说明私下报告，不要在 Discord 或 issue 中公开。
 
 ## 许可证
 

@@ -32,14 +32,14 @@ EternalMonitor iPad को आपके Windows PC का मॉनिटर ब
 
 ## तुरंत शुरू करें
 
-[![Windows के लिए डाउनलोड करें](https://img.shields.io/badge/Download_for_Windows-v0.3.3-e8ff47?style=for-the-badge&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe)
-[![TestFlight पर iPad ऐप पाएँ](https://img.shields.io/badge/iPad_app-TestFlight-e8ff47?style=for-the-badge&labelColor=111)](https://testflight.apple.com/join/ppc9QfXc)
+[![Windows के लिए डाउनलोड करें](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
+[![App Store से डाउनलोड करें](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
 
-1. **Windows ऐप इंस्टॉल करें।** NVIDIA, AMD या Intel ग्राफ़िक्स वाले 64-bit Windows 10 (संस्करण 1809 या नया) या Windows 11 पर [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.3/EternalMonitor-Setup.exe) चलाएँ। Windows SmartScreen पूछे तो **अधिक जानकारी**, फिर **फिर भी चलाएँ** चुनें। फ़ाइल का SHA-256 [रिलीज़ पृष्ठ](https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.3) पर है।
-2. **iPad ऐप इंस्टॉल करें।** iPadOS 17 या नए संस्करण वाले iPad पर App Store से **TestFlight** इंस्टॉल करें। फिर iPad पर [EternalMonitor TestFlight लिंक](https://testflight.apple.com/join/ppc9QfXc) खोलें और **इंस्टॉल करें** पर टैप करें।
+1. **Windows ऐप इंस्टॉल करें।** NVIDIA, AMD या Intel ग्राफ़िक्स वाले 64-bit Windows 10 (संस्करण 1809 या नया) या Windows 11 पर [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) चलाएँ। Windows SmartScreen पूछे तो **अधिक जानकारी**, फिर **फिर भी चलाएँ** चुनें। फ़ाइल का SHA-256 [रिलीज़ पृष्ठ](https://github.com/sidebandstudio/EternalMonitor/releases/latest) पर है। Windows 10 और 11 दोनों पर स्क्रीन मिरर कर सकते हैं। दूसरी स्क्रीन के लिए हम Windows 11 की सलाह देते हैं।
+2. **iPad ऐप इंस्टॉल करें।** iPadOS 17 या उसके बाद वाले iPad पर [App Store में EternalMonitor](https://apps.apple.com/app/id6774838098) खोलें और **प्राप्त करें** पर टैप करें।
 3. **कनेक्ट करें।** दोनों ऐप एक ही नेटवर्क पर खोलें। iPad पर अपना PC टैप करें या PC पर दिखाया QR कोड स्कैन करें। Windows 10 22H2 या Windows 11 पर USB के लिए केबल लगाएँ और Apple का मुफ़्त [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) ऐप PC पर खुला रखें।
 
-[सेटअप गाइड](../SETUP.md) हर चरण में बटन के सटीक नाम बताती है। [डाउनलोड पृष्ठ](https://eternalmonitor.dev/download.html) साथ काम करने वाले Windows और iPad संस्करण बताता है।
+[सेटअप गाइड](../SETUP.md) हर चरण में बटन के सटीक नाम बताती है। [डाउनलोड पृष्ठ](https://eternalmonitor.dev/hi/download.html) साथ काम करने वाले Windows और iPad संस्करण बताता है।
 
 अगर EternalMonitor आपके काम आता है, तो एक स्टार दूसरों को इसे खोजने में मदद करता है।
 
@@ -57,7 +57,7 @@ EternalMonitor iPad को आपके Windows PC का मॉनिटर ब
 - **फ़िट या फ़िल।** **फ़िट** (Fit) पूरी PC तस्वीर दिखाता है, आकार अलग होने पर खाली पट्टियों के साथ। **फ़िल** (Fill) iPad की पूरी स्क्रीन इस्तेमाल करता है और बाहर के किनारे काट देता है।
 - **पेयरिंग।** पहली Wi-Fi कनेक्शन पर छह अंकों का कोड या QR स्कैन चाहिए। उसके बाद iPad PC को याद रखता है। USB के लिए कोड नहीं चाहिए।
 - **फिर चालू होता है और समस्या बताता है।** लॉक स्क्रीन, डिस्प्ले बदलने या स्ट्रीम दोबारा शुरू होने के बाद तस्वीर अपने आप लौटती है। दोनों ऐप बताते हैं कि क्या हुआ और क्या करें, और **फ़ीडबैक भेजें** (Send feedback) आपके सेटअप की जानकारी भरकर स्टूडियो को ईमेल लिखता है।
-- **एक क्लिक में अपडेट।** नया संस्करण आने पर पॉपअप बताता है। Windows पर **अभी अपडेट करें** (Update now) डाउनलोड जाँचता है और एक Windows प्रॉम्प्ट के साथ इंस्टॉल करता है; iPad पर यह TestFlight खोलता है। Windows ऐप बिना कंसोल विंडो के चलता है।
+- **एक क्लिक में अपडेट।** Windows पर **अभी अपडेट करें** डाउनलोड की जाँच करके उसे इंस्टॉल करता है। iPad पर App Store से अपडेट करें। बीटा के लिए [TestFlight](https://testflight.apple.com/join/ppc9QfXc) का इस्तेमाल करें।
 
 यह README और [वेबसाइट](https://eternalmonitor.dev) 11 भाषाओं में उपलब्ध हैं।
 
@@ -74,9 +74,11 @@ EternalMonitor iPad को आपके Windows PC का मॉनिटर ब
 
 ## स्थिति
 
-मौजूदा रिलीज़ Windows के लिए v0.3.3 और iPad के लिए v0.3.3 (build 364) है। यह Intel और NVIDIA ग्राफ़िक्स वाले अधिक लैपटॉप पर **दूसरी स्क्रीन** (Second screen) लाता है: iPad तुरंत PC की मुख्य स्क्रीन दिखाता है और Windows के दूसरी स्क्रीन जोड़ने पर उस पर बदल जाता है। [RELEASE_NOTES.md](../RELEASE_NOTES.md) हर संस्करण और [ROADMAP.md](../ROADMAP.md) आगे की योजना बताता है।
+Windows के लिए संस्करण 0.3.7 से विंडो बंद करने पर भी iPad कनेक्ट रहता है। डिस्प्ले मोड बदलने, स्ट्रीम रोकने या ऐप बंद करने के लिए घड़ी के पास वाले आइकन पर राइट-क्लिक करें।
 
-v0.3.3 रिलीज़ जाँच Windows, macOS और iPad सिमुलेटर पर पास हुई। [docs/hardware-verification.md](../docs/hardware-verification.md) में v0.3.0 से वास्तविक PC और iPad पर हुए परीक्षणों के परिणाम हैं।
+[RELEASE_NOTES.md](../RELEASE_NOTES.md) हर संस्करण और [ROADMAP.md](../ROADMAP.md) आगे की योजना बताता है।
+
+[docs/hardware-verification.md](../docs/hardware-verification.md) में v0.3.0 से वास्तविक PC और iPad पर हुए परीक्षणों के परिणाम हैं।
 
 Windows और iPad डायग्नोस्टिक्स में डिवाइस विवरण, ऐप की त्रुटियाँ और स्ट्रीम के आँकड़े होते हैं। रिपोर्ट में ग्राफ़िक्स कार्ड और डिस्प्ले के नाम और नेटवर्क पते होते हैं, लेकिन स्क्रीन की सामग्री, ऑडियो और पेयरिंग क्रेडेंशियल नहीं होते। 0.3.4 से Windows द्वारा भेजे गए डेटा में से PC का नाम, उपयोगकर्ता नाम, उपयोगकर्ता फ़ोल्डर, iPad का नाम और ऑडियो डिवाइस के नाम हटाए जाते हैं और हर ऑडियो डिवाइस का केवल प्रकार रखा जाता है; iPad द्वारा भेजे गए डेटा में से PC का नाम हटाया जाता है। **सेटिंग्स** (Settings) में स्वचालित साझाकरण बंद करें। डायग्नोस्टिक्स 30 दिन तक रखे जाते हैं और पहले भी हटाए जा सकते हैं। हटाए गए या समय सीमा पार कर चुके डायग्नोस्टिक्स दैनिक बैकअप में 7 और दिन तक रह सकते हैं। [स्वचालित डायग्नोस्टिक्स](../SETUP.md#automatic-diagnostics) और [गोपनीयता सूचना](https://eternalmonitor.dev/privacy.html) देखें। iPad पर रिपोर्ट कॉपी या एक्सपोर्ट करने के लिए **सेटिंग्स** (Settings) > **सहायता** (Support) > **डायग्नोस्टिक्स** (Diagnostics) खोलें।
 
@@ -205,7 +207,7 @@ scripts/soak.sh 1800              # 30-minute frame-rate and memory check
 
 सवाल, सेटअप में मदद और विचारों के लिए [Sideband Discord](https://discord.gg/Xc7NykBZ6z) पर आएँ। आप [hello@sideband.studio](mailto:hello@sideband.studio) पर ईमेल भी कर सकते हैं।
 
-बग मिला? दोनों ऐप के संस्करण और होस्ट लॉग के साथ [issue खोलें](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) या [डाउनलोड पृष्ठ के फ़ीडबैक फ़ॉर्म](https://eternalmonitor.dev/download.html#feedback) का इस्तेमाल करें, जो स्टूडियो को ईमेल भेजता है। सुरक्षा समस्याएँ Discord या issue में नहीं, बल्कि [SECURITY.md](../SECURITY.md) में बताए अनुसार निजी तौर पर रिपोर्ट करें।
+बग मिला? दोनों ऐप के संस्करण और होस्ट लॉग के साथ [issue खोलें](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose) या [डाउनलोड पृष्ठ के फ़ीडबैक फ़ॉर्म](https://eternalmonitor.dev/hi/download.html#feedback) का इस्तेमाल करें, जो स्टूडियो को ईमेल भेजता है। सुरक्षा समस्याएँ Discord या issue में नहीं, बल्कि [SECURITY.md](../SECURITY.md) में बताए अनुसार निजी तौर पर रिपोर्ट करें।
 
 ## लाइसेंस
 
