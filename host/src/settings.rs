@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
@@ -43,7 +43,7 @@ pub struct SettingsFile {
     #[serde(default)]
     pub auth_token_hex: String,
     /// Troubleshooting: which network the stream listens on.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_listen_on")]
     pub listen_on: crate::network::ListenOn,
     /// Ask the virtual display driver to offer the connected iPad's native
     /// resolution/refresh (writes vdd_settings.xml before enabling it).
@@ -51,7 +51,7 @@ pub struct SettingsFile {
     pub vdd_match_resolution: bool,
     /// Which way up the second screen stands while it matches the iPad:
     /// Landscape, or Portrait for a tall screen.
-    #[serde(default, deserialize_with = "orientation_or_landscape")]
+    #[serde(default, deserialize_with = "read_orientation")]
     pub vdd_orientation: crate::vdd_settings::Orientation,
     pub start_on_boot: bool,
     /// Closing the window leaves the host in the system tray. On unless
@@ -74,11 +74,11 @@ pub struct SettingsFile {
     #[serde(default)]
     pub star_clicked: bool,
     /// Troubleshooting: how the window is drawn, from the next start.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_window_drawing")]
     pub window_drawing: crate::troubleshooting::WindowDrawing,
     /// A graphics card switch made from the Stream page, for its outcome
     /// after the relaunch and for Undo.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
     /// The window's language: a code such as `de`, `system` for the
     /// Windows display language, or none until one is picked in the app,
@@ -91,14 +91,73 @@ fn default_true() -> bool {
     true
 }
 
-/// `vdd_orientation` as saved, or Landscape for a value this version
-/// doesn't know, as from a later one: a field that fails to read resets
-/// every setting, the pairing too.
-fn orientation_or_landscape<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<crate::vdd_settings::Orientation, D::Error> {
+/// A newer version may have saved an option this one doesn't know. Consume
+/// the whole value so the rest of the file, including pairing, still loads.
+fn enum_or_default<'de, D, T>(deserializer: D, setting: &'static str) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(crate::vdd_settings::Orientation::deserialize(value).unwrap_or_default())
+    Ok(serde_json::from_value(value).unwrap_or_else(|_| {
+        // A value or parse error can include a private adapter name.
+        warn!(
+            setting,
+            "Unknown value in settings.json — using the default"
+        );
+        T::default()
+    }))
+}
+
+fn read_listen_on<'de, D: Deserializer<'de>>(d: D) -> Result<crate::network::ListenOn, D::Error> {
+    enum_or_default(d, "listen_on")
+}
+
+fn read_orientation<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<crate::vdd_settings::Orientation, D::Error> {
+    enum_or_default(d, "vdd_orientation")
+}
+
+fn read_window_drawing<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<crate::troubleshooting::WindowDrawing, D::Error> {
+    enum_or_default(d, "window_drawing")
+}
+
+/// An unrecognized switch still has valid Undo data. Only a choice we
+/// understand can be checked against Windows after relaunch, even when
+/// the saved choice defaults to Automatic and Windows has no entry.
+fn read_gpu_switch<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::gpu_preference::SwitchRecord>, D::Error> {
+    use crate::gpu_preference::{Preference, SwitchRecord};
+
+    #[derive(Deserialize)]
+    struct SavedSwitch {
+        before: Option<String>,
+        #[serde(default, deserialize_with = "read_preference")]
+        preference: Option<Preference>,
+        gpu: String,
+        #[serde(default)]
+        checking: bool,
+        #[serde(default)]
+        failed: bool,
+    }
+
+    fn read_preference<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Preference>, D::Error> {
+        enum_or_default(d, "gpu_switch.preference")
+    }
+
+    Ok(
+        Option::<SavedSwitch>::deserialize(d)?.map(|saved| SwitchRecord {
+            before: saved.before,
+            preference: saved.preference.unwrap_or_default(),
+            gpu: saved.gpu,
+            checking: saved.checking && saved.preference.is_some(),
+            failed: saved.failed,
+        }),
+    )
 }
 
 /// The encoder input on disk. `encoder_input` keeps to the values every
@@ -122,10 +181,18 @@ mod saved_input {
 
     #[derive(Serialize, Deserialize)]
     struct Fields {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "read_input",
+            skip_serializing_if = "Option::is_none"
+        )]
         encoder_input: Option<Saved>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         encoder_input_automatic: bool,
+    }
+
+    fn read_input<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Saved>, D::Error> {
+        super::enum_or_default(d, "encoder_input")
     }
 
     pub fn serialize<S: Serializer>(
@@ -413,6 +480,89 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_unknown_option_defaults_only_that_setting_and_keeps_pairing() {
+        use crate::encoder::input::EncoderInput;
+        use crate::gpu_preference::{Preference, SwitchRecord};
+        use crate::network::ListenOn;
+        use crate::troubleshooting::WindowDrawing;
+        use crate::vdd_settings::Orientation;
+
+        let saved = SettingsFile {
+            auth_token_hex: crate::pairing::token_hex(&[1; 16]),
+            target_fps: 30,
+            listen_on: ListenOn::Adapter("Ethernet".into()),
+            window_drawing: WindowDrawing::Vulkan,
+            vdd_orientation: Orientation::Portrait,
+            encoder_input: EncoderInput::Bgra,
+            gpu_switch: Some(SwitchRecord::new(
+                None,
+                Some("GpuPreference=1;".into()),
+                Preference::HighPerformance,
+                "GPU",
+            )),
+            ..Default::default()
+        };
+        let check = |field: &str, set_default: fn(&mut SettingsFile)| {
+            let mut file = serde_json::to_value(&saved).unwrap();
+            *file.pointer_mut(field).unwrap() = "future_option".into();
+            let parsed: SettingsFile = serde_json::from_str(&file.to_string()).expect(field);
+
+            let mut expected = saved.clone();
+            set_default(&mut expected);
+            assert_eq!(
+                serde_json::to_value(parsed).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "{field}"
+            );
+        };
+        check("/listen_on", |s| s.listen_on = ListenOn::All);
+        check("/window_drawing", |s| {
+            s.window_drawing = WindowDrawing::Automatic
+        });
+        check("/vdd_orientation", |s| {
+            s.vdd_orientation = Orientation::Landscape
+        });
+        check("/encoder_input", |s| {
+            s.encoder_input = EncoderInput::Automatic
+        });
+        check("/gpu_switch/preference", |s| {
+            let record = s.gpu_switch.as_mut().unwrap();
+            record.preference = Preference::Automatic;
+            record.checking = false;
+        });
+    }
+
+    #[test]
+    fn only_a_recognized_gpu_switch_keeps_its_pending_check() {
+        use crate::gpu_preference::{
+            settle, started_after_switch, Outcome, Preference, SwitchRecord,
+        };
+        let saved = SettingsFile {
+            gpu_switch: Some(SwitchRecord::new(
+                None,
+                Some("GpuPreference=1;".into()),
+                Preference::Automatic,
+                "GPU",
+            )),
+            ..Default::default()
+        };
+        let mut file = serde_json::to_value(&saved).unwrap();
+        let known: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(known.gpu_switch, saved.gpu_switch);
+
+        for unexpected in [serde_json::json!({"future": 1}), serde_json::Value::Null] {
+            file["gpu_switch"]["preference"] = unexpected;
+            let reopened: SettingsFile = serde_json::from_value(file.clone()).unwrap();
+            let mut record = reopened.gpu_switch.unwrap();
+            assert_eq!(record.before.as_deref(), Some("GpuPreference=1;"));
+            assert!(!record.checking);
+            started_after_switch(&mut record, None);
+            assert!(!settle(&mut record, Outcome::StillUnsupported));
+            assert!(!record.failed);
+        }
+    }
+
     /// A settings file from before Automatic keeps the input it names, so
     /// an upgraded PC keeps YUV420 until someone picks Automatic. Only a
     /// fresh install (no file, or no input in it) starts on Automatic.
@@ -432,7 +582,6 @@ mod tests {
         assert_eq!(read(&old("yuv420")), EncoderInput::Yuv420);
         assert_eq!(read(&old("auto")), EncoderInput::Auto);
         assert_eq!(read(&old("bgra")), EncoderInput::Bgra);
-        assert!(serde_json::from_str::<SettingsFile>(&old("rgb")).is_err());
         // A save after the upgrade still says yuv420, and it reads back so.
         let upgraded: SettingsFile = serde_json::from_str(&old("yuv420")).unwrap();
         let saved = serde_json::to_string_pretty(&upgraded).unwrap();

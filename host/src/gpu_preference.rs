@@ -22,9 +22,10 @@ use serde::{Deserialize, Serialize};
 pub type AdapterId = (i32, u32);
 
 /// The per-app graphics preference, as Windows stores it in `GpuPreference`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Preference {
     /// No preference: Windows decides (value 0 or none).
+    #[default]
     Automatic,
     /// 1: the integrated adapter.
     PowerSaving,
