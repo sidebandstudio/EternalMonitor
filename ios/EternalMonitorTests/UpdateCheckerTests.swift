@@ -279,11 +279,49 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(VersionMismatch.classify(hostProtocol: 2, iPadMin: 2, iPadMax: 2))
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 3, iPadMin: 2, iPadMax: 2), .iPadOlder)
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 2, iPadMin: 3, iPadMax: 4), .pcOlder)
-        XCTAssertTrue(VersionMismatch.iPadOlder.opensTestFlight)
-        XCTAssertFalse(VersionMismatch.pcOlder.opensTestFlight)
-        XCTAssertFalse(VersionMismatch.pcLegacy.opensTestFlight)
+        XCTAssertTrue(VersionMismatch.iPadOlder.opensIPadUpdate)
+        XCTAssertFalse(VersionMismatch.pcOlder.opensIPadUpdate)
+        XCTAssertFalse(VersionMismatch.pcLegacy.opensIPadUpdate)
         XCTAssertTrue(VersionMismatch.iPadOlder.message.contains("Update the iPad app: open TestFlight"))
         XCTAssertTrue(VersionMismatch.pcOlder.message.contains("click Update now on the PC"))
         XCTAssertTrue(VersionMismatch.pcLegacy.message.contains("eternalmonitor.dev"))
+    }
+
+    /// Apple turns away store builds that mention TestFlight.
+    func testAnAppStoreBuildNeverMentionsTestFlight() {
+        XCTAssertEqual(Distribution(infoValue: "AppStore"), .appStore)
+        for other in ["TestFlight", "", "appstore", nil] as [String?] {
+            XCTAssertEqual(Distribution(infoValue: other), .testFlight, other ?? "nil")
+        }
+        XCTAssertEqual(Distribution.current, .testFlight, "test builds stay TestFlight")
+        for mismatch in [VersionMismatch.iPadOlder, .pcOlder, .pcLegacy] {
+            XCTAssertFalse(mismatch.message(for: .appStore).contains("TestFlight"), "\(mismatch)")
+        }
+        XCTAssertTrue(VersionMismatch.iPadOlder.message(for: .appStore).contains("open the App Store and tap Update"))
+    }
+
+    /// The manifest's iPad entry is a TestFlight build. An App Store build
+    /// still learns the PC's newest version, but is never offered that build,
+    /// nor one a TestFlight install saved before.
+    @MainActor
+    func testAnAppStoreBuildIsNeverOfferedTheTestFlightBuild() throws {
+        let suite = "UpdateCheckerTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installed = InstalledApp(version: "0.3.1", build: 166)
+
+        let beta = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed)
+        beta.checkIfDue()
+        XCTAssertEqual(beta.available?.build, 170, "saved by a TestFlight install")
+
+        let store = UpdateChecker(defaults: defaults, source: .injected(manifest("0.3.2", 170)), installed: installed,
+                                  distribution: .appStore)
+        XCTAssertNil(store.available)
+        store.checkIfDue(now: Date().addingTimeInterval(5 * 60 * 60))
+        XCTAssertNil(store.available)
+        XCTAssertNil(store.banner)
+        XCTAssertNil(store.popup)
+        XCTAssertEqual(store.windowsVersion, "0.3.2")
+        XCTAssertTrue(store.pcNeedsUpdate("0.3.1"))
     }
 }

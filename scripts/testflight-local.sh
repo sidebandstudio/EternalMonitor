@@ -4,8 +4,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 MODE=auto
-if [ "${1:-}" = --dry-run ]; then MODE=dry; shift; fi
-if [ "$#" != 0 ]; then echo "Usage: $0 [--dry-run]" >&2; exit 2; fi
+# --app-store, or ETERNAL_DISTRIBUTION=AppStore, archives the build sent to
+# App Review: it never mentions TestFlight (ios/EternalMonitor/Core/Distribution.swift).
+DISTRIBUTION="${ETERNAL_DISTRIBUTION:-TestFlight}"
+while [ "$#" != 0 ]; do
+    case "$1" in
+        --dry-run) MODE=dry ;;
+        --app-store) DISTRIBUTION=AppStore ;;
+        *) echo "Usage: $0 [--dry-run] [--app-store]" >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$DISTRIBUTION" in TestFlight|AppStore) ;; *) echo "ETERNAL_DISTRIBUTION must be TestFlight or AppStore" >&2; exit 2 ;; esac
 BUILD="${BUILD:-7}"
 [[ "$BUILD" =~ ^[0-9]+$ ]] && [ "$BUILD" -gt 5 ] || { echo "BUILD must be an integer above 5" >&2; exit 2; }
 OUT="${EM_TF_OUTPUT_DIR:-$ROOT/build/testflight}"
@@ -52,7 +62,7 @@ fi
 ARCHIVE_ARGS=(-project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor
     -configuration Release -destination 'generic/platform=iOS'
     -archivePath "$OUT/EternalMonitor.xcarchive" -derivedDataPath "$OUT/DerivedData"
-    "CURRENT_PROJECT_VERSION=$BUILD")
+    "CURRENT_PROJECT_VERSION=$BUILD" "ETERNAL_DISTRIBUTION=$DISTRIBUTION")
 if [ "$MODE" = dry ]; then
     ARCHIVE_ARGS+=(CODE_SIGNING_ALLOWED=NO)
 else
@@ -141,14 +151,15 @@ if [ -n "${ETERNAL_DIAGNOSTICS_ENDPOINT:-}" ] || [ -n "${ETERNAL_DIAGNOSTICS_ING
     : "${ETERNAL_DIAGNOSTICS_ENDPOINT:?Set both diagnostics build settings}" "${ETERNAL_DIAGNOSTICS_INGEST_KEY:?Set both diagnostics build settings}"
     ARCHIVE_ARGS+=("ETERNAL_DIAGNOSTICS_ENDPOINT=$ETERNAL_DIAGNOSTICS_ENDPOINT" "ETERNAL_DIAGNOSTICS_INGEST_KEY=$ETERNAL_DIAGNOSTICS_INGEST_KEY")
 fi
-echo "Archiving EternalMonitor $VERSION build $BUILD, mode=$MODE"
+echo "Archiving EternalMonitor $VERSION build $BUILD for $DISTRIBUTION, mode=$MODE"
 xcodebuild "${ARCHIVE_ARGS[@]}" archive > "$OUT/archive.log" 2>&1 || { tail -70 "$OUT/archive.log"; exit 1; }
-python3 - "$OUT/EternalMonitor.xcarchive" "$VERSION" "$BUILD" <<'PY'
+python3 - "$OUT/EternalMonitor.xcarchive" "$VERSION" "$BUILD" "$DISTRIBUTION" <<'PY'
 import os,pathlib,plistlib,sys
 app=pathlib.Path(sys.argv[1])/'Products/Applications/EternalMonitor.app'
 info=plistlib.loads((app/'Info.plist').read_bytes())
 assert info['CFBundleShortVersionString']==sys.argv[2], info
 assert info['CFBundleVersion']==sys.argv[3], info
+assert info.get('EMDistribution')==sys.argv[4], info.get('EMDistribution')
 assert info['UIDeviceFamily']==[2], info['UIDeviceFamily']
 assert (app/'PrivacyInfo.xcprivacy').is_file(), 'Privacy manifest was not bundled'
 if os.environ.get('ETERNAL_DIAGNOSTICS_ENDPOINT'):
@@ -164,7 +175,7 @@ if [ "$MODE" = upload ]; then
 else
     echo "Unsigned Release archive passed; upload skipped because this is a dry run"
 fi
-python3 - "$OUT/result.json" "$MODE" "$VERSION" "$BUILD" <<'PY'
+python3 - "$OUT/result.json" "$MODE" "$VERSION" "$BUILD" "$DISTRIBUTION" <<'PY'
 import json,pathlib,sys
-pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(mode=sys.argv[2],version=sys.argv[3],build=int(sys.argv[4]),status='PASS'),indent=2)+'\n')
+pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(mode=sys.argv[2],version=sys.argv[3],build=int(sys.argv[4]),distribution=sys.argv[5],status='PASS'),indent=2)+'\n')
 PY
