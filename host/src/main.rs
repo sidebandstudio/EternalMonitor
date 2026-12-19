@@ -302,6 +302,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // Seed the wake adapter from the initial GPU detection so iPad discovery
+    // can wake the encoder card before the first session opens an encoder.
+    *shared.wake_adapter.lock() =
+        eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
+
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });

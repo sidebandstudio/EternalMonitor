@@ -724,8 +724,8 @@ impl Painter {
         self.device_lost = lost;
         self.render_state = Some(render_state);
         let size = window.inner_size();
-        self.install_surface(surface, viewport_id, size.width, size.height, false);
         self.rebuilding = false;
+        self.install_surface(surface, viewport_id, size.width, size.height, false);
         self.restore_fonts = true;
         log::info!("Replaced the lost wgpu device");
     }

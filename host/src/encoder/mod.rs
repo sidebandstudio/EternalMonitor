@@ -244,7 +244,20 @@ fn run_encode_loop(
             },
             None => match frames.take_within(Duration::from_millis(500), &mut None) {
                 Taken::Frame(frame) => {
-                    idle_since = None;
+                    if shared.client_connected() {
+                        idle_since = None;
+                    } else if idle_since.get_or_insert_with(Instant::now).elapsed()
+                        >= IDLE_TEARDOWN_DELAY
+                    {
+                        encoder_state = None;
+                        background = None;
+                        first_picture_by = None;
+                        pending_keyframe = false;
+                        idle_since = None;
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                        info!("Released idle encoder session (no client connected)");
+                        continue;
+                    }
                     (frame, false)
                 }
                 Taken::Closed => break,

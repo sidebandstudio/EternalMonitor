@@ -147,6 +147,9 @@ pub fn run_capture_loop(
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Capture the target once for this generation so an idle teardown/reopen
+    // never silently switches to a pending Settings change without a restart.
+    let requested_target = shared.capture_target.lock().clone();
     loop {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
@@ -158,7 +161,13 @@ pub fn run_capture_loop(
         if !super::capture_is_current(&shared, generation) {
             return Ok(());
         }
-        match run_active_capture_loop(slot, shared.clone(), generation, frame_number)? {
+        match run_active_capture_loop(
+            slot,
+            shared.clone(),
+            generation,
+            frame_number,
+            &requested_target,
+        )? {
             ActiveExit::Stop => return Ok(()),
             ActiveExit::Idle => {
                 info!("Released idle DXGI capture device (no client connected)");
@@ -172,19 +181,36 @@ fn run_active_capture_loop(
     shared: SharedControl,
     generation: u64,
     frame_number: &mut u64,
+    requested_target: &CaptureTarget,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     // The capture adapter FOLLOWS the chosen output (which may differ from the
     // encoder-detection adapter on a multi-GPU system); the encoder stays vendor-based
     // and independent.
-    let requested_target = shared.capture_target.lock().clone();
     // Turn the virtual display on/off to match the request before enumerating, so the
     // managed virtual output only exists while we're capturing it (and only while an iPad
     // is connected).
-    let Some(target) = reconcile_virtual_display(&requested_target, &shared, generation) else {
+    let Some(target) = reconcile_virtual_display(requested_target, &shared, generation) else {
         return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
         if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    if !client_connected(&shared) && !second_screen {
+        // Wait without allocating D3D11/DXGI or waking the encoder while the
+        // virtual display finishes turning off in the background.
+        while super::capture_is_current(&shared, generation)
+            && !client_connected(&shared)
+            && shared.vdd_output.lock().is_some()
+        {
+            idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !super::capture_is_current(&shared, generation) {
+            return Ok(ActiveExit::Stop);
+        }
+        if !client_connected(&shared) {
+            return Ok(ActiveExit::Idle);
+        }
+    }
     // DXGI factories snapshot adapters at creation. Enable the driver first,
     // then enumerate and open the chosen output from the same fresh factory.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
