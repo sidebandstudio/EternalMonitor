@@ -89,7 +89,11 @@ final class ConnectionManager: ObservableObject {
     @Published var problem: ConnectionProblem? {
         didSet { problemChanged() }
     }
-    /// The "didn't answer" card is up and this iPad connects by itself when
+    /// An async route lookup belongs only to the card that requested it.
+    @Published private(set) var connectionHelp: ConnectionHelp?
+    private var problemID = UUID()
+    private var recentAttempts = 0
+    /// A paired PC is being watched for and this iPad connects by itself when
     /// the PC shows up on the network (see `PCReturn`).
     @Published private(set) var watchingForPC = false
     /// The link failure classified for the current attempt. A link's close
@@ -307,6 +311,9 @@ final class ConnectionManager: ObservableObject {
     /// How this iPad reaches an address. Tests replace it.
     var localRoute: (String, UInt16) async -> MovedPC.Route? = { await MovedPC.route(to: $0, port: $1) }
     /// The same, with the path's kind, for the support log. Tests replace it.
+    // The Connect screen's completed discovery result can explain a first
+    // attempt too. An unpaired PC never enters the automatic retry watch.
+    weak var discoveryForHelp: NetworkScanner?
     var logPath: (String, UInt16) async -> MovedPC.Path? = { await MovedPC.path(to: $0, port: $1) }
     /// Where the iPad sends to reach a PC address it was given. Tests on
     /// loopback point the addresses a fake signs at other fakes.
@@ -661,6 +668,9 @@ final class ConnectionManager: ObservableObject {
         sessionMediaSize = nil
         mediaSizeFromStep = false
         mediaSizeKey = nil
+        let continuing = normalizedHost == debugState.host && port == debugState.port
+            && firstFrameAt == nil && ProcessInfo.processInfo.systemUptime - attemptStartedAt < 600
+        recentAttempts = continuing ? recentAttempts + 1 : 1
         let connectionID = UUID()
         currentAttempt.withLock { $0 = connectionID }
         transportMode = isUSB ? "USB" : "WiFi"
@@ -1689,6 +1699,8 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    private var showsOffline: Bool { problem == .wifiOff || problem == .noNetwork }
+
     /// The pairing saved for the PC at `host:port`, if a valid one.
     private func savedPairing(host: String, port: UInt16) -> Data? {
         let token = (try? pairingStore.token(address: PairingStore.address(host: host, port: port))) ?? nil
@@ -1741,7 +1753,8 @@ final class ConnectionManager: ObservableObject {
     /// The card is up, in the foreground, within the time limit.
     private var pcReturnMayTry: Bool {
         guard let watch = pcReturn, watch.armedAt != nil else { return false }
-        return isForeground && state == .disconnected && showsNoReplyOverWiFi
+        return isForeground && state == .disconnected
+            && (showsNoReplyOverWiFi || (showsOffline && UserDefaults.standard.flag(forKey: "autoReconnect")))
             && !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds)
     }
 
@@ -1823,6 +1836,17 @@ final class ConnectionManager: ObservableObject {
     /// that starts clears the card too; a user's own ends the watch where
     /// it starts.
     private func problemChanged() {
+        problemID = UUID()
+        connectionHelp = ConnectionHelp.forProblem(problem)
+        // A new network may have a different PC at the same address.
+        // Only a fresh listing that proves this pairing can start a session.
+        if showsOffline, !startingPCReturnTry, reconnectCycleID == nil, state == .disconnected,
+           transportMode != "USB", UserDefaults.standard.flag(forKey: "autoReconnect"),
+           let target = lastTarget {
+            watchForPC(host: target.host, port: target.port)
+            armPCReturn()
+            return
+        }
         guard pcReturn != nil, !startingPCReturnTry, !showsNoReplyOverWiFi else { return }
         if problem == nil && state != .disconnected { return }
         endPCReturn()
@@ -1867,11 +1891,31 @@ final class ConnectionManager: ObservableObject {
     /// there is known, within 2 s; nothing waits for it.
     private func recordNoReplyFacts(_ when: String, watch: PCReturn?, host: String, port: UInt16) {
         let logPath = logPath
+        let card = problemID
         Task { @MainActor [weak self] in
             let path = await logPath(host, port)
-            self?.record(.info, "connection", NoReplyFacts.line(when: when, watch: watch, host: host, port: port, path: path))
+            guard let self else { return }
+            self.record(.info, "connection", NoReplyFacts.line(when: when, watch: watch, host: host, port: port, path: path))
+            guard when == "timeout", card == self.problemID, self.problem == .noReply(usb: false),
+                  self.state == .disconnected else { return }
+            self.connectionHelp = ConnectionHelp.timeout(watch: watch, host: host, port: port, path: path)
         }
     }
+
+    #if DEBUG
+    func previewPausedCable() {
+        // Match the pause after a cable delivers no picture. Stop the real
+        // preview listener too, before its first callback can undo the pause.
+        usbStoppedForNoPicture = true
+        usbPaused = true
+        refreshUSBAvailability()
+    }
+
+    func previewTimeout(_ help: ConnectionHelp) {
+        problem = .noReply(usb: false)
+        connectionHelp = help
+    }
+    #endif
 
     /// The session and how long the current attempt has taken, appended to
     /// the support log's first-frame and timeout lines.
@@ -1913,7 +1957,14 @@ final class ConnectionManager: ObservableObject {
                 self.problem = problem == .noReply(usb: false) && self.attemptMove != nil
                     ? .noReplyAtNewAddress(debug.host) : problem
                 if self.showsNoReplyOverWiFi {
-                    self.recordNoReplyFacts("timeout", watch: self.pcReturn, host: debug.host, port: debug.port)
+                    var facts = self.pcReturn
+                    if facts == nil, let search = self.discoveryForHelp, search.searchProblem == nil,
+                       !search.claims.isEmpty || search.status == .noneFound {
+                        var snapshot = PCReturn(name: nil, host: debug.host, port: debug.port)
+                        _ = snapshot.heard(search.claims)
+                        facts = snapshot
+                    }
+                    self.recordNoReplyFacts("timeout", watch: facts, host: debug.host, port: debug.port)
                 }
                 // The app gave up, not the user: the PC's log tells them apart.
                 self.disconnect(.connectTimeout)
@@ -2112,10 +2163,16 @@ final class ConnectionManager: ObservableObject {
 
     /// The details a feedback email carries about this connection.
     var feedbackContext: Feedback.Context {
-        Feedback.Context.current(
+        var context = Feedback.Context.current(
             pcVersion: PCVersions.version(address: lastTarget?.host, name: hostInfo?.hostName),
             connection: state == .disconnected ? nil : (transportMode == "USB" ? "USB" : "Wi-Fi")
         )
+        context.help = connectionHelp
+        if problem != nil && recentAttempts > 0 {
+            context.attempts = recentAttempts
+            context.attemptedTransport = transportMode == "USB" ? "USB" : "Wi-Fi"
+        }
+        return context
     }
 
     /// Ends the attempt. `end` says why; only the user's own action is

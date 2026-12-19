@@ -176,6 +176,14 @@ struct PCReturn {
 /// same_subnet=yes|no|unknown path=wifi|wired|cellular|other|unknown`.
 /// `same_subnet` is known only over a direct Wi-Fi or Ethernet path.
 enum NoReplyFacts {
+    /// Only the fixed, anonymous timeout fields may leave the device with
+    /// diagnostic sharing on. No raw addresses, names or extra text.
+    static func isTimeoutSummary(_ message: String) -> Bool {
+        guard message.hasPrefix("no_reply_facts when=timeout "), message.utf8.count <= 160 else { return false }
+        let pattern = #"\Ano_reply_facts when=timeout listed=(yes|no|unknown) listed_at_tried=(yes|no|unknown|-) same_subnet=(yes|no|unknown) path=(wifi|wired|other|cellular|unknown)\z"#
+        return message.range(of: pattern, options: .regularExpression) != nil
+    }
+
     /// `watch` is the watch for the PC, nil if none ran; `path` is how
     /// this iPad reaches `host:port` now, nil if no path was ready.
     static func line(when: String, watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?) -> String {

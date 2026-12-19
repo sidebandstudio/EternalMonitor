@@ -3139,3 +3139,31 @@ fn an_older_signed_beta_than_one_verified_before_is_refused() {
     assert_eq!(s.notice(5000), Some(Notice::Available(next.into())));
     assert_eq!(s.saved.beta_highest.as_deref(), Some(next));
 }
+
+#[test]
+fn beta_fixes_are_opt_in_and_match_the_exact_issue_and_source_build() {
+    let list = br#"{"schema":1,"fixes":[{"issue":"second_screen_tasks","affected":["0.3.6","0.3.9"],"beta":"0.3.8-beta.7"}]}"#;
+    assert_eq!(
+        matching_fix(list, "second_screen_tasks", "0.3.6")
+            .unwrap()
+            .as_deref(),
+        Some("0.3.8-beta.7")
+    );
+    for (issue, current) in [
+        ("second_screen_tasks", "0.3.9"),
+        ("second_screen_tasks", "0.3.7"),
+        ("usb_service", "0.3.6"),
+    ] {
+        assert_eq!(matching_fix(list, issue, current).unwrap(), None);
+    }
+    let stable =
+        br#"{"schema":1,"fixes":[{"issue":"usb_service","affected":["0.3.6"],"beta":"0.3.8"}]}"#;
+    assert_eq!(matching_fix(stable, "usb_service", "0.3.6").unwrap(), None);
+    assert!(matching_fix(b"{}", "usb_service", "0.3.6").is_err());
+    assert!(matching_fix(
+        include_bytes!("../../../docs/beta-fixes.json"),
+        "usb_service",
+        "0.0.0"
+    )
+    .is_ok());
+}

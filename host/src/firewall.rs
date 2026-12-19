@@ -695,6 +695,13 @@ fn wait_for_recheck(timeout: Duration) {
     }
 }
 
+static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Even an unchanged or failed read completes an explicit check.
+pub fn read_count() -> u64 {
+    READS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The last reading, if the last read worked. `None` off Windows.
 pub fn latest() -> Option<Report> {
     LATEST.lock().ok()?.clone()
@@ -708,6 +715,7 @@ fn observe(read: Result<Report, String>, failed: &mut bool) {
     let Ok(mut latest) = LATEST.lock() else {
         return;
     };
+    READS.fetch_add(1, std::sync::atomic::Ordering::Release);
     match read {
         Ok(report) => {
             *failed = false;

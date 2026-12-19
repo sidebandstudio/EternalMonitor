@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "fixes": [
+    {
+      "issue": "second_screen_tasks",
+      "affected": ["0.3.6", "0.3.7"],
+      "beta": "0.3.8-beta.20261219.167"
+    }
+  ]
+}

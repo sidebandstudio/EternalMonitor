@@ -563,6 +563,49 @@ final class PCReturnTests: XCTestCase {
         try await until("timeout facts", seconds: 15) { !setup.facts("timeout").isEmpty }
         XCTAssertEqual(setup.facts("timeout"),
                        ["no_reply_facts when=timeout listed=yes listed_at_tried=yes same_subnet=yes path=wifi"])
+        XCTAssertEqual(setup.manager.connectionHelp, .visible)
+        XCTAssertEqual(setup.manager.feedbackContext.help, .visible)
+        XCTAssertEqual(setup.manager.feedbackContext.attempts, 1)
+    }
+
+    func testOfflinePairedPCReturnsOnlyAfterProofAndOnlyWhileCardIsVisible() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "autoReconnect")
+        defer { defaults.set(previous, forKey: "autoReconnect") }
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        setup.manager.disconnect(.noNetwork)
+        defaults.set(false, forKey: "autoReconnect")
+        setup.manager.problem = .wifiOff
+        XCTAssertFalse(setup.manager.watchingForPC)
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.problem = .wifiOff
+        XCTAssertEqual(setup.manager.connectionHelp, .offline)
+        XCTAssertTrue(setup.manager.watchingForPC)
+        setup.manager.problem = nil
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.manager.problem = .wifiOff
+        setup.browser.list([setup.listing])
+        try await stream(setup, from: setup.host)
+        XCTAssertNil(setup.manager.connectionHelp)
+        XCTAssertFalse(setup.manager.watchingForPC)
+    }
+
+    func testDismissingACardInvalidatesItsSlowRouteLookup() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let path = setup.manager.logPath
+        setup.manager.logPath = { host, port in
+            try? await Task.sleep(for: .milliseconds(300))
+            return await path(host, port)
+        }
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("timeout", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        setup.manager.problem = .localNetworkBlocked
+        try await until("timeout facts", seconds: 5) { !setup.facts("timeout").isEmpty }
+        XCTAssertEqual(setup.manager.connectionHelp, .localNetwork)
     }
 
     func testTheNoReplyRecordsAListingAtAnotherAddress() async throws {

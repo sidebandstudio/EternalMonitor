@@ -37,22 +37,13 @@ APP_LOG="$OUT/app.log"
 HOST_LOG="$OUT/host.log"
 
 # This Mac's address on its home network, as an iPad on the same Wi-Fi dials it.
-IFACE=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')
+# A Mac on both Ethernet and Wi-Fi can advertise a different local
+# interface from the default route. Match the one the simulator sees.
+IFACE=${EM_LAN_INTERFACE:-$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')}
 LAN=$(ipconfig getifaddr "$IFACE" 2>/dev/null || true)
-[ -n "$LAN" ] || { echo "FAIL: no address on the default interface" >&2; exit 1; }
+[ -n "$LAN" ] || { echo "FAIL: no address on $IFACE" >&2; exit 1; }
 
-PORT=$(python3 - "${EM_PORT:-0}" <<'PY'
-import socket,sys
-wanted=int(sys.argv[1])
-try:
-    udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); udp.bind(('0.0.0.0',wanted))
-    port=udp.getsockname()[1]
-    tcp=socket.socket(socket.AF_INET,socket.SOCK_STREAM); tcp.bind(('0.0.0.0',port))
-except OSError:
-    print(f"port {wanted} is in use"); sys.exit(1)
-print(port)
-PY
-) || { echo "FAIL: $PORT" >&2; exit 1; }
+PORT=$(python3 "$ROOT/scripts/e2e_ports.py" "${EM_PORT:-0}" 2>&1) || { echo "FAIL: $PORT" >&2; exit 1; }
 
 HOST_PID=""
 cleanup() {
@@ -122,6 +113,7 @@ launch_app() {
     rm -f "$SIM_LOG"
     touch "$SIM_LOG"
     SIMCTL_CHILD_EM_AUTOCONNECT="$1" SIMCTL_CHILD_EM_E2E_LOG=1 SIMCTL_CHILD_EM_USB_PORT=0 \
+        SIMCTL_CHILD_EM_ROUTE_INTERFACE="$IFACE" SIMCTL_CHILD_EM_ROUTE_ADDRESS="$LAN" \
         xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO -autoReconnect NO \
         -autoResumeOnForeground NO -playPCaudio NO >/dev/null
 }

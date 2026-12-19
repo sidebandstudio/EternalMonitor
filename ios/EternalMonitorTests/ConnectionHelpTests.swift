@@ -1,0 +1,58 @@
+import XCTest
+@testable import EternalMonitor
+
+final class ConnectionHelpTests: XCTestCase {
+    func testAddressAndPortPastedTogether() {
+        for field in ["9876", "9888", ""] {
+            XCTAssertEqual(ManualAddress(" 192.168.1.20:9888\n", port: field), .ready(host: "192.168.1.20", port: 9888))
+        }
+        XCTAssertEqual(ManualAddress("studio.local:9876", port: "8765"), .choose(host: "studio.local", pasted: 9876, current: 8765))
+        XCTAssertEqual(ManualAddress("studio.local", port: " 2000 "), .ready(host: "studio.local", port: 2000))
+        XCTAssertEqual(ManualAddress("[fe80::1]:9999", port: "9876"), .ready(host: "fe80::1", port: 9999))
+        XCTAssertEqual(ManualAddress("::1:9876", port: "2345"), .ready(host: "::1:9876", port: 2345))
+        XCTAssertEqual(ManualAddress("[::1]", port: "9876"), .ready(host: "::1", port: 9876))
+    }
+
+    func testBadInputsCannotBeDialed() {
+        for bad in ["0", "-1", "+100", "65536", "12a", ""] {
+            XCTAssertEqual(ManualAddress("studio:\(bad)", port: "9876"), .invalidPort)
+            XCTAssertEqual(ManualAddress("studio", port: bad), .invalidPort)
+        }
+        for bad in ["[::1", "[]", ":123", "[::1]x", "host:9876:9876", "192.168.1.12:9876:9876", "http://studio", "a b"] {
+            XCTAssertEqual(ManualAddress(bad, port: "9876"), .invalidAddress, bad)
+        }
+        XCTAssertEqual(ManualAddress(" \n", port: "9876"), .empty)
+    }
+
+    func testNoGuessWithoutReliableEvidence() {
+        let host = "192.168.1.20"
+        let local = MovedPC.Route(interface: "en0", direct: true, address: "192.168.1.7", netmask: "255.255.255.0")
+        let path = MovedPC.Path(kind: "wifi", route: local)
+        var watch = PCReturn(name: nil, host: host, port: 9876)
+        let other = "10.0.0.1"
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
+        _ = watch.heard([])
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path))
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path), .otherNetwork)
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: .init(kind: "cellular", route: local)))
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: nil))
+        watch.couldNotSearch()
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
+    }
+
+    func testFeedbackIncludesOnlyTheStructuredSummaryForProblems() {
+        var context = Feedback.Context(appVersion: "0.3.7", build: "8", systemVersion: "27", model: "iPad",
+                                       pcVersion: "0.3.7", connection: nil)
+        context.help = .visible
+        context.attempts = 3
+        context.attemptedTransport = "Wi-Fi"
+        let kind = Feedback.Kind.problem(ConnectionHelp.visible.title)
+        XCTAssertTrue(Feedback.subject(kind, context).contains("pc_visible"))
+        let message = Feedback.body(kind, context)
+        XCTAssertTrue(message.contains(ConnectionHelp.visible.evidence))
+        XCTAssertTrue(message.contains("Attempts: 3"))
+        XCTAssertTrue(message.contains("Last attempt: Wi-Fi"))
+        XCTAssertFalse(Feedback.body(.general, context).contains("Attempts:"))
+        XCTAssertFalse(Feedback.subject(.general, context).contains("pc_visible"))
+    }
+}

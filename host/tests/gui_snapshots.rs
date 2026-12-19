@@ -409,6 +409,25 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     harness.get_by_label_contains("Streaming PC headphones");
     snapshot(&mut harness, &shared, "stream-connected");
 
+    harness.get_by_label("Check connection").click();
+    harness.run_steps(5);
+    for label in [
+        "Connection check",
+        "Windows Firewall",
+        "App compatibility",
+        "Check again",
+        "Get help",
+    ] {
+        harness.get_by_label(label);
+    }
+    snapshot(&mut harness, &shared, "connection-check");
+    harness.get_by_label("Get help").click();
+    harness.run_steps(5);
+    harness.get_by_label("Open in my email app");
+    harness.get_by_label("Close").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Connection check").is_none());
+
     let old_code = shared.pairing.lock().code();
     harness.get_by_label("New code").click();
     harness.run_steps(4);
@@ -516,8 +535,8 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     harness.get_by_label("Automatic update checks").click();
     harness.run_steps(4);
     // The banner sits above every page, Settings included.
-    harness.get_by_label("EternalMonitor 99.0.0 is available");
-    harness.get_by_label("Version 99.0.0 is ready to install.");
+    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
+    harness.get_by_label("Windows 99.0.0 is available.");
     // The popup waits for the Stream page, and while the iPad streams, since
     // this window may be on the screen the iPad shows.
     assert!(harness
@@ -556,7 +575,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(harness
         .query_by_role_and_label(Role::Dialog, "Update ready")
         .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 is available");
+    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
     disconnect_ipad(&shared);
     wait_for_popup(&mut harness);
     harness
@@ -575,7 +594,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(harness
         .query_by_role_and_label(Role::Dialog, "Update ready")
         .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 is available");
+    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
     // Setup did not install this test binary, so Update now only opens the
     // download page.
     harness.get_by_label_contains("Update now opens the download page.");
@@ -1633,7 +1652,19 @@ fn popup_waits_while_the_ipad_has_a_session(
     connect_ipad(shared);
     let launched = popup_clock();
     let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 is available");
+    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
+    #[cfg(debug_assertions)]
+    {
+        window.state_mut().preview_setup_copy();
+        window.run_steps(4);
+        window.get_by_label("Update after streaming").click();
+        window.run_steps(4);
+        window.get_by_label("The update will install when you stop streaming");
+        window.get_by_label("Stop and update");
+        window.get_by_label("Cancel").click();
+        window.run_steps(4);
+        window.get_by_label("Update after streaming");
+    }
     let mut seen = no_popup_for(&mut window, launched, true, 200, "the iPad is streaming");
 
     // The pipeline restarts; the session stays. Longer than the quiet period.
@@ -1645,6 +1676,8 @@ fn popup_waits_while_the_ipad_has_a_session(
         POPUP_QUIET_MS + 1000,
         "the iPad is still connected while the stream restarts",
     );
+    #[cfg(debug_assertions)]
+    window.get_by_label("Update after streaming");
     PIPELINE_STATS.lock().pipeline_running = true;
     seen = no_popup_for(&mut window, seen, true, 200, "the stream is back");
 
@@ -1689,7 +1722,7 @@ fn popup_waits_after_launch(
     std::fs::write(&state, cached.to_string()).unwrap();
     let launched = popup_clock();
     let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 is available");
+    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
     no_popup_for(
         &mut window,
         launched,
@@ -1772,7 +1805,7 @@ fn update_arrives_while_feedback_is_open(
     // Only a backstop for a check that never finishes.
     let deadline = Instant::now() + Duration::from_secs(120);
     while window
-        .query_by_label("EternalMonitor 99.1.0 is available")
+        .query_by_label("EternalMonitor 99.1.0 for Windows is available")
         .is_none()
     {
         assert!(Instant::now() < deadline, "the check never finished");
@@ -2087,6 +2120,12 @@ fn review_screens() {
     };
 
     // Waiting for an iPad, at the default window size and on a tall page.
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.usb_link_state.clear();
+        stats.usb_devices = 0;
+        stats.target_addr.clear();
+    }
     for (name, size) in [
         ("ready", egui::vec2(1040.0, 720.0)),
         ("ready-full", egui::vec2(1040.0, 1100.0)),
@@ -2139,11 +2178,17 @@ fn review_screens() {
     *shared.vdd_status.lock() = VddStatus::WaitingForClient;
     let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
     save(&mut h, "extend-waiting");
+    h.get_by_label("Check connection").click();
+    save(&mut h, "check-connection");
     // The display task failed, and the encoder fell back to the CPU.
     *shared.vdd_status.lock() = VddStatus::TaskFailed;
     PIPELINE_STATS.lock().using_software_fallback = true;
     let mut h = harness(&shared, egui::vec2(1040.0, 900.0), 2.0);
     save(&mut h, "problems-display-task-and-encoder");
+    h.get_by_label("Check connection").click();
+    save(&mut h, "check-display");
+    h.get_by_label("Get help").click();
+    save(&mut h, "check-feedback");
     PIPELINE_STATS.lock().nvidia_driver_outdated = true;
     let mut h = harness(&shared, egui::vec2(1040.0, 900.0), 2.0);
     save(&mut h, "problem-nvidia-driver-outdated");
@@ -2200,6 +2245,7 @@ fn review_screens() {
     *shared.gpu_diagnosis.lock() = None;
     *shared.capture_block.lock() = None;
 
+    *PIPELINE_STATS.lock() = pipeline_stats();
     connect_ipad(&shared);
     let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
     save(&mut h, "streaming");
@@ -2245,7 +2291,34 @@ fn review_screens() {
         .click();
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
     save(&mut h, "ipad-out-of-date");
+    #[cfg(debug_assertions)]
+    {
+        disconnect_ipad(&shared);
+        connect_ipad(&shared);
+        h.state_mut().preview_setup_copy();
+        save(&mut h, "update-after-streaming");
+        h.get_by_label("Update after streaming").click();
+        save(&mut h, "update-queued");
+    }
     std::fs::remove_dir_all(dir).unwrap();
+
+    // Reopen on the installed version. Only a receiver report from the
+    // iPad can change the confirmation from installation to video.
+    {
+        let (dir, shared) = fixture();
+        let saved = serde_json::json!({ "pending": ["0.3.6", env!("CARGO_PKG_VERSION")] });
+        std::fs::write(
+            dir.join("EternalMonitor/update-state.json"),
+            saved.to_string(),
+        )
+        .unwrap();
+        let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
+        save(&mut h, "update-installed");
+        connect_ipad(&shared);
+        save(&mut h, "update-confirmed");
+        h.get_by_label("Your iPad received video after the update.");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     // Website product shot: realistic names and a healthy link, default window size.
     let (dir, shared) = fixture();

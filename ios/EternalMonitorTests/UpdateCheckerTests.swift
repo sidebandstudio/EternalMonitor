@@ -170,6 +170,14 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertFalse(InstalledApp(version: "dev", build: 1).isOlder(than: .init(version: "9.9.9", build: 9, testflight: nil)))
     }
 
+    func testBannerShowsTheIPadReleaseNoteAndKeepsBuildInformation() {
+        let banner = UpdateBannerModel.make(
+            available: .init(version: "0.4.0", build: 201, testflight: nil, note: "  Reconnects after Wi-Fi comes back.  "),
+            installed: .init(version: "0.3.7", build: 200), automatic: true, dismissed: nil, now: Date()
+        )
+        XCTAssertEqual(banner?.detail, "Version 0.4.0, build 201 for iPad. Reconnects after Wi-Fi comes back.")
+    }
+
     func testBannerModel() {
         let installed = InstalledApp(version: "0.3.1", build: 166)
         let available = UpdateManifest.IPad(version: "0.3.2", build: 170, testflight: nil)

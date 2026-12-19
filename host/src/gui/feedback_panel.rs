@@ -85,7 +85,15 @@ pub(super) fn details(second_screen: bool, client: &ClientSnapshot) -> feedback:
 
 impl AnalyzerApp {
     pub(super) fn open_feedback(&mut self) {
-        self.feedback = Some(Draft::default());
+        self.open_check_feedback(String::new());
+    }
+
+    /// Visible and editable before the user chooses to share anything.
+    pub(super) fn open_check_feedback(&mut self, message: String) {
+        self.feedback = Some(Draft {
+            message,
+            ..Draft::default()
+        });
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.

@@ -600,6 +600,52 @@ pub fn fetch_beta(endpoints: &Endpoints) -> Result<Release, UpdateError> {
     verified_beta(endpoints).map(|listing| listing.release)
 }
 
+/// An explicit lookup from Check connection. The PC downloads the same
+/// small list for every check. It sends no symptoms, IDs or version numbers.
+/// The list can only name a fix, never choose an installer or supply a URL.
+pub fn beta_fix(issue: &str) -> Result<Option<String>, UpdateError> {
+    let endpoints = Endpoints::production();
+    let data = get_json(
+        "https://eternalmonitor.dev/beta-fixes.json",
+        "application/json",
+    )?;
+    let current = env!("CARGO_PKG_VERSION");
+    let Some(expected) = matching_fix(&data, issue, current)? else {
+        return Ok(None);
+    };
+    let verified = fetch_beta(&endpoints)?;
+    Ok((expected == verified.version).then_some(expected))
+}
+
+fn matching_fix(data: &[u8], issue: &str, current: &str) -> Result<Option<String>, UpdateError> {
+    #[derive(Deserialize)]
+    struct List {
+        schema: u32,
+        fixes: Vec<Fix>,
+    }
+    #[derive(Deserialize)]
+    struct Fix {
+        issue: String,
+        affected: Vec<String>,
+        beta: String,
+    }
+    let list: List =
+        serde_json::from_slice(data).map_err(|e| UpdateError::BadManifest(e.to_string()))?;
+    if list.schema != 1 {
+        return Err(UpdateError::BadManifest("unknown fix list schema".into()));
+    }
+    Ok(list
+        .fixes
+        .into_iter()
+        .find(|fix| {
+            fix.issue == issue
+                && fix.affected.iter().any(|version| version == current)
+                && is_beta(&fix.beta)
+                && newer(&fix.beta, current)
+        })
+        .map(|fix| fix.beta))
+}
+
 /// The `beta` release, once its signed manifest checks out.
 fn verified_beta(endpoints: &Endpoints) -> Result<BetaListing, UpdateError> {
     let data = get_json(&format!("{}{BETA_TAG}", endpoints.release_api), GITHUB_JSON)?;
@@ -2129,6 +2175,19 @@ impl Updater {
         self.in_place
     }
 
+    pub(crate) fn just_installed(&self) -> bool {
+        self.state.lock().updated.is_some()
+    }
+
+    /// The GUI harness uses its cached release without a download worker.
+    /// Detach the worker and persistence before simulating a Setup install.
+    #[cfg(debug_assertions)]
+    pub(crate) fn preview_setup_copy(&mut self) {
+        self.tx = mpsc::channel().0;
+        self.path = None;
+        self.in_place = true;
+    }
+
     fn with<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         changing(&self.state, self.path.as_deref(), change)
     }
@@ -2168,6 +2227,20 @@ impl Updater {
     /// See [`State::rechecking`].
     pub fn rechecking(&self) -> bool {
         self.state.lock().rechecking()
+    }
+
+    /// The banner may be drawing just as a check finishes. Never display a
+    /// different release's notes alongside the version the user can see.
+    pub fn note_for(&self, version: &str) -> Option<String> {
+        self.state
+            .lock()
+            .available()
+            .filter(|release| release.version == version)
+            .and_then(|release| release.note.clone())
+    }
+
+    pub fn will_queue(&self) -> bool {
+        self.installs_in_place() && self.state.lock().streaming
     }
 
     /// A newer version, unless automatic checks are off and nobody asked.

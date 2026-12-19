@@ -189,7 +189,13 @@ struct UpdateSettingsSection: View {
                 label(L("Check for updates automatically"), "arrow.triangle.2.circlepath")
             }
             .accessibilityIdentifier("settings.checkForUpdates")
-            if updates.automatic, let available = updates.available {
+            if updates.distribution == .appStore {
+                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: {
+                    label("Open App Store", "arrow.up.forward.app")
+                }
+                .accessibilityHint("Opens EternalMonitor in the App Store to check for iPad updates")
+                .accessibilityIdentifier("settings.openAppStore")
+            } else if updates.automatic, let available = updates.available {
                 Button { TestFlightLink.open() } label: {
                     HStack {
                         label("A new version is ready in TestFlight", "arrow.down.circle")
@@ -211,9 +217,9 @@ struct UpdateSettingsSection: View {
         } footer: {
             Group {
                 if updates.distribution == .appStore {
-                    Text("Updates install through the App Store. Update EternalMonitor on your PC at the same time.")
+                    Text("The App Store manages iPad updates. Automatic checks here tell you when the Windows app has an update.")
                 } else {
-                    Text("Updates install through TestFlight. In TestFlight, open EternalMonitor and turn on Automatic Updates to get new versions without asking. Update EternalMonitor on your PC at the same time.")
+                    Text("Turn on Automatic Updates in TestFlight to get new iPad builds. Update the Windows app when it asks.")
                 }
             }
             .font(.app(13, relativeTo: .footnote))

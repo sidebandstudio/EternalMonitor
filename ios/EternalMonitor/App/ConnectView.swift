@@ -63,8 +63,23 @@ struct ConnectView: View {
             && connectionManager.feedbackAsk.due(streaming: connectionManager.state == .connected)
     }
 
+    private var address: ManualAddress { ManualAddress(hostIP, port: port) }
+
     private var canConnect: Bool {
-        !normalizedHostIP.isEmpty && parsedPort != nil
+        if case .ready = address { return true }
+        return false
+    }
+
+    private func useAddress(_ host: String, _ value: UInt16) {
+        hostIP = host
+        port = String(value)
+    }
+
+    private func connectManually() {
+        guard case let .ready(host, value) = address else { return }
+        focusedField = nil
+        useAddress(host, value)
+        connectionManager.connect(host: host, port: value)
     }
 
     var body: some View {
@@ -206,6 +221,7 @@ struct ConnectView: View {
             }
             .onAppear {
                 appeared = true
+                connectionManager.discoveryForHelp = scanner
                 #if DEBUG
                 if UIPreview.opensSettings { showSettings = true }
                 if UIPreview.opensFeedback { startFeedback(.general) }
@@ -335,7 +351,9 @@ struct ConnectView: View {
     }
 
     private func problemBanner(_ problem: ConnectionProblem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let help = connectionManager.connectionHelp
+        let title = problem == .usbFailed ? problem.title : help?.title ?? problem.title
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.warning)
@@ -343,24 +361,32 @@ struct ConnectView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(problem.title)
+                Text(title)
                     .font(.app(16, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
                     .accessibilityIdentifier("connect.problemTitle")
-                Text(problem.detail)
+                Text(help?.detail ?? problem.detail)
                     .font(.app(14, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("connect.problemDetail")
-                if connectionManager.watchingForPC {
-                    // Problem cards stay English.
-                    Text(verbatim: "Waiting for your PC: this iPad connects by itself when EternalMonitor opens there.")
+                if connectionManager.watchingForPC && help != .otherNetwork {
+                    Text(verbatim: help == .offline || help == .pathUnavailable
+                         ? "This iPad will retry when it finds your paired PC on the network."
+                         : "This iPad will reconnect when your paired PC responds.")
                         .font(.app(14, .medium, relativeTo: .callout))
                         .foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("connect.problemWaiting")
                 }
-                if !problem.actions.isEmpty {
+                if help == .otherNetwork {
+                    Button { focusedField = nil; showQRScanner = true } label: {
+                        Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    .accessibilityIdentifier("connect.recoveryQR")
+                    .padding(.top, 4)
+                } else if !problem.actions.isEmpty {
                     HStack(spacing: 10) {
                         ForEach(problem.actions, id: \.self) { action in
                             switch action {
@@ -385,7 +411,7 @@ struct ConnectView: View {
                 }
                 if problem.canReport {
                     Button {
-                        startFeedback(.problem(problem.title))
+                        startFeedback(.problem(title))
                     } label: {
                         Label("Report this problem", systemImage: "envelope")
                             .font(.app(13.5, .medium, relativeTo: .footnote))
@@ -461,6 +487,14 @@ struct ConnectView: View {
                 // .URL keyboard: hostnames and IPv6 need letters and colons, which
                 // a decimal pad made impossible to type.
                 field(label: L("PC address"), placeholder: "192.168.1.20", text: $hostIP, field: .host, keyboard: .URL)
+                    .onChange(of: hostIP) { old, new in
+                        // Split a paste immediately. A single typed digit might
+                        // still be the first of several in the port.
+                        if new.count - old.count > 1, case let .ready(host, value) = address,
+                           host != normalizedHostIP {
+                            useAddress(host, value)
+                        }
+                    }
                 field(label: L("Port"), placeholder: "9876", text: $port, field: .port, keyboard: .numberPad)
                     .frame(width: 104)
             }
@@ -477,22 +511,37 @@ struct ConnectView: View {
                 .buttonStyle(.plain)
             }
 
-            if !port.isEmpty && parsedPort == nil {
+            if case let .choose(host, pasted, current) = address {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The address and Port field have different ports. Which one should we use?")
+                        .font(.app(14, relativeTo: .callout))
+                    HStack {
+                        Button("Use \(pasted.formatted(.number.grouping(.never)))") { useAddress(host, pasted) }
+                            .buttonStyle(PillButtonStyle())
+                        Button("Keep \(current.formatted(.number.grouping(.never)))") { useAddress(host, current) }
+                            .buttonStyle(PillButtonStyle())
+                    }
+                }
+                .accessibilityIdentifier("connect.portChoice")
+            } else if address == .invalidAddress {
+                Text("Enter just the PC address, for example 192.168.1.20 or 192.168.1.20:9876.")
+                    .font(.app(13, relativeTo: .footnote))
+                    .foregroundStyle(Theme.warning)
+            } else if address == .invalidPort || (address == .empty && !port.isEmpty && parsedPort == nil) {
                 Text("Enter a port between 1 and 65535.")
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.warning)
             }
 
-            Button {
-                focusedField = nil
-                guard let p = parsedPort else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    connectionManager.connect(host: normalizedHostIP, port: p)
+            Group {
+                if let problem = connectionManager.problem, !problem.actions.isEmpty {
+                    Button(action: connectManually) { Text(L("Connect")) }
+                        .buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Button(action: connectManually) { Text(L("Connect")) }
+                        .buttonStyle(PrimaryButtonStyle())
                 }
-            } label: {
-                Text(L("Connect"))
             }
-            .buttonStyle(PrimaryButtonStyle())
             .disabled(!canConnect)
             .accessibilityLabel(L("Connect to PC"))
             .accessibilityIdentifier("connect.button")
@@ -501,14 +550,16 @@ struct ConnectView: View {
                 ? AnyLayout(VStackLayout(spacing: 10))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
-                Button {
-                    focusedField = nil
-                    showQRScanner = true
-                } label: {
-                    Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                if connectionManager.connectionHelp != .otherNetwork {
+                    Button {
+                        focusedField = nil
+                        showQRScanner = true
+                    } label: {
+                        Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("connect.qr")
                 }
-                .buttonStyle(SecondaryButtonStyle())
-                .accessibilityIdentifier("connect.qr")
 
                 Button {
                     focusedField = nil
@@ -558,9 +609,8 @@ struct ConnectView: View {
                 .onSubmit {
                     if field == .host {
                         focusedField = .port
-                    } else if canConnect, let p = parsedPort {
-                        focusedField = nil
-                        connectionManager.connect(host: normalizedHostIP, port: p)
+                    } else {
+                        connectManually()
                     }
                 }
                 .focused($focusedField, equals: field)
