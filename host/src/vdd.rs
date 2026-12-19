@@ -326,12 +326,48 @@ impl DriverTasks {
 pub const TASK_ENABLE: &str = "EternalMonitor VDD Enable";
 pub const TASK_DISABLE: &str = "EternalMonitor VDD Disable";
 
+// Windows PowerShell can be installed and usable even when its directory is
+// missing from PATH. Use the same system copy as Setup and the scheduled tasks.
+#[cfg(windows)]
+fn task_command(script: &str) -> std::io::Result<Command> {
+    use std::ffi::OsString;
+    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
+    use std::path::PathBuf;
+    use windows::Win32::Foundation::MAX_PATH;
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut system = [0; MAX_PATH as usize];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+    if len == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if len >= system.len() {
+        return Err(std::io::Error::other(
+            "Windows system directory path is too long",
+        ));
+    }
+    let system = PathBuf::from(OsString::from_wide(&system[..len]));
+    let mut command = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok(command)
+}
+
 /// Trigger a pre-registered scheduled task by name. Returns true on success. Missing tasks
 /// (e.g. a build installed without the VDD feature) just log a warning and return false —
 /// the caller falls back to the primary display.
 #[cfg(windows)]
 fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
-    use std::os::windows::process::CommandExt;
     #[cfg(debug_assertions)]
     if let Some(outcome) = simulated_enable_failure(task) {
         warn!(task, ?outcome, "Simulating a failed VDD task");
@@ -351,23 +387,10 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
         task,
         other
     );
-    let mut command = Command::new("powershell.exe");
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(0x0800_0000)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
+    let mut child = match task_command(&script).and_then(|mut command| command.spawn()) {
         Ok(child) => child,
         Err(error) => {
-            warn!(task, %error, "Failed to invoke the VDD task");
+            warn!(task, %error, "Failed to start Windows PowerShell for the VDD task");
             return TaskOutcome::Failed(None);
         }
     };
@@ -705,6 +728,16 @@ fn log_screens(warn: bool, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn task_runner_uses_system_powershell_without_path() {
+        let mut command = task_command("exit 0").unwrap();
+        let program = std::path::Path::new(command.get_program());
+        assert!(program.is_absolute());
+        assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+        assert!(command.env_remove("PATH").status().unwrap().success());
+    }
 
     #[test]
     fn a_device_already_off_is_not_disabled_again() {
