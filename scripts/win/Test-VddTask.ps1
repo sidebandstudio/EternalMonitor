@@ -4,6 +4,7 @@
 param([switch]$RunRegistration)
 
 $ErrorActionPreference = 'Stop'
+$systemPowerShell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $script = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\host\src\vdd_task.ps1')
 $mock = @'
 # $EMBusy[name]: how many more state reads report that task as running.
@@ -53,7 +54,7 @@ function Invoke-Case([hashtable]$busy, [string]$arguments, [string[]]$missing = 
     # The child's stderr is expected output here, not a failure of this script.
     $ErrorActionPreference = 'Continue'
     try {
-        $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String
+        $output = & $systemPowerShell -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String
         [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
     } finally { Remove-Item $file -ErrorAction SilentlyContinue }
 }
@@ -155,7 +156,10 @@ function Test-MockedRegistrar([string]$SlowCall) {
     function New-Object { param($ComObject) $service }
     function New-ScheduledTaskPrincipal {}
     function New-ScheduledTaskSettingsSet {}
-    function New-ScheduledTaskAction {}
+    function New-ScheduledTaskAction {
+        param($Execute, $Argument)
+        if ($Execute -ne $systemPowerShell) { throw "Unexpected task executable: $Execute" }
+    }
     function Register-ScheduledTask {
         if ($SlowCall) { throw 'Registration continued after the deadline.' }
     }
@@ -177,6 +181,25 @@ Test-MockedRegistrar ''
 Test-MockedRegistrar 'Stop'
 Test-MockedRegistrar 'State'
 Write-Output 'VDD registrar checks passed: legacy registrar rejected, no direct toggle, slow Stop and state read counted against the deadline'
+
+function Test-RemovalWithoutPowerShellOnPath {
+    # Run the uninstall script with a harmless toggle and no real task removal.
+    function Unregister-ScheduledTask {}
+    $fixture = Join-Path $env:TEMP ('em-vdd-remove-' + [guid]::NewGuid().ToString('N'))
+    $oldPath = $env:Path
+    New-Item -ItemType Directory -Path $fixture | Out-Null
+    try {
+        Copy-Item (Join-Path $PSScriptRoot '..\..\installer\scripts\vdd-tasks-remove.ps1') $fixture
+        Set-Content (Join-Path $fixture 'vdd-toggle.ps1') 'param($Action); Write-Output "toggle=$Action"'
+        $env:Path = [Environment]::SystemDirectory
+        $result = & (Join-Path $fixture 'vdd-tasks-remove.ps1')
+        if ($result -ne 'toggle=disable') { throw "Uninstall failed to disable the display: $result" }
+    } finally {
+        $env:Path = $oldPath
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+    }
+}
+Test-RemovalWithoutPowerShellOnPath
 
 if ($env:CI -ne 'true' -and !$RunRegistration) {
     Write-Output 'Skipping real VDD task registration checks outside CI. Use -RunRegistration to opt in.'
@@ -206,7 +229,7 @@ try {
 
     # Install older definitions with sleeping actions. Allow starts so this
     # test also works on a laptop already on battery.
-    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+    $action = New-ScheduledTaskAction -Execute $systemPowerShell `
         -Argument '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 300"'
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $oldSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries
@@ -233,7 +256,11 @@ try {
         if ($task.State -in @(2, 4) -or $task.GetInstances(0).Count -ne 0) {
             throw "An instance of '$name' survived task registration."
         }
-        $settings = (Get-ScheduledTask -TaskPath '\' -TaskName $name).Settings
+        $registered = Get-ScheduledTask -TaskPath '\' -TaskName $name
+        if ($registered.Actions.Count -ne 1 -or $registered.Actions[0].Execute -ne $systemPowerShell) {
+            throw "'$name' must run Windows PowerShell by its full path."
+        }
+        $settings = $registered.Settings
         if ($settings.DisallowStartIfOnBatteries -ne $false -or $settings.StopIfGoingOnBatteries -ne $false) {
             throw "'$name' must be allowed to start and keep running on battery."
         }

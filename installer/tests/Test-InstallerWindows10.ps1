@@ -41,9 +41,16 @@ function Get-Failures([string]$Text) {
         $failures += 'The vendor setup does not run under NeedsVddInstall'
     }
 
+    # A PC can have Windows PowerShell installed without it being on PATH.
+    $scripts = $Text -split "\r?\n" | Where-Object { $_ -match '^Filename: .*\.ps1""' }
+    if (!$Text.Contains('#define WindowsPowerShell "{sys}\WindowsPowerShell\v1.0\powershell.exe"') -or
+        ($scripts | Where-Object { !$_.StartsWith('Filename: "{#WindowsPowerShell}";') })) {
+        $failures += 'Setup and Uninstall must launch scripts with the system copy of Windows PowerShell'
+    }
+
     # A driver failure must never skip task registration. Keep the existing
     # repair/verify path gated by the failure state before registration.
-    $tasks = $Text -split "\r?\n" | Where-Object { $_ -match '^Filename: "powershell\.exe";.*vdd-tasks-setup\.ps1' }
+    $tasks = $scripts | Where-Object { $_ -match 'vdd-tasks-setup\.ps1' }
     if (@($tasks).Count -ne 1 -or $tasks -match 'Check:|skipifsilent|postinstall' -or
         $tasks -notmatch 'BeforeInstall: PrepareVddTasks; AfterInstall: FinishVddTasks') {
         $failures += 'Setup does not register and check the tasks on every driver-bundled install'
@@ -109,6 +116,8 @@ $broken = [ordered]@{
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
     'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
     'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
+    'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
+    'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')
     'tasks on Windows 11 only' = $iss.Replace('BeforeInstall: PrepareVddTasks;', 'Check: IsWindows11; BeforeInstall: PrepareVddTasks;')
     'tasks skipped after a driver failure' = $iss.Replace('BeforeInstall: PrepareVddTasks;', 'Check: VddInstallSucceeded; BeforeInstall: PrepareVddTasks;')
     'retry skipped' = $iss.Replace('if not FileExists(Marker) then begin', 'if False then begin')

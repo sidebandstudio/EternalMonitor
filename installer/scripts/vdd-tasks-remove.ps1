@@ -5,11 +5,12 @@
 # partway, the VDD can't be left behind as a phantom monitor. If the driver uninstall succeeds the
 # device disappears anyway.
 
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
 
 foreach ($task in 'EternalMonitor VDD Enable', 'EternalMonitor VDD Disable') {
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
 }
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'vdd-toggle.ps1') -Action disable
+$windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+& $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'vdd-toggle.ps1') -Action disable
 if ($LASTEXITCODE -ne 0) { throw 'The virtual display could not be disabled before uninstall.' }

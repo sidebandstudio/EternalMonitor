@@ -17,6 +17,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $names = "$TaskNamePrefix Enable", "$TaskNamePrefix Disable"
+$windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 
 $toggle = Join-Path $PSScriptRoot 'vdd-toggle.ps1'
 if (-not (Test-Path $toggle)) {
@@ -71,7 +72,7 @@ foreach ($name in $names) {
 
 function Register-VddTask([string]$Name, [string]$ToggleAction) {
     $argument = "-NoProfile -ExecutionPolicy Bypass -File `"$toggle`" -Action $ToggleAction"
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argument
+    $action = New-ScheduledTaskAction -Execute $windowsPowerShell -Argument $argument
     Register-ScheduledTask -TaskPath '\' -TaskName $Name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
 }
 
