@@ -107,9 +107,8 @@ type Geometry = Arc<Mutex<Option<CaptureGeometry>>>;
 #[derive(Debug, Clone)]
 enum Command {
     /// A stream generation starts: what the one before it holds is
-    /// released first. `geometry` is the capture rect a still Pencil
-    /// follows.
-    Begin { geometry: Geometry },
+    /// released first. Only a video session follows live capture bounds.
+    Begin { live_geometry: Option<Geometry> },
     Relay {
         session_id: u32,
         event: InputEvent,
@@ -328,6 +327,16 @@ impl InputThread {
     /// A new stream generation's handle; starts the thread with the relay
     /// the first time.
     pub fn begin(&self, geometry: Geometry) -> Injector {
+        self.begin_with(Some(geometry))
+    }
+
+    /// Tablet mappings change on the transport thread. A held Pencil must
+    /// stay on its original display until the queued reset releases it.
+    pub(crate) fn begin_tablet(&self) -> Injector {
+        self.begin_with(None)
+    }
+
+    fn begin_with(&self, live_geometry: Option<Geometry>) -> Injector {
         let shared = self.shared.get_or_init(|| {
             #[cfg(all(test, not(windows)))]
             let recorder = super::recorder::current();
@@ -337,7 +346,7 @@ impl InputThread {
                 InputRelay::default()
             })
         });
-        Injector::begin(Arc::clone(shared), geometry)
+        Injector::begin(Arc::clone(shared), live_geometry)
     }
 
     /// A thread driving a test's fake instead of Windows.
@@ -441,9 +450,9 @@ pub struct Injector {
 }
 
 impl Injector {
-    fn begin(shared: Arc<Shared>, geometry: Geometry) -> Self {
+    fn begin(shared: Arc<Shared>, live_geometry: Option<Geometry>) -> Self {
         let generation = shared.next_generation.fetch_add(1, Ordering::SeqCst);
-        shared.push(generation, Command::Begin { geometry }, Instant::now());
+        shared.push(generation, Command::Begin { live_geometry }, Instant::now());
         let started = Instant::now();
         let pen_available = loop {
             match shared.pen.load(Ordering::SeqCst) {
@@ -529,9 +538,10 @@ struct Backlog {
 /// The generation whose input the thread takes now.
 struct Current {
     generation: u64,
-    geometry: Geometry,
-    /// Its input reached the relay, so its end has something to release.
-    relayed: bool,
+    live_geometry: Option<Geometry>,
+    /// A tablet refresh uses the last event the input thread delivered,
+    /// never the next display published while a reset is still in the queue.
+    last_output: Option<CaptureGeometry>,
 }
 
 fn run<S: Sink>(shared: &Shared, sink: &mut S) {
@@ -602,20 +612,26 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                 .as_ref()
                 .is_some_and(|current| current.generation == generation);
             match command {
-                Command::Begin { geometry } => {
+                Command::Begin { live_geometry } => {
                     // A generation that never said it ended releases what
                     // it holds before the new one's input.
-                    if current.take().is_some_and(|current| current.relayed) {
+                    if current
+                        .take()
+                        .is_some_and(|current| current.last_output.is_some())
+                    {
                         sink.reset();
                     }
                     current = Some(Current {
                         generation,
-                        geometry,
-                        relayed: false,
+                        live_geometry,
+                        last_output: None,
                     });
                 }
                 Command::End if ours => {
-                    if current.take().is_some_and(|current| current.relayed) {
+                    if current
+                        .take()
+                        .is_some_and(|current| current.last_output.is_some())
+                    {
                         sink.reset();
                     }
                 }
@@ -630,7 +646,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     backlog.stale += u64::from(stale && !late);
                     sink.relay(session_id, &event, output, late || stale);
                     if let Some(current) = current.as_mut() {
-                        current.relayed = true;
+                        current.last_output = Some(output);
                     }
                 }
                 Command::ReleaseAll => {
@@ -664,7 +680,10 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
             }
             // Copied out first: the transport takes this lock for every
             // input datagram, and Windows can hold the refresh.
-            let output = *current.geometry.lock();
+            let output = match &current.live_geometry {
+                Some(geometry) => *geometry.lock(),
+                None => current.last_output,
+            };
             let started = Instant::now();
             shared.state.lock().in_windows_since = Some(started);
             sink.keep_alive(output);
@@ -859,6 +878,63 @@ mod tests {
             phase,
             id,
             late: false,
+        }
+    }
+
+    /// A refresh can be due between a relay held by Windows and the reset
+    /// already waiting behind it. The new desktop bounds are visible by then.
+    #[test]
+    fn only_video_refreshes_follow_a_new_display_before_the_reset() {
+        struct Pen {
+            due: Option<Instant>,
+            calls: mpsc::Sender<Option<CaptureGeometry>>,
+        }
+        impl Sink for Pen {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {
+                self.due = Some(Instant::now());
+            }
+            fn reset(&mut self) {
+                let _ = self.calls.send(None);
+            }
+            fn keep_alive(&mut self, output: Option<CaptureGeometry>) {
+                self.due = None;
+                let _ = self.calls.send(output);
+            }
+            fn pen_available(&self) -> bool {
+                true
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                self.due
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        let moved = CaptureGeometry {
+            left: -1920,
+            ..OUTPUT
+        };
+        for tablet in [true, false] {
+            let (calls, received) = mpsc::channel();
+            let thread = InputThread::with_fake(move || Pen { due: None, calls });
+            let live = geometry();
+            let injector = if tablet {
+                thread.begin_tablet()
+            } else {
+                thread.begin(Arc::clone(&live))
+            };
+            // An older event is still queued with OUTPUT when the display
+            // moves. Only events after Reset belong to the new mapping.
+            *live.lock() = Some(moved);
+            let down = event(KIND_PENCIL, PHASE_BEGAN, 1);
+            injector.relay(1, down, OUTPUT, false);
+            injector.reset();
+            injector.relay(1, event(KIND_PENCIL, PHASE_BEGAN, 2), moved, false);
+            assert!(thread.wait_idle(Duration::from_secs(5)));
+            assert_eq!(
+                received.try_iter().collect::<Vec<_>>(),
+                [Some(if tablet { OUTPUT } else { moved }), None, Some(moved)]
+            );
         }
     }
 

@@ -467,7 +467,9 @@ final class ControlChannel {
             guard sessionId != 0 else { return }
             for event in events {
                 if event.inputVer == 2 && self.hostCaps & HelloAck.hostCapPen == 0 { continue }
-                guard event.kind < 4 || hostCaps & HelloAck.hostCapKeyboard != 0 else { continue }
+                // Only key and text events need a keyboard. Kind 6 is
+                // absolute mouse hover, including the Pencil fallback.
+                if (event.kind == 4 || event.kind == 5) && hostCaps & HelloAck.hostCapKeyboard == 0 { continue }
                 sendMessage(.inputEvent(event))
             }
         }

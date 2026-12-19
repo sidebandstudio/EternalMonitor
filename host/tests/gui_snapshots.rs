@@ -1322,6 +1322,14 @@ fn waiting_for_the_port_can_be_stopped(shared: &SharedControl, results: &mut Sna
     window.snapshot("stream-waiting-for-port");
     results.extend_harness(&mut window);
 
+    // pipeline_running is false here, just as when the previous workers
+    // are stopping. A mode change still needs to reach the supervisor.
+    for label in ["Graphics tablet", "Mirror my screen"] {
+        window.get_by_label(label).click();
+        window.run_steps(4);
+        assert_eq!(supervisor_rx.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    }
+
     window.get_by_role_and_label(Role::Button, "Stop").click();
     window.run_steps(4);
     assert_eq!(supervisor_rx.try_recv(), Ok(SupervisorCommand::Stop));

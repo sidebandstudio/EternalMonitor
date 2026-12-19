@@ -469,9 +469,13 @@ pub async fn start_sender(
         .lock()
         .set_target_addr(shared.target_addr.lock().to_string());
 
-    let input = shared
-        .input
-        .begin(std::sync::Arc::clone(&shared.capture_geometry));
+    let input = if shared.tablet_mode {
+        shared.input.begin_tablet()
+    } else {
+        shared
+            .input
+            .begin(std::sync::Arc::clone(&shared.capture_geometry))
+    };
     let config = SharedConfigSource {
         shared: &shared,
         stream_epoch,

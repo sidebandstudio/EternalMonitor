@@ -832,6 +832,11 @@ impl AnalyzerApp {
             self.prepare_stream_restart();
             self.control
                 .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
+        } else {
+            // A restart clears pipeline_running while the old workers exit.
+            // Let the supervisor apply a change made in that window. It
+            // ignores this command if the user actually stopped the stream.
+            self.control.request_restart_if_on();
         }
     }
 

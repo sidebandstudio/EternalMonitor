@@ -143,6 +143,35 @@ final class TabletConnectionTests: XCTestCase {
         XCTAssertNotNil(manager.videoDecoder)
     }
 
+    func testTabletHoverReachesAPCWithoutPenOrKeyboardSupport() async throws {
+        preference("controlPC", true)
+        let host = FakeUDPHost()
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let replied = await Task.detached { host.acceptSession(hostCaps: HelloAck.hostCapTablet) }.value
+        XCTAssertTrue(replied)
+        try await until { manager.state == .connected }
+        XCTAssertFalse(manager.sessionHasPen)
+        XCTAssertFalse(manager.sessionHasKeyboard)
+        let sample = PencilReading(point: .init(x: 23000, y: 12000), force: 0, maximumForce: 1,
+                                   altitude: .pi / 2, azimuth: 0, timeUs: 17)
+        let hover = try XCTUnwrap(TabletTool.pencil.packet(sample.event(phase: 1, contact: false),
+                                                          nativePen: manager.sessionHasPen))
+        let keys = [UInt8(4), 5].map {
+            WireInputEvent(kind: $0, phase: 0, buttons: 0, eventId: 0, xNorm: 0, yNorm: 0, keycode: 42, clientTimeUs: 0)
+        }
+        manager.sendInputs([hover] + keys)
+        let messages = await Task.detached { host.receivedMessages(within: 1) }.value
+        let inputs = messages.compactMap { message -> WireInputEvent? in
+            guard case .inputEvent(let event) = message else { return nil }
+            return event
+        }
+        XCTAssertEqual(inputs.map(\.kind), [6])
+        XCTAssertEqual(inputs.first?.xNorm, 23000)
+        XCTAssertEqual(inputs.first?.yNorm, 12000)
+    }
+
     func testTabletCannotForceInputWhenItWasDisabled() async throws {
         preference("controlPC", false)
         preference("drawingMode", false)

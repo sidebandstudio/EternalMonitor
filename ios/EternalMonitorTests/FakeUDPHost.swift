@@ -204,13 +204,17 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// The control messages received within `seconds`, by type.
     func received(within seconds: Double) -> [Wire.PacketType] {
-        var types: [Wire.PacketType] = []
+        receivedMessages(within: seconds).map(\.packetType)
+    }
+
+    func receivedMessages(within seconds: Double) -> [ControlMessage] {
+        var messages: [ControlMessage] = []
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            guard let (data, _, _) = receive(), let (header, _) = Wire.parseControl(data) else { continue }
-            types.append(header.packetType)
+            guard let (data, _, _) = receive(), let (_, message) = Wire.parseControl(data) else { continue }
+            messages.append(message)
         }
-        return types
+        return messages
     }
 
     /// Ends session 41 from the PC's side.
