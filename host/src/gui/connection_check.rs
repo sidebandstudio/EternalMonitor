@@ -109,14 +109,18 @@ impl Check {
 
     fn poll(&mut self) -> bool {
         let expired = self.started.elapsed() >= LIMIT;
-        if let Some(rx) = &self.pending {
+        // The window can stay minimized past the deadline even if the
+        // worker already queued a result from the previous network.
+        if expired {
+            self.pending = None;
+        } else if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(readings) => {
                     self.readings = readings;
                     self.pending = None;
                 }
-                Err(TryRecvError::Empty) if !expired => {}
-                Err(_) => self.pending = None,
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.pending = None,
             }
         }
         if let Some((issue, Beta::Looking { started, rx })) = &self.beta {
@@ -704,6 +708,37 @@ mod tests {
             readings.apply_address(&choice, &mut displayed);
             assert_eq!(displayed, expected);
             assert!(readings.address_update.is_none());
+        }
+    }
+
+    #[test]
+    fn queued_adapter_results_expire_while_the_window_is_minimized() {
+        let before = "192.0.2.10:9876";
+        let after = "192.0.2.11:9876";
+        for (age, expected) in [(Duration::ZERO, after), (LIMIT, before)] {
+            let (tx, rx) = mpsc::channel();
+            let mut check = Check {
+                started: Instant::now() - age,
+                reads: 0,
+                pending: Some(rx),
+                readings: Readings::default(),
+                beta: None,
+            };
+            tx.send(Readings {
+                address_present: Some(true),
+                address_update: Some((before.into(), after.into())),
+                ..Default::default()
+            })
+            .unwrap();
+            check.poll();
+            assert!(check.pending.is_none());
+            let mut displayed = before.to_owned();
+            check.readings.apply_address(&ListenOn::All, &mut displayed);
+            assert_eq!(displayed, expected);
+            assert_eq!(
+                check.readings.address_present,
+                (age < LIMIT).then_some(true)
+            );
         }
     }
 

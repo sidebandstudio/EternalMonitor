@@ -1443,7 +1443,7 @@ final class ConnectionManager: ObservableObject {
     private func beginReconnect(_ reason: ConnectionProblem.LostReason, failure: ConnectionProblem? = nil,
                                 end: AttemptEnd? = nil) {
         let target = lastTarget
-        let auto = UserDefaults.standard.flag(forKey: "autoReconnect")
+        let auto = autoReconnectEnabled
         // Support logs keep the original wording so reports stay comparable.
         let logged: String
         switch reason {
@@ -1712,6 +1712,8 @@ final class ConnectionManager: ObservableObject {
 
     private var showsOffline: Bool { problem == .wifiOff || problem == .noNetwork }
 
+    private var autoReconnectEnabled: Bool { UserDefaults.standard.flag(forKey: "autoReconnect") }
+
     /// The pairing saved for the PC at `host:port`, if a valid one.
     private func savedPairing(host: String, port: UInt16) -> Data? {
         let token = (try? pairingStore.token(address: PairingStore.address(host: host, port: port))) ?? nil
@@ -1741,6 +1743,9 @@ final class ConnectionManager: ObservableObject {
     /// are asked until one proves the pairing, until the time limit.
     private func armPCReturn() {
         guard pcReturn != nil else { return }
+        // Discovery during a manual attempt still informs the timeout card.
+        // Continuing to look for the PC afterwards requires permission.
+        guard autoReconnectEnabled else { return endPCReturn() }
         if pcReturn?.armedAt == nil {
             pcReturn?.arm(at: now())
             watchingForPC = !pcReturnPaused || pcReturnRetry != nil
@@ -1764,8 +1769,8 @@ final class ConnectionManager: ObservableObject {
     /// The card is up, in the foreground, within the time limit.
     private var pcReturnMayTry: Bool {
         guard let watch = pcReturn, watch.armedAt != nil else { return false }
-        return isForeground && state == .disconnected
-            && (showsNoReplyOverWiFi || (showsOffline && UserDefaults.standard.flag(forKey: "autoReconnect")))
+        return isForeground && state == .disconnected && autoReconnectEnabled
+            && (showsNoReplyOverWiFi || showsOffline)
             && !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds)
     }
 
@@ -1849,18 +1854,19 @@ final class ConnectionManager: ObservableObject {
     private func problemChanged() {
         problemID = UUID()
         connectionHelp = ConnectionHelp.forProblem(problem)
-        if showsOffline { return refreshOfflineRecovery() }
+        if showsOffline { return refreshPCRecovery() }
         guard pcReturn != nil, !startingPCReturnTry, !showsNoReplyOverWiFi else { return }
         if problem == nil && state != .disconnected { return }
         endPCReturn()
     }
 
-    /// Settings can change while the offline card is still visible.
-    /// End the entire watch, including any outstanding proof, on opt-out.
-    func refreshOfflineRecovery() {
-        guard showsOffline, !startingPCReturnTry else { return }
+    /// Settings can change while either recovery card is visible. Opting
+    /// out cancels a pending search restart and any outstanding proof.
+    func refreshPCRecovery() {
+        guard autoReconnectEnabled else { return endPCReturn() }
+        guard showsOffline || showsNoReplyOverWiFi, !startingPCReturnTry else { return }
         guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",
-              UserDefaults.standard.flag(forKey: "autoReconnect"), let target = lastTarget else {
+              let target = lastTarget else {
             return endPCReturn()
         }
         // Another PC could have this address on the new network. A fresh
@@ -1877,7 +1883,7 @@ final class ConnectionManager: ObservableObject {
         pcReturn?.couldNotSearch()
         _ = pcReturn?.heard([])
         pausePCReturn()
-        guard failure == .couldNotSearch, isForeground else {
+        guard failure == .couldNotSearch, isForeground, autoReconnectEnabled else {
             watchingForPC = false
             return
         }
@@ -1908,6 +1914,7 @@ final class ConnectionManager: ObservableObject {
     /// listings are asked again.
     private func resumePCReturn() {
         guard let browser = pcReturnBrowser, pcReturnPaused else { return }
+        guard autoReconnectEnabled else { return endPCReturn() }
         pcReturnPaused = false
         watchingForPC = pcReturn?.armedAt != nil
         browser.start()

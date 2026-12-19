@@ -282,6 +282,7 @@ final class PCReturnTests: XCTestCase {
             .map { ($0, UserDefaults.standard.object(forKey: $0)) }
         // No cable listener in these tests.
         UserDefaults.standard.set(false, forKey: "allowUSB")
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in defaults { UserDefaults.standard.set(value, forKey: key) }
@@ -568,6 +569,51 @@ final class PCReturnTests: XCTestCase {
         XCTAssertEqual(setup.manager.feedbackContext.attempts, 1)
     }
 
+    func testNoReplyKeepsDiagnosticsWithoutConnectingWhenReconnectIsOff() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("timeout facts", seconds: 15) { !setup.facts("timeout").isEmpty }
+        XCTAssertEqual(setup.manager.connectionHelp, .visible)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.attempts, 1)
+        XCTAssertFalse(setup.lines.contains("pc_return result=watching"))
+    }
+
+    func testTurningOffReconnectCancelsNoReplySearchRetry() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.browser.fail(.couldNotSearch)
+        let starts = setup.browser.starts
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.refreshPCRecovery()
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.browser.current = [setup.listing]
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts)
+        XCTAssertEqual(setup.manager.problem, .noReply(usb: false))
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        setup.manager.refreshPCRecovery()
+        XCTAssertTrue(setup.manager.watchingForPC)
+        try await stream(setup, from: setup.host)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
+    func testNoReplyChecksTheSettingBeforeAskingForProof() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        // The new setting is saved before SwiftUI delivers onChange.
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.browser.list([setup.listing])
+        let packets = await Task.detached { [host = setup.host] in host.received(within: 1) }.value
+        XCTAssertEqual(packets, [])
+        XCTAssertEqual(setup.tries, 0)
+    }
+
     func testOfflinePairedPCReturnsOnlyAfterProofAndOnlyWhileCardIsVisible() async throws {
         let setup = try paired()
         defer { setup.manager.cancel() }
@@ -580,12 +626,12 @@ final class PCReturnTests: XCTestCase {
         setup.manager.problem = .wifiOff
         XCTAssertFalse(setup.manager.watchingForPC)
         defaults.set(true, forKey: "autoReconnect")
-        setup.manager.refreshOfflineRecovery()
+        setup.manager.refreshPCRecovery()
         XCTAssertEqual(setup.manager.connectionHelp, .offline)
         XCTAssertTrue(setup.manager.watchingForPC)
         setup.browser.fail(.couldNotSearch)
         defaults.set(false, forKey: "autoReconnect")
-        setup.manager.refreshOfflineRecovery()
+        setup.manager.refreshPCRecovery()
         let starts = setup.browser.starts
         XCTAssertFalse(setup.manager.watchingForPC)
         XCTAssertEqual(setup.manager.connectionHelp, .offline)
@@ -593,7 +639,7 @@ final class PCReturnTests: XCTestCase {
         XCTAssertFalse(setup.browser.running)
         XCTAssertEqual(setup.browser.starts, starts)
         defaults.set(true, forKey: "autoReconnect")
-        setup.manager.refreshOfflineRecovery()
+        setup.manager.refreshPCRecovery()
         XCTAssertTrue(setup.manager.watchingForPC)
         setup.manager.problem = nil
         XCTAssertFalse(setup.manager.watchingForPC)

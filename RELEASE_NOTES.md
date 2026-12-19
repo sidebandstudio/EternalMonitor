@@ -11,6 +11,8 @@
   its QR code. For USB, check whether Apple Devices can see your iPad.
 - Paste a PC address and port together. If you entered a different port,
   the iPad asks which one to use.
+- If a paired PC doesn't answer, turning off **Reconnect automatically** on
+  the iPad now stops pending retries. Tap **Try again** when you're ready.
 
 ### Update without interrupting your stream
 

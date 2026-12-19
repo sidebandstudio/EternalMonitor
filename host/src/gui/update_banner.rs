@@ -18,7 +18,9 @@ use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_D
 pub(super) enum UpdateVideo {
     NotExpected,
     Waiting,
-    Confirmed,
+    /// The first confirmation has been logged. Keep the banner's evidence
+    /// only for the session that actually received video.
+    Reported(Option<u32>),
 }
 
 impl UpdateVideo {
@@ -30,14 +32,25 @@ impl UpdateVideo {
         }
     }
 
-    fn observe(&mut self, report: Option<super::ReceiverReport>) -> bool {
-        if *self == Self::Waiting
-            && report.is_some_and(|r| r.frames_complete > 0 && r.decode_fps_x10 > 0)
-        {
-            *self = Self::Confirmed;
-            return true;
+    /// Only the first successful session after Setup emits a diagnostic.
+    fn observe(&mut self, session_id: Option<u32>, report: Option<super::ReceiverReport>) -> bool {
+        let confirmed = session_id
+            .filter(|_| report.is_some_and(|r| r.frames_complete > 0 && r.decode_fps_x10 > 0));
+        match self {
+            Self::Waiting if confirmed.is_some() => {
+                *self = Self::Reported(confirmed);
+                return true;
+            }
+            // A pause in the same session keeps its confirmation. A new
+            // session has to confirm for itself, even on the same cable.
+            Self::Reported(previous) if *previous != session_id => *previous = confirmed,
+            _ => {}
         }
         false
+    }
+
+    fn confirmed_for(&self, session_id: Option<u32>) -> bool {
+        session_id.is_some() && *self == Self::Reported(session_id)
     }
 }
 
@@ -140,7 +153,7 @@ impl AnalyzerApp {
         // Capture can pause during a lock screen or a display change. The
         // update must wait for the session to end, even then.
         let streaming = client.info.is_some();
-        if self.update_video.observe(client.report) {
+        if self.update_video.observe(client.session_id, client.report) {
             // The diagnostics batch already includes the running version.
             tracing::info!("post_update result=ipad_received_video");
         }
@@ -289,7 +302,7 @@ impl AnalyzerApp {
                 ACCENT,
                 Icon::Check,
                 &format!("EternalMonitor for Windows is now on {version}"),
-                if self.update_video == UpdateVideo::Confirmed {
+                if self.update_video.confirmed_for(client.session_id) {
                     "Your iPad received video after the update."
                 } else if client.peer.is_some() {
                     "Your iPad connected. Waiting for it to confirm video."
@@ -617,14 +630,39 @@ mod tests {
             frames_complete: 12,
             ..Default::default()
         };
-        assert!(!status.observe(None));
-        assert!(!status.observe(Some(report)));
+        assert!(!status.observe(Some(1), None));
+        assert!(!status.observe(Some(1), Some(report)));
         assert_eq!(status, UpdateVideo::Waiting);
         report.decode_fps_x10 = 300;
-        assert!(status.observe(Some(report)));
-        assert_eq!(status, UpdateVideo::Confirmed);
-        assert!(!status.observe(Some(report)));
-        assert!(!UpdateVideo::new(false).observe(Some(report)));
+        assert!(!status.observe(None, Some(report)));
+        assert!(status.observe(Some(1), Some(report)));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.observe(Some(1), Some(report)));
+        assert!(!UpdateVideo::new(false).observe(Some(1), Some(report)));
+    }
+
+    #[test]
+    fn post_update_confirmation_belongs_only_to_the_session_that_received_video() {
+        let mut status = UpdateVideo::new(true);
+        let video = ReceiverReport {
+            frames_complete: 1,
+            decode_fps_x10: 300,
+            ..Default::default()
+        };
+        assert!(status.observe(Some(1), Some(video)));
+        assert!(!status.observe(Some(1), None));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.confirmed_for(Some(2)));
+
+        // The window can miss the disconnect while minimized.
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
+        assert!(!status.observe(Some(2), Some(video)));
+        assert!(status.confirmed_for(Some(2)));
+        assert!(!status.observe(None, None));
+        assert!(!status.confirmed_for(None));
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
     }
 
     #[test]

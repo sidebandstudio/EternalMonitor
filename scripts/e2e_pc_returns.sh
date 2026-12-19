@@ -7,6 +7,7 @@
 # itself, with no tap. The app opens a second after the host stopped, while
 # Bonjour may still list the PC unchanged: the listing is asked until the PC
 # proves its pairing, so a return that changes nothing on Bonjour still counts.
+# Set EM_AUTO_RECONNECT=NO to check that the same return waits for a tap.
 #
 # On a shared Mac this is an iOS e2e run: hold the machine's e2e lock and use
 # your own simulator (EM_SIM_UDID). The PC's port is picked free when the run
@@ -23,6 +24,11 @@ UDID="${EM_SIM_UDID:?set EM_SIM_UDID to your own simulator}"
 TIMEOUT_SECS="${EM_TIMEOUT:-90}"
 # How long the card is up before the PC app opens.
 CLOSED_SECS="${EM_CLOSED_SECS:-8}"
+AUTO_RECONNECT="${EM_AUTO_RECONNECT:-YES}"
+case "$AUTO_RECONNECT" in
+    YES|NO) ;;
+    *) echo "EM_AUTO_RECONNECT must be YES or NO" >&2; exit 2 ;;
+esac
 OUT="${EM_OUTPUT_DIR:-$ROOT/build/e2e/pc-returns}"
 HOST_BIN="${EM_HOST_BIN:-$ROOT/target/release/eternal-host}"
 # The PC's name: its Bonjour service and HELLO_ACK both carry it. A new one
@@ -97,7 +103,7 @@ mkdir -p "$OUT/state/EternalMonitor"
 echo "{\"bitrate_mbps\": 8, \"target_fps\": 30, \"start_on_boot\": false, \"stream_audio\": false, \"require_pairing\": true, \"auth_token_hex\": \"$TOKEN\"}" \
     > "$OUT/state/EternalMonitor/settings.json"
 start_host() {
-    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT= \
+    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT="" \
     ETERNAL_CAPTURE=synthetic ETERNAL_AUDIO=synthetic ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=30 \
         "$HOST_BIN" "$PORT" >>"$HOST_LOG" 2>&1 &
     HOST_PID=$!
@@ -114,8 +120,8 @@ launch_app() {
     touch "$SIM_LOG"
     SIMCTL_CHILD_EM_AUTOCONNECT="$1" SIMCTL_CHILD_EM_E2E_LOG=1 SIMCTL_CHILD_EM_USB_PORT=0 \
         SIMCTL_CHILD_EM_ROUTE_INTERFACE="$IFACE" SIMCTL_CHILD_EM_ROUTE_ADDRESS="$LAN" \
-        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO -autoReconnect NO \
-        -autoResumeOnForeground NO -playPCaudio NO >/dev/null
+        xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO -autoReconnect "$AUTO_RECONNECT" \
+        -autoResumeOnForeground NO -playPCaudio NO
 }
 seen() { grep -q "$1" "$SIM_LOG"; }
 wait_for() {
@@ -136,40 +142,55 @@ wait_for() {
 : > "$HOST_LOG"
 echo "==> Pairing with $PC_NAME at port $PORT and streaming once"
 start_host
-launch_app "eternaldisplay://$LAN:$PORT?t=$TOKEN"
+launch_app "eternaldisplay://$LAN:$PORT?t=$TOKEN" >/dev/null
 wait_for "no first stream" "$TIMEOUT_SECS" seen E2E_FIRST_FRAME
 cp "$SIM_LOG" "$OUT/app-first.log"
 
 echo "==> Closing the PC app, then opening the iPad app on the saved PC"
 stop_host
 xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
-launch_app "$LAN:$PORT"
-wait_for "no \"didn't answer\" card" "$TIMEOUT_SECS" seen "pc_return result=watching"
+LAUNCHED=$(launch_app "$LAN:$PORT")
+wait_for "no \"didn't answer\" card" "$TIMEOUT_SECS" seen "outcome=no_reply"
 sleep "$CLOSED_SECS"
 xcrun simctl io "$UDID" screenshot "$OUT/didnt-answer.png" >/dev/null 2>&1 || true
 seen E2E_FIRST_FRAME && { echo "FAIL: streamed with the PC app closed"; exit 1; }
 
-echo "==> Opening the PC app; the iPad should connect by itself (timeout ${TIMEOUT_SECS}s)"
+echo "==> Opening the PC app with Reconnect automatically set to $AUTO_RECONNECT"
 OPENED_AT=$(wc -l < "$SIM_LOG")
 start_host
-wait_for "no stream after the PC app opened" "$TIMEOUT_SECS" seen E2E_FIRST_FRAME
-sleep 2
-xcrun simctl io "$UDID" screenshot "$OUT/streaming.png" >/dev/null 2>&1 || true
+if [ "$AUTO_RECONNECT" = YES ]; then
+    wait_for "no stream after the PC app opened" "$TIMEOUT_SECS" seen E2E_FIRST_FRAME
+    sleep 2
+    xcrun simctl io "$UDID" screenshot "$OUT/streaming.png" >/dev/null 2>&1 || true
+else
+    # Keep both processes alive for several probe intervals. A crashed
+    # app or a PC that never advertised again would give a false pass.
+    sleep 15
+    APP_PID=${LAUNCHED##* }
+    [[ "$APP_PID" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: missing simulator app PID"; exit 1; }
+    kill -0 "$HOST_PID" "$APP_PID"
+    [ "$(grep -c 'mDNS service registered' "$HOST_LOG")" -ge 2 ] || { echo "FAIL: PC did not advertise again"; exit 1; }
+fi
 cp "$SIM_LOG" "$APP_LOG"
 
-python3 - "$APP_LOG" "$OPENED_AT" "$OUT/result.json" <<'PY'
+python3 - "$APP_LOG" "$OPENED_AT" "$OUT/result.json" "$AUTO_RECONNECT" <<'PY'
 import json,pathlib,sys
-log,opened_at,result=sys.argv[1:4]
+log,opened_at,result,setting=sys.argv[1:5]
 lines=pathlib.Path(log).read_text(errors='replace').splitlines()
 before,after=lines[:int(opened_at)],lines[int(opened_at):]
 attempt=lambda l: 'Starting connection attempt=' in l and 'transport=WiFi' in l
 errors=[]
 if not any('outcome=no_reply' in l for l in before): errors.append('no no_reply summary before the PC app opened')
-if sum(map(attempt, before))!=1: errors.append('more than one attempt while the PC app was closed')
+if sum(map(attempt, before))!=1: errors.append('expected one attempt while the PC app was closed')
 tries=sum('pc_return result=tried' in l for l in after)
-if tries!=1: errors.append(f'{tries} automatic tries after the PC app opened, not 1')
-if not any('E2E_FIRST_FRAME' in l for l in after): errors.append('no stream after the PC app opened')
-data=dict(scenario='pc-returns', status='FAIL' if errors else 'PASS', errors=errors,
+if setting=='YES':
+    if tries!=1: errors.append(f'{tries} automatic tries after the PC app opened, expected 1')
+    if not any('E2E_FIRST_FRAME' in l for l in after): errors.append('no stream after the PC app opened')
+else:
+    if any('pc_return result=watching' in l for l in lines): errors.append('automatic watch started')
+    if tries or any(map(attempt, after)) or any('E2E_FIRST_FRAME' in l for l in after):
+        errors.append('tried to reconnect with automatic reconnect off')
+data=dict(scenario='pc-returns', auto_reconnect=setting, status='FAIL' if errors else 'PASS', errors=errors,
           attempts_while_closed=sum(map(attempt, before)), automatic_tries=tries,
           attempts_after_opening=sum(map(attempt, after)))
 pathlib.Path(result).write_text(json.dumps(data, indent=2)+'\n')

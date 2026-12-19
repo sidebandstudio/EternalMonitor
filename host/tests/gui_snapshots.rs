@@ -2318,6 +2318,19 @@ fn review_screens() {
         connect_ipad(&shared);
         save(&mut h, "update-confirmed");
         h.get_by_label("Your iPad received video after the update.");
+
+        // Swap iPads between GUI frames. The next session's latest report
+        // has no complete frames, so it cannot inherit the first one's result.
+        disconnect_ipad(&shared);
+        connect_app(&shared, "Second iPad", 0, 0, FEATURE_CHECKS_UPDATES);
+        report(&shared, 0, 0);
+        h.run_steps(4);
+        h.get_by_label("Your iPad connected. Waiting for it to confirm video.");
+        disconnect_ipad(&shared);
+        h.run_steps(4);
+        h.get_by_label(
+            "Connect your iPad to check the picture. Only update the iPad app if it asks.",
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

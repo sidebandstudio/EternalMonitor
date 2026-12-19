@@ -237,7 +237,9 @@ If you installed with Setup and you're streaming, click **Update after streaming
 to keep your iPad connected. Stop streaming when you're ready, or use
 **Stop and update** to start the update right away. Otherwise, use **Update now**.
 Windows asks for permission before the installer runs. When the app opens
-again, connect your iPad. The banner confirms when the iPad reports receiving video.
+again, connect your iPad. The banner confirms when the connected iPad
+reports receiving video. If you switch iPads, it waits for the new iPad to
+confirm its own picture.
 
 If **Update now** opens the download page, run the Windows installer yourself.
 **Later** hides the banner until the next day. A reminder window can also
@@ -274,6 +276,9 @@ doesn't install anything or change your update channel.
 
 On iPad, you can paste an address with a port into the address field.
 If the port conflicts with a port you entered, choose which one to use.
+To stop retries while the iPad is offline or waiting for a paired PC, turn
+off **Reconnect automatically** in the iPad app's **Settings**. You can
+still tap **Try again**.
 
 Find the message you see in the first column. Each one is quoted exactly as
 the app shows it, so you can search this page for its first few words. The
