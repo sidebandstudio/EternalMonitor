@@ -430,6 +430,9 @@ pub struct AnalyzerApp {
     /// Where the warnings are drawn while the window is minimised in
     /// [`sign_in::GRACE`], to see whether it would show one.
     offscreen: Option<egui::Context>,
+    /// One-shot deadline after startup to trim cold GPU/shader init pages
+    /// from the Windows working set once the first frames have painted.
+    startup_trim_at: Option<Instant>,
 }
 
 impl AnalyzerApp {
@@ -605,6 +608,7 @@ impl AnalyzerApp {
             setup: crate::settings::fresh_install().then(setup::Setup::default),
             sign_in: None,
             offscreen: None,
+            startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         }
     }
 
@@ -1323,6 +1327,10 @@ impl eframe::App for AnalyzerApp {
         if gpu_switch != self.saved_gpu_switch {
             self.saved_gpu_switch = gpu_switch;
             self.persist_settings();
+        }
+        if self.startup_trim_at.is_some_and(|at| Instant::now() >= at) {
+            self.startup_trim_at = None;
+            trim_working_set();
         }
         self.sign_in_logic(ctx);
     }
@@ -2069,6 +2077,18 @@ pub fn quitting_from_outside() {
     remove_icons();
     renderer::abandon();
 }
+
+#[cfg(windows)]
+pub(in crate::gui) fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+#[cfg(not(windows))]
+pub(in crate::gui) fn trim_working_set() {}
 
 /// Removes the tray and update icons from the thread that is quitting: the
 /// window's own thread may be stuck in the graphics driver.
