@@ -762,7 +762,10 @@ impl AnalyzerApp {
         )
         .clicked()
         {
-            self.connection_check = Some(super::connection_check::Check::start(snap));
+            self.connection_check = Some(super::connection_check::Check::start(
+                snap,
+                &self.control.shared.listen_on.lock(),
+            ));
         }
         if copy && online {
             self.copy(ui.ctx(), Copied::Address, snap.listen_addr.clone());

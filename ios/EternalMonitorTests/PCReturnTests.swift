@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 private final class FakePCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
-    var onSearchFailed: (() -> Void)?
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     /// What Bonjour has now.
     var current: [DiscoveredHost] = []
     private(set) var starts = 0
@@ -23,7 +23,7 @@ private final class FakePCBrowser: PCBrowser {
         onHosts?(hosts)
     }
     /// Bonjour can't search, as with Local Network off.
-    func fail() { onSearchFailed?() }
+    func fail(_ problem: NetworkScanner.SearchProblem = .localNetworkOff) { onSearchFailed?(problem) }
 }
 
 /// The iPad shows "didn't answer" because the PC app wasn't running yet.
@@ -580,8 +580,20 @@ final class PCReturnTests: XCTestCase {
         setup.manager.problem = .wifiOff
         XCTAssertFalse(setup.manager.watchingForPC)
         defaults.set(true, forKey: "autoReconnect")
-        setup.manager.problem = .wifiOff
+        setup.manager.refreshOfflineRecovery()
         XCTAssertEqual(setup.manager.connectionHelp, .offline)
+        XCTAssertTrue(setup.manager.watchingForPC)
+        setup.browser.fail(.couldNotSearch)
+        defaults.set(false, forKey: "autoReconnect")
+        setup.manager.refreshOfflineRecovery()
+        let starts = setup.browser.starts
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertEqual(setup.manager.connectionHelp, .offline)
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts)
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.refreshOfflineRecovery()
         XCTAssertTrue(setup.manager.watchingForPC)
         setup.manager.problem = nil
         XCTAssertFalse(setup.manager.watchingForPC)
@@ -590,6 +602,46 @@ final class PCReturnTests: XCTestCase {
         try await stream(setup, from: setup.host)
         XCTAssertNil(setup.manager.connectionHelp)
         XCTAssertFalse(setup.manager.watchingForPC)
+    }
+
+    func testOfflineDiscoveryRetriesTransientFailureButNotDeniedPermission() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: "autoReconnect")
+        defer { defaults.set(old, forKey: "autoReconnect") }
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        setup.manager.disconnect(.noNetwork)
+        setup.manager.problem = .wifiOff
+        let starts = setup.browser.starts
+        setup.browser.fail(.couldNotSearch)
+        XCTAssertFalse(setup.browser.running)
+        try await until("restart discovery", seconds: 3) { setup.browser.starts > starts }
+        XCTAssertTrue(setup.manager.watchingForPC)
+        XCTAssertEqual(setup.browser.starts, starts + 1)
+        setup.browser.fail(.localNetworkOff)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts + 1)
+    }
+
+    func testInvalidScannedCodeReplacesTimeoutAndCancelsDiscoveryRetry() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        let starts = setup.browser.starts
+        setup.browser.fail(.couldNotSearch)
+        setup.manager.reportQRFailure(.wrongScheme)
+        XCTAssertNil(setup.manager.problem)
+        XCTAssertNil(setup.manager.connectionHelp)
+        XCTAssertTrue(setup.manager.connectionError?.contains("isn't from EternalMonitor") == true)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.manager.reportQRFailure(.missingOrInvalidPort)
+        XCTAssertTrue(setup.manager.connectionError?.contains("couldn't be read") == true)
+        try await settle(0.8)
+        XCTAssertEqual(setup.browser.starts, starts)
+        XCTAssertFalse(setup.browser.running)
     }
 
     func testDismissingACardInvalidatesItsSlowRouteLookup() async throws {

@@ -192,8 +192,8 @@ impl AnalyzerApp {
                 ui,
                 ACCENT,
                 Icon::Download,
-                "The update will install when you stop streaming",
-                "Your iPad stays connected until then. Stop and update closes the stream now.",
+                "EternalMonitor update queued on this PC",
+                "When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.",
                 230.0,
                 |ui| {
                     if widgets::button(ui, Tone::Ghost, None, "Cancel").clicked() {

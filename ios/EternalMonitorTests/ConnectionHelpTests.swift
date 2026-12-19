@@ -13,6 +13,15 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertEqual(ManualAddress("[::1]", port: "9876"), .ready(host: "::1", port: 9876))
     }
 
+    func testPairingCodeWithSpacesStillGetsTheSpecificExplanation() {
+        for input in ["390 756", "390756", " 390\u{202f}756 "] {
+            guard case let .ready(host, _) = ManualAddress(input, port: "9876") else {
+                return XCTFail("Expected the pairing code classifier")
+            }
+            XCTAssertEqual(ConnectionProblem.typedAddress(host), .pairingCodeAsAddress)
+        }
+    }
+
     func testBadInputsCannotBeDialed() {
         for bad in ["0", "-1", "+100", "65536", "12a", ""] {
             XCTAssertEqual(ManualAddress("studio:\(bad)", port: "9876"), .invalidPort)

@@ -256,7 +256,7 @@ final class ConnectScreenTests: UITestCase {
     /// being read as a numeric address that never answers.
     func testPairingCodeAsAddressIsExplainedAtOnce() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "390756", "-lastPort", "9876"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "390 756", "-lastPort", "9876"]
         launchCleanly(app)
         XCTAssertTrue(app.buttons["connect.button"].waitForExistence(timeout: 10))
         app.buttons["connect.button"].tap()

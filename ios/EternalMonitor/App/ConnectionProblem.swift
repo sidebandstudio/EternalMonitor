@@ -159,8 +159,8 @@ enum ConnectionProblem: Equatable {
         case .noReply(usb: true):
             return "Check that EternalMonitor and Apple Devices are both open on the PC, then unplug the cable and plug it in again."
         case .noPicture:
-            return "If you're using Second screen, choose Mirror my screen on the PC (Main display (mirror) in 0.3.1) and try again. "
-                + "If you're already mirroring, click Restart on the PC."
+            return "Open Stream in EternalMonitor on your PC. If you're using Second screen, choose Mirror my screen "
+                + "(Main display (mirror) in 0.3.1) and try again. If you're already mirroring, click Restart on the Stream page."
         case .receiverNotReady:
             return "Close EternalMonitor on this iPad and open it again."
         case .badAddress(let host):

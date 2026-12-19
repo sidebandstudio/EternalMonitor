@@ -610,14 +610,17 @@ pub fn beta_fix(issue: &str) -> Result<Option<String>, UpdateError> {
         "application/json",
     )?;
     let current = env!("CARGO_PKG_VERSION");
-    let Some(expected) = matching_fix(&data, issue, current)? else {
-        return Ok(None);
-    };
-    let verified = fetch_beta(&endpoints)?;
-    Ok((expected == verified.version).then_some(expected))
+    matching_fix(&data, issue, current, || {
+        fetch_beta(&endpoints).map(|release| release.version)
+    })
 }
 
-fn matching_fix(data: &[u8], issue: &str, current: &str) -> Result<Option<String>, UpdateError> {
+fn matching_fix(
+    data: &[u8],
+    issue: &str,
+    current: &str,
+    verified_version: impl FnOnce() -> Result<String, UpdateError>,
+) -> Result<Option<String>, UpdateError> {
     #[derive(Deserialize)]
     struct List {
         schema: u32,
@@ -634,16 +637,25 @@ fn matching_fix(data: &[u8], issue: &str, current: &str) -> Result<Option<String
     if list.schema != 1 {
         return Err(UpdateError::BadManifest("unknown fix list schema".into()));
     }
-    Ok(list
+    // Listings may overlap while a new Beta is rolling out. Check every
+    // applicable version against the single verified manifest.
+    let mut candidates = list
         .fixes
-        .into_iter()
-        .find(|fix| {
+        .iter()
+        .filter(|fix| {
             fix.issue == issue
                 && fix.affected.iter().any(|version| version == current)
                 && is_beta(&fix.beta)
                 && newer(&fix.beta, current)
         })
-        .map(|fix| fix.beta))
+        .peekable();
+    if candidates.peek().is_none() {
+        return Ok(None);
+    }
+    let published = verified_version()?;
+    Ok(candidates
+        .any(|fix| fix.beta == published)
+        .then_some(published))
 }
 
 /// The `beta` release, once its signed manifest checks out.

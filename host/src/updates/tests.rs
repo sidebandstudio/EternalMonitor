@@ -3143,10 +3143,13 @@ fn an_older_signed_beta_than_one_verified_before_is_refused() {
 #[test]
 fn beta_fixes_are_opt_in_and_match_the_exact_issue_and_source_build() {
     let list = br#"{"schema":1,"fixes":[{"issue":"second_screen_tasks","affected":["0.3.6","0.3.9"],"beta":"0.3.8-beta.7"}]}"#;
+    let unexpected = || panic!("no manifest request for an unrelated issue or version");
     assert_eq!(
-        matching_fix(list, "second_screen_tasks", "0.3.6")
-            .unwrap()
-            .as_deref(),
+        matching_fix(list, "second_screen_tasks", "0.3.6", || Ok(
+            "0.3.8-beta.7".into()
+        ))
+        .unwrap()
+        .as_deref(),
         Some("0.3.8-beta.7")
     );
     for (issue, current) in [
@@ -3154,16 +3157,44 @@ fn beta_fixes_are_opt_in_and_match_the_exact_issue_and_source_build() {
         ("second_screen_tasks", "0.3.7"),
         ("usb_service", "0.3.6"),
     ] {
-        assert_eq!(matching_fix(list, issue, current).unwrap(), None);
+        assert_eq!(
+            matching_fix(list, issue, current, unexpected).unwrap(),
+            None
+        );
     }
     let stable =
         br#"{"schema":1,"fixes":[{"issue":"usb_service","affected":["0.3.6"],"beta":"0.3.8"}]}"#;
-    assert_eq!(matching_fix(stable, "usb_service", "0.3.6").unwrap(), None);
-    assert!(matching_fix(b"{}", "usb_service", "0.3.6").is_err());
+    assert_eq!(
+        matching_fix(stable, "usb_service", "0.3.6", unexpected).unwrap(),
+        None
+    );
+    assert!(matching_fix(b"{}", "usb_service", "0.3.6", unexpected).is_err());
     assert!(matching_fix(
         include_bytes!("../../../docs/beta-fixes.json"),
         "usb_service",
-        "0.0.0"
+        "0.0.0",
+        unexpected
     )
     .is_ok());
+}
+
+#[test]
+fn a_stale_fix_cannot_hide_the_matching_verified_beta() {
+    let list = br#"{"schema":1,"fixes":[
+        {"issue":"second_screen_tasks","affected":["0.3.6"],"beta":"0.3.8-beta.7"},
+        {"issue":"second_screen_tasks","affected":["0.3.6"],"beta":"0.3.8-beta.8"}
+    ]}"#;
+    let check = |published: &str| {
+        matching_fix(list, "second_screen_tasks", "0.3.6", || {
+            Ok(published.to_owned())
+        })
+        .unwrap()
+    };
+    assert_eq!(check("0.3.8-beta.8").as_deref(), Some("0.3.8-beta.8"));
+    assert_eq!(check("0.3.8-beta.7").as_deref(), Some("0.3.8-beta.7"));
+    assert_eq!(check("0.3.8-beta.9"), None);
+    assert!(matching_fix(list, "second_screen_tasks", "0.3.6", || {
+        Err(UpdateError::BadManifest("verification failed".into()))
+    })
+    .is_err());
 }

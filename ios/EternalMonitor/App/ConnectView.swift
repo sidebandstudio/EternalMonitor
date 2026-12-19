@@ -703,10 +703,8 @@ struct ConnectView: View {
             hostIP = target.host
             port = String(target.port)
             connectionManager.connect(host: target.host, port: target.port, token: target.token)
-        case .failure(.wrongScheme):
-            connectionManager.connectionError = "That QR code isn't from EternalMonitor. Scan the code shown on the PC’s Stream page."
-        case .failure:
-            connectionManager.connectionError = "That QR code couldn't be read. Try again, or type the address instead."
+        case .failure(let error):
+            connectionManager.reportQRFailure(error)
         }
     }
 

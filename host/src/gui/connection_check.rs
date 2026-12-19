@@ -14,6 +14,7 @@ use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot, StreamState};
 use crate::control::VddStatus;
 use crate::firewall;
+use crate::network::ListenOn;
 use crate::updates::{self, OlderSide};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::DeviceState;
@@ -25,6 +26,19 @@ const BETA_PAGE: &str = "https://github.com/sidebandstudio/EternalMonitor/releas
 struct Readings {
     address_present: Option<bool>,
     driver: Option<DeviceState>,
+    address_update: Option<(String, String)>,
+}
+
+impl Readings {
+    // A network change, restart, or another refresh can win the race.
+    // Never replace a more recent Address or an adapter-specific binding.
+    fn apply_address(&mut self, choice: &ListenOn, displayed: &mut String) {
+        if let Some((before, after)) = self.address_update.take() {
+            if *choice == ListenOn::All && *displayed == before {
+                *displayed = after;
+            }
+        }
+    }
 }
 
 pub(super) struct Check {
@@ -36,28 +50,42 @@ pub(super) struct Check {
 }
 
 enum Beta {
-    Looking(Receiver<Result<Option<String>, updates::UpdateError>>),
+    Looking {
+        started: Instant,
+        rx: Receiver<Result<Option<String>, updates::UpdateError>>,
+    },
     Available(String),
     NoMatch,
     Failed,
 }
 
 impl Check {
-    pub(super) fn start(snap: &StatsSnapshot) -> Self {
+    pub(super) fn start(snap: &StatsSnapshot, choice: &ListenOn) -> Self {
         let reads = firewall::read_count();
         firewall::recheck_now();
         let (tx, rx) = mpsc::channel();
-        let address = snap.listen_addr.parse::<std::net::SocketAddrV4>().ok();
+        let previous = snap.listen_addr.clone();
+        let all = *choice == ListenOn::All;
         // Configuration Manager and adapter enumeration may block. Dropping
         // the dialog drops the receiver. Late results can't replace a recheck.
         let worker = std::thread::Builder::new()
             .name("connection-check".into())
             .spawn(move || {
-                let address_present = address.and_then(|address| {
-                    crate::network::adapters().map(|adapters| {
-                        adapters
-                            .iter()
-                            .any(|a| a.up && a.ipv4.contains(address.ip()))
+                // All binds to 0.0.0.0, so changing networks doesn't force
+                // the stream to rebind or refresh its displayed address.
+                // For a specific adapter only the transport knows when it
+                // has actually rebound. Check its current address as-is.
+                let adapters = crate::network::adapters();
+                let updated = previous
+                    .rsplit_once(':')
+                    .filter(|_| all && adapters.is_some())
+                    .and_then(|(_, port)| port.parse::<u16>().ok())
+                    .map(super::detect_local_ip)
+                    .filter(|next| *next != previous);
+                let address = updated.as_ref().unwrap_or(&previous);
+                let address_present = adapters.map(|adapters| {
+                    address.parse::<std::net::SocketAddrV4>().is_ok_and(|addr| {
+                        adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip()))
                     })
                 });
                 #[cfg(windows)]
@@ -67,6 +95,7 @@ impl Check {
                 let _ = tx.send(Readings {
                     address_present,
                     driver,
+                    address_update: updated.map(|address| (previous, address)),
                 });
             });
         Self {
@@ -90,12 +119,18 @@ impl Check {
                 Err(_) => self.pending = None,
             }
         }
-        if let Some((issue, Beta::Looking(rx))) = &self.beta {
-            let next = match rx.try_recv() {
-                Ok(Ok(Some(version))) => Some(Beta::Available(version)),
-                Ok(Ok(None)) => Some(Beta::NoMatch),
-                Err(TryRecvError::Empty) => None,
-                _ => Some(Beta::Failed),
+        if let Some((issue, Beta::Looking { started, rx })) = &self.beta {
+            // A lookup can start long after the adapter check. Bound the
+            // whole operation, including redirects, and ignore late replies.
+            let next = if started.elapsed() >= LIMIT {
+                Some(Beta::Failed)
+            } else {
+                match rx.try_recv() {
+                    Ok(Ok(Some(version))) => Some(Beta::Available(version)),
+                    Ok(Ok(None)) => Some(Beta::NoMatch),
+                    Err(TryRecvError::Empty) => None,
+                    _ => Some(Beta::Failed),
+                }
             };
             if let Some(beta) = next {
                 self.beta = Some((*issue, beta));
@@ -183,7 +218,7 @@ fn network(
         .action(Action::Start),
         StreamState::WaitingForPort => row(
             Attention,
-            "Another app is using the stream port. See Stream for details.",
+            "Windows couldn't open the stream port. Click Done to see details on Stream.",
         ),
         StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => row(
             Waiting,
@@ -318,12 +353,12 @@ fn display(
         ),
         _ if status == TaskFailed => row(
             Attention,
-            "A display task failed. See the repair steps on Stream.",
+            "A display task failed. Click Done to see the repair steps on Stream.",
         )
         .issue("second_screen_tasks"),
         _ if status == Failed => row(
             Attention,
-            "The display didn't start. See the specific warning on Stream.",
+            "The display didn't start. Click Done to see the warning on Stream.",
         )
         .issue("second_screen"),
         // The driver is deliberately disabled while there is no receiver.
@@ -392,12 +427,18 @@ impl AnalyzerApp {
         };
         let waiting = check.poll();
         let reading = check.pending.is_some();
-        if waiting || reading || matches!(check.beta, Some((_, Beta::Looking(_)))) {
+        if waiting || reading || matches!(check.beta, Some((_, Beta::Looking { .. }))) {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
         let connected = client.info.is_some();
         let wifi = connected && !client.on_usb();
         let shared = &self.control.shared;
+        if check.readings.address_update.is_some() {
+            let choice = shared.listen_on.lock().clone();
+            check
+                .readings
+                .apply_address(&choice, &mut super::PIPELINE_STATS.lock().listen_addr);
+        }
         // Only offer a repair after the firewall reader has refreshed.
         let firewall_ready = !cfg!(windows) || firewall::read_count() != check.reads;
         let report = if firewall_ready {
@@ -536,7 +577,11 @@ impl AnalyzerApp {
         if feedback {
             self.open_check_feedback(summary(&rows));
         } else if !done && !modal.should_close() {
-            self.connection_check = Some(if recheck { Check::start(snap) } else { check });
+            self.connection_check = Some(if recheck {
+                Check::start(snap, &self.control.shared.listen_on.lock())
+            } else {
+                check
+            });
         }
     }
 }
@@ -559,7 +604,7 @@ impl Check {
                         widgets::button(ui, Tone::Secondary, None, "Check for a fix").clicked();
                 },
             ),
-            Some(Beta::Looking(_)) => {
+            Some(Beta::Looking { .. }) => {
                 ui.label(muted("Checking for a matching Beta…"));
             }
             Some(Beta::NoMatch) => {
@@ -593,7 +638,10 @@ impl Check {
             self.beta = Some((
                 issue,
                 if worker.is_ok() {
-                    Beta::Looking(rx)
+                    Beta::Looking {
+                        started: Instant::now(),
+                        rx,
+                    }
                 } else {
                     Beta::Failed
                 },
@@ -607,27 +655,26 @@ mod tests {
     use super::*;
 
     /// Run on a networked Windows machine in an isolated test process.
-    /// Reads only. No port is opened and no repair action is invoked.
+    /// Reads only. Does not start a stream or invoke repair actions.
     #[cfg(windows)]
     #[test]
     #[ignore = "reads this PC's network adapters, firewall policy and display driver"]
     fn native_connection_check() {
         let mut snap = StatsSnapshot::take();
-        let ip = crate::network::adapters()
-            .expect("Windows adapter list")
-            .into_iter()
-            .filter(|a| a.up)
-            .flat_map(|a| a.ipv4)
-            .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
-            .expect("an active IPv4 adapter");
-        snap.listen_addr = format!("{ip}:9876");
+        // A previous network's display address, with the current port.
+        snap.listen_addr = "192.0.2.10:9876".into();
         firewall::watch(9876);
         for _ in 0..2 {
-            let mut check = Check::start(&snap);
+            let mut check = Check::start(&snap, &ListenOn::All);
             while check.poll() || check.pending.is_some() {
                 std::thread::sleep(Duration::from_millis(50));
             }
             assert_eq!(check.readings.address_present, Some(true));
+            check
+                .readings
+                .apply_address(&ListenOn::All, &mut snap.listen_addr);
+            assert_ne!(snap.listen_addr, "192.0.2.10:9876");
+            assert!(snap.listen_addr.ends_with(":9876"));
             assert_ne!(firewall::read_count(), check.reads);
             let policy = firewall::latest().expect("read the active firewall policy");
             assert_eq!(policy.port, 9876);
@@ -640,7 +687,57 @@ mod tests {
     }
 
     #[test]
+    fn address_refresh_respects_newer_results_and_adapter_selection() {
+        let before = "unknown:9888";
+        let after = "192.0.2.83:9888";
+        for (choice, current, expected) in [
+            (ListenOn::All, before, after),
+            (ListenOn::All, "192.0.2.7:9888", "192.0.2.7:9888"),
+            (ListenOn::Tailscale, before, before),
+            (ListenOn::Adapter("Ethernet".into()), before, before),
+        ] {
+            let mut displayed = current.to_owned();
+            let mut readings = Readings {
+                address_update: Some((before.to_owned(), after.to_owned())),
+                ..Default::default()
+            };
+            readings.apply_address(&choice, &mut displayed);
+            assert_eq!(displayed, expected);
+            assert!(readings.address_update.is_none());
+        }
+    }
+
+    #[test]
+    fn beta_lookup_has_its_own_deadline_and_drops_late_results() {
+        let (tx, rx) = mpsc::channel();
+        let mut check = Check {
+            started: Instant::now() - LIMIT,
+            reads: 0,
+            pending: None,
+            readings: Readings::default(),
+            beta: Some((
+                "second_screen_tasks",
+                Beta::Looking {
+                    started: Instant::now(),
+                    rx,
+                },
+            )),
+        };
+        check.poll();
+        let Some((_, Beta::Looking { started, .. })) = &mut check.beta else {
+            panic!("stale adapter deadline canceled a new lookup");
+        };
+        *started -= LIMIT;
+        check.poll();
+        assert!(matches!(check.beta, Some((_, Beta::Failed))));
+        assert!(tx.send(Ok(Some("1.0.0-beta.1".into()))).is_err());
+    }
+
+    #[test]
     fn only_evidence_of_a_working_connection_gets_a_ready_label() {
+        let port = network(StreamState::WaitingForPort, false, None, false, false);
+        assert_eq!(port.state, State::Attention);
+        assert!(!port.detail.contains("Another app"));
         assert_eq!(versions(false, None).state, State::Waiting);
         assert_eq!(versions(true, Some(OlderSide::Pc)).state, State::Good);
         assert_eq!(versions(false, Some(OlderSide::Pc)).state, State::Attention);

@@ -8,7 +8,7 @@ protocol PCBrowser: AnyObject {
     /// resolving among them, without an address.
     var onHosts: (([DiscoveredHost]) -> Void)? { get set }
     /// Called when Bonjour can't search, as with Local Network off.
-    var onSearchFailed: (() -> Void)? { get set }
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)? { get set }
     func start()
     func stop()
 }
@@ -17,7 +17,7 @@ protocol PCBrowser: AnyObject {
 @MainActor
 final class BonjourPCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
-    var onSearchFailed: (() -> Void)?
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     private let scanner = NetworkScanner()
     private var watch: AnyCancellable?
     private var failure: AnyCancellable?
@@ -39,7 +39,10 @@ final class BonjourPCBrowser: PCBrowser {
 
     func start() {
         watch = Self.listings(of: scanner).sink { [weak self] hosts in self?.onHosts?(hosts) }
-        failure = scanner.$searchProblem.compactMap { $0 }.sink { [weak self] _ in self?.onSearchFailed?() }
+        // A restarted scan must not replay the previous failure.
+        failure = scanner.$searchProblem.dropFirst().compactMap { $0 }.sink { [weak self] problem in
+            self?.onSearchFailed?(problem)
+        }
         scanner.startScan()
     }
 

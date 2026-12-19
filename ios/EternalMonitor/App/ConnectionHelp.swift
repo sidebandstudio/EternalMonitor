@@ -15,7 +15,11 @@ enum ManualAddress: Equatable {
         guard !input.contains(where: { "/?#@".contains($0) }) else { self = .invalidAddress; return }
         let host: String
         var pasted: String?
-        if input.hasPrefix("["), let close = input.firstIndex(of: "]") {
+        // Keep the pairing-code explanation for the two groups of three
+        // digits Windows shows. ConnectionManager rejects it before dialing.
+        if ConnectionProblem.typedAddress(input) == .pairingCodeAsAddress {
+            host = input.filter { !$0.isWhitespace }
+        } else if input.hasPrefix("["), let close = input.firstIndex(of: "]") {
             host = String(input[input.index(after: input.startIndex)..<close])
             let suffix = input[input.index(after: close)...]
             guard IPv6Address(host) != nil, suffix.isEmpty || suffix.first == ":" else {

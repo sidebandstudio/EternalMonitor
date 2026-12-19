@@ -47,8 +47,9 @@ final class ConnectionProblemTests: XCTestCase {
     /// establish which mode the PC was using.
     func testNoPictureSaysToMirrorTheScreen() {
         let detail = ConnectionProblem.noPicture.detail
-        XCTAssertTrue(detail.hasPrefix("If you're using Second screen"), detail)
-        XCTAssertTrue(detail.contains("already mirroring, click Restart"), detail)
+        XCTAssertTrue(detail.hasPrefix("Open Stream in EternalMonitor on your PC."), detail)
+        XCTAssertTrue(detail.contains("If you're using Second screen"), detail)
+        XCTAssertTrue(detail.contains("already mirroring, click Restart on the Stream page"), detail)
         XCTAssertTrue(detail.contains("choose Mirror my screen") && detail.contains("Main display (mirror)"), detail)
         XCTAssertTrue(detail.contains("try again"), detail)
         XCTAssertEqual(ConnectionProblem.noPicture.actions, [.retry])

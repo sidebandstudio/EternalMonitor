@@ -361,6 +361,7 @@ final class ConnectionManager: ObservableObject {
     private var pcReturnPaused = false
     private var pcReturnTry: Task<Void, Never>?
     private var pcReturnLimit: Task<Void, Never>?
+    private var pcReturnRetry: Task<Void, Never>?
     /// The PC an automatic try's session must be, for the next attempt and
     /// the current one. The PC proved the pairing just before; a PC gives
     /// the pairing back only when it is new, so the session must give the
@@ -498,6 +499,16 @@ final class ConnectionManager: ObservableObject {
     }
 
     // MARK: - Connect / Disconnect
+
+    func reportQRFailure(_ error: PairingCode.ParseError) {
+        guard state == .disconnected else { return }
+        // The old timeout card takes precedence over connectionError. Dismiss
+        // it and its reconnect watch before explaining the failed scan.
+        problem = nil
+        connectionError = error == .wrongScheme
+            ? "That QR code isn't from EternalMonitor. Scan the code shown on the PC’s Stream page."
+            : "That QR code couldn't be read. Try again, or type the address instead."
+    }
 
     /// `found`: the address is the one Bonjour listed for the PC, so the PC
     /// may be looked up by name again if the address changes.
@@ -1720,7 +1731,7 @@ final class ConnectionManager: ObservableObject {
         pcReturn = PCReturn(name: name, host: host, port: port)
         let browser = makePCBrowser()
         browser.onHosts = { [weak self] hosts in self?.pcReturnHeard(hosts) }
-        browser.onSearchFailed = { [weak self] in self?.pcReturn?.couldNotSearch() }
+        browser.onSearchFailed = { [weak self] problem in self?.searchForPCFailed(problem) }
         pcReturnBrowser = browser
         pcReturnPaused = !isForeground
         if isForeground { browser.start() }
@@ -1732,7 +1743,7 @@ final class ConnectionManager: ObservableObject {
         guard pcReturn != nil else { return }
         if pcReturn?.armedAt == nil {
             pcReturn?.arm(at: now())
-            watchingForPC = true
+            watchingForPC = !pcReturnPaused || pcReturnRetry != nil
             record(.info, "connection", "pc_return result=watching")
             let limit = timing.pcReturnLimitSeconds
             pcReturnLimit = Task { @MainActor [weak self] in
@@ -1838,22 +1849,54 @@ final class ConnectionManager: ObservableObject {
     private func problemChanged() {
         problemID = UUID()
         connectionHelp = ConnectionHelp.forProblem(problem)
-        // A new network may have a different PC at the same address.
-        // Only a fresh listing that proves this pairing can start a session.
-        if showsOffline, !startingPCReturnTry, reconnectCycleID == nil, state == .disconnected,
-           transportMode != "USB", UserDefaults.standard.flag(forKey: "autoReconnect"),
-           let target = lastTarget {
-            watchForPC(host: target.host, port: target.port)
-            armPCReturn()
-            return
-        }
+        if showsOffline { return refreshOfflineRecovery() }
         guard pcReturn != nil, !startingPCReturnTry, !showsNoReplyOverWiFi else { return }
         if problem == nil && state != .disconnected { return }
         endPCReturn()
     }
 
-    /// The app left the foreground: the search stops and nothing is asked.
+    /// Settings can change while the offline card is still visible.
+    /// End the entire watch, including any outstanding proof, on opt-out.
+    func refreshOfflineRecovery() {
+        guard showsOffline, !startingPCReturnTry else { return }
+        guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",
+              UserDefaults.standard.flag(forKey: "autoReconnect"), let target = lastTarget else {
+            return endPCReturn()
+        }
+        // Another PC could have this address on the new network. A fresh
+        // listing has to prove the pairing before it can start a session.
+        watchForPC(host: target.host, port: target.port)
+        armPCReturn()
+    }
+
+    /// Bonjour stops on failure. Restart a transient failure on the normal
+    /// probe interval, without restarting the watch deadline. A denied
+    /// permission waits for a foreground transition after visiting Settings.
+    private func searchForPCFailed(_ failure: NetworkScanner.SearchProblem) {
+        guard pcReturn != nil, !pcReturnPaused else { return }
+        pcReturn?.couldNotSearch()
+        _ = pcReturn?.heard([])
+        pausePCReturn()
+        guard failure == .couldNotSearch, isForeground else {
+            watchingForPC = false
+            return
+        }
+        let delay = timing.pcReturnProbeSeconds
+        pcReturnRetry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.isForeground, let watch = self.pcReturn else { return }
+            self.pcReturnRetry = nil
+            if watch.expired(at: self.now(), limit: self.timing.pcReturnLimitSeconds) {
+                return self.endPCReturn()
+            }
+            self.resumePCReturn()
+        }
+    }
+
+    /// The app left the foreground or discovery stopped.
     private func pausePCReturn() {
+        pcReturnRetry?.cancel()
+        pcReturnRetry = nil
         pcReturnTry?.cancel()
         pcReturnTry = nil
         guard let browser = pcReturnBrowser, !pcReturnPaused else { return }
@@ -1866,6 +1909,7 @@ final class ConnectionManager: ObservableObject {
     private func resumePCReturn() {
         guard let browser = pcReturnBrowser, pcReturnPaused else { return }
         pcReturnPaused = false
+        watchingForPC = pcReturn?.armedAt != nil
         browser.start()
         askPCReturn(after: timing.pcReturnDebounceSeconds)
     }
@@ -1878,9 +1922,11 @@ final class ConnectionManager: ObservableObject {
         pcReturnTry = nil
         pcReturnLimit?.cancel()
         pcReturnLimit = nil
+        pcReturnRetry?.cancel()
+        pcReturnRetry = nil
         pcReturnBrowser?.onHosts = nil
         pcReturnBrowser?.onSearchFailed = nil
-        pcReturnBrowser?.stop()
+        if !pcReturnPaused { pcReturnBrowser?.stop() }
         pcReturnBrowser = nil
         pcReturnPaused = false
         pcReturn = nil

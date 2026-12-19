@@ -1659,7 +1659,8 @@ fn popup_waits_while_the_ipad_has_a_session(
         window.run_steps(4);
         window.get_by_label("Update after streaming").click();
         window.run_steps(4);
-        window.get_by_label("The update will install when you stop streaming");
+        window.get_by_label("EternalMonitor update queued on this PC");
+        window.get_by_label("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.");
         window.get_by_label("Stop and update");
         window.get_by_label("Cancel").click();
         window.run_steps(4);
