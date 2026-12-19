@@ -30,8 +30,8 @@ impl AnalyzerApp {
             let windows_10 = crate::capture::second_screen::windows_unsupported(&self.control.shared);
             widgets::setting_row(
                 ui,
-                tr("How the iPad shows your PC"),
-                display_description(windows_10),
+                if self.tablet_mode() { tr("Map tablet to") } else { tr("How the iPad shows your PC") },
+                if self.tablet_mode() { tr("Choose the display your iPad controls.") } else { display_description(windows_10) },
                 300.0,
                 |ui| {
                     refresh = widgets::icon_button(ui, super::icons::Icon::Refresh, tr("Refresh displays")).clicked();

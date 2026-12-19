@@ -208,6 +208,32 @@ Pencil (USB-C) has no pressure sensor, so its strokes don't change width with
 pressure. If the iPad says **Apple Pencil can't draw on this PC**, the PC has
 an older EternalMonitor or a Windows 10 version before 1809. Update both.
 
+## Use the iPad as a graphics tablet (optional)
+
+Use this mode to draw on the iPad while watching a monitor connected to your
+PC. The iPad sends input over Wi-Fi or USB. The PC sends no picture or sound.
+Both apps need a build with **Graphics tablet** support.
+
+1. On the iPad, open **Settings** and turn on **Control PC**. **Drawing mode**
+   also allows input.
+2. On Windows, open **Stream**. Under **Use the iPad as**, choose
+   **Graphics tablet**. Under **Map to**, choose **Main display** or a
+   specific monitor. Connect the iPad again if it doesn't reconnect.
+3. On the iPad, tap **Active area**. Choose **Apple Pencil** to rest your hand
+   on the iPad while drawing. Choose **Finger** to tap and drag with a finger.
+4. Set **Size**, **Horizontal position** and **Vertical position**. Each
+   corner of the marked area maps to the same corner of the selected monitor.
+   Keep **Match display proportions** on so circles stay round. Tap **Done**.
+
+**Blank screen** hides the guides and controls. The active area stays in the
+same place. Tap the top edge to bring the controls back. **Reset area** returns
+the pad to its full, centered size.
+
+If the selected monitor disconnects, input pauses. Reconnect the monitor or
+choose another one under **Map to**. Click **Refresh displays** if the list
+is out of date. To see the PC on the iPad again, choose **Mirror my screen**
+or **Second screen** on the PC.
+
 ## Using EternalMonitor
 
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.

@@ -42,6 +42,10 @@ pub struct SharedControl {
     /// Which display output the capture loop should duplicate, applied on next pipeline
     /// restart. `PrimaryAuto` mirrors the primary monitor (today's behavior).
     pub capture_target: Arc<Mutex<CaptureTarget>>,
+    /// The UI can request a switch, but only a new generation can change
+    /// the kind of session this transport accepts.
+    pub tablet_requested: Arc<AtomicBool>,
+    pub(crate) tablet_mode: bool,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
     pub vdd_status: Arc<Mutex<VddStatus>>,
@@ -222,6 +226,8 @@ impl SharedControl {
             encoder_override: Arc::new(Mutex::new(None)),
             wake_adapter: Arc::new(Mutex::new(None)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_requested: Arc::new(AtomicBool::new(false)),
+            tablet_mode: false,
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             capture_block: Arc::new(Mutex::new(None)),

@@ -1,0 +1,164 @@
+import SwiftUI
+import UIKit
+
+/// Placement is a fraction of the *unused* space. Changing the monitor,
+/// orientation or window size keeps the selected area on the iPad.
+struct TabletLayout: Equatable {
+    var scale = 1.0
+    var horizontal = 0.5
+    var vertical = 0.5
+    var matchDisplay = true
+
+    func rect(in available: CGSize, display: CGSize) -> CGRect {
+        guard available.width > 0, available.height > 0,
+              display.width > 0, display.height > 0 else { return .zero }
+        let fit = matchDisplay
+            ? ContentRectMapper(viewSize: available, videoSize: display).contentRect.size
+            : available
+        let size = min(1, max(0.2, scale))
+        let w = fit.width * size
+        let h = fit.height * size
+        return CGRect(x: (available.width - w) * min(1, max(0, horizontal)),
+                      y: (available.height - h) * min(1, max(0, vertical)), width: w, height: h)
+    }
+
+    /// The surface itself has the selected size. A stroke that leaves it
+    /// still gets an up event at the edge, but cannot begin outside it.
+    static func point(_ location: CGPoint, in bounds: CGRect, clamp: Bool) -> TouchRelayMachine.Point? {
+        guard bounds.width > 0, bounds.height > 0, location.x.isFinite, location.y.isFinite,
+              clamp || bounds.contains(location) else { return nil }
+        func normalized(_ fraction: CGFloat) -> UInt16 {
+            UInt16((min(1, max(0, fraction)) * 65535).rounded())
+        }
+        return .init(x: normalized((location.x - bounds.minX) / bounds.width),
+                     y: normalized((location.y - bounds.minY) / bounds.height))
+    }
+}
+
+enum TabletTool: String, CaseIterable {
+    case pencil, finger
+
+    /// Native Pencil carries pressure, tilt and hover. A finger, or a PC
+    /// without pen support, gets absolute mouse input without a drag delay.
+    func packet(_ event: WireInputEvent, nativePen: Bool) -> WireInputEvent? {
+        if self == .pencil && nativePen { return event }
+        let hover = event.buttons == 0
+        if hover && event.phase != TouchRelayMachine.Phase.moved { return nil }
+        return WireInputEvent(kind: hover ? 6 : 2, phase: event.phase, buttons: event.buttons,
+                              eventId: 0, xNorm: event.xNorm, yNorm: event.yNorm,
+                              clientTimeUs: event.clientTimeUs)
+    }
+}
+
+struct TabletInput: UIViewRepresentable {
+    @EnvironmentObject var connection: ConnectionManager
+    let tool: TabletTool
+    let active: Bool
+    let rect: CGRect
+
+    func makeUIView(context: Context) -> TabletPad {
+        let view = TabletPad()
+        view.send = { [weak connection] events in
+            #if DEBUG
+            if UIPreview.mode == "tablet", events.contains(where: { $0.phase == TouchRelayMachine.Phase.began }) {
+                UITestProbe.shared.tabletPressed()
+            }
+            #endif
+            connection?.sendInputs(events)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: TabletPad, context: Context) {
+        view.configure(tool: tool, nativePen: connection.sessionHasPen, rect: rect, active: active)
+    }
+
+    static func dismantleUIView(_ view: TabletPad, coordinator: ()) { view.cancel() }
+}
+
+/// Accept just one contact of the chosen kind. In Pencil mode a resting
+/// hand cannot click, move the pointer or end a stroke.
+final class TabletPad: UIView {
+    var send: (([WireInputEvent]) -> Void)?
+    private var tool = TabletTool.pencil
+    private var nativePen = false
+    private var rect = CGRect.zero
+    private var contact: UITouch?
+    private var relay = PencilRelayMachine()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        addGestureRecognizer(hover)
+        NotificationCenter.default.addObserver(self, selector: #selector(cancel),
+            name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(tool: TabletTool, nativePen: Bool, rect: CGRect, active: Bool) {
+        if tool != self.tool || nativePen != self.nativePen || rect != self.rect || !active { cancel() }
+        self.tool = tool
+        self.nativePen = nativePen
+        self.rect = rect
+        isUserInteractionEnabled = active
+    }
+
+    private func emit(_ events: [WireInputEvent]) {
+        guard !events.isEmpty else { return }
+        send?(events.compactMap { tool.packet($0, nativePen: nativePen) })
+    }
+
+    @objc func cancel() {
+        contact = nil
+        emit(relay.cancel())
+    }
+
+    private func reading(_ touch: UITouch, clamp: Bool) -> PencilReading? {
+        guard let point = TabletLayout.point(touch.preciseLocation(in: self), in: bounds, clamp: clamp) else { return nil }
+        return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
+                             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
+                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let kind: UITouch.TouchType = tool == .pencil ? .pencil : .direct
+        guard contact == nil, let touch = touches.first(where: { $0.type == kind }),
+              let sample = reading(touch, clamp: false) else { return }
+        contact = touch
+        emit(relay.began(sample))
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let contact, touches.contains(contact) else { return }
+        // Measured samples only. The host cannot retract predicted ink.
+        let samples = event?.coalescedTouches(for: contact) ?? [contact]
+        let packets = samples.compactMap { reading($0, clamp: true) }.flatMap { relay.moved($0) }
+        emit(packets)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let contact, touches.contains(contact) else { return }
+        touchesMoved(touches, with: event)
+        emit(relay.ended(reading(contact, clamp: true), cancelled: false))
+        self.contact = nil
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let contact, touches.contains(contact) { cancel() }
+    }
+
+    @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+        guard tool == .pencil, contact == nil else { return }
+        if (gesture.state == .began || gesture.state == .changed),
+           let point = TabletLayout.point(gesture.location(in: self), in: bounds, clamp: false) {
+            emit(relay.hover(PencilReading(point: point, force: 0, maximumForce: 1,
+                altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self),
+                timeUs: ControlChannel.clientNowUs())))
+        } else {
+            emit(relay.hover(nil))
+        }
+    }
+}

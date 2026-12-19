@@ -426,7 +426,7 @@ impl HealthReporter {
 /// (GUI + transport) by forwarding it into the internal health channel.
 pub fn run(
     listen_port: u16,
-    shared: SharedControl,
+    mut shared: SharedControl,
     mut gpu_info: GpuInfo,
     command_tx: mpsc::Sender<SupervisorCommand>,
     command_rx: mpsc::Receiver<SupervisorCommand>,
@@ -446,6 +446,7 @@ pub fn run(
             .expect("spawn command forwarder");
     }
 
+    shared.tablet_mode = shared.tablet_requested.load(Ordering::SeqCst);
     let mut generation = advance_generation();
     let mut machine = Machine::new(generation);
     let mut pipeline = None;
@@ -501,6 +502,9 @@ pub fn run(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
 
+        if matches!(effect, Effect::Restart | Effect::Start) {
+            apply_session_mode(&mut shared);
+        }
         finish_pipeline_effect(
             &effect,
             &machine.state,
@@ -663,6 +667,19 @@ fn not_streaming(state: &SupervisorState, shared: &SharedControl) -> Option<NotS
     }
 }
 
+/// A normal restart keeps the session, but the iPad can change media policy
+/// only through a fresh handshake. Retire the old session while its transport
+/// is still there to deliver the reconnect request.
+fn apply_session_mode(shared: &mut SharedControl) {
+    let tablet = shared.tablet_requested.load(Ordering::SeqCst);
+    if shared.tablet_mode != tablet {
+        crate::diagnostics::stop_session(shared, StreamStop::Handoff);
+        shared.tablet_mode = tablet;
+        // An old capture thread may still be returning from the driver.
+        shared.capture_geometry = Default::default();
+    }
+}
+
 /// Retires the pipeline before waiting on the session or the transport.
 pub(crate) fn finish_pipeline_effect(
     effect: &Effect,
@@ -752,7 +769,7 @@ pub(crate) fn wedge_reason_at(
     machine: &mut Machine,
     now_ms: u64,
 ) -> Option<String> {
-    if !matches!(machine.state, SupervisorState::Running { .. }) {
+    if shared.tablet_mode || !matches!(machine.state, SupervisorState::Running { .. }) {
         machine.watched_ms = None;
         machine.woke_ms = None;
         return None;
@@ -966,6 +983,35 @@ mod tests {
         assert!(!take_late_detection(&mut gpu, late));
         assert_eq!(gpu.name, "Software");
     }
+    #[test]
+    fn tablet_switch_retires_the_session_and_only_skips_media_watchdogs() {
+        use eternal_wire::v2::control::{parse_control, ByeReason, ControlMessage};
+        let (mut shared, id) = crate::transport::test_session(0);
+        shared.running.store(true, Ordering::SeqCst);
+        apply_session_mode(&mut shared);
+        assert_eq!(shared.session.lock().session_id(), Some(id));
+        let old_geometry = shared.capture_geometry.clone();
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        apply_session_mode(&mut shared);
+        assert!(shared.tablet_mode);
+        assert!(!shared.client_connected());
+        assert!(!std::sync::Arc::ptr_eq(
+            &old_geometry,
+            &shared.capture_geometry
+        ));
+        let (_, goodbye) = shared.session.lock().take_goodbye().unwrap();
+        let (header, message) = parse_control(&goodbye).unwrap();
+        assert_eq!(header.session_id, id);
+        assert_eq!(message, ControlMessage::Bye(ByeReason::Error));
+        let mut machine = Machine::new(1);
+        shared.hb_capture_loop_ms.store(1, Ordering::Relaxed);
+        assert!(wedge_reason_at(&shared, &mut machine, 10_000).is_none());
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        apply_session_mode(&mut shared);
+        assert!(!shared.tablet_mode);
+        assert!(wedge_reason_at(&shared, &mut machine, 10_001).is_some());
+    }
+
     #[test]
     fn an_adopted_late_detection_becomes_the_card_to_wake() {
         let shared = SharedControl::new(0, 8_000_000);

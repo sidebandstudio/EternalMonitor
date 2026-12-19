@@ -32,6 +32,9 @@ pub struct SettingsFile {
     /// `None` means auto (primary monitor).
     #[serde(default)]
     pub capture_display: Option<String>,
+    /// Use the selected monitor for absolute input without capturing it.
+    #[serde(default)]
+    pub tablet_mode: bool,
     /// Prefer H.265/HEVC when the connected client can decode it.
     /// Off by default until verified on real encoder hardware.
     #[serde(default)]
@@ -242,6 +245,7 @@ impl Default for SettingsFile {
             check_for_updates: true,
             beta_updates: true,
             capture_display: None,
+            tablet_mode: false,
             hevc_enabled: false,
             stream_audio: true,
             require_pairing: true,

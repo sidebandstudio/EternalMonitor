@@ -2,6 +2,91 @@ import XCTest
 
 /// Stream states that need no PC, shown through the debug UI preview.
 final class DisplayStateTests: UITestCase {
+    func testTabletAreaBlankAndReturn() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        device.orientation = .portrait
+        // XCTest can report .unknown on first launch. Leaving that value
+        // set keeps the simulator sideways for the rest of the suite.
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-uiTestProbe", "YES"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
+        launchCleanly(app)
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let area = app.buttons["tablet.area"]
+        XCTAssertTrue(area.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["display.settings"].exists)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
+        func checkPresses(_ count: Int) {
+            let expected = NSPredicate(format: "value CONTAINS %@", "tabletPresses=\(count)")
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: probe)], timeout: 5), .completed)
+        }
+        area.tap()
+        app.buttons["tablet.reset"].tap()
+        app.buttons["Apple Pencil"].tap()
+        app.buttons["tablet.done"].tap()
+        let fingerHint = NSPredicate(format: "label CONTAINS %@", "For touch, choose Finger in Active area.")
+        XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
+        capture("graphics-tablet")
+        center.tap()
+        checkPresses(0)
+        area.tap()
+        let slider = app.sliders["Size"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["Finger"].tap()
+        capture("tablet-area")
+        app.buttons["tablet.done"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+        checkPresses(0)
+        center.tap()
+        checkPresses(1)
+        app.buttons["tablet.blank"].tap()
+        let wake = app.buttons["tablet.wake"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 5))
+        XCTAssertFalse(area.exists)
+        capture("tablet-blank")
+        center.tap()
+        checkPresses(2)
+        wake.tap()
+        XCTAssertTrue(area.waitForExistence(timeout: 5))
+        capture("tablet-finger")
+        device.orientation = .landscapeLeft
+        let landscape = NSPredicate { view, _ in
+            guard let window = view as? XCUIApplication else { return false }
+            return window.frame.width > window.frame.height
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: app)], timeout: 5), .completed)
+        // The contact area follows the rotated screen. Draw at the centre,
+        // then switch back to the default Pencil surface before leaving.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        checkPresses(3)
+        area.tap()
+        app.buttons["tablet.reset"].tap()
+        app.buttons["Apple Pencil"].tap()
+        app.buttons["tablet.done"].tap()
+        capture("tablet-landscape")
+        app.buttons["tablet.disconnect"].tap()
+        XCTAssertTrue(area.waitForNonExistence(timeout: 5))
+    }
+
+    func testMissingTabletDisplayCanStillDisconnect() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "tablet-missing"
+        launchCleanly(app)
+        XCTAssertTrue(app.staticTexts["Waiting for a display"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["tablet.blank"].isEnabled)
+        XCTAssertTrue(app.buttons["tablet.disconnect"].isHittable)
+    }
+
     func testHeldPictureSaysItIsBeingRestored() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]

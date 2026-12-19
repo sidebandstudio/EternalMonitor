@@ -266,6 +266,13 @@ impl StreamState {
 // The same two names appear on the iPad, in SETUP.md and on the website.
 const CAPTURE_AUTO_LABEL: &str = "Mirror my screen";
 const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenMode {
+    Mirror,
+    Second,
+    Tablet,
+}
 // The settings sentinel for the managed virtual display lives in control.rs
 // (shared with the startup preload).
 use crate::control::CAPTURE_VIRTUAL_SENTINEL;
@@ -487,6 +494,10 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
+        control
+            .shared
+            .tablet_requested
+            .store(persisted.tablet_mode, Ordering::SeqCst);
         let settings_capture_display = match persisted.capture_display.as_deref() {
             Some(s) if s == CAPTURE_VIRTUAL_SENTINEL => {
                 *control.shared.capture_target.lock() = CaptureTarget::VirtualExtended;
@@ -659,6 +670,7 @@ impl AnalyzerApp {
             } else {
                 Some(self.settings_capture_display.clone())
             },
+            tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
             vdd_match_resolution: self.settings_vdd_match,
@@ -766,22 +778,54 @@ impl AnalyzerApp {
         } else {
             CaptureTarget::Output(self.settings_capture_display.clone())
         };
-        info!(
-            display = %self.settings_capture_display,
-            "Capture display set — takes effect on next stream restart"
-        );
+        info!(display = %self.settings_capture_display, "Display selected");
         self.persist_settings();
-        self.restart_pending = true;
+        // The display watcher applies tablet mapping changes live.
+        self.restart_pending |= !self.tablet_mode();
     }
 
-    /// The Stream page's mirror / second screen choice. It applies straight
-    /// away: a running stream restarts and the iPad reconnects by itself.
+    fn tablet_mode(&self) -> bool {
+        self.control.shared.tablet_requested.load(Ordering::SeqCst)
+    }
+
+    fn screen_mode(&self) -> ScreenMode {
+        if self.tablet_mode() {
+            ScreenMode::Tablet
+        } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+            ScreenMode::Second
+        } else {
+            ScreenMode::Mirror
+        }
+    }
+
     fn set_second_screen(&mut self, second: bool, running: bool) {
-        let Some(display) = mode_target(&self.settings_capture_display, &self.last_mirror, second)
-        else {
+        self.set_screen_mode(
+            if second {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            },
+            running,
+        );
+    }
+
+    fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        if mode == self.screen_mode() {
             return;
-        };
-        self.set_capture_display(display.to_owned());
+        }
+        self.control
+            .shared
+            .tablet_requested
+            .store(mode == ScreenMode::Tablet, Ordering::SeqCst);
+        if let Some(display) = mode_target(
+            &self.settings_capture_display,
+            &self.last_mirror,
+            mode == ScreenMode::Second,
+        ) {
+            self.set_capture_display(display.to_owned());
+        } else {
+            self.persist_settings();
+        }
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
@@ -1540,7 +1584,7 @@ impl AnalyzerApp {
                     let response = ui.label(faint(&version));
                     widgets::automation_id(&response, &version);
                     ui.add_space(6.0);
-                    sidebar_status(ui, snap, client);
+                    sidebar_status(ui, snap, client, self.tablet_mode());
                     ui.add_space(6.0);
                     if feedback_panel::sidebar_action(ui, Icon::Mail, tr("Send feedback")).clicked()
                     {
@@ -1641,7 +1685,7 @@ impl AnalyzerApp {
     }
 }
 
-fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
+fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot, tablet: bool) {
     let state = StreamState::of(snap, client);
     let (title, detail) = match state {
         StreamState::Off | StreamState::ShuttingDown => (
@@ -1664,6 +1708,8 @@ fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapsh
         StreamState::Streaming | StreamState::Paused => (
             if state == StreamState::Paused {
                 tr("Paused")
+            } else if tablet {
+                tr("Graphics tablet")
             } else {
                 tr("Streaming")
             }

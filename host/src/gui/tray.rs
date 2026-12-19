@@ -96,6 +96,7 @@ impl super::AnalyzerApp {
             state,
             attempt: stats.stream_start_attempt,
             second,
+            tablet: self.tablet_mode(),
             vdd: *self.control.shared.vdd_status.lock(),
             device: client
                 .info

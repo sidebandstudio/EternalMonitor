@@ -414,6 +414,23 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     harness.run_steps(4);
     assert_ne!(shared.pairing.lock().code(), old_code);
 
+    harness.get_by_label("Graphics tablet").click();
+    harness.run_steps(4);
+    assert!(shared.tablet_requested.load(Ordering::SeqCst));
+    assert!(SettingsFile::load().tablet_mode);
+    harness.get_by_label("Map to");
+    harness.get(kittest::by().role(Role::ComboBox).value("Main display"));
+    harness.get_by_label("Round-trip time");
+    assert!(harness.query_by_label("Frame rate").is_none());
+    assert!(harness.query_by_label("Decode rate").is_none());
+    assert!(harness.query_by_label("Stream PC audio").is_none());
+    snapshot(&mut harness, &shared, "graphics-tablet");
+    harness.get_by_label("Mirror my screen").click();
+    harness.run_steps(4);
+    assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+    assert!(!SettingsFile::load().tablet_mode);
+    harness.get_by_label("Decode rate");
+
     harness
         .get_by_role_and_label(Role::Button, "QR code")
         .click();

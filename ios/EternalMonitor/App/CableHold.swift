@@ -9,6 +9,7 @@ struct CableHold: Equatable {
     enum Reason: Equatable {
         case busy
         case version
+        case tabletNeedsInput
     }
 
     let reason: Reason

@@ -292,6 +292,15 @@ final class ControlChannel {
             return
         }
         guard sessionId == 0 else { return } // duplicate ack retransmit
+        if ack.hostCaps & HelloAck.hostCapTablet != 0 {
+            let offered = helloTemplate?.featureCaps ?? 0
+            guard offered & Hello2.featureTablet != 0, offered & Hello2.featureWantsInput != 0 else {
+                clientNonce = 0
+                onRejected?(.tabletNeedsInput)
+                return
+            }
+            pointer = nil
+        }
 
         sessionId = ack.sessionId
         hostCaps = ack.hostCaps

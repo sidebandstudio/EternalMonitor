@@ -13,8 +13,8 @@ use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
     KeyframeRequest, Nack, ReceiverReport, StreamConfig, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE,
-    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS,
-    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, MIN_MEDIA_DGRAM,
+    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
+    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
 };
 use tracing::{info, warn};
 
@@ -295,6 +295,9 @@ impl PowerDown {
 /// How far a session got and how it ended, for its support summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEnd {
+    /// This session intentionally had no picture, even if a mode change
+    /// has already selected another display for the next connection.
+    pub tablet: bool,
     /// `None` for a HELLO2 the host turned down.
     pub session_id: Option<u32>,
     /// The nonce of the client's HELLO2, which its own summary also names.
@@ -346,6 +349,7 @@ pub struct ClientInfo {
 
 struct ActiveSession {
     session_id: u32,
+    tablet: bool,
     accepted_hello: eternal_wire::v2::control::Hello2,
     ack: Vec<u8>,
     auth_token: [u8; 16],
@@ -537,6 +541,9 @@ pub trait ConfigSource {
     }
 
     fn stream_config(&self) -> StreamConfig;
+    fn tablet_mode(&self) -> bool {
+        false
+    }
     fn stream_epoch(&self) -> u32 {
         self.stream_config().stream_epoch
     }
@@ -682,6 +689,9 @@ impl Session {
         else {
             return true;
         };
+        if session.tablet {
+            return false;
+        }
         if session.answered {
             session.frames_sent = session.frames_sent.saturating_add(1);
             session.restart_held_since = None;
@@ -1258,6 +1268,22 @@ impl Session {
             return self.answer_not_streaming(source, state, &hello, hello_len, config, now);
         }
 
+        // Check after authorization but before consuming a pairing code or
+        // replacing a live session. A legacy iPad would wait for video forever.
+        let tablet = config.tablet_mode();
+        if tablet {
+            let status = if hello.feature_caps & FEATURE_TABLET == 0 {
+                Some(HelloStatus::VersionUnsupported)
+            } else if hello.feature_caps & FEATURE_WANTS_INPUT == 0 {
+                Some(HelloStatus::TabletNeedsInput)
+            } else {
+                None
+            };
+            if let Some(status) = status {
+                return self.refuse(source, status, &hello, hello_len, config, now);
+            }
+        }
+
         if let Some(session) = self.active.as_ref() {
             if session.same_device(source, hello.device_id) {
                 if matches!(session.peer.link, LinkId::Usb { .. }) && source.link == LinkId::Udp {
@@ -1329,10 +1355,12 @@ impl Session {
             preferred_fps = hello.preferred_fps,
             decoder_caps = hello.decoder_caps,
             feature_caps = hello.feature_caps,
+            tablet,
             "Client session established"
         );
         self.active = Some(ActiveSession {
             session_id,
+            tablet,
             accepted_hello: hello.clone(),
             ack: Vec::new(),
             auth_token: grant.token,
@@ -1344,7 +1372,18 @@ impl Session {
                 refresh_hz: hello.refresh_hz,
                 preferred_fps: hello.preferred_fps,
                 decoder_caps: hello.decoder_caps,
-                feature_caps: hello.feature_caps,
+                // Keep the full HELLO above for duplicate ACKs. Media lanes
+                // (including the independent mouse pointer) stay closed.
+                feature_caps: if tablet {
+                    hello.feature_caps
+                        & (FEATURE_TABLET
+                            | FEATURE_WANTS_INPUT
+                            | FEATURE_POWER_BYE
+                            | FEATURE_STANDBY_STATUS
+                            | eternal_wire::v2::control::FEATURE_CHECKS_UPDATES)
+                } else {
+                    hello.feature_caps
+                },
                 connected_at: now,
             },
             liveness_deadline: now + LIVENESS_TIMEOUT,
@@ -1391,7 +1430,7 @@ impl Session {
         session.ack = ack.clone();
         actions.replies.push((source, ack));
         actions.new_target = Some(session.media_target());
-        actions.force_idr = true;
+        actions.force_idr = !tablet;
         actions
     }
 
@@ -1577,6 +1616,10 @@ impl Session {
     pub fn transport_resumed(&mut self, now: Instant, stopping: bool) -> bool {
         if let Some(session) = self.active.as_mut() {
             session.liveness_deadline = session.liveness_deadline.max(now + LIVENESS_TIMEOUT);
+            // No first frame will arrive to clear the restart hold.
+            if session.tablet && !stopping {
+                session.restart_held_since = None;
+            }
         }
         if stopping {
             return false;
@@ -1933,6 +1976,7 @@ impl Session {
         Actions {
             replies,
             ended: summarized.then_some(SessionEnd {
+                tablet: config.tablet_mode(),
                 session_id: None,
                 client_nonce: hello.client_nonce,
                 link: source.link,
@@ -2033,16 +2077,27 @@ impl Session {
             stream_config: self.negotiated_config(config),
             host_name: config.host_name(),
             auth_token,
-            host_caps: HOSTCAP_NACK
-                | HOSTCAP_KEYFRAME_PER_LOSS
-                | config.host_caps()
-                | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 },
+            host_caps: if config.tablet_mode() {
+                if status == HelloStatus::Ok {
+                    config.host_caps() | HOSTCAP_TABLET
+                } else {
+                    0
+                }
+            } else {
+                HOSTCAP_NACK
+                    | HOSTCAP_KEYFRAME_PER_LOSS
+                    | config.host_caps()
+                    | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
+            },
             reason: reason.to_string(),
         }
     }
 
     fn negotiated_config(&self, source: &impl ConfigSource) -> StreamConfig {
         let mut config = source.stream_config();
+        if source.tablet_mode() {
+            return config;
+        }
         let preference = self
             .active
             .as_ref()
@@ -2200,6 +2255,7 @@ impl ActiveSession {
     fn end(&self, reason: EndReason, now: Instant) -> SessionEnd {
         let start = self.info.connected_at;
         SessionEnd {
+            tablet: self.tablet,
             session_id: Some(self.session_id),
             client_nonce: self.accepted_hello.client_nonce,
             link: self.peer.link,
@@ -2591,6 +2647,135 @@ mod tests {
                 .tick(&TestConfig, false, now + Duration::from_secs(4))
                 .client_lost
         );
+    }
+
+    fn tablet_config(
+        shared: &crate::control::SharedControl,
+    ) -> crate::transport::SharedConfigSource<'_> {
+        crate::transport::SharedConfigSource {
+            shared,
+            stream_epoch: 11,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 9876)),
+        }
+    }
+
+    #[test]
+    fn tablet_keeps_pairing_and_requires_both_capability_and_input_consent() {
+        let mut shared = crate::control::SharedControl::new(9876, 1_000_000);
+        shared.tablet_mode = true;
+        *shared.pairing.lock() = crate::pairing::Pairing::new(true, [7; 16]).unwrap();
+        let config = tablet_config(&shared);
+        let peer = addr([192, 0, 2, 1], 50000);
+        let mut session = Session::new(10);
+        let now = Instant::now();
+        let mut hello = pair_hello(1);
+        let mut send =
+            |hello| session.handle_control(peer, 0, ControlMessage::Hello2(hello), &config, now);
+        assert_eq!(
+            pair_ack(&send(hello.clone())).status,
+            HelloStatus::Unauthorized
+        );
+        hello.pairing_code = shared.pairing.lock().code();
+        for (caps, expected) in [
+            (FEATURE_WANTS_INPUT, HelloStatus::VersionUnsupported),
+            (FEATURE_TABLET, HelloStatus::TabletNeedsInput),
+        ] {
+            hello.client_nonce += 1;
+            hello.feature_caps = caps;
+            let rejected = send(hello.clone());
+            let ack = pair_ack(&rejected);
+            assert_eq!(ack.status, expected);
+            assert_eq!(ack.auth_token, [0; 16]);
+            assert_eq!(ack.host_caps, 0);
+            assert!(rejected.new_target.is_none());
+            assert_eq!(shared.pairing.lock().code(), hello.pairing_code);
+        }
+        hello.client_nonce += 1;
+        hello.feature_caps = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        let accepted = send(hello.clone());
+        assert_eq!(pair_ack(&accepted).auth_token, [7; 16]);
+        assert_ne!(shared.pairing.lock().code(), hello.pairing_code);
+        assert_eq!(send(hello).replies, accepted.replies);
+    }
+
+    #[test]
+    fn tablet_has_no_media_and_remains_live_on_reports_after_restart() {
+        use eternal_wire::v2::control::{
+            parse_control, FEATURE_DRAWS_POINTER, FEATURE_WANTS_AUDIO, HOSTCAP_PEN, HOSTCAP_USB,
+        };
+        for peer in [addr([192, 0, 2, 1], 50000), PeerId::usb(17)] {
+            let mut shared = crate::control::SharedControl::new(9876, 1_000_000);
+            shared.tablet_mode = true;
+            shared.pairing.lock().required = false;
+            *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
+                left: -1920,
+                top: 0,
+                width: 1920,
+                height: 1080,
+            });
+            let config = tablet_config(&shared);
+            let mut session = Session::new(10);
+            let mut now = Instant::now();
+            let mut hello = pair_hello(1);
+            hello.preferred_fps = 120;
+            hello.feature_caps = FEATURE_TABLET
+                | FEATURE_WANTS_INPUT
+                | FEATURE_WANTS_AUDIO
+                | FEATURE_SUPPORTS_NACK
+                | FEATURE_MEDIA_SIZE
+                | FEATURE_DRAWS_POINTER
+                | FEATURE_STANDBY_STATUS;
+            let accepted =
+                session.handle_control(peer, 0, ControlMessage::Hello2(hello), &config, now);
+            let ack = pair_ack(&accepted);
+            assert_eq!(ack.status, HelloStatus::Ok);
+            assert_eq!(ack.host_caps & !HOSTCAP_USB, HOSTCAP_TABLET | HOSTCAP_PEN);
+            assert_eq!(
+                ack.stream_config,
+                StreamConfig {
+                    stream_epoch: 11,
+                    width: 1920,
+                    height: 1080,
+                    ..Default::default()
+                }
+            );
+            assert!(!accepted.force_idr);
+            let id = ack.session_id;
+            let relayed = session.handle_control(peer, id, input_event(1), &config, now);
+            assert!(relayed.input.is_some());
+            assert!(!session.may_send_media(id, 100, now));
+            assert_eq!(session.audio_session_id(), None);
+            assert_eq!(session.pointer_session_id(), None);
+            assert!(!session.client_supports_nack());
+            session.set_not_streaming(Some(NotStreaming::Restarting));
+            session.restart_tick(&config, now);
+            session.set_not_streaming(None);
+            session.transport_resumed(now, false);
+            *shared.capture_geometry.lock() = None;
+            for _ in 0..=RESTART_HOLD_LIMIT.as_secs() {
+                now += Duration::from_secs(1);
+                session.handle_control(peer, id, report(0), &config, now);
+                let tick = session.tick(&config, true, now);
+                let (_, ControlMessage::Heartbeat(heartbeat)) =
+                    parse_control(&tick.replies[0].1).unwrap()
+                else {
+                    panic!("expected tablet heartbeat")
+                };
+                assert_eq!(
+                    heartbeat.stream_config,
+                    StreamConfig {
+                        stream_epoch: 11,
+                        ..Default::default()
+                    }
+                );
+                assert_eq!(heartbeat.frames_sent, None);
+                assert_eq!(heartbeat.notice, 0);
+            }
+            let lost = session.tick(&config, false, now + LIVENESS_TIMEOUT);
+            assert!(lost.client_lost);
+            assert!(ended(&lost).tablet);
+        }
     }
 
     #[test]
@@ -4441,6 +4626,7 @@ mod tests {
         assert_eq!(
             ended(&bye),
             SessionEnd {
+                tablet: false,
                 session_id: Some(id),
                 client_nonce: 0xA1,
                 link: LinkId::Udp,
@@ -4692,6 +4878,7 @@ mod tests {
         assert_eq!(
             ended(&refused),
             SessionEnd {
+                tablet: false,
                 session_id: None,
                 client_nonce: 9,
                 link: LinkId::Udp,

@@ -1,0 +1,162 @@
+import XCTest
+@testable import EternalMonitor
+
+final class TabletLayoutTests: XCTestCase {
+    func testPositionAndAspectSurviveResizingAndRotation() {
+        let display = CGSize(width: 1920, height: 1080)
+        let pad = CGSize(width: 800, height: 600)
+        var layout = TabletLayout()
+        XCTAssertEqual(layout.rect(in: pad, display: display), CGRect(x: 0, y: 75, width: 800, height: 450))
+        layout.scale = 0.5
+        layout.horizontal = 1
+        layout.vertical = 0
+        XCTAssertEqual(layout.rect(in: pad, display: display), CGRect(x: 400, y: 0, width: 400, height: 225))
+        let tall = CGSize(width: 1080, height: 1920)
+        XCTAssertEqual(layout.rect(in: pad, display: tall), CGRect(x: 631.25, y: 0, width: 168.75, height: 300))
+        layout.matchDisplay = false
+        XCTAssertEqual(layout.rect(in: pad, display: tall), CGRect(x: 400, y: 0, width: 400, height: 300))
+        XCTAssertEqual(layout.rect(in: pad, display: .zero), .zero)
+        XCTAssertEqual(layout.rect(in: .zero, display: display), .zero)
+    }
+
+    func testBadPreferencesCannotMoveTheAreaOffscreen() {
+        let layout = TabletLayout(scale: -1, horizontal: 10, vertical: -10, matchDisplay: false)
+        let pad = CGSize(width: 800, height: 600)
+        XCTAssertEqual(layout.rect(in: pad, display: pad), CGRect(x: 640, y: 0, width: 160, height: 120))
+    }
+
+    func testAbsoluteCoordinatesRejectOutsidePressAndClampRelease() throws {
+        let bounds = CGRect(x: 100, y: 50, width: 400, height: 200)
+        let start = try XCTUnwrap(TabletLayout.point(CGPoint(x: 100, y: 50), in: bounds, clamp: false))
+        XCTAssertEqual(start, .init(x: 0, y: 0))
+        XCTAssertEqual(TabletLayout.point(CGPoint(x: 300, y: 150), in: bounds, clamp: false), .init(x: 32768, y: 32768))
+        let outside = CGPoint(x: 520, y: 260)
+        XCTAssertNil(TabletLayout.point(outside, in: bounds, clamp: false))
+        XCTAssertEqual(TabletLayout.point(outside, in: bounds, clamp: true), .init(x: .max, y: .max))
+        XCTAssertNil(TabletLayout.point(.zero, in: .zero, clamp: true))
+        XCTAssertNil(TabletLayout.point(CGPoint(x: CGFloat.nan, y: 70), in: bounds, clamp: true))
+    }
+
+    func testFingerAndMouseFallbackReleaseWhenTheAreaMovesOrContactEnds() {
+        let point = PencilReading(point: .init(x: 8400, y: 900), force: 0, maximumForce: 0,
+                                  altitude: .pi / 2, azimuth: 0, timeUs: 10)
+        for tool in [TabletTool.pencil, .finger] {
+            for cancelled in [false, true] {
+                var relay = PencilRelayMachine()
+                let down = relay.began(point)
+                let up = cancelled ? relay.cancel() : relay.ended(point, cancelled: false)
+                let events = (down + up + relay.cancel()).compactMap { tool.packet($0, nativePen: false) }
+                XCTAssertEqual(events.map(\.kind), [2, 2])
+                XCTAssertEqual(events.map(\.phase), [0, cancelled ? 3 : 2])
+                XCTAssertEqual(events.map(\.xNorm), [8400, 8400])
+            }
+        }
+    }
+
+    func testPencilPressureAndHoverAndImmediateMouseFallback() throws {
+        let sample = PencilReading(point: .init(x: 1, y: 2), force: 1, maximumForce: 2,
+                                   altitude: .pi / 4, azimuth: 0, timeUs: 17)
+        let down = sample.event(phase: 0, contact: true)
+        XCTAssertEqual(TabletTool.pencil.packet(down, nativePen: true), down)
+        XCTAssertEqual(down.pressureX1000, 500)
+        XCTAssertEqual(down.tiltX, 45)
+        let hover = sample.event(phase: 1, contact: false)
+        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: true), hover)
+        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: false)?.kind, 6)
+        XCTAssertNil(TabletTool.pencil.packet(sample.event(phase: 2, contact: false), nativePen: false))
+        for mouse in [TabletTool.pencil.packet(down, nativePen: false), TabletTool.finger.packet(down, nativePen: true)] {
+            let event = try XCTUnwrap(mouse)
+            XCTAssertEqual(event.kind, 2)
+            XCTAssertEqual(event.phase, 0)
+            XCTAssertEqual(event.buttons, 1)
+            XCTAssertEqual(event.inputVer, 1)
+            XCTAssertEqual(event.xNorm, 1)
+        }
+    }
+}
+
+@MainActor
+final class TabletConnectionTests: XCTestCase {
+    private func preference(_ key: String, _ value: Bool) {
+        let old = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(value, forKey: key)
+        addTeardownBlock { UserDefaults.standard.set(old, forKey: key) }
+    }
+
+    private func until(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(12)
+        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition())
+    }
+
+    func testTabletUsesControlOnlyAndRecoversAVideoSessionOnTheNextConnect() async throws {
+        preference("controlPC", true)
+        preference("playPCaudio", true)
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 3))
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let ok = await Task.detached {
+            host.acceptSession(hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen)
+        }.value
+        XCTAssertTrue(ok)
+        try await until { manager.state == .connected }
+        XCTAssertNotEqual((host.lastHello?.featureCaps ?? 0) & Hello2.featureTablet, 0)
+        XCTAssertTrue(manager.sessionTabletMode)
+        XCTAssertTrue(manager.sessionHasPen)
+        XCTAssertFalse(manager.sessionWantsAudio)
+        XCTAssertNil(manager.videoDecoder)
+        XCTAssertEqual(OldPC.isOld(announced: nil, hostCaps: HelloAck.hostCapTablet), false)
+        // Even valid media for this session must not reach the decoder.
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        let display = StreamConfig(streamEpoch: 1, width: 1920, height: 1080)
+        host.sendHeartbeat(config: display)
+        try await until { manager.hostStreamConfig == display }
+        manager.sendInputs([WireInputEvent(kind: 2, phase: 1, buttons: 0, eventId: 0,
+                                           xNorm: 10, yNorm: 20, clientTimeUs: 0)])
+        let messages = await Task.detached { host.received(within: 1) }.value
+        XCTAssertTrue(messages.contains(.receiverReport))
+        XCTAssertTrue(messages.contains(.inputEvent))
+        XCTAssertFalse(messages.contains(.keyframeRequest))
+        XCTAssertFalse(messages.contains(.nack))
+        for _ in 0..<4 {
+            host.sendHeartbeat(config: display)
+            try await Task.sleep(for: .milliseconds(650))
+        }
+        XCTAssertEqual(manager.state, .connected, "a first frame is never due")
+        XCTAssertEqual(manager.debugState.assembledFrames, 0)
+        XCTAssertEqual(manager.debugState.decodedFrames, 0)
+        XCTAssertFalse(manager.signalLost)
+        try await until { manager.signalLost }
+        host.sendHeartbeat(config: display)
+        try await until { !manager.signalLost }
+        manager.cancel()
+        XCTAssertFalse(manager.sessionTabletMode)
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let second = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(second)
+        try await until { manager.hostInfo != nil }
+        XCTAssertFalse(manager.sessionTabletMode)
+        XCTAssertEqual(manager.state, .connecting)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until { manager.state == .connected }
+        XCTAssertNotNil(manager.videoDecoder)
+    }
+
+    func testTabletCannotForceInputWhenItWasDisabled() async throws {
+        preference("controlPC", false)
+        preference("drawingMode", false)
+        for status: HelloStatus in [.tabletNeedsInput, .ok] {
+            let host = FakeUDPHost()
+            let manager = ConnectionManager()
+            defer { manager.cancel() }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession(status: status, hostCaps: HelloAck.hostCapTablet) }.value
+            XCTAssertTrue(accepted)
+            try await until { manager.state == .disconnected }
+            XCTAssertTrue(manager.connectionError?.contains("Control PC") == true)
+            XCTAssertFalse(manager.sessionTabletMode)
+            XCTAssertFalse(manager.sessionWantsInput)
+        }
+    }
+}

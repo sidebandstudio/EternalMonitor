@@ -3218,51 +3218,50 @@ fn hevc_stream_negotiates_and_decodes() {
 #[cfg(not(windows))]
 #[test]
 fn input_relay_maps_touches_end_to_end() {
-    use eternal_host::input::{
-        desktop_pixel_to_abs, recorder, Injection, VirtualScreen, KIND_HOVER, KIND_KEY,
-        KIND_MOUSE_ABS, KIND_SCROLL, KIND_TEXT, KIND_TOUCH,
-    };
-    use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
-    // Off Windows the synthetic output is the whole virtual screen. Absolute
-    // coordinates aim at pixel centres.
-    let screen = VirtualScreen {
-        left: 0,
-        top: 0,
-        width: SYNTH_W,
-        height: SYNTH_H,
-    };
-    let (x0, y0) = desktop_pixel_to_abs(0, 0, screen);
-    let (x1, y1) = desktop_pixel_to_abs(SYNTH_W as i32 - 1, SYNTH_H as i32 - 1, screen);
+    input_relay(false);
+}
 
-    let _env = test_env();
-    init_test_tracing();
-    let _ = ffmpeg_next::init();
+/// A full supervisor and an input-capable receiver, with audio enabled on both
+/// sides. The tablet must relay the same input without ever sending media.
+#[cfg(not(windows))]
+#[test]
+fn graphics_tablet_relays_input_without_media() {
+    input_relay(true);
+}
 
-    std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{SYNTH_W}x{SYNTH_H}"));
-    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
-    std::env::remove_var("ETERNAL_DROP");
+#[cfg(not(windows))]
+fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) {
+    use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_POINTER, HOSTCAP_TABLET};
+    assert_ne!(receiver.host_caps & HOSTCAP_TABLET, 0);
+    assert_eq!(receiver.host_caps & (HOSTCAP_AUDIO | HOSTCAP_POINTER), 0);
+    assert_eq!(receiver.advertised_fps, 0);
+    let mut datagram = [0; 2048];
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        assert!(Instant::now() < deadline, "no tablet mapping");
+        receiver.maybe_report(0, 0);
+        let Ok((len, _)) = receiver.socket.recv_from(&mut datagram) else {
+            continue;
+        };
+        match parse_control(&datagram[..len])
+            .expect("unexpected media in tablet mode")
+            .1
+        {
+            ControlMessage::Pong(_) => (),
+            ControlMessage::Heartbeat(h) => {
+                let c = h.stream_config;
+                assert_eq!((c.fps, c.bitrate_bps), (0, 0));
+                if (u32::from(c.width), u32::from(c.height)) == (SYNTH_W, SYNTH_H) {
+                    return;
+                }
+            }
+            message => panic!("unexpected tablet packet: {message:?}"),
+        }
+    }
+}
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
-    shared.pairing.lock().required = false;
-    *shared.encoder_override.lock() = Some("libx264".to_string());
-    let gpu_info = GpuInfo::software_fallback();
-
-    let (supervisor_tx, supervisor_rx) = mpsc::channel();
-    let supervisor_shared = shared.clone();
-    let supervisor_tx_clone = supervisor_tx.clone();
-    let supervisor = std::thread::spawn(move || {
-        eternal_host::supervisor::run(
-            listen_port,
-            supervisor_shared,
-            gpu_info,
-            supervisor_tx_clone,
-            supervisor_rx,
-        );
-    });
-
-    let mut receiver = FakeReceiver::connect_with_caps(listen_port, FEATURE_WANTS_INPUT);
-
+#[cfg(not(windows))]
+fn wait_for_first_picture(receiver: &mut FakeReceiver) {
     // Wait for one completed frame: capture is then certainly up, which means
     // the capture geometry the relay maps through has been published.
     let deadline = Instant::now() + DEADLINE;
@@ -3289,6 +3288,76 @@ fn input_relay_maps_touches_end_to_end() {
                 break 'media;
             }
         }
+    }
+}
+
+#[cfg(not(windows))]
+fn input_relay(tablet: bool) {
+    use eternal_host::input::{
+        desktop_pixel_to_abs, recorder, Injection, VirtualScreen, KIND_HOVER, KIND_KEY,
+        KIND_MOUSE_ABS, KIND_SCROLL, KIND_TEXT, KIND_TOUCH,
+    };
+    use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
+    use std::sync::atomic::Ordering;
+    // Off Windows the synthetic output is the whole virtual screen. Absolute
+    // coordinates aim at pixel centres.
+    let screen = VirtualScreen {
+        left: 0,
+        top: 0,
+        width: SYNTH_W,
+        height: SYNTH_H,
+    };
+    let (x0, y0) = desktop_pixel_to_abs(0, 0, screen);
+    let (x1, y1) = desktop_pixel_to_abs(SYNTH_W as i32 - 1, SYNTH_H as i32 - 1, screen);
+
+    let _env = test_env();
+    init_test_tracing();
+    let _ = ffmpeg_next::init();
+
+    std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{SYNTH_W}x{SYNTH_H}"));
+    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
+    std::env::remove_var("ETERNAL_DROP");
+
+    let listen_port = free_udp_port();
+    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    shared.pairing.lock().required = false;
+    if tablet {
+        // Other tests in this process have already run video supervisors.
+        // A fresh process starts with empty capture and encoding counters.
+        *eternal_host::stats::PIPELINE_STATS.lock() = Default::default();
+        std::env::set_var("ETERNAL_AUDIO", "synthetic");
+        shared.audio_enabled.store(true, Ordering::SeqCst);
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+    }
+    *shared.encoder_override.lock() = Some("libx264".to_string());
+    let gpu_info = GpuInfo::software_fallback();
+
+    let (supervisor_tx, supervisor_rx) = mpsc::channel();
+    let supervisor_shared = shared.clone();
+    let supervisor_tx_clone = supervisor_tx.clone();
+    let supervisor = std::thread::spawn(move || {
+        eternal_host::supervisor::run(
+            listen_port,
+            supervisor_shared,
+            gpu_info,
+            supervisor_tx_clone,
+            supervisor_rx,
+        );
+    });
+
+    let features = if tablet {
+        use eternal_wire::v2::control::{
+            FEATURE_DRAWS_POINTER, FEATURE_TABLET, FEATURE_WANTS_AUDIO,
+        };
+        FEATURE_WANTS_INPUT | FEATURE_TABLET | FEATURE_WANTS_AUDIO | FEATURE_DRAWS_POINTER
+    } else {
+        FEATURE_WANTS_INPUT
+    };
+    let mut receiver = FakeReceiver::connect_with_caps(listen_port, features);
+    if tablet {
+        wait_for_tablet_mapping(&mut receiver);
+    } else {
+        wait_for_first_picture(&mut receiver);
     }
 
     let _ = recorder::take(); // start the assertion window clean
@@ -3477,6 +3546,47 @@ fn input_relay_maps_touches_end_to_end() {
         ]
     );
 
+    if tablet {
+        // Keep receiving through a second heartbeat after input. No capture,
+        // audio, cursor images or encoder should have started with the stroke.
+        wait_for_tablet_mapping(&mut receiver);
+        {
+            let stats = eternal_host::stats::PIPELINE_STATS.lock();
+            assert_eq!(
+                (stats.capture_frame_count, stats.encode_frame_count),
+                (0, 0)
+            );
+        }
+        // A change back to Mirror must not start video for the tablet's
+        // session. That iPad first gets a goodbye, then reconnects.
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        supervisor_tx.send(SupervisorCommand::RestartIfOn).unwrap();
+        let deadline = Instant::now() + DEADLINE;
+        let mut buf = [0; 2048];
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "no goodbye on leaving tablet mode"
+            );
+            let Ok((len, _)) = receiver.socket.recv_from(&mut buf) else {
+                continue;
+            };
+            let (header, message) = parse_control(&buf[..len]).expect("media before reconnect");
+            if let ControlMessage::Bye(reason) = message {
+                assert_eq!(header.session_id, receiver.session_id);
+                assert_eq!(reason, ByeReason::Error);
+                break;
+            }
+        }
+        let mut mirror =
+            FakeReceiver::connect_as(listen_port, CAP_DECODE_H264, features, 0, 0xE2E0_0002);
+        assert_ne!(mirror.session_id, receiver.session_id);
+        assert_eq!(
+            mirror.host_caps & eternal_wire::v2::control::HOSTCAP_TABLET,
+            0
+        );
+        wait_for_first_picture(&mut mirror);
+    }
     shared.stop();
     supervisor_tx
         .send(SupervisorCommand::Shutdown)

@@ -276,6 +276,8 @@ struct Hello2: Equatable {
     /// This app understands the goodbyes a PC sends as it goes to sleep or
     /// shuts down. Older apps drop a goodbye they can't read.
     static let featurePowerBye: UInt16 = 1 << 7
+    /// Understands input-only sessions. Input still requires featureWantsInput.
+    static let featureTablet: UInt16 = 1 << 8
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -309,6 +311,7 @@ enum HelloStatus: UInt8 {
     case restarting = 7
     /// or it stopped after repeated errors (`HelloAck.reason` says why).
     case failed = 8
+    case tabletNeedsInput = 9
 
     /// The PC is there and may stream again: keep asking.
     var pcNotStreaming: Bool { self == .stopped || self == .restarting || self == .failed }
@@ -335,6 +338,8 @@ struct HelloAck: Equatable {
     /// The PC answers a GapLoss request at once when it names a frame from
     /// the PC's last recovery keyframe on (`ControlChannel.sendKeyframeRequest`).
     static let hostCapKeyframePerLoss: UInt16 = 1 << 8
+    /// Input only. The stream dimensions describe the mapped monitor.
+    static let hostCapTablet: UInt16 = 1 << 9
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32

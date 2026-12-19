@@ -280,7 +280,15 @@ impl AnalyzerApp {
                     tr("The iPad is an extra screen next to your main one."),
                 ),
             ] {
-                if widgets::choice_card(ui, second == option, title, description, size).clicked() {
+                if widgets::choice_card(
+                    ui,
+                    !self.tablet_mode() && second == option,
+                    title,
+                    description,
+                    size,
+                )
+                .clicked()
+                {
                     choice = Some(option);
                 }
             }
