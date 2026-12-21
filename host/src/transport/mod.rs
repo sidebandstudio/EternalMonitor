@@ -14,6 +14,7 @@ pub mod pointer;
 pub mod retransmit;
 pub mod session;
 pub mod standby;
+mod tablet;
 pub mod usb;
 pub mod usbmuxd;
 
@@ -33,7 +34,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::second_screen;
-use crate::control::{CaptureTarget, SharedControl, SupervisorCommand, VddStatus};
+use crate::control::{SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
@@ -263,7 +264,21 @@ impl ConfigSource for SharedConfigSource<'_> {
         self.stream_epoch
     }
 
+    fn tablet_mode(&self) -> bool {
+        self.shared.tablet_mode
+    }
+
     fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
+        if self.tablet_mode() {
+            let mapped = *self.shared.capture_geometry.lock();
+            return eternal_wire::v2::control::StreamConfig {
+                // The iPad names it in every event (see `InputEvent`).
+                stream_epoch: self.shared.tablet_mapping.load(Ordering::SeqCst),
+                width: mapped.map_or(0, |g| g.width.min(u16::MAX.into()) as u16),
+                height: mapped.map_or(0, |g| g.height.min(u16::MAX.into()) as u16),
+                ..Default::default()
+            };
+        }
         let (width, height, codec, software) = {
             let stats = PIPELINE_STATS.lock();
             let (w, h) = stats.capture_resolution;
@@ -298,10 +313,12 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn notice(&self) -> u8 {
-        use crate::control::{CaptureTarget, VddStatus};
+        use crate::control::VddStatus;
+        if self.tablet_mode() {
+            return eternal_wire::v2::control::NOTICE_NONE;
+        }
         let block = *self.shared.capture_block.lock();
-        let second_screen_failed = *self.shared.capture_target.lock()
-            == CaptureTarget::VirtualExtended
+        let second_screen_failed = self.shared.second_screen_chosen()
             && matches!(
                 *self.shared.vdd_status.lock(),
                 VddStatus::Failed | VddStatus::TaskFailed
@@ -315,7 +332,7 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn needs_windows_11(&self) -> bool {
-        second_screen::windows_notice(self.shared, Instant::now())
+        !self.tablet_mode() && second_screen::windows_notice(self.shared, Instant::now())
     }
 
     fn host_caps(&self) -> u16 {
@@ -326,14 +343,18 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        let input = if self.pen_available {
+            eternal_wire::v2::control::HOSTCAP_PEN
+        } else {
+            0
+        };
+        if self.tablet_mode() {
+            return input | usb;
+        }
         numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
-            | if self.pen_available {
-                eternal_wire::v2::control::HOSTCAP_PEN
-            } else {
-                0
-            }
+            | input
             | usb
             | if crate::audio::codec_available() {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
@@ -448,9 +469,13 @@ pub async fn start_sender(
         .lock()
         .set_target_addr(shared.target_addr.lock().to_string());
 
-    let input = shared
-        .input
-        .begin(std::sync::Arc::clone(&shared.capture_geometry));
+    let input = if shared.tablet_mode {
+        shared.input.begin_tablet()
+    } else {
+        shared
+            .input
+            .begin(std::sync::Arc::clone(&shared.capture_geometry))
+    };
     let config = SharedConfigSource {
         shared: &shared,
         stream_epoch,
@@ -499,9 +524,12 @@ pub async fn start_sender(
     // The loop goes on until `running` goes false, so a goodbye the
     // supervisor leaves on hearing that report (the storm brake) still goes
     // out.
-    let mut video_open = true;
+    let mut video_open = !shared.tablet_mode;
+    let mut display_updates = tablet::observe(&shared)?;
 
     let mut state = LoopState {
+        tablet_display: None,
+        tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
         fault,
         input,
@@ -533,11 +561,22 @@ pub async fn start_sender(
         tokio::time::interval_at(tokio::time::Instant::now() + NETWORK_CHECK, NETWORK_CHECK);
     network_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pointer_budget = Deadline::new("pointer-budget")?;
+    let mut told_mapping = None;
 
     loop {
+        if shared.tablet_mode {
+            // The iPad can't draw on a new mapping before it knows of it.
+            let mapped = shared.capture_geometry.lock().is_some();
+            let mapping = (shared.tablet_mapping.load(Ordering::SeqCst), mapped);
+            if told_mapping.replace(mapping) != Some(mapping) {
+                heartbeat.reset_immediately();
+            }
+        }
         // Tokio's timer can wake 15 ms late on Windows, longer than a frame
         // budget: the budget's end waits on a high-resolution timer.
-        let pointer_repeat = {
+        let pointer_repeat = if shared.tablet_mode {
+            None
+        } else {
             let (shape, position) = pointer_latest(&shared);
             let budget = crate::capture::frame_budget_for(shared.effective_fps());
             pointer_budget.arm(state.pointer.budget_end(
@@ -560,6 +599,12 @@ pub async fn start_sender(
                     let _ = links.send_to(&datagram, destination).await;
                 }
             }
+            Some(reading) = display_updates.recv(), if shared.tablet_mode => {
+                // Let go of a display that went away before mapping the next.
+                state.update_tablet_mapping(&shared);
+                state.tablet_display = Some(reading);
+                state.update_tablet_mapping(&shared);
+            }
             _ = heartbeat.tick() => {
                 state.pointer.refresh(now());
                 beat.mark(Phase::Tick);
@@ -581,7 +626,11 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 links.update_stats();
                 links.congestion.lock().settle(now());
-                ease_congestion(&links, &mut state, &shared, &config).await;
+                if shared.tablet_mode {
+                    state.update_tablet_mapping(&shared);
+                } else {
+                    ease_congestion(&links, &mut state, &shared, &config).await;
+                }
                 if !shared.running.load(Ordering::SeqCst) {
                     info!("Transport loop stopping on running=false");
                     break;
@@ -635,7 +684,7 @@ pub async fn start_sender(
             }
 
             // Before video: a position is small and the iPad draws it at once.
-            _ = shared.pointer.changed() => {
+            _ = shared.pointer.changed(), if !shared.tablet_mode => {
                 beat.mark(Phase::Pointer);
                 send_pointer(&mut state.pointer, &links, &shared).await;
             }
@@ -647,7 +696,7 @@ pub async fn start_sender(
                 beat.mark(Phase::Pointer);
                 send_pointer(&mut state.pointer, &links, &shared).await;
             }
-            Some(packet) = audio_rx.recv() => {
+            Some(packet) = audio_rx.recv(), if !shared.tablet_mode => {
                 beat.mark(Phase::Audio);
                 audio_sender.send(packet, &links, &shared, stream_epoch).await;
             }
@@ -1096,6 +1145,8 @@ async fn repair_while_pacing(
 
 /// What the transport loop keeps that the session's decisions change.
 struct LoopState {
+    tablet_display: Option<tablet::Reading>,
+    tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
     fault: FaultInjector,
     /// Hands input to Windows on its own thread: Windows' input calls can
@@ -1103,6 +1154,20 @@ struct LoopState {
     input: crate::input::Injector,
     abr: AbrController,
     pointer: pointer::PointerSender,
+}
+
+impl LoopState {
+    fn update_tablet_mapping(
+        &self,
+        shared: &SharedControl,
+    ) -> Option<crate::input::CaptureGeometry> {
+        tablet::apply(
+            self.tablet_display.as_ref(),
+            &crate::input::monitors(),
+            shared,
+            &self.input,
+        )
+    }
 }
 
 /// A new pipeline generation is listening
@@ -1165,11 +1230,36 @@ async fn act(
     }
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
-        if let Some(geometry) = *shared.capture_geometry.lock() {
+        // A click on Map to, or an unplugged monitor, can precede the next
+        // liveness tick. Don't send the user's stroke to the wrong screen in
+        // that window.
+        if shared.tablet_mode {
+            let geometry = state.update_tablet_mapping(shared);
+            let mapping = shared.tablet_mapping.load(Ordering::SeqCst);
+            let pass = state.tablet_gate.pass(session_id, mapping, &event);
+            if matches!(pass, tablet::Pass::Release | tablet::Pass::AfterRelease) {
+                state.input.reset();
+            }
+            if matches!(pass, tablet::Pass::Relay | tablet::Pass::AfterRelease) {
+                if let (Some(geometry), Some(reading)) = (geometry, &state.tablet_display) {
+                    state.input.relay_over(
+                        std::sync::Arc::clone(&reading.monitors),
+                        session_id,
+                        event,
+                        geometry,
+                        actions.input_late,
+                    );
+                }
+            }
+        } else if let Some(geometry) = *shared.capture_geometry.lock() {
             state
                 .input
                 .relay(session_id, event, geometry, actions.input_late);
         }
+    }
+    if shared.tablet_mode {
+        execute_actions(actions, links, shared, supervisor).await;
+        return;
     }
     if actions.force_idr || actions.new_target.is_some() {
         state.pointer.keyframe(now());
@@ -1393,7 +1483,7 @@ async fn execute_actions(
             stats.set_target_addr(target.to_string());
             stats.reset_connection_stats();
         }
-        if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
+        if shared.second_screen_chosen() && !shared.tablet_mode {
             second_screen::note_connected(shared, now());
         }
     }
@@ -1422,7 +1512,7 @@ async fn execute_actions(
         // The managed virtual display outlives its viewer by a grace period,
         // so a quick reconnect finds it, and a start in progress finishes.
         // `second_screen::next_step` turns it off once the grace period ends.
-        if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
+        if shared.second_screen_chosen() {
             match *shared.vdd_status.lock() {
                 VddStatus::Active => info!(
                     grace_s = second_screen::RELEASE_GRACE.as_secs(),
@@ -1484,6 +1574,7 @@ async fn execute_actions(
 
 #[cfg(test)]
 mod tests {
+    use crate::control::CaptureTarget;
 
     #[test]
     fn a_new_session_starts_with_a_keyframe_captured_after_it_began() {
@@ -1813,6 +1904,8 @@ mod tests {
 
     fn loop_state() -> LoopState {
         LoopState {
+            tablet_display: None,
+            tablet_gate: Default::default(),
             retransmit_ring: RetransmitRing::default(),
             fault: FaultInjector::new(0.0, 0.0, Duration::ZERO),
             input: crate::input::InputThread::default().begin(Default::default()),

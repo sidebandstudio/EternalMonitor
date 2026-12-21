@@ -69,6 +69,9 @@ If EternalMonitor is useful to you, a star helps other people find it.
 - **Apple Pencil as a real pen.** Windows receives Windows Ink pressure and tilt,
   and the pen lands under the tip on any monitor layout. Drawing mode ignores your
   palm on the canvas, and Clip Studio Paint works with its Tablet PC setting.
+- **[Graphics tablet](SETUP.md#use-the-ipad-as-a-graphics-tablet-optional)** (in development).
+  Draw on the iPad while watching your PC monitor. Map the active area to a
+  display and optionally blank the iPad screen. Video and audio stay off.
 - **Touch, keyboard and pointer.** Tap to click, drag, scroll with two fingers and
   hold to right-click. Hardware keyboards, trackpads and mice work too, with
   sticky modifiers and middle-click.

@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "الشاشة الثانية غير متاحة. يتم عكس الشاشة بدلاً منها.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "يظل iPad متصلاً عند إغلاق النافذة. انقر بزر الماوس الأيمن على أيقونة منطقة الإعلام للتحكم في البث أو الخروج.",
   "EternalMonitor is still running": "لا يزال EternalMonitor قيد التشغيل",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "يظل iPad متصلاً. انقر على الأيقونة قرب الساعة لفتح النافذة. انقر بزر الماوس الأيمن للتحكم في البث أو الخروج."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "يظل iPad متصلاً. انقر على الأيقونة قرب الساعة لفتح النافذة. انقر بزر الماوس الأيمن للتحكم في البث أو الخروج.",
+  "Graphics tablet": "لوح رسم",
+  "Connected to {device}": "متصل بـ {device}",
+  "Input only": "إدخال فقط",
+  "Main display": "الشاشة الرئيسية",
+  "Map to": "شاشة التحكم",
+  "Map tablet to": "شاشة لوح الرسم",
+  "Choose the display your iPad controls.": "اختر الشاشة التي تتحكم بها من iPad.",
+  "Round-trip time": "زمن الذهاب والإياب",
+  "Draw on the iPad and watch this display. Video and audio are off.": "ارسم على iPad وانظر إلى هذه الشاشة. الفيديو والصوت متوقفان.",
+  "Adjust the active area or blank the screen on your iPad.": "اضبط مساحة الرسم أو اجعل الشاشة سوداء على iPad.",
+  "Mapped display": "الشاشة المحددة",
+  "Your iPad is connected by cable.": "جهاز iPad متصل بكابل.",
+  "Graphics tablet sends input only. Video and audio are off.": "يرسل لوح الرسم الإدخال فقط. الفيديو والصوت متوقفان."
 }

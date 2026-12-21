@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "Second screen unavailable. Mirroring instead.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.",
   "EternalMonitor is still running": "EternalMonitor is still running",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.",
+  "Graphics tablet": "Graphics tablet",
+  "Connected to {device}": "Connected to {device}",
+  "Input only": "Input only",
+  "Main display": "Main display",
+  "Map to": "Map to",
+  "Map tablet to": "Map tablet to",
+  "Choose the display your iPad controls.": "Choose the display your iPad controls.",
+  "Round-trip time": "Round-trip time",
+  "Draw on the iPad and watch this display. Video and audio are off.": "Draw on the iPad and watch this display. Video and audio are off.",
+  "Adjust the active area or blank the screen on your iPad.": "Adjust the active area or blank the screen on your iPad.",
+  "Mapped display": "Mapped display",
+  "Your iPad is connected by cable.": "Your iPad is connected by cable.",
+  "Graphics tablet sends input only. Video and audio are off.": "Graphics tablet sends input only. Video and audio are off."
 }

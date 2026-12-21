@@ -796,7 +796,9 @@ impl State {
 /// every caller locks them in.
 pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
     note_cause(shared);
-    let selected = *shared.capture_target.lock() == CaptureTarget::VirtualExtended;
+    // A tablet generation has no stream to move onto the display, even while
+    // the restart that brings Second screen back is on its way.
+    let selected = shared.second_screen_chosen() && !shared.tablet_mode;
     let connected = shared.client_heard();
     let blocked = mirror_blocked_now(shared, |status, state| {
         state.decides_on_mirror(selected, status, connected, now)
@@ -1346,7 +1348,10 @@ fn listed(shared: &SharedControl, driver: &impl Driver) -> Vec<OutputInfo> {
 #[cfg(any(windows, test, debug_assertions))]
 fn note_attached_if_selected(shared: &SharedControl, device_name: String) -> bool {
     let mode = shared.capture_target.lock();
-    if *mode != CaptureTarget::VirtualExtended || quitting(shared) {
+    let tablet = shared
+        .tablet_requested
+        .load(std::sync::atomic::Ordering::SeqCst);
+    if *mode != CaptureTarget::VirtualExtended || tablet || quitting(shared) {
         return false;
     }
     note_attached(shared, device_name);
@@ -2196,11 +2201,7 @@ fn identified_output(
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Duration) {
     let _exit = AttachExit(shared);
-    let selected = || {
-        *shared.capture_target.lock() == CaptureTarget::VirtualExtended
-            && !quitting(shared)
-            && !ending_queued(shared)
-    };
+    let selected = || shared.second_screen_chosen() && !quitting(shared) && !ending_queued(shared);
     if !selected() {
         return;
     }
@@ -2592,7 +2593,7 @@ fn streaming_on_it(shared: &SharedControl) -> bool {
     let calm = state.failure.is_none() && !state.release_requested && !state.attaching;
     drop(state);
     calm && !quitting
-        && *shared.capture_target.lock() == CaptureTarget::VirtualExtended
+        && shared.second_screen_chosen()
         && shared.vdd_output.lock().is_some()
         && *shared.vdd_status.lock() == VddStatus::Active
         && shared.client_connected()
@@ -2642,7 +2643,7 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver) {
 /// the loaded modes lack: the driver is turned off and on, through a start.
 #[cfg(any(windows, test, debug_assertions))]
 fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Duration) {
-    let selected = *shared.capture_target.lock() == CaptureTarget::VirtualExtended;
+    let selected = shared.second_screen_chosen();
     if !selected
         || quitting(shared)
         || !shared.client_connected()
@@ -2877,10 +2878,7 @@ fn disable(shared: &SharedControl, driver: &impl Driver) {
 /// the status after asking for this.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn release(shared: &SharedControl, driver: &impl Driver) {
-    let wanted = || {
-        *shared.capture_target.lock() == CaptureTarget::VirtualExtended
-            && shared.second_screen.lock().attaching
-    };
+    let wanted = || shared.second_screen_chosen() && shared.second_screen.lock().attaching;
     if !needs_release(shared) || wanted() {
         return;
     }
@@ -5220,6 +5218,53 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
         assert!(toggles.lock().is_empty());
         shut_down(&shared);
+    }
+
+    /// Graphics tablet keeps the streaming choice for later, and still ends
+    /// the second screen as choosing Mirror does.
+    #[test]
+    fn choosing_the_tablet_ends_the_second_screen() {
+        use std::sync::atomic::Ordering::SeqCst;
+        // During a start: the display is never turned on for the tablet.
+        let shared = second_screen_selected();
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let (entered, go, toggles) = spawn_gated_worker(&shared, true, false);
+        send(&shared, Command::Attach);
+        assert_eq!(entered.recv_timeout(Duration::from_secs(5)), Ok("prepare"));
+        shared.tablet_requested.store(true, SeqCst);
+        go.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shared.second_screen.lock().attaching && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!shared.second_screen.lock().attaching);
+        assert!(toggles.lock().is_empty());
+        assert!(!note_attached_if_selected(&shared, "virtual".into()));
+        shut_down(&shared);
+
+        // During its first-picture check: the check doesn't wait, expired,
+        // for the next second screen.
+        let mut shared = second_screen_selected();
+        connect_viewer(&shared);
+        let start = Instant::now();
+        *shared.vdd_status.lock() = VddStatus::Active;
+        start_proving(&shared, 1, start);
+        assert!(proving(&shared));
+        shared.tablet_requested.store(true, SeqCst);
+        assert_eq!(next_step(&shared, start), Step::Nothing);
+        assert!(!proving(&shared));
+
+        // Second screen again: its own generation starts it, not the
+        // tablet's last ticks.
+        *shared.vdd_status.lock() = VddStatus::WaitingForClient;
+        shared.tablet_mode = true;
+        shared.tablet_requested.store(false, SeqCst);
+        let later = start + PROVE_TIMEOUT * 2;
+        assert_eq!(next_step(&shared, later), Step::Nothing);
+        shared.tablet_mode = false;
+        assert_eq!(take_unproven(&shared, later), None);
+        assert_eq!(next_step(&shared, later), Step::Attach);
     }
 
     /// Review round 2, defect 3: quitting turned the display off while the

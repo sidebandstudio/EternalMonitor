@@ -1506,6 +1506,7 @@ pub fn run_capture_stage(
     let result = recovery::run_until_unblocked(
         &shared,
         |frame_number| {
+            hold_for_tablet(&shared, generation);
             let result = run_platform_loop(&guard.0, shared.clone(), generation, frame_number);
             if let Err(error) = &result {
                 note_stage_error(&shared, generation, error.as_ref());
@@ -1519,6 +1520,18 @@ pub fn run_capture_stage(
         },
     );
     stage_exit(result, stopping(&shared, generation))
+}
+
+/// A graphics tablet shares no picture. Once it is chosen, open no display
+/// again while the restart that ends this stream is on its way.
+fn hold_for_tablet(shared: &SharedControl, generation: u64) {
+    while shared
+        .tablet_requested
+        .load(std::sync::atomic::Ordering::SeqCst)
+        && !stopping(shared, generation)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The stream is stopping, or a newer generation has replaced this one.

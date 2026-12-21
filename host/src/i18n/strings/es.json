@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "Segunda pantalla no disponible. Se duplica la pantalla.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "Al cerrar la ventana, el iPad sigue conectado. Haz clic derecho en el icono de la bandeja del sistema para controlar la transmisión o salir.",
   "EternalMonitor is still running": "EternalMonitor sigue en ejecución",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "El iPad sigue conectado. Haz clic en el icono junto al reloj para abrir la ventana. Haz clic derecho para controlar la transmisión o salir."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "El iPad sigue conectado. Haz clic en el icono junto al reloj para abrir la ventana. Haz clic derecho para controlar la transmisión o salir.",
+  "Graphics tablet": "Tableta gráfica",
+  "Connected to {device}": "Conectado a {device}",
+  "Input only": "Solo entrada",
+  "Main display": "Pantalla principal",
+  "Map to": "Asignar a",
+  "Map tablet to": "Asignar la tableta a",
+  "Choose the display your iPad controls.": "Elige la pantalla que controlas con el iPad.",
+  "Round-trip time": "Tiempo de ida y vuelta",
+  "Draw on the iPad and watch this display. Video and audio are off.": "Dibuja en el iPad mientras miras esta pantalla. El vídeo y el audio están desactivados.",
+  "Adjust the active area or blank the screen on your iPad.": "Ajusta el área activa o pon la pantalla en negro en el iPad.",
+  "Mapped display": "Pantalla asignada",
+  "Your iPad is connected by cable.": "El iPad está conectado por cable.",
+  "Graphics tablet sends input only. Video and audio are off.": "La tableta gráfica solo envía datos de entrada. El vídeo y el audio están desactivados."
 }

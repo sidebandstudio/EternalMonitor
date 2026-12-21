@@ -5,6 +5,36 @@ Apple Pencil input uses the native Windows Ink pen API on Windows 10 version
 events. The host does not send a second mouse click for the same Pencil event.
 Windows may promote pen input to mouse messages for applications that request it.
 
+## Graphics tablet sessions
+
+[Graphics tablet](../SETUP.md#use-the-ipad-as-a-graphics-tablet-optional)
+uses absolute coordinates on one Windows monitor. The iPad normalizes samples
+inside the active rectangle, including coalesced Pencil samples. A contact
+must start inside the rectangle. A drag that crosses an edge stays at that
+edge until it returns or lifts. Pencil mode ignores fingers on the drawing
+surface. Finger mode sends absolute mouse events. On a PC without Windows
+pen injection, Pencil also controls the mouse without pressure or tilt.
+
+The host samples monitor bounds without opening desktop duplication. If
+the selected monitor disappears, its mapping goes stale or its bounds
+change, the host releases held input. A missing named monitor never falls
+back to another screen. The iPad learns the monitor size from the handshake
+and subsequent heartbeats. Zero dimensions pause the pad.
+
+The iPad advertises `FEATURE_TABLET` (bit 8) in HELLO2. A PC set to Graphics
+tablet accepts only an authenticated client offering both this feature and
+`FEATURE_WANTS_INPUT`. A client without tablet support gets the existing
+version response. A tablet-aware client without input permission gets
+`TabletNeedsInput` (status 9). Only an accepted HELLO_ACK with
+`HOSTCAP_TABLET` (bit 9) enters this mode. A PC that ignores the feature
+continues to send video as usual. Switching between video and input-only
+sessions requires a new handshake.
+
+Pairing, liveness checks, receiver reports and input use the existing Wi-Fi
+or USB transport. The host skips capture, audio and encoding. It sends no
+independent pointer stream. The iPad enters the tablet surface without
+waiting for a first frame and keeps its media receiver closed.
+
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.

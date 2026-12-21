@@ -16,7 +16,7 @@ use tracing::info;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, CAPTURE_VIRTUAL_SENTINEL};
+use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
 use crate::transport::link::LinkId;
 
@@ -67,12 +67,16 @@ fn windows() -> Option<String> {
 
 /// What "Include app and PC details" adds. The iPad is described by its
 /// screen; its name, the PC's name and every address stay out.
-pub(super) fn details(second_screen: bool, client: &ClientSnapshot) -> feedback::Details {
+pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::Details {
     feedback::Details {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         windows: windows(),
         graphics: graphics().to_vec(),
-        second_screen,
+        mode: match mode {
+            ScreenMode::Mirror => "Mirror",
+            ScreenMode::Second => "Second screen",
+            ScreenMode::Tablet => "Graphics tablet",
+        },
         ipad: client.info.as_ref().map(|info| feedback::Ipad {
             usb: client
                 .peer
@@ -133,10 +137,7 @@ impl AnalyzerApp {
         let Some(mut draft) = self.feedback.take() else {
             return;
         };
-        let details = details(
-            self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL,
-            client,
-        );
+        let details = details(self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))

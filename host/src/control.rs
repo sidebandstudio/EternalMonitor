@@ -42,6 +42,15 @@ pub struct SharedControl {
     /// Which display output the capture loop should duplicate, applied on next pipeline
     /// restart. `PrimaryAuto` mirrors the primary monitor (today's behavior).
     pub capture_target: Arc<Mutex<CaptureTarget>>,
+    /// The UI can request a switch, but only a new generation can change
+    /// the kind of session this transport accepts.
+    pub tablet_requested: Arc<AtomicBool>,
+    /// The display a graphics tablet maps to. Apart from `capture_target`:
+    /// choosing where to draw must not change which screen is shared.
+    pub tablet_target: Arc<Mutex<CaptureTarget>>,
+    /// Numbers each mapping the tablet gets, across stream restarts.
+    pub(crate) tablet_mapping: Arc<AtomicU32>,
+    pub(crate) tablet_mode: bool,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
     pub vdd_status: Arc<Mutex<VddStatus>>,
@@ -222,6 +231,10 @@ impl SharedControl {
             encoder_override: Arc::new(Mutex::new(None)),
             wake_adapter: Arc::new(Mutex::new(None)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_requested: Arc::new(AtomicBool::new(false)),
+            tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_mapping: Arc::new(AtomicU32::new(0)),
+            tablet_mode: false,
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             capture_block: Arc::new(Mutex::new(None)),
@@ -268,6 +281,13 @@ impl SharedControl {
             self.target_fps.load(Ordering::SeqCst),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
+    }
+
+    /// Second screen is the chosen mode. `capture_target` alone doesn't say
+    /// so: it keeps the last streaming choice while the iPad is a tablet.
+    pub(crate) fn second_screen_chosen(&self) -> bool {
+        *self.capture_target.lock() == CaptureTarget::VirtualExtended
+            && !self.tablet_requested.load(Ordering::SeqCst)
     }
 
     /// Is a client actually watching? Protocol v2 makes the session the only

@@ -230,7 +230,7 @@ pub(super) unsafe fn system_menu(hwnd: HWND, location: WPARAM, view: &TraySnapsh
             if view.action(button).is_none() {
                 style |= MF_GRAYED;
             }
-            if button == view.checked_mode() {
+            if !view.tablet && button == view.checked_mode() {
                 style |= MF_CHECKED;
             }
             let label = match button {
@@ -486,6 +486,7 @@ fn renders_transitions_with_no_subtitle() {
             state: StreamState::Starting,
             attempt: 1,
             second: false,
+            tablet: false,
             vdd: VddStatus::Inactive,
             device: String::new(),
             link: "USB",

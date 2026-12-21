@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 49,
+            Self.vectors.count, 52,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -65,6 +65,27 @@ final class WireProtocolGoldenTests: XCTestCase {
         five[16 + 1 + 16 + 2] = 5
         XCTAssertNil(Wire.parseControl(five))
         XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: message), answer)
+    }
+
+    func testTabletNegotiation() throws {
+        let offer = try vector("hello2_tablet")
+        let accepted = try vector("hello_ack_tablet")
+        let refused = try vector("hello_ack_tablet_needs_input")
+        for data in [offer, accepted, refused] {
+            let (header, message) = try XCTUnwrap(Wire.parseControl(data))
+            XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data)
+        }
+        guard case .hello2(let hello) = Wire.parseControl(offer)?.message,
+              case .helloAck(let ack) = Wire.parseControl(accepted)?.message,
+              case .helloAck(let noInput) = Wire.parseControl(refused)?.message else {
+            return XCTFail("Unexpected tablet handshake")
+        }
+        XCTAssertEqual(hello.featureCaps, Hello2.featureWantsInput | Hello2.featureStandbyStatus | Hello2.featureTablet)
+        XCTAssertEqual(ack.hostCaps, HelloAck.hostCapTablet | HelloAck.hostCapPen)
+        XCTAssertEqual(ack.streamConfig, StreamConfig(streamEpoch: 3, width: 2560, height: 1440))
+        XCTAssertEqual(noInput.status, .tabletNeedsInput)
+        XCTAssertEqual(noInput.sessionId, 0)
+        XCTAssertEqual(noInput.authToken, Data(repeating: 0, count: 16))
     }
 
     func testPairingRejectionVectors() throws {
@@ -118,10 +139,10 @@ final class WireProtocolGoldenTests: XCTestCase {
     /// `featureStandbyStatus`.
     func testAnUnknownStatusIsDroppedLikeALostAck() throws {
         var data = try vector("hello_ack_busy")
-        data[16] = 9
+        data[16] = 10
         XCTAssertNil(Wire.parseControl(data))
         XCTAssertEqual(Hello2.featureStandbyStatus, 1 << 3)
-        for status: HelloStatus in [.ok, .busy, .versionUnsupported, .error, .unauthorized, .rateLimited] {
+        for status: HelloStatus in [.ok, .busy, .versionUnsupported, .error, .unauthorized, .rateLimited, .tabletNeedsInput] {
             XCTAssertFalse(status.pcNotStreaming, "\(status)")
         }
     }

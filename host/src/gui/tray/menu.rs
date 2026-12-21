@@ -40,6 +40,7 @@ pub(super) struct TraySnapshot {
     pub state: StreamState,
     pub attempt: u64,
     pub second: bool,
+    pub tablet: bool,
     pub vdd: VddStatus,
     pub device: String,
     pub link: &'static str,
@@ -100,6 +101,7 @@ impl TraySnapshot {
     pub fn detail(&self) -> String {
         use StreamState::*;
         match self.state {
+            Streaming if self.tablet => format!("{} · {}", label("Graphics tablet"), self.link),
             Streaming => format!("{} · {} · {} fps", label("Streaming"), self.link, self.fps),
             Paused => format!("{} · {}", label("Paused"), self.link),
             Ready => label("Waiting for an iPad").into(),
@@ -131,7 +133,11 @@ impl TraySnapshot {
             "EternalMonitor",
             self.title(),
             &detail,
-            self.caption(self.checked_mode()),
+            if self.tablet {
+                label("Graphics tablet")
+            } else {
+                self.caption(self.checked_mode())
+            },
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -140,6 +146,9 @@ impl TraySnapshot {
     }
 
     pub fn hint(&self) -> String {
+        if self.tablet {
+            return format!("{} · {}", label("Graphics tablet"), label("Input only"));
+        }
         if self.mirroring_instead() {
             return if matches!(self.vdd, VddStatus::Failed | VddStatus::TaskFailed) {
                 label("Second screen unavailable. Mirroring instead.")
@@ -215,6 +224,7 @@ mod tests {
             state,
             attempt: 41,
             second: false,
+            tablet: false,
             vdd: VddStatus::Inactive,
             device: "iPad Pro".into(),
             link: "USB",
