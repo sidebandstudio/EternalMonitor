@@ -106,7 +106,7 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -439,6 +439,8 @@ final class ConnectionManager: ObservableObject {
         if reason == .busy {
             cableBusyInARow += 1
             wait = timing.cableBusyHoldSeconds(cableBusyInARow)
+        } else if reason == .tabletNeedsInput {
+            wait = CableHold.tabletSeconds
         }
         let hold = CableHold(reason: reason, until: wait.map { now().addingTimeInterval($0) })
         endCableHold()
@@ -477,6 +479,21 @@ final class ConnectionManager: ObservableObject {
     /// Relay one input event to the host (hot path — the channel hops to its
     /// own queue; dropped silently when no session is up).
     private var inputSequence = InputEventSequencer()
+    #if DEBUG
+    func previewTablet(display: StreamConfig) {
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
+            heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
+            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen, authToken: Data())
+        hostStreamConfig = display
+        sessionWantsInput = true
+        transportMode = "USB"
+        state = .connected
+    }
+    #endif
+
+    var sessionTabletMode: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
+    }
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
     }
@@ -615,6 +632,33 @@ final class ConnectionManager: ObservableObject {
             return
         }
         startAttempt(target)
+    }
+
+    /// A video session is ready on its first decoded frame. An input-only
+    /// session is ready as soon as its PC and pairing have been checked.
+    private func finishConnecting(_ normalizedHost: String, port: UInt16, isUSB: Bool, pairingAddress: String) {
+        timeoutTask?.cancel()
+        noPictureStreak = NoPictureStreak()
+        endPCReturn()
+        state = .connected
+        streamingSince = Date()
+        // A reconnect attempt that streams ends its cycle.
+        endReconnectCycle()
+        transportMode = isUSB ? "USB" : "WiFi"
+        UIApplication.shared.isIdleTimerDisabled =
+            UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        var saved = true
+        if let move = attemptMove {
+            saved = savedMove(move, to: (normalizedHost, port), pairingAddress: pairingAddress)
+        } else {
+            RecentConnectionStore.shared.add(host: isUSB ? (hostInfo?.hostName ?? "USB host") : normalizedHost,
+                port: port, isUSB: isUSB, name: hostInfo?.hostName,
+                found: foundAddresses.contains(pairingAddress))
+        }
+        if !isUSB && saved {
+            UserDefaults.standard.set(normalizedHost, forKey: "lastHost")
+            UserDefaults.standard.set(Int(port), forKey: "lastPort")
+        }
     }
 
     /// Starts one attempt. The reconnect cycle calls this directly, so its
@@ -764,31 +808,8 @@ final class ConnectionManager: ObservableObject {
                     self.endNoVideoStep("video")
                     self.noVideoFallback = nil
                     self.settleMediaSize()
-                    self.timeoutTask?.cancel()
-                    self.noPictureStreak = NoPictureStreak()
-                    self.endPCReturn()
-                    self.state = .connected
-                    self.streamingSince = Date()
-                    // A reconnect attempt that streams ends its cycle.
-                    self.endReconnectCycle()
-                    self.transportMode = isUSB ? "USB" : "WiFi"
-                    // Streaming is a passive activity — keep the iPad from
-                    // dimming mid-session unless the user opted out.
-                    UIApplication.shared.isIdleTimerDisabled =
-                        UserDefaults.standard.flag(forKey: "keepScreenAwake")
+                    self.finishConnecting(normalizedHost, port: port, isUSB: isUSB, pairingAddress: pairingAddress)
                     E2E.firstFrame(width: frameWidth, height: frameHeight, link: isUSB ? "usb" : "udp")
-                    var saved = true
-                    if let move = self.attemptMove {
-                        saved = self.savedMove(move, to: (normalizedHost, port), pairingAddress: pairingAddress)
-                    } else {
-                        RecentConnectionStore.shared.add(host: isUSB ? (self.hostInfo?.hostName ?? "USB host") : normalizedHost,
-                            port: port, isUSB: isUSB, name: self.hostInfo?.hostName,
-                            found: self.foundAddresses.contains(pairingAddress))
-                    }
-                    if !isUSB && saved {
-                        UserDefaults.standard.set(normalizedHost, forKey: "lastHost")
-                        UserDefaults.standard.set(Int(port), forKey: "lastPort")
-                    }
                 }
                 self.fpsCounter.tick()
                 if E2E.enabled && self.debugState.decodedFrames % 60 == 0 {
@@ -915,10 +936,18 @@ final class ConnectionManager: ObservableObject {
             }
         }
         channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder] info in
-            assembler?.repairEnabled = !isUSB && info.hostCaps & HelloAck.hostCapNack != 0
-            decoder?.setFrameSeqContiguous(info.hostCaps & HelloAck.hostCapContiguousFrameSeq != 0)
-            assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, info.streamConfig.fps))
-            receiver?.setAcceptedSessionId(info.sessionId)
+            let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
+            if tablet {
+                // Only the media demultiplexer checks this id. Leave it closed
+                // for video AND audio, even if a stale packet gets through.
+                receiver?.setAcceptedSessionId(0)
+                receiver?.assembler = nil
+            } else {
+                assembler?.repairEnabled = !isUSB && info.hostCaps & HelloAck.hostCapNack != 0
+                decoder?.setFrameSeqContiguous(info.hostCaps & HelloAck.hostCapContiguousFrameSeq != 0)
+                assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, info.streamConfig.fps))
+                receiver?.setAcceptedSessionId(info.sessionId)
+            }
             let acceptedAt = ProcessInfo.processInfo.systemUptime
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
@@ -941,7 +970,7 @@ final class ConnectionManager: ObservableObject {
                     self.lastTarget = (normalizedHost, port)
                 }
                 self.sessionAcceptedAt = acceptedAt
-                self.noVideoFallback = !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
+                self.noVideoFallback = !tablet && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
                 if self.noVideoFallback != nil, PairingStore.valid(sessionToken) {
@@ -979,6 +1008,16 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
+                if tablet {
+                    self.audioPlayer?.stop()
+                    self.audioPlayer = nil
+                    self.sessionWantsAudio = false
+                    self.videoDecoder?.shutdown()
+                    self.videoDecoder = nil
+                    self.frameAssembler = nil
+                    self.finishConnecting(normalizedHost, port: port, isUSB: isUSB, pairingAddress: pairingAddress)
+                    E2E.emit("E2E_TABLET_READY link=\(isUSB ? "usb" : "udp")")
+                }
                 self.record(
                     .info, "ctrl",
                     "Connected to \(info.hostName) session_id=\(info.sessionId) host_caps=\(info.hostCaps) liveness_ms=\(info.livenessTimeoutMs) config=\(info.streamConfig)"
@@ -1029,6 +1068,8 @@ final class ConnectionManager: ObservableObject {
                 switch status {
                 case .busy:
                     self.problem = .pcBusy
+                case .tabletNeedsInput:
+                    self.connectionError = L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.")
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
@@ -1043,7 +1084,9 @@ final class ConnectionManager: ObservableObject {
                 }
                 // Over the cable the PC dials again a second later, and would
                 // be turned down again: wait for a change instead.
-                if isUSB, status == .busy || status == .versionUnsupported {
+                if isUSB, status == .tabletNeedsInput {
+                    self.holdCable(.tabletNeedsInput)
+                } else if isUSB, status == .busy || status == .versionUnsupported {
                     self.holdCable(status == .busy ? .busy : .version)
                 }
             }
@@ -1126,6 +1169,11 @@ final class ConnectionManager: ObservableObject {
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, heartbeat.streamConfig.fps))
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                if self.sessionTabletMode {
+                    // Wi-Fi can deliver an older mapping after a newer one.
+                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
+                    return
+                }
                 self.hostStreamConfig = heartbeat.streamConfig
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)

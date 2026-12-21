@@ -8,6 +8,8 @@ import SwiftUI
 /// `setup` opens first-run setup whatever the saved state (launch with
 /// `-didSeeOnboarding NO`); `setup-blocked` also fails its search as if
 /// Local Network were off.
+/// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
+/// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` so the USB listener stays off as well.
 enum UIPreview {
@@ -38,6 +40,8 @@ enum UIPreview {
 
     @MainActor static func apply(to manager: ConnectionManager) {
         switch mode {
+        case "tablet", "tablet-missing":
+            manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "display", "quality":
             manager.fps = 60
             manager.transportMode = "USB"

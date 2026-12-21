@@ -36,7 +36,7 @@ pub const COUNTER_MARGIN: usize = 4;
 pub const COUNTER_STRIP_H: usize = COUNTER_SQUARE + 2 * COUNTER_MARGIN;
 
 /// Resolution for the synthetic source: `ETERNAL_SYNTH_SIZE=WxH`, else 1280x720.
-fn synthetic_size() -> (u32, u32) {
+pub(crate) fn synthetic_size() -> (u32, u32) {
     if let Ok(spec) = std::env::var("ETERNAL_SYNTH_SIZE") {
         if let Some((w, h)) = spec.trim().split_once(['x', 'X']) {
             if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {

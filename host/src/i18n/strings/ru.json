@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "Второй экран недоступен. Включён повтор экрана.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "Когда вы закрываете окно, iPad остаётся подключённым. Чтобы управлять трансляцией или выйти, щёлкните правой кнопкой мыши по значку в области уведомлений.",
   "EternalMonitor is still running": "EternalMonitor продолжает работать",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad остаётся подключённым. Чтобы открыть окно, щёлкните по значку рядом с часами. Чтобы управлять трансляцией или выйти, щёлкните правой кнопкой мыши."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad остаётся подключённым. Чтобы открыть окно, щёлкните по значку рядом с часами. Чтобы управлять трансляцией или выйти, щёлкните правой кнопкой мыши.",
+  "Graphics tablet": "Планшет",
+  "Connected to {device}": "Подключено к {device}",
+  "Input only": "Только ввод",
+  "Main display": "Основной экран",
+  "Map to": "На экран",
+  "Map tablet to": "Экран планшета",
+  "Choose the display your iPad controls.": "Выберите экран для управления с iPad.",
+  "Round-trip time": "Время отклика",
+  "Draw on the iPad and watch this display. Video and audio are off.": "Рисуйте на iPad, глядя на этот экран. Видео и звук отключены.",
+  "Adjust the active area or blank the screen on your iPad.": "На iPad можно настроить рабочую область или сделать экран чёрным.",
+  "Mapped display": "Выбранный экран",
+  "Your iPad is connected by cable.": "iPad подключён кабелем.",
+  "Graphics tablet sends input only. Video and audio are off.": "Планшет передаёт только ввод. Видео и звук отключены."
 }

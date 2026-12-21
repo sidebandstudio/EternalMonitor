@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "Zweiter Bildschirm nicht verfügbar. Der Bildschirm wird gespiegelt.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "Beim Schließen des Fensters bleibt dein iPad verbunden. Mit einem Rechtsklick auf das Symbol im Infobereich steuerst du den Stream oder beendest die App.",
   "EternalMonitor is still running": "EternalMonitor läuft weiter",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "Dein iPad bleibt verbunden. Klicke auf das Symbol neben der Uhr, um das Fenster zu öffnen. Mit einem Rechtsklick steuerst du den Stream oder beendest die App."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "Dein iPad bleibt verbunden. Klicke auf das Symbol neben der Uhr, um das Fenster zu öffnen. Mit einem Rechtsklick steuerst du den Stream oder beendest die App.",
+  "Graphics tablet": "Grafiktablett",
+  "Connected to {device}": "Mit {device} verbunden",
+  "Input only": "Nur Eingabe",
+  "Main display": "Hauptbildschirm",
+  "Map to": "Zuordnen zu",
+  "Map tablet to": "Tablett zuordnen zu",
+  "Choose the display your iPad controls.": "Wähle den Bildschirm, den du mit dem iPad steuerst.",
+  "Round-trip time": "Hin- und Rücklaufzeit",
+  "Draw on the iPad and watch this display. Video and audio are off.": "Zeichne auf dem iPad und schau auf diesen Bildschirm. Video und Ton sind aus.",
+  "Adjust the active area or blank the screen on your iPad.": "Passe den aktiven Bereich an oder schalte den Bildschirm auf dem iPad schwarz.",
+  "Mapped display": "Zugeordneter Bildschirm",
+  "Your iPad is connected by cable.": "Dein iPad ist per Kabel verbunden.",
+  "Graphics tablet sends input only. Video and audio are off.": "Das Grafiktablett sendet nur Eingaben. Video und Ton sind aus."
 }

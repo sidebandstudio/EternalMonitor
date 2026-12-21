@@ -26,76 +26,91 @@ pub async fn run_pipeline_supervised(
     supervisor_tx: mpsc::Sender<SupervisorCommand>,
     reporter: HealthReporter,
 ) {
-    // ffmpeg_next::init() is idempotent — called here as safety net for restarts
-    if let Err(e) = ffmpeg_next::init() {
-        error!(error = %e, "FFmpeg init failed");
-        reporter.stage_exited(
-            Stage::Encoder,
-            StageOutcome::Failed(format!("ffmpeg init: {e}")),
-        );
-        note_pipeline_stopped(&stats::PIPELINE_STATS, generation);
-        return;
-    }
-
-    let (frame_producer, frame_consumer) = capture::frame_slot();
     let (nal_tx, nal_rx) = tokio_mpsc::channel(encoder::NAL_CHANNEL_CAPACITY);
     let (audio_tx, audio_rx) = tokio_mpsc::channel(crate::audio::QUEUE_CAPACITY);
-
-    let audio_shared = shared.clone();
-    let audio_reporter = reporter.clone();
-    if let Err(error) = std::thread::Builder::new()
-        .name(format!("audio-g{generation}"))
-        .spawn(move || {
-            crate::audio::run_audio_stage(audio_tx, audio_shared, generation, audio_reporter)
-        })
-    {
-        let reason = error.to_string();
-        crate::audio::report_unavailable(
-            &stats::PIPELINE_STATS,
-            || crate::supervisor::generation_is_current(generation),
-            &reason,
+    if shared.tablet_mode {
+        // The transport keeps serving control and input on closed media
+        // channels. Never start desktop capture, audio loopback or encoding.
+        drop((nal_tx, audio_tx));
+        *shared.capture_geometry.lock() = None;
+        *shared.capture_block.lock() = None;
+        #[cfg(any(windows, test, debug_assertions))]
+        capture::reconcile_virtual_display(
+            &crate::control::CaptureTarget::PrimaryAuto,
+            &shared,
+            generation,
         );
-        reporter.stage_exited(Stage::Audio, StageOutcome::Failed(reason));
-    }
+        info!(generation, "Graphics tablet ready (no video or audio)");
+    } else {
+        // ffmpeg_next::init() is idempotent — called here as safety net for restarts
+        if let Err(e) = ffmpeg_next::init() {
+            error!(error = %e, "FFmpeg init failed");
+            reporter.stage_exited(
+                Stage::Encoder,
+                StageOutcome::Failed(format!("ffmpeg init: {e}")),
+            );
+            note_pipeline_stopped(&stats::PIPELINE_STATS, generation);
+            return;
+        }
 
-    let capture_reporter = reporter.clone();
-    let capture_shared = shared.clone();
-    let capture_thread = std::thread::Builder::new()
-        .name(format!("capture-g{generation}"))
-        .spawn(move || {
-            let outcome =
-                match capture::run_capture_stage(frame_producer, capture_shared, generation) {
+        let (frame_producer, frame_consumer) = capture::frame_slot();
+
+        let audio_shared = shared.clone();
+        let audio_reporter = reporter.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name(format!("audio-g{generation}"))
+            .spawn(move || {
+                crate::audio::run_audio_stage(audio_tx, audio_shared, generation, audio_reporter)
+            })
+        {
+            let reason = error.to_string();
+            crate::audio::report_unavailable(
+                &stats::PIPELINE_STATS,
+                || crate::supervisor::generation_is_current(generation),
+                &reason,
+            );
+            reporter.stage_exited(Stage::Audio, StageOutcome::Failed(reason));
+        }
+
+        let capture_reporter = reporter.clone();
+        let capture_shared = shared.clone();
+        let capture_thread = std::thread::Builder::new()
+            .name(format!("capture-g{generation}"))
+            .spawn(move || {
+                let outcome =
+                    match capture::run_capture_stage(frame_producer, capture_shared, generation) {
+                        Ok(()) => StageOutcome::Completed,
+                        Err(e) => StageOutcome::Failed(e.to_string()),
+                    };
+                capture_reporter.stage_exited(Stage::Capture, outcome);
+            });
+        if let Err(e) = capture_thread {
+            reporter.stage_exited(Stage::Capture, StageOutcome::Failed(e.to_string()));
+            return;
+        }
+
+        let encoder_reporter = reporter.clone();
+        let encoder_shared = shared.clone();
+        let encoder_gpu = gpu_info;
+        let encoder_thread = std::thread::Builder::new()
+            .name(format!("encode-g{generation}"))
+            .spawn(move || {
+                let outcome = match encoder::run_encode_stage(
+                    frame_consumer,
+                    nal_tx,
+                    encoder_shared,
+                    encoder_gpu,
+                    generation,
+                ) {
                     Ok(()) => StageOutcome::Completed,
                     Err(e) => StageOutcome::Failed(e.to_string()),
                 };
-            capture_reporter.stage_exited(Stage::Capture, outcome);
-        });
-    if let Err(e) = capture_thread {
-        reporter.stage_exited(Stage::Capture, StageOutcome::Failed(e.to_string()));
-        return;
-    }
-
-    let encoder_reporter = reporter.clone();
-    let encoder_shared = shared.clone();
-    let encoder_gpu = gpu_info;
-    let encoder_thread = std::thread::Builder::new()
-        .name(format!("encode-g{generation}"))
-        .spawn(move || {
-            let outcome = match encoder::run_encode_stage(
-                frame_consumer,
-                nal_tx,
-                encoder_shared,
-                encoder_gpu,
-                generation,
-            ) {
-                Ok(()) => StageOutcome::Completed,
-                Err(e) => StageOutcome::Failed(e.to_string()),
-            };
-            encoder_reporter.stage_exited(Stage::Encoder, outcome);
-        });
-    if let Err(e) = encoder_thread {
-        reporter.stage_exited(Stage::Encoder, StageOutcome::Failed(e.to_string()));
-        return;
+                encoder_reporter.stage_exited(Stage::Encoder, outcome);
+            });
+        if let Err(e) = encoder_thread {
+            reporter.stage_exited(Stage::Encoder, StageOutcome::Failed(e.to_string()));
+            return;
+        }
     }
 
     let transport_outcome = match transport::start_sender(

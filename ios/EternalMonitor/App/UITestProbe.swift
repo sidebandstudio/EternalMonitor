@@ -9,6 +9,9 @@ final class UITestProbe: ObservableObject {
     static let shared = UITestProbe()
 
     @Published private(set) var signalLosses = 0
+    @Published private(set) var tabletPresses = 0
+
+    func tabletPressed() { tabletPresses += 1 }
     /// The HUD's Keyboard button the first time it showed while connected:
     /// "never", "shown" while it still shows, then how many seconds it stayed.
     @Published private(set) var firstKeyboardButton = "never"
@@ -36,7 +39,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("keyboardButton=\(probe.firstKeyboardButton) signalLosses=\(probe.signalLosses)")
+                    .accessibilityValue("keyboardButton=\(probe.firstKeyboardButton) signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses)")
                     .allowsHitTesting(false)
             }
         }

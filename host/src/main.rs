@@ -223,6 +223,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
+    *shared.tablet_target.lock() =
+        eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
+    shared
+        .tablet_requested
+        .store(persisted.tablet_mode, std::sync::atomic::Ordering::SeqCst);
     eternal_host::remote_config::load();
     #[cfg(windows)]
     eternal_host::capture::second_screen::load_memory(&shared);

@@ -11,6 +11,7 @@ use super::{
     format_bytes, format_uptime, friendly_codec, value_or_unknown, AnalyzerApp, Copied,
     StatsSnapshot,
 };
+use crate::i18n::tr;
 
 impl AnalyzerApp {
     pub(super) fn performance_page(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
@@ -22,7 +23,11 @@ impl AnalyzerApp {
         page_header(
             ui,
             crate::i18n::tr("Performance"),
-            "Live measurements from capture, encoding and the network on this PC.",
+            if self.tablet_mode() {
+                tr("Graphics tablet sends input only. Video and audio are off.")
+            } else {
+                "Live measurements from capture, encoding and the network on this PC."
+            },
             |ui| {
                 let label = if copied { "Copied" } else { "Copy logs" };
                 let icon = if copied { Icon::Check } else { Icon::Logs };
@@ -43,6 +48,28 @@ impl AnalyzerApp {
             if let Some(text) = crate::logging::session_log_text() {
                 self.copy(ui.ctx(), Copied::Logs, text);
             }
+        }
+
+        if self.tablet_mode() {
+            let report = self.control.shared.session.lock().last_report();
+            widgets::list_card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let rtt = report
+                    .filter(|r| r.rtt_ms_x10 > 0)
+                    .map(|r| format!("{:.1} ms", f64::from(r.rtt_ms_x10) / 10.0))
+                    .unwrap_or_else(|| "—".into());
+                widgets::stat_line(ui, tr("Round-trip time"), &rtt);
+                widgets::stat_line(
+                    ui,
+                    tr("Mapped display"),
+                    self.settings_tablet_display
+                        .rsplit('\\')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| tr("Main display")),
+                );
+            });
+            return;
         }
 
         let tiles: [(&str, String, &str, &VecDeque<f32>, f32); 4] = [
