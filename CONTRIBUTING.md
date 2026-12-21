@@ -55,6 +55,13 @@ injection, the virtual display) needs a Windows PC to run for real.
    scripts/test_ios.sh             # iPad unit and UI tests, on a Mac
    ```
 
+   If you changed `host/src/browser`, which is off by default, also run:
+
+   ```bash
+   cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
+   cargo test -p eternal-host --features browser-viewer --locked
+   ```
+
 5. If you changed streaming, repair or input behavior, run
    `scripts/e2e_matrix.sh` too. CI records frame rates on slow hosted machines,
    so the 55 fps gate only runs locally.

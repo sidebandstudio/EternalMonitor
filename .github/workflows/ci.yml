@@ -133,6 +133,53 @@ jobs:
           path: host/tests/snapshots/
           retention-days: 7
 
+  browser-viewer:
+    # The viewer is off in shipped builds, so the jobs above don't compile it.
+    # Everything else in the host is tested there.
+    name: Browser viewer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache FFmpeg 7.1.1 shared SDK
+        id: ffmpeg-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: C:\ffmpeg
+          key: ffmpeg-7.1.1-full_build-shared
+      - name: Download FFmpeg 7.1.1 shared SDK
+        if: runner.os == 'Windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-full_build-shared.7z"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.7z
+          7z x ffmpeg.7z -oC:\ffmpeg-extract | Out-Null
+          Move-Item C:\ffmpeg-extract\ffmpeg-7.1.1-full_build-shared C:\ffmpeg
+      - name: Configure FFmpeg environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "FFMPEG_DIR=C:\ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\ffmpeg\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Install FFmpeg 7.1 SDK (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint the host with the viewer
+        run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
+      - name: Test the viewer
+        run: cargo test -p eternal-host --features browser-viewer --locked --lib --test browser_viewer
+
   ios-build:
     name: iOS (simulator build)
     runs-on: macos-15

@@ -107,6 +107,48 @@ Manual Disconnect pauses automatic USB attachment. Loopback fixtures prove this
 state machine and framing, while the cable/trust/device-service path still needs
 a physical iPad.
 
+## Browser viewer
+
+Built with the `browser-viewer` cargo feature, which shipped builds leave off,
+the host also serves a page on TCP port 8787 (`ETERNAL_BROWSER_PORT` changes
+it). A browser on the network views and controls the PC there over WebRTC.
+
+```text
+browser ── HTTP ──▶ browser/server ── offer ──▶ browser/peer (WebRTC)
+                                                      │ login, then
+                                                      ▼
+capture → encoder → transport ◀─ transport/browser ─▶ browser/session
+```
+
+- `browser/server.rs` gives out the page's files (`browser/page/`), compiled
+  in, and answers its offers. Requests name this PC and offers come from its own
+  page; sizes, times and connections are limited.
+- `browser/peer.rs` is one browser's connection: `str0m`, which does no I/O, and
+  the UDP socket its task drives it with.
+- `browser/session.rs` logs the browser in over the encrypted data channel, with
+  the PC's pairing code or the credential of an earlier login. That credential
+  comes from the PC's pairing token, which the browser never gets; a new token
+  ends it. Control and audio need pairing turned on.
+- `transport/browser.rs` is its link to the transport, always compiled. The
+  session treats a browser as any client: one device at a time, reconnects,
+  holds, restarts, Second screen, input checks and goodbyes are the same code.
+  Control and audio cross it as the usual datagrams, video as whole access
+  units.
+
+Only a paired browser reserves the viewer. Those still connecting have a few
+places of their own, for ten seconds at most, and a newer one takes the oldest's.
+
+A browser gets H.264, from its first keyframe on. RTCP receiver reports and the
+repairs sent become RECEIVER_REPORTs, so the bitrate follows a browser's losses as
+it does an iPad's. One keyframe request is out at a time, at least 550 ms after the
+last. The page says every second that it still shows the picture; without that or
+a report, the session holds and then ends as for a silent iPad. If the port is
+taken, the log says so and only the viewer stays off.
+
+`host/tests/browser_viewer.rs` runs all of it against a WebRTC peer.
+`scripts/browser_viewer_check.js` runs the page in Chrome, WebKit or Firefox, by
+hand.
+
 ## Loss repair and adaptive bitrate
 
 The host retains exact first-transmission datagrams in a per-session history,
