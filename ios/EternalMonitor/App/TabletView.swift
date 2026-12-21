@@ -8,6 +8,7 @@ struct TabletView: View {
     @AppStorage("tablet.vertical") private var vertical = 0.5
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
     @AppStorage("tablet.tool") private var tool = TabletTool.pencil
+    @AppStorage("tablet.moveOnly") private var moveOnly = false
     @State private var editing = false
     @State private var blank = false
 
@@ -46,7 +47,7 @@ struct TabletView: View {
                             guides(rect.size)
                                 .allowsHitTesting(false)
                         }
-                        TabletInput(tool: tool, active: !editing, rect: rect)
+                        TabletInput(tool: tool, moveOnly: moveOnly, active: !editing, rect: rect)
                     }
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
@@ -206,7 +207,10 @@ struct TabletView: View {
                     Text(L("Finger")).tag(TabletTool.finger)
                 }
                 .pickerStyle(.segmented)
-                Text(tool == .finger ? L("Touch to click. Drag to draw or move the pointer.")
+                Toggle(L("Move without clicking"), isOn: $moveOnly)
+                    .accessibilityIdentifier("tablet.moveOnly")
+                Text(moveOnly ? L("The pointer moves without clicking. Use your keyboard or mouse to click.")
+                     : tool == .finger ? L("Touch to click. Drag to draw or move the pointer.")
                      : connection.sessionHasPen ? L("Rest your hand on the iPad. Only Apple Pencil controls the PC.")
                      : L("This PC accepts Apple Pencil as a mouse. Pressure and tilt are unavailable."))
                     .font(.app(14))
@@ -229,7 +233,7 @@ struct TabletView: View {
         .font(.app(16))
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
-        .frame(idealWidth: 390, idealHeight: 565)
+        .frame(idealWidth: 390, idealHeight: 620)
         .background(Theme.surface)
         .presentationDetents([.large])
         .preferredColorScheme(.dark)

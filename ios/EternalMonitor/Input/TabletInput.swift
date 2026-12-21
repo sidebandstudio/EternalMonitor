@@ -40,11 +40,15 @@ enum TabletTool: String, CaseIterable {
 
     /// Native Pencil carries pressure, tilt and hover. A finger, or a PC
     /// without pen support, gets absolute mouse input without a drag delay.
-    func packet(_ event: WireInputEvent, nativePen: Bool) -> WireInputEvent? {
-        if self == .pencil && nativePen { return event }
-        let hover = event.buttons == 0
-        if hover && event.phase != TouchRelayMachine.Phase.moved { return nil }
-        return WireInputEvent(kind: hover ? 6 : 2, phase: event.phase, buttons: event.buttons,
+    /// `moveOnly`: a contact moves the pointer and never presses, for a Pencil
+    /// that cannot hover. Lifting it leaves the pointer where it is.
+    func packet(_ event: WireInputEvent, nativePen: Bool, moveOnly: Bool) -> WireInputEvent? {
+        if self == .pencil && nativePen && !moveOnly { return event }
+        let hover = moveOnly || event.buttons == 0
+        if hover && event.phase > TouchRelayMachine.Phase.moved { return nil }
+        return WireInputEvent(kind: hover ? 6 : 2,
+                              phase: hover ? TouchRelayMachine.Phase.moved : event.phase,
+                              buttons: hover ? 0 : event.buttons,
                               eventId: 0, xNorm: event.xNorm, yNorm: event.yNorm,
                               clientTimeUs: event.clientTimeUs)
     }
@@ -53,6 +57,7 @@ enum TabletTool: String, CaseIterable {
 struct TabletInput: UIViewRepresentable {
     @EnvironmentObject var connection: ConnectionManager
     let tool: TabletTool
+    let moveOnly: Bool
     let active: Bool
     let rect: CGRect
 
@@ -70,7 +75,8 @@ struct TabletInput: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TabletPad, context: Context) {
-        view.configure(tool: tool, nativePen: connection.sessionHasPen, rect: rect, active: active)
+        view.configure(tool: tool, nativePen: connection.sessionHasPen, moveOnly: moveOnly,
+                       rect: rect, active: active)
     }
 
     static func dismantleUIView(_ view: TabletPad, coordinator: ()) { view.cancel() }
@@ -82,6 +88,7 @@ final class TabletPad: UIView {
     var send: (([WireInputEvent]) -> Void)?
     private var tool = TabletTool.pencil
     private var nativePen = false
+    private var moveOnly = false
     private var rect = CGRect.zero
     private var contact: UITouch?
     private var relay = PencilRelayMachine()
@@ -98,17 +105,20 @@ final class TabletPad: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(tool: TabletTool, nativePen: Bool, rect: CGRect, active: Bool) {
-        if tool != self.tool || nativePen != self.nativePen || rect != self.rect || !active { cancel() }
+    func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, rect: CGRect, active: Bool) {
+        // Release under the old settings: a contact that pressed must lift.
+        if tool != self.tool || nativePen != self.nativePen || moveOnly != self.moveOnly
+            || rect != self.rect || !active { cancel() }
         self.tool = tool
         self.nativePen = nativePen
+        self.moveOnly = moveOnly
         self.rect = rect
         isUserInteractionEnabled = active
     }
 
     private func emit(_ events: [WireInputEvent]) {
         guard !events.isEmpty else { return }
-        send?(events.compactMap { tool.packet($0, nativePen: nativePen) })
+        send?(events.compactMap { tool.packet($0, nativePen: nativePen, moveOnly: moveOnly) })
     }
 
     @objc func cancel() {
@@ -128,8 +138,10 @@ final class TabletPad: UIView {
         guard contact == nil, let touch = touches.first(where: { $0.type == kind }),
               let sample = reading(touch, clamp: false) else { return }
         contact = touch
-        emit(relay.began(sample))
+        press(sample)
     }
+
+    func press(_ sample: PencilReading) { emit(relay.began(sample)) }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let contact, touches.contains(contact) else { return }

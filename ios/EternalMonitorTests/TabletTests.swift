@@ -45,7 +45,7 @@ final class TabletLayoutTests: XCTestCase {
                 var relay = PencilRelayMachine()
                 let down = relay.began(point)
                 let up = cancelled ? relay.cancel() : relay.ended(point, cancelled: false)
-                let events = (down + up + relay.cancel()).compactMap { tool.packet($0, nativePen: false) }
+                let events = (down + up + relay.cancel()).compactMap { tool.packet($0, nativePen: false, moveOnly: false) }
                 XCTAssertEqual(events.map(\.kind), [2, 2])
                 XCTAssertEqual(events.map(\.phase), [0, cancelled ? 3 : 2])
                 XCTAssertEqual(events.map(\.xNorm), [8400, 8400])
@@ -57,14 +57,14 @@ final class TabletLayoutTests: XCTestCase {
         let sample = PencilReading(point: .init(x: 1, y: 2), force: 1, maximumForce: 2,
                                    altitude: .pi / 4, azimuth: 0, timeUs: 17)
         let down = sample.event(phase: 0, contact: true)
-        XCTAssertEqual(TabletTool.pencil.packet(down, nativePen: true), down)
+        XCTAssertEqual(TabletTool.pencil.packet(down, nativePen: true, moveOnly: false), down)
         XCTAssertEqual(down.pressureX1000, 500)
         XCTAssertEqual(down.tiltX, 45)
         let hover = sample.event(phase: 1, contact: false)
-        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: true), hover)
-        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: false)?.kind, 6)
-        XCTAssertNil(TabletTool.pencil.packet(sample.event(phase: 2, contact: false), nativePen: false))
-        for mouse in [TabletTool.pencil.packet(down, nativePen: false), TabletTool.finger.packet(down, nativePen: true)] {
+        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: true, moveOnly: false), hover)
+        XCTAssertEqual(TabletTool.pencil.packet(hover, nativePen: false, moveOnly: false)?.kind, 6)
+        XCTAssertNil(TabletTool.pencil.packet(sample.event(phase: 2, contact: false), nativePen: false, moveOnly: false))
+        for mouse in [TabletTool.pencil.packet(down, nativePen: false, moveOnly: false), TabletTool.finger.packet(down, nativePen: true, moveOnly: false)] {
             let event = try XCTUnwrap(mouse)
             XCTAssertEqual(event.kind, 2)
             XCTAssertEqual(event.phase, 0)
@@ -72,6 +72,62 @@ final class TabletLayoutTests: XCTestCase {
             XCTAssertEqual(event.inputVer, 1)
             XCTAssertEqual(event.xNorm, 1)
         }
+    }
+}
+
+/// A Pencil without hover aims by touching: the whole contact must reach the
+/// PC as pointer moves, with no press to click, drag or hold.
+final class TabletMoveOnlyTests: XCTestCase {
+    private func reading(_ x: UInt16, _ timeUs: UInt64) -> PencilReading {
+        PencilReading(point: .init(x: x, y: 900), force: 1, maximumForce: 2,
+                      altitude: .pi / 4, azimuth: 0, timeUs: timeUs)
+    }
+
+    func testAContactOnlyMovesThePointer() {
+        for tool in TabletTool.allCases {
+            for nativePen in [false, true] {
+                for cancelled in [false, true] {
+                    var relay = PencilRelayMachine()
+                    let contact = relay.began(reading(100, 10)) + relay.moved(reading(200, 20))
+                    let lift = cancelled ? relay.cancel() : relay.ended(reading(300, 30), cancelled: false)
+                    let events = (contact + lift).compactMap {
+                        tool.packet($0, nativePen: nativePen, moveOnly: true)
+                    }
+                    XCTAssertEqual(events.map(\.kind), [6, 6], "\(tool) nativePen=\(nativePen)")
+                    XCTAssertEqual(events.map(\.phase), [1, 1])
+                    XCTAssertEqual(events.map(\.buttons), [0, 0])
+                    XCTAssertEqual(events.map(\.xNorm), [100, 200], "the pointer goes to the first touch at once")
+                    XCTAssertEqual(events.map(\.pressureX1000), [0, 0])
+                }
+            }
+        }
+    }
+
+    func testPencilHoverMovesTheSamePointer() {
+        let hover = reading(100, 10).event(phase: 1, contact: false)
+        let event = TabletTool.pencil.packet(hover, nativePen: true, moveOnly: true)
+        XCTAssertEqual(event?.kind, 6)
+        XCTAssertEqual(event?.xNorm, 100)
+        let left = reading(100, 20).event(phase: 2, contact: false)
+        XCTAssertNil(TabletTool.pencil.packet(left, nativePen: true, moveOnly: true))
+    }
+
+    /// A press sent before the switch was turned on still gets its release.
+    @MainActor
+    func testTurningItOnReleasesAPress() {
+        let pad = TabletPad(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        var sent: [WireInputEvent] = []
+        pad.send = { sent += $0 }
+        pad.configure(tool: .finger, nativePen: false, moveOnly: false, rect: pad.bounds, active: true)
+        pad.press(reading(100, 10))
+        pad.configure(tool: .finger, nativePen: false, moveOnly: true, rect: pad.bounds, active: true)
+        XCTAssertEqual(sent.map(\.kind), [2, 2])
+        XCTAssertEqual(sent.map(\.phase), [0, 3])
+        sent = []
+        pad.press(reading(200, 20))
+        pad.cancel()
+        XCTAssertEqual(sent.map(\.kind), [6])
+        XCTAssertEqual(sent.map(\.buttons), [0])
     }
 }
 
@@ -157,7 +213,7 @@ final class TabletConnectionTests: XCTestCase {
         let sample = PencilReading(point: .init(x: 23000, y: 12000), force: 0, maximumForce: 1,
                                    altitude: .pi / 2, azimuth: 0, timeUs: 17)
         let hover = try XCTUnwrap(TabletTool.pencil.packet(sample.event(phase: 1, contact: false),
-                                                          nativePen: manager.sessionHasPen))
+                                                          nativePen: manager.sessionHasPen, moveOnly: false))
         let keys = [UInt8(4), 5].map {
             WireInputEvent(kind: $0, phase: 0, buttons: 0, eventId: 0, xNorm: 0, yNorm: 0, keycode: 42, clientTimeUs: 0)
         }

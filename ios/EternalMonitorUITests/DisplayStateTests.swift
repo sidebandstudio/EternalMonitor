@@ -48,6 +48,22 @@ final class DisplayStateTests: UITestCase {
         checkPresses(0)
         center.tap()
         checkPresses(1)
+        // Move without clicking: the same tap no longer presses.
+        let moveOnly = app.switches["tablet.moveOnly"]
+        func setMoveOnly(_ on: Bool) {
+            area.tap()
+            XCTAssertTrue(moveOnly.waitForExistence(timeout: 5))
+            if (moveOnly.value as? String == "1") != on {
+                moveOnly.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            }
+            XCTAssertEqual(moveOnly.value as? String, on ? "1" : "0")
+            if on { capture("tablet-move-only") }
+            app.buttons["tablet.done"].tap()
+        }
+        setMoveOnly(true)
+        center.tap()
+        checkPresses(1)
+        setMoveOnly(false)
         app.buttons["tablet.blank"].tap()
         let wake = app.buttons["tablet.wake"]
         XCTAssertTrue(wake.waitForExistence(timeout: 5))

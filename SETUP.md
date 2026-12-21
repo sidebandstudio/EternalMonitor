@@ -225,6 +225,8 @@ Both apps need a build with **Graphics tablet** support.
    specific monitor. Connect the iPad again if it doesn't reconnect.
 3. On the iPad, tap **Active area**. Choose **Apple Pencil** to rest your hand
    on the iPad while drawing. Choose **Finger** to tap and drag with a finger.
+   Turn on **Move without clicking** to aim with the pointer and click with your
+   keyboard or mouse, as in osu!. It works with an Apple Pencil that can't hover.
 4. Set **Size**, **Horizontal position** and **Vertical position**. Each
    corner of the marked area maps to the same corner of the selected monitor.
    Keep **Match display proportions** on so circles stay round. Tap **Done**.
