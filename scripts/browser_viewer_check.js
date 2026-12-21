@@ -179,6 +179,51 @@ async function main() {
     await viewing(page);
     check((await shown(page)).fps >= 40, 'a reload reconnects without a code');
 
+    // Held as the view ends, in each way it can. Playwright shows no page as
+    // hidden, so that one is told.
+    const releases = () => recorded().split('LeftUp').length;
+    const endings = {
+      'by Disconnect': () => page.evaluate(() => document.querySelector('#disconnect').click()),
+      'by hiding the page': () => page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+      }),
+      'by an error on the page': () => page.evaluate(() => { setTimeout(() => { throw new Error('on purpose'); }); }),
+      'by leaving it': () => page.goto('about:blank'),
+    };
+    for (const [how, act] of Object.entries(endings)) {
+      if (!(await open(page))) { await page.click('#start'); await viewing(page); }
+      await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
+      await until('took control', () => page.evaluate(() => document.querySelector('video').classList.contains('controlling')));
+      await sleep(300);
+      const before = releases(), pressed = recorded().split('LeftDown').length;
+      await page.mouse.move(600, 300);
+      await page.mouse.down();
+      await until('pressed', () => recorded().split('LeftDown').length > pressed);
+      const from = Date.now();
+      await act();
+      const let_go = await until('let go', () => releases() > before, 2500).catch(() => false);
+      await page.mouse.up().catch(() => {});
+      check(let_go, `a held button is let go ${how}`, { ms: Date.now() - from });
+      if (how.includes('error')) check((await status(page)).includes('went wrong') && !(await open(page)), 'and the form is back');
+    }
+    await page.goto(host.url);
+
+    // A server that never answers the offer, on a clock that can be hurried.
+    const waiting = await (await browser.newContext()).newPage();
+    await waiting.clock.install();
+    await waiting.route('**/offer', () => {});
+    await waiting.goto(host.url);
+    await waiting.fill('#code', '123456');
+    await waiting.click('#start');
+    await sleep(500);
+    await waiting.clock.runFor(11000);
+    check((await status(waiting)).includes('did not answer in time') && await waiting.isEnabled('#start'), 'an offer has a deadline');
+    await waiting.context().close();
+    await page.click('#start');
+    await viewing(page);
+
     const second = await context.newPage();
     await second.goto(host.url);
     await second.click('#start');
@@ -233,7 +278,7 @@ async function main() {
     // The host is gone by now, which each browser puts in its own words, and
     // Playwright takes WebKit's screenshots with a style the page's policy refuses.
     const expected = [
-      /ERR_CONNECTION_REFUSED|Failed to fetch|Load failed|NetworkError|connect to the server|^JSHandle@object$/i,
+      /ERR_CONNECTION_REFUSED|Failed to fetch|Load failed|NetworkError|connect to the server|^JSHandle@object$|on purpose/i,
       ...(SHOTS ? [/Refused to apply a stylesheet/] : []),
     ];
     const unexpected = problems.filter(problem => !expected.some(known => known.test(problem)));

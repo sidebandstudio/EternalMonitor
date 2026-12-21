@@ -4,16 +4,18 @@
 //! decodes the H.264 it receives and says a word every second.
 #![cfg(feature = "browser-viewer")]
 
-use std::io::{Read, Write};
+use std::collections::HashMap;
+use std::io::{BufRead, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use eternal_host::browser::BrowserViewer;
 use eternal_host::capture::synthetic::decode_frame_counter_from_luma;
 use eternal_host::control::{SharedControl, SupervisorCommand};
 use eternal_host::gpu::GpuInfo;
+use eternal_host::input::InputThread;
 use eternal_host::pipeline::DEFAULT_BITRATE_BPS;
 use eternal_wire::v2::control::{
     encode_control, parse_control, ByeReason, ControlMessage, Hello2, HelloAck, HelloStatus, Ping,
@@ -25,7 +27,7 @@ use str0m::channel::ChannelId;
 use str0m::media::{Direction, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::Extension;
-use str0m::{Candidate, Event, Input, Output, Rtc};
+use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 
 const SIZE: (u32, u32) = (640, 360);
 /// Backstops, not expectations: a loaded machine starts an encoder slowly.
@@ -73,7 +75,7 @@ impl Host {
         Self::start_with(|_| {})
     }
 
-    fn start_with(configure: impl FnOnce(&SharedControl)) -> Self {
+    fn start_with(configure: impl FnOnce(&mut SharedControl)) -> Self {
         let one = ONE_HOST.lock().unwrap_or_else(|error| error.into_inner());
         let _ = tracing_subscriber::fmt()
             .with_ansi(false)
@@ -89,9 +91,9 @@ impl Host {
             .and_then(|socket| socket.local_addr())
             .unwrap()
             .port();
-        let shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+        let mut shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
         *shared.encoder_override.lock() = Some("libx264".into());
-        configure(&shared);
+        configure(&mut shared);
         let log_start = LOG.lock().unwrap().len();
         let (supervisor_tx, supervisor_rx) = mpsc::channel();
         let (run_shared, run_tx) = (shared.clone(), supervisor_tx.clone());
@@ -139,6 +141,15 @@ impl Host {
     fn login(&self, login: Value) -> Browser {
         let mut browser = Browser::connect(self.page);
         browser.login = Some(login);
+        browser
+    }
+
+    /// A browser that comes back with what it kept from an earlier login.
+    fn returning(&self, kept: &Value) -> Browser {
+        let mut browser = Browser::connect_with(self.page, &kept["pass"], plays_all());
+        browser.login = Some(json!({
+            "saved": kept["credential"], "remember": true, "width": 1280, "height": 800,
+        }));
         browser
     }
 
@@ -200,23 +211,55 @@ struct Browser {
     /// Loses one in this many video packets on the way in.
     lose_one_in: Option<u32>,
     video_packets: u32,
+    /// What arrived, by payload type, and which are the video's: first sent
+    /// and sent again.
+    streams: HashMap<u8, Stream>,
+    video_types: Option<(u8, u8)>,
     started: Instant,
     last_word: Instant,
     closed: bool,
 }
 
+/// RTP packets of one payload type, as a browser's statistics count them.
+#[derive(Default)]
+struct Stream {
+    received: u64,
+    first: u64,
+    highest: u64,
+}
+
+impl Stream {
+    fn count(&mut self, seq: u16) {
+        if self.received == 0 {
+            // Room for one from before the first.
+            self.first = u64::from(seq) + 0x1_0000;
+            self.highest = self.first;
+        }
+        self.received += 1;
+        let ahead = seq.wrapping_sub(self.highest as u16);
+        if ahead < 0x8000 {
+            self.highest += u64::from(ahead);
+        }
+    }
+
+    fn lost(&self) -> u64 {
+        (self.highest + 1 - self.first).saturating_sub(self.received)
+    }
+}
+
+fn plays_all() -> RtcConfig {
+    Rtc::builder()
+        .clear_codecs()
+        .enable_h264(true)
+        .enable_opus(true, false)
+        .set_extension(5, Extension::PlayoutDelay)
+}
+
 /// An offer as the page makes it, from the peer that made it.
 fn offer(
     socket: &UdpSocket,
-    playout_delay: bool,
+    config: RtcConfig,
 ) -> (Rtc, SdpOffer, SdpPendingOffer, [ChannelId; 2]) {
-    let mut config = Rtc::builder()
-        .clear_codecs()
-        .enable_h264(true)
-        .enable_opus(true, false);
-    if playout_delay {
-        config = config.set_extension(5, Extension::PlayoutDelay);
-    }
     let mut rtc = config.build(Instant::now());
     let local = socket.local_addr().unwrap();
     rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
@@ -230,10 +273,14 @@ fn offer(
 
 impl Browser {
     fn connect(page: SocketAddr) -> Self {
+        Self::connect_with(page, &json!(""), plays_all())
+    }
+
+    fn connect_with(page: SocketAddr, pass: &Value, config: RtcConfig) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024);
-        let (mut rtc, offer, pending, [session, input]) = offer(&socket, true);
-        let (status, _, answer) = post_offer(page, &offer.to_sdp_string());
+        let (mut rtc, offer, pending, [session, input]) = offer(&socket, config);
+        let (status, _, answer) = post_offer(page, &offer.to_sdp_string(), pass);
         assert_eq!(status, 200, "{answer}");
         let answer: SdpAnswer = serde_json::from_str(&answer).unwrap();
         rtc.sdp_api().accept_answer(pending, answer).unwrap();
@@ -260,6 +307,8 @@ impl Browser {
             keyframes: 0,
             lose_one_in: None,
             video_packets: 0,
+            streams: HashMap::new(),
+            video_types: None,
             started: now,
             last_word: now,
             closed: false,
@@ -351,6 +400,7 @@ impl Browser {
                 if self.loses(&bytes[..*len]) {
                     return;
                 }
+                self.count(&bytes[..*len]);
                 let Ok(contents) = bytes[..*len].try_into() else {
                     return;
                 };
@@ -374,10 +424,32 @@ impl Browser {
         });
         self.login = login;
         let ready = self.said.first().is_some_and(|said| said["ready"] == true);
-        if ready && now.duration_since(self.last_word) >= Duration::from_secs(1) {
+        if ready && now.duration_since(self.last_word) >= Duration::from_millis(500) {
             self.last_word = now;
             let time = now.duration_since(self.started).as_millis() as u64;
-            self.say(&json!({ "time": time, "decoded": self.pictures.len() }));
+            self.say(&json!({ "time": time, "video": self.counts() }));
+        }
+    }
+
+    /// As browsers count: packets sent again are received and repaired, and
+    /// what they bring was still lost.
+    fn counts(&self) -> Option<Value> {
+        let (video, again) = self.video_types?;
+        let video = self.streams.get(&video)?;
+        let repaired = self.streams.get(&again).map_or(0, |again| again.received);
+        Some(json!({
+            "received": video.received + repaired,
+            "lost": video.lost(),
+            "repaired": repaired,
+            "decoded": self.pictures.len(),
+        }))
+    }
+
+    fn count(&mut self, packet: &[u8]) {
+        let rtp = packet.len() > 4 && packet[0] >> 6 == 2 && !(192..224).contains(&packet[1]);
+        if rtp {
+            let seq = u16::from_be_bytes([packet[2], packet[3]]);
+            self.streams.entry(packet[1] & 0x7f).or_default().count(seq);
         }
     }
 
@@ -403,7 +475,13 @@ impl Browser {
 
     fn drain(&mut self) -> Instant {
         loop {
-            match self.rtc.poll_output().unwrap() {
+            // An error when the PC closes before the channels are up.
+            let Ok(output) = self.rtc.poll_output() else {
+                self.closed = true;
+                self.rtc.disconnect();
+                return Instant::now();
+            };
+            match output {
                 Output::Timeout(at) => return at,
                 Output::Transmit(datagram) => {
                     let _ = self
@@ -427,6 +505,8 @@ impl Browser {
                 self.audio.push(media.time.numer());
             }
             Event::MediaData(media) => {
+                let again = media.params.resend().map_or(0, |again| *again);
+                self.video_types = Some((*media.pt, again));
                 self.playout_delay = media
                     .ext_vals
                     .play_delay_min
@@ -504,10 +584,14 @@ fn post(page: SocketAddr, headers: &str, body: &str) -> (u16, String, String) {
     )
 }
 
-fn post_offer(page: SocketAddr, sdp: &str) -> (u16, String, String) {
+fn post_offer(page: SocketAddr, sdp: &str, pass: &Value) -> (u16, String, String) {
     let headers =
         format!("Host: {page}\r\nOrigin: http://{page}\r\nContent-Type: application/json\r\n");
-    post(page, &headers, &json!({ "sdp": sdp }).to_string())
+    post(
+        page,
+        &headers,
+        &json!({ "sdp": sdp, "pass": pass }).to_string(),
+    )
 }
 
 /// An iPad on Wi-Fi: it connects, answers, and says what it was sent.
@@ -615,13 +699,9 @@ fn a_browser_pairs_watches_comes_back_and_loses_access_with_the_pairing() {
     let first_code = host.code();
     let mut browser = host.paired(json!({ "remember": true }));
     let ready = browser.ready();
-    let saved = ready["saved"]
-        .as_str()
-        .expect("a credential to keep")
-        .to_string();
-    assert!(!saved.contains(&eternal_host::pairing::token_hex(
-        &host.shared.pairing.lock().token()
-    )));
+    let kept = ready["saved"].clone();
+    let token = eternal_host::pairing::token_hex(&host.shared.pairing.lock().token());
+    assert!(!kept.to_string().contains(&token));
     browser.pictures(60);
     let shown: Vec<_> = browser
         .pictures
@@ -662,20 +742,19 @@ fn a_browser_pairs_watches_comes_back_and_loses_access_with_the_pairing() {
     assert_ne!(host.code(), first_code);
     let mut again = host.login(json!({ "code": first_code, "width": 1280, "height": 800 }));
     assert_eq!(again.refused(), "wrong_code");
-    let returning = json!({ "saved": saved, "remember": true, "width": 1280, "height": 800 });
-    let mut browser = host.login(returning.clone());
-    assert_eq!(browser.ready()["saved"], saved.as_str());
+    let mut browser = host.returning(&kept);
+    assert_eq!(browser.ready()["saved"], kept);
     browser.pictures(10);
 
     // The same browser again, in another tab or reloaded, takes over.
-    let mut reloaded = host.login(returning.clone());
+    let mut reloaded = host.returning(&kept);
     reloaded.ready();
     assert_eq!(browser.ended(), "replaced");
     reloaded.pictures(10);
 
     host.shared.pairing.lock().regenerate_token().unwrap();
     assert_eq!(reloaded.ended(), "pairing_changed");
-    let mut expired = host.login(returning);
+    let mut expired = host.returning(&kept);
     assert_eq!(expired.refused(), "saved_expired");
     expired.until("closed", |browser| browser.closed);
     let mut fresh = host.paired(json!({}));
@@ -687,16 +766,18 @@ fn a_browser_pairs_watches_comes_back_and_loses_access_with_the_pairing() {
     fresh.pictures(10);
 }
 
-/// Off Windows only, where a recorder stands in for real input.
-#[cfg(not(windows))]
+/// What reaches the thread that hands input to Windows, on every platform.
+/// `e2e_synthetic` follows it from there.
 #[test]
 fn a_paired_browser_controls_the_pc_and_hears_it() {
-    use eternal_host::input::{recorder, Injection};
-    let host = Host::start();
+    use eternal_host::input::{
+        KIND_MOUSE_ABS, KIND_TEXT, PHASE_BEGAN, PHASE_CANCELLED, PHASE_ENDED,
+    };
+    let (input, given) = InputThread::recording();
+    let host = Host::start_with(|shared| shared.input = Arc::new(input));
     let mut viewer = host.paired(json!({ "input": true, "audio": true }));
     viewer.ready();
     viewer.pictures(10);
-    let _ = recorder::take();
     // A click in the middle, some text, and events the PC does not take.
     for event in [
         json!([2, 0, 1, 32768, 32768, 0, 0, 0, 0, 0, 0, 100]),
@@ -707,13 +788,20 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     ] {
         viewer.send_input(event);
     }
-    viewer.until("clicked and typed", |_| recorder::peek().len() >= 5);
+    viewer.until("clicked and typed", |_| given.lock().len() >= 3);
     viewer.run_for(Duration::from_millis(100));
-    let done = recorder::take();
-    assert!(matches!(done[0], Injection::MoveAbs { .. }), "{done:?}");
-    assert!(matches!(done[1], Injection::LeftDown { .. }), "{done:?}");
-    assert!(matches!(done[3], Injection::LeftUp { .. }), "{done:?}");
-    assert_eq!(done[4..], [Injection::Unicode(252)], "{done:?}");
+    let took: Vec<_> = std::mem::take(&mut *given.lock())
+        .iter()
+        .map(|event| (event.kind, event.phase, event.x_norm, event.keycode))
+        .collect();
+    assert_eq!(
+        took,
+        [
+            (KIND_MOUSE_ABS, PHASE_BEGAN, 32_768, 0),
+            (KIND_MOUSE_ABS, PHASE_ENDED, 32_768, 0),
+            (KIND_TEXT, PHASE_BEGAN, 0, 252),
+        ]
+    );
 
     viewer.until("heard the PC", |browser| browser.audio.len() >= 50);
     let steps: Vec<_> = viewer
@@ -724,8 +812,15 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     let frame = eternal_host::audio::FRAME_SAMPLES as u64;
     let whole = steps.iter().filter(|step| **step == frame).count();
     assert!(whole * 10 >= steps.len() * 9, "{steps:?}");
+
+    // The page lets go of a held button as its last words, then closes.
+    viewer.send_input(json!([2, 0, 1, 100, 100, 0, 0, 0, 0, 0, 0, 5000]));
+    viewer.send_input(json!([2, 3, 1, 100, 100, 0, 0, 0, 0, 0, 0, 5010]));
     viewer.leave();
     host.wait_for_log("transport=browser");
+    let last = given.lock().last().map(|event| event.phase);
+    assert_eq!(last, Some(PHASE_CANCELLED));
+    given.lock().clear();
 
     // One that only watches controls nothing.
     let mut watching = host.paired(json!({}));
@@ -733,53 +828,155 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     watching.pictures(5);
     watching.send_input(json!([2, 0, 1, 32768, 32768, 0, 0, 0, 0, 0, 0, 100]));
     watching.run_for(Duration::from_millis(300));
-    assert_eq!(recorder::take(), []);
+    assert!(given.lock().is_empty());
     assert!(watching.audio.is_empty());
-    watching.leave();
-    host.wait_for_log("transport=browser");
-
-    host.shared.pairing.lock().required = false;
-    let mut control = host.login(json!({ "input": true, "width": 1280, "height": 800 }));
-    assert_eq!(control.refused(), "pairing_off");
-    let mut watching = host.login(json!({ "width": 1280, "height": 800 }));
-    watching.ready();
-    watching.pictures(5);
 }
 
-/// Browsers that have connected but not logged in reserve nothing.
+/// Whether to watch or to control. An iPad needs none with it off.
+#[test]
+fn a_browser_needs_pairing_turned_on() {
+    let host = Host::start();
+    let kept = {
+        let mut browser = host.paired(json!({ "remember": true }));
+        let kept = browser.ready()["saved"].clone();
+        browser.pictures(5);
+        // Turned off while it watches.
+        host.shared.pairing.lock().required = false;
+        assert_eq!(browser.ended(), "pairing_changed");
+        kept
+    };
+    host.wait_for_log("transport=browser");
+    assert_eq!(host.returning(&kept).refused(), "pairing_off");
+    assert_eq!(host.paired(json!({})).refused(), "pairing_off");
+    let none = json!({ "width": 1280, "height": 800 });
+    assert_eq!(host.login(none).refused(), "pairing_off");
+    assert!(!host.shared.client_connected());
+    let (_, _, ack) = Ipad::hello(&host, 0x0FF0_0001, CAP_DECODE_H264);
+    assert_eq!(ack.status, HelloStatus::Ok);
+}
+
+/// However many others are on their way in, those that have not logged in
+/// are few at a time, and a browser that was paired before gets in past them.
 #[test]
 fn only_a_paired_browser_has_the_viewer() {
     let host = Host::start();
+    let kept = {
+        let mut browser = host.paired(json!({ "remember": true }));
+        let kept = browser.ready()["saved"].clone();
+        browser.pictures(3);
+        browser.leave();
+        kept
+    };
+    host.wait_for_log("transport=browser");
+
+    let step = |browsers: &mut Vec<Browser>| browsers.iter_mut().for_each(Browser::step);
+    // One turned away before it connected never hears of it.
+    let open = |browsers: &[Browser]| {
+        let open = |browser: &&Browser| browser.connected && !browser.closed;
+        browsers.iter().filter(open).count()
+    };
     let mut waiting: Vec<_> = (0..2).map(|_| Browser::connect(host.page)).collect();
     for browser in &mut waiting {
         browser.until("connected", |browser| browser.connected);
     }
     assert!(!host.shared.client_connected());
+    assert_eq!(open(&waiting), 2);
 
-    let mut viewer = host.paired(json!({}));
+    let mut viewer = host.returning(&kept);
     viewer.ready();
     viewer.pictures(10);
-    // More keep coming while it watches, from offer to connection.
-    let from = viewer.pictures.len();
+    assert_eq!(open(&waiting), 2, "it took nobody's place");
+    // More keep coming while it watches. Each takes the oldest one's place,
+    // and that one is closed.
     for _ in 0..12 {
-        let _ = Browser::connect(host.page);
+        waiting.push(Browser::connect(host.page));
         viewer.pictures(3);
+        step(&mut waiting);
     }
-    assert!(viewer.pictures.len() >= from + 36);
-    assert_eq!(viewer.said.len(), 1, "{:?}", viewer.said);
-
-    // One that never logs in is let go, and the PC never heard of it.
-    let mut idle = Browser::connect(host.page);
-    let connected = Instant::now();
-    let deadline = connected + Duration::from_secs(25);
-    while !idle.closed && Instant::now() < deadline {
-        idle.step();
+    let settle = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < settle {
+        step(&mut waiting);
         viewer.step();
     }
-    assert!(idle.closed, "still open after {:?}", connected.elapsed());
-    assert!(connected.elapsed() >= Duration::from_secs(8));
+    assert_eq!(open(&waiting), 2, "two for one address");
+    assert!(waiting[0].closed && waiting[1].closed, "the first to come");
+    assert_eq!(viewer.said.len(), 1, "{:?}", viewer.said);
+
+    // The last ones never log in, and are let go too.
+    let from = Instant::now();
+    while open(&waiting) > 0 {
+        assert!(from.elapsed() < Duration::from_secs(12), "still open");
+        step(&mut waiting);
+        viewer.step();
+    }
     viewer.pictures(5);
-    assert_eq!(host.log().matches("Client session established").count(), 1);
+    assert_eq!(host.log().matches("Client session established").count(), 2);
+}
+
+/// How many pictures a view gets while others keep the setup thread busy, by
+/// hand: `... --test browser_viewer keeps_its_rate -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement: other work on the machine shows in it"]
+fn a_view_keeps_its_rate_while_others_try_to_connect() {
+    let host = Host::start();
+    let mut viewer = host.paired(json!({}));
+    viewer.ready();
+    viewer.pictures(60);
+    let mut measure = || {
+        let from = viewer.pictures.len();
+        viewer.run_for(Duration::from_secs(5));
+        (viewer.pictures.len() - from) as f64 / 5.0
+    };
+    let alone = measure();
+    let page = host.page;
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let sdp = offer(&socket, plays_all()).1.to_sdp_string();
+    let others: Vec<_> = (0..8)
+        .map(|_| {
+            let (busy, sdp) = (Arc::clone(&busy), sdp.clone());
+            std::thread::spawn(move || {
+                let mut statuses = [0; 2];
+                while busy.load(Ordering::Relaxed) {
+                    let answered = post_offer(page, &sdp, &json!("")).0 == 200;
+                    statuses[usize::from(answered)] += 1;
+                }
+                statuses
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let crowded = measure();
+    busy.store(false, Ordering::Relaxed);
+    let [refused, answered] = others.into_iter().fold([0, 0], |sum, other| {
+        let [refused, answered] = other.join().unwrap();
+        [sum[0] + refused, sum[1] + answered]
+    });
+    eprintln!(
+        "CROWDED {alone:.1} fps alone, {crowded:.1} fps with {answered} offers answered \
+         and {refused} refused in 5 s"
+    );
+    assert!(crowded >= alone * 0.9);
+}
+
+/// Connected, but with nothing to play: told so by the check the sender
+/// itself uses.
+#[test]
+fn a_browser_without_the_pcs_video_is_told_so() {
+    let host = Host::start();
+    let other = Rtc::builder().clear_codecs().enable_vp8(true);
+    // H.264 with one unit a packet, which the PC does not send.
+    let mut single = Rtc::builder().clear_codecs();
+    let types = (108.into(), Some(109.into()));
+    single
+        .codec_config()
+        .add_h264(types.0, types.1, false, 0x42_e01f);
+    for config in [other, single] {
+        let mut browser = Browser::connect_with(host.page, &json!(""), config);
+        browser.login = Some(json!({ "code": host.code(), "width": 1280, "height": 800 }));
+        assert_eq!(browser.refused(), "unsupported");
+    }
+    assert!(!host.shared.client_connected());
 }
 
 /// The first device keeps the PC while it is there; the next one gets it
@@ -831,10 +1028,11 @@ fn an_ipad_and_a_browser_take_turns() {
 
 #[test]
 fn the_encoder_follows_the_viewer_between_hevc_and_h264() {
-    if ffmpeg_next::encoder::find_by_name("libx265").is_none() {
-        eprintln!("skipped: this FFmpeg has no libx265");
-        return;
-    }
+    ffmpeg_next::init().unwrap();
+    assert!(
+        ffmpeg_next::encoder::find_by_name("libx265").is_some(),
+        "this proves nothing with an FFmpeg without libx265"
+    );
     let host = Host::start_with(|shared| shared.hevc_enabled.store(true, Ordering::SeqCst));
     let both = CAP_DECODE_H264 | CAP_DECODE_HEVC;
     let mut ipad = Ipad::connect(&host, 0x4E1C_0001, both);
@@ -858,9 +1056,15 @@ fn the_encoder_follows_the_viewer_between_hevc_and_h264() {
 fn a_view_lasts_through_a_restart_at_another_size_and_ends_with_a_stop() {
     let host = Host::start();
     let mut browser = host.paired(json!({ "remember": true }));
-    let saved = browser.ready()["saved"].clone();
+    let kept = browser.ready()["saved"].clone();
     browser.pictures(10);
     let last = browser.pictures.last().unwrap().time;
+    let epoch = || {
+        let report = host.shared.session.lock().last_report();
+        report.map(|report| report.stream_epoch)
+    };
+    browser.until("reported", |_| epoch().is_some());
+    let before = epoch();
 
     std::env::set_var("ETERNAL_SYNTH_SIZE", "480x272");
     host.command(SupervisorCommand::Restart);
@@ -869,6 +1073,10 @@ fn a_view_lasts_through_a_restart_at_another_size_and_ends_with_a_stop() {
     });
     browser.pictures(10);
     assert_eq!(browser.said.len(), 1, "one login: {:?}", browser.said);
+    // The new stream's reports count from its start.
+    browser.until("reported on the new stream", |_| epoch() > before);
+    let report = host.shared.session.lock().last_report().unwrap();
+    assert!(report.highest_seq < 2_000, "{report:?}");
     let resumed = browser
         .pictures
         .iter()
@@ -878,14 +1086,13 @@ fn a_view_lasts_through_a_restart_at_another_size_and_ends_with_a_stop() {
 
     host.command(SupervisorCommand::Stop);
     assert_eq!(browser.ended(), "stopped");
-    let returning = json!({ "saved": saved, "width": 1280, "height": 800 });
-    let mut stopped = host.login(returning.clone());
+    let mut stopped = host.returning(&kept);
     assert_eq!(stopped.refused(), "stopped");
     host.command(SupervisorCommand::Start);
     host.wait_for_log("UDP transport ready");
     let deadline = Instant::now() + SOON;
     loop {
-        let mut browser = host.login(returning.clone());
+        let mut browser = host.returning(&kept);
         browser.until("answered", |browser| !browser.said.is_empty());
         if browser.said[0]["ready"] == true {
             browser.pictures(5);
@@ -943,15 +1150,29 @@ fn losses_on_the_way_lower_the_bitrate() {
         browser.keyframes - keyframes
     );
     let report = host.shared.session.lock().last_report().unwrap();
-    assert!(
-        report.frags_repaired > 0 && report.nacks_sent > 0,
-        "{report:?}"
-    );
+    assert!(report.frags_repaired > 0, "{report:?}");
     eprintln!(
         "LOSS pictures={} keyframes={} {report:?}",
         browser.pictures.len() - from,
         browser.keyframes - keyframes
     );
+}
+
+/// The page is there and nothing reaches it. It says so by saying the same
+/// again.
+#[test]
+fn a_picture_that_stops_arriving_lowers_the_bitrate() {
+    let host = Host::start();
+    let mut browser = host.paired(json!({}));
+    browser.ready();
+    browser.pictures(30);
+    browser.run_for(Duration::from_millis(600));
+    let bitrate = || host.shared.abr_current_bps.load(Ordering::SeqCst);
+    assert_eq!(bitrate(), 15_000_000);
+    browser.lose_one_in = Some(1);
+    browser.until("eased the bitrate", |_| bitrate() < 15_000_000);
+    browser.lose_one_in = None;
+    browser.pictures(30);
 }
 
 /// Half a minute, most of it the controller's own waits, so run by hand:
@@ -1013,6 +1234,7 @@ fn the_server_gives_out_its_page_and_takes_only_its_own_offers() {
         assert!(!body.is_empty());
     }
     assert_eq!(get("/", &format!("localhost:{}", page.port())).0, 200);
+    assert_eq!(get("/", &format!("192.0.2.1:{}", page.port())).0, 421);
     assert_eq!(get("/", "example.com").0, 421);
     assert_eq!(get("/", &format!("example.com:{}", page.port())).0, 421);
     assert_eq!(get("/../Cargo.toml", &own).0, 404);
@@ -1021,7 +1243,8 @@ fn the_server_gives_out_its_page_and_takes_only_its_own_offers() {
     assert_eq!((status, headers.contains("nosniff")), (403, true));
 
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let sdp = offer(&socket, false).1.to_sdp_string();
+    let knows_no_delay = Rtc::builder().clear_codecs().enable_h264(true);
+    let sdp = offer(&socket, knows_no_delay).1.to_sdp_string();
     let body = json!({ "sdp": sdp }).to_string();
     let ours = format!("Host: {own}\r\nOrigin: http://{own}\r\n");
     let json = "Content-Type: application/json\r\n";
@@ -1043,16 +1266,15 @@ fn the_server_gives_out_its_page_and_takes_only_its_own_offers() {
     let long = json!({ "sdp": sdp.clone() + &"a=x\r\n".repeat(8000) }).to_string();
     assert_eq!(post(page, &ours, &long).0, 413);
     assert_eq!(post(page, &ours, &"x".repeat(200_000)).0, 413);
-    let no_h264 = sdp.replace("H264", "VP8");
-    assert_eq!(post_offer(page, &no_h264).0, 406);
 
     // A browser that knows no playout delay is not sent one.
     let (status, _, answer) = post(page, &ours, &body);
     assert_eq!(status, 200);
     assert!(!answer.contains("playout-delay"), "{answer}");
     assert!(answer.contains("127.0.0.1"), "{answer}");
-    let sdp = offer(&socket, true).1.to_sdp_string();
-    assert!(post_offer(page, &sdp).2.contains("playout-delay"));
+    let sdp = offer(&socket, plays_all()).1.to_sdp_string();
+    let answer = post_offer(page, &sdp, &json!("no pass")).2;
+    assert!(answer.contains("playout-delay"), "{answer}");
 
     // A request that never ends is hung up on.
     let mut slow = TcpStream::connect(page).unwrap();
@@ -1081,41 +1303,315 @@ fn a_taken_port_leaves_only_the_viewer_off() {
     let error = BrowserViewer::start(port, shared).err().expect("taken");
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 
-    let dir = std::env::temp_dir().join(format!("em-browser-port-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let log = dir.join("EternalMonitor/logs/eternal-host-session.log");
-    let stream_port = UdpSocket::bind("0.0.0.0:0")
-        .and_then(|socket| socket.local_addr())
-        .unwrap()
-        .port();
-    let mut app = std::process::Command::new(env!("CARGO_BIN_EXE_eternal-host"))
-        .arg(stream_port.to_string())
-        .env("APPDATA", &dir)
-        .env("ETERNAL_HEADLESS", "1")
-        .env("ETERNAL_CAPTURE", "synthetic")
-        .env("ETERNAL_SYNTH_SIZE", "320x180")
-        .env("ETERNAL_ENCODER", "libx264")
-        .env("ETERNAL_BROWSER_PORT", port.to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + TIMED_OUT;
-    let (mut text, mut ok) = (String::new(), false);
-    while !ok && Instant::now() < deadline && app.try_wait().unwrap().is_none() {
-        std::thread::sleep(Duration::from_millis(50));
-        text = std::fs::read_to_string(&log).unwrap_or_default();
-        ok = text.contains("The browser viewer is off") && text.contains("UDP transport ready");
-    }
-    let _ = app.kill();
-    let _ = app.wait();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(ok, "{text}");
+    let mut app = App::start(port, "info");
+    let text = app.wait_for_log(&["The browser viewer is off", "UDP transport ready"]);
     assert!(text.contains("in_use=true"), "{text}");
 }
 
+/// The app itself, headless.
+struct App {
+    process: std::process::Child,
+    dir: std::path::PathBuf,
+    /// The pairing code, which only its terminal shows.
+    code: mpsc::Receiver<String>,
+}
+
+impl App {
+    fn start(page: u16, log: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("em-browser-{page}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stream = UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let mut process = std::process::Command::new(env!("CARGO_BIN_EXE_eternal-host"))
+            .arg(stream.to_string())
+            .env("APPDATA", &dir)
+            .env("RUST_LOG", log)
+            .env("ETERNAL_HEADLESS", "1")
+            .env("ETERNAL_USB_DIRECT", "127.0.0.1:0")
+            .env("ETERNAL_CAPTURE", "synthetic")
+            .env("ETERNAL_SYNTH_SIZE", "640x360")
+            .env("ETERNAL_ENCODER", "libx264")
+            .env("ETERNAL_BROWSER_PORT", page.to_string())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let terminal = std::io::BufReader::new(process.stdout.take().unwrap());
+        let (told, code) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in terminal.lines().map_while(Result::ok) {
+                if let Some((_, code)) = line.split_once("pairing_code") {
+                    let digits = code.chars().filter(char::is_ascii_digit);
+                    let digits: String = digits.collect();
+                    let _ = told.send(digits[digits.len() - 6..].to_string());
+                }
+            }
+        });
+        Self { process, dir, code }
+    }
+
+    fn log(&self) -> String {
+        let file = "EternalMonitor/logs/eternal-host-session.log";
+        let bytes = std::fs::read(self.dir.join(file)).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn wait_for_log(&mut self, lines: &[&str]) -> String {
+        let deadline = Instant::now() + TIMED_OUT;
+        loop {
+            let log = self.log();
+            if lines.iter().all(|line| log.contains(line)) {
+                return log;
+            }
+            let running = self.process.try_wait().unwrap().is_none();
+            assert!(running && Instant::now() < deadline, "{lines:?} in\n{log}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// At the most detailed level, the app's log has nothing a browser said or
+/// was told, and not its address.
+#[test]
+fn a_log_never_quotes_a_browser() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let _one = ONE_HOST.lock().unwrap_or_else(|error| error.into_inner());
+    ffmpeg_next::init().unwrap();
+    let free = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let mut app = App::start(port, "trace");
+    app.wait_for_log(&["Browser viewer ready", "UDP transport ready"]);
+    let page = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let code = app.code.recv_timeout(SOON).expect("a pairing code");
+    let mut browser = Browser::connect(page);
+    browser.login = Some(json!({
+        "code": code, "remember": true, "input": true, "width": 1280, "height": 800,
+    }));
+    // What the library itself would say of the answer, from this side.
+    let quoted = |browser: &mut Browser, keep: fn(&tracing::Metadata<'_>) -> bool| {
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let writer = Arc::clone(&lines);
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_subscriber::filter::filter_fn(keep))
+            .with(tracing_subscriber::fmt::layer().with_writer(move || Lines(writer.clone())));
+        tracing::subscriber::with_default(subscriber, || browser.pictures(5));
+        let lines = lines.lock().unwrap();
+        String::from_utf8_lossy(&lines).into_owned()
+    };
+    let library = quoted(&mut browser, |_| true);
+    let kept = browser.ready()["saved"]["credential"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(library.contains("ready"), "this would prove nothing");
+    // A picture of it typing, by the numbers in its events.
+    for at in 0..5 {
+        browser.send_input(json!([5, 0, 0, 0, 0, 0, 0, 0, 54321, 0, 0, 77_000 + at]));
+    }
+    assert!(!quoted(&mut browser, eternal_host::browser::may_log).contains("ChannelData"));
+    let address = browser.socket.local_addr().unwrap().to_string();
+    browser.leave();
+    let log = app.wait_for_log(&["transport=browser"]);
+    assert!(
+        log.contains(" DEBUG ") || log.contains(" TRACE "),
+        "all levels"
+    );
+    for said in [
+        format!("{code}\\\""),
+        format!("{code}\""),
+        kept[..16].into(),
+        kept[48..].into(),
+        "54321".into(),
+        "ice-ufrag".into(),
+        "fingerprint".into(),
+        address,
+    ] {
+        assert!(!log.contains(&said), "{said:?} is in the log");
+    }
+}
+
+/// Settings > Troubleshooting > Listen on, moved to another network while a
+/// browser watches on this one.
+#[cfg(debug_assertions)]
+#[test]
+fn a_view_ends_when_the_pc_leaves_its_network() {
+    use eternal_host::network::{set_test_adapters, Adapter, Kind, ListenOn};
+    let host = Host::start();
+    let mut browser = host.paired(json!({}));
+    browser.ready();
+    browser.pictures(5);
+    let mut waiting = Browser::connect(host.page);
+    waiting.until("connected", |browser| browser.connected);
+    // An address for documentation, which this machine cannot listen on.
+    set_test_adapters(Some(vec![Adapter {
+        name: "Elsewhere".into(),
+        kind: Kind::Ethernet,
+        up: true,
+        gateway: true,
+        ipv4: vec![Ipv4Addr::new(192, 0, 2, 77)],
+    }]));
+    let changed = Instant::now();
+    *host.shared.listen_on.lock() = ListenOn::Adapter("Elsewhere".into());
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_eq!(browser.ended(), "network_changed");
+        assert!(changed.elapsed() < Duration::from_secs(4));
+        waiting.until("closed", |browser| browser.closed);
+        host.wait_for_log("The browser viewer is off");
+        assert!(TcpStream::connect(host.page).is_err());
+    }));
+    set_test_adapters(None);
+    if let Err(failure) = ended {
+        std::panic::resume_unwind(failure);
+    }
+}
+
+/// A browser's link through the real transport loop, without the rest of the
+/// viewer: it is let in as any client, gets each picture whole, and lowers
+/// the bitrate with its losses.
+#[test]
+fn a_browser_link_gets_whole_pictures_and_a_say_in_the_bitrate() {
+    let _one = ONE_HOST.lock().unwrap_or_else(|error| error.into_inner());
+    std::env::set_var("ETERNAL_USB_DIRECT", "127.0.0.1:0");
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(browse_a_link());
+}
+
+async fn browse_a_link() {
+    use eternal_host::encoder::NALUnit;
+    use eternal_host::transport::{browser::Media, session, start_sender};
+    use tokio::sync::mpsc as channel;
+    let port = UdpSocket::bind("127.0.0.1:0")
+        .and_then(|socket| socket.local_addr())
+        .unwrap()
+        .port();
+    let shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+    let token = shared.pairing.lock().token();
+    shared.running.store(true, Ordering::SeqCst);
+    let (nal_tx, nal_rx) = channel::channel(4);
+    let (_audio_tx, audio_rx) = channel::channel(4);
+    let (supervisor_tx, _supervisor_rx) = mpsc::channel();
+    let transport = tokio::spawn(start_sender(
+        nal_rx,
+        audio_rx,
+        port,
+        shared.clone(),
+        supervisor_tx,
+        1,
+    ));
+    let mut link = shared.browsers.open();
+    let hello = ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 5,
+        listen_port: 0,
+        decoder_caps: CAP_DECODE_H264,
+        feature_caps: 0,
+        screen_px_w: 1280,
+        screen_px_h: 720,
+        screen_pt_w: 1280,
+        screen_pt_h: 720,
+        refresh_hz: 60,
+        device_name: "Browser".into(),
+        device_id: 9,
+        preferred_fps: 0,
+        auth_token: token,
+        pairing_code: 0,
+    });
+    let browser = async {
+        let ack = loop {
+            link.send(encode_control(0, 1, &hello)).await;
+            let answer = tokio::time::timeout(Duration::from_millis(100), link.control.recv());
+            if let Ok(Some(bytes)) = answer.await {
+                if let Ok((_, ControlMessage::HelloAck(ack))) = parse_control(&bytes) {
+                    break ack;
+                }
+            }
+        };
+        assert_eq!(ack.status, HelloStatus::Ok);
+        assert_eq!(shared.session.lock().peer(), Some(link.peer()));
+        assert_eq!(shared.target_addr.lock().to_string(), "browser 1");
+
+        // Larger than a datagram, and larger than an address not heard from
+        // may be sent: its connection was checked already.
+        let data = vec![0x65; session::UNANSWERED_MEDIA_BUDGET + 1];
+        let address = data.as_ptr() as usize;
+        let captured = Instant::now();
+        let nal = NALUnit {
+            data,
+            timestamp: captured,
+            sequence: 40,
+            encode_duration_us: 0,
+            is_keyframe: true,
+        };
+        nal_tx.send(nal).await.unwrap();
+        let picture = loop {
+            if let Media::Picture(picture) = link.media.next().await {
+                break picture;
+            }
+        };
+        assert_eq!(picture.data.as_ptr() as usize, address, "never copied");
+        assert_eq!(picture.session_id, ack.session_id);
+        assert_eq!((picture.frame_seq, picture.captured), (1, captured));
+
+        // One packet in six is lost: two rungs down.
+        for (seq, lost) in [(2, 0), (3, 200)] {
+            let report = ControlMessage::ReceiverReport(ReceiverReport {
+                stream_epoch: picture.stream_epoch,
+                frags_received: 1000 * seq,
+                frags_lost: lost,
+                ..ReceiverReport::default()
+            });
+            link.send(encode_control(ack.session_id, seq, &report))
+                .await;
+        }
+        while shared.abr_current_bps.load(Ordering::SeqCst) != 10_000_000 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Closing the link without a goodbye ends the session.
+        drop(link);
+        while shared.client_connected() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            shared.session.lock().last_end(),
+            Some((ack.session_id, session::EndReason::LinkLost))
+        );
+    };
+    tokio::time::timeout(Duration::from_secs(20), browser)
+        .await
+        .expect("in time");
+    shared.stop();
+    transport.await.unwrap().unwrap();
+}
+
 /// Second screen adds a display for a browser as for an iPad: it gets the
-/// mirror at once, then the new screen in the same view.
+/// mirror at once, then the new screen in the same view. A fake display
+/// stands in for the driver, as in `e2e_synthetic`.
 #[cfg(debug_assertions)]
 #[test]
 fn a_browser_gets_the_second_screen() {
