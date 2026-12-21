@@ -10,6 +10,8 @@ pub const DEFAULT_TARGET_FPS: u32 = 60;
 
 #[derive(Clone)]
 pub struct SharedControl {
+    #[cfg(feature = "browser-preview")]
+    pub(crate) browser_video: crate::browser_preview::VideoRoute,
     pub running: Arc<AtomicBool>,
     /// The user's MAXIMUM bitrate (the GUI slider) — the ABR ceiling.
     pub bitrate_bps: Arc<AtomicU32>,
@@ -196,6 +198,8 @@ impl CaptureTarget {
 impl SharedControl {
     pub fn new(listen_port: u16, initial_bitrate_bps: u32) -> Self {
         Self {
+            #[cfg(feature = "browser-preview")]
+            browser_video: Default::default(),
             pairing: Arc::new(Mutex::new(
                 crate::pairing::Pairing::new(
                     true,

@@ -302,6 +302,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    #[cfg(feature = "browser-preview")]
+    let _browser = eternal_host::browser_preview::start(listen_ip, listen_port, shared.clone())?;
+
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });

@@ -3,6 +3,8 @@
 
 pub mod audio;
 pub mod autostart;
+#[cfg(feature = "browser-preview")]
+pub mod browser_preview;
 pub mod capture;
 pub mod clock;
 pub mod console;

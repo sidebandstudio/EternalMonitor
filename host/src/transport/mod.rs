@@ -664,6 +664,37 @@ pub async fn start_sender(
                     }
                 }
 
+                #[cfg(feature = "browser-preview")]
+                if let Some(video) = shared.browser_video.sender(target_addr) {
+                    // Route whole access units before native fragmentation and pacing.
+                    if shared.active_codec.load(Ordering::SeqCst) != eternal_wire::v2::control::CODEC_H264 {
+                        awaiting_keyframe = true;
+                        continue;
+                    }
+                    let Ok(permit) = video.try_reserve() else {
+                        // Losing a reference frame invalidates its dependent frames.
+                        awaiting_keyframe = true;
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                        continue;
+                    };
+                    let mut session = shared.session.lock();
+                    if session.session_id() != Some(session_id) || session.peer() != Some(target_addr)
+                        || !session.may_send_media(session_id, nal.data.len(), now()) {
+                        awaiting_keyframe = true;
+                        continue;
+                    }
+                    frame_seq = frame_seq.wrapping_add(1);
+                    if awaiting_keyframe {
+                        awaiting_keyframe = false;
+                        session.note_video_sent(session_id, now());
+                    }
+                    if nal.is_keyframe {
+                        session.note_keyframe_sent(session_id, stream_epoch, frame_seq);
+                    }
+                    permit.send(crate::browser_preview::VideoFrame { session_id, stream_epoch, nal });
+                    continue;
+                }
+
                 let payload = &nal.data;
                 // The PC's packet size, or the smaller one this session's
                 // client asked for when none of the larger reached it.

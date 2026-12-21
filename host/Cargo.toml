@@ -48,7 +48,12 @@ skrifa = "0.44"
 # Socket options (send-buffer sizing) before handing the socket to tokio
 socket2 = "0.5"
 
+# Experimental browser receiver. The native host stays dependency-free of WebRTC by default.
+axum = { version = "0.8", optional = true }
+webrtc = { version = "0.17.4", optional = true }
+
 [features]
+browser-preview = ["dep:axum", "dep:webrtc"]
 # Lets a release build obey ETERNAL_SIMULATE_STARTUP_FAILURE, for native
 # failure-path checks. Debug builds always do; shipped builds never do.
 fault-injection = ["windows/Win32_Graphics_Direct3D12"]

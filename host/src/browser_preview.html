@@ -1,0 +1,462 @@
+﻿<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EternalMonitor Browser Preview</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101113; color: #fafafa }
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center }
+main { width: min(28rem, calc(100vw - 3rem)); padding: 2rem; box-sizing: border-box }
+h1 { font-size: 2rem; letter-spacing: -.05em; margin: 0 0 .5rem }
+p { color: #a7aab0; line-height: 1.5 }
+label, input, button { display: block; width: 100%; box-sizing: border-box }
+label { margin-top: 2rem; font-size: .9rem }
+input { margin: .5rem 0 1rem; padding: 1rem; border: 1px solid #44474a; border-radius: .55rem; background: #202225; font: 1.25rem monospace; letter-spacing: .2em; color: white }
+button { padding: .8rem 1rem; border: 0; border-radius: .55rem; font: 600 1rem system-ui; background: #80d5b0; color: #101d17; cursor: pointer }
+button:disabled { opacity: .5 }
+#forget { margin: .5rem 0 1.25rem; background: #26292e; color: white; font-size: .9rem }
+.option { display: flex; align-items: center; gap: .6rem; margin: 0 0 1rem }
+input[type=checkbox] { width: 1.2rem; height: 1.2rem; margin: 0; padding: 0; accent-color: #80d5b0 }
+video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: black }
+#stats, #tools { position: fixed; top: max(1rem, env(safe-area-inset-top)); width: auto; z-index: 1; background: #15181ded; color: white; border-radius: .65rem }
+#tools { right: max(1rem, env(safe-area-inset-right)); z-index: 2; padding: .2rem; max-width: calc(100vw - 3rem) }
+#toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end }
+#toolbar button { width: auto; padding: .75rem; background: transparent; color: white; font-size: .85rem }
+#toolbar button:hover, #toolbar button:focus-visible { background: #34383e }
+#toolbar #fullscreen { color: #80d5b0 }
+#toolbar #disconnect { color: #ffaaa3 }
+#tools.compact #toolbar button:not(#toggle) { display:none }
+#tools.compact { opacity: .48 }
+#tools.compact:hover { opacity: 1 }
+#notice { padding: .5rem; max-width: 17rem; font-size: .85rem }
+#typing { position: fixed; left: 1rem; bottom: 1rem; width: 1px; height: 1px; padding: 0; margin: 0; opacity: .01; pointer-events: none }
+video.interactive { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: none }
+#stats { left: max(1rem, env(safe-area-inset-left)); font-size: .8125rem; font-variant-numeric: tabular-nums }
+#stats summary { padding: .85rem; cursor: pointer; color: #80d5b0; font-weight: 600 }
+#stats dl { display: grid; grid-template-columns: auto auto; gap: .35rem .85rem; margin: 0; padding: 0 .85rem .85rem }
+#stats dt { color: #c1c6cd }
+#stats dd { margin: 0; text-align: right }
+[hidden] { display: none !important }
+</style>
+<main>
+<h1>EternalMonitor</h1>
+<p>Connect to the Windows display over your local network.</p>
+<form id="connect">
+<div id="pairing">
+<label for="code">Pairing code from your PC</label>
+<input id="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required placeholder="000000">
+<label class="option"><input id="remember" type="checkbox">Remember this browser on this PC</label>
+</div>
+<button id="forget" type="button" hidden>Forget saved pairing</button>
+<label class="option"><input id="fast" type="checkbox" checked>Lower second-screen resolution for less lag</label>
+<label class="option"><input id="control" type="checkbox">Control PC with touch, mouse, Pencil and keyboard</label>
+<label class="option"><input id="sound" type="checkbox">Play PC audio</label>
+<button id="start">Connect</button>
+</form>
+<p id="status" role="status">Use on a trusted local network.</p>
+</main>
+<video id="display" playsinline autoplay muted hidden></video>
+<audio id="player" playsinline></audio>
+<aside id="tools" hidden>
+  <div id="toolbar">
+    <button id="fullscreen">Fullscreen</button>
+    <button id="keyboard" hidden>Keyboard</button>
+    <button id="mute" hidden>Play audio</button>
+    <button id="disconnect">Disconnect</button>
+    <button id="toggle" aria-label="Hide controls" aria-expanded="true">−</button>
+  </div>
+  <div id="notice" role="status" hidden></div>
+</aside>
+<input id="typing" aria-label="Type on Windows" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
+<details id="stats" open hidden>
+  <summary>Stats</summary>
+  <dl>
+    <dt>Displayed FPS</dt><dd id="fps">—</dd>
+    <dt>Decoded FPS</dt><dd id="decoded">—</dd>
+    <dt>Bitrate</dt><dd id="bitrate">—</dd>
+    <dt>Packet loss</dt><dd id="loss">—</dd>
+    <dt>Decode</dt><dd id="decode">—</dd>
+    <dt>RTP jitter</dt><dd id="jitter">—</dd>
+    <dt>Jitter buffer</dt><dd id="buffer">—</dd>
+    <dt>Buffer target</dt><dd id="target">—</dd>
+  </dl>
+</details>
+<script type="module">
+const form = document.querySelector('#connect');
+const status = document.querySelector('#status');
+const start = document.querySelector('#start');
+const video = document.querySelector('#display');
+const disconnect = document.querySelector('#disconnect');
+const tools = document.querySelector('#tools');
+const fullscreen = document.querySelector('#fullscreen');
+const toggle = document.querySelector('#toggle');
+const notice = document.querySelector('#notice');
+const typing = document.querySelector('#typing');
+const keyboard = document.querySelector('#keyboard');
+const player = document.querySelector('#player');
+const mute = document.querySelector('#mute');
+const codeField = document.querySelector('#code');
+const forget = document.querySelector('#forget');
+const remember = document.querySelector('#remember');
+const pairingKey = 'eternal-monitor.browser.v1';
+let saved = '', loginTimer;
+try { saved = localStorage.getItem(pairingKey) || ''; } catch { remember.disabled = true; }
+function pairingUI() {
+  document.querySelector('#pairing').hidden = codeField.disabled = !!saved;
+  forget.hidden = !saved;
+  start.textContent = saved ? 'Reconnect' : 'Connect';
+}
+pairingUI();
+forget.onclick = () => {
+  saved = '';
+  try { localStorage.removeItem(pairingKey); } catch {}
+  pairingUI();
+  codeField.value = '';
+  codeField.focus();
+};
+async function playAudio() {
+  player.muted = false;
+  try { await player.play(); mute.textContent = 'Mute'; }
+  catch { mute.textContent = 'Play audio'; }
+}
+mute.onclick = () => {
+  if (player.muted || player.paused) playAudio();
+  else { player.muted = true; mute.textContent = 'Unmute'; }
+};
+const stats = document.querySelector('#stats');
+let statsTimer;
+let frameCallback;
+let peer;
+
+function showStats(now, before) {
+  const elapsed = now.timestamp - before.timestamp;
+  const delta = key => now[key] >= before[key] ? now[key] - before[key] : NaN;
+  const decoded = delta('framesDecoded');
+  const displayed = delta('displayed');
+  const lost = Math.max(0, now.packetsLost - before.packetsLost);
+  const packets = delta('packetsReceived') + lost;
+  const show = (id, value, unit, digits = 1) => {
+    document.getElementById(id).textContent = Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
+  };
+  show('fps', displayed * 1000 / elapsed, '', 0);
+  show('decoded', decoded * 1000 / elapsed, '', 0);
+  show('bitrate', delta('bytesReceived') * 8 / elapsed / 1000, ' Mbps', 2);
+  show('loss', 100 * lost / packets, '%');
+  show('decode', 1000 * delta('totalDecodeTime') / decoded, ' ms');
+  show('jitter', 1000 * now.jitter, ' ms');
+  show('buffer', 1000 * delta('jitterBufferDelay') / delta('jitterBufferEmittedCount'), ' ms');
+  show('target', 1000 * delta('jitterBufferTargetDelay') / delta('jitterBufferEmittedCount'), ' ms');
+}
+
+function stopMonitor() {
+  clearTimeout(statsTimer);
+  if (frameCallback != null) video.cancelVideoFrameCallback?.(frameCallback);
+  frameCallback = undefined;
+  stats.hidden = true;
+}
+
+function monitor(connection) {
+  stopMonitor();
+  stats.hidden = false;
+  stats.querySelectorAll('dd').forEach(field => { field.textContent = '—'; });
+  // Some browsers expose playback quality counters that stay at zero for live streams.
+  let displayed;
+  function presented(_, metadata) {
+    if (peer !== connection) return;
+    displayed = metadata.presentedFrames;
+    frameCallback = video.requestVideoFrameCallback(presented);
+  }
+  frameCallback = video.requestVideoFrameCallback?.(presented);
+  let previous;
+  async function sample() {
+    let current;
+    try {
+      const report = await connection.getStats();
+      const inbound = [...report.values()].find(s => s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'video');
+      if (inbound) {
+        current = { ...inbound, displayed: displayed ?? inbound.framesRendered };
+      }
+    } catch { /* Stats may be unavailable while playback continues. */ }
+    if (peer !== connection) return;
+    if (current && previous && current.id === previous.id && current.timestamp > previous.timestamp) {
+      showStats(current, previous);
+    } else {
+      stats.querySelectorAll('dd').forEach(field => { field.textContent = '—'; });
+    }
+    previous = current;
+    statsTimer = setTimeout(sample, 1000);
+  }
+  sample();
+}
+
+function compact(hide) {
+  tools.classList.toggle('compact', hide);
+  toggle.textContent = hide ? '•••' : '−';
+  toggle.setAttribute('aria-expanded', String(!hide));
+  toggle.setAttribute('aria-label', hide ? 'Show controls' : 'Hide controls');
+  stats.hidden = hide || video.hidden;
+  notice.hidden = true;
+}
+toggle.onclick = () => compact(!tools.classList.contains('compact'));
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function syncFullscreen() {
+  fullscreen.textContent = isFull() ? 'Exit fullscreen' : 'Fullscreen';
+  compact(isFull());
+}
+document.addEventListener('fullscreenchange', syncFullscreen);
+document.addEventListener('webkitfullscreenchange', syncFullscreen);
+function leaveFullscreen() {
+  if (isFull()) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+}
+fullscreen.onclick = async () => {
+  try {
+    if (isFull()) return await leaveFullscreen();
+    const root = document.documentElement;
+    await (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+  } catch {
+    notice.textContent = 'Fullscreen unavailable. Try Safari in a full iPad window.';
+    notice.hidden = false;
+  }
+};
+
+let input, contact, pendingMove, moveTimer;
+function flushMove() {
+  clearTimeout(moveTimer);
+  moveTimer = undefined;
+  if (pendingMove && input?.readyState === 'open') input.send(pendingMove);
+  pendingMove = undefined;
+}
+function send(kind, phase, buttons = 0, point = [0, 0], pressure = 0, dx = 0, dy = 0, key = 0, tiltX = 0, tiltY = 0) {
+  if (input?.readyState !== 'open') return;
+  const data = JSON.stringify([kind, phase, buttons, ...point, pressure, dx, dy, key, tiltX, tiltY]);
+  // Absolute motion supersedes old positions. Never discard clicks, scroll or key edges.
+  if (phase === 1 && kind !== 3 && input.bufferedAmount > 128) {
+    pendingMove = data;
+    return;
+  }
+  if (phase === 1 && (kind === 0 || kind === 2 || kind === 6)) {
+    pendingMove = data;
+    if (!moveTimer) {
+      flushMove();
+      moveTimer = setTimeout(flushMove, 8);
+    }
+    return;
+  }
+  flushMove();
+  input.send(data);
+}
+function position(e, clamp = false) {
+  if (!video.videoWidth || !video.videoHeight) return;
+  const box = video.getBoundingClientRect();
+  const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
+  const w = video.videoWidth * scale, h = video.videoHeight * scale;
+  if (!w || !h) return;
+  const x = (e.clientX - box.left - (box.width - w) / 2) / w;
+  const y = (e.clientY - box.top - (box.height - h) / 2) / h;
+  if (!clamp && (x < 0 || x > 1 || y < 0 || y > 1)) return;
+  return [x, y].map(v => Math.round(Math.max(0, Math.min(1, v)) * 65535));
+}
+function release(phase = 3) {
+  if (contact) send(contact.kind, phase, contact.buttons, contact.point);
+  contact = undefined;
+}
+function pointer(e) {
+  if (input?.readyState !== 'open' || (contact && contact.id !== e.pointerId)) return;
+  const point = position(e, !!contact);
+  if (e.type === 'pointerup' || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
+    if (contact && point && e.type === 'pointerup') contact.point = point;
+    release(e.type === 'pointerup' ? 2 : 3);
+    return;
+  }
+  if (!point) return;
+  const kind = e.pointerType === 'pen' ? 1 : e.pointerType === 'touch' ? 0 : 2;
+  const down = e.type === 'pointerdown';
+  if (down) {
+    if (contact || e.button > 2) return;
+    video.setPointerCapture(e.pointerId);
+    contact = {id:e.pointerId, kind, buttons:kind === 2 ? [1,4,2][e.button] : 1, point};
+  }
+  if (!contact && kind === 0) return;
+  if (contact) contact.point = point;
+  e.preventDefault();
+  send(!contact && kind === 2 ? 6 : kind, down ? 0 : 1, contact?.buttons ?? 0, point,
+       Math.round((e.pressure || 0) * 1000), 0, 0, 0, Math.round(e.tiltX || 0), Math.round(e.tiltY || 0));
+}
+for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
+  video.addEventListener(type, pointer);
+}
+video.oncontextmenu = e => { if (input) e.preventDefault(); };
+video.addEventListener('wheel', e => {
+  const point = position(e);
+  if (!input || !point) return;
+  e.preventDefault();
+  const pixels = d => Math.round(Math.max(-1200, Math.min(1200, d * [1, 16, 400][e.deltaMode])));
+  send(3, 1, 0, point, 0, pixels(e.deltaX), pixels(-e.deltaY));
+}, {passive:false});
+window.addEventListener('blur', () => release());
+keyboard.onclick = () => {
+  typing.value = ' ';
+  typing.focus({preventScroll:true});
+  typing.setSelectionRange(1, 1);
+};
+function keyTap(code) {
+  for (const phase of [0, 2]) send(4, phase, 0, [0,0], 0, 0, 0, code);
+}
+typing.onkeydown = e => {
+  const code = {Enter:40, Backspace:42, Tab:43, Delete:76, ArrowRight:79, ArrowLeft:80, ArrowDown:81, ArrowUp:82}[e.key];
+  if (code && !e.isComposing) { e.preventDefault(); keyTap(code); }
+};
+typing.oninput = e => {
+  if (e.isComposing) return;
+  if (e.inputType === 'deleteContentBackward') keyTap(42);
+  else {
+    const text = typing.value.replace(/^ /, '');
+    for (let i = 0; i < text.length; i++) send(5, 0, 0, [0,0], 0, 0, 0, text.charCodeAt(i));
+  }
+  typing.value = ' ';
+};
+function end(message) {
+  clearTimeout(loginTimer);
+  release();
+  clearTimeout(moveTimer);
+  moveTimer = pendingMove = undefined;
+  input = undefined;
+  player.pause();
+  player.srcObject = null;
+  mute.hidden = true;
+  forget.disabled = false;
+  typing.blur();
+  typing.value = '';
+  keyboard.hidden = typing.hidden = true;
+  video.classList.remove('interactive');
+  tools.hidden = true;
+  Promise.resolve(leaveFullscreen()).catch(() => {});
+  stopMonitor();
+  const previous = peer;
+  peer = undefined;
+  previous?.close();
+  video.srcObject = null;
+  video.hidden = true;
+  start.disabled = false;
+  status.textContent = message;
+}
+
+function gather(connection) {
+  if (connection.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); connection.removeEventListener('icegatheringstatechange', check); };
+    const check = () => { if (connection.iceGatheringState === 'complete') { cleanup(); resolve(); } };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('Local network discovery timed out.')); }, 8000);
+    connection.addEventListener('icegatheringstatechange', check);
+    check();
+  });
+}
+
+function screenSize(w, h, pixelRatio, fast) {
+  const scale = Math.min(pixelRatio, (fast ? 1440 : 8192) / Math.max(w, h));
+  const pixels = size => Math.max(320, 2 * Math.round(size * scale / 2));
+  return {width: pixels(w), height: pixels(h)};
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (peer) return;
+  start.disabled = true;
+  status.textContent = 'Connecting to the PC…';
+  try {
+    const connection = new RTCPeerConnection({iceServers: []});
+    peer = connection;
+    const control = document.querySelector('#control').checked;
+    const audio = document.querySelector('#sound').checked;
+    const login = {code: saved ? '' : codeField.value, saved, remember: !!saved || remember.checked, input: control, audio};
+    forget.disabled = true;
+    let ready = false, picture, sound;
+    const pair = connection.createDataChannel('pair');
+    pair.onopen = () => { if (peer === connection) pair.send(JSON.stringify(login)); };
+    function showTracks() {
+      if (!ready || peer !== connection) return;
+      if (picture && !video.srcObject) {
+        video.srcObject = new MediaStream([picture]);
+        video.hidden = tools.hidden = false;
+        monitor(connection);
+        syncFullscreen();
+        video.play().catch(() => { video.controls = true; });
+      }
+      if (sound && !player.srcObject) {
+        player.srcObject = new MediaStream([sound]);
+        mute.hidden = false;
+        playAudio();
+      }
+      if (control && input?.readyState === 'open') {
+        video.classList.add('interactive');
+        keyboard.hidden = typing.hidden = false;
+      }
+    }
+    pair.onmessage = event => {
+      if (peer !== connection || ready) return;
+      const reply = JSON.parse(event.data);
+      if (!reply.ready) {
+        if (saved && reply.error?.startsWith('Saved pairing expired')) forget.onclick();
+        return end(reply.error || 'Pairing failed.');
+      }
+      clearTimeout(loginTimer);
+      codeField.value = '';
+      ready = true;
+      showTracks();
+      if (login.remember && reply.saved) {
+        try {
+          localStorage.setItem(pairingKey, reply.saved);
+          saved = reply.saved;
+          pairingUI();
+        } catch {
+          notice.textContent = 'Connected, but Safari could not save the pairing.';
+          notice.hidden = false;
+        }
+      }
+    };
+    if (control) {
+      input = connection.createDataChannel('input', {ordered:true});
+      input.onopen = showTracks;
+      const channel = input;
+      input.onbufferedamountlow = () => { if (input === channel && !moveTimer) flushMove(); };
+      input.onclose = () => { if (peer === connection) end('Input disconnected. Reconnect to continue.'); };
+    }
+    const transceiver = connection.addTransceiver('video', {direction: 'recvonly'});
+    if (audio) connection.addTransceiver('audio', {direction: 'recvonly'});
+    // Ask for minimal playout buffering where the browser supports it.
+    const receiver = transceiver.receiver;
+    try {
+      if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
+      else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
+    } catch { /* Keep the browser default if the hint is rejected. */ }
+    const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/h264');
+    if (codecs?.length && transceiver.setCodecPreferences) transceiver.setCodecPreferences(codecs);
+    connection.ontrack = event => {
+      if (peer !== connection) return;
+      if (event.track.kind === 'video') picture = event.track;
+      if (event.track.kind === 'audio') sound = event.track;
+      showTracks();
+    };
+    connection.onconnectionstatechange = () => {
+      if (peer !== connection) return;
+      if (connection.connectionState === 'connected') status.textContent = 'Connected. Waiting for the first picture…';
+      if (['failed', 'closed', 'disconnected'].includes(connection.connectionState)) end('Connection ended. Please reconnect.');
+    };
+    await connection.setLocalDescription(await connection.createOffer());
+    await gather(connection);
+    const {width, height} = screenSize(screen.width, screen.height, devicePixelRatio, document.querySelector('#fast').checked);
+    const response = await fetch('/offer', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sdp: connection.localDescription.sdp, width, height, input: control, audio})
+    });
+    if (!response.ok) throw new Error(await response.text());
+    loginTimer = setTimeout(() => {
+      if (peer === connection && !ready) end('Pairing timed out. Please reconnect.');
+    }, 19000);
+    await connection.setRemoteDescription(await response.json());
+  } catch (error) { end(error.message); }
+});
+disconnect.addEventListener('click', () => end('Disconnected.'));
+window.addEventListener('pagehide', () => end('Disconnected.'));
+</script>
+</html>
