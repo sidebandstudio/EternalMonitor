@@ -409,7 +409,7 @@ pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT
             match button {
                 Button::Mirror | Button::Extend => {
                     let extend = button == Button::Extend;
-                    let active = button == view.checked_mode();
+                    let active = !view.tablet && button == view.checked_mode();
                     let fallback = extend && view.mirroring_instead();
                     let (rim, bg) = if active {
                         ink = ACCENT;

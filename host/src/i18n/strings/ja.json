@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "セカンドスクリーンが使えないためミラーリング中です。",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "ウインドウを閉じても iPad の接続は維持されます。通知領域のアイコンを右クリックすると、配信の操作やアプリの終了ができます。",
   "EternalMonitor is still running": "EternalMonitor は引き続き動作しています",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad の接続は維持されます。時計の近くにあるアイコンをクリックするとウインドウが開きます。右クリックで配信の操作やアプリの終了ができます。"
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad の接続は維持されます。時計の近くにあるアイコンをクリックするとウインドウが開きます。右クリックで配信の操作やアプリの終了ができます。",
+  "Graphics tablet": "ペンタブレット",
+  "Connected to {device}": "{device} に接続中",
+  "Input only": "入力のみ",
+  "Main display": "メインディスプレイ",
+  "Map to": "割り当て先",
+  "Map tablet to": "タブレットの割り当て先",
+  "Choose the display your iPad controls.": "iPad で操作するディスプレイを選びます。",
+  "Round-trip time": "往復時間",
+  "Draw on the iPad and watch this display. Video and audio are off.": "この画面を見ながら iPad で描きます。映像と音声はオフです。",
+  "Adjust the active area or blank the screen on your iPad.": "iPad で操作エリアを調整したり、画面を黒くしたりできます。",
+  "Mapped display": "割り当てた画面",
+  "Your iPad is connected by cable.": "iPad はケーブルで接続されています。",
+  "Graphics tablet sends input only. Video and audio are off.": "ペンタブレットは入力のみを送信します。映像と音声はオフです。"
 }

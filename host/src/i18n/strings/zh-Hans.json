@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "第二屏幕不可用，已改为镜像显示。",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "关闭窗口后，iPad 会保持连接。右键单击系统托盘图标即可控制串流或退出应用。",
   "EternalMonitor is still running": "EternalMonitor 仍在运行",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad 会保持连接。单击时钟旁边的图标可打开窗口。右键单击可控制串流或退出应用。"
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad 会保持连接。单击时钟旁边的图标可打开窗口。右键单击可控制串流或退出应用。",
+  "Graphics tablet": "数位板",
+  "Connected to {device}": "已连接到 {device}",
+  "Input only": "仅输入",
+  "Main display": "主显示器",
+  "Map to": "映射到",
+  "Map tablet to": "数位板映射到",
+  "Choose the display your iPad controls.": "选择用 iPad 控制的显示器。",
+  "Round-trip time": "往返时间",
+  "Draw on the iPad and watch this display. Video and audio are off.": "在 iPad 上绘图并查看此显示器。视频和音频均已关闭。",
+  "Adjust the active area or blank the screen on your iPad.": "在 iPad 上调整有效区域或将屏幕设为黑屏。",
+  "Mapped display": "映射的显示器",
+  "Your iPad is connected by cable.": "iPad 已通过线缆连接。",
+  "Graphics tablet sends input only. Video and audio are off.": "数位板仅发送输入数据。视频和音频均已关闭。"
 }

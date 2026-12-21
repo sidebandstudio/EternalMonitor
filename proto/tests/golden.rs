@@ -93,6 +93,10 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     for (name, status) in [
         ("hello_ack_unauthorized", HelloStatus::Unauthorized),
         ("hello_ack_rate_limited", HelloStatus::RateLimited),
+        (
+            "hello_ack_tablet_needs_input",
+            HelloStatus::TabletNeedsInput,
+        ),
     ] {
         vectors.push((
             name,
@@ -448,6 +452,18 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
         "hello_ack_contiguous_seq",
         encode_control(0, 5, &ControlMessage::HelloAck(ack.clone())),
     ));
+    let mut tablet_ack = ack.clone();
+    tablet_ack.host_caps = HOSTCAP_TABLET | HOSTCAP_PEN;
+    tablet_ack.stream_config = StreamConfig {
+        stream_epoch: 3,
+        width: 2560,
+        height: 1440,
+        ..Default::default()
+    };
+    vectors.push((
+        "hello_ack_tablet",
+        encode_control(0, 7, &ControlMessage::HelloAck(tablet_ack)),
+    ));
     ack.host_caps = HOSTCAP_NACK | HOSTCAP_CONTIGUOUS_FRAME_SEQ | HOSTCAP_MEDIA_SIZE;
     vectors.push((
         "hello_ack_media_size",
@@ -474,6 +490,12 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     // 0.3.5: an iPad that asks for standby answers pads its HELLO2, so an
     // answer is never larger than the question.
     hello.feature_caps |= FEATURE_STANDBY_STATUS;
+    let mut tablet = hello.clone();
+    tablet.feature_caps |= FEATURE_TABLET;
+    vectors.push((
+        "hello2_tablet",
+        encode_control(0, 7, &ControlMessage::Hello2(tablet)),
+    ));
     vectors.push((
         "hello2_standby_padded",
         encode_control(0, 4, &ControlMessage::Hello2(hello)),
