@@ -76,9 +76,13 @@ between **Mirror my screen** and **Second screen**, or to restart the stream.
 
 <img src="docs/assets/windows-tray.png" width="334" alt="The Windows tray shows a connected iPad, Second screen selected and a separate Stop button.">
 
-- **Stop** disconnects the iPad. Choose **Start** when you want to connect again.
+- **Stop** disconnects the iPad and removes the second screen from Windows.
+  This can take a few seconds. Choose **Start** when you want to connect again.
 - **Quit** exits EternalMonitor. To exit every time you close the window,
   turn off **Keep running in the system tray** in **Settings**.
+
+If Windows still shows an extra monitor after you stop, choose **Quit** from
+the tray and reopen EternalMonitor. Both actions retry display cleanup.
 
 To open it later, use the desktop shortcut or search for **EternalMonitor** in
 the Start menu. To have it open whenever you sign in to Windows, go to

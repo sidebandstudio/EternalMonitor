@@ -710,14 +710,20 @@ pub(crate) fn finish_pipeline_effect(
         };
         shared.session.lock().set_not_streaming(notice);
     }
-    if *effect == Effect::StopPipeline {
-        if let Some(why) = stop_when_stopped(state) {
-            // Queue the goodbye before the transport sees running turn false.
-            crate::diagnostics::stop_session(shared, why);
-        }
+    let end = match effect {
+        Effect::StopPipeline => stop_when_stopped(state),
+        _ => None,
+    };
+    if let Some(why) = end {
+        // Queue the goodbye before the transport sees running turn false.
+        crate::diagnostics::stop_session(shared, why);
     }
     shared.stop();
     bounded_join(pipeline, generation);
+    if end.is_some() {
+        // No transport remains to expire the second screen's reconnect grace.
+        crate::capture::second_screen::stream_stopped(shared);
+    }
 }
 
 /// How a session ends when the pipeline stops in `state`. Stopped and
