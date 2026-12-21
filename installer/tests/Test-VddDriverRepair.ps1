@@ -404,6 +404,10 @@ try {
     }
     New-Pc; $global:EMRepair.StageExit = 5
     Expect 'new PC, package rejected' 1 $stageNew '' { (Clean) -and !(Get-Vdd) }
+    # A settings file that was there before stays through the undo too.
+    New-Pc; New-Item -ItemType Directory "$root\settings" -Force | Out-Null; [IO.File]::WriteAllText($settings, 'mine'); $global:EMRepair.StageExit = 5
+    Expect 'new PC, package rejected, settings kept' 1 $stageNew '' { [IO.File]::ReadAllText($settings) -eq 'mine' -and !(Test-Path $marker) }
+    Remove-Item $settings; Remove-Item "$root\settings"
     New-Pc; $global:EMRepair.BindsNothing = $true
     Expect 'new PC, package bound to no device' 13 "$stageNew, add, $stageNew, $(Removes $d1), $undo" '' { (Clean) -and !(Get-Vdd) }
     New-Pc; $global:EMRepair.NewStarts = $false

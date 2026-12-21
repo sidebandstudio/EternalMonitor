@@ -146,12 +146,14 @@ function Test-Owned($Registration) {
 }
 
 # The driver's own defaults, as its vendor's setup leaves them, until the app writes the iPad's
-# sizes. A VDDPATH left by a removed install would send the driver elsewhere.
+# sizes. A VDDPATH left by a removed install would send the driver elsewhere. Returns whether it
+# added the file: one already there stays.
 function Add-Settings {
     Remove-ItemProperty $settingsKey -Name VDDPATH -ErrorAction SilentlyContinue
-    if (Test-Path "$settingsFolder\vdd_settings.xml") { return }
+    if (Test-Path "$settingsFolder\vdd_settings.xml") { return $false }
     New-Item -ItemType Directory -Force $settingsFolder | Out-Null
     Copy-Item (Join-Path $driver 'vdd_settings.xml') $settingsFolder
+    $true
 }
 
 # The files Setup, the app and the driver write there, then the folders once nothing else is in them.

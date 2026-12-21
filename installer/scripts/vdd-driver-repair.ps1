@@ -73,7 +73,7 @@ function Remove-BundledPackage {
 function Undo-Install {
     if (!$fresh) { return }
     try { Remove-BundledPackage } catch { Write-Output "The driver package stays: $($_.Exception.Message)" }
-    Remove-Settings
+    if ($addedSettings) { Remove-Settings }
     Remove-Item $marker
 }
 
@@ -199,7 +199,7 @@ try {
         [IO.File]::WriteAllText($marker, $ownInstall)
         # Binding this one too would make a second monitor, but it is no reason to stop.
         foreach ($device in $devices) { try { Remove-Device $device.InstanceId } catch { Write-Output $_.Exception.Message } }
-        Add-Settings
+        $addedSettings = Add-Settings
     }
 
     # Stage the package and bind it to matching devices. This alone repairs a device whose
