@@ -60,6 +60,9 @@ enum TaskOutcome {
     TimedOut,
     Queued,
     Missing,
+    /// This request was refused before launch, or the Disable task
+    /// finished and reported an error. It cannot turn the display off later.
+    Rejected,
     /// With the device state the Enable task found, when it said.
     Failed(Option<crate::vdd_device::DeviceState>),
 }
@@ -74,7 +77,7 @@ impl TaskOutcome {
     fn report(self) -> EnableReport {
         match self {
             Self::Failed(Some(state)) => Ok(state),
-            Self::Failed(None) => Err("display task failed"),
+            Self::Rejected | Self::Failed(None) => Err("display task failed"),
             Self::TimedOut => Err("display task timed out"),
             Self::Queued => Err("display task queued"),
             Self::Missing => Err("display tasks missing"),
@@ -177,7 +180,7 @@ impl TaskGate {
                 self.stuck = Some((now, enabled));
             }
             TaskOutcome::Missing => self.health = VddTaskHealth::TasksMissing,
-            TaskOutcome::Failed(_) => {}
+            TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
         }
     }
 }
@@ -393,7 +396,7 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
         Ok(child) => child,
         Err(error) => {
             warn!(task, %error, "Failed to start Windows PowerShell for the VDD task");
-            return TaskOutcome::Failed(None);
+            return TaskOutcome::Rejected;
         }
     };
     let call = if task == TASK_ENABLE {
@@ -442,7 +445,13 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
                 stdout = %String::from_utf8_lossy(&out.stdout).trim_end(),
                 "VDD scheduled task failed"
             );
-            TaskOutcome::from_stderr(&stderr)
+            // vdd_task.ps1 reserves exit 2 for a failed, idle task. Enable
+            // still reports the device-specific failure from stderr.
+            if task == TASK_DISABLE && out.status.code() == Some(2) {
+                TaskOutcome::Rejected
+            } else {
+                TaskOutcome::from_stderr(&stderr)
+            }
         }
         Err(error) => {
             warn!(task, error = %error, "Failed to read the VDD task result");
@@ -474,6 +483,29 @@ fn simulated_enable_failure(task: &str) -> Option<TaskOutcome> {
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 pub(crate) fn set_enabled(enabled: bool, progress: impl FnMut()) -> bool {
     request(enabled, Purpose::Attempt, progress, &mut None)
+}
+
+/// Whether a failed request can still change the Windows desktop.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskFailure {
+    /// No outstanding work from this request. Recheck the display itself.
+    Rejected,
+    /// Timed out, pending, or no reliable result.
+    Unknown,
+}
+
+#[cfg(windows)]
+pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
+    let mut ran = None;
+    if request(false, Purpose::Attempt, || {}, &mut ran) {
+        Ok(())
+    } else if ran == Some(TaskOutcome::Rejected) {
+        Err(TaskFailure::Rejected)
+    } else {
+        // Includes a duplicate that returned while a different Disable ran.
+        Err(TaskFailure::Unknown)
+    }
 }
 
 /// Why an Enable the gate did not run failed.
@@ -573,7 +605,7 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
             || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
             |outcome| *outcome == TaskOutcome::Done,
             // Left on: the next turn off tries again.
-            || TaskOutcome::Failed(None),
+            || TaskOutcome::Rejected,
         );
         outcome == TaskOutcome::Done
     });

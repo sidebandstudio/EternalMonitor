@@ -1,5 +1,8 @@
 param([string]$Task, [string]$After)
 $ErrorActionPreference = 'Stop'
+# Exit 2 means this request failed with the task disabled or ready. A
+# timeout, a missing response or an unknown state leaves the outcome open.
+$failureCode = 1
 try {
     $service = New-Object -ComObject Schedule.Service
     $service.Connect()
@@ -31,6 +34,7 @@ try {
     }
     $registered = $service.GetFolder('\').GetTask($Task)
     if (!$registered.Enabled -or !$registered.Definition.Settings.AllowDemandStart) {
+        if ($registered.State -in @(1,3)) { $failureCode = 2 }
         throw "VDD task cannot be started: $Task"
     }
     $running = $registered.Run($null)
@@ -48,9 +52,10 @@ try {
     }
     $registered = $service.GetFolder('\').GetTask($Task)
     if ($registered.LastTaskResult -ne 0) {
+        if ($registered.State -in @(1,3)) { $failureCode = 2 }
         throw "VDD task failed: $Task, result=$($registered.LastTaskResult)"
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
-    exit 1
+    exit $failureCode
 }
