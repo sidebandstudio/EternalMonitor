@@ -187,7 +187,8 @@ async fn open(listen_port: u16, shared: &SharedControl) -> (TransportLinks, Sock
                 // The Address row and QR code follow, as for the stream.
                 let shown = crate::gui::shown_address(ip, listen_port);
                 crate::stats::PIPELINE_STATS.lock().set_listen_addr(shown);
-                let links = TransportLinks::new(socket, Arc::clone(&shared.force_next_idr));
+                let links = TransportLinks::new(socket, Arc::clone(&shared.force_next_idr))
+                    .with_browsers(&shared.browsers);
                 return (links, bind_addr);
             }
             Err(error) if !logged => {

@@ -390,7 +390,8 @@ struct ActiveSession {
     /// The msg_seq of input packets taken in this session.
     input_seqs: SeqWindow,
     /// Something of this session came back from the client after its
-    /// HELLO2. Always for USB, where the PC dials the iPad on the cable.
+    /// HELLO2. Always for USB, where the PC dials the iPad on the cable, and
+    /// for a browser, whose link opens once it is connected.
     answered: bool,
     /// Media bytes sent before it answered (see [`UNANSWERED_MEDIA_BUDGET`]).
     unanswered_sent: usize,
@@ -1478,8 +1479,8 @@ impl Session {
             session.frames_received |= report.frames_complete > 0;
             session.frags_received |= report.frags_received > 0;
             actions.report = Some(report);
-            // ABR only closes the Wi-Fi interval on a current-epoch report.
-            if session.peer.link != LinkId::Udp || report.stream_epoch == config.stream_epoch() {
+            // ABR only closes a network's interval on a current-epoch report.
+            if session.peer.link.is_usb() || report.stream_epoch == config.stream_epoch() {
                 actions.frames_sent_since_report = session
                     .frames_sent
                     .saturating_sub(session.frames_sent_at_report);
@@ -2904,6 +2905,56 @@ mod tests {
                 .frames_sent_since_report
         };
         assert_eq!([3, 0, 2].map(send_then_report), [3, 0, 2]);
+    }
+
+    /// A browser is a client like any other: one at a time, first come first
+    /// served, and its own reconnect takes over. Its reports count as a
+    /// network's, by stream epoch.
+    #[test]
+    fn a_browser_takes_its_turn_with_ipads() {
+        let mut session = Session::new(1234);
+        let now = Instant::now();
+        let ipad = addr([10, 0, 0, 5], 50000);
+        let browser = PeerId::browser(1);
+        assert_ne!(browser, PeerId::browser(2));
+        assert_eq!(
+            (browser.addr, browser.to_string()),
+            (None, "browser 1".into())
+        );
+
+        let first = session.handle_control(browser, 0, identified_hello(1, 7), &TestConfig, now);
+        assert_eq!(first.new_target, Some(browser));
+        let id = session.session_id().unwrap();
+        // Nothing holds back its first picture: the link opened connected.
+        assert!(session.may_send_media(id, UNANSWERED_MEDIA_BUDGET + 1, now));
+        let turned_away = session.handle_control(ipad, 0, identified_hello(2, 8), &TestConfig, now);
+        assert_eq!(
+            parse_ack(&turned_away.replies[0].1).status,
+            HelloStatus::Busy
+        );
+        let report = |stream_epoch| {
+            ControlMessage::ReceiverReport(ReceiverReport {
+                stream_epoch,
+                ..ReceiverReport::default()
+            })
+        };
+        let epoch = TestConfig.stream_epoch();
+        let old = session.handle_control(browser, id, report(epoch - 1), &TestConfig, now);
+        assert_eq!(old.frames_sent_since_report, 0);
+        let current = session.handle_control(browser, id, report(epoch), &TestConfig, now);
+        assert_eq!(current.frames_sent_since_report, 1);
+
+        let again = PeerId::browser(2);
+        let reloaded = session.handle_control(again, 0, identified_hello(3, 7), &TestConfig, now);
+        assert_eq!(reloaded.new_target, Some(again));
+        assert_eq!(
+            reloaded.ended.map(|end| (end.link, end.reason)),
+            Some((browser.link, EndReason::Superseded))
+        );
+        assert!(!session.link_lost(browser.link).client_lost, "long gone");
+        assert!(session.link_lost(again.link).client_lost);
+        let ipads_turn = session.handle_control(ipad, 0, identified_hello(4, 8), &TestConfig, now);
+        assert_eq!(ipads_turn.new_target, Some(ipad));
     }
 
     #[test]

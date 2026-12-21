@@ -68,6 +68,7 @@ const COMMON_WORDS: &[&str] = &[
     "display",
     "monitor",
     "screen",
+    "browser",
     "intel",
     "nvidia",
     "amd",

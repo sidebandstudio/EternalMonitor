@@ -14,6 +14,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use tracing::{debug, info, warn};
 
 use super::apple_usb::{self, AppleUsbState};
+use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
 use super::link::{CloseReport, FramedLink, Link, LinkId, PeerId, UdpLink};
 use super::usbmuxd::{self, BoxedTunnel, Client};
@@ -266,6 +267,8 @@ pub struct TransportLinks {
     usb: HashMap<LinkId, ActiveLink>,
     events: mpsc::Receiver<HubEvent>,
     _subscription: HubToken,
+    /// The browser viewer's links, once served.
+    browsers: Option<BrowserPort>,
 }
 
 /// The hub's events go to this owner until it is dropped.
@@ -286,12 +289,30 @@ impl TransportLinks {
             usb: HashMap::new(),
             events: subscription.events,
             _subscription: HubToken(subscription.token),
+            browsers: None,
         };
         for (_, generation, link) in subscription.open {
             info!(generation, "USB tunnel kept across pipeline restart");
             links.adopt(generation, link);
         }
         links
+    }
+
+    /// Serves the browser viewer's links too.
+    pub fn with_browsers(mut self, browsers: &Arc<BrowserLinks>) -> Self {
+        self.browsers = Some(browsers.serve());
+        self
+    }
+
+    /// Hands a browser one whole picture. Never waits.
+    pub fn send_picture(&self, peer: PeerId, picture: AccessUnit) -> io::Result<()> {
+        match (peer.link, &self.browsers) {
+            (LinkId::Browser { id }, Some(browsers)) => browsers.send_picture(id, picture),
+            _ => Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "browser link unavailable",
+            )),
+        }
     }
 
     /// Tests: a link over a stream they hold, as if its cable connected.
@@ -335,6 +356,13 @@ impl TransportLinks {
                 }
                 sent
             }
+            LinkId::Browser { id } => match &self.browsers {
+                Some(browsers) => browsers.send(id, bytes),
+                None => Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "browser link unavailable",
+                )),
+            },
             id => match self.usb.get(&id) {
                 Some(active) => active.link.send(peer, bytes).await,
                 None => Err(io::Error::new(
@@ -346,10 +374,11 @@ impl TransportLinks {
     }
 
     /// Waits, for at most `timeout`, until what was sent to `peer` has been
-    /// written out. UDP sends are written when they return.
+    /// written out. UDP sends are written when they return, and a browser's
+    /// are in its queue, which outlives the transport.
     pub async fn flush(&self, peer: PeerId, timeout: Duration) -> io::Result<()> {
         match peer.link {
-            LinkId::Udp => Ok(()),
+            LinkId::Udp | LinkId::Browser { .. } => Ok(()),
             id => match self.usb.get(&id) {
                 Some(active) => active.link.flush(timeout).await,
                 None => Err(io::Error::new(
@@ -376,6 +405,7 @@ impl TransportLinks {
                     let (peer, bytes) = received?;
                     return Ok(LinkEvent::Datagram(peer, bytes));
                 }
+                event = browser_event(&mut self.browsers) => return Ok(event),
                 event = self.events.recv() => event,
             };
             match event {
@@ -423,6 +453,13 @@ impl TransportLinks {
     /// owner of the stream port.
     pub fn into_udp_socket(self) -> UdpSocket {
         self.udp.socket
+    }
+}
+
+async fn browser_event(browsers: &mut Option<BrowserPort>) -> LinkEvent {
+    match browsers {
+        Some(browsers) => browsers.receive().await,
+        None => std::future::pending().await,
     }
 }
 
