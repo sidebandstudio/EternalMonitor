@@ -32,15 +32,6 @@ function Get-Failures([string]$Text) {
         $failures += 'Setup reads the Windows version outside FailVddStep'
     }
 
-    # A fresh install installs the driver on every Windows; a registered one is kept.
-    $needs = Get-Routine $Text 'function NeedsVddInstall: Boolean;'
-    if ($needs -notmatch '(?s)\nbegin\s*Result := not ReadVddRegistration\(Directory, Version\);\s*if not Result then\s*Log\([^;]*\);\s*end;$') {
-        $failures += 'NeedsVddInstall does not install the driver wherever none is registered'
-    }
-    if ($Text -notmatch '(?m)^Filename: "\{app\}\\driver\\vdd-setup-x64\.exe";.*Check: NeedsVddInstall; AfterInstall: RecordVddOwnership') {
-        $failures += 'The vendor setup does not run under NeedsVddInstall'
-    }
-
     # A PC can have Windows PowerShell installed without it being on PATH.
     $scripts = $Text -split "\r?\n" | Where-Object { $_ -match '^Filename: .*\.ps1""' }
     if (!$Text.Contains('#define WindowsPowerShell "{sys}\WindowsPowerShell\v1.0\powershell.exe"') -or
@@ -70,7 +61,7 @@ function Get-Failures([string]$Text) {
     if ($finish -notmatch "(?s)if not FileExists\(Marker\) then begin.*?RunVddTaskStep\('vdd-tasks-setup\.ps1', '-ResultMarker `"' \+ Marker" -or
         $runner -notmatch '(?s)ExecAndLogOutput\(.*?ewWaitUntilTerminated' -or
         $finish -notmatch '(?s)VddTasksFailed := not FileExists\(Marker\);\s*if VddTasksFailed then\s*Log\([^\n]*after two attempts' -or
-        $finish -notmatch '(?s)if not VddFailedBeforeTasks then\s*VerifyVddDriver;\s*end;' -or
+        $finish -notmatch '(?s)if not VddFailedBeforeTasks then begin\s*RunVddTaskStep\([^;]*;\s*VerifyVddDriver;\s*end;\s*end;' -or
         $finish -match 'FailVddStep\(|VddInstallFailed\s*:=|RaiseException\(') {
         $failures += 'Setup does not retry unverified registration once and log the result independently of the driver'
     }
@@ -91,9 +82,9 @@ function Get-Failures([string]$Text) {
 
     # Repair and verify run their scripts on every Windows, with nothing before them, and hand
     # every failure to FailVddStep: a script that can't start or exits non-zero (repair: any
-    # code but 0 and 12, with its message for 10, 11 and 13; 12, extra devices kept, is logged).
+    # code but 0 and 12, with its message for 10 and 13; 12, extra devices kept, is logged).
     $steps = [ordered]@{
-        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not ExecAndLogOutput\([^;]*?vdd-driver-repair\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode, nil\) then\s*ExitCode := -1;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*11: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
+        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*WizardForm\.StatusLabel\.Caption := [^;]*;\s*if not ExecAndLogOutput\([^;]*?vdd-driver-repair\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode, nil\) then\s*ExitCode := -1;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
         'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not Exec\([^;]*?vdd-driver-verify\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode\) or \(ExitCode <> 0\) then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
     }
     foreach ($routine in $steps.Keys) {
@@ -114,8 +105,6 @@ function Add-AfterBegin([string]$Text, [string]$Header, [string]$Line) {
 $broken = [ordered]@{
     'Windows 10 build' = $iss.Replace('FirstWindows11Build = 22000;', 'FirstWindows11Build = 19041;')
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
-    'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
-    'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
     'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
     'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')
     'tasks on Windows 11 only' = $iss.Replace('BeforeInstall: PrepareVddTasks;', 'Check: IsWindows11; BeforeInstall: PrepareVddTasks;')

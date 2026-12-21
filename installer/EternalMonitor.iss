@@ -7,7 +7,7 @@
 ; files and passes the required /D defines below:
 ;   StagingDir  : absolute path to the staged payload (app exe, DLLs, docs, driver\)
 ;   AppVersion  : version string, e.g. 0.1.1
-;   IncludeDriver (optional, defined only when a driver setup .exe was staged)
+;   IncludeDriver (optional, defined only when the driver package was staged)
 ;   Sign        (optional, defined with the "eternal" sign tool, /Seternal=<command>)
 
 #ifndef StagingDir
@@ -185,17 +185,22 @@ Source: "{#StagingDir}\QUICKSTART.txt";          DestDir: "{app}"; Flags: ignore
 Source: "{#StagingDir}\Geist-OFL.txt";           DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\Noto-OFL.txt";            DestDir: "{app}"; Flags: ignoreversion
 #ifdef IncludeDriver
-; Third-party Virtual Display Driver setup, bundled so the tester never touches GitHub.
+; Third-party Virtual Display Driver package, bundled so the tester never touches GitHub.
 Source: "{#StagingDir}\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
 ; Scripts that register/remove the scheduled tasks the host uses to toggle the display, plus the
 ; toggle script the tasks invoke (it resolves the VDD device at trigger time).
 Source: "scripts\vdd-tasks-setup.ps1";  DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-tasks-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "scripts\vdd-device.ps1";       DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-verify.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-repair.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-toggle.ps1";       DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\display-guard.ps1";    DestDir: "{app}\scripts"; Flags: ignoreversion
+
+[InstallDelete]
+; The vendor's setup that versions up to 0.3.8 ran. Setup installs the driver package itself now.
+Type: files; Name: "{app}\driver\vdd-setup-x64.exe"
 #endif
 
 [Icons]
@@ -218,13 +223,10 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""E
 ; Save the screens before the driver steps: starting the virtual display can leave a PC with no
 ; screen at all. The check after them puts the saved screens back only then. Both always exit 0.
 Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\display-guard.ps1"" -Action save -Path ""{tmp}\display-layout.json"""; Flags: runhidden waituntilterminated logoutput
-; The vendor setup prompts to uninstall an existing installation even with silent
-; switches. Preserve an existing driver and install only when it is absent.
-; Devices without a driver go first, so the vendor setup binds its package only to the one it adds.
-Filename: "{app}\driver\vdd-setup-x64.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; StatusMsg: "{cm:DriverStatus}"; Flags: waituntilterminated; BeforeInstall: RemoveDriverlessVddDevices; Check: NeedsVddInstall; AfterInstall: RecordVddOwnership
 ; Register the enable/disable scheduled tasks and leave the virtual display OFF by default —
 ; EternalMonitor turns it on only while streaming to it, so there's no phantom monitor.
-; A preserved driver whose device was removed or broke is repaired first.
+; The driver is installed first where there is none, and one whose device was removed or broke is
+; repaired. Once the display is off, a driver EternalMonitor installed is updated.
 ; Even after a driver failure, replace the task definitions for future runs.
 Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\vdd-tasks-setup.ps1"" -ResultMarker ""{tmp}\vdd-tasks-verified"""; StatusMsg: "{cm:DisplayStatus}"; Flags: runhidden waituntilterminated logoutput; BeforeInstall: PrepareVddTasks; AfterInstall: FinishVddTasks
 ; Check the screens after the display steps, including after a failure.
@@ -301,24 +303,10 @@ end;
 
 #ifdef IncludeDriver
 const
-  VddRegistryKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1';
   { The repair step writes the instance id of the device it kept here. }
   VddKeptPath = '{tmp}\vdd-kept.txt';
   { The check, and the repair step when Windows bound the package to no device. }
   VddNotBoundMessage = 'Windows did not finish installing the virtual display driver. Run setup while signed into Windows and approve its publisher prompt. If the driver already exists, repair it before trying again.';
-
-function ReadVddRegistration(var Directory, Version: String): Boolean;
-begin
-  Result := RegQueryStringValue(HKLM64, VddRegistryKey, 'InstallLocation', Directory);
-  if Result then
-    Result := RegQueryStringValue(HKLM64, VddRegistryKey, 'DisplayVersion', Version)
-  else begin
-    Result := RegQueryStringValue(HKLM32, VddRegistryKey, 'InstallLocation', Directory);
-    if Result then
-      Result := RegQueryStringValue(HKLM32, VddRegistryKey, 'DisplayVersion', Version);
-  end;
-  Result := Result and (Directory <> '') and (Version <> '');
-end;
 
 const
   FirstWindows11Build = 22000;
@@ -335,16 +323,7 @@ begin
   Result := Windows.Build >= FirstWindows11Build;
 end;
 
-function NeedsVddInstall: Boolean;
-var
-  Directory, Version: String;
-begin
-  Result := not ReadVddRegistration(Directory, Version);
-  if not Result then
-    Log('Preserving existing Virtual Display Driver package ' + Version);
-end;
-
-{ A driver repair or check failed. On Windows 11 Setup fails with Message. On
+{ A driver install, repair or check failed. On Windows 11 Setup fails with Message. On
   Windows 10 a driver that Windows installs but doesn't bind or start must not
   fail Setup: it is logged, and the app mirrors when Second screen fails. }
 procedure FailVddStep(const Message: String);
@@ -374,11 +353,11 @@ var
   ExitCode: Integer;
   Message: String;
 begin
-  { Setup keeps an existing driver instead of running its setup again. When
-    Setup installed it, leave one working device: put one back when none
-    works, and remove the extra ones its rules allow (exit codes in the
-    script). A driver another app installed is left alone. The device kept is
-    named for the check after the tasks. }
+  { Install the driver where there is none. When Setup installed it, leave one
+    working device: put one back when none works, and remove the extra ones its
+    rules allow (exit codes in the script). A driver another app installed is
+    left alone. The device kept is named for the check after the tasks. }
+  WizardForm.StatusLabel.Caption := CustomMessage('DriverStatus');
   if not ExecAndLogOutput(ExpandConstant('{#WindowsPowerShell}'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\vdd-driver-repair.ps1') + '" -KeptPath "' + ExpandConstant(VddKeptPath) + '"',
       '', SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) then
@@ -393,7 +372,6 @@ begin
   end;
   case ExitCode of
     10: Message := 'Another app installed the virtual display driver, and none of its displays works. EternalMonitor does not change another app''s driver. Repair it in that app, or uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
-    11: Message := 'The virtual display driver''s files are missing. Uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
     13: Message := VddNotBoundMessage;
   else
     Message := 'Setup could not repair the virtual display driver. Restart the PC and run this setup again. If it still fails, uninstall "Virtual Display Driver" in Windows Settings > Apps > Installed apps, then run this setup again.';
@@ -444,30 +422,12 @@ begin
   { Stopping an old toggle can leave the device enabled. Disable it once
     after the registration attempts, even if neither succeeded. }
   RunVddTaskStep('vdd-toggle.ps1', '-Action disable', 'Virtual display device disable');
-  if not VddFailedBeforeTasks then
+  { With the display off, move a driver Setup installed to the package it
+    ships. A failed update puts the earlier driver back, and Setup goes on. }
+  if not VddFailedBeforeTasks then begin
+    RunVddTaskStep('vdd-driver-repair.ps1', '-Update', 'Virtual Display Driver update');
     VerifyVddDriver;
-end;
-
-{ Before the vendor setup: a device without a driver shows nothing for anyone,
-  and the package would bind to it too. A failure is logged, never fatal. }
-procedure RemoveDriverlessVddDevices;
-begin
-  RunVddTaskStep('vdd-driver-repair.ps1', '-RemoveDriverless', 'Driverless Virtual Display Driver device removal');
-end;
-
-{ The repair step runs next and the driver check after the tasks, on the
-  device the repair step kept. }
-procedure RecordVddOwnership;
-var
-  Directory, Version: String;
-begin
-  if not ReadVddRegistration(Directory, Version) then
-    RaiseException('Virtual Display Driver installation did not register successfully.');
-  if not FileExists(AddBackslash(Directory) + 'unins000.exe') then
-    RaiseException('Virtual Display Driver uninstaller is missing after installation.');
-  if not SaveStringToFile(ExpandConstant('{app}\driver\installed-by-eternalmonitor.txt'),
-      AddBackslash(Directory) + 'unins000.exe' + #13#10 + Version, False) then
-    RaiseException('Could not record Virtual Display Driver installation ownership.');
+  end;
 end;
 
 #endif
