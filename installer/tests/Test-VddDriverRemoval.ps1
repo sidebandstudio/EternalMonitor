@@ -32,20 +32,23 @@ function Add-Vdd($Id, $Inf) { $global:EMTestDevices += [pscustomobject]@{Instanc
 function Get-PnpDevice { $global:EMTestDevices }
 function Get-PnpDeviceProperty { param($InstanceId, $KeyName) [pscustomobject]@{Data=($global:EMTestDevices | Where-Object InstanceId -eq $InstanceId).Inf} }
 function Get-ItemProperty { [CmdletBinding()] param([string[]]$Path) $global:EMTestRegistration }
-# The vendor's uninstaller removes every device with the hardware id and its own folder.
+# The vendor's uninstaller removes every device with the hardware id, its own folder, and here
+# also one of the packages.
 function Start-Process {
     [CmdletBinding()] param([string]$FilePath,[string]$ArgumentList,[switch]$PassThru,[switch]$Wait)
     if ($FilePath -ne $exe -or $ArgumentList -notmatch '/NORESTART' -or !$Wait) { throw 'Unexpected uninstall invocation' }
     $global:EMTestCalls++
     if (!$global:EMTestExit) {
-        Remove-Item "$root\vendor\MttVDD.inf", $exe
+        Remove-Item "$root\vendor\MttVDD.inf", $exe, "$store\$($global:EMTestVendorDeletes)"
         $global:EMTestDevices = @($global:EMTestDevices | Where-Object { $_.HardwareID -notcontains 'Root\MttVDD' })
     }
     [pscustomobject]@{ExitCode=$global:EMTestExit}
 }
 function global:pnputil.exe {
     if ($args[0] -ne '/delete-driver' -or $args.Count -ne 2) { throw "Unexpected pnputil $args" }
-    if ($global:EMTestDevices.Inf -contains $args[1]) { $global:LASTEXITCODE = 5; return }
+    # In use, or not a package Windows has.
+    if ($global:EMTestDevices.Inf -contains $args[1]) { $global:LASTEXITCODE = 0xE000023D; return }
+    if (!(Test-Path "$store\$($args[1])")) { throw "$($args[1]) is not in the driver store" }
     $global:LASTEXITCODE = 0
     Remove-Item "$store\$($args[1])"
 }
@@ -67,9 +70,15 @@ try {
     # The vendor's setup ran after Setup's own install: another app has the driver now.
     [IO.File]::WriteAllText($marker, 'EternalMonitor')
     Expect 'own install, then a vendor install' $all
-    # The vendor's uninstaller leaves both packages behind; the settings folder is its own.
+    # The vendor's uninstaller leaves a package behind, whichever; the settings folder is its own.
     [IO.File]::WriteAllText($marker, $exe + "`r`n25.05.03")
-    Expect 'vendor install' 'oem77 [] 3 1'
+    foreach ($deleted in 'oem33.inf', 'oem50.inf') {
+        Reset-Fixture; $global:EMTestVendorDeletes = $deleted
+        Expect "vendor install, its uninstaller deletes $deleted" 'oem77 [] 3 1'
+    }
+    # Another app's device came to use one: that one stays, and the other goes.
+    Reset-Fixture; $global:EMTestDevices += [pscustomobject]@{InstanceId='ROOT\OTHER\0001';HardwareID=@('MttVDD');Class='Display';Inf='oem33.inf'}
+    Expect 'vendor install, a package in use' 'oem33,oem77 [] 3 1'
     Reset-Fixture; $global:EMTestExit = 1
     Expect 'vendor uninstaller fails' 'oem33,oem50,oem77 [ROOT\DISPLAY\0001] 3 1' 'uninstall failed with exit 1'
     Reset-Fixture; Remove-Item $exe
@@ -82,7 +91,7 @@ try {
     # Another app's device on its own package stays, as does a file nobody here wrote.
     Reset-Fixture; $global:EMTestRegistration = $null; Add-Vdd 'ROOT\DISPLAY\0002' 'oem77.inf'; [IO.File]::WriteAllText("$root\settings\user_edid.bin", 'x')
     Expect 'own install beside another app''s device' 'oem33,oem77 [ROOT\DISPLAY\0002] 1 0'
-    Write-Output 'PASS: preexisting, changed, own install then a vendor one, vendor install with both packages, vendor uninstaller failing and missing, own install, another device and file kept'
+    Write-Output 'PASS: preexisting, changed, own install then a vendor one, vendor install with either package deleted or one in use, vendor uninstaller failing and missing, own install, another device and file kept'
 } finally {
     $env:windir = $windir
     Remove-Item $root -Recurse -Force

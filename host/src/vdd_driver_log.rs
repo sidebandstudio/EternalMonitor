@@ -1,16 +1,16 @@
 //! What the virtual display driver's own log says about one start, on
 //! Windows 10 only.
 //!
-//! The bundled driver (VirtualDrivers Virtual-Display-Driver 24.12.24, which
-//! the 25.05.03 Setup installs) writes `Logs\log_<date>.txt` in its folder
-//! (`VDDPATH`, else `C:\VirtualDisplayDriver`) when its settings say
-//! `<logging>true</logging>`. At that default level it logs its start, the
-//! IddCx version Windows has, and the NTSTATUS of a failed adapter or
-//! monitor setup; the monitor's success lines are debug lines, so at this
-//! level a monitor setup with no failure line reads as attempted. The host
-//! turns the log on only for a Windows 10 start, where Windows usually adds
-//! no monitor for the running device and the host can't tell why from
-//! outside the driver.
+//! The bundled driver (VirtualDrivers Virtual-Display-Driver 26.12.3, or
+//! 24.12.24, which the 25.05.03 setup installs) writes `Logs\log_<date>.txt`
+//! in its folder (`VDDPATH`, else `C:\VirtualDisplayDriver`) when its
+//! settings say `<logging>true</logging>`. At that default level it logs its
+//! start, the IddCx version Windows has, and the NTSTATUS of a failed adapter
+//! or monitor setup; the monitor's success lines are debug lines (26.12.3 has
+//! none), so at this level a monitor setup with no failure line reads as
+//! attempted. The host turns the log on only for a Windows 10 start, where
+//! Windows usually adds no monitor for the running device and the host can't
+//! tell why from outside the driver.
 //!
 //! Only fixed tokens and numbers leave this module: the driver's lines are
 //! never logged, so no path or name in them reaches the host's log.
@@ -67,7 +67,8 @@ pub enum Step {
 pub enum Monitor {
     /// The driver never got to it.
     None,
-    /// It began (`Creating Monitor:`), and no failure was logged.
+    /// It began, and no failure was logged: `Creating Monitor:`, or for
+    /// 26.12.3, which doesn't say, the adapter step right before it.
     Attempted,
     /// The driver's own success line after `IddCxMonitorCreate`, a debug
     /// line.
@@ -76,6 +77,8 @@ pub enum Monitor {
     CreateFailed(Status),
     /// `IddCxMonitorArrival` failed.
     ArrivalFailed(Status),
+    /// One of the two failed. 26.12.3 doesn't say which.
+    ReportFailed(Status),
 }
 
 /// What one start added to the driver's log.
@@ -129,6 +132,7 @@ impl DriverLog {
             Monitor::Created => ("created", None),
             Monitor::CreateFailed(status) => ("create_failed", Some(status)),
             Monitor::ArrivalFailed(status) => ("arrival_failed", Some(status)),
+            Monitor::ReportFailed(status) => ("report_failed", Some(status)),
         };
         let status = |status: Option<Status>| match status {
             None => "none".to_string(),
@@ -449,11 +453,16 @@ pub fn parse(text: &str) -> DriverLog {
         } else if let Some(status) = status_after(line, "Failed to report monitor arrival. Status:")
         {
             monitor = Monitor::ArrivalFailed(status);
+        } else if let Some(status) = status_after(
+            line,
+            "Could not report the virtual monitor to Windows. Status:",
+        ) {
+            monitor = Monitor::ReportFailed(status);
         } else if line.contains("Monitor created successfully.") {
             if monitor == Monitor::Attempted {
                 monitor = Monitor::Created;
             }
-        } else if line.contains("Creating Monitor:") {
+        } else if line.contains("Creating Monitor:") || line.contains("Applied Adapter configs.") {
             monitor = Monitor::Attempted;
         }
     }
@@ -513,6 +522,45 @@ mod tests {
             "vdd_log=found vdd_log_adapter=ok vdd_log_adapter_status=none \
              vdd_log_monitor=attempted vdd_log_monitor_status=none vdd_log_iddcx=0x1500"
         );
+    }
+
+    /// The lines of a start of 26.12.3 on a PC, at the default level,
+    /// without the settings it lists before it and its self-check, whose
+    /// messages run over several lines.
+    const WORKED_26: &str = "\
+[2026-12-21 18:41:58] [INFO] HardwareCursor is enabled.
+[2026-12-21 18:41:58] [INFO] Driver Starting
+[2026-12-21 18:41:58] [INFO] VDD Path: C:\\VirtualDisplayDriver
+[2026-12-21 18:41:58] [INFO] IDDCX Version: 0x10c00
+[2026-12-21 18:41:58] [INFO] Using vdd_settings.xml
+[2026-12-21 18:41:58] [INFO] === VALIDATION SUMMARY ===
+  Total Issues Found: 2
+  Configuration Valid: Yes
+[2026-12-21 18:41:58] [ERROR] Phase 5 integration completed with errors
+[2026-12-21 18:41:58] [INFO] Using hardcoded edid
+[2026-12-21 18:41:59] [INFO] Applied Adapter configs.
+[2026-12-21 18:41:59] [INFO] Finished Setting up adapter.
+";
+
+    #[test]
+    fn a_26_12_3_start_reads_as_the_older_driver_does() {
+        let log = parse(&crlf(WORKED_26));
+        assert_eq!(log.adapter, Step::Ok);
+        assert_eq!(log.monitor, Monitor::Attempted);
+        assert_eq!((log.read, log.iddcx), ("found", Some(0x10c00)));
+        let failed = WORKED_26.replace(
+            "[2026-12-21 18:41:59] [INFO] Finished",
+            "[2026-12-21 18:41:59] [ERROR] Could not report the virtual monitor to Windows. \
+             Status: -1073741823\n[2026-12-21 18:41:59] [INFO] Finished",
+        );
+        let log = parse(&failed);
+        assert_eq!(
+            log.monitor,
+            Monitor::ReportFailed(Status::Code(0xC000_0001))
+        );
+        assert!(log
+            .fields()
+            .contains("vdd_log_monitor=report_failed vdd_log_monitor_status=0xc0000001"));
     }
 
     /// With debug lines on, the driver's own success line counts.

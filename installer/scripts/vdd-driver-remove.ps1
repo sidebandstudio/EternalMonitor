@@ -13,7 +13,7 @@ if (!(Test-Owned $registration)) {
     return
 }
 # Found first: the vendor's uninstaller deletes its folder. It removes the device, whichever
-# package it runs on, and leaves the packages.
+# package it runs on, and can delete one of the packages.
 $vendorInf = if ($registration) { Join-Path $registration.InstallLocation 'MttVDD.inf' }
 $packages = @(Find-Package $vendorInf, $bundledInf)
 if ($registration) {
@@ -27,5 +27,8 @@ if ($registration) {
 foreach ($device in Get-VddDevices) {
     if ((Test-Driverless $device) -or $packages -contains (Get-Inf $device)) { Remove-Device $device.InstanceId }
 }
-# Without /uninstall Windows keeps a package that a device still uses.
-foreach ($package in $packages) { Invoke-PnpUtil @('/delete-driver', $package) }
+# Without /uninstall Windows keeps a package that a device still uses. One that stays must not
+# keep the next.
+foreach ($package in $packages | Where-Object { Test-Path (Join-Path $env:windir "INF\$_") }) {
+    try { Invoke-PnpUtil @('/delete-driver', $package) } catch { Write-Output "$package stays: $($_.Exception.Message)" }
+}

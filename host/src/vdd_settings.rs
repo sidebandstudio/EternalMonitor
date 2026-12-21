@@ -1,7 +1,7 @@
 //! Renders the bundled Virtual Display Driver's `vdd_settings.xml` so the
 //! managed virtual display can offer the iPad's native resolution.
 //!
-//! The driver (VirtualDrivers/Virtual-Display-Driver v25.x) reads
+//! The driver (VirtualDrivers/Virtual-Display-Driver) reads
 //! `C:\VirtualDisplayDriver\vdd_settings.xml` at enable time; options absent
 //! from the file fall back to driver defaults, so this writes a minimal
 //! document: one monitor, a global refresh rate, and a resolution list led by
@@ -577,6 +577,7 @@ pub fn render_with(modes: &[VddMode], gpu: Option<&str>, driver_log: bool) -> St
         ));
     }
     xml.push_str("    </resolutions>\n");
+    xml.push_str(SWAP_CHAIN);
     xml.push_str(CURSOR);
     if driver_log {
         xml.push_str(DRIVER_LOG);
@@ -584,6 +585,14 @@ pub fn render_with(modes: &[VddMode], gpu: Option<&str>, driver_log: bool) -> St
     xml.push_str("</vdd_settings>\n");
     xml
 }
+
+/// Keeps the driver on Direct3D 11, which every driver before 26.12.3 used.
+/// 26.12.3 takes Windows' frames with Direct3D 12 where Windows 11 offers it
+/// (IddCx 1.11) unless told not to. It throws each frame away, and this host
+/// reads the screen from Windows, so that gains nothing here. Older drivers
+/// ignore the block.
+const SWAP_CHAIN: &str =
+    "    <iddcx>\n        <D3D12SwapChain>false</D3D12SwapChain>\n    </iddcx>\n";
 
 /// The driver's hardware cursor, as its own sample file sets it. Without
 /// `<cursor>` the driver leaves it off, and Windows draws the pointer into
@@ -637,8 +646,8 @@ pub enum DriverCursor {
 /// document that is not well-formed is `Unknown`.
 ///
 /// Only a cursor that takes every pointer type counts as `Hardware`: with
-/// alpha off, or XOR support off (the driver reads the level but, in
-/// 25.5.2, always gives full support), Windows' choice for the types it
+/// alpha off, or XOR support off (the driver reads the level but, up to
+/// 26.12.3, always gives full support), Windows' choice for the types it
 /// doesn't take isn't documented, and so is a size the driver can't use.
 pub fn cursor_set_by(xml: &str) -> DriverCursor {
     use quick_xml::events::Event;
@@ -814,7 +823,7 @@ pub fn save_record(path: &Path, record: &CursorRecord) -> io::Result<()> {
 }
 
 /// Whether the installed driver reads `<cursor>` at all: releases from
-/// 24.10.27 on do. `version` is its installer's display version, such as
+/// 24.10.27 on do. `version` is as [`driver_version`] gives it, such as
 /// `25.05.03`; not one that doesn't read as a version.
 pub fn driver_reads_cursor(version: &str) -> bool {
     let parts: Option<Vec<u32>> = version
@@ -1292,11 +1301,12 @@ pub enum PinOutcome {
 }
 
 /// Whether Setup installed the virtual display driver beside the app in
-/// `app_dir`, and it is still that install. Setup records the driver's
-/// uninstaller and version in this marker (installer/EternalMonitor.iss);
-/// another app that replaced or upgraded the driver since changed its
-/// registration, and the marker no longer counts, as in
-/// installer/scripts/vdd-driver-remove.ps1.
+/// `app_dir`, and it is still that install, by the rule of `Test-Owned` in
+/// installer/scripts/vdd-device.ps1. Up to 0.3.8 Setup ran the driver's own
+/// setup and recorded its uninstaller and version in this marker. Now it
+/// installs the driver package itself, which registers nothing, and records
+/// [`OWN_INSTALL`]. Another app that replaced or upgraded the driver since
+/// changed or added a registration, and the marker no longer counts.
 pub fn driver_owned(app_dir: &Path) -> bool {
     let marker = app_dir
         .join("driver")
@@ -1304,9 +1314,14 @@ pub fn driver_owned(app_dir: &Path) -> bool {
     let Ok(marker) = std::fs::read_to_string(marker) else {
         return false;
     };
-    driver_registration()
-        .is_some_and(|(location, version)| marker_matches(&marker, &location, &version))
+    match driver_registration() {
+        Some((location, version)) => marker_matches(&marker, &location, &version),
+        None => marker == OWN_INSTALL,
+    }
 }
+
+/// The marker's text when Setup installed the driver package itself.
+const OWN_INSTALL: &str = "EternalMonitor";
 
 /// Whether the marker records the driver registered at `location` with
 /// `version`: its uninstaller's path and the version on two lines, compared
@@ -1317,9 +1332,24 @@ fn marker_matches(marker: &str, location: &str, version: &str) -> bool {
     marker.to_lowercase() == expected.to_lowercase()
 }
 
-/// The virtual display driver's version, as its own setup registered it.
+/// The virtual display driver's version ([`release_of`]).
 pub fn driver_version() -> Option<String> {
-    driver_registration().map(|(_, version)| version)
+    #[cfg(windows)]
+    let package = crate::vdd_device::package_version();
+    #[cfg(not(windows))]
+    let package = None;
+    release_of(package, driver_registration().map(|(_, version)| version))
+}
+
+/// The driver's release: the version of the `package` its device uses, when
+/// that names one, such as 26.12.3.103. The package the 25.05.03 setup
+/// installs says 23.40.36.27, so there it is the version that `setup`
+/// registered. EternalMonitor's Setup updates the package and leaves that
+/// registration as it was.
+fn release_of(package: Option<String>, setup: Option<String>) -> Option<String> {
+    package
+        .filter(|version| driver_reads_cursor(version))
+        .or(setup)
 }
 
 /// Where the driver's own setup registered it, and its version, as the
@@ -2752,6 +2782,9 @@ mod tests {
             ("25.05.03", true),
             ("24.10.27", true),
             ("24.12.24", true),
+            ("26.12.3.103", true),
+            // The package the 25.05.03 setup installs.
+            ("23.40.36.27", false),
             ("24.10.16", false),
             ("23.12.2", false),
             ("24.10", false),
@@ -2760,6 +2793,21 @@ mod tests {
         ] {
             assert_eq!(driver_reads_cursor(version), reads, "{version:?}");
         }
+    }
+
+    /// The registration stays 25.05.03 when Setup updates the package.
+    #[test]
+    fn the_release_is_the_packages_own_version_when_it_names_one() {
+        let release = |package: Option<&str>, setup: Option<&str>| {
+            release_of(package.map(String::from), setup.map(String::from))
+        };
+        let (old, new) = (Some("23.40.36.27"), Some("26.12.3.103"));
+        let setup = Some("25.05.03");
+        assert_eq!(release(new, setup).as_deref(), new, "updated");
+        assert_eq!(release(new, None).as_deref(), new, "Setup's own install");
+        assert_eq!(release(old, setup).as_deref(), setup, "not updated");
+        assert_eq!(release(None, setup).as_deref(), setup, "no device read");
+        assert_eq!(release(None, None), None);
     }
 
     #[test]
@@ -3279,7 +3327,17 @@ mod tests {
         assert!(!driver_owned(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
 
-        // What Setup writes, for the install the scripts find.
+        // The driver package Setup installed itself registers nothing.
+        let own = dir.join("driver");
+        std::fs::create_dir_all(&own).unwrap();
+        let own = own.join("installed-by-eternalmonitor.txt");
+        std::fs::write(&own, "EternalMonitor").unwrap();
+        #[cfg(not(windows))] // Nothing is registered here; a Windows PC may differ.
+        assert!(driver_owned(&dir));
+        assert!(!marker_matches("EternalMonitor", r"C:\VDD", "25.05.03"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // What Setup up to 0.3.8 wrote, for the install the scripts find.
         const LOCATION: &str = "C:\\VirtualDisplayDriver";
         let setup = "C:\\VirtualDisplayDriver\\unins000.exe\r\n25.5.2";
         assert!(marker_matches(setup, LOCATION, "25.5.2"));
@@ -3411,6 +3469,25 @@ mod tests {
     /// The driver's own vdd_settings.xml from Virtual-Display-Driver 25.5.2
     /// (MIT), byte for byte: single-quoted declaration, many comments.
     const VENDOR_FILE: &str = include_str!("../tests/fixtures/vdd_settings-25.5.2.xml");
+
+    /// The same from 26.12.3, which Setup puts on a new PC.
+    const VENDOR_FILE_26: &str = include_str!("../tests/fixtures/vdd_settings-26.12.3.xml");
+
+    #[test]
+    fn the_26_12_3_defaults_are_read_and_only_their_card_changes() {
+        assert_eq!(named_gpu(VENDOR_FILE_26), Ok(None));
+        assert_eq!(cursor_set_by(VENDOR_FILE_26), hardware(128, 128));
+        assert_eq!(
+            with_gpu(VENDOR_FILE_26, "Intel(R) Iris(R) Xe Graphics"),
+            Some(VENDOR_FILE_26.replace(
+                "<friendlyname>default</friendlyname>",
+                "<friendlyname>Intel(R) Iris(R) Xe Graphics</friendlyname>"
+            ))
+        );
+        // It asks for Direct3D 12; this host's own file doesn't.
+        assert!(VENDOR_FILE_26.contains("<D3D12SwapChain>true</D3D12SwapChain>"));
+        assert!(render(&default_modes(), None).contains("<D3D12SwapChain>false</D3D12SwapChain>"));
+    }
 
     #[test]
     fn only_the_shapes_this_host_and_the_driver_write_are_edited() {
@@ -4043,11 +4120,12 @@ mod tests {
         assert_eq!(utc_date(at(1_794_096_000)), "20261108");
     }
 
-    /// Windows 11 writes the bytes 0.3.6 wrote. The fixtures are the output
-    /// of 0.3.6's `render`, built on its own from the release candidate
-    /// before this change (base 7984d165), for these modes and cards.
+    /// Windows 11 writes the bytes 0.3.6 wrote, and the swap chain block.
+    /// The fixtures are the output of 0.3.6's `render`, built on its own from
+    /// the release candidate before that change (base 7984d165), for these
+    /// modes and cards.
     #[test]
-    fn the_file_is_the_one_0_3_6_wrote_without_the_driver_log() {
+    fn the_file_is_the_one_0_3_6_wrote_but_for_the_swap_chain() {
         let modes = [
             (2420, 1668, 120),
             (2420, 1668, 60),
@@ -4060,7 +4138,10 @@ mod tests {
             refresh_hz,
         });
         // A Windows checkout may turn the fixtures' line ends into CRLF.
-        let fixture = |text: &str| text.replace("\r\n", "\n");
+        let fixture = |text: &str| {
+            text.replace("\r\n", "\n")
+                .replace(CURSOR, &format!("{SWAP_CHAIN}{CURSOR}"))
+        };
         let none = fixture(include_str!(
             "../tests/fixtures/vdd_settings-0.3.6-render.xml"
         ));

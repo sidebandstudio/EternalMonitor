@@ -27,9 +27,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Same pins as release.yml; scripts/test_nightly.py fails when they differ.
-  VDD_RELEASE_TAG: "25.5.2"
-  VDD_ASSET: "Virtual.Display.Driver-v25.05.03-setup-x64.exe"
-  VDD_SHA256: "ca10b85babecfb636c85b3f04d2306968d4f940dd3dd35767f866207bfba846e"
+  VDD_RELEASE_TAG: "26.12.3"
+  VDD_ASSET: "VirtualDisplayDriver-x64.Driver.Only.zip"
+  VDD_SHA256: "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
   SIGNING_CLIENT_VERSION: "1.0.146"
   SIGNING_CLIENT_SHA256: "7761e5d8f31e54b764da21d33cd8b0a2940e1b05526c7dfcb5e94b0431426f70"
   SDK_BUILD_TOOLS_VERSION: "10.0.28000.2957"
@@ -135,8 +135,12 @@ jobs:
           if ($hash -ne $env:VDD_SHA256) {
               throw "Driver asset hash mismatch — upstream bytes changed; re-vet the driver before updating the pin."
           }
-          $sig = Get-AuthenticodeSignature $path
-          Write-Host "Authenticode status (informational): $($sig.Status)"
+          # Windows installs the package only with its publisher's signature.
+          $files = Join-Path $env:RUNNER_TEMP "vdd-package"
+          Expand-Archive $path $files
+          $sig = Get-AuthenticodeSignature (Join-Path $files "MttVDD.cat")
+          Write-Host "Catalog: $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "The driver package's catalog is not validly signed." }
 
       - name: Install Inno Setup
         shell: pwsh
