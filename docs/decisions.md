@@ -443,11 +443,11 @@ would wait for it too, and pausing the stream during the hold.
 
 ### `str0m` for WebRTC, `hyper` for the page
 
-The host needs one direction of video and audio, two data channels and RTCP.
+The host needs one direction of video and audio and two data channels.
 `str0m` is a plain value: no tasks, sockets or clock of its own. One task owns one
 browser, dropping it frees everything, and time comes from outside, as in the
-rest of the transport. It also packetizes H.264, answers NACKs, sends the playout
-delay hint and reports RTCP, which the first version did by hand.
+rest of the transport. It also packetizes H.264, answers NACKs and sends the
+playout delay hint, which the first version did by hand.
 
 Compared in December 2026, by crates added to `Cargo.lock` and by the size of a
 release binary that only answers an offer (0.6 MB without WebRTC):
@@ -473,12 +473,14 @@ and jitter rules without a network behind it, and cut each picture up only to
 put it together again. `LinkId::Browser` is a third kind of link beside UDP and USB.
 The transport loop has one place that knows it: it hands the picture over whole.
 
-### The browser's losses, repaired and not
+### Reports from the browser's own statistics
 
-Browsers count a lost packet in their RTCP reports whether or not a repair
-brought it. The host counts the repairs it sends and reports the two apart, as the
-iPad does, so a link that repairs keep whole costs less bitrate than one they do
-not.
+RTCP receiver reports count a lost packet whether or not a repair brought it, and
+the library does not say when one came that shows nothing new. The page reads the
+browser's statistics instead, twice a second: packets received, lost and repaired.
+So the host learns of a stall, credits a repair only when the browser has it, and
+can tell where a new stream begins. A browser that does not count repairs gets no
+credit for them.
 
 ## Deferred
 
