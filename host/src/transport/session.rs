@@ -1449,6 +1449,8 @@ impl Session {
             // in either order. Retain the display until the same device takes
             // over, with a short deadline if the new link never handshakes.
             session.awaiting_takeover = true;
+            // Nothing more comes from this link: let go of a held drag now.
+            actions.release_input = true;
             session.liveness_deadline = now + USB_TAKEOVER_TIMEOUT;
             session.bye = Some(reason);
             info!(peer = %source, "Awaiting USB takeover after WiFi goodbye");
@@ -2492,6 +2494,7 @@ mod tests {
             now,
         );
         assert!(!bye.client_lost);
+        assert!(bye.release_input, "a drag held over Wi-Fi ends with it");
         assert_eq!(session.peer(), Some(wifi));
         let later = now + USB_TAKEOVER_TIMEOUT / 2;
         let foreign = session.handle_control(usb, 0, identified_hello(2, 88), &TestConfig, later);

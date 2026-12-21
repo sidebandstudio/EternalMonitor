@@ -34,7 +34,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::second_screen;
-use crate::control::{CaptureTarget, SharedControl, SupervisorCommand, VddStatus};
+use crate::control::{SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
@@ -312,13 +312,12 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn notice(&self) -> u8 {
-        use crate::control::{CaptureTarget, VddStatus};
+        use crate::control::VddStatus;
         if self.tablet_mode() {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
         let block = *self.shared.capture_block.lock();
-        let second_screen_failed = *self.shared.capture_target.lock()
-            == CaptureTarget::VirtualExtended
+        let second_screen_failed = self.shared.second_screen_chosen()
             && matches!(
                 *self.shared.vdd_status.lock(),
                 VddStatus::Failed | VddStatus::TaskFailed
@@ -529,6 +528,7 @@ pub async fn start_sender(
 
     let mut state = LoopState {
         tablet_display: None,
+        tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
         fault,
         input,
@@ -590,6 +590,8 @@ pub async fn start_sender(
                 }
             }
             Some(reading) = display_updates.recv(), if shared.tablet_mode => {
+                // Let go of a display that went away before mapping the next.
+                state.update_tablet_mapping(&shared);
                 state.tablet_display = Some(reading);
                 state.update_tablet_mapping(&shared);
             }
@@ -1134,6 +1136,7 @@ async fn repair_while_pacing(
 /// What the transport loop keeps that the session's decisions change.
 struct LoopState {
     tablet_display: Option<tablet::Reading>,
+    tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
     fault: FaultInjector,
     /// Hands input to Windows on its own thread: Windows' input calls can
@@ -1145,10 +1148,16 @@ struct LoopState {
 
 impl LoopState {
     fn update_tablet_mapping(
-        &self,
+        &mut self,
         shared: &SharedControl,
     ) -> Option<crate::input::CaptureGeometry> {
-        tablet::apply(self.tablet_display.as_ref(), shared, &self.input)
+        tablet::apply(
+            self.tablet_display.as_ref(),
+            &crate::input::monitors(),
+            shared,
+            &self.input,
+            &mut self.tablet_gate,
+        )
     }
 }
 
@@ -1212,10 +1221,19 @@ async fn act(
     }
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
-        // A click on Map to can precede the next liveness tick. Don't
-        // send the user's stroke to the previous monitor in that window.
+        // A click on Map to, or an unplugged monitor, can precede the next
+        // liveness tick. Don't send the user's stroke to the wrong screen in
+        // that window.
         let geometry = if shared.tablet_mode {
-            state.update_tablet_mapping(shared)
+            let geometry = state.update_tablet_mapping(shared);
+            match state.tablet_gate.pass(session_id, &event) {
+                tablet::Pass::Drop => None,
+                tablet::Pass::Relay => geometry,
+                tablet::Pass::AfterRelease => {
+                    state.input.reset();
+                    geometry
+                }
+            }
         } else {
             *shared.capture_geometry.lock()
         };
@@ -1451,7 +1469,7 @@ async fn execute_actions(
             stats.set_target_addr(target.to_string());
             stats.reset_connection_stats();
         }
-        if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
+        if shared.second_screen_chosen() && !shared.tablet_mode {
             second_screen::note_connected(shared, now());
         }
     }
@@ -1480,7 +1498,7 @@ async fn execute_actions(
         // The managed virtual display outlives its viewer by a grace period,
         // so a quick reconnect finds it, and a start in progress finishes.
         // `second_screen::next_step` turns it off once the grace period ends.
-        if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
+        if shared.second_screen_chosen() {
             match *shared.vdd_status.lock() {
                 VddStatus::Active => info!(
                     grace_s = second_screen::RELEASE_GRACE.as_secs(),
@@ -1496,12 +1514,7 @@ async fn execute_actions(
     }
 
     shared.transport_beat.mark(Phase::SecondScreen);
-    let step = if shared.tablet_mode {
-        second_screen::Step::Nothing
-    } else {
-        second_screen::next_step(shared, now())
-    };
-    let restart = match step {
+    let restart = match second_screen::next_step(shared, now()) {
         second_screen::Step::Nothing => false,
         second_screen::Step::Attach => {
             info!(
@@ -1547,6 +1560,7 @@ async fn execute_actions(
 
 #[cfg(test)]
 mod tests {
+    use crate::control::CaptureTarget;
 
     #[test]
     fn a_new_session_starts_with_a_keyframe_captured_after_it_began() {
@@ -1877,6 +1891,7 @@ mod tests {
     fn loop_state() -> LoopState {
         LoopState {
             tablet_display: None,
+            tablet_gate: Default::default(),
             retransmit_ring: RetransmitRing::default(),
             fault: FaultInjector::new(0.0, 0.0, Duration::ZERO),
             input: crate::input::InputThread::default().begin(Default::default()),

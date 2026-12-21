@@ -223,6 +223,7 @@ Both apps need a build with **Graphics tablet** support.
 2. On Windows, open **Stream**. Under **Use the iPad as**, choose
    **Graphics tablet**. Under **Map to**, choose **Main display** or a
    specific monitor. Connect the iPad again if it doesn't reconnect.
+   This doesn't change which monitor **Mirror my screen** shows.
 3. On the iPad, tap **Active area**. Choose **Apple Pencil** to rest your hand
    on the iPad while drawing. Choose **Finger** to tap and drag with a finger.
    Turn on **Move without clicking** to aim with the pointer and click with your

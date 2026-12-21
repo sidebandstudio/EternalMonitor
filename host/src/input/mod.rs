@@ -1075,6 +1075,21 @@ fn current_virtual_screen(output: CaptureGeometry) -> VirtualScreen {
     }
 }
 
+/// Every monitor Windows has now, by handle and position. Quick enough to ask
+/// for each input event, unlike listing displays through the graphics
+/// driver, and different as soon as one is unplugged, added or moved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Monitors(pub(crate) Vec<(isize, [i32; 4])>);
+
+pub(crate) fn monitors() -> Monitors {
+    #[cfg(windows)]
+    {
+        windows_inject::monitors()
+    }
+    #[cfg(not(windows))]
+    Monitors::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1097,6 +1112,26 @@ mod tests {
             tilt_x: 0,
             tilt_y: 0,
         }
+    }
+
+    /// Asked for each tablet event: the same until something changes, and
+    /// every monitor lies on the desktop injections are measured over.
+    #[cfg(windows)]
+    #[test]
+    fn the_monitor_list_is_steady_and_quick() {
+        let first = monitors();
+        let screen = windows_inject::virtual_screen();
+        for (_, [left, top, right, bottom]) in &first.0 {
+            assert!(left < right && top < bottom, "{first:?}");
+            assert!(*left >= screen.left && *top >= screen.top, "{first:?}");
+        }
+        let started = std::time::Instant::now();
+        for _ in 0..200 {
+            assert_eq!(monitors(), first);
+        }
+        let each = started.elapsed() / 200;
+        println!("{} monitors, {each:?} each", first.0.len());
+        assert!(each < std::time::Duration::from_millis(1), "{each:?}");
     }
 
     const OUTPUT: CaptureGeometry = CaptureGeometry {

@@ -45,6 +45,9 @@ pub struct SharedControl {
     /// The UI can request a switch, but only a new generation can change
     /// the kind of session this transport accepts.
     pub tablet_requested: Arc<AtomicBool>,
+    /// The display a graphics tablet maps to. Apart from `capture_target`:
+    /// choosing where to draw must not change which screen is shared.
+    pub tablet_target: Arc<Mutex<CaptureTarget>>,
     pub(crate) tablet_mode: bool,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
@@ -227,6 +230,7 @@ impl SharedControl {
             wake_adapter: Arc::new(Mutex::new(None)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_requested: Arc::new(AtomicBool::new(false)),
+            tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_mode: false,
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
@@ -274,6 +278,13 @@ impl SharedControl {
             self.target_fps.load(Ordering::SeqCst),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
+    }
+
+    /// Second screen is the chosen mode. `capture_target` alone doesn't say
+    /// so: it keeps the last streaming choice while the iPad is a tablet.
+    pub(crate) fn second_screen_chosen(&self) -> bool {
+        *self.capture_target.lock() == CaptureTarget::VirtualExtended
+            && !self.tablet_requested.load(Ordering::SeqCst)
     }
 
     /// Is a client actually watching? Protocol v2 makes the session the only

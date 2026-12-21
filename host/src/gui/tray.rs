@@ -87,7 +87,8 @@ impl super::AnalyzerApp {
         }
         let stats = super::StatsSnapshot::take();
         let state = super::StreamState::of(&stats, client);
-        let second = self.settings_capture_display == super::CAPTURE_VIRTUAL_SENTINEL;
+        let second = self.screen_mode() == super::ScreenMode::Second;
+        let tablet = self.tablet_mode();
         let live = matches!(
             state,
             super::StreamState::Streaming | super::StreamState::Paused
@@ -96,7 +97,7 @@ impl super::AnalyzerApp {
             state,
             attempt: stats.stream_start_attempt,
             second,
-            tablet: self.tablet_mode(),
+            tablet,
             vdd: *self.control.shared.vdd_status.lock(),
             device: client
                 .info
@@ -105,10 +106,10 @@ impl super::AnalyzerApp {
                 .unwrap_or_default(),
             link: client.link_name(),
             fps: self.control.shared.effective_fps(),
-            display: if live && !stats.capture_display.is_empty() {
+            display: if live && !tablet && !stats.capture_display.is_empty() {
                 stats.capture_display
             } else {
-                self.settings_capture_display.clone()
+                self.chosen_display().to_string()
             },
         };
         if let Some(location) = show_at {

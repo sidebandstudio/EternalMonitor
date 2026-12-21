@@ -62,7 +62,7 @@ impl AnalyzerApp {
                 widgets::stat_line(
                     ui,
                     tr("Mapped display"),
-                    self.settings_capture_display
+                    self.settings_tablet_display
                         .rsplit('\\')
                         .next()
                         .filter(|s| !s.is_empty())

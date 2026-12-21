@@ -16,7 +16,7 @@ use tracing::info;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, CAPTURE_VIRTUAL_SENTINEL};
+use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
 use crate::transport::link::LinkId;
 
@@ -133,10 +133,7 @@ impl AnalyzerApp {
         let Some(mut draft) = self.feedback.take() else {
             return;
         };
-        let details = details(
-            self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL,
-            client,
-        );
+        let details = details(self.screen_mode() == ScreenMode::Second, client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))

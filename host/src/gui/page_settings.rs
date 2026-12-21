@@ -8,7 +8,7 @@ use super::fonts::name_family;
 use super::page_performance::page_header;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{AnalyzerApp, StatsSnapshot, CAPTURE_VIRTUAL_SENTINEL};
+use super::{AnalyzerApp, ScreenMode, StatsSnapshot};
 use crate::i18n::{self, tr, trf, Lang};
 use crate::vdd_settings::Orientation;
 
@@ -43,7 +43,7 @@ impl AnalyzerApp {
             }
             widgets::divider(ui);
             let mut vdd_match = self.settings_vdd_match;
-            let extending = self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL;
+            let extending = self.screen_mode() == ScreenMode::Second;
             widgets::setting_row(
                 ui,
                 tr("Match the iPad's resolution"),

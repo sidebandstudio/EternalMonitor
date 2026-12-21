@@ -3,8 +3,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use tracing::{debug, warn};
-use windows::Win32::Foundation::{ERROR_NOT_READY, POINT, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Foundation::{BOOL, ERROR_NOT_READY, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::UI::Controls::{
     CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
     POINTER_FEEDBACK_NONE, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
@@ -37,7 +37,7 @@ use super::pen_contact::{
     pointer_flag, NotReadyRetry, Outcome, PointerFrame, PointerKind, RefusalLog,
 };
 use super::pen_device::PenApi;
-use super::{CaptureGeometry, Injection, PenSample, VirtualScreen};
+use super::{CaptureGeometry, Injection, Monitors, PenSample, VirtualScreen};
 
 // Frames are built, and tested, without the SDK.
 const _: () = {
@@ -257,6 +257,37 @@ pub fn virtual_screen() -> VirtualScreen {
             height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32,
         }
     }
+}
+
+/// [`super::monitors`], from the window manager's own list.
+pub(super) fn monitors() -> Monitors {
+    unsafe extern "system" fn add(
+        monitor: HMONITOR,
+        _: HDC,
+        rect: *mut RECT,
+        list: LPARAM,
+    ) -> BOOL {
+        // SAFETY: Windows passes a valid rectangle, and `list` is the
+        // `Monitors` below, which outlives this synchronous enumeration.
+        let (rect, list) = unsafe { (*rect, &mut *(list.0 as *mut Monitors)) };
+        list.0.push((
+            monitor.0 as isize,
+            [rect.left, rect.top, rect.right, rect.bottom],
+        ));
+        true.into()
+    }
+    let mut list = Monitors::default();
+    // A failed call leaves the list short, which reads as a change: input
+    // pauses until the next listing agrees.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add),
+            LPARAM(std::ptr::from_mut(&mut list) as isize),
+        )
+    };
+    list
 }
 
 fn keyboard_input(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {

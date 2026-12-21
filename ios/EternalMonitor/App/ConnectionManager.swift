@@ -439,6 +439,8 @@ final class ConnectionManager: ObservableObject {
         if reason == .busy {
             cableBusyInARow += 1
             wait = timing.cableBusyHoldSeconds(cableBusyInARow)
+        } else if reason == .tabletNeedsInput {
+            wait = CableHold.tabletSeconds
         }
         let hold = CableHold(reason: reason, until: wait.map { now().addingTimeInterval($0) })
         endCableHold()

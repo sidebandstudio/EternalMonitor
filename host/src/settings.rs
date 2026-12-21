@@ -32,9 +32,13 @@ pub struct SettingsFile {
     /// `None` means auto (primary monitor).
     #[serde(default)]
     pub capture_display: Option<String>,
-    /// Use the selected monitor for absolute input without capturing it.
+    /// Use the iPad for absolute input, without capturing a display.
     #[serde(default)]
     pub tablet_mode: bool,
+    /// DXGI `DeviceName` of the display the tablet maps to. `None` means
+    /// the primary monitor.
+    #[serde(default)]
+    pub tablet_display: Option<String>,
     /// Prefer H.265/HEVC when the connected client can decode it.
     /// Off by default until verified on real encoder hardware.
     #[serde(default)]
@@ -246,6 +250,7 @@ impl Default for SettingsFile {
             beta_updates: true,
             capture_display: None,
             tablet_mode: false,
+            tablet_display: None,
             hevc_enabled: false,
             stream_audio: true,
             require_pairing: true,

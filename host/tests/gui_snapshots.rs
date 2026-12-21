@@ -691,6 +691,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     troubleshooting_and_hybrid_notice(&shared, &dir, &mut results);
     reset_keeps_environment_overrides(&shared, &dir, &mut results);
     waiting_for_the_port_can_be_stopped(&shared, &mut results);
+    mapping_the_tablet_leaves_the_mirrored_screen_alone(&shared);
     code_pairing_pause_says_why_and_resumes(&shared, &mut results);
     setup_shows_the_code_pairing_pause(&shared, &mut results);
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
@@ -1345,6 +1346,39 @@ fn waiting_for_the_port_can_be_stopped(shared: &SharedControl, results: &mut Sna
         .is_none());
     window.get_by_role_and_label(Role::Button, "Start streaming");
     PIPELINE_STATS.lock().pipeline_running = true;
+}
+
+/// Where the tablet draws and which screen Mirror shares are two choices.
+fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
+    use eternal_host::control::CaptureTarget;
+    let before = SettingsFile::load();
+    let mut saved = before.clone();
+    saved.capture_display = Some(r"\\.\DISPLAY2".into());
+    saved.tablet_display = Some(r"\\.\DISPLAY3".into());
+    saved.save().unwrap();
+    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
+    let shares = || shared.capture_target.lock().clone();
+    let maps_to = || shared.tablet_target.lock().clone();
+    let mirrored = CaptureTarget::Output(r"\\.\DISPLAY2".into());
+    assert_eq!(shares(), mirrored);
+    window.get_by_label("Graphics tablet").click();
+    window.run_steps(4);
+    assert_eq!(shares(), mirrored);
+    assert_eq!(maps_to(), CaptureTarget::Output(r"\\.\DISPLAY3".into()));
+    let picker = kittest::by().role(Role::ComboBox);
+    window.get(picker.value("DISPLAY3 (not connected)")).click();
+    window.run_steps(4);
+    window.get_by_label("Main display").click();
+    window.run_steps(4);
+    assert_eq!(shares(), mirrored);
+    assert_eq!(maps_to(), CaptureTarget::PrimaryAuto);
+    assert_eq!(SettingsFile::load().tablet_display, None);
+    window.get_by_label("Mirror my screen").click();
+    window.run_steps(4);
+    assert_eq!(shares(), mirrored);
+    assert_eq!(SettingsFile::load().capture_display, saved.capture_display);
+    before.save().unwrap();
+    *shared.capture_target.lock() = CaptureTarget::from_setting(before.capture_display.as_deref());
 }
 
 /// A hybrid laptop: the panel on the Radeon iGPU, EternalMonitor on the

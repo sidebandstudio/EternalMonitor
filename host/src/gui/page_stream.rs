@@ -907,7 +907,7 @@ impl AnalyzerApp {
             let managed = self.control.shared.vdd_output.lock();
             outputs.retain(|o| Some(&o.device_name) != managed.as_ref());
         }
-        let current = self.settings_capture_display.clone();
+        let current = self.chosen_display().to_string();
         let selected_text = if current.is_empty() {
             automatic.to_string()
         } else if current == CAPTURE_VIRTUAL_SENTINEL {
@@ -956,7 +956,11 @@ impl AnalyzerApp {
         );
         widgets::name_combo(ui, &combo.response, &selected_text);
         if choice != current {
-            self.set_capture_display(choice);
+            if tablet {
+                self.set_tablet_display(choice);
+            } else {
+                self.set_capture_display(choice);
+            }
         }
     }
 }

@@ -3222,7 +3222,8 @@ fn input_relay_maps_touches_end_to_end() {
 }
 
 /// A full supervisor and an input-capable receiver, with audio enabled on both
-/// sides. The tablet must relay the same input without ever sending media.
+/// sides. The tablet relays pointing and drawing, nothing else, without ever
+/// sending media.
 #[cfg(not(windows))]
 #[test]
 fn graphics_tablet_relays_input_without_media() {
@@ -3289,6 +3290,41 @@ fn wait_for_first_picture(receiver: &mut FakeReceiver) {
             }
         }
     }
+}
+
+#[cfg(not(windows))]
+fn scroll_keys_and_middle_button_follow(
+    recorded: &[eternal_host::input::Injection],
+    (x0, y0): (u16, u16),
+) {
+    use eternal_host::input::Injection;
+    // Scroll: pointer placed at ~center, then a wheel tick down.
+    let Injection::MoveAbs { x, y } = recorded[5] else {
+        panic!("expected scroll pointer move, got {:?}", recorded[5]);
+    };
+    assert!((i32::from(x) - 32_768).unsigned_abs() < 300, "scroll x {x}");
+    assert!((i32::from(y) - 32_768).unsigned_abs() < 300, "scroll y {y}");
+    assert_eq!(recorded[6], Injection::Wheel { delta: -120 });
+    assert_eq!(
+        &recorded[7..],
+        &[
+            Injection::KeyDown {
+                scan: 0x4d,
+                extended: true
+            },
+            Injection::KeyUp {
+                scan: 0x4d,
+                extended: true
+            },
+            Injection::Unicode(72),
+            Injection::MoveAbs { x: x0, y: y0 },
+            Injection::MoveAbs { x: x0, y: y0 },
+            Injection::MiddleDown { x: x0, y: y0 },
+            Injection::MoveAbs { x: x0, y: y0 },
+            Injection::MiddleUp { x: x0, y: y0 },
+        ]
+    );
+    assert_eq!(recorded.len(), 15, "no extra injections: {recorded:?}");
 }
 
 #[cfg(not(windows))]
@@ -3364,7 +3400,8 @@ fn input_relay(tablet: bool) {
 
     let base = InputEvent {
         input_ver: 1,
-        kind: KIND_TOUCH,
+        // A finger on a tablet is an absolute mouse.
+        kind: if tablet { KIND_MOUSE_ABS } else { KIND_TOUCH },
         phase: 0, // began
         buttons: 1,
         event_id: 1,
@@ -3432,17 +3469,18 @@ fn input_relay(tablet: bool) {
     }
 
     // Give the loopback datagrams a moment to be routed and injected. The
-    // final middle-button release brings the count to 15; a short settle catches
-    // any wrongly-injected duplicate.
+    // final middle-button release brings the count to 15, or a tablet's
+    // hover to 6; a short settle catches any wrongly-injected duplicate.
+    let expected = if tablet { 6 } else { 15 };
     let inject_deadline = Instant::now() + Duration::from_secs(5);
-    while recorder::peek().len() < 15 && Instant::now() < inject_deadline {
+    while recorder::peek().len() < expected && Instant::now() < inject_deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_millis(150));
     let recorded = recorder::take();
     assert!(
-        recorded.len() >= 15,
-        "expected 15 injections within 5s, got {recorded:?}"
+        recorded.len() >= expected,
+        "expected {expected} injections within 5s, got {recorded:?}"
     );
 
     // Tap at (0,0): move + left down, then move + left up — exactly once
@@ -3459,33 +3497,12 @@ fn input_relay(tablet: bool) {
     );
     // Drag to the far corner maps to the last pixel's centre.
     assert_eq!(recorded[4], Injection::MoveAbs { x: x1, y: y1 });
-    // Scroll: pointer placed at ~center, then a wheel tick down.
-    let Injection::MoveAbs { x, y } = recorded[5] else {
-        panic!("expected scroll pointer move, got {:?}", recorded[5]);
-    };
-    assert!((i32::from(x) - 32_768).unsigned_abs() < 300, "scroll x {x}");
-    assert!((i32::from(y) - 32_768).unsigned_abs() < 300, "scroll y {y}");
-    assert_eq!(recorded[6], Injection::Wheel { delta: -120 });
-    assert_eq!(
-        &recorded[7..],
-        &[
-            Injection::KeyDown {
-                scan: 0x4d,
-                extended: true
-            },
-            Injection::KeyUp {
-                scan: 0x4d,
-                extended: true
-            },
-            Injection::Unicode(72),
-            Injection::MoveAbs { x: x0, y: y0 },
-            Injection::MoveAbs { x: x0, y: y0 },
-            Injection::MiddleDown { x: x0, y: y0 },
-            Injection::MoveAbs { x: x0, y: y0 },
-            Injection::MiddleUp { x: x0, y: y0 },
-        ]
-    );
-    assert_eq!(recorded.len(), 15, "no extra injections: {recorded:?}");
+    if tablet {
+        // No scroll, keys, text or middle button: only the hover is left.
+        assert_eq!(recorded[5..], [Injection::MoveAbs { x: x0, y: y0 }]);
+    } else {
+        scroll_keys_and_middle_button_follow(&recorded, (x0, y0));
+    }
 
     // The same authenticated transport must carry a pressure-sensitive pen,
     // with no extra mouse press or replayed sample after the pen lifts.
