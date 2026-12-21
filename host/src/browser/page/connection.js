@@ -1,57 +1,67 @@
 // One WebRTC connection to the PC, from the offer to the goodbye. It knows
 // nothing of the page: what happens arrives through the callbacks it is given.
 
+const OFFER_LIMIT = 10000;
 const LOGIN_LIMIT = 20000;
 // A connection that drops for a moment can come back by itself.
 const INTERRUPTED_LIMIT = 6000;
-// How often the PC hears that this page still shows the picture.
-const WORD_EVERY = 1000;
+// How often the PC hears that this page still shows the picture, and how.
+const WORD_EVERY = 500;
 
 export class Connection {
-  // `events`: ready({saved}), picture(track), sound(track), input(open),
-  // interrupted(true or false), ended(reason). A reason is one of the PC's
-  // codes, or "lost", "timeout", "unsupported", "crowded", "offline" or
-  // "left". Nothing comes after it.
+  // `events`: ready({saved}), picture(track), sound(track), input(),
+  // interrupted(true or false), leaving(), the last moment to send input, and
+  // ended(reason). A reason is one of the PC's codes, or "lost", "timeout",
+  // "unsupported", "crowded", "offline", "page_error" or "left". Nothing
+  // comes after it.
   constructor(events) {
     this.events = events;
     this.over = false;
     this.ready = false;
     this.timers = new Set();
+    this.offer = new AbortController();
   }
 
-  // `login`: {code, saved, remember, input, audio, width, height}.
-  async open(login) {
+  // `login`: {code, saved, remember, input, audio, width, height}. `pass` is
+  // from an earlier login, or empty.
+  async open(login, pass) {
+    if (!window.RTCPeerConnection) return this.end('unsupported');
     try {
       const peer = this.peer = new RTCPeerConnection({iceServers: []});
-      this.session = peer.createDataChannel('session');
-      this.session.onopen = () => this.session.send(JSON.stringify(login));
-      this.session.onmessage = event => this.heard(JSON.parse(event.data));
-      this.session.onclose = () => this.end('lost');
+      this.session = this.channel('session');
+      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(login)));
+      this.session.onmessage = this.guard(event => this.heard(JSON.parse(event.data)));
       if (login.input) {
-        this.input = peer.createDataChannel('input');
-        this.input.onopen = () => this.showInput();
-        this.input.onclose = () => this.end('lost');
+        this.input = this.channel('input');
+        this.input.onopen = this.guard(() => this.showInput());
       }
       this.tracks = {};
       const video = peer.addTransceiver('video', {direction: 'recvonly'});
       preferH264(video);
       showAtOnce(video.receiver);
       if (login.audio) peer.addTransceiver('audio', {direction: 'recvonly'});
-      peer.ontrack = event => { this.tracks[event.track.kind] = event.track; this.showTracks(); };
-      peer.onconnectionstatechange = () => this.changed(peer.connectionState);
+      peer.ontrack = this.guard(event => { this.tracks[event.track.kind] = event.track; this.showTracks(); });
+      peer.onconnectionstatechange = this.guard(() => this.changed(peer.connectionState));
 
       await peer.setLocalDescription(await peer.createOffer());
+      if (this.over) return;
       // The offer goes without this browser's addresses, which can take
       // seconds to list: the PC learns the one it needs from the first packet.
+      const late = this.after(OFFER_LIMIT, () => this.end('timeout'));
       const response = await fetch('/offer', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sdp: peer.localDescription.sdp}),
+        body: JSON.stringify({sdp: peer.localDescription.sdp, pass}),
+        signal: this.offer.signal,
       });
-      if (!response.ok) return this.end({406: 'unsupported', 503: 'crowded'}[response.status] || 'bad_request');
+      if (!response.ok) return this.end(response.status === 503 ? 'crowded' : 'bad_request');
+      const answer = await response.json();
+      clearTimeout(late);
+      if (this.over) return;
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
-      if (!this.over) await peer.setRemoteDescription(await response.json());
+      await peer.setRemoteDescription(answer);
     } catch (error) {
+      if (this.over) return;
       console.error(error);
       this.end('offline');
     }
@@ -69,9 +79,18 @@ export class Connection {
   // Bytes of input that have not left yet.
   get backlog() { return this.input?.bufferedAmount ?? 0; }
 
+  // The video's statistics, with the round trip in `roundTrip`.
   async stats() {
-    const report = await this.peer.getStats();
-    return [...report.values()].find(stat => stat.type === 'inbound-rtp' && stat.kind === 'video');
+    const all = [...(await this.peer.getStats()).values()];
+    const video = all.find(stat => stat.type === 'inbound-rtp' && stat.kind === 'video');
+    const pair = all.find(stat => stat.type === 'candidate-pair' && stat.nominated && stat.currentRoundTripTime !== undefined);
+    return video && {...video, roundTrip: pair?.currentRoundTripTime};
+  }
+
+  channel(label) {
+    const channel = this.peer.createDataChannel(label);
+    channel.onclose = channel.onerror = () => this.end('lost');
+    return channel;
   }
 
   heard(message) {
@@ -94,14 +113,14 @@ export class Connection {
   }
 
   showInput() {
-    if (this.ready && !this.over && this.input?.readyState === 'open') this.events.input(true);
+    if (this.ready && !this.over && this.input?.readyState === 'open') this.events.input();
   }
 
   async sayWord() {
-    let decoded = 0;
-    try { decoded = (await this.stats())?.framesDecoded ?? 0; } catch { /* Without stats it still counts as a word. */ }
+    let video;
+    try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), decoded}));
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video}));
     this.after(WORD_EVERY, () => this.sayWord());
   }
 
@@ -113,8 +132,13 @@ export class Connection {
     if (this.ready) this.events.interrupted(state === 'disconnected');
   }
 
+  // What goes wrong in a callback ends the connection, not just the callback.
+  guard(act) {
+    return event => { try { act(event); } catch (error) { console.error(error); this.end('page_error'); } };
+  }
+
   after(delay, act) {
-    const timer = setTimeout(() => { this.timers.delete(timer); act(); }, delay);
+    const timer = setTimeout(() => { this.timers.delete(timer); this.guard(act)(); }, delay);
     this.timers.add(timer);
     return timer;
   }
@@ -123,6 +147,8 @@ export class Connection {
     if (this.over) return;
     this.over = true;
     this.timers.forEach(clearTimeout);
+    this.offer.abort();
+    try { this.events.leaving(); } catch (error) { console.error(error); }
     this.peer?.close();
     this.events.ended(reason);
   }
@@ -130,6 +156,18 @@ export class Connection {
 
 // Milliseconds on one clock, for input and words alike.
 const clock = () => Math.round(performance.now());
+
+// What the PC wants to know of them, in whole numbers.
+const counts = stats => stats && {
+  received: stats.packetsReceived || 0,
+  lost: stats.packetsLost || 0,
+  repaired: stats.retransmittedPacketsReceived || 0,
+  nacks: stats.nackCount || 0,
+  decoded: stats.framesDecoded || 0,
+  jitter_us: Math.round((stats.jitter || 0) * 1e6),
+  rtt_us: Math.round((stats.roundTrip || 0) * 1e6),
+  fps_x10: Math.round((stats.framesPerSecond || 0) * 10),
+};
 
 function preferH264(transceiver) {
   const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs

@@ -1,206 +1,211 @@
-//! How many browsers may be on their way in at once, so that a paired one
-//! always finds room.
+//! How many browsers may be on their way in at once.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
-/// Connections to the page's server, in all and from one address. A browser
-/// opens a handful to load the page, each closed once answered.
-const CONNECTIONS: usize = 32;
-const CONNECTIONS_EACH: usize = 8;
+/// How long a newcomer waits for the one before it to leave.
+const LEAVE_LIMIT: Duration = Duration::from_secs(1);
 
-/// Browsers with a WebRTC connection that have not paired yet, in all and
-/// from one address: a reload can overlap the page it replaces.
-const WAITING: usize = 8;
-const WAITING_EACH: usize = 2;
-
-#[derive(Default)]
-pub(super) struct Connections(Mutex<HashMap<IpAddr, usize>>);
-
-/// One connection's place, held until it closes.
-pub(super) struct Connection {
-    from: IpAddr,
-    connections: Arc<Connections>,
+/// A fixed number of places, in all and for one address. When they are taken,
+/// a newcomer asks the oldest to leave, and gets the place once everything
+/// that one held is gone.
+pub(super) struct Places {
+    all: usize,
+    each: usize,
+    free: Arc<Semaphore>,
+    taken: Mutex<Taken>,
 }
 
-impl Connections {
-    pub fn admit(self: &Arc<Self>, from: IpAddr) -> Option<Connection> {
-        let mut open = self.0.lock();
-        let all: usize = open.values().sum();
-        let each = open.get(&from).copied().unwrap_or(0);
-        if all >= CONNECTIONS || each >= CONNECTIONS_EACH {
-            return None;
-        }
-        open.insert(from, each + 1);
-        Some(Connection {
-            from,
-            connections: Arc::clone(self),
-        })
-    }
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        let mut open = self.connections.0.lock();
-        if let Some(each) = open.get_mut(&self.from) {
-            *each -= 1;
-            if *each == 0 {
-                open.remove(&self.from);
-            }
-        }
-    }
-}
-
-/// The browsers waiting to pair, oldest first. Only paired browsers reserve
-/// the viewer; these have a place here instead. When there is no other, a
-/// newcomer takes the oldest one's that has not sent its login yet.
 #[derive(Default)]
-pub(super) struct Waiting(Mutex<Places>);
-
-#[derive(Default)]
-struct Places {
-    taken: VecDeque<Place>,
+struct Taken {
+    /// Oldest first. One asked to leave is no longer here.
+    entries: VecDeque<Entry>,
     last_id: u64,
 }
 
-struct Place {
+struct Entry {
     id: u64,
     from: IpAddr,
-    logging_in: bool,
-    /// Dropped with the place, which tells its browser's ticket.
-    _held: oneshot::Sender<()>,
+    held: bool,
+    /// Dropped with the entry, which asks its place to leave.
+    _stay: oneshot::Sender<()>,
 }
 
-/// A waiting browser's place, given back when dropped.
-pub(super) struct Ticket {
+/// One place, given back when dropped.
+pub(super) struct Place {
     id: u64,
-    waiting: Arc<Waiting>,
-    lost: oneshot::Receiver<()>,
+    places: Arc<Places>,
+    wanted: oneshot::Receiver<()>,
+    permit: Option<OwnedSemaphorePermit>,
 }
 
-impl Waiting {
-    /// None while everyone it could replace is logging in, which takes a
-    /// moment.
-    pub fn admit(self: &Arc<Self>, from: IpAddr) -> Option<Ticket> {
-        let mut places = self.0.lock();
-        let each = places.taken.iter().filter(|place| place.from == from);
-        let own_full = each.count() >= WAITING_EACH;
-        if own_full || places.taken.len() >= WAITING {
-            let oldest = places
-                .taken
+impl Places {
+    pub fn new(all: usize, each: usize) -> Arc<Self> {
+        Arc::new(Self {
+            all,
+            each,
+            free: Arc::new(Semaphore::new(all)),
+            taken: Mutex::default(),
+        })
+    }
+
+    /// None while nobody it could replace may be asked to leave, or if that
+    /// one does not leave in time.
+    pub async fn admit(self: &Arc<Self>, from: IpAddr) -> Option<Place> {
+        let mut place = self.enter(from)?;
+        let permit = Arc::clone(&self.free).acquire_owned();
+        place.permit = tokio::time::timeout(LEAVE_LIMIT, permit).await.ok()?.ok();
+        place.permit.is_some().then_some(place)
+    }
+
+    fn enter(self: &Arc<Self>, from: IpAddr) -> Option<Place> {
+        let mut taken = self.taken.lock();
+        let own = taken.entries.iter().filter(|entry| entry.from == from);
+        let own_full = own.count() >= self.each;
+        if own_full || taken.entries.len() >= self.all {
+            let oldest = taken
+                .entries
                 .iter()
-                .position(|place| !place.logging_in && (!own_full || place.from == from))?;
-            places.taken.remove(oldest);
+                .position(|entry| !entry.held && (!own_full || entry.from == from))?;
+            taken.entries.remove(oldest);
         }
-        places.last_id += 1;
-        let id = places.last_id;
-        let (held, lost) = oneshot::channel();
-        places.taken.push_back(Place {
+        taken.last_id += 1;
+        let id = taken.last_id;
+        let (stay, wanted) = oneshot::channel();
+        taken.entries.push_back(Entry {
             id,
             from,
-            logging_in: false,
-            _held: held,
+            held: false,
+            _stay: stay,
         });
-        Some(Ticket {
+        Some(Place {
             id,
-            waiting: Arc::clone(self),
-            lost,
+            places: Arc::clone(self),
+            wanted,
+            permit: None,
         })
     }
 }
 
-impl Ticket {
-    /// Returns once a newer browser has taken this place.
-    pub async fn lost(&mut self) {
-        let _ = (&mut self.lost).await;
+impl Place {
+    /// Returns once a newcomer wants this place.
+    pub async fn wanted(&mut self) {
+        let _ = (&mut self.wanted).await;
     }
 
-    /// The login has arrived: the place is this browser's until it is
-    /// answered. False if a newer one just took it.
-    pub fn logging_in(&self) -> bool {
-        let mut places = self.waiting.0.lock();
-        let place = places.taken.iter_mut().find(|place| place.id == self.id);
-        place.map(|place| place.logging_in = true).is_some()
+    /// Whether newcomers must leave this place alone. False if one has
+    /// already asked for it.
+    pub fn hold(&self, held: bool) -> bool {
+        let mut taken = self.places.taken.lock();
+        let entry = taken.entries.iter_mut().find(|entry| entry.id == self.id);
+        entry.map(|entry| entry.held = held).is_some()
     }
 }
 
-impl Drop for Ticket {
+impl Drop for Place {
     fn drop(&mut self) {
-        self.waiting
-            .0
-            .lock()
-            .taken
-            .retain(|place| place.id != self.id);
+        let mut taken = self.places.taken.lock();
+        taken.entries.retain(|entry| entry.id != self.id);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn ip(last: u8) -> IpAddr {
         IpAddr::from([192, 0, 2, last])
     }
 
-    fn lost(ticket: &mut Ticket) -> bool {
-        ticket.lost.try_recv() == Err(oneshot::error::TryRecvError::Closed)
+    fn wanted(place: &mut Place) -> bool {
+        place.wanted.try_recv() == Err(oneshot::error::TryRecvError::Closed)
     }
 
-    #[test]
-    fn connections_are_limited_in_all_and_for_each_address() {
-        let connections = Arc::new(Connections::default());
-        let mut open: Vec<_> = (0..CONNECTIONS_EACH)
-            .map(|_| connections.admit(ip(1)).unwrap())
-            .collect();
-        assert!(connections.admit(ip(1)).is_none());
-        open.pop();
-        open.push(connections.admit(ip(1)).unwrap());
-        while open.len() < CONNECTIONS {
-            let from = ip((open.len() / CONNECTIONS_EACH) as u8 + 1);
-            open.push(connections.admit(from).unwrap());
+    #[tokio::test]
+    async fn a_newcomer_takes_the_oldest_place_of_its_address() {
+        let places = Places::new(4, 2);
+        let mut other = places.admit(ip(9)).await.unwrap();
+        let mut first = places.admit(ip(1)).await.unwrap();
+        let mut second = places.admit(ip(1)).await.unwrap();
+        let third = places.admit(ip(1)).await.unwrap();
+        assert!(wanted(&mut first) && !first.hold(true));
+        assert!(!wanted(&mut second) && !wanted(&mut other));
+        drop(first);
+        // One being answered keeps its place; the other gives way.
+        assert!(second.hold(true));
+        let fourth = places.admit(ip(1)).await.unwrap();
+        assert!(!wanted(&mut second));
+        assert!(fourth.hold(true));
+        assert!(places.admit(ip(1)).await.is_none(), "for a moment");
+        assert!(fourth.hold(false));
+        drop(third);
+        assert!(places.admit(ip(1)).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_oldest_of_all_leaves_for_another_address() {
+        let places = Places::new(3, 2);
+        let mut held = Vec::new();
+        for n in 1..=3 {
+            held.push(places.admit(ip(n)).await.unwrap());
         }
-        assert!(connections.admit(ip(200)).is_none());
-        drop(open);
-        assert!(connections.0.lock().is_empty());
-        assert!(connections.admit(ip(200)).is_some());
+        let newcomer = tokio::spawn({
+            let places = Arc::clone(&places);
+            async move { places.admit(ip(4)).await }
+        });
+        held[0].wanted().await;
+        assert!(!wanted(&mut held[1]) && !wanted(&mut held[2]));
+        held.remove(0);
+        held.extend(newcomer.await.unwrap());
+        assert_eq!((held.len(), places.free.available_permits()), (3, 0));
+        drop(held);
+        assert!(places.taken.lock().entries.is_empty());
+        assert_eq!(places.free.available_permits(), 3);
     }
 
-    #[test]
-    fn a_newer_browser_takes_the_place_of_the_oldest_from_its_address() {
-        let waiting = Arc::new(Waiting::default());
-        let mut other = waiting.admit(ip(9)).unwrap();
-        let mut first = waiting.admit(ip(1)).unwrap();
-        let mut second = waiting.admit(ip(1)).unwrap();
-        let mut third = waiting.admit(ip(1)).unwrap();
-        assert!(lost(&mut first) && !first.logging_in());
-        assert!(!lost(&mut second) && !lost(&mut third) && !lost(&mut other));
-        drop(second);
-        let mut fourth = waiting.admit(ip(1)).unwrap();
-        assert!(!lost(&mut third), "a place given back is free");
-        // One that is logging in keeps its place; the other gives way.
-        assert!(third.logging_in());
-        let fifth = waiting.admit(ip(1)).unwrap();
-        assert!(!lost(&mut third) && lost(&mut fourth));
-        assert!(fifth.logging_in());
-        assert!(waiting.admit(ip(1)).is_none(), "for a moment");
-        assert!(waiting.admit(ip(2)).is_some());
+    /// The limit is on what is alive, not on who has a place: the next one
+    /// starts only once the last has let go of everything.
+    #[tokio::test(start_paused = true)]
+    async fn no_more_are_ever_alive_than_there_are_places() {
+        let places = Places::new(8, 2);
+        let alive = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for n in 0..200u8 {
+            let (places, alive, most) = (places.clone(), alive.clone(), most.clone());
+            tasks.push(tokio::spawn(async move {
+                let mut place = places.admit(ip(n % 40)).await?;
+                let now = alive.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                let _ = tokio::time::timeout(Duration::from_secs(10), place.wanted()).await;
+                // Cleaning up takes a while, and the place is held until then.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                alive.fetch_sub(1, Ordering::SeqCst);
+                Some(())
+            }));
+        }
+        let mut served = 0;
+        for task in tasks {
+            served += usize::from(task.await.unwrap().is_some());
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 8);
+        assert!(served > 8, "{served}");
     }
 
-    #[test]
-    fn a_newcomer_always_finds_a_place() {
-        let waiting = Arc::new(Waiting::default());
-        let mut tickets: Vec<_> = (0..WAITING as u8)
-            .map(|n| waiting.admit(ip(n)).unwrap())
-            .collect();
-        assert!(!tickets.iter_mut().any(lost));
-        let mut newcomer = waiting.admit(ip(200)).unwrap();
-        assert!(!lost(&mut newcomer));
-        assert!(lost(&mut tickets[0]));
-        assert!(!tickets[1..].iter_mut().any(lost));
-        assert_eq!(waiting.0.lock().taken.len(), WAITING);
+    #[tokio::test(start_paused = true)]
+    async fn a_place_that_is_never_given_back_is_not_waited_for() {
+        let places = Places::new(1, 1);
+        let stuck = places.admit(ip(1)).await.unwrap();
+        let started = tokio::time::Instant::now();
+        assert!(places.admit(ip(2)).await.is_none());
+        assert_eq!(started.elapsed(), LEAVE_LIMIT);
+        drop(stuck);
+        assert!(places.admit(ip(2)).await.is_some());
     }
 }

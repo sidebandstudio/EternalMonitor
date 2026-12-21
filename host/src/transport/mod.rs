@@ -1,6 +1,7 @@
 pub mod abr;
 pub mod apple_usb;
 mod audio;
+#[cfg(feature = "browser-viewer")]
 pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
@@ -39,7 +40,6 @@ use crate::encoder::NALUnit;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
 use beat::Phase;
-use browser::AccessUnit;
 use fault::FaultInjector;
 use link::{LinkId, PeerId};
 use pacer::{Deadline, FramePacer, PacingClock};
@@ -513,8 +513,9 @@ pub async fn start_sender(
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
-    let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr))
-        .with_browsers(&shared.browsers);
+    let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+    #[cfg(feature = "browser-viewer")]
+    links.serve_browsers(&shared.browsers);
     if resume_session(&shared, &mut state.abr) {
         debug!("Dropped a goodbye left while the stream was stopped");
     }
@@ -721,6 +722,7 @@ pub async fn start_sender(
 
                 // A browser takes the picture whole: its own packets are
                 // made, paced and repaired past the link.
+                #[cfg(feature = "browser-viewer")]
                 if matches!(target_addr.link, LinkId::Browser { .. }) {
                     // One jitter sample a picture, as browsers take them.
                     state.abr.note_udp_fragment_sent(
@@ -728,7 +730,7 @@ pub async fn start_sender(
                         1, Duration::ZERO,
                     );
                     let total_bytes = payload.len();
-                    let picture = AccessUnit {
+                    let picture = browser::AccessUnit {
                         session_id,
                         stream_epoch,
                         frame_seq,
@@ -1542,126 +1544,6 @@ mod tests {
         encode_control, parse_control, ControlMessage, Hello2, Nack, Ping, ReceiverReport,
         CAP_DECODE_H264, FEATURE_SUPPORTS_NACK,
     };
-
-    /// A browser's link through the real loop, without the browser viewer: it
-    /// is let in as any client, gets each picture whole, and lowers the
-    /// bitrate with its losses. The iPad after it gets fragments as ever.
-    #[test]
-    fn a_browser_link_gets_whole_pictures_and_a_say_in_the_bitrate() {
-        // The loop's session starts through `act`, which uses the fallback slot.
-        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(browse_a_link());
-    }
-
-    async fn browse_a_link() {
-        let port = std::net::UdpSocket::bind("127.0.0.1:0")
-            .and_then(|socket| socket.local_addr())
-            .unwrap()
-            .port();
-        let shared = SharedControl::new(port, 15_000_000);
-        shared.pairing.lock().required = false;
-        shared.running.store(true, Ordering::SeqCst);
-        let (nal_tx, nal_rx) = mpsc::channel(4);
-        let (_audio_tx, audio_rx) = mpsc::channel(4);
-        let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
-        let transport = tokio::spawn(start_sender(
-            nal_rx,
-            audio_rx,
-            port,
-            shared.clone(),
-            supervisor_tx,
-            1,
-        ));
-        let mut link = shared.browsers.open();
-        let hello = ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 5,
-            listen_port: 0,
-            decoder_caps: CAP_DECODE_H264,
-            feature_caps: FEATURE_SUPPORTS_NACK,
-            screen_px_w: 1280,
-            screen_px_h: 720,
-            screen_pt_w: 1280,
-            screen_pt_h: 720,
-            refresh_hz: 60,
-            device_name: "Browser".into(),
-            device_id: 9,
-            preferred_fps: 0,
-            auth_token: [0; 16],
-            pairing_code: 0,
-        });
-        let browser = async {
-            let ack = loop {
-                link.send(encode_control(0, 1, &hello)).await;
-                let answer = tokio::time::timeout(Duration::from_millis(100), link.receive());
-                if let Ok(browser::Outgoing::Datagram(bytes)) = answer.await {
-                    if let Ok((_, ControlMessage::HelloAck(ack))) = parse_control(&bytes) {
-                        break ack;
-                    }
-                }
-            };
-            assert_eq!(shared.session.lock().peer(), Some(link.peer()));
-            assert_eq!(shared.target_addr.lock().to_string(), "browser 1");
-            assert!(!shared.session.lock().client_supports_nack());
-
-            // Larger than a datagram, and larger than an address not heard
-            // from may be sent: its connection was checked already.
-            let data = vec![0x65; session::UNANSWERED_MEDIA_BUDGET + 1];
-            let address = data.as_ptr() as usize;
-            let captured = Instant::now();
-            let nal = NALUnit {
-                data,
-                timestamp: captured,
-                sequence: 40,
-                encode_duration_us: 0,
-                is_keyframe: true,
-            };
-            nal_tx.send(nal).await.unwrap();
-            let picture = loop {
-                if let browser::Outgoing::Picture(picture) = link.receive().await {
-                    break picture;
-                }
-            };
-            assert_eq!(picture.data.as_ptr() as usize, address, "never copied");
-            assert_eq!(picture.session_id, ack.session_id);
-            assert_eq!((picture.frame_seq, picture.captured), (1, captured));
-
-            // A tenth of what it was sent is lost: two rungs down.
-            for (seq, lost) in [(2, 0), (3, 200)] {
-                let report = ControlMessage::ReceiverReport(ReceiverReport {
-                    stream_epoch: picture.stream_epoch,
-                    frags_received: 1000 * seq,
-                    frags_lost: lost,
-                    ..ReceiverReport::default()
-                });
-                link.send(encode_control(ack.session_id, seq, &report))
-                    .await;
-            }
-            while shared.abr_current_bps.load(Ordering::SeqCst) != 10_000_000 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            // Closing the link without a goodbye ends the session.
-            drop(link);
-            while shared.client_connected() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            assert_eq!(
-                shared.session.lock().last_end(),
-                Some((ack.session_id, session::EndReason::LinkLost))
-            );
-        };
-        tokio::time::timeout(Duration::from_secs(20), browser)
-            .await
-            .expect("in time");
-        shared.stop();
-        transport.await.unwrap().unwrap();
-    }
 
     #[test]
     fn a_network_change_leaves_the_stream_running_until_the_supervisor_restarts_it() {

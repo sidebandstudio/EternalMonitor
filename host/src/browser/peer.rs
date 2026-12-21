@@ -12,14 +12,11 @@ use str0m::format::Codec;
 use str0m::media::{Frequency, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive, Transmit};
 use str0m::rtp::Extension;
-use str0m::stats::MediaEgressStats;
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcError};
 use tokio::net::UdpSocket;
 use tracing::debug;
 
-use super::report::RtcpReport;
 use crate::transport::pacer::{FramePacer, PacingClock};
-use crate::transport::session::REPORT_INTERVAL_MS;
 
 /// The data channels the page opens: its login, then a word every second
 /// that it still shows the picture; and its input.
@@ -30,17 +27,19 @@ const MAX_MESSAGE: u32 = 1024;
 
 /// Video packets kept for repairs: 300 ms at 50 Mbps.
 const REPAIR_PACKETS: usize = 2048;
-/// Packets that may wait for the socket. Past this, pictures are left out.
-const MAX_BACKLOG: usize = 2048;
-/// How often the browser's receiver reports are passed on, at most: as often
-/// as an iPad reports. Browsers send between one and several a second.
-const REPORT_EVERY: Duration = Duration::from_millis(REPORT_INTERVAL_MS as u64);
+/// Packets that may still wait for the socket when the next picture or audio
+/// comes. With more, it is left out, so what waits never exceeds this and one
+/// picture, which the transport limits to 4 MiB.
+const MAX_BACKLOG: usize = 512;
+/// How long the page gets to hear why it ended, and close its end.
+const LINGER: Duration = Duration::from_millis(500);
+/// How long the connection's own goodbye may take to leave.
+const FAREWELL: Duration = Duration::from_millis(100);
 /// No packet is longer; a longer one loses its end and is then ignored.
 const MAX_DATAGRAM: usize = 2000;
 
 /// Constrained baseline, the profile every encoder here is set to.
 const BASELINE: u32 = 0x42_e0;
-const H264_IN_SDP: &str = " H264/90000";
 
 pub(super) struct Peer {
     rtc: Rtc,
@@ -54,42 +53,42 @@ pub(super) struct Peer {
     input: Option<ChannelId>,
     video: Option<(Mid, Pt)>,
     audio: Option<(Mid, Pt)>,
-    /// The payload type of repairs, and how many were sent.
-    repair: Option<Pt>,
-    repairs: u64,
-    last_report: Option<RtcpReport>,
+    /// Video packets sent, without those sent again.
+    video_packets: u64,
     pacing: Option<PacingClock>,
     pacer: Option<FramePacer>,
     buffer: Box<[u8; MAX_DATAGRAM]>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) enum PeerEvent {
     /// A message on the session channel.
     Session(Vec<u8>),
     /// A message on the input channel.
     Input(Vec<u8>),
     NeedsKeyframe,
-    Report(RtcpReport),
     /// The browser closed the connection, or it broke. Nothing follows.
     Closed,
 }
 
 /// Why an offer gets no answer.
-#[derive(Debug)]
 pub(super) enum OfferError {
-    Malformed(String),
-    /// The browser plays no H.264, or asked for no video.
-    NoH264,
+    /// Its text isn't kept, nor what is wrong with it, which quotes it.
+    Malformed,
     Io(std::io::Error),
+}
+
+impl From<RtcError> for OfferError {
+    fn from(_: RtcError) -> Self {
+        Self::Malformed
+    }
 }
 
 impl Peer {
     /// Answers a browser's offer from a new socket on `ip`, the address the
     /// browser reached the page at. Returns the answer's JSON.
     pub fn answer(offer: &str, ip: Ipv4Addr) -> Result<(Self, Vec<u8>), OfferError> {
-        let malformed = |error: &dyn std::fmt::Display| OfferError::Malformed(error.to_string());
-        let offer = SdpOffer::from_sdp_string(offer).map_err(|error| malformed(&error))?;
+        let offer = SdpOffer::from_sdp_string(offer).map_err(|_| OfferError::Malformed)?;
         let socket = crate::transport::bind_stream_socket(SocketAddr::from((ip, 0)))
             .and_then(UdpSocket::from_std)
             .map_err(OfferError::Io)?;
@@ -105,21 +104,13 @@ impl Peer {
             .clear_extension_map()
             .set_extension(4, Extension::RtpMid)
             .set_extension(5, Extension::PlayoutDelay)
-            .set_stats_interval(Some(REPORT_EVERY))
             .set_send_buffer_video(REPAIR_PACKETS)
             .set_sctp_max_message_size(MAX_MESSAGE)
             .build(now);
-        let candidate = Candidate::host(local, "udp").map_err(|error| malformed(&error))?;
+        let candidate = Candidate::host(local, "udp").map_err(|_| OfferError::Malformed)?;
         rtc.add_local_candidate(candidate);
-        let answer = rtc
-            .sdp_api()
-            .accept_offer(offer)
-            .map_err(|error| malformed(&error))?;
-        // The answer lists what both sides have.
-        if !answer.to_sdp_string().contains(H264_IN_SDP) {
-            return Err(OfferError::NoH264);
-        }
-        let answer = serde_json::to_vec(&answer).map_err(|error| malformed(&error))?;
+        let answer = rtc.sdp_api().accept_offer(offer)?;
+        let answer = serde_json::to_vec(&answer).map_err(|_| OfferError::Malformed)?;
 
         let mut peer = Self {
             rtc,
@@ -132,14 +123,12 @@ impl Peer {
             input: None,
             video: None,
             audio: None,
-            repair: None,
-            repairs: 0,
-            last_report: None,
+            video_packets: 0,
             pacing: None,
             pacer: None,
             buffer: Box::new([0; MAX_DATAGRAM]),
         };
-        peer.drain().map_err(|error| malformed(&error))?;
+        peer.drain()?;
         Ok((peer, answer))
     }
 
@@ -148,8 +137,31 @@ impl Peer {
         self.pacing = Some(clock);
     }
 
-    pub fn has_audio(&self) -> bool {
+    /// Moves the socket to the runtime this is called on, so that one alone
+    /// wakes it.
+    pub fn settle_here(self) -> std::io::Result<Self> {
+        let socket = UdpSocket::from_std(self.socket.into_std()?)?;
+        Ok(Self { socket, ..self })
+    }
+
+    /// The PC's address this browser is connected to.
+    pub fn local_ip(&self) -> std::net::IpAddr {
+        self.local.ip()
+    }
+
+    /// Whether the browser takes H.264 as the PC can send it. Known once it
+    /// is connected.
+    pub fn takes_video(&self) -> bool {
+        self.video.is_some()
+    }
+
+    pub fn takes_audio(&self) -> bool {
         self.audio.is_some()
+    }
+
+    /// Video packets sent so far, without those sent again.
+    pub fn video_packets(&self) -> u64 {
+        self.video_packets
     }
 
     /// Runs the connection until something happens on it. Cancel safe.
@@ -237,7 +249,9 @@ impl Peer {
 
     /// Queues one Opus packet at `time`, in samples.
     pub fn send_audio(&mut self, time: u64, opus: &[u8]) {
-        let Some((mid, pt)) = self.audio else { return };
+        let Some((mid, pt)) = self.audio.filter(|_| self.outbox.len() <= MAX_BACKLOG) else {
+            return;
+        };
         let Some(writer) = self.rtc.writer(mid) else {
             return;
         };
@@ -248,15 +262,23 @@ impl Peer {
         }
     }
 
-    /// Closes the connection. The page closes its end once told why; it gets
-    /// `linger` for that.
-    pub async fn close(mut self, linger: Duration) {
+    /// Closes the connection, after telling the page why if it is to know.
+    pub async fn close(mut self, last_words: Option<serde_json::Value>) {
+        // What still waits is for a view that is over.
+        self.outbox.clear();
+        let linger = match last_words {
+            Some(words) => {
+                self.tell(&words);
+                LINGER
+            }
+            None => Duration::ZERO,
+        };
         let left = async { while self.next().await != PeerEvent::Closed {} };
         if tokio::time::timeout(linger, left).await.is_err() {
             let closing = self.rtc.close();
             if closing.and_then(|()| self.drain()).is_ok() {
                 self.pacer = None;
-                self.flush().await;
+                let _ = tokio::time::timeout(FAREWELL, self.flush()).await;
             }
         }
     }
@@ -271,7 +293,7 @@ impl Peer {
                     return Ok(());
                 }
                 Output::Transmit(datagram) => {
-                    self.repairs += u64::from(self.is_repair(&datagram.contents));
+                    self.video_packets += u64::from(self.is_first_sent_video(&datagram.contents));
                     self.outbox.push_back(datagram);
                 }
                 Output::Event(event) => self.note(event),
@@ -282,18 +304,13 @@ impl Peer {
     fn note(&mut self, event: Event) {
         match event {
             Event::MediaAdded(media) => {
-                let Some((payload, repair)) = self.payload_types(media.mid, media.kind) else {
-                    return;
+                let payload = self.payload_type(media.mid, media.kind);
+                let track = match media.kind {
+                    MediaKind::Video => &mut self.video,
+                    MediaKind::Audio => &mut self.audio,
                 };
-                match media.kind {
-                    MediaKind::Video if self.video.is_none() => {
-                        self.video = Some((media.mid, payload));
-                        self.repair = repair;
-                    }
-                    MediaKind::Audio if self.audio.is_none() => {
-                        self.audio = Some((media.mid, payload));
-                    }
-                    _ => {}
+                if let (None, Some(payload)) = (&track, payload) {
+                    *track = Some((media.mid, payload));
                 }
             }
             Event::ChannelOpen(id, label) => match label.as_str() {
@@ -317,9 +334,6 @@ impl Peer {
             Event::KeyframeRequest(request) if self.is_video(request.mid) => {
                 self.events.push_back(PeerEvent::NeedsKeyframe);
             }
-            Event::MediaEgressStats(stats) if self.is_video(stats.mid) => {
-                self.note_report(&stats);
-            }
             Event::IceConnectionStateChange(state) => {
                 debug!(?state, "A browser's connection changed");
             }
@@ -328,20 +342,21 @@ impl Peer {
         }
     }
 
-    /// An RTP packet's payload type is in the clear.
-    fn is_repair(&self, datagram: &[u8]) -> bool {
+    /// An RTP packet's payload type is in the clear, and repairs have their
+    /// own.
+    fn is_first_sent_video(&self, datagram: &[u8]) -> bool {
         let rtp = datagram.first().is_some_and(|first| first >> 6 == 2);
-        rtp && self.repair.map(|pt| *pt) == datagram.get(1).map(|second| second & 0x7f)
+        let payload = datagram.get(1).map(|second| second & 0x7f);
+        rtp && self.video.is_some_and(|(_, video)| payload == Some(*video))
     }
 
     fn is_video(&self, mid: Mid) -> bool {
         self.video.is_some_and(|(video, _)| video == mid)
     }
 
-    /// How the browser wants the codec sent, and its repairs: for H.264, in
-    /// the profile it is encoded in if the browser offers that, and never one
-    /// unit a packet.
-    fn payload_types(&mut self, mid: Mid, kind: MediaKind) -> Option<(Pt, Option<Pt>)> {
+    /// How the browser wants the codec sent: for H.264, in the profile it is
+    /// encoded in if the browser offers that, and never one unit a packet.
+    fn payload_type(&mut self, mid: Mid, kind: MediaKind) -> Option<Pt> {
         let writer = self.rtc.writer(mid)?;
         let codec = match kind {
             MediaKind::Video => Codec::H264,
@@ -357,27 +372,7 @@ impl Peer {
                 let profile = payload.spec().format.profile_level_id;
                 profile.map(|id| id >> 8) != Some(BASELINE)
             })
-            .map(|payload| (payload.pt(), payload.resend()))
-    }
-
-    /// Passes on a receiver report that is news.
-    fn note_report(&mut self, stats: &MediaEgressStats) {
-        let Some(remote) = &stats.remote else { return };
-        let report = RtcpReport {
-            highest_packet: *remote.maximum_sequence_number,
-            lost: remote.packets_lost,
-            jitter: remote.jitter,
-            rtt: stats.rtt,
-            nacks: stats.nacks,
-            repairs: self.repairs,
-        };
-        let known = self.last_report.is_some_and(|last| {
-            (last.highest_packet, last.lost) == (report.highest_packet, report.lost)
-        });
-        if !known {
-            self.last_report = Some(report);
-            self.events.push_back(PeerEvent::Report(report));
-        }
+            .map(|payload| payload.pt())
     }
 
     /// Sends what waits. Cancel safe: a datagram leaves the queue once sent.
@@ -410,4 +405,40 @@ impl Peer {
 
 pub(super) fn now() -> Instant {
     tokio::time::Instant::now().into_std()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A browser whose packets do not leave: what waits for it stops growing.
+    #[tokio::test]
+    async fn a_browser_that_falls_behind_is_sent_no_more_media() {
+        let mut rtc = Rtc::builder().build(now());
+        let mut change = rtc.sdp_api();
+        change.add_channel(SESSION_CHANNEL.into());
+        let offer = change.apply().unwrap().0.to_sdp_string();
+        let Ok((mut peer, _)) = Peer::answer(&offer, Ipv4Addr::LOCALHOST) else {
+            panic!("no answer");
+        };
+        // Tracks as if connected; what would be written is not looked at.
+        peer.video = Some(("v".into(), 108.into()));
+        peer.audio = Some(("a".into(), 111.into()));
+        let waits = |peer: &Peer| peer.outbox.len();
+        for _ in 0..=MAX_BACKLOG {
+            peer.outbox.push_back(Transmit {
+                proto: Protocol::Udp,
+                source: peer.local,
+                destination: peer.local,
+                contents: vec![0x80; 1200].into(),
+            });
+        }
+        assert!(!peer.send_video(0, now(), vec![0x65; 100_000]));
+        peer.send_audio(0, &[0xf8; 100]);
+        assert_eq!(waits(&peer), MAX_BACKLOG + 1);
+        // Closing leaves all of it behind.
+        let started = now();
+        peer.close(None).await;
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
 }

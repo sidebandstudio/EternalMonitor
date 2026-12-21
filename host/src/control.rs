@@ -111,6 +111,7 @@ pub struct SharedControl {
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
     /// The links of browsers viewing this PC (`transport::browser`).
+    #[cfg(feature = "browser-viewer")]
     pub browsers: Arc<crate::transport::browser::BrowserLinks>,
     /// Desktop-space rectangle of the output currently being captured, set by
     /// the capture stage at (re)init. The input relay maps the client's
@@ -247,6 +248,7 @@ impl SharedControl {
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
             input: Arc::default(),

@@ -1,4 +1,4 @@
-//! In-process links to browsers.
+//! In-process links to browsers, built with the `browser-viewer` feature.
 //!
 //! The browser viewer (`crate::browser`) speaks WebRTC to a browser and, for
 //! it, this link to the transport. The session sees a client like any other:
@@ -10,31 +10,31 @@
 //! Links outlive pipeline generations, as USB tunnels do. Whichever owns the
 //! stream port (a generation's transport, or the standby responder between
 //! two) borrows the open links while it runs. What a browser sends while
-//! nobody owns them is dropped, as on USB.
+//! nobody owns them is dropped, as on USB, except that its link closed.
 
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use eternal_wire::v2::{classify, Classified};
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use super::link::{LinkId, PeerId};
 use super::usb::LinkEvent;
 
-/// The name of the browser viewer's threads. A panic there ends one
-/// browser's connection, not the stream (`crate::startup`).
-pub const THREAD: &str = "browser-viewer";
-
-/// Access units that may wait for a browser: 50 ms at 60 fps. They only wait
-/// while its task is busy, so more would be delay.
+/// What may wait for a browser while its task is busy, each kind on its own
+/// so that audio and pictures never hold up or push out control datagrams.
+/// Three pictures are 50 ms at 60 fps, three audio packets 60 ms.
+const CONTROL_QUEUE: usize = 64;
+const AUDIO_QUEUE: usize = 3;
 const VIDEO_QUEUE: usize = 3;
-/// Control and audio datagrams that may wait for a browser.
-const MESSAGE_QUEUE: usize = 64;
-/// Datagrams from every browser that may wait for the transport. A browser
-/// that sends faster than the transport takes them waits.
+/// Datagrams from every browser that may wait for the transport.
 const INBOUND_QUEUE: usize = 64;
+/// How long a browser's task waits for room in it. A transport that takes
+/// longer is stuck, and another will take its place.
+const INBOUND_LIMIT: Duration = Duration::from_millis(500);
 
 /// One encoded picture, as the transport numbers it on the wire.
 pub struct AccessUnit {
@@ -58,11 +58,14 @@ struct Links {
     last_id: u32,
     owner: Option<Owner>,
     last_owner: u64,
+    /// Links that closed while nobody served them, for the next owner.
+    closed: Vec<LinkId>,
 }
 
 /// The transport's side of one link.
 struct Outbound {
-    messages: mpsc::Sender<Vec<u8>>,
+    control: mpsc::Sender<Vec<u8>>,
+    audio: mpsc::Sender<Vec<u8>>,
     video: mpsc::Sender<AccessUnit>,
 }
 
@@ -76,7 +79,8 @@ struct Owner {
 impl BrowserLinks {
     /// A new link for one browser.
     pub fn open(self: &Arc<Self>) -> BrowserLink {
-        let (messages_tx, messages) = mpsc::channel(MESSAGE_QUEUE);
+        let (control_tx, control) = mpsc::channel(CONTROL_QUEUE);
+        let (audio_tx, audio) = mpsc::channel(AUDIO_QUEUE);
         let (video_tx, video) = mpsc::channel(VIDEO_QUEUE);
         let mut links = self.0.lock();
         links.last_id = links.last_id.wrapping_add(1);
@@ -84,15 +88,16 @@ impl BrowserLinks {
         links.open.insert(
             id,
             Outbound {
-                messages: messages_tx,
+                control: control_tx,
+                audio: audio_tx,
                 video: video_tx,
             },
         );
         BrowserLink {
             id,
             links: Arc::clone(self),
-            messages,
-            video,
+            control,
+            media: MediaQueue { audio, video },
         }
     }
 
@@ -101,6 +106,9 @@ impl BrowserLinks {
         let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
         let (closed_tx, closed) = mpsc::unbounded_channel();
         let mut links = self.0.lock();
+        for link in links.closed.drain(..) {
+            let _ = closed_tx.send(link);
+        }
         links.last_owner += 1;
         let token = links.last_owner;
         links.owner = Some(Owner {
@@ -121,8 +129,34 @@ impl BrowserLinks {
 pub struct BrowserLink {
     id: u32,
     links: Arc<BrowserLinks>,
-    messages: mpsc::Receiver<Vec<u8>>,
+    /// Control datagrams for the browser. The channel stays open as long as
+    /// this link does, as do the ones in `media`.
+    pub control: mpsc::Receiver<Vec<u8>>,
+    pub media: MediaQueue,
+}
+
+/// Audio and pictures for a browser.
+pub struct MediaQueue {
+    audio: mpsc::Receiver<Vec<u8>>,
     video: mpsc::Receiver<AccessUnit>,
+}
+
+pub enum Media {
+    /// An audio datagram.
+    Audio(Vec<u8>),
+    Picture(AccessUnit),
+}
+
+impl MediaQueue {
+    /// Cancel safe. Audio goes first: it is small, and late sooner.
+    pub async fn next(&mut self) -> Media {
+        tokio::select! {
+            biased;
+            Some(datagram) = self.audio.recv() => Media::Audio(datagram),
+            Some(picture) = self.video.recv() => Media::Picture(picture),
+            else => std::future::pending().await,
+        }
+    }
 }
 
 impl BrowserLink {
@@ -140,35 +174,24 @@ impl BrowserLink {
             .as_ref()
             .map(|owner| owner.inbound.clone());
         if let Some(inbound) = inbound {
-            let _ = inbound.send((self.peer(), datagram)).await;
+            let _ = inbound
+                .send_timeout((self.peer(), datagram), INBOUND_LIMIT)
+                .await;
         }
     }
-
-    /// The next control or audio datagram, or picture, for the browser.
-    /// Cancel safe. Datagrams go first: they are small and few.
-    pub async fn receive(&mut self) -> Outgoing {
-        // The senders live in the open links until this link is dropped.
-        tokio::select! {
-            biased;
-            Some(datagram) = self.messages.recv() => Outgoing::Datagram(datagram),
-            Some(picture) = self.video.recv() => Outgoing::Picture(picture),
-            else => std::future::pending().await,
-        }
-    }
-}
-
-/// What the transport sends a browser.
-pub enum Outgoing {
-    Datagram(Vec<u8>),
-    Picture(AccessUnit),
 }
 
 impl Drop for BrowserLink {
     fn drop(&mut self) {
+        let link = LinkId::Browser { id: self.id };
         let mut links = self.links.0.lock();
         links.open.remove(&self.id);
-        if let Some(owner) = &links.owner {
-            let _ = owner.closed.send(LinkId::Browser { id: self.id });
+        let told = links
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.closed.send(link).is_ok());
+        if !told {
+            links.closed.push(link);
         }
     }
 }
@@ -197,7 +220,11 @@ impl BrowserPort {
     pub fn send(&self, id: u32, datagram: &[u8]) -> io::Result<()> {
         let links = self.links.0.lock();
         let link = links.open.get(&id).ok_or_else(closed)?;
-        link.messages
+        let queue = match classify(datagram) {
+            Classified::Audio { .. } => &link.audio,
+            _ => &link.control,
+        };
+        queue
             .try_send(datagram.to_vec())
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => {
@@ -223,6 +250,11 @@ impl BrowserPort {
 impl Drop for BrowserPort {
     fn drop(&mut self) {
         let mut links = self.links.0.lock();
+        // A link that closed too late to be heard waits for the next owner.
+        self.closed.close();
+        while let Ok(link) = self.closed.try_recv() {
+            links.closed.push(link);
+        }
         if links
             .owner
             .as_ref()
@@ -233,7 +265,7 @@ impl Drop for BrowserPort {
     }
 }
 
-fn closed() -> io::Error {
+pub(super) fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "browser link closed")
 }
 
@@ -275,8 +307,8 @@ mod tests {
         let address = unit.data.as_ptr();
         port.send_picture(id, unit).unwrap();
         port.send(id, &[9]).unwrap();
-        assert!(matches!(link.receive().await, Outgoing::Datagram(bytes) if bytes == [9]));
-        let Outgoing::Picture(received) = link.receive().await else {
+        assert_eq!(link.control.recv().await.unwrap(), [9]);
+        let Media::Picture(received) = link.media.next().await else {
             panic!("expected the picture");
         };
         assert_eq!(received.data.as_ptr(), address, "moved, not copied");
@@ -293,10 +325,53 @@ mod tests {
         }
         for seq in 1..=VIDEO_QUEUE as u32 {
             assert!(
-                matches!(link.receive().await, Outgoing::Picture(unit) if unit.frame_seq == seq)
+                matches!(link.media.next().await, Media::Picture(unit) if unit.frame_seq == seq)
             );
         }
-        assert!(link.video.try_recv().is_err());
+        assert!(link.media.video.try_recv().is_err());
+    }
+
+    /// However far behind its audio and pictures are.
+    #[tokio::test]
+    async fn control_datagrams_have_a_queue_of_their_own() {
+        let links = Arc::new(BrowserLinks::default());
+        let port = links.serve();
+        let mut link = links.open();
+        let audio = eternal_wire::v2::audio::AudioHeader {
+            session_id: 7,
+            stream_epoch: 1,
+            audio_seq: 1,
+            capture_ts_us: 0,
+            discontinuity: false,
+        }
+        .encode(&[0xf8])
+        .unwrap();
+        for seq in 0..1000 {
+            let sent = port.send(1, &audio);
+            assert_eq!(sent.is_ok(), seq < AUDIO_QUEUE);
+            port.send_picture(1, picture(seq as u32 + 1)).unwrap();
+        }
+        port.send(1, &[9]).unwrap();
+        assert_eq!(link.control.try_recv().unwrap(), [9]);
+        assert!(matches!(link.media.next().await, Media::Audio(_)));
+    }
+
+    /// The transport is stuck, or was replaced and never let go.
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_never_waits_long_for_the_transport() {
+        let links = Arc::new(BrowserLinks::default());
+        let stuck = links.serve();
+        let link = links.open();
+        for _ in 0..INBOUND_QUEUE {
+            link.send(vec![1]).await;
+        }
+        let started = tokio::time::Instant::now();
+        link.send(vec![2]).await;
+        assert_eq!(started.elapsed(), INBOUND_LIMIT);
+        let mut next = links.serve();
+        link.send(vec![3]).await;
+        assert!(matches!(next.receive().await, LinkEvent::Datagram(_, bytes) if bytes == [3]));
+        drop(stuck);
     }
 
     #[tokio::test]
@@ -329,7 +404,7 @@ mod tests {
             LinkEvent::Datagram(peer, _) if peer == link.peer()
         ));
         second.send(1, &[6]).unwrap();
-        assert!(matches!(link.receive().await, Outgoing::Datagram(bytes) if bytes == [6]));
+        assert_eq!(link.control.recv().await.unwrap(), [6]);
 
         drop(second);
         link.send(vec![7]).await; // Nobody serves the links: dropped.
@@ -339,5 +414,16 @@ mod tests {
             third.receive().await,
             LinkEvent::Datagram(_, bytes) if bytes == [8]
         ));
+
+        // Closed as the owner left, and closed while there was none.
+        let other = links.open();
+        let closed = [link.peer().link, other.peer().link];
+        drop(link);
+        drop(third);
+        drop(other);
+        let mut fourth = links.serve();
+        for link in closed {
+            assert!(matches!(fourth.receive().await, LinkEvent::Closed(gone) if gone == link));
+        }
     }
 }

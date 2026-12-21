@@ -126,7 +126,8 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>, disable_virtual_display: impl 
         Some(eframe::egui_wgpu::winit::REPLACEMENT_THREAD) => {
             tracing::warn!(panic = %info, "Making a new device for the window panicked");
         }
-        Some(crate::transport::browser::THREAD) => {
+        #[cfg(feature = "browser-viewer")]
+        Some(crate::browser::SETUP_THREAD | crate::browser::VIEW_THREAD) => {
             tracing::error!(panic = %info, "A browser's connection panicked");
         }
         _ => {
@@ -970,11 +971,14 @@ mod tests {
         note("replacement ended".into());
 
         // One browser's connection, in the browser viewer.
-        let _ = std::thread::Builder::new()
-            .name(crate::transport::browser::THREAD.into())
-            .spawn(|| panic!("simulated browser panic"))
-            .unwrap()
-            .join();
+        #[cfg(feature = "browser-viewer")]
+        for name in [crate::browser::SETUP_THREAD, crate::browser::VIEW_THREAD] {
+            let _ = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(|| panic!("simulated browser panic"))
+                .unwrap()
+                .join();
+        }
         note("browser ended".into());
 
         // Any other background thread.

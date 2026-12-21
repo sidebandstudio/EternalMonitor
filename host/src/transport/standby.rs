@@ -95,6 +95,8 @@ async fn run(listen_port: u16, shared: SharedControl, mut stopped: oneshot::Rece
             opened = open(listen_port, &shared) => opened,
             _ = &mut stopped => return,
         };
+        #[cfg(feature = "browser-viewer")]
+        links.serve_browsers(&shared.browsers);
         debug!(%bound, "Answering iPads while no stream runs");
         if !serve(&mut links, bound, &shared, &mut stopped).await {
             super::park_stream_socket(&shared, links.into_udp_socket());
@@ -149,6 +151,12 @@ async fn serve(
                 Ok(LinkEvent::Datagram(peer, datagram)) => {
                     answer(links, shared, bound, peer, &datagram).await;
                 }
+                // A browser's link closes with its session, for good.
+                #[cfg(feature = "browser-viewer")]
+                Ok(LinkEvent::Closed(link @ super::link::LinkId::Browser { .. })) => {
+                    let actions = shared.session.lock().link_lost(link);
+                    carry_out(links, shared, actions).await;
+                }
                 // A tunnel that closes now is gone for the next generation
                 // too; a session it carried ends on its liveness there.
                 Ok(LinkEvent::Closed(_)) => {}
@@ -187,8 +195,7 @@ async fn open(listen_port: u16, shared: &SharedControl) -> (TransportLinks, Sock
                 // The Address row and QR code follow, as for the stream.
                 let shown = crate::gui::shown_address(ip, listen_port);
                 crate::stats::PIPELINE_STATS.lock().set_listen_addr(shown);
-                let links = TransportLinks::new(socket, Arc::clone(&shared.force_next_idr))
-                    .with_browsers(&shared.browsers);
+                let links = TransportLinks::new(socket, Arc::clone(&shared.force_next_idr));
                 return (links, bind_addr);
             }
             Err(error) if !logged => {

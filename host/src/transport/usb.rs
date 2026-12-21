@@ -14,6 +14,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use tracing::{debug, info, warn};
 
 use super::apple_usb::{self, AppleUsbState};
+#[cfg(feature = "browser-viewer")]
 use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
 use super::link::{CloseReport, FramedLink, Link, LinkId, PeerId, UdpLink};
@@ -268,6 +269,7 @@ pub struct TransportLinks {
     events: mpsc::Receiver<HubEvent>,
     _subscription: HubToken,
     /// The browser viewer's links, once served.
+    #[cfg(feature = "browser-viewer")]
     browsers: Option<BrowserPort>,
 }
 
@@ -289,6 +291,7 @@ impl TransportLinks {
             usb: HashMap::new(),
             events: subscription.events,
             _subscription: HubToken(subscription.token),
+            #[cfg(feature = "browser-viewer")]
             browsers: None,
         };
         for (_, generation, link) in subscription.open {
@@ -299,19 +302,17 @@ impl TransportLinks {
     }
 
     /// Serves the browser viewer's links too.
-    pub fn with_browsers(mut self, browsers: &Arc<BrowserLinks>) -> Self {
+    #[cfg(feature = "browser-viewer")]
+    pub fn serve_browsers(&mut self, browsers: &Arc<BrowserLinks>) {
         self.browsers = Some(browsers.serve());
-        self
     }
 
     /// Hands a browser one whole picture. Never waits.
+    #[cfg(feature = "browser-viewer")]
     pub fn send_picture(&self, peer: PeerId, picture: AccessUnit) -> io::Result<()> {
         match (peer.link, &self.browsers) {
             (LinkId::Browser { id }, Some(browsers)) => browsers.send_picture(id, picture),
-            _ => Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "browser link unavailable",
-            )),
+            _ => Err(super::browser::closed()),
         }
     }
 
@@ -356,12 +357,10 @@ impl TransportLinks {
                 }
                 sent
             }
+            #[cfg(feature = "browser-viewer")]
             LinkId::Browser { id } => match &self.browsers {
                 Some(browsers) => browsers.send(id, bytes),
-                None => Err(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    "browser link unavailable",
-                )),
+                None => Err(super::browser::closed()),
             },
             id => match self.usb.get(&id) {
                 Some(active) => active.link.send(peer, bytes).await,
@@ -374,11 +373,13 @@ impl TransportLinks {
     }
 
     /// Waits, for at most `timeout`, until what was sent to `peer` has been
-    /// written out. UDP sends are written when they return, and a browser's
-    /// are in its queue, which outlives the transport.
+    /// written out. UDP sends are written when they return.
     pub async fn flush(&self, peer: PeerId, timeout: Duration) -> io::Result<()> {
         match peer.link {
-            LinkId::Udp | LinkId::Browser { .. } => Ok(()),
+            LinkId::Udp => Ok(()),
+            // In its queue, which outlives the transport.
+            #[cfg(feature = "browser-viewer")]
+            LinkId::Browser { .. } => Ok(()),
             id => match self.usb.get(&id) {
                 Some(active) => active.link.flush(timeout).await,
                 None => Err(io::Error::new(
@@ -400,13 +401,34 @@ impl TransportLinks {
 
     pub async fn receive(&mut self) -> io::Result<LinkEvent> {
         loop {
+            #[cfg(not(feature = "browser-viewer"))]
             let event = tokio::select! {
                 received = self.udp.receive() => {
                     let (peer, bytes) = received?;
                     return Ok(LinkEvent::Datagram(peer, bytes));
                 }
-                event = browser_event(&mut self.browsers) => return Ok(event),
                 event = self.events.recv() => event,
+            };
+            // The same turns for Wi-Fi and USB, inside a select of their own.
+            #[cfg(feature = "browser-viewer")]
+            let event = {
+                let native = async {
+                    tokio::select! {
+                        received = self.udp.receive() => Err(received),
+                        event = self.events.recv() => Ok(event),
+                    }
+                };
+                let native = tokio::select! {
+                    event = browser_event(&mut self.browsers) => return Ok(event),
+                    native = native => native,
+                };
+                match native {
+                    Ok(event) => event,
+                    Err(received) => {
+                        let (peer, bytes) = received?;
+                        return Ok(LinkEvent::Datagram(peer, bytes));
+                    }
+                }
             };
             match event {
                 Some(HubEvent::Connected { generation, link }) => {
@@ -456,6 +478,7 @@ impl TransportLinks {
     }
 }
 
+#[cfg(feature = "browser-viewer")]
 async fn browser_event(browsers: &mut Option<BrowserPort>) -> LinkEvent {
     match browsers {
         Some(browsers) => browsers.receive().await,

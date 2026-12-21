@@ -5,7 +5,7 @@
 import {Connection} from './connection.js';
 import {Controls} from './input.js';
 
-const SAVED_KEY = 'eternal-monitor.browser.v1';
+const SAVED_KEY = 'eternal-monitor.browser.v2';
 const STATS_EVERY = 1000;
 // The longest side asked for as a second screen with "less lag" on.
 const FAST_SIDE = 1440;
@@ -14,7 +14,7 @@ const WORDS = {
   bad_request: 'The PC could not use this connection. Reload the page and try again.',
   wrong_code: 'That code is not right. Enter the one your PC shows now.',
   saved_expired: 'This saved pairing no longer works. Enter the code your PC shows.',
-  pairing_off: 'Turn on pairing in EternalMonitor on the PC to control it or hear it here.',
+  pairing_off: 'Turn on pairing in EternalMonitor on the PC. A browser needs it.',
   rate_limited: 'Too many wrong codes. Wait a little, then try again.',
   busy: 'Another device is viewing this PC. Disconnect it first.',
   stopped: 'Streaming is stopped on the PC. Start it there, then connect again.',
@@ -23,6 +23,7 @@ const WORDS = {
   no_answer: 'EternalMonitor on the PC did not answer.',
   pairing_changed: 'Pairing changed on the PC. Connect again.',
   replaced: 'This PC is now open in another window or device.',
+  network_changed: 'EternalMonitor on the PC now uses another network.',
   reconnect: 'The PC ended the connection. Connect again.',
   sleeping: 'The PC went to sleep.',
   powering_off: 'The PC is shutting down.',
@@ -31,19 +32,21 @@ const WORDS = {
   crowded: 'Other browsers are connecting too. Try again in a moment.',
   offline: 'Could not reach the PC.',
   lost: 'The connection was lost. Connect again.',
+  page_error: 'Something went wrong on this page. Connect again.',
   left: 'Disconnected.',
 };
 
 const $ = id => document.getElementById(id);
 const video = $('display'), player = $('player'), toolbar = $('toolbar');
 let connection, controls, statsTimer, shown, shownCallback;
-let saved = '';
-try { saved = localStorage.getItem(SAVED_KEY) || ''; } catch { $('remember').disabled = true; }
+// {credential, pass} from a login that was to be remembered.
+let saved;
+try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* None, or none allowed. */ }
 
-function save(credential) {
-  saved = credential;
+function save(pairing) {
+  saved = pairing;
   try {
-    if (credential) localStorage.setItem(SAVED_KEY, credential);
+    if (pairing) localStorage.setItem(SAVED_KEY, JSON.stringify(pairing));
     else localStorage.removeItem(SAVED_KEY);
   } catch { /* Paired for this visit only. */ }
   showPairing();
@@ -60,7 +63,7 @@ function notice(text) {
   $('notice').hidden = !text;
 }
 
-$('forget').onclick = () => { save(''); $('code').focus(); };
+$('forget').onclick = () => { save(); $('code').focus(); };
 
 $('connect').onsubmit = event => {
   event.preventDefault();
@@ -71,9 +74,9 @@ $('connect').onsubmit = event => {
   // Allowed only while the click counts, which is over once the PC answers.
   if (audio) player.play().catch(() => {});
   const started = connection = new Connection({
-    ready: ({saved: credential}) => {
+    ready: ({saved: pairing}) => {
       $('code').value = '';
-      if (credential) save(credential);
+      if (pairing) save(pairing);
       $('status').textContent = 'Connected. Waiting for the picture…';
     },
     picture: track => showPicture(started, track),
@@ -84,36 +87,40 @@ $('connect').onsubmit = event => {
       $('keyboard').hidden = $('typing').hidden = false;
     },
     interrupted: now => notice(now && 'Connection interrupted. Waiting for the PC…'),
+    leaving: () => controls?.stop(),
     ended: over,
   });
   started.open({
     code: saved ? '' : $('code').value,
-    saved,
+    saved: saved?.credential || '',
     remember: !!saved || $('remember').checked,
     input: $('control').checked,
     audio,
     ...screenSize(),
-  });
+  }, saved?.pass || '');
 };
 
 function over(reason) {
-  if (reason === 'saved_expired') save('');
-  connection = undefined;
-  controls?.stop();
-  controls = undefined;
+  // First what makes the form work again, whatever else goes wrong.
+  connection = controls = undefined;
+  $('start').disabled = $('forget').disabled = false;
+  $('viewer').hidden = true;
+  $('setup').hidden = false;
+  $('status').textContent = WORDS[reason] || WORDS.lost;
+  if (reason === 'saved_expired') save();
   clearTimeout(statsTimer);
   if (shownCallback) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = undefined;
   video.classList.remove('controlling');
   video.srcObject = player.srcObject = null;
   $('typing').blur();
-  $('viewer').hidden = $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
-  $('setup').hidden = false;
+  $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
   notice();
   leaveFullscreen();
-  $('start').disabled = $('forget').disabled = false;
-  $('status').textContent = WORDS[reason] || WORDS.lost;
 }
+
+// An error nobody expected leaves the form, not a page that does nothing.
+for (const type of ['error', 'unhandledrejection']) window.addEventListener(type, () => connection?.end('page_error'));
 
 function showPicture(started, track) {
   video.srcObject = new MediaStream([track]);

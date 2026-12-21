@@ -30,6 +30,7 @@ export class Controls {
     on(video, 'wheel', event => this.wheel(event), {passive: false});
     on(video, 'contextmenu', event => event.preventDefault());
     on(window, 'blur', () => this.release(CANCELLED));
+    on(document, 'visibilitychange', () => { if (document.hidden) this.release(CANCELLED); });
     on(typing, 'keydown', event => this.key(event));
     on(typing, 'input', event => this.text(event));
   }

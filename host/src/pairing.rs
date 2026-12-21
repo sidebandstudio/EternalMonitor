@@ -71,6 +71,8 @@ pub struct Pairing {
     code: u32,
     limiter: RateLimiter,
     budget: CodeBudget,
+    /// Browsers' own, so theirs never pauses the iPads' codes.
+    browser_budget: CodeBudget,
 }
 
 pub struct Grant {
@@ -90,6 +92,7 @@ impl Pairing {
             code: random_code(0)?,
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
+            browser_budget: CodeBudget::default(),
         })
     }
 
@@ -145,6 +148,7 @@ impl Pairing {
     pub fn resume_code_pairing(&mut self) -> Result<(), getrandom::Error> {
         self.rotate_code()?;
         self.budget = CodeBudget::default();
+        self.browser_budget = CodeBudget::default();
         self.limiter = RateLimiter::default();
         info!("Code pairing resumed from the PC");
         Ok(())
@@ -175,6 +179,11 @@ impl Pairing {
         hello: &Hello2,
         now: Instant,
     ) -> Result<Grant, HelloStatus> {
+        let browser = matches!(peer.link, LinkId::Browser { .. });
+        if !self.required && browser {
+            // Turning pairing off lets iPads in, never a browser.
+            return Err(HelloStatus::Unauthorized);
+        }
         if !self.required {
             return Ok(Grant {
                 token: [0; 16],
@@ -194,7 +203,12 @@ impl Pairing {
         if source.is_some_and(|source| self.limiter.blocked(source, now)) {
             return Err(HelloStatus::RateLimited);
         }
-        if !usb && hello.pairing_code != 0 && self.budget.paused(now) {
+        let budget = if browser {
+            &mut self.browser_budget
+        } else {
+            &mut self.budget
+        };
+        if !usb && hello.pairing_code != 0 && budget.paused(now) {
             return Err(HelloStatus::RateLimited);
         }
         if hello.pairing_code != 0 && bool::from(hello.pairing_code.ct_eq(&self.code)) {
@@ -223,7 +237,16 @@ impl Pairing {
                 limited = true;
             }
         }
-        if hello.pairing_code != 0 && self.budget.spend(FailedRequest::from(hello), now) {
+        if browser {
+            if hello.pairing_code != 0 && self.browser_budget.spend(hello.into(), now) {
+                warn!(
+                    wrong_codes = CODE_BUDGET,
+                    minutes = BUDGET_WINDOW.as_secs() / 60,
+                    "Too many wrong pairing codes from browsers: they can't pair with one for now"
+                );
+                limited = true;
+            }
+        } else if hello.pairing_code != 0 && self.budget.spend(FailedRequest::from(hello), now) {
             warn!(
                 wrong_codes = CODE_BUDGET,
                 minutes = BUDGET_WINDOW.as_secs() / 60,
@@ -582,6 +605,63 @@ mod tests {
         assert!(pairing
             .authorize(PeerId::browser(6), &right, now + WINDOW)
             .is_ok_and(|grant| grant.used_code && grant.new_pairing));
+    }
+
+    #[test]
+    fn wrong_codes_from_browsers_never_pause_or_change_the_ipads_code() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        let start = Instant::now();
+        let code = pairing.code();
+        // Past the limit for a minute, minute after minute.
+        for n in 0..60 {
+            let at = start + WINDOW * (n / 5);
+            let wrong = hello(n, [0; 16], wrong_code(&pairing));
+            assert!(pairing.authorize(PeerId::browser(1), &wrong, at).is_err());
+        }
+        let now = start + WINDOW * 11;
+        assert_eq!(pairing.code(), code);
+        assert_eq!(pairing.code_pairing_paused(now), None);
+        let right = hello(100, [0; 16], code);
+        assert_eq!(
+            pairing.authorize(PeerId::browser(2), &right, now).err(),
+            Some(HelloStatus::RateLimited),
+            "browsers wait"
+        );
+        assert!(pairing
+            .authorize(wifi(1), &right, now)
+            .is_ok_and(|grant| grant.used_code));
+        // And the iPads' wrong codes never pause browsers.
+        for n in 0..CODE_BUDGET as u32 {
+            let wrong = hello(200 + n, [0; 16], wrong_code(&pairing));
+            assert!(pairing.authorize(wifi(10 + n), &wrong, now).is_err());
+        }
+        assert!(pairing.code_pairing_paused(now).is_some());
+        let later = now + BUDGET_WINDOW - Duration::from_secs(1);
+        let right = hello(300, [0; 16], pairing.code());
+        assert!(pairing.authorize(PeerId::browser(3), &right, later).is_ok());
+    }
+
+    #[test]
+    fn a_browser_needs_pairing_turned_on() {
+        let mut pairing = Pairing::new(false, [7; 16]).unwrap();
+        let now = Instant::now();
+        assert!(pairing
+            .authorize(wifi(1), &hello(1, [0; 16], 0), now)
+            .is_ok());
+        let code = pairing.code();
+        for asking in [
+            hello(2, [0; 16], 0),
+            hello(3, [0; 16], code),
+            hello(4, [7; 16], 0),
+        ] {
+            assert_eq!(
+                pairing.authorize(PeerId::browser(1), &asking, now).err(),
+                Some(HelloStatus::Unauthorized)
+            );
+        }
+        pairing.configure(true, [7; 16]);
+        let right = hello(5, [0; 16], code);
+        assert!(pairing.authorize(PeerId::browser(1), &right, now).is_ok());
     }
 
     #[test]

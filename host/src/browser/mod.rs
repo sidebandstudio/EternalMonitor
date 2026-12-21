@@ -11,7 +11,8 @@
 //! [`server`] gives out the page and answers its offers. [`peer`] is one
 //! browser's connection. [`session`] logs it in and carries pictures, audio,
 //! input and reports between it and the transport, where it is a client like
-//! any iPad. The rest are the parts of that which can be tested alone.
+//! any iPad, but always a paired one. The rest are the parts of that which
+//! can be tested alone.
 
 mod audio;
 mod input;
@@ -25,24 +26,51 @@ mod video;
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
 use crate::control::SharedControl;
-use crate::transport::browser::THREAD;
+use session::{Context, Serving};
 
 /// Where the page is, unless `ETERNAL_BROWSER_PORT` says otherwise.
 pub const DEFAULT_PORT: u16 = 8787;
 
-/// The running viewer. Its threads are its own: whatever a browser does, the
-/// stream's keep theirs.
+/// The viewer's threads. A panic on one ends one browser's connection, not
+/// the stream (`crate::startup`).
+pub const SETUP_THREAD: &str = "browser-setup";
+pub const VIEW_THREAD: &str = "browser-view";
+
+/// The libraries whose log lines can quote what a browser sent.
+const QUOTING: [&str; 7] = [
+    "str0m",
+    "str0m_proto",
+    "is",
+    "dimpl",
+    "sctp_proto",
+    "hyper",
+    "hyper_util",
+];
+
+/// Whether a log line may be kept. Those libraries' never are, at any level
+/// asked for: the viewer logs what matters of theirs in its own words.
+pub fn may_log(metadata: &tracing::Metadata<'_>) -> bool {
+    let library = metadata.target().split("::").next().unwrap_or_default();
+    !QUOTING.contains(&library)
+}
+
+/// The running viewer. Its threads are its own, apart from the stream's.
+/// Everything before a browser is paired happens on one of them, behind
+/// everything else the PC does; views have theirs.
 pub struct BrowserViewer {
-    runtime: tokio::runtime::Runtime,
+    setup: Runtime,
+    views: Runtime,
     address: SocketAddr,
-    shutdown: watch::Sender<bool>,
+    serving: Arc<watch::Sender<Serving>>,
     /// Closes once every browser's task has ended.
     running: mpsc::Receiver<()>,
 }
@@ -50,23 +78,43 @@ pub struct BrowserViewer {
 impl BrowserViewer {
     /// Starts serving the page on `port` of the network the stream uses.
     pub fn start(port: u16, shared: SharedControl) -> io::Result<Self> {
-        let mut builder = tokio::runtime::Builder::new_multi_thread();
-        builder.worker_threads(2).thread_name(THREAD).enable_all();
-        // It sends live video, like the stream's own threads.
+        let setup = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .thread_name(SETUP_THREAD)
+            .on_thread_start(step_back)
+            .enable_all()
+            .build()?;
+        let mut views = tokio::runtime::Builder::new_multi_thread();
+        views
+            .worker_threads(2)
+            .thread_name(VIEW_THREAD)
+            .enable_all();
+        // They send live video, like the stream's own threads.
         #[cfg(target_os = "macos")]
-        builder.on_thread_start(crate::capture::timing::set_stream_qos);
-        let runtime = builder.build()?;
+        views.on_thread_start(crate::capture::timing::set_stream_qos);
+        let views = views.build()?;
+
         let ip = crate::network::listen_ip_now(&shared.listen_on.lock());
-        let listener = runtime.block_on(TcpListener::bind((IpAddr::V4(ip), port)))?;
+        let listener = setup.block_on(TcpListener::bind((IpAddr::V4(ip), port)))?;
         let address = listener.local_addr()?;
-        let (shutdown, stopped) = watch::channel(false);
+        let (serving, following) = watch::channel(Some(ip));
+        let serving = Arc::new(serving);
         let (held, running) = mpsc::channel(1);
-        runtime.spawn(server::Server::new(shared, stopped, held).run(listener));
+        let context = Context {
+            shared,
+            serving: following,
+            views: views.handle().clone(),
+            _running: held,
+        };
+        let server = server::Server::new(context, Arc::clone(&serving));
+        setup.spawn(server.run(listener));
         info!(%address, "Browser viewer ready");
         Ok(Self {
-            runtime,
+            setup,
+            views,
             address,
-            shutdown,
+            serving,
             running,
         })
     }
@@ -105,14 +153,27 @@ impl BrowserViewer {
     /// Ends every view, telling its browser, and closes the port. Takes at
     /// most `limit`.
     pub fn stop(mut self, limit: Duration) {
-        let _ = self.shutdown.send(true);
+        self.serving.send_replace(None);
         let ended = async { while self.running.recv().await.is_some() {} };
         let ended = self
-            .runtime
+            .views
             .block_on(async { tokio::time::timeout(limit, ended).await });
         if ended.is_err() {
             warn!("A browser's view did not end in time");
         }
-        self.runtime.shutdown_background();
+        self.setup.shutdown_background();
+        self.views.shutdown_background();
+    }
+}
+
+/// Puts the calling thread behind the PC's other work.
+fn step_back() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        // As it was if Windows refuses.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
     }
 }

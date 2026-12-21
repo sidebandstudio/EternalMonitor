@@ -84,9 +84,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_writer(move || memory_writer.clone())
         .with_filter(logging::MdnsDedupFilter::new());
 
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(stdout_layer)
+    let logs = tracing_subscriber::registry().with(env_filter);
+    #[cfg(feature = "browser-viewer")]
+    let logs = logs.with(tracing_subscriber::filter::filter_fn(
+        eternal_host::browser::may_log,
+    ));
+    logs.with(stdout_layer)
         .with(memory_layer)
         .with(eternal_host::diagnostics::FallbackWatch)
         .init();

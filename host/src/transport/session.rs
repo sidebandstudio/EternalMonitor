@@ -1319,7 +1319,10 @@ impl Session {
             }
             _ => inherited,
         };
-        crate::telemetry::note_client_device(&hello.device_name);
+        // A browser's is not its owner's to choose.
+        if !matches!(source.link, LinkId::Browser { .. }) {
+            crate::telemetry::note_client_device(&hello.device_name);
+        }
         info!(
             peer = %source,
             session_id,
@@ -1612,7 +1615,9 @@ impl Session {
 
         let revoked = config.pairing().is_some_and(|state| {
             let state = state.lock();
-            state.required && session.auth_token != state.token()
+            // A browser's view needs pairing to stay on, too.
+            let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
+            paired && session.auth_token != state.ack_token()
         });
         if revoked {
             info!(peer = %session.peer, "Pairing credentials changed — reconnect required");
