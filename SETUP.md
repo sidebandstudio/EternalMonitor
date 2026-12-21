@@ -237,9 +237,10 @@ Keep both devices up to date.
 
 **On the PC:** a banner says **EternalMonitor 0.3.2 is available** (with the
 new version number), and Windows shows one notification. Click **Update now**.
-When Windows asks for permission, click **Yes**. EternalMonitor closes,
-installs the update and opens again by itself. If you are streaming, the update
-waits until you stop. **Later** hides the banner until the next day. When no
+When Windows asks for permission, click **Yes**. If it then asks **Would you
+like to install this device software?**, click **Install**: that update brings a
+newer second screen driver. EternalMonitor closes, installs the update and opens
+again by itself. If you are streaming, the update waits until you stop. **Later** hides the banner until the next day. When no
 iPad is connected, a small window also says **EternalMonitor 0.3.2 is ready**.
 After **Later** it comes back at most every three days.
 
