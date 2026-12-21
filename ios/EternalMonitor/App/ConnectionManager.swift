@@ -1169,8 +1169,12 @@ final class ConnectionManager: ObservableObject {
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, heartbeat.streamConfig.fps))
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                if self.sessionTabletMode {
+                    // Wi-Fi can deliver an older mapping after a newer one.
+                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
+                    return
+                }
                 self.hostStreamConfig = heartbeat.streamConfig
-                if self.sessionTabletMode { return }
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }

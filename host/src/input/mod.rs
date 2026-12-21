@@ -1082,12 +1082,29 @@ fn current_virtual_screen(output: CaptureGeometry) -> VirtualScreen {
 pub(crate) struct Monitors(pub(crate) Vec<(isize, [i32; 4])>);
 
 pub(crate) fn monitors() -> Monitors {
+    #[cfg(test)]
+    {
+        let fake = TEST_MONITORS.with_borrow(Clone::clone);
+        if TEST_MONITORS_SET.get() || !fake.0.is_empty() {
+            TEST_MONITORS_SET.set(true);
+            return fake;
+        }
+    }
     #[cfg(windows)]
     {
         windows_inject::monitors()
     }
     #[cfg(not(windows))]
     Monitors::default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`monitors`] says on this thread, once a test has set any.
+    pub(crate) static TEST_MONITORS: std::cell::RefCell<Monitors> = const {
+        std::cell::RefCell::new(Monitors(Vec::new()))
+    };
+    static TEST_MONITORS_SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

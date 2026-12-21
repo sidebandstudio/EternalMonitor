@@ -121,10 +121,9 @@ pub(super) fn apply(
         .and_then(|r| r.geometry);
     let mut mapped = shared.capture_geometry.lock();
     if *mapped != geometry {
-        if geometry.is_some() {
-            // Even the same display again: a contact from before must lift.
-            shared.tablet_mapping.fetch_add(1, Ordering::SeqCst);
-        }
+        // Even for the same display again, a contact from before must lift.
+        // No mapping counts too, so the iPad can tell which news is older.
+        shared.tablet_mapping.fetch_add(1, Ordering::SeqCst);
         *mapped = geometry;
         drop(mapped);
         input.reset();
@@ -152,11 +151,10 @@ pub(super) enum Pass {
 pub(super) struct Gate {
     session: Option<u32>,
     newest: Option<u32>,
-    /// The contact last heard of, whether its press was taken, and whether
-    /// it still touches the pad.
+    /// The contact on the pad, and whether its press was taken. Forgotten
+    /// once it ends: its number comes round again.
     contact: Option<u8>,
     pressed: bool,
-    touching: bool,
 }
 
 impl Gate {
@@ -191,12 +189,11 @@ impl Gate {
         if newest {
             self.newest = Some(event.event_id);
         }
-        let held = self.touching;
         if !touch {
             if !newest {
                 return Pass::Drop;
             }
-            self.touching = false;
+            let held = self.contact.take().is_some();
             let resting = event.kind == KIND_HOVER && event.phase == PHASE_CANCELLED;
             return match (resting, held) {
                 (true, true) => Pass::Release,
@@ -211,9 +208,9 @@ impl Gate {
             if !newest {
                 return Pass::Drop;
             }
-            self.contact = Some(event.modifiers);
+            let held = self.contact.take().is_some();
+            self.contact = (!lifts).then_some(event.modifiers);
             self.pressed = event.phase == PHASE_BEGAN;
-            self.touching = !lifts;
             return match (lifts, held) {
                 (true, true) => Pass::Release,
                 (true, false) => Pass::Drop,
@@ -221,15 +218,12 @@ impl Gate {
                 (false, false) => Pass::Relay,
             };
         }
-        if !self.touching {
-            return Pass::Drop;
-        }
         let relay = match event.phase {
             // Its own moves may have overtaken it.
             PHASE_BEGAN => !std::mem::replace(&mut self.pressed, true),
             PHASE_MOVED => newest,
             _ => {
-                self.touching = false;
+                self.contact = None;
                 true
             }
         };
@@ -295,7 +289,7 @@ mod tests {
             Monitors(vec![(2, on.0[0].1)]),
         ]
         .into_iter()
-        .zip(2..)
+        .zip([3, 5, 7])
         {
             assert!(!mapped(&last, &now));
             assert!(mapped(&last, &on));
@@ -481,6 +475,22 @@ mod tests {
         assert_eq!(pass(1, touch(kind, 3, id, PHASE_BEGAN)), Pass::Relay);
         // Another session counts from the start.
         assert_eq!(pass(2, touch(kind, 3, 1, PHASE_BEGAN)), Pass::Relay);
+    }
+
+    /// The iPad numbers contacts in 8 bits, also those that only move the
+    /// pointer, which arrive as hovers.
+    #[test]
+    fn a_contact_number_can_come_round_again() {
+        for kind in [KIND_MOUSE_ABS, KIND_PENCIL] {
+            let mut gate = Gate::default();
+            for id in [1, 11, 21] {
+                for (id, phase) in (id..).zip(PHASE_BEGAN..=PHASE_ENDED) {
+                    let part = touch(kind, 9, id, phase);
+                    assert_eq!(gate.pass(1, MAPPING, &part), Pass::Relay);
+                }
+                assert_eq!(gate.pass(1, MAPPING, &resting(id + 5)), Pass::Drop);
+            }
+        }
     }
 
     #[test]

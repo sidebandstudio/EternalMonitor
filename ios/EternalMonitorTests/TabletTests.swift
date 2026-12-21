@@ -181,6 +181,31 @@ final class TabletContactTests: XCTestCase {
         XCTAssertEqual(sent.last?.keycode, 2)
     }
 
+    /// Over Wi-Fi it could overtake the lift, and cancel the stroke's end.
+    func testARestWaitsForTheLiftToArrive() async throws {
+        map(7)
+        pad.press(reading(10))
+        pad.cancel()
+        sent = []
+        pad.rest()
+        XCTAssertEqual(sent, [])
+        try await Task.sleep(for: .seconds(TabletPad.restInterval))
+        pad.rest()
+        XCTAssertEqual(sent.map(\.phase), [3])
+    }
+
+    func testOnlyANewerMappingReplacesTheOneShown() {
+        let first = StreamConfig(streamEpoch: .max, width: 1920, height: 1080)
+        let none = StreamConfig(streamEpoch: 0)
+        let second = StreamConfig(streamEpoch: 1, width: 1920, height: 1080)
+        XCTAssertEqual(TabletLayout.newer(first, than: nil), first)
+        XCTAssertEqual(TabletLayout.newer(none, than: first), none, "across the counter's wrap")
+        XCTAssertEqual(TabletLayout.newer(second, than: none), second)
+        XCTAssertEqual(TabletLayout.newer(none, than: second), second, "late")
+        XCTAssertEqual(TabletLayout.newer(first, than: second), second, "later still")
+        XCTAssertEqual(TabletLayout.newer(second, than: second), second)
+    }
+
     func testAnUntouchedPadKeepsSayingSo() async throws {
         map(7)
         let window = UIWindow(frame: pad.bounds)

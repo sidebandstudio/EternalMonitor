@@ -566,6 +566,8 @@ struct Current {
     /// A tablet refresh uses the last event the input thread delivered,
     /// never the next display published while a reset is still in the queue.
     last_output: Option<CaptureGeometry>,
+    /// The monitors a tablet's `last_output` was found among.
+    last_monitors: Option<Arc<Monitors>>,
 }
 
 fn run<S: Sink>(shared: &Shared, sink: &mut S) {
@@ -649,6 +651,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         generation,
                         live_geometry,
                         last_output: None,
+                        last_monitors: None,
                     });
                 }
                 Command::End if ours => {
@@ -667,7 +670,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     late,
                     monitors,
                 } if ours => {
-                    if monitors.is_some_and(|then| *then != super::monitors()) {
+                    if gone(monitors.as_deref()) {
                         sink.reset();
                     } else {
                         let stale = waited > shared.limits.stale_after;
@@ -675,6 +678,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         sink.relay(session_id, &event, output, late || stale);
                         if let Some(current) = current.as_mut() {
                             current.last_output = Some(output);
+                            current.last_monitors = monitors;
                         }
                     }
                 }
@@ -715,11 +719,21 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
             };
             let started = Instant::now();
             shared.state.lock().in_windows_since = Some(started);
-            sink.keep_alive(output);
+            // A press Windows refused for now is tried again here.
+            if gone(current.last_monitors.as_deref()) {
+                sink.reset();
+            } else {
+                sink.keep_alive(output);
+            }
             shared.state.lock().leave_windows();
             note_slow(started, "pen_refresh");
         }
     }
+}
+
+/// Whether the monitors a tablet's event was mapped over have changed.
+fn gone(then: Option<&Monitors>) -> bool {
+    then.is_some_and(|then| *then != super::monitors())
 }
 
 fn note_slow(started: Instant, what: &'static str) {
@@ -933,6 +947,59 @@ mod tests {
         let calls = harness.calls.lock().clone();
         let expected = [relayed(KIND_MOUSE_ABS, PHASE_BEGAN, 1), Call::Reset];
         assert!(calls.ends_with(&expected), "{calls:?}");
+    }
+
+    /// Windows can refuse a pen's press for now, and it is tried again. Not
+    /// once the monitor it was meant for has gone.
+    #[test]
+    fn a_refused_press_is_not_tried_again_over_other_monitors() {
+        struct Refused {
+            due: Option<Instant>,
+            calls: mpsc::Sender<&'static str>,
+            entered: mpsc::Receiver<()>,
+        }
+        impl Sink for Refused {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {
+                // The monitor goes while Windows has the press.
+                crate::input::TEST_MONITORS.with_borrow_mut(|monitors| monitors.0.clear());
+                self.due = Some(Instant::now());
+                let _ = self.entered.recv();
+            }
+            fn reset(&mut self) {
+                self.due = None;
+                let _ = self.calls.send("reset");
+            }
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {
+                self.due = None;
+                let _ = self.calls.send("tried again");
+            }
+            fn pen_available(&self) -> bool {
+                true
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                self.due
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        let (calls, called) = mpsc::channel();
+        let (go, entered) = mpsc::channel();
+        let mapped = Monitors(vec![(7, [1920, 0, 3840, 1080])]);
+        let on_thread = mapped.clone();
+        let thread = InputThread::with_fake(move || {
+            crate::input::TEST_MONITORS.set(on_thread);
+            Refused {
+                due: None,
+                calls,
+                entered,
+            }
+        });
+        let injector = thread.begin_tablet();
+        let press = event(KIND_PENCIL, PHASE_BEGAN, 1);
+        injector.relay_over(Arc::new(mapped), 1, press, OUTPUT, false);
+        go.send(()).unwrap();
+        assert_eq!(called.recv_timeout(Duration::from_secs(5)), Ok("reset"));
     }
 
     /// A refresh can be due between a relay held by Windows and the reset

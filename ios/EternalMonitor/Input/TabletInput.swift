@@ -22,6 +22,12 @@ struct TabletLayout: Equatable {
                       y: (available.height - h) * min(1, max(0, vertical)), width: w, height: h)
     }
 
+    /// The PC numbers its mappings, and having none, in order.
+    static func newer(_ config: StreamConfig, than current: StreamConfig?) -> StreamConfig {
+        guard let current, Int32(bitPattern: config.streamEpoch &- current.streamEpoch) < 0 else { return config }
+        return current
+    }
+
     /// The surface itself has the selected size. A stroke that leaves it
     /// still gets an up event at the edge, but cannot begin outside it.
     static func point(_ location: CGPoint, in bounds: CGRect, clamp: Bool) -> TouchRelayMachine.Point? {
@@ -101,6 +107,7 @@ final class TabletPad: UIView {
     private var moveOnly = false
     private var mapping: UInt16 = 0
     private var restTimer: Timer?
+    private var lastSent = -Double.infinity
     private var rect = CGRect.zero
     private var contact: UITouch?
     private var relay = PencilRelayMachine()
@@ -145,6 +152,7 @@ final class TabletPad: UIView {
 
     private func emit(_ events: [WireInputEvent]) {
         guard !events.isEmpty else { return }
+        lastSent = CACurrentMediaTime()
         send?(events.compactMap { event in
             var packet = tool.packet(event, nativePen: nativePen, moveOnly: moveOnly)
             packet?.keycode = mapping
@@ -153,9 +161,10 @@ final class TabletPad: UIView {
         })
     }
 
-    /// Nothing touches the pad. It moves nothing on the PC.
+    /// Nothing touches the pad. It moves nothing on the PC. Not right after
+    /// a lift: overtaking it, this would cancel the stroke's end.
     func rest() {
-        guard !relay.isDown else { return }
+        guard !relay.isDown, CACurrentMediaTime() - lastSent >= Self.restInterval else { return }
         send?([WireInputEvent(kind: 6, phase: TouchRelayMachine.Phase.cancelled, buttons: 0, eventId: 0,
                               xNorm: 0, yNorm: 0, keycode: mapping, clientTimeUs: 0)])
     }
