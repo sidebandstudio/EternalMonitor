@@ -1,0 +1,286 @@
+//! What a browser sends to log in, and the credential one can keep.
+//!
+//! The browser pairs as an iPad does, through [`crate::pairing`], with the
+//! code the PC shows. It never receives the PC's pairing token: a browser to
+//! be remembered gets a credential of its own, made with that token, so
+//! resetting the token on the PC ends every saved one.
+
+use eternal_wire::v2::control::{
+    Hello2, HelloStatus, CAP_DECODE_H264, FEATURE_CHECKS_UPDATES, FEATURE_POWER_BYE,
+    FEATURE_STANDBY_STATUS, FEATURE_WANTS_AUDIO, FEATURE_WANTS_INPUT,
+};
+use serde::Deserialize;
+use subtle::ConstantTimeEq;
+
+use crate::pairing::{parse_token, token_hex};
+
+/// The name a browser's session shows on the PC.
+pub(super) const DEVICE_NAME: &str = "Browser";
+const NO_TOKEN: [u8; 16] = [0; 16];
+const CREDENTIAL_CONTEXT: &[u8] = b"EternalMonitor browser pairing v1";
+
+/// The page's first message.
+#[derive(Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub(super) struct Login {
+    /// The six digits the PC shows, or `saved` from an earlier login.
+    pub code: String,
+    pub saved: String,
+    pub remember: bool,
+    pub input: bool,
+    pub audio: bool,
+    /// The browser's screen, in pixels, for the second screen's modes.
+    pub width: u16,
+    pub height: u16,
+}
+
+/// Why a browser isn't let in. The page has the words for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Refusal {
+    BadRequest,
+    WrongCode,
+    SavedExpired,
+    /// Control and audio need pairing turned on.
+    PairingOff,
+    RateLimited,
+    Busy,
+    Stopped,
+    Restarting,
+    Failed,
+    NoAnswer,
+}
+
+impl Refusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::BadRequest => "bad_request",
+            Self::WrongCode => "wrong_code",
+            Self::SavedExpired => "saved_expired",
+            Self::PairingOff => "pairing_off",
+            Self::RateLimited => "rate_limited",
+            Self::Busy => "busy",
+            Self::Stopped => "stopped",
+            Self::Restarting => "restarting",
+            Self::Failed => "failed",
+            Self::NoAnswer => "no_answer",
+        }
+    }
+
+    pub fn from_status(status: HelloStatus) -> Self {
+        match status {
+            HelloStatus::Unauthorized => Self::WrongCode,
+            HelloStatus::RateLimited => Self::RateLimited,
+            HelloStatus::Busy => Self::Busy,
+            HelloStatus::Stopped => Self::Stopped,
+            HelloStatus::Restarting => Self::Restarting,
+            HelloStatus::Failed | HelloStatus::Error | HelloStatus::VersionUnsupported => {
+                Self::Failed
+            }
+            HelloStatus::Ok => Self::NoAnswer,
+        }
+    }
+}
+
+/// A login the session can be asked about.
+pub(super) struct Attempt {
+    pub hello: Hello2,
+    /// This browser's identity, which its credential carries.
+    id: [u8; 16],
+}
+
+impl Login {
+    /// `token` is the PC's pairing token, zero while pairing is off.
+    pub fn attempt(&self, token: &[u8; 16], fps: u32) -> Result<Attempt, Refusal> {
+        let pairing_on = *token != NO_TOKEN;
+        if ![self.width, self.height]
+            .iter()
+            .all(|side| (320..=8192).contains(side))
+        {
+            return Err(Refusal::BadRequest);
+        }
+        if (self.input || self.audio) && !pairing_on {
+            return Err(Refusal::PairingOff);
+        }
+        let mut nonce = [0; 4];
+        let mut id = [0; 16];
+        if getrandom::fill(&mut nonce).is_err() || getrandom::fill(&mut id).is_err() {
+            return Err(Refusal::Failed);
+        }
+        let (auth_token, pairing_code) = if !pairing_on {
+            (NO_TOKEN, 0)
+        } else if !self.saved.is_empty() {
+            id = saved_id(token, &self.saved).ok_or(Refusal::SavedExpired)?;
+            (*token, 0)
+        } else {
+            (NO_TOKEN, code(&self.code).ok_or(Refusal::WrongCode)?)
+        };
+        let device_id = u64::from_le_bytes(id[..8].try_into().expect("eight bytes"));
+        Ok(Attempt {
+            id,
+            hello: Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: u32::from_ne_bytes(nonce),
+                listen_port: 0,
+                // What every browser plays: the encoder leaves HEVC for it.
+                decoder_caps: CAP_DECODE_H264,
+                // The page comes from this copy of the app, so it knows all
+                // that this host says.
+                feature_caps: FEATURE_STANDBY_STATUS
+                    | FEATURE_CHECKS_UPDATES
+                    | FEATURE_POWER_BYE
+                    | if self.input { FEATURE_WANTS_INPUT } else { 0 }
+                    | if self.audio { FEATURE_WANTS_AUDIO } else { 0 },
+                screen_px_w: self.width,
+                screen_px_h: self.height,
+                screen_pt_w: self.width,
+                screen_pt_h: self.height,
+                refresh_hz: fps.clamp(1, 255) as u8,
+                device_name: DEVICE_NAME.into(),
+                device_id: device_id.max(1),
+                preferred_fps: 0,
+                auth_token,
+                pairing_code,
+            },
+        })
+    }
+}
+
+impl Attempt {
+    /// The credential for this browser to keep. None while pairing is off.
+    pub fn credential(&self, token: &[u8; 16]) -> Option<String> {
+        (*token != NO_TOKEN).then(|| credential(token, &self.id))
+    }
+}
+
+/// The digits as typed: six, and never all zeros.
+fn code(digits: &str) -> Option<u32> {
+    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|code| *code != 0)
+}
+
+/// `id` and a proof that this PC's token made it, both in hex.
+fn credential(token: &[u8; 16], id: &[u8; 16]) -> String {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, token);
+    let mut proof = ring::hmac::Context::with_key(&key);
+    proof.update(CREDENTIAL_CONTEXT);
+    proof.update(id);
+    let proof: [u8; 16] = proof.sign().as_ref()[..16]
+        .try_into()
+        .expect("SHA-256 is 32 bytes");
+    token_hex(id) + &token_hex(&proof)
+}
+
+/// The identity in a credential this token made.
+fn saved_id(token: &[u8; 16], saved: &str) -> Option<[u8; 16]> {
+    let id = parse_token(saved.get(..32)?)?;
+    let expected = credential(token, &id);
+    bool::from(expected.as_bytes().ct_eq(saved.as_bytes())).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: [u8; 16] = [1; 16];
+
+    fn login(code: &str) -> Login {
+        Login {
+            code: code.into(),
+            width: 1024,
+            height: 768,
+            ..Login::default()
+        }
+    }
+
+    fn refused(login: &Login, token: &[u8; 16]) -> Option<Refusal> {
+        login.attempt(token, 60).err()
+    }
+
+    #[test]
+    fn a_saved_credential_lasts_as_long_as_the_pcs_token() {
+        let saved = credential(&TOKEN, &[3; 16]);
+        assert_eq!(saved.len(), 64);
+        assert!(!saved.contains(&token_hex(&TOKEN)));
+        assert_eq!(saved_id(&TOKEN, &saved), Some([3; 16]));
+        assert_eq!(saved_id(&[2; 16], &saved), None);
+        assert_eq!(saved_id(&TOKEN, &saved[..32]), None);
+        assert_eq!(saved_id(&TOKEN, &saved.to_uppercase()), None);
+        assert_eq!(saved_id(&TOKEN, "é".repeat(32).as_str()), None);
+        assert_eq!(saved_id(&TOKEN, ""), None);
+    }
+
+    #[test]
+    fn a_code_pairs_and_a_saved_credential_keeps_its_identity() {
+        let paired = login("012345").attempt(&TOKEN, 60).unwrap();
+        assert_eq!(paired.hello.pairing_code, 12_345);
+        assert_eq!(paired.hello.auth_token, NO_TOKEN);
+        let saved = paired.credential(&TOKEN).unwrap();
+
+        let again = Login {
+            saved: saved.clone(),
+            ..login("")
+        }
+        .attempt(&TOKEN, 60)
+        .unwrap();
+        assert_eq!(again.hello.device_id, paired.hello.device_id);
+        assert_eq!(again.hello.auth_token, TOKEN);
+        assert_eq!(again.hello.pairing_code, 0);
+        assert_ne!(again.hello.client_nonce, paired.hello.client_nonce);
+        assert_eq!(again.credential(&TOKEN), Some(saved.clone()));
+
+        let expired = Login { saved, ..login("") };
+        assert_eq!(refused(&expired, &[2; 16]), Some(Refusal::SavedExpired));
+    }
+
+    #[test]
+    fn only_six_digits_are_a_code() {
+        for wrong in [
+            "",
+            "12345",
+            "1234567",
+            "000000",
+            "+12345",
+            "12 456",
+            "１２３４５６",
+        ] {
+            assert_eq!(refused(&login(wrong), &TOKEN), Some(Refusal::WrongCode));
+        }
+    }
+
+    #[test]
+    fn control_and_audio_need_pairing_turned_on() {
+        let view = login("").attempt(&NO_TOKEN, 60).unwrap();
+        assert_eq!(view.hello.pairing_code, 0);
+        assert_eq!(view.credential(&NO_TOKEN), None);
+        for (input, audio) in [(true, false), (false, true)] {
+            let login = Login {
+                input,
+                audio,
+                ..login("123456")
+            };
+            assert_eq!(refused(&login, &NO_TOKEN), Some(Refusal::PairingOff));
+            let caps = login.attempt(&TOKEN, 60).unwrap().hello.feature_caps;
+            assert_eq!(caps & FEATURE_WANTS_INPUT != 0, input);
+            assert_eq!(caps & FEATURE_WANTS_AUDIO != 0, audio);
+        }
+    }
+
+    #[test]
+    fn the_session_hears_of_an_h264_client_of_this_version() {
+        let hello = login("123456").attempt(&TOKEN, 1000).unwrap().hello;
+        assert_eq!(hello.decoder_caps, CAP_DECODE_H264);
+        assert!(!crate::updates::ipad_app_out_of_date(hello.feature_caps));
+        assert_eq!(hello.refresh_hz, 255);
+        for size in [(319, 768), (1024, 8193), (0, 0)] {
+            let login = Login {
+                width: size.0,
+                height: size.1,
+                ..login("123456")
+            };
+            assert_eq!(refused(&login, &TOKEN), Some(Refusal::BadRequest));
+        }
+    }
+}

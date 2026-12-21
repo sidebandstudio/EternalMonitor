@@ -1,0 +1,212 @@
+// The page: its form, the picture, the toolbar and the words for what happens.
+// It finds everything by id and shows or hides it with `hidden`, so the layout
+// is the stylesheet's alone.
+
+import {Connection} from './connection.js';
+import {Controls} from './input.js';
+
+const SAVED_KEY = 'eternal-monitor.browser.v1';
+const STATS_EVERY = 1000;
+// The longest side asked for as a second screen with "less lag" on.
+const FAST_SIDE = 1440;
+
+const WORDS = {
+  bad_request: 'The PC could not use this connection. Reload the page and try again.',
+  wrong_code: 'That code is not right. Enter the one your PC shows now.',
+  saved_expired: 'This saved pairing no longer works. Enter the code your PC shows.',
+  pairing_off: 'Turn on pairing in EternalMonitor on the PC to control it or hear it here.',
+  rate_limited: 'Too many wrong codes. Wait a little, then try again.',
+  busy: 'Another device is viewing this PC. Disconnect it first.',
+  stopped: 'Streaming is stopped on the PC. Start it there, then connect again.',
+  restarting: 'The PC is restarting its stream. Try again in a moment.',
+  failed: 'The PC could not start its stream. Check EternalMonitor there.',
+  no_answer: 'EternalMonitor on the PC did not answer.',
+  pairing_changed: 'Pairing changed on the PC. Connect again.',
+  replaced: 'This PC is now open in another window or device.',
+  reconnect: 'The PC ended the connection. Connect again.',
+  sleeping: 'The PC went to sleep.',
+  powering_off: 'The PC is shutting down.',
+  timeout: 'The PC did not answer in time. Try again.',
+  unsupported: "This browser can't play the PC's H.264 video. Try another one.",
+  offline: 'Could not reach the PC.',
+  lost: 'The connection was lost. Connect again.',
+  left: 'Disconnected.',
+};
+
+const $ = id => document.getElementById(id);
+const video = $('display'), player = $('player'), toolbar = $('toolbar');
+let connection, controls, statsTimer, shown, shownCallback;
+let saved = '';
+try { saved = localStorage.getItem(SAVED_KEY) || ''; } catch { $('remember').disabled = true; }
+
+function save(credential) {
+  saved = credential;
+  try {
+    if (credential) localStorage.setItem(SAVED_KEY, credential);
+    else localStorage.removeItem(SAVED_KEY);
+  } catch { /* Paired for this visit only. */ }
+  showPairing();
+}
+
+function showPairing() {
+  $('pairing').hidden = !!saved;
+  $('forget').hidden = !saved;
+  $('start').textContent = saved ? 'Reconnect' : 'Connect';
+}
+
+function notice(text) {
+  $('notice').textContent = text || '';
+  $('notice').hidden = !text;
+}
+
+$('forget').onclick = () => { save(''); $('code').focus(); };
+
+$('connect').onsubmit = event => {
+  event.preventDefault();
+  if (connection) return;
+  $('start').disabled = $('forget').disabled = true;
+  $('status').textContent = 'Connecting to the PC…';
+  const audio = $('sound').checked;
+  // Allowed only while the click counts, which is over once the PC answers.
+  if (audio) player.play().catch(() => {});
+  const started = connection = new Connection({
+    ready: ({saved: credential}) => {
+      $('code').value = '';
+      if (credential) save(credential);
+      $('status').textContent = 'Connected. Waiting for the picture…';
+    },
+    picture: track => showPicture(started, track),
+    sound: showSound,
+    input: () => {
+      controls = new Controls(started, video, $('typing'));
+      video.classList.add('controlling');
+      $('keyboard').hidden = $('typing').hidden = false;
+    },
+    interrupted: now => notice(now && 'Connection interrupted. Waiting for the PC…'),
+    ended: over,
+  });
+  started.open({
+    code: saved ? '' : $('code').value,
+    saved,
+    remember: !!saved || $('remember').checked,
+    input: $('control').checked,
+    audio,
+    ...screenSize(),
+  });
+};
+
+function over(reason) {
+  if (reason === 'saved_expired') save('');
+  connection = undefined;
+  controls?.stop();
+  controls = undefined;
+  clearTimeout(statsTimer);
+  if (shownCallback) video.cancelVideoFrameCallback(shownCallback);
+  shownCallback = shown = undefined;
+  video.classList.remove('controlling');
+  video.srcObject = player.srcObject = null;
+  $('typing').blur();
+  $('viewer').hidden = $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
+  $('setup').hidden = false;
+  notice();
+  leaveFullscreen();
+  $('start').disabled = $('forget').disabled = false;
+  $('status').textContent = WORDS[reason] || WORDS.lost;
+}
+
+function showPicture(started, track) {
+  video.srcObject = new MediaStream([track]);
+  $('viewer').hidden = false;
+  $('setup').hidden = true;
+  showFullscreen();
+  // Some browsers wait for a touch before they play anything.
+  video.play().catch(() => { video.controls = !controls; });
+  countShown();
+  measure(started);
+}
+
+function showSound(track) {
+  player.srcObject = new MediaStream([track]);
+  $('mute').hidden = false;
+  listen();
+}
+
+async function listen() {
+  player.muted = false;
+  try { await player.play(); } catch { player.muted = true; }
+  $('mute').textContent = player.muted ? 'Play audio' : 'Mute';
+}
+
+$('mute').onclick = () => {
+  if (player.muted) return listen();
+  player.muted = true;
+  $('mute').textContent = 'Play audio';
+};
+$('keyboard').onclick = () => controls?.showKeyboard();
+$('disconnect').onclick = () => connection?.close();
+window.addEventListener('pagehide', () => connection?.close());
+
+const compact = hide => {
+  toolbar.classList.toggle('compact', hide);
+  $('toggle').textContent = hide ? '•••' : '−';
+  $('toggle').setAttribute('aria-expanded', String(!hide));
+  $('toggle').setAttribute('aria-label', hide ? 'Show controls' : 'Hide controls');
+  $('stats').hidden = hide;
+};
+$('toggle').onclick = () => compact(!toolbar.classList.contains('compact'));
+
+const fullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
+function showFullscreen() {
+  $('fullscreen').textContent = fullscreen() ? 'Exit fullscreen' : 'Fullscreen';
+  compact(!!fullscreen());
+}
+function leaveFullscreen() {
+  if (fullscreen()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+}
+$('fullscreen').onclick = async () => {
+  if (fullscreen()) return leaveFullscreen();
+  const root = document.documentElement;
+  try { await (root.requestFullscreen || root.webkitRequestFullscreen).call(root); }
+  catch { notice('This browser has no fullscreen here.'); setTimeout(notice, 4000); }
+};
+for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, showFullscreen);
+
+// The screen the PC would add for this device, in even pixels.
+function screenSize() {
+  const longest = Math.max(screen.width, screen.height);
+  const scale = Math.min(devicePixelRatio, ($('fast').checked ? FAST_SIDE : 8192) / longest);
+  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
+  return {width: pixels(screen.width), height: pixels(screen.height)};
+}
+
+// Counts pictures as they reach the screen, where the browser says so.
+function countShown() {
+  shownCallback = video.requestVideoFrameCallback?.((_, frame) => { shown = frame.presentedFrames; countShown(); });
+}
+
+async function measure(started, before) {
+  let now;
+  try { now = await started.stats(); } catch { /* Not every browser has them. */ }
+  if (connection !== started) return;
+  if (now) now = {...now, shown: shown ?? now.framesRendered};
+  showStats(now, before);
+  statsTimer = setTimeout(() => measure(started, now), STATS_EVERY);
+}
+
+function showStats(now, before) {
+  const show = (id, value, unit, digits = 0) => {
+    $(id).textContent = Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
+  };
+  const since = key => now?.[key] - before?.[key];
+  const seconds = since('timestamp') / 1000;
+  const lost = Math.max(0, since('packetsLost'));
+  show('displayed', since('shown') / seconds, ' fps');
+  show('decoded', since('framesDecoded') / seconds, ' fps');
+  show('bitrate', since('bytesReceived') * 8 / seconds / 1e6, ' Mbps', 1);
+  show('loss', 100 * lost / (since('packetsReceived') + lost), '%', 1);
+  show('decode', 1000 * since('totalDecodeTime') / since('framesDecoded'), ' ms', 1);
+  show('jitter', 1000 * now?.jitter, ' ms', 1);
+  show('buffer', 1000 * since('jitterBufferDelay') / since('jitterBufferEmittedCount'), ' ms', 1);
+}
+
+showPairing();
