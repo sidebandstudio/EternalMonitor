@@ -3218,51 +3218,51 @@ fn hevc_stream_negotiates_and_decodes() {
 #[cfg(not(windows))]
 #[test]
 fn input_relay_maps_touches_end_to_end() {
-    use eternal_host::input::{
-        desktop_pixel_to_abs, recorder, Injection, VirtualScreen, KIND_HOVER, KIND_KEY,
-        KIND_MOUSE_ABS, KIND_SCROLL, KIND_TEXT, KIND_TOUCH,
-    };
-    use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
-    // Off Windows the synthetic output is the whole virtual screen. Absolute
-    // coordinates aim at pixel centres.
-    let screen = VirtualScreen {
-        left: 0,
-        top: 0,
-        width: SYNTH_W,
-        height: SYNTH_H,
-    };
-    let (x0, y0) = desktop_pixel_to_abs(0, 0, screen);
-    let (x1, y1) = desktop_pixel_to_abs(SYNTH_W as i32 - 1, SYNTH_H as i32 - 1, screen);
+    input_relay(false);
+}
 
-    let _env = test_env();
-    init_test_tracing();
-    let _ = ffmpeg_next::init();
+/// A full supervisor and an input-capable receiver, with audio enabled on both
+/// sides. The tablet relays pointing and drawing, nothing else, without ever
+/// sending media.
+#[cfg(not(windows))]
+#[test]
+fn graphics_tablet_relays_input_without_media() {
+    input_relay(true);
+}
 
-    std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{SYNTH_W}x{SYNTH_H}"));
-    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
-    std::env::remove_var("ETERNAL_DROP");
+#[cfg(not(windows))]
+fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) -> u16 {
+    use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_POINTER, HOSTCAP_TABLET};
+    assert_ne!(receiver.host_caps & HOSTCAP_TABLET, 0);
+    assert_eq!(receiver.host_caps & (HOSTCAP_AUDIO | HOSTCAP_POINTER), 0);
+    assert_eq!(receiver.advertised_fps, 0);
+    let mut datagram = [0; 2048];
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        assert!(Instant::now() < deadline, "no tablet mapping");
+        receiver.maybe_report(0, 0);
+        let Ok((len, _)) = receiver.socket.recv_from(&mut datagram) else {
+            continue;
+        };
+        match parse_control(&datagram[..len])
+            .expect("unexpected media in tablet mode")
+            .1
+        {
+            ControlMessage::Pong(_) => (),
+            ControlMessage::Heartbeat(h) => {
+                let c = h.stream_config;
+                assert_eq!((c.fps, c.bitrate_bps), (0, 0));
+                if (u32::from(c.width), u32::from(c.height)) == (SYNTH_W, SYNTH_H) {
+                    return c.stream_epoch as u16;
+                }
+            }
+            message => panic!("unexpected tablet packet: {message:?}"),
+        }
+    }
+}
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
-    shared.pairing.lock().required = false;
-    *shared.encoder_override.lock() = Some("libx264".to_string());
-    let gpu_info = GpuInfo::software_fallback();
-
-    let (supervisor_tx, supervisor_rx) = mpsc::channel();
-    let supervisor_shared = shared.clone();
-    let supervisor_tx_clone = supervisor_tx.clone();
-    let supervisor = std::thread::spawn(move || {
-        eternal_host::supervisor::run(
-            listen_port,
-            supervisor_shared,
-            gpu_info,
-            supervisor_tx_clone,
-            supervisor_rx,
-        );
-    });
-
-    let mut receiver = FakeReceiver::connect_with_caps(listen_port, FEATURE_WANTS_INPUT);
-
+#[cfg(not(windows))]
+fn wait_for_first_picture(receiver: &mut FakeReceiver) {
     // Wait for one completed frame: capture is then certainly up, which means
     // the capture geometry the relay maps through has been published.
     let deadline = Instant::now() + DEADLINE;
@@ -3290,106 +3290,14 @@ fn input_relay_maps_touches_end_to_end() {
             }
         }
     }
+}
 
-    let _ = recorder::take(); // start the assertion window clean
-
-    let base = InputEvent {
-        input_ver: 1,
-        kind: KIND_TOUCH,
-        phase: 0, // began
-        buttons: 1,
-        event_id: 1,
-        x_norm: 0,
-        y_norm: 0,
-        pressure_x1000: 0,
-        scroll_dx: 0,
-        scroll_dy: 0,
-        keycode: 0,
-        modifiers: 0,
-        client_time_us: 0,
-        tilt_x: 0,
-        tilt_y: 0,
-    };
-
-    // Tap the top-left corner: began ×2 (edge redundancy), ended ×2.
-    receiver.send(&ControlMessage::InputEvent(base));
-    receiver.send(&ControlMessage::InputEvent(base));
-    let ended = InputEvent {
-        phase: 2,
-        event_id: 2,
-        ..base
-    };
-    receiver.send(&ControlMessage::InputEvent(ended));
-    receiver.send(&ControlMessage::InputEvent(ended));
-    // Drag to the bottom-right corner (a move), then a two-finger scroll up.
-    receiver.send(&ControlMessage::InputEvent(InputEvent {
-        phase: 1,
-        event_id: 3,
-        x_norm: 65_535,
-        y_norm: 65_535,
-        ..base
-    }));
-    receiver.send(&ControlMessage::InputEvent(InputEvent {
-        kind: KIND_SCROLL,
-        phase: 1,
-        event_id: 4,
-        x_norm: 32_768,
-        y_norm: 32_768,
-        buttons: 0,
-        scroll_dy: -40,
-        ..base
-    }));
-
-    for (event_id, kind, phase, keycode, buttons) in [
-        (5, KIND_KEY, 0, 0x4f, 0),
-        (6, KIND_KEY, 2, 0x4f, 0),
-        (7, KIND_TEXT, 0, 72, 0),
-        (8, KIND_HOVER, 1, 0, 0),
-        (9, KIND_MOUSE_ABS, 0, 0, 4),
-        (10, KIND_MOUSE_ABS, 2, 0, 4),
-    ] {
-        let event = InputEvent {
-            event_id,
-            kind,
-            phase,
-            keycode,
-            buttons,
-            ..base
-        };
-        receiver.send(&ControlMessage::InputEvent(event));
-        if phase != 1 {
-            receiver.send(&ControlMessage::InputEvent(event));
-        }
-    }
-
-    // Give the loopback datagrams a moment to be routed and injected. The
-    // final middle-button release brings the count to 15; a short settle catches
-    // any wrongly-injected duplicate.
-    let inject_deadline = Instant::now() + Duration::from_secs(5);
-    while recorder::peek().len() < 15 && Instant::now() < inject_deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(150));
-    let recorded = recorder::take();
-    assert!(
-        recorded.len() >= 15,
-        "expected 15 injections within 5s, got {recorded:?}"
-    );
-
-    // Tap at (0,0): move + left down, then move + left up — exactly once
-    // despite each edge arriving twice.
-    assert_eq!(
-        &recorded[..4],
-        &[
-            Injection::MoveAbs { x: x0, y: y0 },
-            Injection::LeftDown { x: x0, y: y0 },
-            Injection::MoveAbs { x: x0, y: y0 },
-            Injection::LeftUp { x: x0, y: y0 },
-        ],
-        "tap must inject exactly one click (recorded: {recorded:?})"
-    );
-    // Drag to the far corner maps to the last pixel's centre.
-    assert_eq!(recorded[4], Injection::MoveAbs { x: x1, y: y1 });
+#[cfg(not(windows))]
+fn scroll_keys_and_middle_button_follow(
+    recorded: &[eternal_host::input::Injection],
+    (x0, y0): (u16, u16),
+) {
+    use eternal_host::input::Injection;
     // Scroll: pointer placed at ~center, then a wheel tick down.
     let Injection::MoveAbs { x, y } = recorded[5] else {
         panic!("expected scroll pointer move, got {:?}", recorded[5]);
@@ -3417,6 +3325,187 @@ fn input_relay_maps_touches_end_to_end() {
         ]
     );
     assert_eq!(recorded.len(), 15, "no extra injections: {recorded:?}");
+}
+
+#[cfg(not(windows))]
+fn input_relay(tablet: bool) {
+    use eternal_host::input::{
+        desktop_pixel_to_abs, recorder, Injection, VirtualScreen, KIND_HOVER, KIND_KEY,
+        KIND_MOUSE_ABS, KIND_SCROLL, KIND_TEXT, KIND_TOUCH,
+    };
+    use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
+    use std::sync::atomic::Ordering;
+    // Off Windows the synthetic output is the whole virtual screen. Absolute
+    // coordinates aim at pixel centres.
+    let screen = VirtualScreen {
+        left: 0,
+        top: 0,
+        width: SYNTH_W,
+        height: SYNTH_H,
+    };
+    let (x0, y0) = desktop_pixel_to_abs(0, 0, screen);
+    let (x1, y1) = desktop_pixel_to_abs(SYNTH_W as i32 - 1, SYNTH_H as i32 - 1, screen);
+
+    let _env = test_env();
+    init_test_tracing();
+    let _ = ffmpeg_next::init();
+
+    std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{SYNTH_W}x{SYNTH_H}"));
+    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
+    std::env::remove_var("ETERNAL_DROP");
+
+    let listen_port = free_udp_port();
+    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    shared.pairing.lock().required = false;
+    if tablet {
+        // Other tests in this process have already run video supervisors.
+        // A fresh process starts with empty capture and encoding counters.
+        *eternal_host::stats::PIPELINE_STATS.lock() = Default::default();
+        std::env::set_var("ETERNAL_AUDIO", "synthetic");
+        shared.audio_enabled.store(true, Ordering::SeqCst);
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+    }
+    *shared.encoder_override.lock() = Some("libx264".to_string());
+    let gpu_info = GpuInfo::software_fallback();
+
+    let (supervisor_tx, supervisor_rx) = mpsc::channel();
+    let supervisor_shared = shared.clone();
+    let supervisor_tx_clone = supervisor_tx.clone();
+    let supervisor = std::thread::spawn(move || {
+        eternal_host::supervisor::run(
+            listen_port,
+            supervisor_shared,
+            gpu_info,
+            supervisor_tx_clone,
+            supervisor_rx,
+        );
+    });
+
+    let features = if tablet {
+        use eternal_wire::v2::control::{
+            FEATURE_DRAWS_POINTER, FEATURE_TABLET, FEATURE_WANTS_AUDIO,
+        };
+        FEATURE_WANTS_INPUT | FEATURE_TABLET | FEATURE_WANTS_AUDIO | FEATURE_DRAWS_POINTER
+    } else {
+        FEATURE_WANTS_INPUT
+    };
+    let mut receiver = FakeReceiver::connect_with_caps(listen_port, features);
+    let mapping = if tablet {
+        wait_for_tablet_mapping(&mut receiver)
+    } else {
+        wait_for_first_picture(&mut receiver);
+        0
+    };
+
+    let _ = recorder::take(); // start the assertion window clean
+
+    let base = InputEvent {
+        input_ver: 1,
+        // A finger on a tablet is an absolute mouse.
+        kind: if tablet { KIND_MOUSE_ABS } else { KIND_TOUCH },
+        phase: 0, // began
+        buttons: 1,
+        event_id: 1,
+        x_norm: 0,
+        y_norm: 0,
+        pressure_x1000: 0,
+        scroll_dx: 0,
+        scroll_dy: 0,
+        // A tablet's events name their mapping and number their contacts.
+        keycode: mapping,
+        modifiers: u8::from(tablet),
+        client_time_us: 0,
+        tilt_x: 0,
+        tilt_y: 0,
+    };
+
+    // Tap the top-left corner: began ×2 (edge redundancy), ended ×2.
+    receiver.send(&ControlMessage::InputEvent(base));
+    receiver.send(&ControlMessage::InputEvent(base));
+    let ended = InputEvent {
+        phase: 2,
+        event_id: 2,
+        ..base
+    };
+    receiver.send(&ControlMessage::InputEvent(ended));
+    receiver.send(&ControlMessage::InputEvent(ended));
+    // Drag to the bottom-right corner (a move), then a two-finger scroll up.
+    receiver.send(&ControlMessage::InputEvent(InputEvent {
+        phase: 1,
+        event_id: 3,
+        modifiers: 2 * u8::from(tablet),
+        x_norm: 65_535,
+        y_norm: 65_535,
+        ..base
+    }));
+    receiver.send(&ControlMessage::InputEvent(InputEvent {
+        kind: KIND_SCROLL,
+        phase: 1,
+        event_id: 4,
+        x_norm: 32_768,
+        y_norm: 32_768,
+        buttons: 0,
+        scroll_dy: -40,
+        ..base
+    }));
+
+    for (event_id, kind, phase, keycode, buttons) in [
+        (5, KIND_KEY, 0, 0x4f, 0),
+        (6, KIND_KEY, 2, 0x4f, 0),
+        (7, KIND_TEXT, 0, 72, 0),
+        (8, KIND_HOVER, 1, 0, 0),
+        (9, KIND_MOUSE_ABS, 0, 0, 4),
+        (10, KIND_MOUSE_ABS, 2, 0, 4),
+    ] {
+        let event = InputEvent {
+            event_id,
+            kind,
+            phase,
+            keycode: if kind == KIND_HOVER { mapping } else { keycode },
+            buttons,
+            ..base
+        };
+        receiver.send(&ControlMessage::InputEvent(event));
+        if phase != 1 {
+            receiver.send(&ControlMessage::InputEvent(event));
+        }
+    }
+
+    // Give the loopback datagrams a moment to be routed and injected. The
+    // final middle-button release brings the count to 15, or a tablet's
+    // hover to 6; a short settle catches any wrongly-injected duplicate.
+    let expected = if tablet { 6 } else { 15 };
+    let inject_deadline = Instant::now() + Duration::from_secs(5);
+    while recorder::peek().len() < expected && Instant::now() < inject_deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let recorded = recorder::take();
+    assert!(
+        recorded.len() >= expected,
+        "expected {expected} injections within 5s, got {recorded:?}"
+    );
+
+    // Tap at (0,0): move + left down, then move + left up — exactly once
+    // despite each edge arriving twice.
+    assert_eq!(
+        &recorded[..4],
+        &[
+            Injection::MoveAbs { x: x0, y: y0 },
+            Injection::LeftDown { x: x0, y: y0 },
+            Injection::MoveAbs { x: x0, y: y0 },
+            Injection::LeftUp { x: x0, y: y0 },
+        ],
+        "tap must inject exactly one click (recorded: {recorded:?})"
+    );
+    // Drag to the far corner maps to the last pixel's centre.
+    assert_eq!(recorded[4], Injection::MoveAbs { x: x1, y: y1 });
+    if tablet {
+        // No scroll, keys, text or middle button: only the hover is left.
+        assert_eq!(recorded[5..], [Injection::MoveAbs { x: x0, y: y0 }]);
+    } else {
+        scroll_keys_and_middle_button_follow(&recorded, (x0, y0));
+    }
 
     // The same authenticated transport must carry a pressure-sensitive pen,
     // with no extra mouse press or replayed sample after the pen lifts.
@@ -3425,6 +3514,7 @@ fn input_relay_maps_touches_end_to_end() {
         input_ver: 2,
         kind: KIND_PENCIL,
         event_id: 11,
+        modifiers: 3 * u8::from(tablet),
         pressure_x1000: 250,
         tilt_x: -40,
         tilt_y: 30,
@@ -3477,6 +3567,47 @@ fn input_relay_maps_touches_end_to_end() {
         ]
     );
 
+    if tablet {
+        // Keep receiving through a second heartbeat after input. No capture,
+        // audio, cursor images or encoder should have started with the stroke.
+        wait_for_tablet_mapping(&mut receiver);
+        {
+            let stats = eternal_host::stats::PIPELINE_STATS.lock();
+            assert_eq!(
+                (stats.capture_frame_count, stats.encode_frame_count),
+                (0, 0)
+            );
+        }
+        // A change back to Mirror must not start video for the tablet's
+        // session. That iPad first gets a goodbye, then reconnects.
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        supervisor_tx.send(SupervisorCommand::RestartIfOn).unwrap();
+        let deadline = Instant::now() + DEADLINE;
+        let mut buf = [0; 2048];
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "no goodbye on leaving tablet mode"
+            );
+            let Ok((len, _)) = receiver.socket.recv_from(&mut buf) else {
+                continue;
+            };
+            let (header, message) = parse_control(&buf[..len]).expect("media before reconnect");
+            if let ControlMessage::Bye(reason) = message {
+                assert_eq!(header.session_id, receiver.session_id);
+                assert_eq!(reason, ByeReason::Error);
+                break;
+            }
+        }
+        let mut mirror =
+            FakeReceiver::connect_as(listen_port, CAP_DECODE_H264, features, 0, 0xE2E0_0002);
+        assert_ne!(mirror.session_id, receiver.session_id);
+        assert_eq!(
+            mirror.host_caps & eternal_wire::v2::control::HOSTCAP_TABLET,
+            0
+        );
+        wait_for_first_picture(&mut mirror);
+    }
     shared.stop();
     supervisor_tx
         .send(SupervisorCommand::Shutdown)

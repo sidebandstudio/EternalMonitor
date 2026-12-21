@@ -753,6 +753,32 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable at once")
     }
 
+    /// A PC set to Graphics tablet turns this iPad down while Control PC is
+    /// off. The PC may go back to streaming, so the cable is answered again
+    /// after a wait, without a tap on the iPad.
+    func testATabletRefusalOnTheCableIsTriedAgain() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        let sleeper = ManualSleeper()
+        var timing = answering
+        timing.cableHoldSleep = { await sleeper.sleep($0) }
+        let (manager, first) = try await connectOverCable(timing: timing)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        await refuse(.tabletNeedsInput)
+        try await until("the refusal shows") {
+            manager.state == .disconnected && manager.connectionError?.contains("Control PC") == true
+        }
+        try await until("the wait starts") { sleeper.requested == [CableHold.tabletSeconds] }
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .disconnected, "the cable isn't taken during the wait")
+        sleeper.advance()
+        try await dialUntilTaken(manager, cables: &cables)
+        await answer()
+        try await until("the session") { manager.hostInfo != nil }
+    }
+
     /// A PC too old for this app, or one so old it doesn't answer HELLO2,
     /// can't connect until someone updates it: the iPad shows that, and
     /// takes the cable again only after Try again or Connect USB, not when

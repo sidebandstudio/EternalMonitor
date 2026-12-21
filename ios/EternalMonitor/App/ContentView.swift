@@ -9,7 +9,11 @@ struct ContentView: View {
             case .disconnected, .connecting:
                 ConnectView()
             case .connected:
-                DisplayView()
+                if connectionManager.sessionTabletMode {
+                    TabletView()
+                } else {
+                    DisplayView()
+                }
             }
         }
         .appLanguage()

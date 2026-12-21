@@ -1018,7 +1018,7 @@ fn feedback_details_leave_out_names_and_addresses() {
         report: None,
         capture_block: None,
     };
-    let details = super::feedback_panel::details(true, &client);
+    let details = super::feedback_panel::details(super::ScreenMode::Second, &client);
     let text = body(Kind::Problem, "It froze", Some(&details));
     assert!(
         text.contains("Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"),
@@ -1047,8 +1047,10 @@ fn feedback_details_leave_out_names_and_addresses() {
         assert!(!url.contains(secret.as_str()), "{secret} in {url}");
     }
     // Disconnected: no iPad line at all.
+    let tablet = super::feedback_panel::details(super::ScreenMode::Tablet, &client);
+    assert!(body(Kind::Idea, "", Some(&tablet)).contains("Setup: Graphics tablet, "));
     let idle = super::feedback_panel::details(
-        false,
+        super::ScreenMode::Mirror,
         &ClientSnapshot {
             info: None,
             peer: None,

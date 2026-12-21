@@ -57,6 +57,8 @@ pub const FEATURE_MEDIA_SIZE: u16 = 1 << 6;
 /// [`ByeReason::HostPoweringOff`] (0.3.5 and later). Older iPads drop a
 /// goodbye whose reason they don't know, so the host doesn't send them one.
 pub const FEATURE_POWER_BYE: u16 = 1 << 7;
+/// Understands an input-only graphics tablet session. This does not grant input.
+pub const FEATURE_TABLET: u16 = 1 << 8;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
@@ -84,6 +86,9 @@ pub const HOSTCAP_MEDIA_SIZE: u16 = 1 << 7;
 /// asks early only a host that sets it, since an older one moves its window
 /// for any grant.
 pub const HOSTCAP_KEYFRAME_PER_LOSS: u16 = 1 << 8;
+/// This session carries input and control only. Width and height describe
+/// the mapped monitor (zero when missing), not a video stream.
+pub const HOSTCAP_TABLET: u16 = 1 << 9;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -180,6 +185,8 @@ pub enum HelloStatus {
     /// The PC stopped streaming after repeated errors, until someone clicks
     /// Start. [`HelloAck::reason`] carries a [`FailedReason`] token.
     Failed = 8,
+    /// Graphics tablet requires opt-in to input. Only sent to FEATURE_TABLET.
+    TabletNeedsInput = 9,
 }
 
 impl HelloStatus {
@@ -194,6 +201,7 @@ impl HelloStatus {
             6 => Self::Stopped,
             7 => Self::Restarting,
             8 => Self::Failed,
+            9 => Self::TabletNeedsInput,
             _ => return None,
         })
     }
@@ -458,6 +466,13 @@ pub struct Pong {
 
 /// Touch/pencil/mouse/key event, client → host. See the input module for the
 /// coordinate contract (normalized across the displayed video content rect).
+///
+/// In a graphics tablet session no event carries keys. `keycode` is the low
+/// half of the [`StreamConfig::stream_epoch`] the iPad had when the contact
+/// began, which numbers the mapping there, and `modifiers` numbers the
+/// contact itself, for every event with the button down. A hover event with
+/// the cancelled phase says that nothing touches the pad; the iPad repeats
+/// it while that is so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputEvent {
     pub input_ver: u8,
@@ -1895,7 +1910,7 @@ mod tests {
             1,
             &ControlMessage::HelloAck(standby_ack(HelloStatus::Error, "")),
         );
-        bytes[CONTROL_HEADER_SIZE] = 9;
+        bytes[CONTROL_HEADER_SIZE] = 10;
         assert_eq!(
             parse_control(&bytes),
             Err(WireError::InvalidField("status"))

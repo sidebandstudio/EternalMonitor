@@ -267,6 +267,13 @@ impl StreamState {
 // The same two names appear on the iPad, in SETUP.md and on the website.
 const CAPTURE_AUTO_LABEL: &str = "Mirror my screen";
 const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenMode {
+    Mirror,
+    Second,
+    Tablet,
+}
 // The settings sentinel for the managed virtual display lives in control.rs
 // (shared with the startup preload).
 use crate::control::CAPTURE_VIRTUAL_SENTINEL;
@@ -378,6 +385,9 @@ pub struct AnalyzerApp {
     settings_encoder_choice: String, // display label, e.g. "Auto" or "NVENC"
     /// DXGI `DeviceName` of the chosen capture display; empty string means auto (primary).
     settings_capture_display: String,
+    /// The display the graphics tablet maps to, empty for the main one.
+    /// Mirror keeps its own choice above.
+    settings_tablet_display: String,
     // Return to the monitor the user chose when leaving Second screen.
     last_mirror: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
@@ -491,6 +501,13 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
+        control
+            .shared
+            .tablet_requested
+            .store(persisted.tablet_mode, Ordering::SeqCst);
+        let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
+        *control.shared.tablet_target.lock() =
+            CaptureTarget::from_setting(persisted.tablet_display.as_deref());
         let settings_capture_display = match persisted.capture_display.as_deref() {
             Some(s) if s == CAPTURE_VIRTUAL_SENTINEL => {
                 *control.shared.capture_target.lock() = CaptureTarget::VirtualExtended;
@@ -580,6 +597,7 @@ impl AnalyzerApp {
                 settings_capture_display.clone()
             },
             settings_capture_display,
+            settings_tablet_display,
             available_outputs,
             restart_pending: false,
             show_qr_modal: false,
@@ -665,6 +683,9 @@ impl AnalyzerApp {
             } else {
                 Some(self.settings_capture_display.clone())
             },
+            tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
+            tablet_display: (!self.settings_tablet_display.is_empty())
+                .then(|| self.settings_tablet_display.clone()),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
             vdd_match_resolution: self.settings_vdd_match,
@@ -772,28 +793,92 @@ impl AnalyzerApp {
         } else {
             CaptureTarget::Output(self.settings_capture_display.clone())
         };
-        info!(
-            display = %self.settings_capture_display,
-            "Capture display set — takes effect on next stream restart"
-        );
+        info!(display = %self.settings_capture_display, "Display selected");
         self.persist_settings();
         self.restart_pending = true;
     }
 
-    /// The Stream page's mirror / second screen choice. It applies straight
-    /// away: a running stream restarts and the iPad reconnects by itself.
-    fn set_second_screen(&mut self, second: bool, running: bool) {
-        let Some(display) = mode_target(&self.settings_capture_display, &self.last_mirror, second)
-        else {
+    /// The tablet's display. Its watcher follows the change at once.
+    fn set_tablet_display(&mut self, display: String) {
+        if self.settings_tablet_display == display {
             return;
+        }
+        self.settings_tablet_display = display;
+        *self.control.shared.tablet_target.lock() =
+            CaptureTarget::from_setting(Some(&self.settings_tablet_display));
+        info!(display = %self.settings_tablet_display, "Graphics tablet display selected");
+        self.persist_settings();
+    }
+
+    /// The display the chosen mode uses: where the tablet maps, or what the
+    /// stream shows.
+    fn chosen_display(&self) -> &str {
+        if self.tablet_mode() {
+            &self.settings_tablet_display
+        } else {
+            &self.settings_capture_display
+        }
+    }
+
+    fn tablet_mode(&self) -> bool {
+        self.control.shared.tablet_requested.load(Ordering::SeqCst)
+    }
+
+    fn screen_mode(&self) -> ScreenMode {
+        if self.tablet_mode() {
+            ScreenMode::Tablet
+        } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+            ScreenMode::Second
+        } else {
+            ScreenMode::Mirror
+        }
+    }
+
+    fn set_second_screen(&mut self, second: bool, running: bool) {
+        self.set_screen_mode(
+            if second {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            },
+            running,
+        );
+    }
+
+    fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        if mode == self.screen_mode() {
+            return;
+        }
+        self.control
+            .shared
+            .tablet_requested
+            .store(mode == ScreenMode::Tablet, Ordering::SeqCst);
+        // A tablet leaves the stream's display alone, so going back to
+        // Mirror or Second screen shares what it did before.
+        let display = match mode {
+            ScreenMode::Tablet => None,
+            _ => mode_target(
+                &self.settings_capture_display,
+                &self.last_mirror,
+                mode == ScreenMode::Second,
+            ),
         };
-        self.set_capture_display(display.to_owned());
+        if let Some(display) = display {
+            self.set_capture_display(display.to_owned());
+        } else {
+            self.persist_settings();
+        }
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
             self.prepare_stream_restart();
             self.control
                 .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
+        } else {
+            // A restart clears pipeline_running while the old workers exit.
+            // Let the supervisor apply a change made in that window. It
+            // ignores this command if the user actually stopped the stream.
+            self.control.request_restart_if_on();
         }
     }
 
@@ -1547,7 +1632,7 @@ impl AnalyzerApp {
                     let response = ui.label(faint(&version));
                     widgets::automation_id(&response, &version);
                     ui.add_space(6.0);
-                    sidebar_status(ui, snap, client);
+                    sidebar_status(ui, snap, client, self.tablet_mode());
                     ui.add_space(6.0);
                     if feedback_panel::sidebar_action(ui, Icon::Mail, tr("Send feedback")).clicked()
                     {
@@ -1648,7 +1733,7 @@ impl AnalyzerApp {
     }
 }
 
-fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
+fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot, tablet: bool) {
     let state = StreamState::of(snap, client);
     let (title, detail) = match state {
         StreamState::Off | StreamState::ShuttingDown => (
@@ -1671,6 +1756,8 @@ fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapsh
         StreamState::Streaming | StreamState::Paused => (
             if state == StreamState::Paused {
                 tr("Paused")
+            } else if tablet {
+                tr("Graphics tablet")
             } else {
                 tr("Streaming")
             }

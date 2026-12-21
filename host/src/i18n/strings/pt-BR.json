@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "Segunda tela indisponível. Espelhando a tela.",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "O iPad continua conectado quando você fecha a janela. Clique com o botão direito no ícone da bandeja do sistema para controlar a transmissão ou sair.",
   "EternalMonitor is still running": "O EternalMonitor continua em execução",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "O iPad continua conectado. Clique no ícone ao lado do relógio para abrir a janela. Clique com o botão direito para controlar a transmissão ou sair."
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "O iPad continua conectado. Clique no ícone ao lado do relógio para abrir a janela. Clique com o botão direito para controlar a transmissão ou sair.",
+  "Graphics tablet": "Mesa digitalizadora",
+  "Connected to {device}": "Conectado a {device}",
+  "Input only": "Somente entrada",
+  "Main display": "Tela principal",
+  "Map to": "Mapear para",
+  "Map tablet to": "Mapear a mesa para",
+  "Choose the display your iPad controls.": "Escolha a tela que o iPad controla.",
+  "Round-trip time": "Tempo de ida e volta",
+  "Draw on the iPad and watch this display. Video and audio are off.": "Desenhe no iPad olhando para esta tela. O vídeo e o áudio estão desativados.",
+  "Adjust the active area or blank the screen on your iPad.": "Ajuste a área ativa ou deixe a tela preta no iPad.",
+  "Mapped display": "Tela mapeada",
+  "Your iPad is connected by cable.": "O iPad está conectado por cabo.",
+  "Graphics tablet sends input only. Video and audio are off.": "A mesa digitalizadora envia apenas dados de entrada. O vídeo e o áudio estão desativados."
 }

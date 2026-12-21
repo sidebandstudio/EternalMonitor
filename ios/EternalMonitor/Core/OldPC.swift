@@ -19,7 +19,7 @@ enum OldPC {
     /// True for an old PC, false for a current one, nil when it can't tell.
     /// `hostCaps` must come from a reply that accepted a session.
     static func isOld(announced: String?, hostCaps: UInt16?) -> Bool? {
-        if let hostCaps, hostCaps & HelloAck.hostCapContiguousFrameSeq != 0 { return false }
+        if let hostCaps, hostCaps & (HelloAck.hostCapContiguousFrameSeq | HelloAck.hostCapTablet) != 0 { return false }
         if let version = announced.flatMap(AppVersion.init) { return version < current }
         return hostCaps == nil ? nil : true
     }

@@ -8,7 +8,8 @@ on:
         type: boolean
         default: false
   push:
-    tags: ["v*"]
+    # 0.3.8 fixes Windows display cleanup only. Keep the current iPad build.
+    tags: ["v*", "!v0.3.8"]
   pull_request:
 
 permissions:

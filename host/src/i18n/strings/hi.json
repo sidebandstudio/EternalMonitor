@@ -129,5 +129,18 @@
   "Second screen unavailable. Mirroring instead.": "दूसरी स्क्रीन उपलब्ध नहीं है। स्क्रीन मिरर हो रही है।",
   "Closing the window keeps your iPad connected. Right-click the tray icon to control the stream or quit.": "विंडो बंद करने पर भी आपका iPad कनेक्ट रहता है। स्ट्रीम को नियंत्रित करने या ऐप बंद करने के लिए सिस्टम ट्रे के आइकन पर राइट-क्लिक करें।",
   "EternalMonitor is still running": "EternalMonitor अब भी चल रहा है",
-  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "आपका iPad कनेक्ट रहता है। विंडो खोलने के लिए घड़ी के पास वाले आइकन पर क्लिक करें। स्ट्रीम को नियंत्रित करने या ऐप बंद करने के लिए राइट-क्लिक करें।"
+  "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "आपका iPad कनेक्ट रहता है। विंडो खोलने के लिए घड़ी के पास वाले आइकन पर क्लिक करें। स्ट्रीम को नियंत्रित करने या ऐप बंद करने के लिए राइट-क्लिक करें।",
+  "Graphics tablet": "ग्राफ़िक्स टैबलेट",
+  "Connected to {device}": "{device} से कनेक्ट है",
+  "Input only": "सिर्फ़ इनपुट",
+  "Main display": "मुख्य डिस्प्ले",
+  "Map to": "कंट्रोल करें",
+  "Map tablet to": "टैबलेट का डिस्प्ले",
+  "Choose the display your iPad controls.": "वह डिस्प्ले चुनें जिसे iPad से कंट्रोल करना है।",
+  "Round-trip time": "आने-जाने का समय",
+  "Draw on the iPad and watch this display. Video and audio are off.": "इस डिस्प्ले को देखते हुए iPad पर ड्रॉ करें। वीडियो और ऑडियो बंद हैं।",
+  "Adjust the active area or blank the screen on your iPad.": "iPad पर सक्रिय क्षेत्र बदलें या स्क्रीन काली करें।",
+  "Mapped display": "चुना हुआ डिस्प्ले",
+  "Your iPad is connected by cable.": "iPad केबल से जुड़ा है।",
+  "Graphics tablet sends input only. Video and audio are off.": "ग्राफ़िक्स टैबलेट सिर्फ़ इनपुट भेजता है। वीडियो और ऑडियो बंद हैं।"
 }

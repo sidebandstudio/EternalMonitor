@@ -1237,7 +1237,6 @@ pub(crate) fn reconcile_virtual_display(
     if !capture_is_current(shared, generation) {
         return None;
     }
-    let owned = shared.vdd_output.lock().clone();
     match target {
         CaptureTarget::VirtualExtended => {
             // A restart must not erase a second screen that already failed
@@ -1262,10 +1261,10 @@ pub(crate) fn reconcile_virtual_display(
             // Settings and codec changes restart capture without removing the
             // managed monitor, and the stream moves onto it this way once it
             // attaches. Reuse that output rather than turning it on again.
-            let attached = owned.as_ref().and_then(|name| {
+            let attached = second_screen::reusable_output(shared).and_then(|name| {
                 listing::outputs(shared)
                     .into_iter()
-                    .find(|output| !output.is_primary && &output.device_name == name)
+                    .find(|output| !output.is_primary && output.device_name == name)
             });
             // Gone from the desktop, the listing cleared its proof.
             if let Some(output) = attached {
@@ -1298,7 +1297,7 @@ pub(crate) fn reconcile_virtual_display(
                     "Extended display selected but no iPad has connected yet — leaving the \
                      virtual display off and mirroring the primary display until a client registers"
                 );
-                if owned.is_some() {
+                if second_screen::needs_release(shared) {
                     second_screen::send(shared, second_screen::Command::Release);
                 }
             }
@@ -1307,9 +1306,7 @@ pub(crate) fn reconcile_virtual_display(
         other => {
             // Any non-virtual target: ensure the virtual display is off.
             *shared.vdd_status.lock() = VddStatus::Inactive;
-            if owned.is_some() {
-                second_screen::send(shared, second_screen::Command::Release);
-            }
+            second_screen::request_release(shared);
             Some(other.clone())
         }
     }
@@ -1509,6 +1506,7 @@ pub fn run_capture_stage(
     let result = recovery::run_until_unblocked(
         &shared,
         |frame_number| {
+            hold_for_tablet(&shared, generation);
             let result = run_platform_loop(&guard.0, shared.clone(), generation, frame_number);
             if let Err(error) = &result {
                 note_stage_error(&shared, generation, error.as_ref());
@@ -1522,6 +1520,18 @@ pub fn run_capture_stage(
         },
     );
     stage_exit(result, stopping(&shared, generation))
+}
+
+/// A graphics tablet shares no picture. Once it is chosen, open no display
+/// again while the restart that ends this stream is on its way.
+fn hold_for_tablet(shared: &SharedControl, generation: u64) {
+    while shared
+        .tablet_requested
+        .load(std::sync::atomic::Ordering::SeqCst)
+        && !stopping(shared, generation)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The stream is stopping, or a newer generation has replaced this one.
