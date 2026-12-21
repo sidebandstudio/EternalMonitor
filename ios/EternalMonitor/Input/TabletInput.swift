@@ -76,6 +76,7 @@ struct TabletInput: UIViewRepresentable {
 
     func updateUIView(_ view: TabletPad, context: Context) {
         view.configure(tool: tool, nativePen: connection.sessionHasPen, moveOnly: moveOnly,
+                       mapping: UInt16(truncatingIfNeeded: connection.hostStreamConfig?.streamEpoch ?? 0),
                        rect: rect, active: active)
     }
 
@@ -84,11 +85,22 @@ struct TabletInput: UIViewRepresentable {
 
 /// Accept just one contact of the chosen kind. In Pencil mode a resting
 /// hand cannot click, move the pointer or end a stroke.
+///
+/// Every event names the PC's mapping it was drawn on and the contact it
+/// belongs to, so the PC never carries a stroke to another display. Wi-Fi can
+/// lose a lift, so while nothing touches the pad it keeps saying so.
 final class TabletPad: UIView {
+    /// How often an untouched pad says so.
+    static let restInterval = 0.5
+    /// Across pads: a new pad's first contact is not the last one's.
+    private static var contacts: UInt8 = 0
+
     var send: (([WireInputEvent]) -> Void)?
     private var tool = TabletTool.pencil
     private var nativePen = false
     private var moveOnly = false
+    private var mapping: UInt16 = 0
+    private var restTimer: Timer?
     private var rect = CGRect.zero
     private var contact: UITouch?
     private var relay = PencilRelayMachine()
@@ -105,20 +117,47 @@ final class TabletPad: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, rect: CGRect, active: Bool) {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        restTimer?.invalidate()
+        restTimer = nil
+        guard window != nil else { return }
+        let timer = Timer(timeInterval: Self.restInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rest() }
+        }
+        // Also while a slider in Active area is dragged.
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
+    }
+
+    func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, mapping: UInt16, rect: CGRect, active: Bool) {
         // Release under the old settings: a contact that pressed must lift.
+        // One that began on another mapping has to lift and touch again.
         if tool != self.tool || nativePen != self.nativePen || moveOnly != self.moveOnly
-            || rect != self.rect || !active { cancel() }
+            || mapping != self.mapping || rect != self.rect || !active { cancel() }
         self.tool = tool
         self.nativePen = nativePen
         self.moveOnly = moveOnly
+        self.mapping = mapping
         self.rect = rect
         isUserInteractionEnabled = active
     }
 
     private func emit(_ events: [WireInputEvent]) {
         guard !events.isEmpty else { return }
-        send?(events.compactMap { tool.packet($0, nativePen: nativePen, moveOnly: moveOnly) })
+        send?(events.compactMap { event in
+            var packet = tool.packet(event, nativePen: nativePen, moveOnly: moveOnly)
+            packet?.keycode = mapping
+            if event.buttons != 0 { packet?.modifiers = Self.contacts }
+            return packet
+        })
+    }
+
+    /// Nothing touches the pad. It moves nothing on the PC.
+    func rest() {
+        guard !relay.isDown else { return }
+        send?([WireInputEvent(kind: 6, phase: TouchRelayMachine.Phase.cancelled, buttons: 0, eventId: 0,
+                              xNorm: 0, yNorm: 0, keycode: mapping, clientTimeUs: 0)])
     }
 
     @objc func cancel() {
@@ -137,11 +176,15 @@ final class TabletPad: UIView {
         let kind: UITouch.TouchType = tool == .pencil ? .pencil : .direct
         guard contact == nil, let touch = touches.first(where: { $0.type == kind }),
               let sample = reading(touch, clamp: false) else { return }
-        contact = touch
         press(sample)
+        contact = touch
     }
 
-    func press(_ sample: PencilReading) { emit(relay.began(sample)) }
+    func press(_ sample: PencilReading) {
+        cancel()
+        Self.contacts &+= 1
+        emit(relay.began(sample))
+    }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let contact, touches.contains(contact) else { return }

@@ -118,9 +118,9 @@ final class TabletMoveOnlyTests: XCTestCase {
         let pad = TabletPad(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         var sent: [WireInputEvent] = []
         pad.send = { sent += $0 }
-        pad.configure(tool: .finger, nativePen: false, moveOnly: false, rect: pad.bounds, active: true)
+        pad.configure(tool: .finger, nativePen: false, moveOnly: false, mapping: 1, rect: pad.bounds, active: true)
         pad.press(reading(100, 10))
-        pad.configure(tool: .finger, nativePen: false, moveOnly: true, rect: pad.bounds, active: true)
+        pad.configure(tool: .finger, nativePen: false, moveOnly: true, mapping: 1, rect: pad.bounds, active: true)
         XCTAssertEqual(sent.map(\.kind), [2, 2])
         XCTAssertEqual(sent.map(\.phase), [0, 3])
         sent = []
@@ -128,6 +128,80 @@ final class TabletMoveOnlyTests: XCTestCase {
         pad.cancel()
         XCTAssertEqual(sent.map(\.kind), [6])
         XCTAssertEqual(sent.map(\.buttons), [0])
+    }
+}
+
+/// The PC can't see the pad: each event says which mapping and which contact
+/// it belongs to, and an untouched pad says that it is.
+@MainActor
+final class TabletContactTests: XCTestCase {
+    private var sent: [WireInputEvent] = []
+    private lazy var pad: TabletPad = {
+        let pad = TabletPad(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        pad.send = { [unowned self] in sent += $0 }
+        return pad
+    }()
+
+    private func map(_ mapping: UInt16, nativePen: Bool = true) {
+        pad.configure(tool: .pencil, nativePen: nativePen, moveOnly: false, mapping: mapping,
+                      rect: pad.bounds, active: true)
+    }
+
+    private func reading(_ timeUs: UInt64) -> PencilReading {
+        PencilReading(point: .init(x: 100, y: 900), force: 1, maximumForce: 2,
+                      altitude: .pi / 4, azimuth: 0, timeUs: timeUs)
+    }
+
+    func testEachContactHasItsOwnNumberAndNamesItsMapping() {
+        for nativePen in [false, true] {
+            map(0xBEEF, nativePen: nativePen)
+            sent = []
+            pad.press(reading(10))
+            pad.cancel()
+            pad.press(reading(20))
+            // A second press without a lift first ends the one before it.
+            pad.press(reading(30))
+            pad.cancel()
+            XCTAssertEqual(sent.map(\.phase), [0, 3, 0, 3, 0, 3])
+            XCTAssertEqual(Set(sent.map(\.keycode)), [0xBEEF])
+            let first = sent[0].modifiers
+            XCTAssertEqual(sent.map { $0.modifiers &- first }, [0, 0, 1, 1, 2, 2])
+        }
+    }
+
+    /// The PC mapped another display, or the same one again, under a stroke.
+    func testAnotherMappingEndsTheContact() {
+        map(1)
+        pad.press(reading(10))
+        sent = []
+        map(2)
+        XCTAssertEqual(sent.map(\.phase), [3])
+        XCTAssertEqual(sent.map(\.keycode), [1], "it ends where it began")
+        pad.press(reading(20))
+        XCTAssertEqual(sent.last?.keycode, 2)
+    }
+
+    func testAnUntouchedPadKeepsSayingSo() async throws {
+        map(7)
+        let window = UIWindow(frame: pad.bounds)
+        window.addSubview(pad)
+        sent = []
+        try await Task.sleep(for: .seconds(TabletPad.restInterval * 3))
+        XCTAssertGreaterThanOrEqual(sent.count, 1)
+        for event in sent {
+            XCTAssertEqual([event.kind, event.phase, event.buttons, event.modifiers], [6, 3, 0, 0])
+            XCTAssertEqual(event.keycode, 7)
+        }
+        // A tip held still is a stroke, and says nothing of the kind.
+        pad.press(reading(10))
+        sent = []
+        try await Task.sleep(for: .seconds(TabletPad.restInterval * 3))
+        XCTAssertEqual(sent, [])
+        pad.cancel()
+        pad.removeFromSuperview()
+        sent = []
+        try await Task.sleep(for: .seconds(TabletPad.restInterval * 3))
+        XCTAssertEqual(sent, [], "a pad off the screen says nothing")
     }
 }
 

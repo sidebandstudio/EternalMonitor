@@ -272,7 +272,8 @@ impl ConfigSource for SharedConfigSource<'_> {
         if self.tablet_mode() {
             let mapped = *self.shared.capture_geometry.lock();
             return eternal_wire::v2::control::StreamConfig {
-                stream_epoch: self.stream_epoch,
+                // The iPad names it in every event (see `InputEvent`).
+                stream_epoch: self.shared.tablet_mapping.load(Ordering::SeqCst),
                 width: mapped.map_or(0, |g| g.width.min(u16::MAX.into()) as u16),
                 height: mapped.map_or(0, |g| g.height.min(u16::MAX.into()) as u16),
                 ..Default::default()
@@ -560,8 +561,17 @@ pub async fn start_sender(
         tokio::time::interval_at(tokio::time::Instant::now() + NETWORK_CHECK, NETWORK_CHECK);
     network_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pointer_budget = Deadline::new("pointer-budget")?;
+    let mut told_mapping = None;
 
     loop {
+        if shared.tablet_mode {
+            // The iPad can't draw on a new mapping before it knows of it.
+            let mapped = shared.capture_geometry.lock().is_some();
+            let mapping = (shared.tablet_mapping.load(Ordering::SeqCst), mapped);
+            if told_mapping.replace(mapping) != Some(mapping) {
+                heartbeat.reset_immediately();
+            }
+        }
         // Tokio's timer can wake 15 ms late on Windows, longer than a frame
         // budget: the budget's end waits on a high-resolution timer.
         let pointer_repeat = if shared.tablet_mode {
@@ -1148,7 +1158,7 @@ struct LoopState {
 
 impl LoopState {
     fn update_tablet_mapping(
-        &mut self,
+        &self,
         shared: &SharedControl,
     ) -> Option<crate::input::CaptureGeometry> {
         tablet::apply(
@@ -1156,7 +1166,6 @@ impl LoopState {
             &crate::input::monitors(),
             shared,
             &self.input,
-            &mut self.tablet_gate,
         )
     }
 }
@@ -1224,20 +1233,25 @@ async fn act(
         // A click on Map to, or an unplugged monitor, can precede the next
         // liveness tick. Don't send the user's stroke to the wrong screen in
         // that window.
-        let geometry = if shared.tablet_mode {
+        if shared.tablet_mode {
             let geometry = state.update_tablet_mapping(shared);
-            match state.tablet_gate.pass(session_id, &event) {
-                tablet::Pass::Drop => None,
-                tablet::Pass::Relay => geometry,
-                tablet::Pass::AfterRelease => {
-                    state.input.reset();
-                    geometry
+            let mapping = shared.tablet_mapping.load(Ordering::SeqCst);
+            let pass = state.tablet_gate.pass(session_id, mapping, &event);
+            if matches!(pass, tablet::Pass::Release | tablet::Pass::AfterRelease) {
+                state.input.reset();
+            }
+            if matches!(pass, tablet::Pass::Relay | tablet::Pass::AfterRelease) {
+                if let (Some(geometry), Some(reading)) = (geometry, &state.tablet_display) {
+                    state.input.relay_over(
+                        std::sync::Arc::clone(&reading.monitors),
+                        session_id,
+                        event,
+                        geometry,
+                        actions.input_late,
+                    );
                 }
             }
-        } else {
-            *shared.capture_geometry.lock()
-        };
-        if let Some(geometry) = geometry {
+        } else if let Some(geometry) = *shared.capture_geometry.lock() {
             state
                 .input
                 .relay(session_id, event, geometry, actions.input_late);

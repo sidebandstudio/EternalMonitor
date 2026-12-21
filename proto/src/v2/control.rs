@@ -466,6 +466,13 @@ pub struct Pong {
 
 /// Touch/pencil/mouse/key event, client → host. See the input module for the
 /// coordinate contract (normalized across the displayed video content rect).
+///
+/// In a graphics tablet session no event carries keys. `keycode` is the low
+/// half of the [`StreamConfig::stream_epoch`] the iPad had when the contact
+/// began, which numbers the mapping there, and `modifiers` numbers the
+/// contact itself, for every event with the button down. A hover event with
+/// the cancelled phase says that nothing touches the pad; the iPad repeats
+/// it while that is so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputEvent {
     pub input_ver: u8,

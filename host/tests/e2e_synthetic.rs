@@ -3231,7 +3231,7 @@ fn graphics_tablet_relays_input_without_media() {
 }
 
 #[cfg(not(windows))]
-fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) {
+fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) -> u16 {
     use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_POINTER, HOSTCAP_TABLET};
     assert_ne!(receiver.host_caps & HOSTCAP_TABLET, 0);
     assert_eq!(receiver.host_caps & (HOSTCAP_AUDIO | HOSTCAP_POINTER), 0);
@@ -3253,7 +3253,7 @@ fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) {
                 let c = h.stream_config;
                 assert_eq!((c.fps, c.bitrate_bps), (0, 0));
                 if (u32::from(c.width), u32::from(c.height)) == (SYNTH_W, SYNTH_H) {
-                    return;
+                    return c.stream_epoch as u16;
                 }
             }
             message => panic!("unexpected tablet packet: {message:?}"),
@@ -3390,11 +3390,12 @@ fn input_relay(tablet: bool) {
         FEATURE_WANTS_INPUT
     };
     let mut receiver = FakeReceiver::connect_with_caps(listen_port, features);
-    if tablet {
-        wait_for_tablet_mapping(&mut receiver);
+    let mapping = if tablet {
+        wait_for_tablet_mapping(&mut receiver)
     } else {
         wait_for_first_picture(&mut receiver);
-    }
+        0
+    };
 
     let _ = recorder::take(); // start the assertion window clean
 
@@ -3410,8 +3411,9 @@ fn input_relay(tablet: bool) {
         pressure_x1000: 0,
         scroll_dx: 0,
         scroll_dy: 0,
-        keycode: 0,
-        modifiers: 0,
+        // A tablet's events name their mapping and number their contacts.
+        keycode: mapping,
+        modifiers: u8::from(tablet),
         client_time_us: 0,
         tilt_x: 0,
         tilt_y: 0,
@@ -3431,6 +3433,7 @@ fn input_relay(tablet: bool) {
     receiver.send(&ControlMessage::InputEvent(InputEvent {
         phase: 1,
         event_id: 3,
+        modifiers: 2 * u8::from(tablet),
         x_norm: 65_535,
         y_norm: 65_535,
         ..base
@@ -3458,7 +3461,7 @@ fn input_relay(tablet: bool) {
             event_id,
             kind,
             phase,
-            keycode,
+            keycode: if kind == KIND_HOVER { mapping } else { keycode },
             buttons,
             ..base
         };
@@ -3511,6 +3514,7 @@ fn input_relay(tablet: bool) {
         input_ver: 2,
         kind: KIND_PENCIL,
         event_id: 11,
+        modifiers: 3 * u8::from(tablet),
         pressure_x1000: 250,
         tilt_x: -40,
         tilt_y: 30,

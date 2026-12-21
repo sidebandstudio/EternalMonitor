@@ -1,5 +1,7 @@
 //! An input-only session needs a desktop rectangle but never a duplication
 //! handle. Keep display enumeration off the input path, including on hotplug.
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::InputEvent;
@@ -11,7 +13,7 @@ use crate::capture::OutputInfo;
 use crate::control::{CaptureTarget, SharedControl};
 use crate::input::{
     monitors, CaptureGeometry, Injector, Monitors, KIND_HOVER, KIND_MOUSE_ABS, KIND_PENCIL,
-    PHASE_BEGAN, PHASE_CANCELLED, PHASE_ENDED, PHASE_MOVED,
+    PHASE_BEGAN, PHASE_CANCELLED, PHASE_MOVED,
 };
 
 const REFRESH: Duration = Duration::from_secs(1);
@@ -22,7 +24,7 @@ pub(super) struct Reading {
     at: Instant,
     target: CaptureTarget,
     /// The monitors just before the listing: it holds only while they stay.
-    monitors: Monitors,
+    pub(super) monitors: Arc<Monitors>,
     geometry: Option<CaptureGeometry>,
 }
 
@@ -36,19 +38,19 @@ pub(super) fn observe(shared: &SharedControl) -> std::io::Result<mpsc::Receiver<
                 while !tx.is_closed() {
                     let at = Instant::now();
                     let target = shared.tablet_target.lock().clone();
-                    let monitors = monitors();
+                    let monitors = Arc::new(monitors());
                     let reading = Reading {
                         at,
                         geometry: current(&shared, &target),
                         target: target.clone(),
-                        monitors: monitors.clone(),
+                        monitors: Arc::clone(&monitors),
                     };
                     if tx.blocking_send(reading).is_err() {
                         break;
                     }
                     while at.elapsed() < REFRESH
                         && *shared.tablet_target.lock() == target
-                        && crate::input::monitors() == monitors
+                        && crate::input::monitors() == *monitors
                     {
                         std::thread::sleep(LOOK);
                     }
@@ -109,20 +111,22 @@ pub(super) fn apply(
     now: &Monitors,
     shared: &SharedControl,
     input: &Injector,
-    gate: &mut Gate,
 ) -> Option<CaptureGeometry> {
     let geometry = last
         .filter(|reading| {
             reading.at.elapsed() < REFRESH * 3
-                && reading.monitors == *now
+                && *reading.monitors == *now
                 && reading.target == *shared.tablet_target.lock()
         })
         .and_then(|r| r.geometry);
     let mut mapped = shared.capture_geometry.lock();
     if *mapped != geometry {
+        if geometry.is_some() {
+            // Even the same display again: a contact from before must lift.
+            shared.tablet_mapping.fetch_add(1, Ordering::SeqCst);
+        }
         *mapped = geometry;
         drop(mapped);
-        gate.remapped();
         input.reset();
         tracing::info!(?geometry, "Graphics tablet mapping changed");
     }
@@ -134,112 +138,105 @@ pub(super) fn apply(
 pub(super) enum Pass {
     Drop,
     Relay,
-    /// An earlier contact's lift never came: release what the PC holds, then
-    /// relay this event.
+    /// Release what the PC holds, and nothing more.
+    Release,
+    /// An earlier contact's lift never came: release it, then relay this.
     AfterRelease,
 }
 
-/// A tablet draws and points, and nothing else. Wi-Fi can lose or reorder a
-/// contact's edges, and a lift that is lost or overtaken would leave the
-/// button down with no picture on the iPad to show it, so events only move
-/// forward here. A contact that began on one display never goes on to
-/// another: the iPad has to lift first.
+/// A tablet draws and points, and nothing else. Every event names the
+/// mapping its contact began on and which contact it belongs to (see
+/// [`InputEvent`]), so a stroke can't go on to another display, and an edge
+/// that Wi-Fi loses, repeats or reorders can't hold the button down.
 #[derive(Debug, Default)]
 pub(super) struct Gate {
     session: Option<u32>,
-    /// The newest event taken, and whether it had a contact on the pad.
     newest: Option<u32>,
-    contact: bool,
-    pressed: Option<u32>,
-    /// The newest event that says the pad is untouched: a lift or a hover.
-    lifted: Option<u32>,
-    /// The newest event when the mapping changed under a contact.
-    fence: Option<u32>,
+    /// The contact last heard of, whether its press was taken, and whether
+    /// it still touches the pad.
+    contact: Option<u8>,
+    pressed: bool,
+    touching: bool,
 }
 
 impl Gate {
-    pub(super) fn pass(&mut self, session: u32, event: &InputEvent) -> Pass {
+    pub(super) fn pass(&mut self, session: u32, mapping: u32, event: &InputEvent) -> Pass {
+        if event.keycode != mapping as u16 {
+            return Pass::Drop;
+        }
         if self.session != Some(session) {
             *self = Self {
                 session: Some(session),
                 ..Self::default()
             };
         }
-        let id = event.event_id;
-        // Wrapping order, as the iPad's counter wraps.
-        let after = |other: Option<u32>| {
-            other.is_none_or(|other| id != other && id.wrapping_sub(other) <= u32::MAX / 2)
-        };
-        let newest = after(self.newest);
-        let touching = match event.kind {
-            KIND_HOVER if event.phase == PHASE_MOVED => false,
+        let touch = match (event.kind, event.phase) {
+            (KIND_HOVER, PHASE_MOVED | PHASE_CANCELLED) => false,
             // Only the left button: a finger or a tip has no other.
-            KIND_MOUSE_ABS if event.buttons == 1 => true,
-            KIND_PENCIL => event.input_ver == 1 || event.buttons & 1 != 0,
+            (KIND_MOUSE_ABS, PHASE_BEGAN..=PHASE_CANCELLED) if event.buttons == 1 => true,
+            (KIND_PENCIL, PHASE_BEGAN..=PHASE_CANCELLED)
+                if event.input_ver == 1 || event.buttons & 1 != 0 =>
+            {
+                true
+            }
+            // Hovering, or leaving hover range.
+            (KIND_PENCIL, PHASE_MOVED..=PHASE_CANCELLED) => false,
             _ => return Pass::Drop,
         };
-        let pass = match (event.phase, touching) {
-            (PHASE_BEGAN, true) => {
-                if !after(self.pressed) || !after(self.lifted) || !after(self.fence) {
-                    return Pass::Drop;
-                }
-                self.pressed = Some(id);
-                self.fence = None;
-                // Its own moves may have overtaken it.
-                self.release_first(newest)
-            }
-            (PHASE_MOVED, true) => {
-                if !newest {
-                    return Pass::Drop;
-                }
-                if self.fence.is_some() {
-                    Pass::Drop
-                } else {
-                    Pass::Relay
-                }
-            }
-            (PHASE_ENDED | PHASE_CANCELLED, true) => {
-                if !after(self.pressed) || !after(self.lifted) || !after(self.fence) {
-                    return Pass::Drop;
-                }
-                self.lifted = Some(id);
-                // The fence already released it.
-                if self.fence.take().is_some() {
-                    Pass::Drop
-                } else {
-                    Pass::Relay
-                }
-            }
-            // Hovering, or a Pencil that left hover range.
-            (PHASE_MOVED | PHASE_ENDED | PHASE_CANCELLED, false) => {
-                if !newest {
-                    return Pass::Drop;
-                }
-                self.lifted = Some(id);
-                self.fence = None;
-                self.release_first(true)
-            }
-            _ => return Pass::Drop,
-        };
+        // Wrapping order, as the iPad's counter wraps.
+        let newest = self.newest.is_none_or(|newest| {
+            let ahead = event.event_id.wrapping_sub(newest);
+            ahead != 0 && ahead <= u32::MAX / 2
+        });
         if newest {
-            self.newest = Some(id);
-            self.contact = touching && event.phase <= PHASE_MOVED;
+            self.newest = Some(event.event_id);
         }
-        pass
-    }
-
-    fn release_first(&self, newest: bool) -> Pass {
-        if newest && self.contact {
-            Pass::AfterRelease
-        } else {
+        let held = self.touching;
+        if !touch {
+            if !newest {
+                return Pass::Drop;
+            }
+            self.touching = false;
+            let resting = event.kind == KIND_HOVER && event.phase == PHASE_CANCELLED;
+            return match (resting, held) {
+                (true, true) => Pass::Release,
+                (true, false) => Pass::Drop,
+                (false, true) => Pass::AfterRelease,
+                (false, false) => Pass::Relay,
+            };
+        }
+        let lifts = event.phase > PHASE_MOVED;
+        if self.contact != Some(event.modifiers) {
+            // What is left of an earlier contact, or the first of a new one.
+            if !newest {
+                return Pass::Drop;
+            }
+            self.contact = Some(event.modifiers);
+            self.pressed = event.phase == PHASE_BEGAN;
+            self.touching = !lifts;
+            return match (lifts, held) {
+                (true, true) => Pass::Release,
+                (true, false) => Pass::Drop,
+                (false, true) => Pass::AfterRelease,
+                (false, false) => Pass::Relay,
+            };
+        }
+        if !self.touching {
+            return Pass::Drop;
+        }
+        let relay = match event.phase {
+            // Its own moves may have overtaken it.
+            PHASE_BEGAN => !std::mem::replace(&mut self.pressed, true),
+            PHASE_MOVED => newest,
+            _ => {
+                self.touching = false;
+                true
+            }
+        };
+        if relay {
             Pass::Relay
-        }
-    }
-
-    /// The pad maps elsewhere now, or nowhere.
-    fn remapped(&mut self) {
-        if self.contact {
-            self.fence = self.newest;
+        } else {
+            Pass::Drop
         }
     }
 }
@@ -248,6 +245,7 @@ impl Gate {
 mod tests {
     use super::*;
     use crate::input::norm_to_output_pixel;
+    use crate::input::PHASE_ENDED;
 
     fn output(name: &str, left: i32) -> OutputInfo {
         OutputInfo {
@@ -267,7 +265,7 @@ mod tests {
     fn reading(target: CaptureTarget, left: i32) -> Reading {
         Reading {
             at: Instant::now(),
-            monitors: Monitors(vec![(1, [left, 0, left + 1920, 1080])]),
+            monitors: Arc::new(Monitors(vec![(1, [left, 0, left + 1920, 1080])])),
             geometry: map(&[output("main", 0), output("left", left)], &target, None),
             target,
         }
@@ -279,23 +277,29 @@ mod tests {
         // Where Mirror streams from has no say in where the tablet maps.
         *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
         let input = crate::input::InputThread::default().begin(Default::default());
-        let mut gate = Gate::default();
         let mut last = reading(CaptureTarget::PrimaryAuto, -1920);
-        let on = last.monitors.clone();
-        let mut mapped = |last: &Reading, now: &Monitors| {
-            let geometry = apply(Some(last), now, &shared, &input, &mut gate);
+        let on = (*last.monitors).clone();
+        let number = || shared.tablet_mapping.load(Ordering::SeqCst);
+        let mapped = |last: &Reading, now: &Monitors| {
+            let geometry = apply(Some(last), now, &shared, &input);
             assert_eq!(*shared.capture_geometry.lock(), geometry);
             geometry.is_some()
         };
         assert!(mapped(&last, &on));
+        assert!(mapped(&last, &on));
+        assert_eq!(number(), 1, "the same mapping keeps its number");
         // Unplugged, moved, or swapped for another at the same place.
-        for now in [
+        for (now, next) in [
             Monitors::default(),
             Monitors(vec![(1, [0, 0, 1920, 1080])]),
             Monitors(vec![(2, on.0[0].1)]),
-        ] {
+        ]
+        .into_iter()
+        .zip(2..)
+        {
             assert!(!mapped(&last, &now));
             assert!(mapped(&last, &on));
+            assert_eq!(number(), next, "back, it is another mapping");
         }
         *shared.tablet_target.lock() = CaptureTarget::Output("left".into());
         assert!(!mapped(&last, &on));
@@ -304,7 +308,10 @@ mod tests {
         assert!(!mapped(&last, &on));
     }
 
-    fn event(event_id: u32, kind: u8, phase: u8, buttons: u8) -> InputEvent {
+    /// The mapping every event below names, past the 16 bits it carries.
+    const MAPPING: u32 = 0x5_0003;
+
+    fn event(event_id: u32, kind: u8, phase: u8, buttons: u8, contact: u8) -> InputEvent {
         InputEvent {
             input_ver: if kind == KIND_PENCIL { 2 } else { 1 },
             kind,
@@ -316,17 +323,25 @@ mod tests {
             pressure_x1000: 0,
             scroll_dx: 0,
             scroll_dy: 0,
-            keycode: 0,
-            modifiers: 0,
+            keycode: MAPPING as u16,
+            modifiers: contact,
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
         }
     }
 
-    /// A finger or tip: `phase` of a contact.
-    fn touch(kind: u8, id: u32, phase: u8) -> InputEvent {
-        event(id, kind, phase, 1)
+    /// The button or tip of `contact`.
+    fn touch(kind: u8, contact: u8, id: u32, phase: u8) -> InputEvent {
+        event(id, kind, phase, 1, contact)
+    }
+
+    fn hover(id: u32) -> InputEvent {
+        event(id, KIND_HOVER, PHASE_MOVED, 0, 0)
+    }
+
+    fn resting(id: u32) -> InputEvent {
+        event(id, KIND_HOVER, PHASE_CANCELLED, 0, 0)
     }
 
     #[test]
@@ -334,42 +349,58 @@ mod tests {
         use crate::input::{KIND_KEY, KIND_SCROLL, KIND_TEXT, KIND_TOUCH};
         let mut gate = Gate::default();
         for (id, kind) in (1..).zip([KIND_KEY, KIND_TEXT, KIND_SCROLL, KIND_TOUCH, 7, 255]) {
-            for phase in PHASE_BEGAN..=PHASE_CANCELLED {
-                assert_eq!(
-                    gate.pass(1, &event(id, kind, phase, 1)),
-                    Pass::Drop,
-                    "{kind}"
-                );
+            for phase in PHASE_BEGAN..=PHASE_CANCELLED + 1 {
+                let other = event(id, kind, phase, 1, 1);
+                assert_eq!(gate.pass(1, MAPPING, &other), Pass::Drop, "{kind}");
             }
         }
         for buttons in [0, 2, 3, 4] {
-            let press = event(10, KIND_MOUSE_ABS, PHASE_BEGAN, buttons);
-            assert_eq!(gate.pass(1, &press), Pass::Drop, "{buttons}");
+            let press = event(10, KIND_MOUSE_ABS, PHASE_BEGAN, buttons, 1);
+            assert_eq!(gate.pass(1, MAPPING, &press), Pass::Drop, "{buttons}");
         }
-        for (id, kind) in [(11, KIND_MOUSE_ABS), (13, KIND_PENCIL)] {
-            assert_eq!(gate.pass(1, &touch(kind, id, PHASE_BEGAN)), Pass::Relay);
-            assert_eq!(gate.pass(1, &touch(kind, id + 1, PHASE_ENDED)), Pass::Relay);
+        for (contact, kind) in [(1, KIND_MOUSE_ABS), (2, KIND_PENCIL)] {
+            let id = u32::from(contact) * 10;
+            for (id, phase) in (id..).zip(PHASE_BEGAN..=PHASE_ENDED) {
+                let part = touch(kind, contact, id, phase);
+                assert_eq!(gate.pass(1, MAPPING, &part), Pass::Relay);
+            }
         }
+        // A Pencil over the pad, then out of range.
+        for (id, phase) in [(30, PHASE_MOVED), (31, PHASE_ENDED)] {
+            let near = event(id, KIND_PENCIL, phase, 0, 0);
+            assert_eq!(gate.pass(1, MAPPING, &near), Pass::Relay);
+        }
+        assert_eq!(gate.pass(1, MAPPING, &hover(32)), Pass::Relay);
         assert_eq!(
-            gate.pass(1, &event(15, KIND_HOVER, PHASE_MOVED, 0)),
-            Pass::Relay
+            gate.pass(1, MAPPING, &resting(33)),
+            Pass::Drop,
+            "nothing held"
         );
     }
 
-    /// Whether the PC holds the button after `events`, applied as the input
-    /// thread would.
-    fn held_after(gate: &mut Gate, events: &[InputEvent]) -> bool {
-        let mut held = false;
+    /// Which contact the PC holds down after `events`, applied as the input
+    /// thread would: a pen's lost press recovers at its first move.
+    fn held_after(gate: &mut Gate, events: &[InputEvent]) -> Option<u8> {
+        let mut held = None;
         for event in events {
-            match gate.pass(1, event) {
-                Pass::Drop => continue,
-                Pass::AfterRelease => held = false,
-                Pass::Relay => {}
+            let pass = gate.pass(1, MAPPING, event);
+            if matches!(pass, Pass::Release | Pass::AfterRelease) {
+                held = None;
             }
+            if matches!(pass, Pass::Drop | Pass::Release) {
+                continue;
+            }
+            let touching = event.buttons != 0;
             match event.phase {
-                PHASE_BEGAN => held = true,
-                PHASE_ENDED | PHASE_CANCELLED => held = false,
-                _ => {}
+                PHASE_BEGAN => held = Some(event.modifiers),
+                PHASE_MOVED if touching && event.kind == KIND_PENCIL => {
+                    assert!(held.is_none_or(|held| held == event.modifiers));
+                    held = Some(event.modifiers);
+                }
+                PHASE_MOVED if touching => {
+                    assert!(held.is_none_or(|held| held == event.modifiers));
+                }
+                _ => held = None,
             }
         }
         held
@@ -391,91 +422,86 @@ mod tests {
             .collect()
     }
 
+    /// Two strokes, any of whose events are lost, repeated or late, in every
+    /// order: the PC never carries one stroke into the other, holds nothing
+    /// after the second lifts, and holds nothing once the iPad says it rests.
     #[test]
-    fn no_loss_or_reordering_leaves_the_button_down() {
+    fn no_loss_or_reordering_holds_or_joins_strokes() {
         for kind in [KIND_MOUSE_ABS, KIND_PENCIL] {
-            // A tap that moved, each edge sent twice as the iPad does.
             let sent = [
-                touch(kind, 1, PHASE_BEGAN),
-                touch(kind, 1, PHASE_BEGAN),
-                touch(kind, 2, PHASE_MOVED),
-                touch(kind, 3, PHASE_ENDED),
-                touch(kind, 3, PHASE_ENDED),
+                touch(kind, 1, 1, PHASE_BEGAN),
+                touch(kind, 1, 2, PHASE_MOVED),
+                touch(kind, 1, 3, PHASE_ENDED),
+                touch(kind, 1, 3, PHASE_ENDED),
+                touch(kind, 2, 4, PHASE_BEGAN),
+                touch(kind, 2, 5, PHASE_MOVED),
+                touch(kind, 2, 6, PHASE_ENDED),
             ];
             for kept in 0..1u32 << sent.len() {
                 let arrived: Vec<_> = (0..sent.len())
                     .filter(|i| kept & (1 << i) != 0)
                     .map(|i| sent[i])
                     .collect();
-                let lifted = arrived.iter().any(|event| event.phase == PHASE_ENDED);
+                let last_lifted = arrived.last().is_some_and(|last| last.event_id == 6);
                 for order in orders(&arrived) {
                     let mut gate = Gate::default();
                     let held = held_after(&mut gate, &order);
-                    assert!(!(lifted && held), "{order:?}");
-                    // Moving without clicking says so with every sample.
-                    let hover = event(4, KIND_HOVER, PHASE_MOVED, 0);
-                    let still = held && gate.pass(1, &hover) != Pass::AfterRelease;
-                    assert!(!still, "{order:?}");
+                    assert!(!(last_lifted && held.is_some()), "{order:?}");
+                    let rests = gate.pass(1, MAPPING, &resting(7));
+                    let released = rests == Pass::Release;
+                    assert!(held.is_none() || released, "{order:?}");
+                    assert!(matches!(rests, Pass::Release | Pass::Drop));
                 }
             }
         }
     }
 
     #[test]
-    fn a_lost_lift_ends_at_the_next_press_and_old_moves_never_rewind() {
+    fn events_only_move_forward() {
         let mut gate = Gate::default();
         let kind = KIND_MOUSE_ABS;
-        assert_eq!(
-            gate.pass(1, &touch(kind, u32::MAX, PHASE_BEGAN)),
-            Pass::Relay
-        );
-        assert_eq!(gate.pass(1, &touch(kind, 1, PHASE_MOVED)), Pass::Relay);
-        assert_eq!(
-            gate.pass(1, &touch(kind, 0, PHASE_MOVED)),
-            Pass::Drop,
-            "older"
-        );
-        assert_eq!(
-            gate.pass(1, &touch(kind, 1, PHASE_MOVED)),
-            Pass::Drop,
-            "again"
-        );
-        // The lift, 2, is lost.
-        assert_eq!(
-            gate.pass(1, &touch(kind, 3, PHASE_BEGAN)),
-            Pass::AfterRelease
-        );
-        assert_eq!(
-            gate.pass(1, &touch(kind, 2, PHASE_ENDED)),
-            Pass::Drop,
-            "late"
-        );
-        assert_eq!(gate.pass(1, &touch(kind, 4, PHASE_ENDED)), Pass::Relay);
-        let hover = |id| event(id, KIND_HOVER, PHASE_MOVED, 0);
-        assert_eq!(gate.pass(1, &hover(6)), Pass::Relay);
-        assert_eq!(gate.pass(1, &hover(5)), Pass::Drop, "older");
+        let mut pass = |session, event| gate.pass(session, MAPPING, &event);
+        // Across the counter's wrap.
+        assert_eq!(pass(1, touch(kind, 1, u32::MAX, PHASE_BEGAN)), Pass::Relay);
+        assert_eq!(pass(1, touch(kind, 1, 1, PHASE_MOVED)), Pass::Relay);
+        assert_eq!(pass(1, touch(kind, 1, 0, PHASE_MOVED)), Pass::Drop, "older");
+        assert_eq!(pass(1, touch(kind, 1, 1, PHASE_MOVED)), Pass::Drop, "again");
+        // Its lift, 2, is lost: the next stroke, or a hover, ends it.
+        assert_eq!(pass(1, touch(kind, 2, 3, PHASE_BEGAN)), Pass::AfterRelease);
+        assert_eq!(pass(1, touch(kind, 1, 2, PHASE_ENDED)), Pass::Drop, "late");
+        assert_eq!(pass(1, hover(5)), Pass::AfterRelease);
+        assert_eq!(pass(1, touch(kind, 2, 4, PHASE_ENDED)), Pass::Drop, "late");
+        assert_eq!(pass(1, hover(7)), Pass::Relay);
+        assert_eq!(pass(1, hover(6)), Pass::Drop, "older");
+        // However long the pad only hovers, the next tap still counts.
+        for step in 1..=3u32 {
+            assert_eq!(pass(1, hover(7 + step * (u32::MAX / 4))), Pass::Relay);
+        }
+        let id = 8 + 3 * (u32::MAX / 4);
+        assert_eq!(pass(1, touch(kind, 3, id, PHASE_BEGAN)), Pass::Relay);
         // Another session counts from the start.
-        assert_eq!(gate.pass(2, &touch(kind, 1, PHASE_BEGAN)), Pass::Relay);
+        assert_eq!(pass(2, touch(kind, 3, 1, PHASE_BEGAN)), Pass::Relay);
     }
 
     #[test]
-    fn a_contact_never_goes_on_to_another_display() {
+    fn a_contact_never_goes_on_to_another_mapping() {
         for kind in [KIND_MOUSE_ABS, KIND_PENCIL] {
-            let mut gate = Gate::default();
-            assert_eq!(gate.pass(1, &touch(kind, 1, PHASE_BEGAN)), Pass::Relay);
-            assert_eq!(gate.pass(1, &touch(kind, 2, PHASE_MOVED)), Pass::Relay);
-            gate.remapped();
-            // The same finger or tip, still down, and its repeated press.
-            assert_eq!(gate.pass(1, &touch(kind, 3, PHASE_MOVED)), Pass::Drop);
-            assert_eq!(gate.pass(1, &touch(kind, 1, PHASE_BEGAN)), Pass::Drop);
-            gate.remapped();
-            assert_eq!(gate.pass(1, &touch(kind, 4, PHASE_MOVED)), Pass::Drop);
-            assert_eq!(gate.pass(1, &touch(kind, 5, PHASE_ENDED)), Pass::Drop);
-            assert_eq!(gate.pass(1, &touch(kind, 6, PHASE_BEGAN)), Pass::Relay);
-            assert_eq!(gate.pass(1, &touch(kind, 7, PHASE_ENDED)), Pass::Relay);
-            // An untouched pad has nothing to wait for.
-            gate.remapped();
-            assert_eq!(gate.pass(1, &touch(kind, 9, PHASE_MOVED)), Pass::Relay);
+            // Whether or not this transport saw the contact begin.
+            for seen in [false, true] {
+                let mut gate = Gate::default();
+                if seen {
+                    let press = touch(kind, 1, 1, PHASE_BEGAN);
+                    assert_eq!(gate.pass(1, MAPPING, &press), Pass::Relay);
+                }
+                let next = MAPPING + 1;
+                for (id, phase) in [(1, PHASE_BEGAN), (2, PHASE_MOVED), (3, PHASE_ENDED)] {
+                    let part = touch(kind, 1, id, phase);
+                    assert_eq!(gate.pass(1, next, &part), Pass::Drop);
+                }
+                let mut again = touch(kind, 2, 4, PHASE_BEGAN);
+                again.keycode = next as u16;
+                assert_ne!(gate.pass(1, next, &again), Pass::Drop);
+            }
         }
     }
 

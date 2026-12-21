@@ -33,7 +33,8 @@ use parking_lot::{Condvar, Mutex};
 use tracing::{info, warn};
 
 use super::{
-    CaptureGeometry, InputRelay, KIND_HOVER, KIND_MOUSE_ABS, KIND_PENCIL, KIND_TOUCH, PHASE_MOVED,
+    CaptureGeometry, InputRelay, Monitors, KIND_HOVER, KIND_MOUSE_ABS, KIND_PENCIL, KIND_TOUCH,
+    PHASE_MOVED,
 };
 use crate::transport::session::INPUT_LATE;
 
@@ -114,6 +115,8 @@ enum Command {
         event: InputEvent,
         output: CaptureGeometry,
         late: bool,
+        /// The monitors a tablet's `output` was found among.
+        monitors: Option<Arc<Monitors>>,
     },
     /// Release what the PC holds: the session ended, expired or is on hold.
     Reset,
@@ -486,6 +489,27 @@ impl Injector {
             event,
             output,
             late,
+            monitors: None,
+        });
+    }
+
+    /// [`Self::relay`] for a tablet: only while Windows still has `monitors`
+    /// when it takes the event. Where one was unplugged meanwhile, Windows
+    /// would press on the edge of another.
+    pub(crate) fn relay_over(
+        &self,
+        monitors: Arc<Monitors>,
+        session_id: u32,
+        event: InputEvent,
+        output: CaptureGeometry,
+        late: bool,
+    ) {
+        self.push(Command::Relay {
+            session_id,
+            event,
+            output,
+            late,
+            monitors: Some(monitors),
         });
     }
 
@@ -641,12 +665,17 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     event,
                     output,
                     late,
+                    monitors,
                 } if ours => {
-                    let stale = waited > shared.limits.stale_after;
-                    backlog.stale += u64::from(stale && !late);
-                    sink.relay(session_id, &event, output, late || stale);
-                    if let Some(current) = current.as_mut() {
-                        current.last_output = Some(output);
+                    if monitors.is_some_and(|then| *then != super::monitors()) {
+                        sink.reset();
+                    } else {
+                        let stale = waited > shared.limits.stale_after;
+                        backlog.stale += u64::from(stale && !late);
+                        sink.relay(session_id, &event, output, late || stale);
+                        if let Some(current) = current.as_mut() {
+                            current.last_output = Some(output);
+                        }
                     }
                 }
                 Command::ReleaseAll => {
@@ -819,6 +848,7 @@ mod tests {
                     event: event(kind, phase, id),
                     output: OUTPUT,
                     late: false,
+                    monitors: None,
                 },
                 at,
             );
@@ -879,6 +909,30 @@ mod tests {
             id,
             late: false,
         }
+    }
+
+    /// A tablet's press waits behind a slow call while its monitor goes: it
+    /// must not land on one that is left.
+    #[test]
+    fn a_tablet_event_needs_the_monitors_it_was_mapped_over() {
+        let mut harness = harness(Limits::default());
+        let injector = harness.injector.take().unwrap();
+        let now = Arc::new(crate::input::monitors());
+        let mut gone = (*now).clone();
+        gone.0.push((7, [1920, 0, 3840, 1080]));
+        let press = |monitors: &Arc<Monitors>, id| {
+            let event = event(KIND_MOUSE_ABS, PHASE_BEGAN, id);
+            injector.relay_over(Arc::clone(monitors), 1, event, OUTPUT, false);
+        };
+        press(&now, 1);
+        press(&Arc::new(gone), 2);
+        for _ in 0..4 {
+            let _ = harness.go.send(());
+        }
+        assert!(harness.thread.wait_idle(Duration::from_secs(5)));
+        let calls = harness.calls.lock().clone();
+        let expected = [relayed(KIND_MOUSE_ABS, PHASE_BEGAN, 1), Call::Reset];
+        assert!(calls.ends_with(&expected), "{calls:?}");
     }
 
     /// A refresh can be due between a relay held by Windows and the reset

@@ -42,7 +42,8 @@ pub struct Details {
     /// For example "Windows 11 24H2 (build 26100.2894)".
     pub windows: Option<String>,
     pub graphics: Vec<String>,
-    pub second_screen: bool,
+    /// What the iPad is used as, in the app's English words.
+    pub mode: &'static str,
     pub ipad: Option<Ipad>,
 }
 
@@ -67,11 +68,7 @@ impl Details {
         if !self.graphics.is_empty() {
             lines.push(format!("Graphics: {}", self.graphics.join(", ")));
         }
-        let mode = if self.second_screen {
-            "Second screen"
-        } else {
-            "Mirror"
-        };
+        let mode = self.mode;
         lines.push(match self.ipad {
             Some(ipad) => format!(
                 "Setup: {mode}, {}, iPad {} × {} at {} Hz",
@@ -321,7 +318,7 @@ mod tests {
                 "NVIDIA GeForce RTX 5080".into(),
                 "AMD Radeon(TM) Graphics".into(),
             ],
-            second_screen: true,
+            mode: "Second screen",
             ipad: Some(Ipad {
                 usb: true,
                 screen_px: (2420, 1668),
@@ -366,7 +363,7 @@ mod tests {
              Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"
         );
         let mirror = Details {
-            second_screen: false,
+            mode: "Mirror",
             ipad: None,
             ..details()
         };

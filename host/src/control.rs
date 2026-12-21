@@ -48,6 +48,8 @@ pub struct SharedControl {
     /// The display a graphics tablet maps to. Apart from `capture_target`:
     /// choosing where to draw must not change which screen is shared.
     pub tablet_target: Arc<Mutex<CaptureTarget>>,
+    /// Numbers each mapping the tablet gets, across stream restarts.
+    pub(crate) tablet_mapping: Arc<AtomicU32>,
     pub(crate) tablet_mode: bool,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
@@ -231,6 +233,7 @@ impl SharedControl {
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_requested: Arc::new(AtomicBool::new(false)),
             tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_mapping: Arc::new(AtomicU32::new(0)),
             tablet_mode: false,
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),

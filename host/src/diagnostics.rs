@@ -314,7 +314,8 @@ pub fn note_session_start(session_id: u32, shared: &SharedControl) {
     );
     *SESSION_FALLBACK.lock() = SessionFallback {
         session_id: Some(session_id),
-        mode: Some(Arc::clone(&shared.capture_target)),
+        // A second screen that fails late is no part of a tablet session.
+        mode: (!shared.tablet_mode).then(|| Arc::clone(&shared.capture_target)),
         reason: None,
     };
 }

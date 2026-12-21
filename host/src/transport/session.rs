@@ -2717,6 +2717,9 @@ mod tests {
                 width: 1920,
                 height: 1080,
             });
+            shared
+                .tablet_mapping
+                .store(4, std::sync::atomic::Ordering::SeqCst);
             let config = tablet_config(&shared);
             let mut session = Session::new(10);
             let mut now = Instant::now();
@@ -2734,10 +2737,11 @@ mod tests {
             let ack = pair_ack(&accepted);
             assert_eq!(ack.status, HelloStatus::Ok);
             assert_eq!(ack.host_caps & !HOSTCAP_USB, HOSTCAP_TABLET | HOSTCAP_PEN);
+            // With no stream, the epoch numbers the mapping.
             assert_eq!(
                 ack.stream_config,
                 StreamConfig {
-                    stream_epoch: 11,
+                    stream_epoch: 4,
                     width: 1920,
                     height: 1080,
                     ..Default::default()
@@ -2768,7 +2772,7 @@ mod tests {
                 assert_eq!(
                     heartbeat.stream_config,
                     StreamConfig {
-                        stream_epoch: 11,
+                        stream_epoch: 4,
                         ..Default::default()
                     }
                 );
