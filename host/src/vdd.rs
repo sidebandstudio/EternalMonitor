@@ -32,7 +32,7 @@ pub enum VddTaskHealth {
 /// After a task times out, requests fall back to mirroring at once for this
 /// long instead of each one waiting out the same hung task again.
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
-const STUCK_COOLDOWN: Duration = Duration::from_secs(60);
+pub(crate) const STUCK_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// Why a driver task is requested. The gate throttles the pipeline's own
 /// attempts; cleanup (at startup, at quit and after a panic) always tries
@@ -482,6 +482,13 @@ fn refused(health: VddTaskHealth) -> EnableReport {
         VddTaskHealth::NotResponding => "display task not responding",
         VddTaskHealth::Ok => "display task not run",
     })
+}
+
+/// Task Scheduler can finish these after the host stopped waiting. A
+/// request refused during the cooldown did not start another task.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn enable_may_finish(report: EnableReport) -> bool {
+    report == TaskOutcome::TimedOut.report() || report == TaskOutcome::Queued.report()
 }
 
 /// Why an Enable failed, for its log line's `reason=`: `task_missing` (the
