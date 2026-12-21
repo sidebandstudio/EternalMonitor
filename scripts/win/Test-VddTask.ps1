@@ -20,17 +20,19 @@ function New-Object {
         $folder = [pscustomobject]@{}
         $folder | Add-Member ScriptMethod GetTask {
             param($name)
-            if ($global:EMMissing -contains $name) {
+            if ($global:EMMissing -contains $name -or ($global:EMMissingAfterRun -and $global:EMRan)) {
                 throw [System.Runtime.InteropServices.COMException]::new(
                     'The system cannot find the file specified. (Exception from HRESULT: 0x80070002)', -2147024894)
             }
-            $task = [pscustomobject]@{ Name = $name; Enabled = $true; LastTaskResult = 0
+            $task = [pscustomobject]@{ Name = $name; Enabled = !$global:EMDisabled; LastTaskResult = $global:EMResult
                 Definition = [pscustomobject]@{ Settings = [pscustomobject]@{ AllowDemandStart = $true } } }
             $task | Add-Member ScriptProperty State {
+                if ($global:EMRan) { return $global:EMAfterState }
                 if ($global:EMBusy[$this.Name] -gt 0) { $global:EMBusy[$this.Name]--; 4 } else { 3 }
             }
             $task | Add-Member ScriptMethod Run {
                 param($arguments)
+                $global:EMRan = $true
                 $busy = ($global:EMBusy.Keys | Where-Object { $global:EMBusy[$_] -gt 0 }) -join ','
                 [Console]::Out.WriteLine("RUN $($this.Name) busy=[$busy]")
                 $running = [pscustomobject]@{ State = $global:EMRunState }
@@ -45,11 +47,24 @@ function New-Object {
 }
 '@
 
-function Invoke-Case([hashtable]$busy, [string]$arguments, [string[]]$missing = @(), [int]$runState = 3) {
+function Invoke-Case([hashtable]$busy, [string]$arguments, [string[]]$missing = @(), [int]$runState = 3,
+                     [int]$result = 0, [int]$afterState = 3, [switch]$disabled, [switch]$missingAfterRun) {
     $file = Join-Path $env:TEMP ('em-vdd-task-test-' + [guid]::NewGuid().ToString('N') + '.ps1')
     $busyText = ($busy.GetEnumerator() | ForEach-Object { "'$($_.Key)' = $($_.Value)" }) -join '; '
     $missingText = ($missing | ForEach-Object { "'$_'" }) -join ', '
-    $body = "`$global:EMBusy = @{ $busyText }`n`$global:EMMissing = @($missingText)`n`$global:EMRunState = $runState`n$mock`n& {`n$script`n} $arguments`n"
+    $body = @"
+`$global:EMBusy = @{ $busyText }
+`$global:EMMissing = @($missingText)
+`$global:EMMissingAfterRun = $([int]$missingAfterRun.IsPresent)
+`$global:EMRunState = $runState
+`$global:EMResult = $result
+`$global:EMAfterState = $afterState
+`$global:EMDisabled = $([int]$disabled.IsPresent)
+$mock
+& {
+$script
+} $arguments
+"@
     Set-Content -Path $file -Value $body -Encoding UTF8
     # The child's stderr is expected output here, not a failure of this script.
     $ErrorActionPreference = 'Continue'
@@ -57,6 +72,19 @@ function Invoke-Case([hashtable]$busy, [string]$arguments, [string[]]$missing = 
         $output = & $systemPowerShell -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String
         [pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
     } finally { Remove-Item $file -ErrorAction SilentlyContinue }
+}
+
+# Only a confirmed refusal or a failed task that is now idle returns 2.
+$case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" -disabled
+if ($case.Code -ne 2 -or $case.Output -match 'RUN ' -or $case.Output -notmatch 'cannot be started') {
+    throw "A disabled task was not reported as refused: $($case.Output)"
+}
+foreach ($state in 0, 1, 2, 3, 4) {
+    $case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" -result 1 -afterState $state
+    $expected = if ($state -in @(1,3)) { 2 } else { 1 }
+    if ($case.Code -ne $expected -or $case.Output -notmatch 'VDD task failed: Disable, result=1') {
+        throw "Unexpected failed Disable result for state $state ($($case.Code)): $($case.Output)"
+    }
 }
 
 # A Disable waits for an Enable still running in Task Scheduler, then runs.
@@ -97,10 +125,14 @@ $case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" @('Enable')
 if ($case.Code -ne 0 -or $case.Output -notmatch 'RUN Disable') {
     throw "A missing -After task stopped the requested one: $($case.Output)"
 }
-# A missing requested task still fails, as Missing for the host.
+# The same HRESULT can mean the request never started or we lost its result.
 $case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" @('Disable')
-if ($case.Code -ne 1 -or $case.Output -notmatch '0x80070002' -or $case.Output -match 'RUN') {
-    throw "A missing requested task was not reported: $($case.Output)"
+if ($case.Code -ne 3 -or $case.Output -notmatch '0x80070002' -or $case.Output -match 'RUN') {
+    throw "A missing requested task was not reported before launch ($($case.Code)): $($case.Output)"
+}
+$case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" -missingAfterRun
+if ($case.Code -ne 1 -or $case.Output -notmatch '0x80070002' -or $case.Output -notmatch 'RUN Disable') {
+    throw "A missing result after launch was not left unknown ($($case.Code)): $($case.Output)"
 }
 Write-Output 'VDD task checks passed: waits for the other direction, earlier runs, hung Enable bound, queued instance, no -After, missing tasks'
 

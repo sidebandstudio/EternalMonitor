@@ -1,15 +1,14 @@
 {
   "schema": 1,
   "windows": {
-    "version": "0.3.7",
-    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.7/EternalMonitor-Setup.exe",
-    "sha256": "acada1f209e1a96ec13443e240081ba67454f049020d777d27b87ad4eebf2792",
-    "note": "With the tray enabled, your iPad stays connected when you close the window. Right-click the icon near the clock to switch screens, stop or restart. This update also improves connection reliability."
+    "version": "0.3.8",
+    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.8/EternalMonitor-Setup.exe",
+    "sha256": "2bbbfede96a2ab6bf83ce5b6a35d39b386089daa30e2e22094e3f63e4e13d10a",
+    "note": "Clicking Stop now removes the iPad's virtual monitor even when EternalMonitor stays open. Second screen also starts on PCs where PowerShell is missing from the search path."
   },
   "ipad": {
-    "version": "0.3.6",
-    "build": 1074,
-    "testflight": "https://testflight.apple.com/join/ppc9QfXc",
-    "note": "Reconnects to your PC by itself, says why a stream stopped, and sends diagnostics to EternalMonitor's new support address. Works with Windows 0.3.6, 0.3.5, 0.3.4 and 0.3.3."
+    "version": "0.3.7",
+    "build": 1129,
+    "testflight": "https://testflight.apple.com/join/ppc9QfXc"
   }
 }
