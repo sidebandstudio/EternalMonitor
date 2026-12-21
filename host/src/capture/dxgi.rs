@@ -150,6 +150,11 @@ pub fn run_capture_loop(
     // Capture the target once for this generation so an idle teardown/reopen
     // never silently switches to a pending Settings change without a restart.
     let requested_target = shared.capture_target.lock().clone();
+    // Reconcile once before the idle wait so a stuck second screen is cleaned
+    // up without waiting for an iPad to connect.
+    if reconcile_virtual_display(&requested_target, &shared, generation).is_none() {
+        return Ok(());
+    }
     loop {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
