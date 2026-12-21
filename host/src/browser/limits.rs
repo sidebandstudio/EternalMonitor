@@ -56,8 +56,8 @@ impl Drop for Connection {
 }
 
 /// The browsers waiting to pair, oldest first. Only paired browsers reserve
-/// the viewer; these have a place here instead, and a newcomer takes the
-/// oldest one's when there is no other.
+/// the viewer; these have a place here instead. When there is no other, a
+/// newcomer takes the oldest one's that has not sent its login yet.
 #[derive(Default)]
 pub(super) struct Waiting(Mutex<Places>);
 
@@ -70,6 +70,7 @@ struct Places {
 struct Place {
     id: u64,
     from: IpAddr,
+    logging_in: bool,
     /// Dropped with the place, which tells its browser's ticket.
     _held: oneshot::Sender<()>,
 }
@@ -82,14 +83,18 @@ pub(super) struct Ticket {
 }
 
 impl Waiting {
-    pub fn admit(self: &Arc<Self>, from: IpAddr) -> Ticket {
+    /// None while everyone it could replace is logging in, which takes a
+    /// moment.
+    pub fn admit(self: &Arc<Self>, from: IpAddr) -> Option<Ticket> {
         let mut places = self.0.lock();
         let each = places.taken.iter().filter(|place| place.from == from);
-        if each.count() >= WAITING_EACH {
-            let own = places.taken.iter().position(|place| place.from == from);
-            own.and_then(|oldest| places.taken.remove(oldest));
-        } else if places.taken.len() >= WAITING {
-            places.taken.pop_front();
+        let own_full = each.count() >= WAITING_EACH;
+        if own_full || places.taken.len() >= WAITING {
+            let oldest = places
+                .taken
+                .iter()
+                .position(|place| !place.logging_in && (!own_full || place.from == from))?;
+            places.taken.remove(oldest);
         }
         places.last_id += 1;
         let id = places.last_id;
@@ -97,13 +102,14 @@ impl Waiting {
         places.taken.push_back(Place {
             id,
             from,
+            logging_in: false,
             _held: held,
         });
-        Ticket {
+        Some(Ticket {
             id,
             waiting: Arc::clone(self),
             lost,
-        }
+        })
     }
 }
 
@@ -111,6 +117,14 @@ impl Ticket {
     /// Returns once a newer browser has taken this place.
     pub async fn lost(&mut self) {
         let _ = (&mut self.lost).await;
+    }
+
+    /// The login has arrived: the place is this browser's until it is
+    /// answered. False if a newer one just took it.
+    pub fn logging_in(&self) -> bool {
+        let mut places = self.waiting.0.lock();
+        let place = places.taken.iter_mut().find(|place| place.id == self.id);
+        place.map(|place| place.logging_in = true).is_some()
     }
 }
 
@@ -158,23 +172,32 @@ mod tests {
     #[test]
     fn a_newer_browser_takes_the_place_of_the_oldest_from_its_address() {
         let waiting = Arc::new(Waiting::default());
-        let mut other = waiting.admit(ip(9));
-        let mut first = waiting.admit(ip(1));
-        let mut second = waiting.admit(ip(1));
-        let mut third = waiting.admit(ip(1));
-        assert!(lost(&mut first));
+        let mut other = waiting.admit(ip(9)).unwrap();
+        let mut first = waiting.admit(ip(1)).unwrap();
+        let mut second = waiting.admit(ip(1)).unwrap();
+        let mut third = waiting.admit(ip(1)).unwrap();
+        assert!(lost(&mut first) && !first.logging_in());
         assert!(!lost(&mut second) && !lost(&mut third) && !lost(&mut other));
         drop(second);
-        let _fourth = waiting.admit(ip(1));
+        let mut fourth = waiting.admit(ip(1)).unwrap();
         assert!(!lost(&mut third), "a place given back is free");
+        // One that is logging in keeps its place; the other gives way.
+        assert!(third.logging_in());
+        let fifth = waiting.admit(ip(1)).unwrap();
+        assert!(!lost(&mut third) && lost(&mut fourth));
+        assert!(fifth.logging_in());
+        assert!(waiting.admit(ip(1)).is_none(), "for a moment");
+        assert!(waiting.admit(ip(2)).is_some());
     }
 
     #[test]
     fn a_newcomer_always_finds_a_place() {
         let waiting = Arc::new(Waiting::default());
-        let mut tickets: Vec<_> = (0..WAITING as u8).map(|n| waiting.admit(ip(n))).collect();
+        let mut tickets: Vec<_> = (0..WAITING as u8)
+            .map(|n| waiting.admit(ip(n)).unwrap())
+            .collect();
         assert!(!tickets.iter_mut().any(lost));
-        let mut newcomer = waiting.admit(ip(200));
+        let mut newcomer = waiting.admit(ip(200)).unwrap();
         assert!(!lost(&mut newcomer));
         assert!(lost(&mut tickets[0]));
         assert!(!tickets[1..].iter_mut().any(lost));

@@ -230,8 +230,13 @@ async function main() {
     await page.click('#start');
     await until('failed to reach it', async () => (await status(page)).includes('Could not reach'));
     check(true, 'so is a host that is not there');
-    // The host is gone by now, which each browser puts in its own words.
-    const unexpected = problems.filter(problem => !/ERR_CONNECTION_REFUSED|Failed to fetch|Load failed|NetworkError|connection|^JSHandle@object$/i.test(problem));
+    // The host is gone by now, which each browser puts in its own words, and
+    // Playwright takes WebKit's screenshots with a style the page's policy refuses.
+    const expected = [
+      /ERR_CONNECTION_REFUSED|Failed to fetch|Load failed|NetworkError|connect to the server|^JSHandle@object$/i,
+      ...(SHOTS ? [/Refused to apply a stylesheet/] : []),
+    ];
+    const unexpected = problems.filter(problem => !expected.some(known => known.test(problem)));
     check(unexpected.length === 0, 'no errors on the page', unexpected);
   } catch (error) {
     check(false, String(error));

@@ -10,8 +10,8 @@ const WORD_EVERY = 1000;
 export class Connection {
   // `events`: ready({saved}), picture(track), sound(track), input(open),
   // interrupted(true or false), ended(reason). A reason is one of the PC's
-  // codes, or "lost", "timeout", "unsupported", "offline" or "left". Nothing
-  // comes after it.
+  // codes, or "lost", "timeout", "unsupported", "crowded", "offline" or
+  // "left". Nothing comes after it.
   constructor(events) {
     this.events = events;
     this.over = false;
@@ -48,8 +48,7 @@ export class Connection {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({sdp: peer.localDescription.sdp}),
       });
-      if (response.status === 406) return this.end('unsupported');
-      if (!response.ok) return this.end('bad_request');
+      if (!response.ok) return this.end({406: 'unsupported', 503: 'crowded'}[response.status] || 'bad_request');
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
       if (!this.over) await peer.setRemoteDescription(await response.json());
     } catch (error) {

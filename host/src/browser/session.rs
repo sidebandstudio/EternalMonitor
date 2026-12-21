@@ -65,11 +65,19 @@ pub(super) async fn run(
     shared: SharedControl,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let entered = tokio::select! {
+    let login = tokio::select! {
         biased;
-        _ = shutdown.changed() => Ok(None),
-        _ = ticket.lost() => Ok(None),
-        entered = enter(&mut peer, &shared) => entered,
+        _ = shutdown.changed() => None,
+        _ = ticket.lost() => None,
+        login = hear_login(&mut peer) => login.filter(|_| ticket.logging_in()),
+    };
+    let entered = match login {
+        None => Ok(None),
+        Some(login) => tokio::select! {
+            biased;
+            _ = shutdown.changed() => Ok(None),
+            entered = enter(&mut peer, &shared, &login) => entered,
+        },
     };
     // Paired, or turned away: either way its place is free.
     drop(ticket);
@@ -103,9 +111,8 @@ pub(super) async fn run(
     peer.close(linger).await;
 }
 
-/// Waits for the login and asks the session to let the browser in. None if
-/// the browser left or never logged in.
-async fn enter(peer: &mut Peer, shared: &SharedControl) -> Result<Option<Viewer>, Refusal> {
+/// The page's login. None if the browser left or never sent it.
+async fn hear_login(peer: &mut Peer) -> Option<Vec<u8>> {
     let login = timeout(LOGIN_LIMIT, async {
         loop {
             match peer.next().await {
@@ -115,10 +122,16 @@ async fn enter(peer: &mut Peer, shared: &SharedControl) -> Result<Option<Viewer>
             }
         }
     });
-    let Ok(Some(login)) = login.await else {
-        return Ok(None);
-    };
-    let mut login: Login = serde_json::from_slice(&login).map_err(|_| Refusal::BadRequest)?;
+    login.await.ok().flatten()
+}
+
+/// Asks the session to let the browser in. None if the browser left.
+async fn enter(
+    peer: &mut Peer,
+    shared: &SharedControl,
+    login: &[u8],
+) -> Result<Option<Viewer>, Refusal> {
+    let mut login: Login = serde_json::from_slice(login).map_err(|_| Refusal::BadRequest)?;
     login.audio &= peer.has_audio();
     let token = shared.pairing.lock().ack_token();
     let attempt = login.attempt(&token, shared.effective_fps())?;

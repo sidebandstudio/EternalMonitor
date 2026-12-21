@@ -28,6 +28,7 @@ const WORDS = {
   powering_off: 'The PC is shutting down.',
   timeout: 'The PC did not answer in time. Try again.',
   unsupported: "This browser can't play the PC's H.264 video. Try another one.",
+  crowded: 'Other browsers are connecting too. Try again in a moment.',
   offline: 'Could not reach the PC.',
   lost: 'The connection was lost. Connect again.',
   left: 'Disconnected.',

@@ -231,7 +231,9 @@ impl Server {
         let IpAddr::V4(local) = ends.local.ip() else {
             return plain(StatusCode::BAD_REQUEST, "Connect over IPv4.");
         };
-        let ticket = self.waiting.admit(ends.from);
+        let Some(ticket) = self.waiting.admit(ends.from) else {
+            return plain(StatusCode::SERVICE_UNAVAILABLE, "Try again in a moment.");
+        };
         let (peer, answer) = match Peer::answer(&sdp, local) {
             Ok(answered) => answered,
             Err(OfferError::NoH264) => {
