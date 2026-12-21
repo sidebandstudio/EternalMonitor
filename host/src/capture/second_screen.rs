@@ -2269,6 +2269,11 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     } else {
         driver.prepare(&outputs);
     }
+    // Writing the driver's settings can outlast a Stop or a mode
+    // change. Avoid enabling a display just to turn it off again.
+    if !selected() {
+        return;
+    }
     let before: Vec<String> = outputs
         .into_iter()
         .map(|output| output.device_name)
@@ -5125,6 +5130,27 @@ mod tests {
         });
         *shared.vdd_worker.thread.lock() = Some(handle);
         (entered, go, toggles)
+    }
+
+    #[test]
+    fn stopping_while_the_driver_prepares_never_enables_the_display() {
+        let shared = second_screen_selected();
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+        let (entered, go, toggles) = spawn_gated_worker(&shared, true, false);
+        send(&shared, Command::Attach);
+        assert_eq!(entered.recv_timeout(Duration::from_secs(5)), Ok("prepare"));
+        shared.stop();
+        stream_stopped(&shared);
+        go.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shared.second_screen.lock().attaching && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!shared.second_screen.lock().attaching);
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
+        assert!(toggles.lock().is_empty());
+        shut_down(&shared);
     }
 
     /// Review round 2, defect 3: quitting turned the display off while the
