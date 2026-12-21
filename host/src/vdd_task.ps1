@@ -1,7 +1,8 @@
 param([string]$Task, [string]$After)
 $ErrorActionPreference = 'Stop'
-# Exit 2 means this request failed with the task disabled or ready. A
-# timeout, a missing response or an unknown state leaves the outcome open.
+# Exit 2 means this request failed with the task disabled or ready.
+# Exit 3 means the requested task was missing before we could start it.
+# A timeout, a missing result or an unknown state leaves the outcome open.
 $failureCode = 1
 try {
     $service = New-Object -ComObject Schedule.Service
@@ -26,13 +27,22 @@ try {
     # started it) or in progress (the toggle itself did not finish).
     $stateNames = @{ 2 = 'queued'; 4 = 'in progress' }
     $deadline = (Get-Date).AddSeconds(10)
+    $folder = $service.GetFolder('\')
+    # The requested task is last. Run the same registration we found idle.
     foreach ($name in $waitFor) {
-        while (($state = $service.GetFolder('\').GetTask($name).State) -in @(2,4)) {
+        while ($true) {
+            try { $registered = $folder.GetTask($name) } catch {
+                if ($name -eq $Task -and $_.Exception.GetBaseException().HResult -eq -2147024894) {
+                    $failureCode = 3
+                }
+                throw
+            }
+            $state = $registered.State
+            if ($state -notin @(2,4)) { break }
             if ((Get-Date) -gt $deadline) { throw "Previous VDD task timed out: $name ($($stateNames[[int]$state]))" }
             Start-Sleep -Milliseconds 50
         }
     }
-    $registered = $service.GetFolder('\').GetTask($Task)
     if (!$registered.Enabled -or !$registered.Definition.Settings.AllowDemandStart) {
         if ($registered.State -in @(1,3)) { $failureCode = 2 }
         throw "VDD task cannot be started: $Task"

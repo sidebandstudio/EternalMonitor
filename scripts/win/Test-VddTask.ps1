@@ -20,7 +20,7 @@ function New-Object {
         $folder = [pscustomobject]@{}
         $folder | Add-Member ScriptMethod GetTask {
             param($name)
-            if ($global:EMMissing -contains $name) {
+            if ($global:EMMissing -contains $name -or ($global:EMMissingAfterRun -and $global:EMRan)) {
                 throw [System.Runtime.InteropServices.COMException]::new(
                     'The system cannot find the file specified. (Exception from HRESULT: 0x80070002)', -2147024894)
             }
@@ -48,13 +48,14 @@ function New-Object {
 '@
 
 function Invoke-Case([hashtable]$busy, [string]$arguments, [string[]]$missing = @(), [int]$runState = 3,
-                     [int]$result = 0, [int]$afterState = 3, [switch]$disabled) {
+                     [int]$result = 0, [int]$afterState = 3, [switch]$disabled, [switch]$missingAfterRun) {
     $file = Join-Path $env:TEMP ('em-vdd-task-test-' + [guid]::NewGuid().ToString('N') + '.ps1')
     $busyText = ($busy.GetEnumerator() | ForEach-Object { "'$($_.Key)' = $($_.Value)" }) -join '; '
     $missingText = ($missing | ForEach-Object { "'$_'" }) -join ', '
     $body = @"
 `$global:EMBusy = @{ $busyText }
 `$global:EMMissing = @($missingText)
+`$global:EMMissingAfterRun = $([int]$missingAfterRun.IsPresent)
 `$global:EMRunState = $runState
 `$global:EMResult = $result
 `$global:EMAfterState = $afterState
@@ -124,10 +125,14 @@ $case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" @('Enable')
 if ($case.Code -ne 0 -or $case.Output -notmatch 'RUN Disable') {
     throw "A missing -After task stopped the requested one: $($case.Output)"
 }
-# A missing requested task still fails, as Missing for the host.
+# The same HRESULT can mean the request never started or we lost its result.
 $case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" @('Disable')
-if ($case.Code -ne 1 -or $case.Output -notmatch '0x80070002' -or $case.Output -match 'RUN') {
-    throw "A missing requested task was not reported: $($case.Output)"
+if ($case.Code -ne 3 -or $case.Output -notmatch '0x80070002' -or $case.Output -match 'RUN') {
+    throw "A missing requested task was not reported before launch ($($case.Code)): $($case.Output)"
+}
+$case = Invoke-Case @{} "-Task 'Disable' -After 'Enable'" -missingAfterRun
+if ($case.Code -ne 1 -or $case.Output -notmatch '0x80070002' -or $case.Output -notmatch 'RUN Disable') {
+    throw "A missing result after launch was not left unknown ($($case.Code)): $($case.Output)"
 }
 Write-Output 'VDD task checks passed: waits for the other direction, earlier runs, hung Enable bound, queued instance, no -After, missing tasks'
 

@@ -60,6 +60,8 @@ enum TaskOutcome {
     TimedOut,
     Queued,
     Missing,
+    /// The requested registration was missing before Task Scheduler's Run.
+    MissingBeforeRun,
     /// This request was refused before launch, or the Disable task
     /// finished and reported an error. It cannot turn the display off later.
     Rejected,
@@ -80,8 +82,19 @@ impl TaskOutcome {
             Self::Rejected | Self::Failed(None) => Err("display task failed"),
             Self::TimedOut => Err("display task timed out"),
             Self::Queued => Err("display task queued"),
-            Self::Missing => Err("display tasks missing"),
+            Self::Missing | Self::MissingBeforeRun => Err("display tasks missing"),
             Self::Done => Err("display task finished"),
+        }
+    }
+
+    fn from_failure(task: &str, code: Option<i32>, stderr: &str) -> Self {
+        match (task, code) {
+            // vdd_task.ps1 found the task disabled or idle after a failure.
+            // On Enable keep the device-specific failure from stderr.
+            (TASK_DISABLE, Some(2)) => Self::Rejected,
+            // A missing result *after* Run can have the same HRESULT.
+            (_, Some(3)) => Self::MissingBeforeRun,
+            _ => Self::from_stderr(stderr),
         }
     }
 
@@ -163,7 +176,12 @@ impl TaskGate {
 
     fn after(&mut self, enabled: bool, outcome: TaskOutcome, now: Instant) {
         self.known_enabled = None;
-        if enabled && outcome != TaskOutcome::Missing {
+        if enabled
+            && !matches!(
+                outcome,
+                TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
+            )
+        {
             self.enable_ran = true;
         }
         if !enabled && outcome == TaskOutcome::Done {
@@ -179,7 +197,9 @@ impl TaskGate {
                 self.health = VddTaskHealth::NotResponding;
                 self.stuck = Some((now, enabled));
             }
-            TaskOutcome::Missing => self.health = VddTaskHealth::TasksMissing,
+            TaskOutcome::Missing | TaskOutcome::MissingBeforeRun => {
+                self.health = VddTaskHealth::TasksMissing
+            }
             TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
         }
     }
@@ -243,6 +263,7 @@ impl DriverTasks {
             idle && already_off()
         };
         self.set_enabled_unless(false, Purpose::Cleanup, || {}, on_turn, skip, run)
+            .is_ok()
     }
 
     #[cfg(test)]
@@ -254,6 +275,7 @@ impl DriverTasks {
         run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
     ) -> bool {
         self.set_enabled_on_turn(enabled, purpose, progress, || {}, run)
+            .is_ok()
     }
 
     /// As `set_enabled`, calling `on_turn` once this request holds the turn:
@@ -265,11 +287,11 @@ impl DriverTasks {
         progress: impl FnMut(),
         on_turn: impl FnOnce(),
         run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
-    ) -> bool {
+    ) -> Result<(), TaskFailure> {
         self.set_enabled_unless(enabled, purpose, progress, on_turn, || false, run)
     }
 
-    /// As `set_enabled_on_turn`, returning true without running or recording
+    /// As `set_enabled_on_turn`, succeeding without running or recording
     /// anything when `skip`, asked on the turn, says so.
     fn set_enabled_unless(
         &self,
@@ -279,7 +301,7 @@ impl DriverTasks {
         on_turn: impl FnOnce(),
         skip: impl FnOnce() -> bool,
         run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
-    ) -> bool {
+    ) -> Result<(), TaskFailure> {
         use std::sync::atomic::Ordering::SeqCst;
         struct Pending<'a>(Option<&'a std::sync::atomic::AtomicUsize>);
         impl Drop for Pending<'_> {
@@ -294,7 +316,7 @@ impl DriverTasks {
                 tracing::debug!("A Disable is already pending; not waiting for it");
                 // The other request can still fail. Only a confirmed
                 // Disable lets the caller forget the display.
-                return false;
+                return Err(TaskFailure::Unknown);
             }
             self.disabling.fetch_add(1, SeqCst);
         }
@@ -307,23 +329,33 @@ impl DriverTasks {
         };
         on_turn();
         if skip() {
-            return true;
+            return Ok(());
         }
-        // The gate guard ends with this statement. Logging below reads the
-        // health through the same mutex, which deadlocked when the guard
-        // lived through the whole match.
-        let decision = self.gate.lock().before(enabled, purpose, Instant::now());
+        let (decision, health) = {
+            let gate = self.gate.lock();
+            (gate.before(enabled, purpose, Instant::now()), gate.health)
+        };
         match decision {
-            Gate::AlreadyDone => return true,
+            Gate::AlreadyDone => return Ok(()),
             Gate::Refuse => {
-                tracing::debug!(enabled, health = ?self.health(), "Skipping VDD task");
-                return false;
+                tracing::debug!(enabled, ?health, "Skipping VDD task");
+                // A retry skipped for a missing registration didn't launch.
+                // A cooldown can still have work pending in Task Scheduler.
+                return Err(if health == VddTaskHealth::TasksMissing {
+                    TaskFailure::Rejected
+                } else {
+                    TaskFailure::Unknown
+                });
             }
             Gate::Run => {}
         }
         let outcome = run(enabled, &mut progress);
         self.gate.lock().after(enabled, outcome, Instant::now());
-        outcome == TaskOutcome::Done
+        match outcome {
+            TaskOutcome::Done => Ok(()),
+            TaskOutcome::Rejected | TaskOutcome::MissingBeforeRun => Err(TaskFailure::Rejected),
+            _ => Err(TaskFailure::Unknown),
+        }
     }
 }
 
@@ -445,13 +477,7 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
                 stdout = %String::from_utf8_lossy(&out.stdout).trim_end(),
                 "VDD scheduled task failed"
             );
-            // vdd_task.ps1 reserves exit 2 for a failed, idle task. Enable
-            // still reports the device-specific failure from stderr.
-            if task == TASK_DISABLE && out.status.code() == Some(2) {
-                TaskOutcome::Rejected
-            } else {
-                TaskOutcome::from_stderr(&stderr)
-            }
+            TaskOutcome::from_failure(task, out.status.code(), &stderr)
         }
         Err(error) => {
             warn!(task, error = %error, "Failed to read the VDD task result");
@@ -497,15 +523,13 @@ pub(crate) enum TaskFailure {
 
 #[cfg(windows)]
 pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
-    let mut ran = None;
-    if request(false, Purpose::Attempt, || {}, &mut ran) {
-        Ok(())
-    } else if ran == Some(TaskOutcome::Rejected) {
-        Err(TaskFailure::Rejected)
-    } else {
-        // Includes a duplicate that returned while a different Disable ran.
-        Err(TaskFailure::Unknown)
-    }
+    TASKS.set_enabled_on_turn(
+        false,
+        Purpose::Attempt,
+        || {},
+        || {},
+        |enabled, progress| run_on_turn(enabled, Purpose::Attempt, progress),
+    )
 }
 
 /// Why an Enable the gate did not run failed.
@@ -571,11 +595,13 @@ fn request_on_turn(
 ) -> bool {
     #[cfg(windows)]
     {
-        TASKS.set_enabled_on_turn(enabled, purpose, progress, on_turn, |enabled, progress| {
-            let outcome = run_on_turn(enabled, purpose, progress);
-            *ran = Some(outcome);
-            outcome
-        })
+        TASKS
+            .set_enabled_on_turn(enabled, purpose, progress, on_turn, |enabled, progress| {
+                let outcome = run_on_turn(enabled, purpose, progress);
+                *ran = Some(outcome);
+                outcome
+            })
+            .is_ok()
     }
     #[cfg(not(windows))]
     {
@@ -1228,6 +1254,61 @@ mod tests {
         gate.after(true, TaskOutcome::Done, now);
         gate.after(false, TaskOutcome::Failed(None), now);
         assert_eq!(gate.before(false, Purpose::Cleanup, now), Gate::Run);
+    }
+
+    #[test]
+    fn a_missing_disable_registration_and_a_missing_result_have_different_outcomes() {
+        let missing = "Exception from HRESULT: 0x80070002";
+        for (code, expected) in [(3, TaskFailure::Rejected), (1, TaskFailure::Unknown)] {
+            let tasks = DriverTasks::new();
+            let result = tasks.set_enabled_on_turn(
+                false,
+                Purpose::Attempt,
+                || {},
+                || {},
+                |_, _| TaskOutcome::from_failure(TASK_DISABLE, Some(code), missing),
+            );
+            assert_eq!(result, Err(expected));
+            assert_eq!(tasks.health(), VddTaskHealth::TasksMissing);
+            // The worker remembers any unknown result across a refused retry.
+            let retry = || {
+                tasks.set_enabled_on_turn(
+                    false,
+                    Purpose::Attempt,
+                    || {},
+                    || {},
+                    |_, _| panic!("the gate should skip missing tasks"),
+                )
+            };
+            assert_eq!(retry(), Err(TaskFailure::Rejected));
+            // Another Disable in flight takes precedence over cached health.
+            tasks
+                .disabling
+                .store(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(retry(), Err(TaskFailure::Unknown));
+        }
+        assert_eq!(
+            TaskOutcome::from_failure(TASK_ENABLE, Some(3), missing).report(),
+            Err("display tasks missing")
+        );
+    }
+
+    #[test]
+    fn a_disable_timeout_and_its_cooldown_leave_cleanup_unconfirmed() {
+        let tasks = DriverTasks::new();
+        for attempt in 0..2 {
+            let result = tasks.set_enabled_on_turn(
+                false,
+                Purpose::Attempt,
+                || {},
+                || {},
+                |_, _| {
+                    assert_eq!(attempt, 0, "ran during cooldown");
+                    TaskOutcome::TimedOut
+                },
+            );
+            assert_eq!(result, Err(TaskFailure::Unknown));
+        }
     }
 
     #[test]
