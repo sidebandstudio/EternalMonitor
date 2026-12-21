@@ -240,6 +240,49 @@ fn summary(nonce: u32) -> String {
     }
 }
 
+/// Stop leaves the app open, but there is no transport left to check the
+/// reconnect deadline. The worker must see a Disable without Start or Quit.
+#[test]
+fn stop_releases_the_second_screen_without_another_transport_tick() {
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("stop-second-screen");
+    let display = FakeDisplay::new(Some(Duration::ZERO), Duration::from_secs(30));
+    let host = Host::start(&display, &memory, SystemTime::now());
+    let mut receiver = host.connect(0x5707_4001);
+    watch(&mut receiver, Duration::from_secs(30), |pictures| {
+        !pictures.is_empty()
+            && CURRENT_GENERATION.load(Ordering::SeqCst) != host.generation
+            && host.status() == VddStatus::Active
+    });
+    assert_eq!(display.toggles().len(), 1);
+    // Pass the driver's minimum gap between changes, not the host's grace.
+    display.advance(Duration::from_secs(12));
+    host.supervisor_tx.send(SupervisorCommand::Stop).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while display.toggles().len() < 2 || host.status() != VddStatus::WaitingForClient {
+        assert!(
+            Instant::now() < deadline,
+            "Stop left the display {:?}, toggles {:?}",
+            host.status(),
+            display.toggles()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!host.shared.client_connected());
+    assert!(!host.shared.running.load(Ordering::SeqCst));
+    assert_eq!(
+        display
+            .toggles()
+            .iter()
+            .map(|&(_, on)| on)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
 /// A 0.3.2 iPad gave up 10 s after its HELLO2 without a picture, and over
 /// USB it was dialled again a second later; 0.3.2 restarted the stream for
 /// each connection and held video back until the display attached. Here the

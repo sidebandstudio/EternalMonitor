@@ -689,8 +689,7 @@ impl State {
         desktop_away()
     }
 
-    /// Whether a capture generation with no viewer should leave an attached
-    /// display on: only the grace period's end turns it off.
+    /// Whether a capture restart with no viewer is still in the reconnect grace.
     #[cfg(any(windows, test, debug_assertions))]
     pub(crate) fn keep_without_viewer(&self) -> bool {
         !self.release_requested
@@ -704,7 +703,6 @@ impl State {
     /// The display is turned off and on: a proof started for it before is
     /// not judged while it is off. Its picture is proved afresh once it is
     /// back.
-    #[cfg(any(windows, test, debug_assertions))]
     fn forget_proof(&mut self) {
         self.proving = None;
         self.proving_output = None;
@@ -1665,8 +1663,6 @@ pub(crate) enum Command {
     Attach,
     /// Turn off the display this host turned on, unless a start claimed it
     /// again since.
-    #[cfg_attr(not(any(windows, test, debug_assertions)), allow(dead_code))]
-    // Sent by capture's reconcile.
     Release,
     /// The display showed no picture, for this reason: log how Windows sees
     /// it while it is still on, then release it.
@@ -1703,6 +1699,27 @@ pub(crate) struct Worker {
 struct Queue {
     commands: VecDeque<Command>,
     quitting: bool,
+}
+
+/// Stop and a terminal pipeline failure leave the app running without a
+/// transport. Hand even a pending start to the same worker that owns it.
+/// A fresh Start can still claim the display before the worker turns it off.
+pub(crate) fn stream_stopped(shared: &SharedControl) {
+    let attaching = {
+        let mut status = shared.vdd_status.lock();
+        let mut state = shared.second_screen.lock();
+        if *status == VddStatus::Active {
+            *status = VddStatus::WaitingForClient;
+        }
+        state.viewer_left_at = None;
+        state.switch_pending = false;
+        state.kept_met = false;
+        state.forget_proof();
+        state.attaching
+    };
+    if attaching || shared.vdd_output.lock().is_some() {
+        send(shared, Command::Release);
+    }
 }
 
 /// Ask the worker to change the display. Returns at once.
@@ -2135,13 +2152,16 @@ fn identified_output(
 }
 
 /// Turn the display on, wait for it to attach, and record the result. A
-/// viewer leaving does not cancel it; a change of mode or quitting does.
+/// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Duration) {
     let _exit = AttachExit(shared);
-    let selected =
-        || *shared.capture_target.lock() == CaptureTarget::VirtualExtended && !quitting(shared);
+    let selected = || {
+        *shared.capture_target.lock() == CaptureTarget::VirtualExtended
+            && !quitting(shared)
+            && !ending_queued(shared)
+    };
     if !selected() {
         return;
     }
@@ -2346,10 +2366,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             info!("Quitting while the virtual display started — the quit turns it off");
         }
         AttachResult::Cancelled => {
-            // The user chose another mode while the display came up. Nothing
-            // records it as ours, so turn it off, after the gap like every
-            // change: the mirror is already streaming.
-            info!("Display mode changed while the virtual display started — turning it off");
+            // A stop or mode change interrupted the start before the
+            // display was recorded as ours. The queued release can't see it.
+            info!("Virtual display start cancelled — turning it off");
             let waited = driver.now().duration_since(waiting_since);
             if super::snapshot_cancelled_attach(waited, &shared.vdd_worker.cancelled_snapshot) {
                 driver.report(Failure::Cancelled(waited));
@@ -2779,6 +2798,12 @@ pub(crate) fn release(shared: &SharedControl, driver: &impl Driver) {
     }
     driver.set_enabled(false);
     *shared.vdd_output.lock() = None;
+    // A start already setting the mode can publish Active after Stop
+    // queued this release. Preserve a new claim and any failure notice.
+    let mut status = shared.vdd_status.lock();
+    if *status == VddStatus::Active {
+        *status = VddStatus::WaitingForClient;
+    }
     shared.second_screen.lock().note_toggle(driver.now());
     info!("Virtual display turned off");
 }
@@ -5186,6 +5211,86 @@ mod tests {
         release(&shared, &driver);
         assert_eq!(*driver.toggles.borrow(), vec![(Duration::ZERO, false)]);
         assert_eq!(*shared.vdd_output.lock(), None);
+    }
+
+    #[test]
+    fn only_stops_that_need_a_manual_start_release_the_display() {
+        use crate::supervisor::{finish_pipeline_effect, Effect, Stage, SupervisorState};
+        let now = Instant::now();
+        for (effect, state, release) in [
+            (Effect::StopPipeline, SupervisorState::Stopped, true),
+            (
+                Effect::StopPipeline,
+                SupervisorState::Failed {
+                    reason: "repeated failure".into(),
+                    stage: Stage::Encoder,
+                },
+                true,
+            ),
+            (
+                Effect::StopPipeline,
+                SupervisorState::BackingOff {
+                    until: now,
+                    attempt: 1,
+                },
+                false,
+            ),
+            (
+                Effect::StopPipeline,
+                SupervisorState::WaitingForPort { next_check: now },
+                false,
+            ),
+            (
+                Effect::Restart,
+                SupervisorState::Running { generation: 1 },
+                false,
+            ),
+        ] {
+            let shared = second_screen_selected();
+            connect_viewer(&shared);
+            note_attached(&shared, "virtual".into());
+            start_proving(&shared, 1, now);
+            finish_pipeline_effect(&effect, &state, &shared, &Mutex::default(), &mut None, 1);
+            let driver = FakeDriver::new(Duration::ZERO, None, &|_| {});
+            run(&shared, &driver, ATTACH_TIMEOUT, false);
+            assert_eq!(shared.vdd_output.lock().is_none(), release, "{state:?}");
+            assert_eq!(proving(&shared), !release, "{state:?}");
+            if release {
+                assert_eq!(*driver.toggles.borrow(), [(Duration::ZERO, false)]);
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
+            } else {
+                assert!(driver.toggles.borrow().is_empty(), "{state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stop_while_attaching_or_setting_the_mode_turns_off_the_display_once() {
+        for delay in [Duration::ZERO, secs(25.0)] {
+            let shared = second_screen_selected();
+            connect_viewer(&shared);
+            assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
+            send(&shared, Command::Attach);
+            let stop = Once::at(secs(3.0));
+            let on_sleep = |elapsed| {
+                stop.run(elapsed, || {
+                    disconnect(&shared);
+                    shared.stop();
+                    stream_stopped(&shared);
+                })
+            };
+            let mut driver = FakeDriver::new(secs(2.0), Some(delay), &on_sleep);
+            driver.settle_takes = secs(3.0);
+            run(&shared, &driver, ATTACH_TIMEOUT, false);
+            assert!(stop.done.get());
+            assert_eq!(
+                *driver.toggles.borrow(),
+                [(secs(2.0), true), (secs(2.0) + MIN_TOGGLE_GAP, false),]
+            );
+            assert!(shared.vdd_output.lock().is_none());
+            assert_eq!(*shared.vdd_status.lock(), VddStatus::WaitingForClient);
+            assert_eq!(remembered_failure(&shared), None);
+        }
     }
 
     /// The grace period's end, through a capture generation and the worker:
