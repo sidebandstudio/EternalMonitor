@@ -201,8 +201,8 @@ struct DriverTasks {
     serial: parking_lot::Mutex<()>,
     gate: parking_lot::Mutex<TaskGate>,
     /// Disables running or waiting for their turn. A pipeline's own Disable
-    /// does not queue behind one: the display ends up off either way, and
-    /// a Mirror stream need not wait for it to show its first frame.
+    /// does not queue behind one. The display worker keeps the cleanup
+    /// pending without delaying the Mirror stream's first frame.
     disabling: std::sync::atomic::AtomicUsize,
 }
 
@@ -289,7 +289,9 @@ impl DriverTasks {
         if !enabled {
             if purpose == Purpose::Attempt && self.disabling.load(SeqCst) > 0 {
                 tracing::debug!("A Disable is already pending; not waiting for it");
-                return true;
+                // The other request can still fail. Only a confirmed
+                // Disable lets the caller forget the display.
+                return false;
             }
             self.disabling.fetch_add(1, SeqCst);
         }
@@ -1450,11 +1452,11 @@ mod tests {
             })
         };
         started_rx.recv().unwrap();
-        // The Mirror pipeline's Disable returns at once and runs nothing.
+        // Return without waiting or claiming the unknown result as success.
         assert_eq!(
             returns_within(&tasks, false, Purpose::Attempt, Arc::clone(&runs)),
-            Some(true),
-            "the pipeline waited behind the startup Disable"
+            Some(false),
+            "the pipeline waited for or assumed success of the startup Disable"
         );
         // An Enable still waits its turn, then runs after the Disable.
         let (enable_tx, enable_rx) = channel();

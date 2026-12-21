@@ -81,6 +81,9 @@ between **Mirror my screen** and **Second screen**, or to restart the stream.
 - **Quit** exits EternalMonitor. To exit every time you close the window,
   turn off **Keep running in the system tray** in **Settings**.
 
+If Windows still shows an extra monitor after you stop, choose **Quit** from
+the tray and reopen EternalMonitor. Both actions retry display cleanup.
+
 To open it later, use the desktop shortcut or search for **EternalMonitor** in
 the Start menu. To have it open whenever you sign in to Windows, go to
 **Settings** in the EternalMonitor window and turn on **Start with Windows**.
