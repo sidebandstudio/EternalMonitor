@@ -288,7 +288,7 @@ struct ControlPanel: View, Equatable {
     }
 
     private func footLabel(_ title: String, _ color: Color) -> some View {
-        Text(title)
+        ButtonText { Text(title) }
             .font(.app(16, .medium, relativeTo: .callout))
             .foregroundStyle(color)
             .padding(.horizontal, 17)
@@ -359,7 +359,7 @@ struct ControlPanel: View, Equatable {
 
     private var done: some View {
         Button { act(.done) } label: {
-            Text(L("Done")).font(.app(16, .medium, relativeTo: .callout)).padding(.horizontal, 17).frame(minHeight: 46)
+            footLabel(L("Done"), Theme.text)
         }
         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .done))
         .accessibilityIdentifier("display.done")

@@ -241,7 +241,7 @@ struct SettingsMenu<Value: Hashable, Options: View>: View {
 private struct SettingsButtonLook: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        content
+        ButtonText { content }
             .font(.app(16, .medium, relativeTo: .body))
             .foregroundStyle(Theme.text)
             // Only when a whole row is too narrow for it.

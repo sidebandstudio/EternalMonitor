@@ -184,7 +184,7 @@ struct HelpSheet: View {
 
         func makeBody(configuration: Configuration) -> some View {
             let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-            configuration.label
+            ButtonText { configuration.label }
                 .font(.app(17, .medium, relativeTo: .body))
                 .foregroundStyle(Theme.text)
                 .padding(.horizontal, 19)

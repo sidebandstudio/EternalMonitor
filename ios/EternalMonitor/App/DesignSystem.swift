@@ -267,7 +267,7 @@ struct PillButtonStyle: ButtonStyle {
     var fill: Color = Color.white.opacity(0.08)
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(14, .medium, relativeTo: .subheadline))
             .foregroundStyle(foreground)
             .padding(.horizontal, 14)
