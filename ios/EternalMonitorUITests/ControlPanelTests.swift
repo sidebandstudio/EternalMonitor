@@ -110,8 +110,7 @@ final class ControlPanelTests: UITestCase {
     }
 
     /// The handle slides out of the way and stays there. Pulled down it
-    /// opens the panel. Neither it nor the strip beside it is dead for the
-    /// PC's picture: beside the handle, touches go to the picture.
+    /// opens the panel.
     func testTheHandleSlidesAndPullsDown() {
         let app = launch("second", handle: nil)
         let start = app.controlsHandle.frame
@@ -133,7 +132,8 @@ final class ControlPanelTests: UITestCase {
     /// It is out of the way while someone draws, and comes back after.
     func testTheHandleLeavesWhileSomethingIsHeld() {
         let app = launch("second", [:], ["-uiTestProbe", "YES"])
-        let picture = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // Right beside the handle, at its height, it is the PC's picture.
+        let picture = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 1.1, dy: 0.5))
         // The test can't look while its own finger is down: the app counts.
         picture.press(forDuration: 1.2)
         let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
