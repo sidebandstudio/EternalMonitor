@@ -139,21 +139,32 @@ final class ControlPanelTests: UITestCase {
     /// It is out of the way while someone draws, and comes back after.
     func testTheHandleLeavesWhileSomethingIsHeld() {
         let app = launch("second")
-        let handle = app.controlsHandle
+        let frame = app.controlsHandle.frame, bar = CGPoint(x: frame.midX, y: frame.midY)
         // Right beside the handle, at its height, it is the PC's picture.
-        let beside = CGPoint(x: handle.frame.maxX + 10, y: handle.frame.midY)
+        let beside = CGPoint(x: frame.maxX + 10, y: frame.midY)
+        XCTAssertTrue(barShows(true, at: bar, within: 5))
         let lifted = expectation(description: "The finger is up again")
         EMHoldFinger(beside, 6) { held, error in
             XCTAssertTrue(held, error?.localizedDescription ?? "Touch synthesis failed")
             lifted.fulfill()
         }
-        XCTAssertTrue(handle.waitForNonExistence(timeout: 5), "It stays in the way of the finger")
+        XCTAssertTrue(barShows(false, at: bar, within: 5), "It stays in the way of the finger")
         XCTAssertFalse(app.controlPanel.exists)
         wait(for: [lifted], timeout: 15)
-        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(barShows(true, at: bar, within: 5))
         // A tap leaves it where it is.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: beside.x, dy: beside.y)).tap()
-        XCTAssertFalse(handle.waitForNonExistence(timeout: 1))
+        XCTAssertFalse(barShows(false, at: bar, within: 0.8))
+    }
+
+    /// Whether the bar can be seen at `place`, or can't, within `seconds`.
+    /// Its element is there either way. The made-up PC's picture is dark.
+    private func barShows(_ shows: Bool, at place: CGPoint, within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            if (XCUIScreen.main.screenshot().image.green(at: place) > 120) == shows { return true }
+        } while Date() < deadline
+        return false
     }
 
     /// The panel can stay open while the PC changes. It never lies over the
@@ -173,6 +184,7 @@ final class ControlPanelTests: UITestCase {
                     let (panel, words, screen) = (app.controlPanel.frame, words.frame, app.frame)
                     return (screen.width > screen.height) == orientation.isLandscape
                         && words.minY >= panel.maxY && words.maxY <= screen.maxY && panel.height > 150
+                        && !app.buttons["display.hud"].exists
                 }
                 XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 10), .completed,
                                "\(size) \(name): panel \(app.controlPanel.frame), words \(words.frame), screen \(app.frame)")

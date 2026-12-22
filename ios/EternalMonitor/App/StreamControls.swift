@@ -102,7 +102,8 @@ struct StreamControls: View {
                     .onTapGesture { model.close() }
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-                if settings.showHUD, connection.state == .connected, !connection.sessionTabletMode {
+                // About the picture, so not while that is covered.
+                if settings.showHUD, connection.state == .connected, !connection.sessionTabletMode, connection.modeOnItsWay == nil {
                     StreamNumbers()
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(16)

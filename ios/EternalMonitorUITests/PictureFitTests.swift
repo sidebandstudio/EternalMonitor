@@ -52,29 +52,11 @@ final class PictureFitTests: UITestCase {
         let deadline = Date().addingTimeInterval(10)
         repeat {
             let shot = XCUIScreen.main.screenshot().image
-            let green = self.green(shot, at: CGPoint(x: shot.size.width / 2, y: shot.size.height / 4))
+            let green = shot.green(at: CGPoint(x: shot.size.width / 2, y: shot.size.height / 4))
             if filled ? green > 48 : green < 24 { return true }
             Thread.sleep(forTimeInterval: 0.25)
         } while Date() < deadline
         return false
-    }
-
-    private func green(_ image: UIImage, at point: CGPoint) -> Int {
-        guard let cgImage = image.cgImage else { return -1 }
-        let scale = CGFloat(cgImage.width) / image.size.width
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            // Shift the image so the sampled pixel lands on the context's
-            // only pixel (Core Graphics counts rows from the bottom).
-            context.draw(cgImage, in: CGRect(x: -(point.x * scale).rounded(.down),
-                                             y: -(CGFloat(cgImage.height) - 1 - (point.y * scale).rounded(.down)),
-                                             width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
-            return true
-        }
-        return drawn ? Int(pixel[1]) : -1
     }
 
     private func capture(_ name: String, app: XCUIApplication) {

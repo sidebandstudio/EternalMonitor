@@ -64,3 +64,24 @@ extension XCUIApplication {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 }
+
+extension UIImage {
+    /// How much green is at `point`, up to 255. Portrait only.
+    func green(at point: CGPoint) -> Int {
+        guard let cgImage else { return -1 }
+        let scale = CGFloat(cgImage.width) / size.width
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            // Shift the image so the sampled pixel lands on the context's
+            // only pixel (Core Graphics counts rows from the bottom).
+            context.draw(cgImage, in: CGRect(x: -(point.x * scale).rounded(.down),
+                                             y: -(CGFloat(cgImage.height) - 1 - (point.y * scale).rounded(.down)),
+                                             width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
+            return true
+        }
+        return drawn ? Int(pixel[1]) : -1
+    }
+}
