@@ -63,6 +63,14 @@ pub fn run_encode_stage(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "macos")]
     crate::capture::timing::set_stream_qos();
+    #[cfg(target_os = "macos")]
+    if videotoolbox::is_selected(
+        shared.encoder_override.lock().clone().as_deref(),
+        &gpu.encoder_name,
+    ) {
+        return videotoolbox::run_encode_loop(frames, tx, shared, &gpu, generation)
+            .inspect_err(|e| error!(error = %e, "Encode loop exited with error"));
+    }
     let resets = LAUNCH_FAILURES.lock().resets;
     let opens_for = shared.clone();
     let result = run_encode_loop(
@@ -154,13 +162,6 @@ fn run_encode_loop(
         &mut dyn FnMut(),
     ) -> OpenSessionResult,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    #[cfg(target_os = "macos")]
-    if videotoolbox::is_selected(
-        shared.encoder_override.lock().clone().as_deref(),
-        &gpu.encoder_name,
-    ) {
-        return videotoolbox::run_encode_loop(frames, tx, shared, &gpu, generation);
-    }
     // FFmpeg's encoders run at the target rate, so none is published.
     #[cfg(target_os = "macos")]
     shared.active_fps.store(0, Ordering::SeqCst);
@@ -7419,6 +7420,8 @@ mod tests {
                     width: 64,
                     height: 64,
                     cached: false,
+                    #[cfg(target_os = "macos")]
+                    surface: None,
                 });
                 std::thread::sleep(Duration::from_millis(5));
             }

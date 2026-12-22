@@ -25,9 +25,8 @@ use objc2_core_text::{
 use tracing::{info, warn};
 
 use super::{heartbeat, idle_heartbeat, keepalive_due, FrameSlot, RawFrame};
-use crate::control::SharedControl;
 use crate::i18n;
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 
 pub(crate) const TITLE: &str = "Your Mac can't share its screen yet";
 pub(crate) const BODY: &str =
@@ -42,12 +41,12 @@ const POLL: Duration = Duration::from_millis(50);
 /// whether it stopped. `size` is the picture the client's screen wants.
 pub(super) fn run(
     slot: &FrameSlot,
-    shared: &SharedControl,
-    generation: u64,
+    publisher: Publisher,
     frame_number: &mut u64,
     size: impl Fn() -> Option<(u32, u32)>,
     mut done: impl FnMut() -> bool,
 ) -> bool {
+    let shared = publisher.shared;
     info!("Showing what to do about Screen Recording instead of the screen");
     struct Picture {
         pixels: Arc<Vec<u8>>,
@@ -57,7 +56,7 @@ pub(super) fn run(
     let mut shown: Option<Picture> = None;
     let mut sent = Instant::now();
     loop {
-        if super::stopping(shared, generation) {
+        if super::stopping(shared, publisher.generation) {
             return true;
         }
         if done() {
@@ -93,9 +92,12 @@ pub(super) fn run(
         }
         let picture = shown.as_ref().expect("drawn above");
         let (width, height) = picture.size;
+        if !super::note_frame(publisher, (width, height)) {
+            // The stream is over; the next look at it above ends this.
+            std::thread::sleep(POLL);
+            continue;
+        }
         *frame_number += 1;
-        PIPELINE_STATS.lock().record_capture(width, height);
-        heartbeat(&shared.hb_capture_frame_ms);
         slot.publish(RawFrame {
             frame_number: *frame_number,
             timestamp: now,
@@ -227,6 +229,7 @@ fn append(text: &CFMutableAttributedString, words: &str, points: f64, bold: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::SharedControl;
     use crate::i18n::Lang;
 
     fn lit(picture: &[u8]) -> usize {
@@ -276,16 +279,14 @@ mod tests {
     #[test]
     fn it_is_sent_once_and_then_kept_alive_until_the_permission_is_there() {
         let shared = SharedControl::new(0, 1_000_000);
-        shared.running.store(true, Ordering::SeqCst);
+        let publisher = Publisher::live(&shared);
         crate::capture::mac_screen::tests::connect(&shared, 1, (640, 480));
         let (slot, frames) = super::super::frame_slot();
-        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         let started = Instant::now();
         let mut frame_number = 40;
         let stopped = run(
             &slot,
-            &shared,
-            generation,
+            publisher,
             &mut frame_number,
             || Some((640, 480)),
             || started.elapsed() > Duration::from_millis(1000),
@@ -298,13 +299,6 @@ mod tests {
         assert_eq!((last.width, last.height), (640, 480));
 
         shared.running.store(false, Ordering::SeqCst);
-        assert!(run(
-            &slot,
-            &shared,
-            generation,
-            &mut frame_number,
-            || None,
-            || false
-        ));
+        assert!(run(&slot, publisher, &mut frame_number, || None, || false));
     }
 }

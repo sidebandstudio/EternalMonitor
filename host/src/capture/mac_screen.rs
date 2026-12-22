@@ -31,6 +31,7 @@ use crate::control::SharedControl;
 use crate::display_profile::{profile_for, ClientScreen, ProfileIo, ProfileStore, ProfileView};
 use crate::input::mac::sink::InputDisplay;
 use crate::settings::SettingsFile;
+use crate::supervisor::Publisher;
 use crate::virtual_display::mac::CgVirtualDisplays;
 use crate::virtual_display::owner::DisplayOwner;
 use crate::virtual_display::{LiveClient, SecondScreenStatus, Want};
@@ -445,8 +446,7 @@ pub(super) fn run_capture_loop(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     until_allowed(
         slot,
-        &shared,
-        generation,
+        Publisher::new(&shared, generation),
         frame_number,
         REFUSED_RETRY,
         || CGPreflightScreenCaptureAccess(),
@@ -456,18 +456,20 @@ pub(super) fn run_capture_loop(
 
 fn until_allowed(
     slot: &FrameSlot,
-    shared: &SharedControl,
-    generation: u64,
+    publisher: Publisher,
     frame_number: &mut u64,
     refused_retry: Duration,
     allowed: impl Fn() -> bool,
     mut capture: impl FnMut(&mut u64) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let shared = publisher.shared;
+    // One that ended late leaves the next one's display alone.
+    let no_input = || publisher.publish(|_| shared.input_display.set(InputDisplay::NONE));
     let mut refused: Option<Instant> = None;
     loop {
         if refused.is_some() || !allowed() {
-            note_capture_blocked(shared, CaptureBlock::ScreenRecordingDenied);
-            shared.input_display.set(InputDisplay::NONE);
+            note_capture_blocked(publisher, CaptureBlock::ScreenRecordingDenied);
+            no_input();
             let size = || {
                 let info = live_info(shared)?;
                 let client = ClientScreen {
@@ -480,12 +482,12 @@ fn until_allowed(
                     .then_some((profile.width_px, profile.height_px))
             };
             let done = || refused.is_none_or(|at| at.elapsed() >= refused_retry) && allowed();
-            if super::mac_message::run(slot, shared, generation, frame_number, size, done) {
+            if super::mac_message::run(slot, publisher, frame_number, size, done) {
                 return Ok(());
             }
         }
         let result = capture(frame_number);
-        shared.input_display.set(InputDisplay::NONE);
+        no_input();
         let denied = result.as_ref().err().is_some_and(|error| {
             error
                 .downcast_ref::<CaptureUnavailable>()
@@ -1116,10 +1118,9 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_captured_until_macos_allows_it() {
         let shared = SharedControl::new(0, 1_000_000);
-        shared.running.store(true, Ordering::SeqCst);
+        let publisher = Publisher::live(&shared);
         shared.input_display.set(7);
         let (slot, frames) = super::super::frame_slot();
-        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         connect(&shared, 0xd0, (640, 480));
 
         let looks = AtomicU32::new(0);
@@ -1127,8 +1128,7 @@ pub(crate) mod tests {
         let mut frame_number = 0;
         until_allowed(
             &slot,
-            &shared,
-            generation,
+            publisher,
             &mut frame_number,
             Duration::from_millis(100),
             // Granted at the fourth look.
@@ -1158,14 +1158,26 @@ pub(crate) mod tests {
         // Any other failure is the stage's to handle, as before.
         let failed = until_allowed(
             &slot,
-            &shared,
-            generation,
+            publisher,
             &mut frame_number,
             Duration::ZERO,
             || true,
             |_| Err("the display went away".into()),
         );
         assert_eq!(failed.unwrap_err().to_string(), "the display went away");
+
+        // A capture that comes back after another stream took over leaves
+        // that one's display, and its reason, alone.
+        shared.input_display.set(7);
+        let _ = until_allowed(
+            &slot,
+            publisher.replaced(),
+            &mut frame_number,
+            Duration::ZERO,
+            || true,
+            |_| Err("too late".into()),
+        );
+        assert_eq!(shared.input_display.get(), 7);
     }
 
     #[test]

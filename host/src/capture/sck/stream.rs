@@ -38,7 +38,7 @@ use super::{
 use crate::capture::{heartbeat, idle_heartbeat, FrameSlot, FrameUse, RawFrame};
 use crate::control::SharedControl;
 use crate::input::mac::display::DisplayBounds;
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 
 /// How long ScreenCaptureKit may take to list displays or start.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -340,17 +340,20 @@ pub fn display_geometry(display_id: u32) -> (DisplayBounds, (u32, u32)) {
 
 /// The picture is of `display_id` from now on: where the client's input lands.
 fn publish_geometry(
-    shared: &SharedControl,
+    publisher: Publisher,
     display_id: u32,
     bounds: DisplayBounds,
     pixels: (u32, u32),
 ) {
-    shared.input_display.set(display_id);
-    *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
-        left: bounds.x as i32,
-        top: bounds.y as i32,
-        width: pixels.0,
-        height: pixels.1,
+    let mut geometry = publisher.shared.capture_geometry.lock();
+    publisher.publish(|_| {
+        publisher.shared.input_display.set(display_id);
+        *geometry = Some(crate::input::CaptureGeometry {
+            left: bounds.x as i32,
+            top: bounds.y as i32,
+            width: pixels.0,
+            height: pixels.1,
+        });
     });
 }
 
@@ -365,6 +368,7 @@ pub fn run_capture_loop(
     frame_number: &mut u64,
     choice: &mut dyn DisplayChoice,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let publisher = Publisher::new(&shared, generation);
     let empty = Arc::new(Vec::new());
     // ScreenCaptureKit's display list is fetched off this thread; one
     // answer describes every display, the main one included.
@@ -388,17 +392,18 @@ pub fn run_capture_loop(
             Err(failure) => return Err(failure.into_error()),
         };
         info!(?settings, ?bounds, "ScreenCaptureKit capture started");
-        publish_geometry(&shared, display_id, bounds, pixels);
+        publish_geometry(publisher, display_id, bounds, pixels);
 
         let mut pacing = SparsePacing::new();
         let mut cached: Option<Surface> = None;
         let mut was_watching = false;
         let mut resumed = false;
         let publish = |surface: Surface, at: Instant, cached: bool, frame_number: &mut u64| {
-            *frame_number += 1;
             let (width, height) = surface.size();
-            PIPELINE_STATS.lock().record_capture(width, height);
-            heartbeat(&shared.hb_capture_frame_ms);
+            if !crate::capture::note_frame(publisher, (width, height)) {
+                return;
+            }
+            *frame_number += 1;
             slot.publish(RawFrame {
                 frame_number: *frame_number,
                 timestamp: at,
@@ -468,12 +473,12 @@ pub fn run_capture_loop(
                                 continue;
                             }
                             bounds = live;
-                            publish_geometry(&shared, display_id, bounds, pixels);
+                            publish_geometry(publisher, display_id, bounds, pixels);
                         }
                     }
                     if !resumed && delivered.status == FrameStatus::Complete {
                         resumed = true;
-                        crate::capture::recovery::note_capture_resumed(&shared);
+                        crate::capture::recovery::note_capture_resumed(publisher);
                     }
                     match pacing.on_frame(delivered.status, watching, delivered.at) {
                         Some(FrameUse::Publish) => {

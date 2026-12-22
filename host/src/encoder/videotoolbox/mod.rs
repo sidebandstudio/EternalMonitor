@@ -39,7 +39,7 @@ use super::NALUnit;
 use crate::capture::FrameSlot;
 use crate::control::SharedControl;
 use crate::gpu::GpuInfo;
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 
 /// Frames inside the encoder plus encoded frames the transport has not
 /// taken yet. Beyond this the loop waits, as the FFmpeg loop does when its
@@ -113,12 +113,10 @@ impl Forwarder {
                             continue;
                         }
                         let bitrate = shared.abr_current_bps.load(Ordering::Relaxed);
-                        PIPELINE_STATS.lock().record_encode(
-                            frame.encode_us,
-                            frame.data.len(),
-                            bitrate,
-                        );
-                        crate::capture::heartbeat(&shared.hb_encode_frame_ms);
+                        Publisher::new(&shared, generation).publish(|stats| {
+                            stats.record_encode(frame.encode_us, frame.data.len(), bitrate);
+                            crate::capture::heartbeat(&shared.hb_encode_frame_ms);
+                        });
                         debug!(
                             frame = frame.frame_number,
                             encode_us = frame.encode_us,
@@ -165,35 +163,24 @@ impl Drop for Forwarder {
 /// (HELLO_ACK/heartbeat `StreamConfig`), the codec into the GUI too. False
 /// when the pipeline has stopped or restarted meanwhile: the session must
 /// not send video.
-fn note_session_opened(
-    shared: &SharedControl,
-    gpu: &GpuInfo,
-    plan: &SessionPlan,
-    generation: u64,
-) -> bool {
+fn note_session_opened(publisher: Publisher, gpu: &GpuInfo, plan: &SessionPlan) -> bool {
     let encoder_name = match plan.codec {
         Codec::Hevc => "hevc_videotoolbox",
         Codec::H264 => "h264_videotoolbox",
     };
-    let accepted = super::note_encoder_opened(
-        &PIPELINE_STATS,
-        shared,
-        encoder_name,
-        gpu,
-        || crate::supervisor::generation_is_current(generation),
-        // Hardware or nothing: this backend never falls back to software.
-        Some(false),
-    );
+    // Hardware or nothing: this backend never falls back to software.
+    let accepted = super::note_encoder_opened(publisher, encoder_name, gpu, false);
     if accepted {
-        note_frame_rate(shared, plan.encode_fps);
+        note_frame_rate(publisher, plan.encode_fps);
     }
     accepted
 }
 
 /// The rate the iPad's assembler times gaps and repairs by: what the
 /// session encodes at, not the 120 a capped request asked for.
-fn note_frame_rate(shared: &SharedControl, encode_fps: u32) {
-    shared.active_fps.store(encode_fps, Ordering::SeqCst);
+fn note_frame_rate(publisher: Publisher, encode_fps: u32) {
+    let shared = publisher.shared;
+    publisher.publish(|_| shared.active_fps.store(encode_fps, Ordering::SeqCst));
 }
 
 /// What the profile, tier and level VideoToolbox wrote mean for a session.
@@ -329,9 +316,9 @@ pub(super) fn run_encode_loop(
         "Using the direct VideoToolbox encoder"
     );
     let overridden = shared.encoder_override.lock().as_deref() == Some("videotoolbox");
+    let publisher = Publisher::new(&shared, generation);
     super::note_encoder_starting(
-        &PIPELINE_STATS,
-        || crate::supervisor::generation_is_current(generation),
+        publisher,
         "videotoolbox",
         &gpu.codec_display_name,
         overridden,
@@ -432,7 +419,7 @@ pub(super) fn run_encode_loop(
             Some(open) => {
                 if let Some(PlanChange::UpdateFrameRate(fps)) = change {
                     match open.set_frame_rate(fps) {
-                        Ok(()) => note_frame_rate(&shared, fps),
+                        Ok(()) => note_frame_rate(publisher, fps),
                         Err(error) => warn!(%error, fps, "Could not change the frame rate live"),
                     }
                 }
@@ -451,7 +438,7 @@ pub(super) fn run_encode_loop(
                 match VtSession::new(plan, bitrate, tuning, output.clone()) {
                     Ok(opened) => {
                         info!(properties = %opened.describe(), "VideoToolbox session ready");
-                        if !note_session_opened(&shared, gpu, &plan, generation) {
+                        if !note_session_opened(publisher, gpu, &plan) {
                             return Ok(());
                         }
                         failed_opens = 0;
