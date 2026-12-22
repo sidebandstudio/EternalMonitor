@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
-    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, StreamConfig, FEATURE_MEDIA_SIZE,
-    FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK,
-    FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
-    HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig,
+    FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS,
+    FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS,
+    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
 };
 use tracing::{info, warn};
 
@@ -199,7 +199,7 @@ pub struct Actions {
     /// The host ended this client's session (an update stopped it, or it
     /// went silent): tell it, making sure the message leaves (see
     /// [`Session::begin_update`]).
-    pub goodbye: Option<(PeerId, Vec<u8>)>,
+    pub goodbye: Option<Goodbye>,
     /// A session, or a HELLO2 the host turned down, ended: its summary line
     /// is due (`crate::diagnostics::log_session_end`).
     pub ended: Option<SessionEnd>,
@@ -214,6 +214,15 @@ pub enum StageFailure {
     Other,
 }
 
+/// The last a session's iPad hears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goodbye {
+    pub peer: PeerId,
+    /// How the screen is from now on, to be read before `bye`.
+    pub state: Option<Vec<u8>>,
+    pub bye: Vec<u8>,
+}
+
 /// Why the stream stops for good ([`Session::shut_down`]): what the iPad is
 /// told, and how the session's summary ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +232,10 @@ pub enum StreamStop {
     /// The app quits for a restart or an update that hands over to a new
     /// copy: the iPad is told to connect again.
     Handoff,
+    /// The iPad needs a new session for another mode. An iPad with the
+    /// screen controls hears which one first: it follows a change, where it
+    /// takes an unexplained end for a lost PC.
+    ModeChange(Option<ScreenState>),
     /// Stop on the PC.
     User,
     /// The PC gave up after repeated failures; the iPad may try again.
@@ -233,13 +246,13 @@ impl StreamStop {
     fn bye(self) -> ByeReason {
         match self {
             Self::Quit | Self::User => ByeReason::UserDisconnect,
-            Self::Handoff | Self::GaveUp(_) => ByeReason::Error,
+            Self::Handoff | Self::ModeChange(_) | Self::GaveUp(_) => ByeReason::Error,
         }
     }
 
     fn reason(self) -> EndReason {
         match self {
-            Self::Quit | Self::Handoff => EndReason::Shutdown,
+            Self::Quit | Self::Handoff | Self::ModeChange(_) => EndReason::Shutdown,
             Self::User => EndReason::Stopped,
             Self::GaveUp(stage) => EndReason::Failed(stage),
         }
@@ -629,7 +642,7 @@ pub struct Session {
     not_streaming: Option<NotStreaming>,
     /// The goodbye for a stream an update or a stop ended, sent by the next
     /// tick or by the transport on its way out.
-    goodbye: Option<(PeerId, Vec<u8>)>,
+    goodbye: Option<Goodbye>,
     /// That stream's end, reported by the next tick or [`Self::shut_down`].
     stopped: Option<SessionEnd>,
     /// The last session ended for liveness (see [`Self::answer_ended`]).
@@ -837,20 +850,21 @@ impl Session {
         let (peer, session_id) = (session.peer, session.session_id);
         let msg_seq = self.next_msg_seq();
         self.power_bye = false;
-        self.goodbye = Some((
+        self.goodbye = Some(Goodbye {
             peer,
-            eternal_wire::v2::control::encode_control(
+            state: None,
+            bye: eternal_wire::v2::control::encode_control(
                 session_id,
                 msg_seq,
                 &ControlMessage::Bye(bye),
             ),
-        ));
+        });
         self.end(reason, now)
     }
 
     /// The goodbye left for a stopped stream ([`Self::begin_update`],
     /// [`Self::shut_down`]), if any.
-    pub fn take_goodbye(&mut self) -> Option<(PeerId, Vec<u8>)> {
+    pub fn take_goodbye(&mut self) -> Option<Goodbye> {
         self.power_bye = false;
         self.goodbye.take()
     }
@@ -878,7 +892,16 @@ impl Session {
     /// cable. Until a transport resumes, new clients are turned away.
     pub fn shut_down(&mut self, now: Instant, why: StreamStop) -> Option<SessionEnd> {
         self.stream_stopped = true;
+        let state = match why {
+            StreamStop::ModeChange(Some(state)) => {
+                self.encode_for_client(&ControlMessage::ScreenState(state))
+            }
+            _ => None,
+        };
         let active = self.end_saying(why.bye(), why.reason(), now);
+        if let (Some((_, state)), Some(goodbye)) = (state, &mut self.goodbye) {
+            goodbye.state = Some(state);
+        }
         self.stopped.take().or(active)
     }
 
@@ -1923,14 +1946,14 @@ impl Session {
     /// client to connect again: `error`, which every 0.3.x iPad answers with
     /// a reconnect. Late packets of the session get it again
     /// ([`Self::answer_ended`]).
-    fn expire(&mut self, now: Instant) -> (Option<SessionEnd>, Option<(PeerId, Vec<u8>)>) {
+    fn expire(&mut self, now: Instant) -> (Option<SessionEnd>, Option<Goodbye>) {
         let Some(session) = self.active.as_ref() else {
             return (None, None);
         };
         session.log_expiry(now);
         let (peer, session_id) = (session.peer, session.session_id);
         let msg_seq = self.next_msg_seq();
-        let goodbye = eternal_wire::v2::control::encode_control(
+        let bye = eternal_wire::v2::control::encode_control(
             session_id,
             msg_seq,
             &ControlMessage::Bye(ByeReason::Error),
@@ -1938,11 +1961,16 @@ impl Session {
         self.ended_for_liveness = Some(EndedSession {
             session_id,
             peer,
-            goodbye: goodbye.clone(),
+            goodbye: bye.clone(),
             ended_at: now,
             last_sent: now,
         });
-        (self.end(EndReason::Liveness, now), Some((peer, goodbye)))
+        let goodbye = Goodbye {
+            peer,
+            state: None,
+            bye,
+        };
+        (self.end(EndReason::Liveness, now), Some(goodbye))
     }
 
     /// A packet for no live session. One for the session last ended for
@@ -3119,9 +3147,9 @@ mod tests {
         let ticked = session.tick(&TestConfig, false, now);
         assert!(ticked.client_lost);
         assert!(ticked.replies.is_empty());
-        let (to, goodbye) = ticked.goodbye.unwrap();
+        let Goodbye { peer: to, bye, .. } = ticked.goodbye.unwrap();
         assert_eq!(to, peer);
-        let (header, bye) = eternal_wire::v2::control::parse_control(&goodbye).unwrap();
+        let (header, bye) = eternal_wire::v2::control::parse_control(&bye).unwrap();
         assert_eq!(header.session_id, id);
         assert_eq!(bye, ControlMessage::Bye(ByeReason::HostShuttingDown));
         assert!(session.take_goodbye().is_none());
@@ -4522,7 +4550,11 @@ mod tests {
         assert!(session.disconnect(now));
         assert!(!session.is_active());
         let actions = session.tick(&config, false, now);
-        let (to, datagram) = actions.goodbye.expect("a goodbye");
+        let Goodbye {
+            peer: to,
+            bye: datagram,
+            ..
+        } = actions.goodbye.expect("a goodbye");
         assert_eq!(to, peer);
         assert!(matches!(
             eternal_wire::v2::control::parse_control(&datagram),
@@ -5260,10 +5292,11 @@ mod tests {
             let id = session.session_id().unwrap();
             let end = session.shut_down(now, why).unwrap();
             assert_eq!(end.reason, reason);
-            let (to, bytes) = session.take_goodbye().expect("a goodbye");
-            let (header, message) = eternal_wire::v2::control::parse_control(&bytes).unwrap();
+            let goodbye = session.take_goodbye().expect("a goodbye");
+            assert_eq!(goodbye.state, None);
+            let (header, message) = eternal_wire::v2::control::parse_control(&goodbye.bye).unwrap();
             assert_eq!(
-                (to, header.session_id, message),
+                (goodbye.peer, header.session_id, message),
                 (peer, id, ControlMessage::Bye(bye))
             );
             assert_eq!(session.take_goodbye(), None, "sent once");
@@ -5618,7 +5651,11 @@ mod tests {
 
     /// The goodbye's destination, session id and reason.
     fn goodbye_of(actions: &Actions) -> (PeerId, u32, ByeReason) {
-        let (to, bytes) = actions.goodbye.clone().expect("a goodbye");
+        let Goodbye {
+            peer: to,
+            bye: bytes,
+            ..
+        } = actions.goodbye.clone().expect("a goodbye");
         let (header, message) = eternal_wire::v2::control::parse_control(&bytes).unwrap();
         let ControlMessage::Bye(reason) = message else {
             panic!("expected a goodbye, got {message:?}")
@@ -5775,7 +5812,7 @@ mod tests {
         session.handle_control(peer, 0, identified_hello(1, 77), &TestConfig, start);
         let id = session.session_id().unwrap();
         let expired = session.tick(&TestConfig, false, start + LIVENESS_TIMEOUT);
-        let (_, goodbye) = expired.goodbye.clone().unwrap();
+        let goodbye = expired.goodbye.clone().unwrap().bye;
         let ended_at = start + LIVENESS_TIMEOUT;
         let late = |session: &mut Session, source, session_id, message, millis| {
             session
@@ -6011,7 +6048,7 @@ mod tests {
         let peer = addr([10, 0, 0, 5], 50000);
         let (mut session, id) = picture_session(peer, 77, start);
         let expired = session.tick(&TestConfig, false, start + HOLD_LIMIT);
-        let (_, goodbye) = expired.goodbye.unwrap();
+        let goodbye = expired.goodbye.unwrap().bye;
         assert_eq!(goodbye.len(), golden.len());
         // Magic, version, type, flags and length; then the session id.
         assert_eq!(goodbye[..8], golden[..8]);
@@ -7136,7 +7173,11 @@ mod tests {
             actions.ended.unwrap().reason,
             EndReason::Failed(StageFailure::Other)
         );
-        let (to, bytes) = actions.goodbye.expect("a goodbye");
+        let Goodbye {
+            peer: to,
+            bye: bytes,
+            ..
+        } = actions.goodbye.expect("a goodbye");
         assert_eq!(to, peer);
         assert!(matches!(
             eternal_wire::v2::control::parse_control(&bytes),
@@ -7179,7 +7220,7 @@ mod tests {
             "still held past the limit"
         );
         assert!(matches!(
-            eternal_wire::v2::control::parse_control(&actions.goodbye.expect("a goodbye").1),
+            eternal_wire::v2::control::parse_control(&actions.goodbye.expect("a goodbye").bye),
             Ok((_, ControlMessage::Bye(ByeReason::Error)))
         ));
     }
