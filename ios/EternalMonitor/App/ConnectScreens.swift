@@ -10,7 +10,8 @@ struct WelcomeScreen: View {
     @ObservedObject private var language = LanguageStore.shared
 
     var body: some View {
-        ConnectPage(glows: true) {
+        // Nothing sits in the corners here, so a low iPhone screen fits it all.
+        ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
             WelcomeDrawing()
             ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
             Text(sub)
@@ -128,7 +129,7 @@ struct PCsScreen<Notices: View>: View {
             VStack(spacing: 12) { notices }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
-                .padding(.bottom, 24)
+                .padding(.bottom, DeviceNoun.isPhone ? 8 : 24)
             if pcs.count == 1, let pc = pcs.first {
                 ConnectTitle(text: pc.service == nil ? L("Welcome back") : L("Is this your PC?"))
                 PCCard(name: pc.name, note: note(pc), ready: pc.host != nil) { connect(pc) }
@@ -184,7 +185,7 @@ struct NoPCScreen<Notices: View>: View {
             VStack(spacing: 12) { notices }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
-                .padding(.bottom, 24)
+                .padding(.bottom, DeviceNoun.isPhone ? 8 : 24)
             ConnectTitle(text: L("Open EternalMonitor on your PC"))
             ConnectText(text: L("We'll keep looking. Your PC shows up here by itself."))
             ConnectProgress(text: L("Looking on your Wi-Fi")).padding(.top, 22)
@@ -285,35 +286,39 @@ struct AddressScreen: View {
     var body: some View {
         // Side by side, or one under the other when the text is very large.
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        ConnectPage {
-            ConnectTitle(text: L("Type your PC's address"))
-            ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
-            fields {
-                field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
-                    .onChange(of: entry.host) { old, new in
-                        // Split a paste immediately. A single typed digit might
-                        // still be the first of several in the port.
-                        if new.count - old.count > 1 { split() }
-                    }
-                field(.port, L("Port"), "9876", $entry.port, .numberPad)
-                    .frame(width: textSize.isAccessibilitySize ? nil : 118)
+        // The keyboard leaves an iPhone on its side little room.
+        GeometryReader { geometry in
+            let tight = DeviceNoun.isPhone && geometry.size.height < 320
+            ConnectPage(margin: tight ? 10 : 54) {
+                ConnectTitle(text: L("Type your PC's address"), size: tight ? 26 : 34)
+                ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
+                fields {
+                    field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
+                        .onChange(of: entry.host) { old, new in
+                            // Split a paste immediately. A single typed digit might
+                            // still be the first of several in the port.
+                            if new.count - old.count > 1 { split() }
+                        }
+                    field(.port, L("Port"), "9876", $entry.port, .numberPad)
+                        .frame(width: textSize.isAccessibilitySize ? nil : 118)
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(maxWidth: 480)
+                .padding(.top, tight ? 12 : 26)
+                advice.padding(.top, 14)
+                ConnectButtons {
+                    Button(action: back) { Text(L("Back")) }
+                        .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("connect.addressBack")
+                    Button(action: submit) { Text(L("Connect")) }
+                        .buttonStyle(ConnectButtonStyle(kind: .primary))
+                        .disabled(!isReady)
+                        .accessibilityLabel(L("Connect to PC"))
+                        .accessibilityIdentifier("connect.button")
+                }
+                .padding(.top, tight ? 8 : 20)
             }
-            .environment(\.layoutDirection, .leftToRight)
-            .frame(maxWidth: 480)
-            .padding(.top, 26)
-            advice.padding(.top, 14)
-            ConnectButtons {
-                Button(action: back) { Text(L("Back")) }
-                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("connect.addressBack")
-                Button(action: submit) { Text(L("Connect")) }
-                    .buttonStyle(ConnectButtonStyle(kind: .primary))
-                    .disabled(!isReady)
-                    .accessibilityLabel(L("Connect to PC"))
-                    .accessibilityIdentifier("connect.button")
-            }
-            .padding(.top, 20)
         }
         .onAppear {
             split()
