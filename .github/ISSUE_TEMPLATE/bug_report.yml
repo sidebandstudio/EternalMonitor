@@ -70,7 +70,7 @@ body:
       label: Host log
       description: |
         In the PC window, open Performance and click Copy logs, then paste here. The log includes the
-        current pairing code, so click New code on the Stream page afterwards.
+        current pairing code, so change the code in Settings, under Connection, afterwards.
       render: text
   - type: checkboxes
     id: privacy

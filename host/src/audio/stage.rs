@@ -490,12 +490,13 @@ fn run_stage(
                 let wait = stalled.failed(clock.now());
                 tracing::warn!(
                     session_id,
+                    reason = %error,
                     retry_ms = wait.as_millis() as u64,
                     "PC audio waits for a stuck graphics driver call; video continues"
                 );
                 update_current(generation, |audio| {
                     audio.stopped("Waiting for the graphics driver");
-                    audio.error = Some(error.to_string());
+                    audio.error = None;
                 });
             }
             // Another app has the output to itself: not this session's
@@ -1040,6 +1041,32 @@ mod tests {
         assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
         assert_eq!(lines.matches(UNAVAILABLE).count(), 1, "{lines}");
         assert_eq!(lines.matches(BACK).count(), 1, "{lines}");
+    }
+
+    /// The window asks for nothing while the stage tries again by itself.
+    #[test]
+    fn audio_that_waits_for_the_graphics_driver_shows_no_error() {
+        let _stats = crate::audio::STATS_TEST_LOCK.lock();
+        ffmpeg_next::init().unwrap();
+        let (shared, _) = audio_session();
+        let clock = StepClock::new(|_| {});
+        let seen = Default::default();
+        // When the stage opened its source, and what the window showed then.
+        let opens = std::cell::RefCell::new(Vec::new());
+        let open = || {
+            opens.borrow_mut().push((clock.ms(), audio_status()));
+            if opens.borrow().len() == 1 {
+                return Err(crate::stall::Stall::Refused {
+                    call: crate::stall::Call::EncoderOpen,
+                }
+                .into());
+            }
+            Ok(tone_then_stop(&shared, &seen))
+        };
+        let (lines, _) = run_stepped(&shared, open, &clock);
+        let waiting = ("Waiting for the graphics driver".to_string(), None);
+        assert_eq!(opens.borrow()[1..], [(500, waiting)], "{lines}");
+        assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
     }
 
     #[test]

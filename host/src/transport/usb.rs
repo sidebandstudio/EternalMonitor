@@ -9,7 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tracing::{debug, info, warn};
 
@@ -19,6 +19,7 @@ use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
 use super::link::{CloseReport, FramedLink, Link, LinkId, PeerId, UdpLink};
 use super::usbmuxd::{self, BoxedTunnel, Client};
+use crate::control::SharedControl;
 use crate::stats::{PipelineStats, PIPELINE_STATS};
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -72,6 +73,127 @@ enum HubEvent {
     },
 }
 
+/// How long an iPad has to hear why it was disconnected and close its end of
+/// the tunnel, before the PC does.
+const LAST_WORD: Duration = Duration::from_secs(1);
+
+/// Once Apple's service has started or the PC has woken, a device that is on
+/// its cable can be missing from the list for a moment. Only after this long
+/// does a missing one mean a cable that was pulled out.
+const LIST_SETTLES: Duration = Duration::from_secs(10);
+
+/// The cables of this launch, and whether the PC leaves the iPad on each
+/// alone. An open iPad app takes every call, so after Disconnect on the PC
+/// only the PC can keep that iPad's cable quiet. It does until the cable goes
+/// out and in again, the user asks for the iPad on the PC, or that iPad
+/// connects over Wi-Fi.
+///
+/// By the device's own serial number, because Apple's service gives a new
+/// number when it restarts. No `Debug`: the serial number stays in here.
+#[derive(Default)]
+pub struct Cables(Mutex<HashMap<String, Cable>>);
+
+struct Cable {
+    /// What Apple's service calls it, while it is in.
+    number: Option<u32>,
+    /// The iPad that has connected over it, by the id it gives itself.
+    ipad: Option<u64>,
+    alone: watch::Sender<bool>,
+}
+
+impl Cables {
+    /// The cable is in. Whether to leave it alone, now and from now on.
+    fn plugged_in(&self, serial: &str, number: u32) -> watch::Receiver<bool> {
+        let mut cables = self.0.lock();
+        let cable = cables.entry(serial.into()).or_insert_with(|| Cable {
+            number: None,
+            ipad: None,
+            alone: watch::channel(false).0,
+        });
+        cable.number = Some(number);
+        cable.alone.subscribe()
+    }
+
+    /// Every cable that isn't one of these was pulled out.
+    fn keep(&self, serials: &HashSet<&str>) {
+        for (serial, cable) in self.0.lock().iter_mut() {
+            if !serials.contains(serial.as_str()) {
+                cable.number = None;
+                cable.alone.send_replace(false);
+            }
+        }
+    }
+
+    /// `ipad` has connected. One that comes over Wi-Fi may use its cable.
+    pub(super) fn connected(&self, peer: PeerId, ipad: u64) {
+        for cable in self.0.lock().values_mut() {
+            if cable.is_at(peer) {
+                cable.ipad = Some(ipad);
+            }
+            if cable.ipad == Some(ipad) {
+                cable.alone.send_replace(false);
+            }
+        }
+    }
+
+    /// The user disconnected `ipad`. Its own cable, also when it was on
+    /// Wi-Fi and has used that cable before; nobody else's.
+    pub fn leave_alone(&self, peer: PeerId, ipad: u64) {
+        let on_cable = matches!(peer.link, LinkId::Usb { .. });
+        for cable in self.0.lock().values_mut() {
+            if cable.is_at(peer) {
+                cable.ipad = Some(ipad);
+            } else if on_cable || cable.number.is_none() || cable.ipad != Some(ipad) {
+                continue;
+            }
+            cable.alone.send_replace(true);
+        }
+    }
+
+    /// The user asks for `ipad` again, or for whichever is left alone.
+    pub fn connect(&self, ipad: Option<u64>) {
+        for cable in self.0.lock().values() {
+            if cable.is_for(ipad) {
+                cable.alone.send_replace(false);
+            }
+        }
+    }
+
+    /// The cable of `ipad` is in and left alone, or any cable is.
+    pub fn left_alone(&self, ipad: Option<u64>) -> bool {
+        let cables = self.0.lock();
+        let mut cables = cables.values();
+        cables.any(|cable| cable.is_for(ipad) && *cable.alone.borrow())
+    }
+
+    /// Tests: a cable is in.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn plug_in_for_test(&self, number: u32) {
+        self.plugged_in(&format!("test {number}"), number);
+    }
+}
+
+impl Cable {
+    fn is_at(&self, peer: PeerId) -> bool {
+        self.number
+            .is_some_and(|number| peer.link == PeerId::usb(number).link)
+    }
+
+    fn is_for(&self, ipad: Option<u64>) -> bool {
+        ipad.is_none() || self.ipad == ipad
+    }
+}
+
+/// What a cable is kept by: the serial number, or the number from Apple's
+/// service for a device without one.
+fn cable_key(device: &usbmuxd::Device) -> String {
+    match device.properties.serial_number.as_str() {
+        "" => format!("number {}", device.device_id),
+        serial => serial.into(),
+    }
+}
+
 /// USB tunnels outlive pipeline generations. A tunnel used to belong to the
 /// generation that opened it, so every pipeline restart (settings change,
 /// watchdog, the restart that brings up the extended display) closed it. The
@@ -122,7 +244,8 @@ impl UsbHub {
 
     /// Makes the caller the owner of all tunnel events. Returns the tunnels
     /// that are already open, so the first heartbeat can reach them.
-    fn subscribe(&self, force_idr: &Arc<AtomicBool>) -> Subscription {
+    fn subscribe(&self, shared: &SharedControl) -> Subscription {
+        let force_idr = &shared.force_next_idr;
         let (tx, rx) = mpsc::channel(256);
         let key: SourceKey = (direct_endpoint(), Arc::as_ptr(force_idr) as usize);
         let mut state = self.state.lock();
@@ -138,9 +261,11 @@ impl UsbHub {
             }
             state.links.clear();
             let (event_tx, event_rx) = mpsc::channel(256);
-            let supervisor = self
-                .runtime
-                .spawn(supervise(event_tx, Arc::clone(force_idr)));
+            let supervisor = self.runtime.spawn(supervise(
+                event_tx,
+                Arc::clone(force_idr),
+                Arc::clone(&shared.cables),
+            ));
             self.runtime
                 .spawn(run_hub(event_rx, Arc::clone(&self.state)));
             state.supervisor = Some((key, supervisor.abort_handle()));
@@ -283,8 +408,8 @@ impl Drop for HubToken {
 }
 
 impl TransportLinks {
-    pub fn new(socket: UdpSocket, force_idr: Arc<AtomicBool>) -> Self {
-        let subscription = UsbHub::get().subscribe(&force_idr);
+    pub fn new(socket: UdpSocket, shared: &SharedControl) -> Self {
+        let subscription = UsbHub::get().subscribe(shared);
         let mut links = Self {
             udp: UdpLink::new(socket),
             congestion: Mutex::default(),
@@ -548,12 +673,25 @@ impl Source {
     }
 }
 
-async fn device_worker(source: Source, events: mpsc::Sender<UsbEvent>, force_idr: Arc<AtomicBool>) {
+async fn device_worker(
+    source: Source,
+    events: mpsc::Sender<UsbEvent>,
+    force_idr: Arc<AtomicBool>,
+    mut alone: watch::Receiver<bool>,
+) {
     let peer = source.peer();
     let mut backoff = 1;
     let mut opened = Opened::default();
     let mut waiting_since = tokio::time::Instant::now();
     loop {
+        if *alone.borrow() {
+            info!(%peer, "Leaving the iPad on the cable alone until someone asks for it");
+            if alone.wait_for(|alone| !alone).await.is_err() {
+                return;
+            }
+            opened = Opened::default();
+            waiting_since = tokio::time::Instant::now();
+        }
         let started = tokio::time::Instant::now();
         match source.connect().await {
             Ok(stream) => match FramedLink::connect(stream, peer, Arc::clone(&force_idr)).await {
@@ -575,12 +713,16 @@ async fn device_worker(source: Source, events: mpsc::Sender<UsbEvent>, force_idr
                     {
                         return;
                     }
-                    loop {
-                        if *closed.borrow() {
-                            break;
-                        }
-                        if closed.changed().await.is_err() {
-                            break;
+                    let mut closes = async || {
+                        let _ = closed.wait_for(|closed| *closed).await;
+                    };
+                    let disconnected = async {
+                        let _ = alone.wait_for(|alone| *alone).await;
+                    };
+                    tokio::select! {
+                        () = closes() => {}
+                        () = disconnected => {
+                            let _ = tokio::time::timeout(LAST_WORD, closes()).await;
                         }
                     }
                     backoff = 1;
@@ -625,22 +767,28 @@ fn direct_value(allowed: bool, requested: impl FnOnce() -> Option<String>) -> Op
     }
 }
 
-async fn supervise(events: mpsc::Sender<UsbEvent>, force_idr: Arc<AtomicBool>) {
+async fn supervise(
+    events: mpsc::Sender<UsbEvent>,
+    force_idr: Arc<AtomicBool>,
+    cables: Arc<Cables>,
+) {
     if let Some(address) = direct_endpoint() {
         {
             let mut stats = PIPELINE_STATS.lock();
             stats.usb_service_reachable = true;
             stats.usb_devices = 1;
+            stats.usb_ipads = 1;
             stats.usb_link_state = "Waiting for direct test listener".into();
         }
-        device_worker(Source::Direct(address), events, force_idr).await;
+        let alone = cables.plugged_in("direct", 0);
+        device_worker(Source::Direct(address), events, force_idr, alone).await;
         return;
     }
 
     let client = Arc::new(Client::new(usbmuxd::Endpoint::default()));
     let mut poll = tokio::time::interval(Duration::from_secs(2));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    supervise_devices(client, events, force_idr, &PIPELINE_STATS, poll).await;
+    supervise_devices(client, events, force_idr, &cables, &PIPELINE_STATS, poll).await;
 }
 
 /// When the supervisor polls Apple's device list next, and the time it
@@ -711,13 +859,17 @@ async fn supervise_devices(
     client: Arc<Client>,
     events: mpsc::Sender<UsbEvent>,
     force_idr: Arc<AtomicBool>,
+    cables: &Cables,
     stats: &Mutex<PipelineStats>,
     mut poll: impl PollClock,
 ) {
     let mut workers = JoinSet::new();
-    let mut handles: HashMap<u32, AbortHandle> = HashMap::new();
+    // By the number from Apple's service, with what its cable is kept by.
+    let mut handles: HashMap<u32, (String, AbortHandle)> = HashMap::new();
     let mut unreachable = AppleUsbState::default();
     let mut failures = ListFailures::default();
+    let mut last_poll: Option<tokio::time::Instant> = None;
+    let mut settled: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             now = poll.next() => {
@@ -726,11 +878,18 @@ async fn supervise_devices(
                 let list_error = devices.as_ref().err().map(ToString::to_string);
                 let devices = devices.unwrap_or_default();
                 let kept = failures.keep_workers(available, handles.len(), now);
-                let ids: HashSet<_> = if kept {
-                    handles.keys().copied().collect()
+                let ids: HashMap<u32, String> = if kept {
+                    handles.iter().map(|(id, (key, _))| (*id, key.clone())).collect()
                 } else {
-                    devices.iter().map(|device| device.device_id).collect()
+                    devices.iter().map(|device| (device.device_id, cable_key(device))).collect()
                 };
+                // The PC slept, or the service is away.
+                let slept = last_poll.replace(now).is_some_and(|last| {
+                    now.saturating_duration_since(last) >= LIST_SETTLES
+                });
+                if slept || !available {
+                    settled = Some(now + LIST_SETTLES);
+                }
                 // Without the service the cable is invisible to us; ask
                 // Windows whether an iPad is attached so the GUI can say why.
                 // A poll that keeps the tunnels shows nothing new: they work.
@@ -752,13 +911,15 @@ async fn supervise_devices(
                     stats.usb_service_reachable = available;
                     stats.usb_devices = devices.len();
                     stats.usb_cabled_devices = cabled.cabled_devices;
+                    stats.usb_ipads = cabled.ipads
+                        + devices.iter().filter(|device| device.is_ipad()).count();
                     stats.apple_devices_installed = cabled.apple_devices_installed;
                     if !available { stats.usb_link_state = "Apple device service unavailable".into(); }
                     else if devices.is_empty() { stats.usb_link_state = "Waiting for an iPad".into(); }
                     else if stats.usb_link_state != "Connected" { stats.usb_link_state = "Waiting for the iPad app".into(); }
                 }
-                handles.retain(|id, task| {
-                    if ids.contains(id) {
+                handles.retain(|id, (_, task)| {
+                    if ids.contains_key(id) {
                         return !task.is_finished();
                     }
                     // Stopping the worker closes its tunnel, if it has one.
@@ -770,9 +931,17 @@ async fn supervise_devices(
                     task.abort();
                     false
                 });
-                for id in ids {
-                    handles.entry(id).or_insert_with(|| workers.spawn(device_worker(
-                        Source::Device(Arc::clone(&client), id), events.clone(), Arc::clone(&force_idr))));
+                if available && settled.is_none_or(|settled| now >= settled) {
+                    cables.keep(&ids.values().map(String::as_str).collect());
+                }
+                for (id, key) in ids {
+                    handles.entry(id).or_insert_with(|| {
+                        let alone = cables.plugged_in(&key, id);
+                        let worker = device_worker(
+                            Source::Device(Arc::clone(&client), id), events.clone(),
+                            Arc::clone(&force_idr), alone);
+                        (key, workers.spawn(worker))
+                    });
                 }
             }
             _ = workers.join_next(), if !workers.is_empty() => {},
@@ -948,6 +1117,7 @@ mod tests {
             Source::Device(client, 3),
             events,
             Arc::new(AtomicBool::new(false)),
+            Cables::default().plugged_in("serial", 3),
         ));
         answer(3).await;
         let mut ipad = answer(0).await;
@@ -1054,11 +1224,16 @@ mod tests {
         );
     }
 
+    const SERIAL: &str = "00008112FAKE0123";
+
     /// Apple's device service whose list fails on demand: it drops the
     /// request unanswered. It lists one USB iPad otherwise, and hands every
     /// Connect's stream to the test as that iPad's end of a tunnel.
     struct FlakyService {
         failing: Arc<AtomicBool>,
+        unplugged: Arc<AtomicBool>,
+        /// The number the service gives the iPad.
+        number: Arc<AtomicU64>,
         failed: Arc<AtomicU64>,
         tunnels: mpsc::Receiver<tokio::net::TcpStream>,
         client: Arc<Client>,
@@ -1071,13 +1246,20 @@ mod tests {
                 listener.local_addr().unwrap(),
             )));
             let failing = Arc::new(AtomicBool::new(false));
+            let unplugged = Arc::new(AtomicBool::new(false));
+            let number = Arc::new(AtomicU64::new(3));
             let failed = Arc::new(AtomicU64::new(0));
             let (tunnel_tx, tunnels) = mpsc::channel(4);
-            let state = (failing.clone(), failed.clone());
+            let state = (
+                failing.clone(),
+                unplugged.clone(),
+                number.clone(),
+                failed.clone(),
+            );
             tokio::spawn(async move {
                 loop {
                     let (mut stream, _) = listener.accept().await.unwrap();
-                    let (failing, failed) = state.clone();
+                    let (failing, unplugged, number, failed) = state.clone();
                     let tunnel_tx = tunnel_tx.clone();
                     tokio::spawn(async move {
                         let (tag, request) = usbmuxd::read_message(&mut stream).await.unwrap();
@@ -1090,19 +1272,26 @@ mod tests {
                                 failed.fetch_add(1, Ordering::SeqCst);
                                 return;
                             }
+                            let number = number.load(Ordering::SeqCst);
+                            let properties = plist::Dictionary::from_iter([
+                                ("ConnectionType".to_string(), plist::Value::from("USB")),
+                                ("ProductID".to_string(), plist::Value::from(0x12ABu64)),
+                                ("SerialNumber".to_string(), plist::Value::from(SERIAL)),
+                            ]);
                             let device = plist::Dictionary::from_iter([
-                                ("DeviceID".to_string(), plist::Value::from(3u64)),
+                                ("DeviceID".to_string(), plist::Value::from(number)),
                                 (
                                     "Properties".to_string(),
-                                    plist::Value::Dictionary(plist::Dictionary::from_iter([(
-                                        "ConnectionType".to_string(),
-                                        plist::Value::from("USB"),
-                                    )])),
+                                    plist::Value::Dictionary(properties),
                                 ),
                             ]);
+                            let mut devices = vec![plist::Value::Dictionary(device)];
+                            if unplugged.load(Ordering::SeqCst) {
+                                devices.clear();
+                            }
                             plist::Dictionary::from_iter([(
                                 "DeviceList".to_string(),
-                                plist::Value::Array(vec![plist::Value::Dictionary(device)]),
+                                plist::Value::Array(devices),
                             )])
                         } else {
                             plist::Dictionary::from_iter([
@@ -1123,6 +1312,8 @@ mod tests {
             });
             Self {
                 failing,
+                unplugged,
+                number,
                 failed,
                 tunnels,
                 client,
@@ -1159,9 +1350,37 @@ mod tests {
         at: mpsc::Sender<tokio::time::Instant>,
         polled: mpsc::Receiver<()>,
         start: tokio::time::Instant,
+        supervisor: tokio::task::JoinHandle<()>,
     }
 
     impl Poller {
+        /// A supervisor of `service`'s devices, and the tunnels it opens.
+        async fn start(
+            service: &FlakyService,
+            stats: &'static Mutex<PipelineStats>,
+            cables: Arc<Cables>,
+        ) -> (Self, mpsc::Receiver<UsbEvent>) {
+            let (finished, mut polled) = mpsc::channel(1);
+            let (at, polls) = mpsc::channel(1);
+            let (events, opened) = mpsc::channel(4);
+            let client = Arc::clone(&service.client);
+            let supervisor = tokio::spawn(async move {
+                let polls = Polls {
+                    finished,
+                    at: polls,
+                };
+                supervise_devices(client, events, Arc::default(), &cables, stats, polls).await;
+            });
+            polled.recv().await.unwrap();
+            let poller = Self {
+                at,
+                polled,
+                start: tokio::time::Instant::now(),
+                supervisor,
+            };
+            (poller, opened)
+        }
+
         /// Polls `secs` after the start, and returns once that poll has
         /// finished.
         async fn poll(&mut self, secs: u64) {
@@ -1183,34 +1402,16 @@ mod tests {
         let mut service = FlakyService::start().await;
         let stats: &'static Mutex<PipelineStats> =
             Box::leak(Box::new(Mutex::new(PipelineStats::default())));
-        let (finished, mut polled) = mpsc::channel(1);
-        let (at, polls) = mpsc::channel(1);
-        let (events, mut opened) = mpsc::channel(4);
-        let supervisor = tokio::spawn(supervise_devices(
-            Arc::clone(&service.client),
-            events,
-            Arc::new(AtomicBool::new(false)),
-            stats,
-            Polls {
-                finished,
-                at: polls,
-            },
-        ));
-        polled.recv().await.unwrap();
-        let mut poller = Poller {
-            at,
-            polled,
-            start: tokio::time::Instant::now(),
-        };
+        let (mut poller, mut opened) = Poller::start(&service, stats, Arc::default()).await;
         let shown = || {
             let stats = stats.lock();
             (
                 stats.usb_service_reachable,
-                stats.usb_devices,
+                [stats.usb_devices, stats.usb_ipads, stats.usb_cabled_devices],
                 stats.usb_link_state.clone(),
             )
         };
-        let streaming = (true, 1, "Waiting for the iPad app".to_string());
+        let streaming = (true, [1, 1, 0], "Waiting for the iPad app".to_string());
 
         poller.poll(0).await;
         let _ipad = service.tunnel().await;
@@ -1243,7 +1444,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             shown(),
-            (false, 0, "Apple device service unavailable".to_string())
+            (
+                false,
+                [0; 3],
+                "Apple device service unavailable".to_string()
+            )
         );
 
         service.failing.store(false, Ordering::SeqCst);
@@ -1253,6 +1458,139 @@ mod tests {
         assert!(second.generation > first.generation);
         assert!(!second.link.is_closed());
         assert_eq!(shown(), streaming);
-        supervisor.abort();
+        poller.supervisor.abort();
+    }
+
+    /// An iPad that has streamed over a cable and is on Wi-Fi now: the PC
+    /// knows which cable is its own, also after it was out and in again.
+    #[test]
+    fn a_cable_belongs_to_the_ipad_that_used_it() {
+        let wifi = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        let cables = Cables::default();
+        let mut alone = cables.plugged_in("one", 3);
+        let other = cables.plugged_in("two", 4);
+        cables.leave_alone(wifi, 7);
+        assert!(!cables.left_alone(None), "it has used none yet");
+        cables.connected(PeerId::usb(3), 7);
+        cables.keep(&HashSet::from(["two"]));
+        cables.leave_alone(wifi, 7);
+        assert!(!cables.left_alone(None), "its cable is out");
+
+        cables.plugged_in("one", 5);
+        cables.leave_alone(wifi, 7);
+        assert!(*alone.borrow_and_update() && !*other.borrow());
+        cables.connected(wifi, 8);
+        assert!(cables.left_alone(Some(7)), "another iPad came");
+        cables.connected(wifi, 7);
+        assert!(!*alone.borrow());
+    }
+
+    /// Disconnect on the PC lasts on a cable: an iPad of any version takes
+    /// the PC's next call, so none is made until the user asks for the iPad
+    /// on the PC, or the cable goes out and in again. An iPad that leaves by
+    /// itself is called again, as ever. Nothing in the logs names the iPad's
+    /// serial number.
+    #[tokio::test]
+    async fn a_disconnected_ipad_is_not_called_again_until_someone_asks() {
+        use tracing_subscriber::prelude::*;
+        #[derive(Clone, Default)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        crate::logging::prepare_log_capture();
+        let _capture = tracing::subscriber::set_default(
+            tracing_subscriber::registry()
+                .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone())),
+        );
+        const IPAD: u64 = 9;
+        let mut service = FlakyService::start().await;
+        let stats: &'static Mutex<PipelineStats> =
+            Box::leak(Box::new(Mutex::new(PipelineStats::default())));
+        let cables = Arc::new(Cables::default());
+        let (mut poller, mut opened) = Poller::start(&service, stats, Arc::clone(&cables)).await;
+        poller.poll(0).await;
+        drop(service.tunnel().await);
+        opened.recv().await.unwrap();
+        // The iPad's end closed: called again.
+        let mut ipad = service.tunnel().await;
+        let link = opened.recv().await.unwrap().link;
+        assert!(!cables.left_alone(None));
+
+        // This one never closes its end, so the PC does.
+        cables.leave_alone(PeerId::usb(3), IPAD);
+        let mut rest = Vec::new();
+        let closed = tokio::io::AsyncReadExt::read_to_end(&mut ipad, &mut rest);
+        let _ = tokio::time::timeout(Duration::from_secs(20), closed)
+            .await
+            .expect("the tunnel closes");
+        assert!(link.is_closed());
+        let quiet = Duration::from_millis(2_500);
+        let called = |service: &mut FlakyService| service.tunnels.try_recv().is_ok();
+        tokio::time::sleep(quiet).await;
+        poller.poll(2).await;
+        assert!(!called(&mut service), "called without being asked");
+
+        cables.connect(Some(IPAD));
+        assert!(!cables.left_alone(None));
+        let ipad = service.tunnel().await;
+        opened.recv().await.unwrap();
+
+        // Disconnected on Wi-Fi, by an iPad the PC knows from this cable.
+        let wifi = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        cables.leave_alone(wifi, IPAD + 1);
+        assert!(!cables.left_alone(None), "another iPad's cable");
+        cables.leave_alone(wifi, IPAD);
+        drop(ipad);
+
+        // Apple's service starts anew: for a moment without the iPad, and
+        // then with a new number for it. The cable was in all the time.
+        // A worker that ended counts as a finished poll too.
+        service.failing.store(true, Ordering::SeqCst);
+        for secs in [4, 6, 8, 10, 16, 18] {
+            poller.poll(secs).await;
+        }
+        service.failing.store(false, Ordering::SeqCst);
+        service.unplugged.store(true, Ordering::SeqCst);
+        for secs in [20, 21, 22] {
+            poller.poll(secs).await;
+        }
+        service.number.store(4, Ordering::SeqCst);
+        service.unplugged.store(false, Ordering::SeqCst);
+        for secs in [24, 26] {
+            poller.poll(secs).await;
+        }
+        tokio::time::sleep(quiet).await;
+        assert!(cables.left_alone(Some(IPAD)));
+        assert!(!called(&mut service), "called after the outage");
+
+        // The PC slept, and the list is empty at first.
+        service.unplugged.store(true, Ordering::SeqCst);
+        for secs in [600, 601] {
+            poller.poll(secs).await;
+        }
+        assert!(cables.left_alone(Some(IPAD)));
+
+        // Pulled out.
+        for secs in [606, 611, 612] {
+            poller.poll(secs).await;
+        }
+        assert!(!cables.left_alone(None));
+        service.unplugged.store(false, Ordering::SeqCst);
+        poller.poll(614).await;
+        let _ipad = service.tunnel().await;
+        poller.supervisor.abort();
+
+        let text = String::from_utf8(lines.0.lock().clone()).unwrap();
+        assert!(text.contains("Leaving the iPad on the cable alone"));
+        assert!(!text.contains(SERIAL), "{text}");
     }
 }

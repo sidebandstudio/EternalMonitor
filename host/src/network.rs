@@ -642,7 +642,17 @@ pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
     HOME.clear();
 }
 
-fn listed() -> Option<Vec<Adapter>> {
+/// Debug builds only: the address of the first network the test's adapters
+/// lead to, if a test set any.
+#[cfg(debug_assertions)]
+pub(crate) fn test_address() -> Option<Option<Ipv4Addr>> {
+    let adapters = TEST_ADAPTERS.lock();
+    let mut networks = adapters.as_ref()?.iter().filter(|a| a.up && a.gateway);
+    Some(networks.find_map(|adapter| adapter.ipv4.first().copied()))
+}
+
+/// The PC's network adapters. `None` when Windows can't say.
+pub(crate) fn listed() -> Option<Vec<Adapter>> {
     #[cfg(debug_assertions)]
     if let Some(adapters) = TEST_ADAPTERS.lock().clone() {
         return Some(adapters);
@@ -659,7 +669,7 @@ pub fn adapters() -> Option<Vec<Adapter>> {
 /// call asks for at most three times: adapters that keep appearing must not
 /// keep the caller listing. u64 elements keep the structures aligned.
 /// The first failure in a row is a warning, the rest debug lines: the
-/// Stream page asks every 30 s.
+/// home page asks every 30 s.
 #[cfg(any(windows, test))]
 fn fill(
     warned: &AtomicBool,
@@ -1374,7 +1384,7 @@ mod tests {
         }
     }
 
-    /// Windows keeps failing while the Stream page asks every 30 s: one
+    /// Windows keeps failing while the home page asks every 30 s: one
     /// warning, then debug lines, until a listing works again.
     #[test]
     fn repeated_failures_warn_once() {

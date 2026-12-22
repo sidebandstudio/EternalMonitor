@@ -1,0 +1,985 @@
+#![cfg(target_os = "macos")]
+//! The home page from the code to the first picture and back, driven through
+//! AccessKit, with a picture of every state in `snapshots/home-*.png`.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotResults};
+use eternal_host::arrangement::{Screen, Side};
+use eternal_host::control::{
+    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
+    CAPTURE_VIRTUAL_SENTINEL,
+};
+use eternal_host::gui::AnalyzerApp;
+use eternal_host::pairing::Pairing;
+use eternal_host::settings::{KnownIpad, SettingsFile};
+use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::transport::link::PeerId;
+use eternal_host::transport::session::ConfigSource;
+use eternal_wire::v2::control::{
+    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+};
+
+/// The window as it first opens, and the smallest it gets.
+const OPENS: Vec2 = vec2(820.0, 640.0);
+const SMALLEST: Vec2 = vec2(760.0, 560.0);
+const TOKEN: [u8; 16] = [0x22; 16];
+/// The key in the QR code: another one.
+const QR_KEY: [u8; 16] = [0x11; 16];
+const IPAD: &str = "Test iPad";
+const IPAD_ID: u64 = 7;
+const SIDE: &str = "Where your iPad sits. Use the arrow keys.";
+const START_QUESTION: &str = "Open EternalMonitor when Windows starts?";
+
+struct Fixture<'a>(&'a SharedControl);
+impl ConfigSource for Fixture<'_> {
+    fn host_name(&self) -> String {
+        "DESK-PC".into()
+    }
+    fn stream_config(&self) -> StreamConfig {
+        StreamConfig {
+            stream_epoch: 1,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            codec: 1,
+            flags: 0,
+            bitrate_bps: 15_000_000,
+        }
+    }
+    fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+        Some(&self.0.pairing)
+    }
+}
+
+struct Pc {
+    dir: PathBuf,
+}
+
+impl Pc {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("eternal-gui-home-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
+        // This test never touches the user's real settings.
+        std::env::set_var("APPDATA", &dir);
+        std::env::set_var("COMPUTERNAME", "DESK-PC");
+        let pc = Self { dir };
+        pc.afresh();
+        pc
+    }
+
+    /// A new launch of the app on a PC with one 1920 by 1080 screen, Second
+    /// screen chosen and no iPad known.
+    fn afresh(&self) {
+        self.save(second_screen());
+        let mut stats = PipelineStats::new();
+        stats.listen_addr = "192.0.2.10:9876".into();
+        stats.pipeline_running = true;
+        stats.capture_resolution = (1920, 1080);
+        stats.usb_service_reachable = true;
+        *PIPELINE_STATS.lock() = stats;
+        eternal_host::firewall::set_test_report(None);
+        std::env::remove_var("ETERNAL_SIMULATE_PROBLEM");
+    }
+
+    fn save(&self, settings: SettingsFile) {
+        settings.save().unwrap();
+    }
+
+    fn saved(&self) -> SettingsFile {
+        SettingsFile::load()
+    }
+}
+
+fn second_screen() -> SettingsFile {
+    SettingsFile {
+        check_for_updates: false,
+        capture_display: Some(CAPTURE_VIRTUAL_SENTINEL.into()),
+        new_ipads_normal_text: true,
+        ..Default::default()
+    }
+}
+
+fn mirror() -> SettingsFile {
+    SettingsFile {
+        capture_display: None,
+        ..second_screen()
+    }
+}
+
+/// A PC as it is when the app starts: its settings are read already.
+fn shared() -> SharedControl {
+    let shared = SharedControl::new(9876, 15_000_000);
+    shared.pairing.lock().configure(true, TOKEN);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key(QR_KEY);
+    let saved = SettingsFile::load();
+    *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
+    shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
+    shared.desk.seen(0, vec![pc_screen(0, 1920, 1080)], None);
+    shared
+}
+
+fn pc_screen(left: i32, width: i32, height: i32) -> Screen {
+    Screen {
+        id: (1, left as u32),
+        ipad: false,
+        left,
+        top: 0,
+        width,
+        height,
+    }
+}
+
+fn window(
+    shared: &SharedControl,
+    size: Vec2,
+    scale: f32,
+) -> (Harness<'static, AnalyzerApp>, Receiver<SupervisorCommand>) {
+    window_at(shared, size, scale, 1.0 / 4.0)
+}
+
+/// As [`window`], each step `dt` seconds after the one before.
+fn window_at(
+    shared: &SharedControl,
+    size: Vec2,
+    scale: f32,
+    dt: f32,
+) -> (Harness<'static, AnalyzerApp>, Receiver<SupervisorCommand>) {
+    let (supervisor_tx, commands) = std::sync::mpsc::channel();
+    let control = GuiControl {
+        shared: shared.clone(),
+        supervisor_tx,
+    };
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(scale)
+        .with_step_dt(dt)
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+    harness.run_steps(4);
+    (harness, commands)
+}
+
+fn cable() -> PeerId {
+    PeerId::usb(7)
+}
+
+fn wifi() -> PeerId {
+    PeerId::udp(SocketAddr::from(([192, 0, 2, 77], 50000)))
+}
+
+fn hello(nonce: u32, token: [u8; 16]) -> ControlMessage {
+    ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: nonce,
+        listen_port: 50000,
+        decoder_caps: 3,
+        feature_caps: 3 | FEATURE_CHECKS_UPDATES,
+        screen_px_w: 2420,
+        screen_px_h: 1668,
+        screen_pt_w: 1210,
+        screen_pt_h: 834,
+        refresh_hz: 120,
+        device_name: IPAD.into(),
+        device_id: IPAD_ID,
+        preferred_fps: 60,
+        auth_token: token,
+        pairing_code: 0,
+    })
+}
+
+/// The iPad tries to connect without the code, and is turned away.
+fn ask(shared: &SharedControl) {
+    let mut session = shared.session.lock();
+    let hello = hello(11, [0; 16]);
+    let actions = session.handle_control(wifi(), 0, hello, &Fixture(shared), Instant::now());
+    assert_eq!(actions.new_target, None);
+}
+
+/// The iPad connects, without a picture yet.
+fn connect(shared: &SharedControl, peer: PeerId, ago: Duration) {
+    let mut session = shared.session.lock();
+    let now = Instant::now() - ago;
+    let actions = session.handle_control(peer, 0, hello(12, TOKEN), &Fixture(shared), now);
+    assert_eq!(actions.new_target, Some(peer));
+}
+
+/// The iPad says it shows pictures.
+fn picture(shared: &SharedControl, peer: PeerId) {
+    let mut session = shared.session.lock();
+    let id = session.session_id().unwrap();
+    session.handle_control(
+        peer,
+        id,
+        ControlMessage::ReceiverReport(ReceiverReport {
+            stream_epoch: 1,
+            frames_complete: 40,
+            frags_received: 900,
+            rtt_ms_x10: 32,
+            ..Default::default()
+        }),
+        &Fixture(shared),
+        Instant::now(),
+    );
+}
+
+/// An iPad with its second screen up, right of the PC.
+fn live(shared: &SharedControl, peer: PeerId) {
+    connect(shared, peer, Duration::ZERO);
+    picture(shared, peer);
+    if *shared.capture_target.lock() == CaptureTarget::VirtualExtended {
+        eternal_host::capture::second_screen::set_test_second_screen(shared);
+    }
+}
+
+fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    harness.run_steps(4);
+    harness.snapshot(name);
+}
+
+fn shows(harness: &Harness<'_, AnalyzerApp>, text: &str) -> bool {
+    harness.query_by_label(text).is_some()
+}
+
+fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
+    harness.get_by_role_and_label(Role::Button, button).click();
+    harness.run_steps(4);
+}
+
+/// One test: the windows share the settings folder and the pipeline figures.
+#[test]
+fn home_from_the_code_to_the_picture_and_back() {
+    let pc = Pc::new();
+    let mut results = SnapshotResults::new();
+    a_new_ipad_goes_from_the_code_to_the_second_screen(&pc, &mut results);
+    a_disconnected_ipad_waits_for_its_button(&pc, &mut results);
+    the_ipad_that_takes_over_is_remembered(&pc, &mut results);
+    silence_is_named_on_its_button(&pc, &mut results);
+    the_network_comes_back(&pc, &mut results);
+    the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
+    each_mode_says_what_it_does(&pc, &mut results);
+    what_is_in_the_way_has_one_button(&pc, &mut results);
+    a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
+    a_cable_goes_unused(&pc, &mut results);
+    a_known_ipad_is_waited_for_by_name(&pc, &mut results);
+    a_code_nobody_here_asked_for_is_replaced(&pc);
+    std::fs::remove_dir_all(&pc.dir).unwrap();
+    results.unwrap();
+}
+
+fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(SettingsFile {
+        ask_start_on_boot: true,
+        ..second_screen()
+    });
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    // Nothing to answer first: the code and both ways in are there.
+    home.get_by_role_and_label(Role::Image, "QR code");
+    for way in ["Scan the code", "Tap this PC", "Plug in a cable"] {
+        assert!(shows(&home, way), "{way}");
+    }
+    snapshot(&mut home, "home-first");
+
+    // It asks from a distance, without the code.
+    ask(&shared);
+    home.run_steps(4);
+    let code = format!("{:06}", shared.pairing.lock().code());
+    let code = format!("{} {}", &code[..3], &code[3..]);
+    let digits = home.get_by_label(&code).rect();
+    home.mask(digits);
+    home.snapshot("home-pairing");
+
+    connect(&shared, wifi(), Duration::ZERO);
+    home.run_steps(4);
+    assert!(!shows(&home, &code), "the code is of no more use");
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(!shows(&home, "Cancel"));
+
+    // The main screen's picture isn't the second screen: nothing to drag
+    // before Windows has it.
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+
+    // The picture first, then the one question, and only once.
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(2);
+    assert!(shows(&home, "Test iPad is your second screen"));
+    assert!(!shows(&home, START_QUESTION), "not over the first picture");
+    home.run_steps(6);
+    assert!(shows(&home, START_QUESTION));
+    assert!(pc.saved().ask_start_on_boot);
+    // The way out stays while it is open.
+    home.get_by_role_and_label(Role::Button, "Disconnect");
+    snapshot(&mut home, "home-question");
+    // Windows refuses (always, outside Windows): it says so right there.
+    press(&mut home, "Yes");
+    home.get_by_label_contains("Windows didn't allow it.");
+    assert!(shows(&home, START_QUESTION));
+    assert!(pc.saved().ask_start_on_boot);
+    press(&mut home, "Not now");
+    assert!(!shows(&home, START_QUESTION));
+    assert!(!pc.saved().ask_start_on_boot);
+    assert_eq!(
+        pc.saved().last_ipad,
+        Some(KnownIpad {
+            id: 7,
+            name: IPAD.into()
+        })
+    );
+    snapshot(&mut home, "home-second");
+
+    press(&mut home, "Disconnect");
+    assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+
+    // One that takes its time says so and can be called off.
+    let shared = self::shared();
+    connect(&shared, wifi(), Duration::from_secs(8));
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Adding your second screen"));
+    press(&mut home, "Cancel");
+    assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+
+    // So does a change of mode later on, from when the user clicked.
+    let shared = self::shared();
+    connect(&shared, wifi(), Duration::from_secs(600));
+    picture(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPad is your second screen"));
+    home.get_by_label("Mirror").click();
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPad shows this screen"));
+    *shared.vdd_status.lock() = VddStatus::Inactive;
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(!shows(&home, "Cancel"));
+    home.run_steps(24);
+    assert!(shows(&home, "Cancel"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad is on a cable, and the user disconnects it here. The PC calls it
+/// again only once they say so.
+fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    shared.cables.plug_in_for_test(7);
+    // Another device is on a cable of its own.
+    shared.cables.plug_in_for_test(8);
+    live(&shared, cable());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Disconnect");
+    assert!(!shared.client_connected());
+    assert!(shared.cables.left_alone(Some(IPAD_ID)));
+    assert!(shows(&home, "Test iPad is disconnected"));
+    snapshot(&mut home, "home-disconnected");
+
+    // Another iPad can connect meanwhile.
+    press(&mut home, "Connect another iPad");
+    home.get_by_role_and_label(Role::Image, "QR code");
+    press(&mut home, "Back to Test iPad");
+    press(&mut home, "Connect again");
+    assert!(!shared.cables.left_alone(None), "the other one never was");
+    assert!(shows(&home, "Ready when you are"));
+
+    // On Wi-Fi now, and the cable it has used is in.
+    live(&shared, wifi());
+    home.run_steps(6);
+    press(&mut home, "Disconnect");
+    assert!(shows(&home, "Test iPad is disconnected"));
+
+    // No network, and the button still works: nothing is in its way.
+    let address = std::mem::replace(
+        &mut PIPELINE_STATS.lock().listen_addr,
+        "unknown:9876".into(),
+    );
+    home.run_steps(4);
+    assert!(!shows(&home, "This PC isn't on a network"));
+    PIPELINE_STATS.lock().listen_addr = address;
+
+    // Forgotten, it still has its cable, and there is a way back to it.
+    press(&mut home, "Settings");
+    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+        .scroll_to_me();
+    home.run_steps(4);
+    press(&mut home, "Forget all iPads");
+    press(&mut home, "Back");
+    press(&mut home, "Connect another iPad");
+    home.get_by_role_and_label(Role::Image, "QR code");
+    press(&mut home, "Back");
+    press(&mut home, "Connect again");
+    assert!(!shared.cables.left_alone(None));
+    results.extend_harness(&mut home);
+    pc.afresh();
+
+    // A phone charges, and the iPad was on Wi-Fi: the PC can't call it.
+    let shared = self::shared();
+    shared.cables.plug_in_for_test(8);
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Disconnect");
+    assert!(!shared.cables.left_alone(None));
+    assert!(shows(&home, "Ready when you are"));
+    assert!(!shows(&home, "Connect again"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad that connects last is the one to wait for, also when it takes
+/// over while the window shows the first one.
+fn the_ipad_that_takes_over_is_remembered(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(known_ipad(second_screen()));
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    shared.disconnect_ipad();
+    let ControlMessage::Hello2(first) = hello(13, TOKEN) else {
+        unreachable!()
+    };
+    let second = ControlMessage::Hello2(Hello2 {
+        device_name: "Second iPad".into(),
+        device_id: 8,
+        ..first
+    });
+    let actions =
+        shared
+            .session
+            .lock()
+            .handle_control(wifi(), 0, second, &Fixture(&shared), Instant::now());
+    assert!(actions.new_target.is_some());
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Second iPad is your second screen"));
+    assert_eq!(pc.saved().last_ipad.map(|ipad| ipad.id), Some(8));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Sound that doesn't work says so where it is switched.
+fn silence_is_named_on_its_button(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    home.get_by_role_and_label(Role::Button, "Sound on iPad");
+    PIPELINE_STATS.lock().audio.error = Some("no device".into());
+    home.run_steps(4);
+    snapshot(&mut home, "home-no-sound");
+    home.get_by_label_contains("The sound stopped working.");
+    // Off, there is nothing to miss.
+    press(&mut home, "No sound on iPad");
+    home.get_by_role_and_label(Role::Button, "Sound on PC");
+    assert!(home
+        .query_by_label_contains("The sound stopped working.")
+        .is_none());
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The app often starts before Wi-Fi is up, and a laptop changes networks.
+fn the_network_comes_back(pc: &Pc, results: &mut SnapshotResults) {
+    use eternal_host::network::{set_test_adapters, Adapter, Kind};
+    pc.afresh();
+    let network = |ip: &str| {
+        Some(vec![Adapter {
+            name: "Wi-Fi".into(),
+            kind: Kind::Wifi,
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.parse().unwrap()],
+        }])
+    };
+    set_test_adapters(Some(Vec::new()));
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    // Four seconds of the window's time, and a moment for the reading.
+    let settle = |home: &mut Harness<'_, AnalyzerApp>| {
+        for _ in 0..16 {
+            home.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let code = |home: &Harness<'_, AnalyzerApp>| {
+        home.query_by_role_and_label(Role::Image, "QR code")
+            .is_some()
+    };
+    settle(&mut home);
+    assert!(shows(&home, "This PC isn't on a network"));
+    assert!(!code(&home));
+    for ip in ["192.0.2.10", "192.0.2.20"] {
+        set_test_adapters(network(ip));
+        settle(&mut home);
+        assert_eq!(PIPELINE_STATS.lock().listen_addr, format!("{ip}:9876"));
+        assert!(!shows(&home, "This PC isn't on a network"));
+        assert!(code(&home));
+    }
+    set_test_adapters(None);
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let ipad = home.get_by_role_and_label(Role::Slider, SIDE);
+    assert_eq!(ipad.value().as_deref(), Some("Right of your PC"));
+    let from = ipad.rect().center();
+
+    // Held over the left side, then let go there.
+    let left = egui::pos2(OPENS.x - from.x, from.y);
+    home.drag_at(from);
+    home.run_steps(1);
+    home.hover_at(from - vec2(40.0, 0.0));
+    home.run_steps(1);
+    home.hover_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(7), Side::Right, "still in the hand");
+    home.snapshot("home-drag");
+    // Escape puts it back.
+    home.key_press(Key::Escape);
+    home.run_steps(1);
+    home.drop_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(7), Side::Right, "given up");
+
+    home.drag_at(from);
+    home.run_steps(1);
+    home.hover_at(from - vec2(40.0, 0.0));
+    home.run_steps(1);
+    home.hover_at(left);
+    home.run_steps(1);
+    home.drop_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(7), Side::Left);
+    let ipad = home.get_by_role_and_label(Role::Slider, SIDE);
+    assert_eq!(ipad.value().as_deref(), Some("Left of your PC"));
+    assert!(ipad.rect().center().x < OPENS.x / 2.0);
+    // Away from the pointer.
+    home.hover_at(egui::pos2(4.0, OPENS.y - 4.0));
+    snapshot(&mut home, "home-second-left");
+
+    // The arrow keys, one press a side.
+    for (key, side) in [
+        (Key::ArrowUp, Side::Above),
+        (Key::ArrowRight, Side::Right),
+        (Key::ArrowDown, Side::Below),
+        (Key::ArrowLeft, Side::Left),
+    ] {
+        home.get_by_role_and_label(Role::Slider, SIDE).focus();
+        home.run_steps(1);
+        home.key_press(key);
+        home.run_steps(3);
+        assert_eq!(shared.desk.side(7), side, "{key:?}");
+    }
+    results.extend_harness(&mut home);
+
+    // Two screens on the desk, as Windows has them.
+    let shared = self::shared();
+    let mut ipad = pc_screen(4480, 1210, 834);
+    ipad.ipad = true;
+    shared.desk.seen(
+        0,
+        vec![pc_screen(0, 1920, 1080), pc_screen(1920, 2560, 1440), ipad],
+        Some(7),
+    );
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    snapshot(&mut home, "home-two-screens");
+    results.extend_harness(&mut home);
+}
+
+fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(mirror());
+    let shared = shared();
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Connected by cable"));
+    // Why there are bars, in words, and no size to choose.
+    home.get_by_label_contains("bars above and below");
+    assert!(!shows(&home, "Text size"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    snapshot(&mut home, "home-mirror");
+
+    home.get_by_label("Graphics tablet").click();
+    home.run_steps(4);
+    assert!(pc.saved().tablet_mode);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert!(shows(&home, "Test iPad is your drawing tablet"));
+    snapshot(&mut home, "home-tablet");
+
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert_eq!(
+        *shared.capture_target.lock(),
+        CaptureTarget::VirtualExtended
+    );
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    // It starts at Normal. Bigger text is the same screen with less on it.
+    let size = || eternal_host::capture::vdd_resolution_menu(&shared).unwrap();
+    assert_eq!(size().current, size().text_sizes().unwrap()[1]);
+    home.get_by_label("Bigger text").click();
+    home.run_steps(4);
+    assert!(size().saved.0 * 10 < size().sizes[0].0 * 6, "{:?}", size());
+    home.get_by_label("Turn upright").click();
+    home.run_steps(8);
+    let turned = size();
+    assert!(turned.saved.0 < turned.saved.1, "{turned:?}");
+    assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
+    snapshot(&mut home, "home-upright-bigger-text");
+    home.get_by_label("Turn sideways");
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
+    use eternal_host::firewall::{judge, set_test_report, Profile, Rule, PRIVATE};
+    use eternal_host::startup::port;
+
+    let mut state = |name: &str, says: &str, button: &str, code: bool| {
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        assert!(shows(&home, says), "{name}: {says}");
+        let role = if button == "Get Apple Devices" {
+            Role::Link
+        } else {
+            Role::Button
+        };
+        home.get_by_role_and_label(role, button);
+        // A code that leads nowhere isn't shown.
+        let shown = home.query_by_role_and_label(Role::Image, "QR code");
+        assert_eq!(shown.is_some(), code, "{name}");
+        snapshot(&mut home, name);
+        results.extend_harness(&mut home);
+    };
+
+    pc.afresh();
+    PIPELINE_STATS.lock().pipeline_running = false;
+    let off = "Click Start streaming so your iPad can connect.";
+    state("home-off", off, "Start streaming", false);
+
+    let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let held = holder.local_addr().unwrap().port();
+    assert!(!port::check(held));
+    let taken = "Another program is in the way";
+    state("home-port-taken", taken, "Try again", false);
+    drop(holder);
+    assert!(port::check(held));
+
+    pc.afresh();
+    PIPELINE_STATS.lock().listen_addr = "unknown:9876".into();
+    let offline = "This PC isn't on a network";
+    state("home-offline", offline, "Open network settings", false);
+
+    pc.afresh();
+    let exe = Path::new(r"C:\Program Files\EternalMonitor\EternalMonitor-host.exe");
+    let network = |block_all_inbound| Profile {
+        bit: PRIVATE,
+        on: true,
+        block_all_inbound,
+    };
+    let rule = Rule::unscoped(&exe.to_string_lossy(), false, PRIVATE);
+    let blocked = "Your iPad can't reach this PC";
+    set_test_report(Some(judge(
+        &[network(false)],
+        &[rule],
+        exe,
+        9876,
+        true,
+        |_| None,
+    )));
+    state("home-firewall", blocked, "Fix it", false);
+    set_test_report(Some(judge(&[network(true)], &[], exe, 9876, true, |_| {
+        None
+    })));
+    state("home-firewall-all", blocked, "Open Windows Security", false);
+    set_test_report(None);
+
+    // No network, but an iPad is on a cable that works.
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.listen_addr = "unknown:9876".into();
+        (stats.usb_devices, stats.usb_ipads) = (1, 1);
+    }
+    let (home, _commands) = window(&shared(), OPENS, 1.0);
+    assert!(shows(
+        &home,
+        "Your cable works without one: open EternalMonitor on your iPad."
+    ));
+    pc.afresh();
+
+    // The cable alone waits for something: Wi-Fi's code stays.
+    for (name, installed, says, button) in [
+        (
+            "home-apple-devices-missing",
+            false,
+            "Your cable needs one free app",
+            "Get Apple Devices",
+        ),
+        (
+            "home-apple-devices-closed",
+            true,
+            "Open Apple Devices to use the cable",
+            "Open Apple Devices",
+        ),
+    ] {
+        {
+            let mut stats = PIPELINE_STATS.lock();
+            stats.usb_service_reachable = false;
+            stats.usb_cabled_devices = 1;
+            stats.usb_ipads = 1;
+            stats.apple_devices_installed = installed;
+        }
+        state(name, says, button, true);
+    }
+    pc.afresh();
+}
+
+fn a_second_screen_that_failed_mirrors_and_says_so(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    *shared.vdd_status.lock() = VddStatus::Failed;
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Mirroring for now"));
+    assert!(shows(&home, "The second screen didn't start"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    snapshot(&mut home, "home-second-failed");
+    press(&mut home, "What happened");
+    assert!(shows(&home, "Copy logs"));
+    snapshot(&mut home, "home-second-failed-explained");
+    press(&mut home, "Try again");
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::Restart));
+    results.extend_harness(&mut home);
+
+    // Only the installer brings back a missing task.
+    *shared.vdd_status.lock() = VddStatus::TaskFailed;
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    if !shows(&home, "Download installer") {
+        press(&mut home, "What happened");
+    }
+    home.get_by_role_and_label(Role::Link, "Download installer");
+
+    // Windows 10: what to expect before choosing, and whom to ask after.
+    std::env::set_var("ETERNAL_SIMULATE_PROBLEM", "windows-10");
+    *shared.vdd_status.lock() = VddStatus::Active;
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let second = home.get_by_label("Second screen").accesskit_node();
+    assert_eq!(
+        second.description().as_deref(),
+        Some("Works on some Windows 10 PCs")
+    );
+    snapshot(&mut home, "home-windows-10");
+    press(&mut home, "Write to us, we'll help");
+    assert!(shows(&home, "Tell us how it's going"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn a_cable_goes_unused(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let unused = "The cable is plugged in, but you're still on Wi-Fi.";
+    // It works, but a phone only charges on it.
+    PIPELINE_STATS.lock().usb_devices = 1;
+    home.run_steps(24);
+    assert!(!shows(&home, unused));
+    PIPELINE_STATS.lock().usb_ipads = 1;
+    home.run_steps(4);
+    assert!(shows(&home, "Moving to the cable"));
+    assert!(!shows(&home, unused), "it may still take over");
+    home.run_steps(20);
+    assert!(shows(&home, unused));
+    snapshot(&mut home, "home-cable-unused");
+    press(&mut home, "Use the cable");
+    assert!(shows(&home, "Connection check"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(known_ipad(second_screen()));
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Ready when you are"));
+    let code = |home: &Harness<'_, AnalyzerApp>| {
+        home.query_by_role_and_label(Role::Image, "QR code")
+            .is_some()
+    };
+    assert!(!code(&home));
+    snapshot(&mut home, "home-back");
+    press(&mut home, "Connect another iPad");
+    assert!(code(&home));
+    press(&mut home, "Back to Test iPad");
+    assert!(!code(&home));
+
+    // Forgotten with the others.
+    press(&mut home, "Settings");
+    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+        .scroll_to_me();
+    home.run_steps(4);
+    press(&mut home, "Forget all iPads");
+    press(&mut home, "Back");
+    assert!(code(&home));
+    assert_eq!(pc.saved().last_ipad, None);
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    ask(&shared);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let before = shared.pairing.lock().code();
+    press(&mut home, "That's not my iPad");
+    assert_ne!(shared.pairing.lock().code(), before);
+    home.get_by_role_and_label(Role::Image, "QR code");
+}
+
+/// Every state at the default size, the smallest and twice the scale, and
+/// the two movements frame by frame, for review.
+/// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_home -- --ignored`
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_home() {
+    let out = PathBuf::from(
+        std::env::var("EM_UI_REVIEW_DIR").unwrap_or_else(|_| "/tmp/eternal-ui-review".into()),
+    );
+    let pc = Pc::new();
+    type State = (&'static str, fn() -> SettingsFile, fn(&SharedControl));
+    let known: fn() -> SettingsFile = || known_ipad(second_screen());
+    let states: [State; 9] = [
+        ("first", second_screen, |_| {}),
+        ("pairing", second_screen, |shared| ask(shared)),
+        ("starting", second_screen, |shared| {
+            connect(shared, wifi(), Duration::ZERO)
+        }),
+        ("second", known, |shared| live(shared, wifi())),
+        (
+            "question",
+            || SettingsFile {
+                ask_start_on_boot: true,
+                ..second_screen()
+            },
+            |shared| live(shared, wifi()),
+        ),
+        ("mirror", mirror, |shared| live(shared, cable())),
+        (
+            "tablet",
+            || SettingsFile {
+                tablet_mode: true,
+                ..mirror()
+            },
+            |shared| live(shared, cable()),
+        ),
+        ("second-failed", second_screen, |shared| {
+            live(shared, wifi());
+            *shared.vdd_status.lock() = VddStatus::Failed;
+        }),
+        ("back", known, |_| {}),
+    ];
+    for (folder, size, scale) in [
+        ("default", OPENS, 1.0),
+        ("smallest", SMALLEST, 1.0),
+        ("default-2x", OPENS, 2.0),
+    ] {
+        std::fs::create_dir_all(out.join(folder)).unwrap();
+        for (name, settings, arrive) in states {
+            pc.save(settings());
+            let shared = shared();
+            shared
+                .tablet_requested
+                .store(settings().tablet_mode, std::sync::atomic::Ordering::SeqCst);
+            let (mut home, _commands) = window(&shared, size, scale);
+            arrive(&shared);
+            home.run_steps(12);
+            save(&mut home, &out.join(folder).join(format!("{name}.png")));
+        }
+    }
+
+    // The code turns into the iPad, at 30 frames a second.
+    let mut film = Film::new(out.join("frames-connect"));
+    pc.save(second_screen());
+    let shared = shared();
+    let (mut home, _commands) = window_at(&shared, OPENS, 1.0, 1.0 / 30.0);
+    home.run_steps(20);
+    film.shoot(&mut home, 15);
+    connect(&shared, wifi(), Duration::ZERO);
+    film.shoot(&mut home, 24);
+    picture(&shared, wifi());
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    film.shoot(&mut home, 30);
+
+    let mut film = Film::new(out.join("frames-drag"));
+    film.shoot(&mut home, 8);
+    let from = home
+        .get_by_role_and_label(Role::Slider, SIDE)
+        .rect()
+        .center();
+    let to = egui::pos2(OPENS.x - from.x, from.y);
+    home.drag_at(from);
+    for step in 0..=24 {
+        let part = step as f32 / 24.0;
+        let eased = part * part * (3.0 - 2.0 * part);
+        home.hover_at(from.lerp(to, eased));
+        film.shoot(&mut home, 1);
+    }
+    home.drop_at(to);
+    film.shoot(&mut home, 16);
+    std::fs::remove_dir_all(&pc.dir).unwrap();
+}
+
+fn known_ipad(settings: SettingsFile) -> SettingsFile {
+    SettingsFile {
+        last_ipad: Some(KnownIpad {
+            id: 7,
+            name: IPAD.into(),
+        }),
+        ..settings
+    }
+}
+
+fn save(home: &mut Harness<'_, AnalyzerApp>, path: &Path) {
+    home.render().expect("render").save(path).unwrap();
+}
+
+struct Film {
+    folder: PathBuf,
+    frame: usize,
+}
+
+impl Film {
+    fn new(folder: PathBuf) -> Self {
+        std::fs::create_dir_all(&folder).unwrap();
+        Self { folder, frame: 0 }
+    }
+
+    fn shoot(&mut self, home: &mut Harness<'_, AnalyzerApp>, frames: usize) {
+        for _ in 0..frames {
+            home.run_steps(1);
+            save(home, &self.folder.join(format!("{:03}.png", self.frame)));
+            self.frame += 1;
+        }
+    }
+}

@@ -1,6 +1,6 @@
 //! Send feedback, the one-time ask, and the GitHub star card.
 //!
-//! Automation names: the sidebar's "Send feedback" button opens a dialog
+//! Automation names: "Send feedback" in Help opens a dialog
 //! labelled "Send feedback" with "Open in my email app" and "Copy message";
 //! the star card is a button named "Enjoying EternalMonitor?", or
 //! "Thank you!" once clicked.
@@ -8,8 +8,8 @@
 use std::sync::OnceLock;
 
 use eframe::egui::{
-    self, pos2, vec2, Color32, CursorIcon, FontFamily, FontId, Frame, Margin, Rect, Response,
-    Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, Color32, CursorIcon, FontFamily, FontId, Frame, Margin, Rect, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 use tracing::info;
 
@@ -122,7 +122,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// The one-time ask, on the Stream page while no iPad is connected.
+    /// The one-time ask, on the home page while no iPad is connected.
     pub(super) fn feedback_ask_card(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         if !self.feedback_ask.due(client.info.is_some()) {
             return;
@@ -417,44 +417,8 @@ fn open_email(ctx: &egui::Context, url: &str) {
     ctx.open_url(egui::OpenUrl::same_tab(url));
 }
 
-// ── Sidebar ─────────────────────────────────────────────────────────────────
-
-/// A sidebar row that runs an action instead of opening a page.
-pub(super) fn sidebar_action(ui: &mut Ui, icon: Icon, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-    super::widgets::automation_id(&response, label);
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-    let painter = ui.painter();
-    painter.rect_filled(rect, 8.0, SIDEBAR.lerp_to_gamma(SURFACE, hover));
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(2.0),
-            10.0,
-            Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-            StrokeKind::Outside,
-        );
-    }
-    icons::paint(
-        painter,
-        Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0)),
-        icon,
-        TEXT_FAINT.lerp_to_gamma(TEXT_MUTED, hover),
-    );
-    painter.text(
-        pos2(rect.left() + 38.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::new(13.5, medium()),
-        TEXT_MUTED.lerp_to_gamma(TEXT, hover),
-    );
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
 impl AnalyzerApp {
-    /// "Enjoying EternalMonitor?" above Send feedback. One click opens the
+    /// "Enjoying EternalMonitor?" under About. One click opens the
     /// repository and turns the card into a thank-you, for good.
     pub(super) fn star_card(&mut self, ui: &mut Ui) {
         let thanked = self.star_clicked;

@@ -1,0 +1,958 @@
+//! Where the iPad stands on the desk: reads Windows' display arrangement for
+//! the home page's picture, and moves the second screen to the side the user
+//! puts the iPad on.
+//!
+//! Only the second screen ever moves. The PC's own screens, their sizes and
+//! the primary display stay exactly as Windows has them, and nothing moves
+//! until the user moves the iPad: from then on that iPad's side is
+//! remembered, and applied when it connects again.
+//!
+//! A move is checked by Windows, applied, and read back. Windows changes the
+//! arrangement in one step and keeps it only once the read shows the screens
+//! as they should be; otherwise the arrangement from before is put back. A
+//! crash in between leaves nothing to undo: the arrangement isn't Windows'
+//! saved one yet, and the next start turns the second screen off, which
+//! leaves the PC's screens where they were.
+//!
+//! Every move runs on the thread that turns the second screen on and off
+//! (`capture::second_screen`), so it never crosses the display guard's own
+//! changes.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+
+use crate::vdd_settings::RecordSaver;
+
+/// How long the home page says that a move didn't work.
+const FAILED_FOR: Duration = Duration::from_secs(10);
+
+/// Counts the times this app changed Windows' arrangement.
+#[cfg(windows)]
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Goes up when this app has moved a screen: capture then looks again where
+/// the screen it shows stands, for touches to land there.
+#[cfg(windows)]
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
+}
+
+/// In the app data folder: the side each iPad was put on.
+pub const SIDE_RECORD: &str = "ipad-sides.json";
+
+/// The side of the PC's screens the iPad stands on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+/// One screen of the desktop, in Windows' desktop pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// Windows' numbers for the monitor: its adapter and target.
+    pub id: (u64, u32),
+    /// The second screen on the iPad, else one of the PC's own.
+    pub ipad: bool,
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Screen {
+    pub fn right(&self) -> i32 {
+        self.left + self.width
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.top + self.height
+    }
+
+    /// Windows puts the primary display's corner at the origin.
+    fn primary(&self) -> bool {
+        (self.left, self.top) == (0, 0)
+    }
+}
+
+/// The smallest box around the PC's own screens: left, top, right, bottom.
+pub fn bounds(screens: &[Screen]) -> Option<(i32, i32, i32, i32)> {
+    screens
+        .iter()
+        .filter(|screen| !screen.ipad)
+        .map(|s| (s.left, s.top, s.right(), s.bottom()))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// The side of a box `width` by `height` that a point `dx`, `dy` from its
+/// centre is nearest to.
+pub fn nearest_side(dx: f32, dy: f32, width: f32, height: f32) -> Side {
+    if dx.abs() * height > dy.abs() * width {
+        if dx > 0.0 {
+            Side::Right
+        } else {
+            Side::Left
+        }
+    } else if dy > 0.0 {
+        Side::Below
+    } else {
+        Side::Above
+    }
+}
+
+/// The side the iPad is on now. `None` without an iPad or a PC screen.
+pub fn side_now(screens: &[Screen]) -> Option<Side> {
+    let ipad = screens.iter().find(|screen| screen.ipad)?;
+    let (left, top, right, bottom) = bounds(screens)?;
+    Some(if ipad.left >= right {
+        Side::Right
+    } else if ipad.right() <= left {
+        Side::Left
+    } else if ipad.top >= bottom {
+        Side::Below
+    } else if ipad.bottom() <= top {
+        Side::Above
+    } else {
+        // Beside one screen and within the box around all of them.
+        let centre = |a: i32, b: i32| (a + b) as f32 / 2.0;
+        nearest_side(
+            centre(ipad.left, ipad.right()) - centre(left, right),
+            centre(ipad.top, ipad.bottom()) - centre(top, bottom),
+            (right - left) as f32,
+            (bottom - top) as f32,
+        )
+    })
+}
+
+/// Where the iPad's corner goes for `side`: against the PC screen that
+/// reaches furthest that way, centred on it, so the pointer can cross and
+/// no screen is covered.
+fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
+    let ipad = screens.iter().find(|screen| screen.ipad)?;
+    let own = screens.iter().filter(|screen| !screen.ipad);
+    let edge = match side {
+        Side::Left => own.min_by_key(|s| s.left),
+        Side::Right => own.max_by_key(|s| s.right()),
+        Side::Above => own.min_by_key(|s| s.top),
+        Side::Below => own.max_by_key(|s| s.bottom()),
+    }?;
+    let x = edge.left + (edge.width - ipad.width) / 2;
+    let y = edge.top + (edge.height - ipad.height) / 2;
+    Some(match side {
+        Side::Left => (edge.left - ipad.width, y),
+        Side::Right => (edge.right(), y),
+        Side::Above => (x, edge.top - ipad.height),
+        Side::Below => (x, edge.bottom()),
+    })
+}
+
+/// What a move needs from Windows.
+pub trait Displays {
+    /// An arrangement as Windows gave it, with what it needs to apply it.
+    type Layout;
+    /// The screens on the desktop now. `None` when Windows can't say.
+    fn read(&mut self) -> Option<(Vec<Screen>, Self::Layout)>;
+    /// `layout` with the iPad's corner at `at` and nothing else changed.
+    fn moved(&self, layout: &Self::Layout, at: (i32, i32)) -> Self::Layout;
+    /// Whether Windows would take `layout`. Changes nothing.
+    fn check(&mut self, layout: &Self::Layout) -> Result<(), i32>;
+    /// Change to `layout`, for now or, with `keep`, as the arrangement
+    /// Windows saves for these screens.
+    fn apply(&mut self, layout: &Self::Layout, keep: bool) -> Result<(), i32>;
+}
+
+/// Why the iPad did not move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotMoved {
+    /// The desktop isn't the PC's screens with the iPad beside them.
+    NotExtended,
+    /// Windows refused, with this code. Nothing changed.
+    Refused(i32),
+    /// The screens were not as they should be after it, so the arrangement
+    /// from before was put back.
+    PutBack,
+    /// As [`Self::PutBack`], and Windows refused the old arrangement too.
+    Stuck(i32),
+}
+
+/// The PC's screens in one order, to compare two reads.
+fn own(screens: &[Screen]) -> Vec<Screen> {
+    let mut own: Vec<Screen> = screens.iter().filter(|s| !s.ipad).copied().collect();
+    own.sort_by_key(|screen| screen.id);
+    own
+}
+
+/// Whether two reads show the same screens, each at the same size.
+fn same_sizes(before: &[Screen], after: &[Screen]) -> bool {
+    let sizes = |screens: &[Screen]| {
+        let mut sizes: Vec<_> = screens.iter().map(|s| (s.id, s.width, s.height)).collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    sizes(before) == sizes(after)
+}
+
+/// Move the iPad to `side`. Already there, it stays exactly where it is.
+/// The screens as they are afterwards.
+pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    let (screens, before) = displays.read().ok_or(NotMoved::NotExtended)?;
+    let pc = own(&screens);
+    // The primary display must be the PC's own, and no screen a copy of
+    // another: anything else is not ours to rearrange.
+    let copies = screens.iter().enumerate().any(|(at, a)| {
+        screens[..at]
+            .iter()
+            .any(|b| (a.left, a.top) == (b.left, b.top))
+    });
+    if screens.len() != pc.len() + 1 || copies || !pc.iter().any(Screen::primary) {
+        return Err(NotMoved::NotExtended);
+    }
+    if side_now(&screens) == Some(side) {
+        return Ok(screens);
+    }
+    let at = spot(&screens, side).ok_or(NotMoved::NotExtended)?;
+    let after = displays.moved(&before, at);
+    displays.check(&after).map_err(NotMoved::Refused)?;
+    displays.apply(&after, false).map_err(NotMoved::Refused)?;
+    let now = displays.read().map(|(screens, _)| screens);
+    if let Some(now) = now
+        .filter(|now| own(now) == pc && now.len() == screens.len() && side_now(now) == Some(side))
+    {
+        // Windows shows it already; refusing to save it only means it starts
+        // from its old place next time, when this puts it back.
+        let _ = displays.apply(&after, true);
+        return Ok(now);
+    }
+    displays.apply(&before, false).map_err(NotMoved::Stuck)?;
+    Err(NotMoved::PutBack)
+}
+
+/// The side each iPad was put on, by the id it sends when it connects.
+#[derive(Debug, Default)]
+struct Sides {
+    chosen: BTreeMap<u64, Side>,
+    path: Option<PathBuf>,
+    saver: Arc<RecordSaver>,
+}
+
+impl Sides {
+    fn open(path: PathBuf) -> Self {
+        Self {
+            chosen: load(&path),
+            path: Some(path),
+            saver: Default::default(),
+        }
+    }
+
+    fn set(&mut self, ipad: u64, side: Side) {
+        // An iPad that sent no id can't be told from another.
+        if ipad == 0 || self.chosen.insert(ipad, side) == Some(side) {
+            return;
+        }
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&self.chosen)) {
+            self.saver.queue(path.clone(), text);
+        }
+    }
+}
+
+/// None when the file is missing or unreadable. A side this version doesn't
+/// know is dropped; the rest are kept.
+fn load(path: &Path) -> BTreeMap<u64, Side> {
+    let saved: BTreeMap<u64, serde_json::Value> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    saved
+        .into_iter()
+        .filter_map(|(ipad, side)| Some((ipad, serde_json::from_value(side).ok()?)))
+        .collect()
+}
+
+/// The desk as the home page shows it, and what the user asked of it.
+#[derive(Debug, Default)]
+pub struct Desk(Mutex<State>);
+
+#[derive(Debug, Default)]
+struct State {
+    screens: Vec<Screen>,
+    /// The iPad they were read with.
+    ipad: Option<u64>,
+    /// Counts the moves asked for and done, so a read that began before one
+    /// doesn't bring the old picture back after it.
+    moves: u64,
+    /// The side the user asked for, until Windows has it.
+    asked: Option<Side>,
+    failed: Option<Instant>,
+    /// The iPad whose side was last looked up for its screen.
+    placed: Option<u64>,
+    sides: Sides,
+}
+
+impl Desk {
+    /// Read the remembered sides from the app data folder `dir`.
+    pub fn open(&self, dir: &Path) {
+        self.0.lock().sides = Sides::open(dir.join(SIDE_RECORD));
+    }
+
+    /// The screens as last read.
+    pub fn screens(&self) -> Vec<Screen> {
+        self.0.lock().screens.clone()
+    }
+
+    /// The side `ipad` is on, or on its way to. Before it has a place on the
+    /// desktop, the side it had last time.
+    pub fn side(&self, ipad: u64) -> Side {
+        let state = self.0.lock();
+        state
+            .asked
+            .or_else(|| side_now(&state.screens))
+            .or_else(|| state.sides.chosen.get(&ipad).copied())
+            .unwrap_or(Side::Right)
+    }
+
+    /// A move the user asked for just now didn't work.
+    pub fn failed(&self) -> bool {
+        let failed = self.0.lock().failed;
+        failed.is_some_and(|at| at.elapsed() < FAILED_FOR)
+    }
+
+    /// An iPad connected: what happened before it no longer matters.
+    pub(crate) fn connected(&self) {
+        self.0.lock().failed = None;
+    }
+
+    /// The side to give `ipad` when its screen comes up: only one the user
+    /// moved it to.
+    pub(crate) fn remembered(&self, ipad: u64) -> Option<Side> {
+        let mut state = self.0.lock();
+        state.placed = Some(ipad);
+        state.sides.chosen.get(&ipad).copied()
+    }
+
+    /// Whether the screen stands where `ipad`'s was put. Another iPad's may
+    /// be somewhere else.
+    pub(crate) fn placed_for(&self, ipad: u64) -> bool {
+        self.0.lock().placed == Some(ipad)
+    }
+
+    /// The user put the iPad on `side`.
+    pub(crate) fn ask(&self, side: Side) {
+        let mut state = self.0.lock();
+        state.asked = Some(side);
+        state.failed = None;
+        state.moves += 1;
+    }
+
+    pub(crate) fn asked(&self) -> Option<Side> {
+        self.0.lock().asked
+    }
+
+    /// How moving `ipad` to `side` went. `None` once it left: nobody waits
+    /// for the move any more.
+    pub(crate) fn done(
+        &self,
+        ipad: Option<u64>,
+        side: Side,
+        result: &Result<Vec<Screen>, NotMoved>,
+    ) {
+        let mut state = self.0.lock();
+        state.moves += 1;
+        if let Ok(screens) = result {
+            state.screens = screens.clone();
+        }
+        // The user may have moved it on meanwhile: that move decides.
+        if state.asked == Some(side) {
+            state.asked = None;
+            if let Some(ipad) = ipad {
+                match result {
+                    Ok(_) => state.sides.set(ipad, side),
+                    Err(_) => state.failed = Some(Instant::now()),
+                }
+            }
+        }
+    }
+
+    fn moves(&self) -> u64 {
+        self.0.lock().moves
+    }
+
+    /// What a read that began at `moves` saw. `ipad` is the one whose screen
+    /// is up: once the user has moved it, a side it was given in Windows'
+    /// own settings replaces the remembered one. Only then has it moved
+    /// while every screen kept its size: after a change of size, Windows
+    /// puts it where it fits.
+    pub fn seen(&self, moves: u64, screens: Vec<Screen>, ipad: Option<u64>) {
+        let mut state = self.0.lock();
+        if state.moves != moves || state.asked.is_some() {
+            return;
+        }
+        let side = side_now(&screens);
+        if let (Some(ipad), Some(side)) = (ipad, side) {
+            let moved = state.ipad == Some(ipad)
+                && same_sizes(&state.screens, &screens)
+                && side_now(&state.screens) != Some(side);
+            if moved && state.sides.chosen.contains_key(&ipad) {
+                state.sides.set(ipad, side);
+            }
+        }
+        state.screens = screens;
+        state.ipad = ipad;
+    }
+
+    /// Whether the remembered sides are on disk, waiting up to `wait`.
+    pub(crate) fn flush(&self, wait: Duration) -> bool {
+        let saver = self.0.lock().sides.saver.clone();
+        saver.flush(wait)
+    }
+}
+
+/// Read the screens again, on a thread of their own: Windows can hold the
+/// answer up while a display comes or goes.
+pub fn refresh(shared: &crate::control::SharedControl) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::AtomicBool;
+        static READING: AtomicBool = AtomicBool::new(false);
+        if READING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let shared = shared.clone();
+        let spawned = std::thread::Builder::new()
+            .name("desk-read".into())
+            .spawn(move || {
+                let moves = shared.desk.moves();
+                if let Some((screens, _)) = windows_impl::Windows.read() {
+                    let ipad = crate::capture::second_screen::ipad_on_it(&shared);
+                    shared.desk.seen(moves, screens, ipad);
+                }
+                READING.store(false, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            READING.store(false, Ordering::SeqCst);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (shared, Desk::moves);
+}
+
+#[cfg(windows)]
+pub(crate) use windows_impl::Windows;
+
+#[cfg(windows)]
+mod windows_impl {
+    use super::Screen;
+    use windows::Win32::Devices::Display::{
+        SetDisplayConfig, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+        DISPLAYCONFIG_PATH_INFO, QDC_ONLY_ACTIVE_PATHS, SDC_APPLY, SDC_SAVE_TO_DATABASE,
+        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VALIDATE, SET_DISPLAY_CONFIG_FLAGS,
+    };
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONULL,
+    };
+    use windows::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+
+    pub(crate) struct Windows;
+
+    pub(crate) struct Layout {
+        paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+        modes: Vec<DISPLAYCONFIG_MODE_INFO>,
+        /// The iPad's source mode in `modes`.
+        ipad: Option<usize>,
+    }
+
+    /// A path's source mode. Without QDC_VIRTUAL_MODE_AWARE the index is the
+    /// whole field.
+    fn source(path: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO]) -> Option<usize> {
+        let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
+        (modes.get(index)?.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).then_some(index)
+    }
+
+    /// The screen whose corner is at `corner`, as it stands: a turned one
+    /// with its sides swapped.
+    fn size_at(corner: (i32, i32)) -> Option<(i32, i32)> {
+        let point = POINT {
+            x: corner.0,
+            y: corner.1,
+        };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // In real pixels, as the arrangement counts them, whatever the
+        // calling thread asked Windows for.
+        let found = unsafe {
+            let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let found = GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &mut info);
+            SetThreadDpiAwarenessContext(before);
+            found.as_bool()
+        };
+        let rect = info.rcMonitor;
+        (found && (rect.left, rect.top) == corner)
+            .then(|| (rect.right - rect.left, rect.bottom - rect.top))
+    }
+
+    fn set(layout: &Layout, flags: SET_DISPLAY_CONFIG_FLAGS) -> Result<(), i32> {
+        match unsafe {
+            SetDisplayConfig(
+                Some(layout.paths.as_slice()),
+                Some(layout.modes.as_slice()),
+                SDC_USE_SUPPLIED_DISPLAY_CONFIG | flags,
+            )
+        } {
+            0 => Ok(()),
+            code => Err(code),
+        }
+    }
+
+    impl super::Displays for Windows {
+        type Layout = Layout;
+
+        fn read(&mut self) -> Option<(Vec<Screen>, Layout)> {
+            let (paths, modes) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
+            let mut screens = Vec::new();
+            let mut ipad = None;
+            for path in &paths {
+                let index = source(path, &modes)?;
+                let position = unsafe { modes[index].Anonymous.sourceMode.position };
+                let (width, height) = size_at((position.x, position.y))?;
+                let virtual_display =
+                    crate::vdd_snapshot::is_vdd_monitor(&crate::vdd_snapshot::monitor_path(path));
+                if virtual_display {
+                    ipad = Some(index);
+                }
+                screens.push(Screen {
+                    id: (
+                        crate::vdd_snapshot::luid_value(path.targetInfo.adapterId),
+                        path.targetInfo.id,
+                    ),
+                    ipad: virtual_display,
+                    left: position.x,
+                    top: position.y,
+                    width,
+                    height,
+                });
+            }
+            Some((screens, Layout { paths, modes, ipad }))
+        }
+
+        fn moved(&self, layout: &Layout, at: (i32, i32)) -> Layout {
+            let mut modes = layout.modes.clone();
+            if let Some(index) = layout.ipad {
+                // Checked to be a source mode when it was read.
+                modes[index].Anonymous.sourceMode.position.x = at.0;
+                modes[index].Anonymous.sourceMode.position.y = at.1;
+            }
+            Layout {
+                paths: layout.paths.clone(),
+                modes,
+                ipad: layout.ipad,
+            }
+        }
+
+        fn check(&mut self, layout: &Layout) -> Result<(), i32> {
+            set(layout, SDC_VALIDATE)
+        }
+
+        fn apply(&mut self, layout: &Layout, keep: bool) -> Result<(), i32> {
+            let mut flags = SDC_APPLY;
+            if keep {
+                flags |= SDC_SAVE_TO_DATABASE;
+            }
+            let result = set(layout, flags);
+            super::CHANGES.fetch_add(1, super::Ordering::Relaxed);
+            result
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(id: u32, left: i32, top: i32, width: i32, height: i32) -> Screen {
+        Screen {
+            id: (1, id),
+            ipad: false,
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    fn ipad(left: i32, top: i32) -> Screen {
+        Screen {
+            ipad: true,
+            ..screen(99, left, top, 2420, 1668)
+        }
+    }
+
+    /// Windows, keeping the screens in memory. `twist` changes what an
+    /// apply really leaves, as a driver with a mind of its own would.
+    struct Fake {
+        now: Vec<Screen>,
+        saved: Vec<Screen>,
+        refuses: bool,
+        twist: Option<fn(&mut Vec<Screen>)>,
+        applied: usize,
+    }
+
+    impl Fake {
+        fn new(screens: &[Screen]) -> Self {
+            Self {
+                now: screens.to_vec(),
+                saved: screens.to_vec(),
+                refuses: false,
+                twist: None,
+                applied: 0,
+            }
+        }
+    }
+
+    impl Displays for Fake {
+        type Layout = Vec<Screen>;
+
+        fn read(&mut self) -> Option<(Vec<Screen>, Vec<Screen>)> {
+            Some((self.now.clone(), self.now.clone()))
+        }
+
+        fn moved(&self, layout: &Vec<Screen>, at: (i32, i32)) -> Vec<Screen> {
+            let mut layout = layout.clone();
+            for screen in layout.iter_mut().filter(|screen| screen.ipad) {
+                (screen.left, screen.top) = at;
+            }
+            layout
+        }
+
+        fn check(&mut self, _: &Vec<Screen>) -> Result<(), i32> {
+            if self.refuses {
+                Err(1610)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn apply(&mut self, layout: &Vec<Screen>, keep: bool) -> Result<(), i32> {
+            self.applied += 1;
+            self.now = layout.clone();
+            if keep {
+                self.saved = layout.clone();
+            }
+            if let Some(twist) = self.twist.take() {
+                twist(&mut self.now);
+            }
+            Ok(())
+        }
+    }
+
+    const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Above, Side::Below];
+
+    fn overlap(a: &Screen, b: &Screen) -> bool {
+        a.left < b.right() && b.left < a.right() && a.top < b.bottom() && b.top < a.bottom()
+    }
+
+    /// They share a stretch of edge, so the pointer can cross.
+    fn touch(a: &Screen, b: &Screen) -> bool {
+        let beside = (a.right() == b.left || b.right() == a.left)
+            && a.top < b.bottom()
+            && b.top < a.bottom();
+        let stacked = (a.bottom() == b.top || b.bottom() == a.top)
+            && a.left < b.right()
+            && b.left < a.right();
+        beside || stacked
+    }
+
+    fn desks() -> [Vec<Screen>; 4] {
+        let main = screen(1, 0, 0, 1920, 1080);
+        [
+            vec![main, ipad(1920, 0)],
+            // A tall screen on the left of the main one, a wide one below.
+            vec![
+                main,
+                screen(2, -1080, -400, 1080, 1920),
+                screen(3, 0, 1080, 2560, 1440),
+                ipad(2560, 1080),
+            ],
+            // Stacked, with the primary at the bottom.
+            vec![main, screen(2, 0, -1080, 1920, 1080), ipad(1920, 0)],
+            // A corner between two screens.
+            vec![
+                main,
+                screen(2, 1920, 1080, 1920, 1080),
+                Screen {
+                    width: 800,
+                    height: 600,
+                    ..ipad(1920, 480)
+                },
+            ],
+        ]
+    }
+
+    #[test]
+    fn the_ipad_goes_to_every_side_and_no_other_screen_moves() {
+        for desk in desks() {
+            for side in SIDES {
+                let mut fake = Fake::new(&desk);
+                let now = move_to(&mut fake, side).unwrap();
+                assert_eq!(now, fake.now);
+                assert_eq!(side_now(&now), Some(side), "{desk:?}");
+                assert_eq!(own(&now), own(&desk), "{side:?}");
+                let ipad = now.iter().find(|screen| screen.ipad).unwrap();
+                assert!(own(&now).iter().all(|pc| !overlap(pc, ipad)), "{now:?}");
+                assert!(own(&now).iter().any(|pc| touch(pc, ipad)), "{now:?}");
+                assert_eq!(fake.saved, now, "Windows keeps it");
+            }
+        }
+    }
+
+    #[test]
+    fn an_ipad_already_on_that_side_is_left_exactly_where_it_is() {
+        // Lined up with the bottom, as set in Windows' own settings.
+        let desk = [screen(1, 0, 0, 3840, 2160), ipad(3840, 492)];
+        let mut fake = Fake::new(&desk);
+        assert_eq!(move_to(&mut fake, Side::Right), Ok(desk.to_vec()));
+        assert_eq!(fake.applied, 0);
+    }
+
+    #[test]
+    fn a_move_windows_refuses_changes_nothing() {
+        let desk = [screen(1, 0, 0, 1920, 1080), ipad(1920, 0)];
+        let mut fake = Fake::new(&desk);
+        fake.refuses = true;
+        assert_eq!(move_to(&mut fake, Side::Left), Err(NotMoved::Refused(1610)));
+        assert_eq!((fake.applied, &fake.now[..]), (0, &desk[..]));
+    }
+
+    /// A lost screen, another primary display, or a PC screen pushed along:
+    /// the arrangement from before comes back, and Windows never saved the
+    /// other one, so a crash in between leaves nothing behind.
+    #[test]
+    fn a_move_that_disturbs_the_pc_screens_is_put_back_and_never_saved() {
+        let desk = [
+            screen(1, 0, 0, 1920, 1080),
+            screen(2, -1920, 0, 1920, 1080),
+            ipad(1920, 0),
+        ];
+        let twists: [fn(&mut Vec<Screen>); 4] = [
+            |now| now.retain(|screen| screen.ipad),
+            |now| {
+                let (left, top) = now
+                    .iter()
+                    .find(|screen| screen.ipad)
+                    .map(|screen| (screen.left, screen.top))
+                    .unwrap();
+                for screen in now {
+                    screen.left -= left;
+                    screen.top -= top;
+                }
+            },
+            |now| now[1].top += 40,
+            |now| now.retain(|screen| !screen.ipad),
+        ];
+        for twist in twists {
+            let mut fake = Fake::new(&desk);
+            fake.twist = Some(twist);
+            assert_eq!(move_to(&mut fake, Side::Below), Err(NotMoved::PutBack));
+            assert_eq!(fake.now, desk);
+            assert_eq!(fake.saved, desk);
+        }
+    }
+
+    #[test]
+    fn a_desktop_that_is_not_the_pc_with_the_ipad_beside_it_is_left_alone() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        for desk in [
+            vec![main],
+            vec![ipad(0, 0)],
+            // The iPad is the primary display.
+            vec![ipad(0, 0), screen(1, 2420, 0, 1920, 1080)],
+            // The iPad copies the main screen.
+            vec![main, ipad(0, 0)],
+        ] {
+            let mut fake = Fake::new(&desk);
+            assert_eq!(
+                move_to(&mut fake, Side::Left),
+                Err(NotMoved::NotExtended),
+                "{desk:?}"
+            );
+            assert_eq!(fake.applied, 0);
+        }
+    }
+
+    #[test]
+    fn a_side_is_remembered_for_the_ipad_the_user_moved_and_no_other() {
+        let desk = Desk::default();
+        let screens = vec![screen(1, 0, 0, 1920, 1080), ipad(1920, 0)];
+        // Seen where Windows put it: nothing to remember.
+        desk.seen(desk.moves(), screens.clone(), Some(7));
+        assert_eq!(desk.remembered(7), None);
+        assert_eq!(desk.side(7), Side::Right);
+
+        desk.ask(Side::Left);
+        assert_eq!(desk.side(7), Side::Left, "shown at once");
+        let moved = vec![screens[0], ipad(-2420, 0)];
+        desk.done(Some(7), Side::Left, &Ok(moved.clone()));
+        desk.seen(desk.moves(), moved, Some(7));
+        assert_eq!(desk.remembered(7), Some(Side::Left));
+        assert_eq!(desk.remembered(8), None);
+
+        // Moved in Windows' own settings since: that is where it stands.
+        desk.seen(desk.moves(), vec![screens[0], ipad(0, 1080)], Some(7));
+        assert_eq!(desk.remembered(7), Some(Side::Below));
+
+        desk.ask(Side::Above);
+        desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
+        assert_eq!(desk.remembered(7), Some(Side::Below));
+        assert_eq!(desk.side(7), Side::Below);
+    }
+
+    #[test]
+    fn a_side_windows_made_up_is_not_remembered() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let above = vec![main, ipad(0, -1668)];
+        let desk = Desk::default();
+        desk.ask(Side::Above);
+        desk.done(Some(7), Side::Above, &Ok(above.clone()));
+        desk.seen(desk.moves(), above.clone(), Some(7));
+        // Smaller, and somewhere else: read once, and again a second later.
+        let mut smaller = ipad(1920, 0);
+        (smaller.width, smaller.height) = (1612, 1112);
+        for _ in 0..2 {
+            desk.seen(desk.moves(), vec![main, smaller], Some(7));
+            assert_eq!(desk.remembered(7), Some(Side::Above));
+        }
+        // Gone, and back at the place Windows gives a new screen.
+        for (screens, who) in [(vec![main], None), (vec![main, ipad(1920, 0)], Some(7))] {
+            desk.seen(desk.moves(), screens, who);
+        }
+        assert_eq!(desk.remembered(7), Some(Side::Above));
+
+        // The screen of another iPad, still where the first one's was.
+        desk.ask(Side::Left);
+        desk.done(Some(8), Side::Left, &Ok(above.clone()));
+        desk.seen(desk.moves(), above, Some(7));
+        desk.seen(desk.moves(), vec![main, ipad(1920, 0)], Some(8));
+        assert_eq!(desk.remembered(8), Some(Side::Left));
+    }
+
+    #[test]
+    fn a_move_that_failed_is_named_for_a_moment() {
+        let failed = || {
+            let desk = Desk::default();
+            desk.ask(Side::Above);
+            desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
+            assert!(desk.failed());
+            desk
+        };
+        let desk = failed();
+        desk.0.lock().failed = Instant::now().checked_sub(FAILED_FOR);
+        assert!(!desk.failed(), "after a while");
+        let desk = failed();
+        desk.connected();
+        assert!(!desk.failed(), "at the next connection");
+        let desk = failed();
+        desk.ask(Side::Left);
+        assert!(!desk.failed(), "at the next move");
+
+        // The iPad left before the move: nothing to say.
+        desk.done(None, Side::Left, &Err(NotMoved::NotExtended));
+        assert!(!desk.failed());
+        assert_eq!(desk.asked(), None);
+    }
+
+    #[test]
+    fn a_read_from_before_a_move_does_not_undo_it() {
+        let desk = Desk::default();
+        let screens = vec![screen(1, 0, 0, 1920, 1080), ipad(1920, 0)];
+        let before = desk.moves();
+        desk.ask(Side::Left);
+        desk.seen(before, screens.clone(), Some(7));
+        assert_eq!(desk.side(7), Side::Left);
+        desk.done(Some(7), Side::Left, &Ok(vec![screens[0], ipad(-2420, 0)]));
+        desk.seen(before, screens, Some(7));
+        assert_eq!(desk.side(7), Side::Left);
+        assert_eq!(desk.remembered(7), Some(Side::Left));
+    }
+
+    /// Two quick moves: the first one's result doesn't settle the second.
+    #[test]
+    fn the_last_side_asked_for_wins() {
+        let desk = Desk::default();
+        let main = screen(1, 0, 0, 1920, 1080);
+        desk.ask(Side::Left);
+        desk.ask(Side::Above);
+        desk.done(Some(7), Side::Left, &Ok(vec![main, ipad(-2420, 0)]));
+        assert_eq!(desk.asked(), Some(Side::Above));
+        assert_eq!(desk.remembered(7), None);
+        desk.done(Some(7), Side::Above, &Ok(vec![main, ipad(0, -1668)]));
+        assert_eq!(desk.remembered(7), Some(Side::Above));
+    }
+
+    #[test]
+    fn sides_come_back_from_disk_and_unknown_ones_are_dropped() {
+        let dir = std::env::temp_dir().join(format!("eternal-sides-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let desk = Desk::default();
+        desk.open(&dir);
+        desk.ask(Side::Above);
+        desk.done(Some(7), Side::Above, &Ok(Vec::new()));
+        assert!(desk.flush(std::time::Duration::from_secs(10)));
+        let again = Desk::default();
+        again.open(&dir);
+        assert_eq!(again.side(7), Side::Above);
+
+        std::fs::write(dir.join(SIDE_RECORD), r#"{"7":"diagonal","8":"left"}"#).unwrap();
+        again.open(&dir);
+        assert_eq!(
+            (again.remembered(7), again.remembered(8)),
+            (None, Some(Side::Left))
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Changes nothing: reads this PC's screens and asks Windows whether it
+    /// would take them as they are.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads this PC's screens; run explicitly, signed in"]
+    fn this_pcs_screens_are_read_and_accepted() {
+        let (screens, layout) = Windows.read().expect("the screens");
+        println!("{screens:#?}");
+        assert_eq!(screens.iter().filter(|s| s.primary()).count(), 1);
+        assert_eq!(Windows.check(&layout), Ok(()));
+    }
+
+    /// Moves the iPad's screen to each side and back, on this PC.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "moves this PC's second screen; run explicitly, with an iPad on it"]
+    fn this_pcs_second_screen_goes_to_each_side_and_back() {
+        let (before, layout) = Windows.read().expect("the screens");
+        let started = side_now(&before).expect("an iPad as a second screen");
+        for side in [Side::Left, Side::Above, Side::Below, Side::Right, started] {
+            let moved = move_to(&mut Windows, side);
+            println!("{side:?}: {moved:?}");
+            let now = moved.unwrap_or_else(|error| {
+                let _ = Windows.apply(&layout, true);
+                panic!("{side:?}: {error:?}");
+            });
+            assert_eq!(own(&now), own(&before), "the PC's own screens stay");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        assert_eq!(Windows.apply(&layout, true), Ok(()));
+        assert_eq!(Windows.read().map(|(now, _)| now), Some(before));
+    }
+}

@@ -334,7 +334,7 @@ pub fn read_display_config<T>(mut read: impl FnMut() -> Result<T, ConfigRead>) -
     None
 }
 
-/// A graphics card switch EternalMonitor made from the Stream page notice,
+/// A graphics card switch EternalMonitor made from the home page notice,
 /// kept in settings.json until the user undoes it or picks another choice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchRecord {
@@ -528,7 +528,7 @@ pub fn save_change(
     Ok(())
 }
 
-/// The Stream page's switch to `preference`, the card `gpu`. A switch made
+/// The home page's switch to `preference`, the card `gpu`. A switch made
 /// earlier keeps the user's original value for Undo.
 pub fn switch(
     store: &mut impl PreferenceStore,
