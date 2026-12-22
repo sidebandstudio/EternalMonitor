@@ -465,6 +465,9 @@ struct Link {
     view: Mutex<View>,
     stop: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
+    /// Answers given, less those waited for: -1 while the engine waits.
+    #[cfg(test)]
+    unheard: std::sync::atomic::AtomicI32,
 }
 
 /// A repair on its thread. Dropping it stops the repair, which first puts
@@ -525,6 +528,8 @@ impl Session {
             view: Mutex::new(view),
             stop: AtomicBool::new(false),
             changed: Box::new(changed),
+            #[cfg(test)]
+            unheard: Default::default(),
         });
         let (answers, heard) = mpsc::channel();
         let thread = std::thread::Builder::new().name("fix-it".into()).spawn({
@@ -557,6 +562,8 @@ impl Session {
     }
 
     pub fn answer(&self, answer: Answer) {
+        #[cfg(test)]
+        self.link.unheard.fetch_add(1, Ordering::SeqCst);
         let _ = self.answers.send(answer);
     }
 

@@ -483,9 +483,15 @@ impl Run {
         }
     }
 
-    fn answer(&mut self) -> Go<Answer> {
+    fn hear(&mut self) -> Go<Answer> {
+        #[cfg(test)]
+        self.link.unheard.fetch_sub(1, Ordering::SeqCst);
         // Dropping the session drops the other end.
-        let answer = self.answers.recv().map_err(|_| Stopped)?;
+        self.answers.recv().map_err(|_| Stopped)
+    }
+
+    fn answer(&mut self) -> Go<Answer> {
+        let answer = self.hear()?;
         self.check_stop()?;
         Ok(answer)
     }
@@ -734,7 +740,7 @@ impl Run {
             view.phase = Phase::Done { title, body };
         });
         loop {
-            let answer = self.answers.recv().map_err(|_| Stopped)?;
+            let answer = self.hear()?;
             // It is right: whoever says so may leave with it.
             if answer == Answer::Yes {
                 self.keep();
@@ -789,7 +795,10 @@ impl Run {
     /// It was stopped, and this can't go back by itself.
     fn say_what_stays(&mut self) -> Go<()> {
         self.link.stop.store(false, Ordering::SeqCst);
-        while self.answers.try_recv().is_ok() {}
+        while self.answers.try_recv().is_ok() {
+            #[cfg(test)]
+            self.link.unheard.fetch_sub(1, Ordering::SeqCst);
+        }
         self.show(|view| {
             view.stays = true;
             // Nothing runs any more.

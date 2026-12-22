@@ -3,31 +3,13 @@ use std::time::Instant;
 use super::stand_in::{healthy, StandIn};
 use super::*;
 
-/// The engine waits for the person, or its thread is over.
+/// The engine has heard every answer and waits for the next one, or its
+/// thread is over. What it shows on its way there is never taken for it.
 fn settled(session: &Session) -> View {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let ended = session.ended();
-        let view = session.view();
-        if ended || view.phase != Phase::Checking {
-            return view;
-        }
-        assert!(Instant::now() < deadline, "still checking: {view:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// The view once it is another one than `before`.
-fn after(session: &Session, before: &View) -> View {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let view = settled(session);
-        if view != *before {
-            return view;
-        }
-        assert!(Instant::now() < deadline, "nothing changed: {view:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_until("it goes on and on", || {
+        session.ended() || session.link.unheard.load(Ordering::SeqCst) == -1
+    });
+    session.view()
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -110,7 +92,7 @@ fn a_firewall_block_is_found_announced_fixed_and_undone() {
         "nothing before the person agrees"
     );
     session.answer(Answer::Yes);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(done(&view), "{view:?}");
     use Mark::Good;
     assert_eq!(
@@ -127,10 +109,10 @@ fn a_firewall_block_is_found_announced_fixed_and_undone() {
 
     // Undo asks Windows too, so it is announced as well.
     session.answer(Answer::Undo);
-    let asked = after(&session, &view);
+    let asked = settled(&session);
     assert_eq!(asked.phase, Phase::Ask(Ask::Permission));
     session.answer(Answer::Yes);
-    let undone = after(&session, &asked);
+    let undone = settled(&session);
     assert_eq!(undone.kept, None);
     assert_eq!(pc.0.lock().facts.firewall, Firewall::BlocksApp(9876));
 }
@@ -176,7 +158,7 @@ fn a_stream_that_is_off_starts_and_undo_stops_it() {
     assert!(done(&view), "{view:?}");
     assert_eq!(pc.0.lock().facts.stream, Stream::On);
     session.answer(Answer::Undo);
-    after(&session, &view);
+    settled(&session);
     assert_eq!(pc.0.lock().facts.stream, Stream::Off);
 }
 
@@ -245,7 +227,7 @@ fn a_change_of_the_firewall_keeps_its_undo_when_it_cannot_be_read_again() {
     let asked = settled(&session);
     pc.0.lock().reads = None;
     session.answer(Answer::Yes);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(matches!(
         pc.0.lock().set.last(),
         Some(Setting::Firewall { open: true, .. })
@@ -255,15 +237,15 @@ fn a_change_of_the_firewall_keeps_its_undo_when_it_cannot_be_read_again() {
 
     // Undo isn't called done while that can't be read either.
     session.answer(Answer::Undo);
-    let asked = after(&session, &view);
+    let asked = settled(&session);
     session.answer(Answer::Yes);
-    let undone = after(&session, &asked);
+    let undone = settled(&session);
     assert!(undone.stuck && undone.kept.is_some(), "{undone:?}");
     pc.0.lock().reads = Some(Duration::from_millis(300));
     session.answer(Answer::Undo);
-    let asked = after(&session, &undone);
+    let asked = settled(&session);
     session.answer(Answer::Yes);
-    let undone = after(&session, &asked);
+    let undone = settled(&session);
     assert!(!undone.stuck && undone.kept.is_none(), "{undone:?}");
     assert!(title(&undone).contains("back how it was"));
 }
@@ -287,10 +269,10 @@ fn stop_after_yes_to_windows_says_what_stays() {
     pc.0.lock().held = false;
     pc.0.lock().holds = false;
     session.answer(Answer::Undo);
-    let asked = after(&session, &view);
+    let asked = settled(&session);
     assert_eq!(asked.phase, Phase::Ask(Ask::Permission));
     session.answer(Answer::Yes);
-    after(&session, &asked);
+    settled(&session);
     assert!(matches!(pc.0.lock().facts.firewall, Firewall::BlocksApp(_)));
 }
 
@@ -403,7 +385,7 @@ fn the_cable_works_once_its_app_is_installed_and_open() {
         "the Store waits for the button"
     );
     session.answer(Answer::Yes);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(done(&view), "{view:?}");
     assert_eq!(
         pc.0.lock().acts,
@@ -530,7 +512,7 @@ fn a_smaller_size_is_kept_when_it_works_and_undone_with_one_click() {
     assert_eq!(pc.0.lock().saved, std::slice::from_ref(&smaller));
     assert_eq!(trail(&view).last(), Some(&(Step::SmallerSize, Mark::Good)));
     session.answer(Answer::Undo);
-    after(&session, &view);
+    settled(&session);
     let own = Setting::Size((2732, 2048));
     let world = pc.0.lock();
     assert_eq!(world.saved, [smaller, own]);
@@ -721,7 +703,7 @@ fn only_what_helped_stays() {
     }
     // The person sees more than the counts do: that goes back as well.
     session.answer(Answer::StillWrong);
-    let view = after(&session, &view);
+    let view = settled(&session);
     assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
     let world = pc.0.lock();
     assert_eq!(world.facts.encoder_choice, None);
@@ -788,7 +770,7 @@ fn what_nobody_saw_help_is_saved_once_the_person_says_so() {
         let session = start(pc, Problem::Picture);
         let first = settled(&session);
         session.answer(Answer::StillWrong);
-        let view = after(&session, &first);
+        let view = settled(&session);
         assert_eq!(view.lines.last().unwrap().step, Step::LowerQuality);
         assert_eq!(kept(&view), ["The picture quality is lower now"]);
         assert!(pc.0.lock().saved.is_empty());
@@ -818,7 +800,7 @@ fn still_wrong_tries_the_next_thing() {
     let session = start(&pc, Problem::Picture);
     let first = settled(&session);
     session.answer(Answer::StillWrong);
-    let second = after(&session, &first);
+    let second = settled(&session);
     assert!(done(&second));
     assert_eq!(
         trail(&second)[3..],
@@ -866,7 +848,7 @@ fn a_weak_connection_is_said_first() {
     );
     assert!(pc.0.lock().acts.is_empty() && !asked.changing);
     session.answer(Answer::Yes);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(view.changing && view.lines.len() > asked.lines.len());
     assert!(advice(&view).title.english().contains("weak"));
 }
@@ -893,7 +875,7 @@ fn the_other_card_waits_for_the_person() {
     let asked = settled(&session);
     assert_eq!(asked.phase, Phase::Ask(Ask::Card(card())));
     session.answer(Answer::No);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
 }
 
@@ -910,7 +892,7 @@ fn a_restart_that_did_not_happen_is_no_help() {
     let asked = settled(&session);
     session.answer(Answer::Yes);
     session.answer(Answer::No);
-    let view = after(&session, &asked);
+    let view = settled(&session);
     assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
 }
 
@@ -946,7 +928,7 @@ fn after_the_restart_it_says_whether_the_card_helped() {
         if helped {
             assert!(matches!(view.kept, Some(Kept::Card(_))), "{view:?}");
             session.answer(Answer::StillWrong);
-            assert_eq!(after(&session, &view).phase, Phase::PutCardBack);
+            assert_eq!(settled(&session).phase, Phase::PutCardBack);
         } else {
             assert_eq!(view.phase, Phase::PutCardBack);
         }
@@ -1054,7 +1036,7 @@ fn what_cannot_go_back_is_said() {
     assert_eq!(kept(&view), ["The picture quality is lower now"]);
     // It works the next time.
     session.answer(Answer::Undo);
-    let undone = after(&session, &view);
+    let undone = settled(&session);
     assert!(!undone.stuck && undone.kept.is_none(), "{undone:?}");
     assert_eq!(pc.0.lock().facts.bitrate_bps, 20_000_000);
 }
