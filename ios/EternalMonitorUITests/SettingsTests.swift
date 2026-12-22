@@ -181,7 +181,8 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(app.staticTexts["settings.version"].waitForExistence(timeout: 5))
         capture("settings-about", app)
         for id in ["settings.website", "settings.knownIssues", "settings.sendFeedback", "settings.source"] {
-            XCTAssertTrue(app.swipeUp(toReveal: app.buttons[id]), id)
+            // A link is a button until iOS 26, and a link from iOS 27 on.
+            XCTAssertTrue(app.swipeUp(toReveal: app.descendants(matching: .any)[id].firstMatch), id)
         }
     }
 
