@@ -99,6 +99,19 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
     }
 
+    /// What 0.3.9 stored for the graphics tablet.
+    func testTheActiveAreaOfAnEarlierVersionIsKept() {
+        let app = launch("draw", [:], ["-tablet.tool", "finger", "-tablet.moveOnly", "YES", "-tablet.matchDisplay", "NO",
+                                       "-tablet.scale", "0.54", "-tablet.horizontal", "0.82", "-tablet.vertical", "0.21"])
+        app.openControls()
+        XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger")
+        XCTAssertEqual(app.buttons["tablet.moveOnly"].value as? String, "On")
+        app.buttons["tablet.area"].tap()
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sliders.allElementsBoundByIndex.map { $0.value as? String }, ["54%", "82%", "21%"])
+        XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
+    }
+
     /// `openControls` tries again. A person shouldn't have to: nothing of
     /// iPadOS' own may lie over the handle.
     func testOneTapOnTheHandleIsEnough() {
