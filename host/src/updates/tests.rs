@@ -1812,7 +1812,7 @@ fn the_failure_message_check_is_validated_and_bounded() {
     );
     // Not before the deadline, and at it rather than at a later limit (the
     // failure message's 3 s FAILURE_CHECK, ureq's 10 s connect timeout) or
-    // after a second wait as long as the first. 300 ms is left for a loaded
+    // after a second wait as long as the first. The rest is for a loaded
     // runner to schedule the return, where 150 ms was tight.
     let wait = Duration::from_secs(1);
     let started = Instant::now();
@@ -1825,7 +1825,7 @@ fn the_failure_message_check_is_validated_and_bounded() {
     );
     // The wait itself can end a moment early.
     assert!(
-        took + Duration::from_millis(20) >= wait && took < wait * 13 / 10,
+        took + Duration::from_millis(20) >= wait && took < wait * 18 / 10,
         "{took:?}"
     );
     // A deadline already past makes no request.

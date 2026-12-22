@@ -908,8 +908,8 @@ fn only_a_paired_browser_has_the_viewer() {
     let third_newest_goes = came[came.len() - 3] + Duration::from_secs(9);
     let settled =
         |waiting: &[Browser]| open(waiting) == 2 && waiting[0].closed && waiting[1].closed;
-    while from.elapsed() < Duration::from_secs(1)
-        || (!settled(&waiting) && Instant::now() < third_newest_goes)
+    while Instant::now() < third_newest_goes
+        && (from.elapsed() < Duration::from_secs(1) || !settled(&waiting))
     {
         step(&mut waiting);
         viewer.step();
