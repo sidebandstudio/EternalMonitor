@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -305,6 +306,33 @@ final class ChangingTheScreenTests: XCTestCase {
         let settings = AppSettings()
         manager.showPicture(.fill, settings)
         XCTAssertEqual(settings.pictureFit, .fill, "this iPad does it by itself")
+    }
+
+    /// Chosen in Settings while no PC was connected, or with another PC: that
+    /// is newer than what this PC kept.
+    func testFillFromSettingsCountsWithEveryPC() async throws {
+        UserDefaults.standard.set("fill", forKey: "pictureFit")
+        let desk = FakeUDPHost(), attic = FakeUDPHost()
+        let manager = try await stream(desk)
+        defer { manager.cancel() }
+        let settings = AppSettings()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
+            .environmentObject(settings).environmentObject(StreamControlsModel()))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for (host, mode) in [(desk, Controls.Mode.mirror), (attic, .secondScreen)] {
+            if host === attic { try await change(manager, from: desk, to: attic) }
+            host.sendScreen(Self.state(mode, fit: 1), seq: 10)
+            let asked = await wishes(host)
+            XCTAssertEqual(asked, [Wish(number: 1, kind: 5, value: 2)])
+            host.sendScreen(Self.state(mode, handled: 1, fit: 2), seq: 11)
+            try await until("kept") { !manager.screen.isChanging(.fit) }
+            XCTAssertEqual(settings.pictureFit, .fill)
+        }
+        // The other way round: chosen at the PC meanwhile, that is newer.
+        attic.sendScreen(Self.state(.secondScreen, handled: 1, fit: 1), seq: 12)
+        try await until("changed at the PC") { settings.pictureFit == .fit }
     }
 
     /// The PC keeps Fit or Fill. Before anyone chose there, it gets this

@@ -814,10 +814,10 @@ final class ConnectionManager: ObservableObject {
         return screen.asksFor ?? (state == .connected ? nil : screen.changingTo)
     }
 
-    /// Fit or Fill. In Mirror the PC keeps it for this iPad, and its home
+    /// Fit or Fill. The PC keeps it for this iPad, and in Mirror its home
     /// page shows it.
     func showPicture(_ fit: PictureFit, _ settings: AppSettings) {
-        if screen.can(.fit) {
+        if screen.isSupported {
             choose(.fit, (fit == .fill ? ScreenControls.Fit.fill : .wholePicture).rawValue)
         } else {
             settings.pictureFit = fit
@@ -868,9 +868,12 @@ final class ConnectionManager: ObservableObject {
         }
         screen = now
         failures.last.map(note)
-        // Nobody chose for this iPad on the PC yet: its own setting counts.
-        if first, state.fit == 0, UserDefaults.standard.string(forKey: "pictureFit") == PictureFit.fill.rawValue {
-            choose(.fit, ScreenControls.Fit.fill.rawValue)
+        // While this iPad was away nobody could choose for it on this PC, so
+        // its own setting is the newer choice. It may be from another PC.
+        if first, !now.isChanging(.fit), let own = UserDefaults.standard.string(forKey: "pictureFit").flatMap(PictureFit.init) {
+            let fit: ScreenControls.Fit = own == .fill ? .fill : .wholePicture
+            // Nobody chose for it there at all: that is the whole picture.
+            if max(state.fit, 1) != fit.rawValue { choose(.fit, fit.rawValue) }
         }
     }
 
