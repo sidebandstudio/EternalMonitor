@@ -356,6 +356,11 @@ pub enum ByeReason {
     /// The PC is shutting down, restarting or signing out. Only to an iPad
     /// with [`FEATURE_POWER_BYE`].
     HostPoweringOff = 6,
+    /// The user disconnected this device on the PC: it stays away until
+    /// someone connects it again. Only to a device with
+    /// [`FEATURE_SCREEN_CONTROLS`]; others hear [`Self::UserDisconnect`],
+    /// which a PC that stops its stream says too.
+    HostDisconnected = 7,
 }
 
 impl ByeReason {
@@ -368,6 +373,7 @@ impl ByeReason {
             4 => Self::Superseded,
             5 => Self::HostSleeping,
             6 => Self::HostPoweringOff,
+            7 => Self::HostDisconnected,
             _ => return None,
         })
     }
@@ -736,11 +742,15 @@ pub struct ScreenState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CallWish {
-    /// Client → host: the user disconnected. Keep the cable's line open and
-    /// wait; a HELLO2 on it takes this back.
+    /// Client → host: this device is disconnected and holds the line. A
+    /// HELLO2 on it takes this back.
     Quiet = 0,
     /// Host → client: the user asks for this device again.
     Connect = 1,
+    /// Host → client: the answer to [`Self::Quiet`]. The host leaves it to
+    /// the device, and says [`Self::Connect`] if its user asks for it. An
+    /// older host says nothing.
+    Waiting = 2,
 }
 
 impl CallWish {
@@ -748,6 +758,7 @@ impl CallWish {
         Some(match value {
             0 => Self::Quiet,
             1 => Self::Connect,
+            2 => Self::Waiting,
             _ => return None,
         })
     }
@@ -1892,7 +1903,7 @@ mod tests {
     #[test]
     fn an_unknown_call_wish_is_refused() {
         let mut datagram = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
-        datagram[CONTROL_HEADER_SIZE] = 2;
+        datagram[CONTROL_HEADER_SIZE] = 3;
         assert_eq!(
             parse_control(&datagram),
             Err(WireError::InvalidField("call_wish"))

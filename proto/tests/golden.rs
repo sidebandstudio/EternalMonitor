@@ -744,9 +744,18 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             }),
         ),
     ));
+    vectors.push((
+        "bye_host_disconnected",
+        encode_control(
+            0x1234_5678,
+            58,
+            &ControlMessage::Bye(ByeReason::HostDisconnected),
+        ),
+    ));
     for (name, wish) in [
         ("call_quiet", CallWish::Quiet),
         ("call_connect", CallWish::Connect),
+        ("call_waiting", CallWish::Waiting),
     ] {
         vectors.push((name, encode_control(0, 57, &ControlMessage::Call(wish))));
     }
