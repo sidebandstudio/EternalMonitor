@@ -1016,14 +1016,14 @@ fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
 /// Windows restored another one for this set of displays, and log the mode
 /// it ends up in, once per attach. Only the virtual display changes: where
 /// Windows moved one of the PC's own for it, that is put back, or the change
-/// undone.
+/// undone: then the second value is true.
 #[cfg(windows)]
 fn settle_vdd_mode(
     shared: &SharedControl,
     chosen: OutputInfo,
     requested: Option<crate::vdd_settings::VddMode>,
     mut heartbeat: impl FnMut(),
-) -> OutputInfo {
+) -> (OutputInfo, bool) {
     let attached = format!("{}x{}", chosen.width, chosen.height);
     let Some(mode) = crate::vdd_settings::mode_to_set(requested, (chosen.width, chosen.height))
     else {
@@ -1032,7 +1032,7 @@ fn settle_vdd_mode(
             requested = %requested.map_or("the driver's modes".to_string(), |m| m.to_string()),
             "Second screen mode"
         );
-        return chosen;
+        return (chosen, false);
     };
     // A saved size the driver no longer offers gives way to the iPad's own.
     let modes = shared
@@ -1094,6 +1094,7 @@ fn settle_vdd_mode(
         now
     };
     let mut now = wait_for((target.width, target.height));
+    let mut undone = false;
     if let Some(before) = before.as_ref().filter(|_| set) {
         match crate::arrangement::keep_own(&mut crate::arrangement::Windows, before) {
             Ok(false) => {}
@@ -1103,6 +1104,7 @@ fn settle_vdd_mode(
                     ?error,
                     "The PC's own screens moved with the second screen's change — undoing it"
                 );
+                undone = true;
                 now = wait_for((chosen.width, chosen.height));
             }
         }
@@ -1123,7 +1125,7 @@ fn settle_vdd_mode(
         offered = %offered,
         "Second screen mode"
     );
-    now
+    (now, undone)
 }
 
 /// Log how Windows sees the displays, before the Disable task removes the
