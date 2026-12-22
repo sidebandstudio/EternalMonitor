@@ -228,6 +228,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
         shared.vdd_resolutions.lock().normal_text = persisted.new_ipads_normal_text;
+        *shared.vdd_cursor.lock() = eternal_host::vdd_settings::CursorMemory::open(
+            dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
+        );
         shared.desk.open(&dir);
     }
     *shared.capture_target.lock() =

@@ -414,7 +414,7 @@ fn run_active_capture_loop(
     // image too large for it, and then nothing else draws one. Where the
     // running driver can't be told, as 0.3.4: no pointer messages.
     let driver = if second_screen {
-        super::running_driver_cursor()
+        super::running_driver_cursor(&shared)
     } else {
         crate::vdd_settings::DriverCursor::Unknown
     };
