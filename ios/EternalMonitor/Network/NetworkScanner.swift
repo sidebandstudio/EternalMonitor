@@ -9,6 +9,15 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// an IPv6-only answer leaves this nil until IPv4 resolves.
     let address: String?
     let port: UInt16
+    /// The PC's own name, without what every service name starts with.
+    var pcName: String {
+        let prefix = "EternalMonitor ("
+        guard name.hasPrefix(prefix), let end = name.dropFirst(prefix.count).lastIndex(of: ")") else { return name }
+        let inner = name[name.index(name.startIndex, offsetBy: prefix.count)...]
+        // Bonjour numbers a second service with one name: "EternalMonitor (PC) (2)".
+        if let split = inner.range(of: ") (") { return "\(inner[..<split.lowerBound]) (\(inner[split.upperBound..<end]))" }
+        return String(inner[..<end])
+    }
     /// Still resolving. False once resolution gave up without IPv4.
     var finding = false
     /// The `version` this service's own TXT record announced.
@@ -36,29 +45,10 @@ struct DiscoveredHost: Identifiable, Equatable {
 final class NetworkScanner: NSObject, ObservableObject {
     @Published var hosts: [DiscoveredHost] = []
     @Published var isScanning = false
-    /// What the search is doing; `statusMessage` words it.
-    @Published private(set) var status: Status = .idle
+    /// The search has looked for a while and there is no PC.
+    @Published private(set) var foundNone = false
     /// Why Bonjour couldn't search, or nil while it can.
     @Published var searchProblem: SearchProblem?
-
-    enum Status: Equatable {
-        case idle, looking, foundOne, stillLooking, noneFound
-        case found(Int)
-    }
-
-    /// The status in the app's language, read when drawn so a language
-    /// change shows at once. Empty before the first search.
-    var statusMessage: String {
-        switch status {
-        case .idle: ""
-        case .looking: L("Looking for PCs…")
-        case .foundOne: L("Found a PC…")
-        case .stillLooking: L("Still looking…")
-        case .noneFound: L("No PCs found.")
-        case .found(1): L("Found 1 PC")
-        case .found(let count): L("Found \(count) PCs")
-        }
-    }
 
     enum SearchProblem: Equatable {
         /// Local Network access is off for EternalMonitor.
@@ -79,7 +69,7 @@ final class NetworkScanner: NSObject, ObservableObject {
     private let browser = NetServiceBrowser()
     private var resolvingServices: [String: NetService] = [:]
     /// Every service name this search heard of, until it leaves.
-    private var serviceNames = Set<String>()
+    @Published private(set) var serviceNames = Set<String>()
     /// Services whose IPv4 address is being looked up by host name, each
     /// with the lookup whose answer still counts. A removed service, a new
     /// scan or a newer address drops its entry, so a late answer can't list
@@ -94,6 +84,8 @@ final class NetworkScanner: NSObject, ObservableObject {
     /// Search once more when a search finds nothing. Off for a one-off
     /// lookup that stops the search itself.
     var retriesWhenEmpty = true
+    /// How long a search that goes on finds nothing before it says so.
+    static let emptyAfterSeconds = 6.0
     /// Keep searching until `stopScan`, for a watch rather than a lookup.
     var searchesUntilStopped = false
 
@@ -115,16 +107,28 @@ final class NetworkScanner: NSObject, ObservableObject {
         resolvingServices.removeAll()
         serviceNames.removeAll()
         ipv4Lookups.removeAll()
-        status = .looking
+        foundNone = false
 
         #if DEBUG
         if let code = UIPreview.searchErrorCode {
             netServiceBrowser(browser, didNotSearch: [NetService.errorCode: NSNumber(value: code)])
             return
         }
+        if let previewed = UIPreview.hosts {
+            previewed.forEach(merge)
+            foundNone = UIPreview.findsNoPC
+            return
+        }
         #endif
         browser.searchForServices(ofType: "_eternaldisplay._udp.", inDomain: "local.")
-        guard !searchesUntilStopped else { return }
+        if searchesUntilStopped {
+            // Nothing yet: say so, and keep looking.
+            scanTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.emptyAfterSeconds))
+                if !Task.isCancelled && hosts.isEmpty { foundNone = true }
+            }
+            return
+        }
 
         scanTask = Task { @MainActor in
             // 10s timeout — many routers are slow to forward the first mDNS
@@ -158,12 +162,12 @@ final class NetworkScanner: NSObject, ObservableObject {
             hosts[index].finding = false
         }
 
-        if hosts.isEmpty {
+        // A search that goes on until it is stopped stays stopped.
+        if hosts.isEmpty && !searchesUntilStopped {
             if !didAutoRetry && retriesWhenEmpty {
                 // auto-retry once after 2s. Bonjour browse occasionally
                 // misses the first multicast burst.
                 didAutoRetry = true
-                status = .stillLooking
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     if self.hosts.isEmpty && !self.isScanning {
@@ -171,10 +175,8 @@ final class NetworkScanner: NSObject, ObservableObject {
                     }
                 }
             } else {
-                status = .noneFound
+                foundNone = true
             }
-        } else {
-            status = .found(hosts.count)
         }
     }
 }
@@ -193,10 +195,6 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             service.delegate = self
             resolvingServices[key] = service
             service.resolve(withTimeout: 4)
-
-            if !moreComing {
-                status = .foundOne
-            }
         }
     }
 
@@ -216,9 +214,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             serviceNames.remove(service.name)
             hosts.removeAll { $0.name == service.name }
 
-            if !moreComing {
-                status = hosts.isEmpty ? .noneFound : .found(hosts.count)
-            }
+            if !moreComing && hosts.isEmpty { foundNone = true }
         }
     }
 
@@ -275,7 +271,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         // getifaddrs() for every comparison, a syscall storm on the MainActor.
         let subnet = Self.primaryIPv4Subnet()
         hosts.sort { Self.hostQualityCompare($0, $1, ourSubnet: subnet) }
-        status = .found(hosts.count)
+        foundNone = false
     }
 
     func lookUpIPv4(hostName: String, service: DiscoveredHost) {
@@ -383,9 +379,6 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             guard isCurrent(sender) else { return }
             resolvingServices.removeValue(forKey: Self.serviceKey(sender))
             resolveEnded(name: sender.name)
-            if hosts.isEmpty {
-                status = .foundOne
-            }
         }
     }
 

@@ -30,9 +30,6 @@ final class PCNotStreamingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(host.lastHelloSize, Hello2.standbyLength, "padded so any answer fits")
         let firstNonce = host.lastNonce
         try await until("told the PC isn't streaming") { manager.problem == .pcNotStreaming(.stopped) }
-        XCTAssertEqual(manager.problem?.title, "Your PC isn't streaming")
-        XCTAssertEqual(manager.problem?.detail,
-            "Click Start streaming in EternalMonitor on the PC. This iPad connects as soon as it starts.")
         XCTAssertEqual(manager.state, .connecting)
 
         // It keeps asking, every two seconds rather than four times a
@@ -64,22 +61,14 @@ final class PCNotStreamingTests: XCTestCase {
         XCTAssertNil(manager.problem)
     }
 
-    func testAFailedPCSaysWhyInWords() async throws {
-        for (token, detail) in [
-            ("display_changing", "Windows is changing the display. Click Start streaming in EternalMonitor on the PC "
-                + "to try again. This iPad connects as soon as it starts."),
-            ("a_reason_from_a_newer_pc", "Click Start streaming in EternalMonitor on the PC to try again. "
-                + "This iPad connects as soon as it starts.")
-        ] {
+    func testAFailedPCKeepsItsReason() async throws {
+        for token in ["display_changing", "a_reason_from_a_newer_pc"] {
             let host = FakeUDPHost()
             let manager = ConnectionManager(timing: timing)
             manager.connect(host: "127.0.0.1", port: host.port)
             let answered = await Task.detached { host.acceptSession(status: .failed, reason: token) }.value
             XCTAssertTrue(answered)
             try await until("told why") { manager.problem == .pcNotStreaming(.failed(token)) }
-            XCTAssertEqual(manager.problem?.title, "Your PC stopped streaming after repeated errors")
-            XCTAssertEqual(manager.problem?.detail, detail)
-            XCTAssertEqual(manager.problem?.actions, [])
             XCTAssertEqual(manager.state, .connecting)
             manager.cancel()
         }
@@ -126,7 +115,6 @@ final class PCNotStreamingTests: XCTestCase {
             XCTAssertGreaterThan(later.timeIntervalSince(earlier), 0.7, "asking too often")
         }
         XCTAssertEqual(manager.problem, .pcNotStreaming(.restarting))
-        XCTAssertEqual(manager.problem?.title, "Your PC is restarting the stream…")
         XCTAssertEqual(manager.reconnectAttempt, 1, "waiting must not spend attempts")
 
         let accepted = await Task.detached { host.acceptSession() }.value

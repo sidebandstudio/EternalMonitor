@@ -76,7 +76,7 @@ final class InputGestureTests: UITestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         app.buttons["keyboard.done"].tap()
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"], reveal: .threeFingersTogether)
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingersTogether)
     }
 
     private func capture(_ name: String, app: XCUIApplication) {

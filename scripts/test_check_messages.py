@@ -237,7 +237,7 @@ class RepositoryMutationTest(unittest.TestCase):
     # Sol's pattern on one line: a URL literal, then a concat! whose first
     # piece is the shortened quote the tests below use.
     PROBE = ('const URL: &str = "https://eternalmonitor.dev/known-issues.html"; '
-             'const M: &str = concat!("That code didn’t match.", " Check the PC and try again.");\n')
+             'const M: &str = concat!("That isn\'t the code.", " Try again.");\n')
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -266,14 +266,14 @@ class RepositoryMutationTest(unittest.TestCase):
         self.assertEqual(check_messages.check(self.root), [])
 
     def test_a_shortened_setup_quote_fails(self):
-        self.shorten("SETUP.md", "**That code didn’t match. Check the PC and try again.**", "**That code didn’t match.**")
+        self.shorten("SETUP.md", "**That isn't the code. Try again.**", "**That isn't the code.**")
         problems = check_messages.check(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("SETUP.md:"))
 
     def test_a_shortened_quickstart_quote_fails(self):
-        self.shorten("scripts/QUICKSTART.txt", '"That code didn\'t match. Check the PC and try again.":',
-                     '"That code didn\'t match.":')
+        self.shorten("scripts/QUICKSTART.txt", '"That isn\'t the code. Try again.":',
+                     '"That isn\'t the code.":')
         problems = check_messages.check(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("scripts/QUICKSTART.txt:"))

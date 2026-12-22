@@ -5,7 +5,7 @@ import XCTest
 /// Bonjour's list as a test hands it over. A search that starts lists
 /// what Bonjour knows already, as a real one does in its first moments.
 @MainActor
-private final class FakePCBrowser: PCBrowser {
+final class FakePCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
     var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     /// What Bonjour has now.
@@ -752,6 +752,8 @@ final class PCReturnTests: XCTestCase {
         setup.manager.problem = nil
         XCTAssertFalse(setup.manager.watchingForPC)
         setup.manager.problem = .wifiOff
+        // The first attempt may have sent its HELLO2 before it was ended.
+        _ = await Task.detached { [host = setup.host] in host.helloAttempts(within: 0.4) }.value
         setup.browser.list([setup.listing])
         try await stream(setup, from: setup.host)
         XCTAssertNil(setup.manager.connectionHelp)
