@@ -2178,14 +2178,17 @@ impl Session {
         reason: &str,
     ) -> HelloAck {
         // Only the client that asks hears that the host takes smaller media
-        // datagrams; older iPads get the reply they always did.
-        let media_size = status == HelloStatus::Ok
-            && self.active.as_ref().is_some_and(|session| {
-                session.session_id == session_id
-                    && session.info.feature_caps & FEATURE_MEDIA_SIZE != 0
-            });
+        // datagrams, or changes to its screen; older iPads get the reply
+        // they always did.
+        let accepts = |feature| {
+            status == HelloStatus::Ok
+                && self.active.as_ref().is_some_and(|session| {
+                    session.session_id == session_id && session.info.feature_caps & feature != 0
+                })
+        };
+        let media_size = accepts(FEATURE_MEDIA_SIZE);
         let host_caps = config.host_caps()
-            & if self.screen_asker().is_some() {
+            & if accepts(FEATURE_SCREEN_CONTROLS) {
                 u16::MAX
             } else {
                 !HOSTCAP_SCREEN_CONTROLS
@@ -7513,6 +7516,19 @@ mod tests {
                     "tablet {tablet}"
                 );
                 assert_eq!(session.screen_asker().is_some(), controls != 0);
+
+                // An older iPad that is turned away meanwhile.
+                let old = PeerId::udp("192.0.2.8:50000".parse().unwrap());
+                let ControlMessage::Hello2(mut hello) = screen_hello(2, 0) else {
+                    unreachable!()
+                };
+                hello.device_id = 8;
+                let hello = ControlMessage::Hello2(hello);
+                let actions =
+                    session.handle_control(old, 0, hello, &Config { tablet }, Instant::now());
+                let ack = parse_ack(&actions.replies[0].1);
+                assert_ne!(ack.status, HelloStatus::Ok);
+                assert_eq!(ack.host_caps & HOSTCAP_SCREEN_CONTROLS, 0);
             }
         }
     }
