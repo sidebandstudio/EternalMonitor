@@ -2095,9 +2095,14 @@ final class ConnectionManager: ObservableObject {
                 self.disconnect(.connectTimeout)
                 if handshakeDone && self.noPictureStreak.stopsReconnecting { self.stopAutomaticAttempts(isUSB: isUSB) }
                 if self.showsNoReplyOverWiFi && self.reconnectCycleID == nil {
-                    // Turning reconnect off during the attempt ended its
-                    // watch. It may be on again by now.
-                    if self.pcReturn == nil { self.refreshPCRecovery() } else { self.armPCReturn() }
+                    if self.pcReturn != nil {
+                        self.armPCReturn()
+                    } else if self.attemptPC == nil {
+                        // Turning reconnect off during the attempt ended its
+                        // watch. It may be on again by now. After the watch's
+                        // own try, the time limit ended it: that stays.
+                        self.refreshPCRecovery()
+                    }
                 }
             }
         }

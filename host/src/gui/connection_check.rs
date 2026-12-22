@@ -615,8 +615,8 @@ impl AnalyzerApp {
             self.open_check_feedback(summary(&rows));
         } else if !done && !modal.should_close() {
             self.connection_check = Some(if recheck {
-                // Setup may have put missing driver tasks back meanwhile.
-                crate::vdd::recheck_tasks();
+                // Missing driver tasks stay reported: Setup, which puts them
+                // back, closes this app first.
                 Check::start(snap, &self.control.shared.listen_on.lock())
             } else {
                 check

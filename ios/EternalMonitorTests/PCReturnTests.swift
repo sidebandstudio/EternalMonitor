@@ -523,6 +523,25 @@ final class PCReturnTests: XCTestCase {
         XCTAssertTrue(setup.lines.contains("pc_return result=expired"))
     }
 
+    /// The time limit passes during the watch's own try: no second watch.
+    func testTheTimeLimitHoldsDuringATry() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        setup.manager.timing.pcReturnLimitSeconds = 3
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        _ = await Task.detached { [host = setup.host] in host.helloAttempts(within: 0.4) }.value
+        setup.browser.list([setup.listing])
+        let proved = await Task.detached { [host = setup.host] in host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(proved)
+        try await until("its try", seconds: 15) { setup.tries == 1 && setup.manager.state == .connecting }
+        try await until("expired", seconds: 15) { setup.lines.contains("pc_return result=expired") }
+        XCTAssertEqual(setup.manager.state, .connecting, "the limit passed during the try")
+        try await until("didn't answer again", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertFalse(setup.browser.running)
+    }
+
     /// Nothing starts in the background. Back in the foreground, a PC that
     /// showed up meanwhile gets its try.
     func testNoTryInTheBackground() async throws {
