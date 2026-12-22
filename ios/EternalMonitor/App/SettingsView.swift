@@ -49,7 +49,7 @@ struct SettingsView: View {
 
                         // A menu, like Frame rate: a segmented control in a
                         // scrolling list takes a flick that starts on it as a tap.
-                        Picker(selection: $settings.pictureFit) {
+                        Picker(selection: .init { settings.pictureFit } set: { connectionManager.showPicture($0, settings) }) {
                             Text(L("Fit")).tag(PictureFit.fit)
                             Text(L("Fill")).tag(PictureFit.fill)
                         } label: {
