@@ -1261,9 +1261,7 @@ mod tests {
     }
 
     /// Windows moves the second screen again after it was put back.
-    fn stubborn(now: &mut Vec<Screen>) {
-        now[1].top += 40;
-    }
+    const STUBBORN: fn(&mut Vec<Screen>) = |now| now[1].top += 40;
 
     /// A monitor of the PC wakes at any moment while the iPad's screen
     /// turns, or Windows can't say which screens are on.
@@ -1282,7 +1280,7 @@ mod tests {
             for case in 0..4 {
                 let mut fake = Fake::new(&[main, right(3588 + 100 * case.min(1)), upright]);
                 fake.refuses = case == 2;
-                fake.twist = (case == 3).then_some(stubborn);
+                fake.twist = (case == 3).then_some(STUBBORN);
                 fake.wakes = Some((reads, WAKES));
                 let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
                 stays_on(&fake, &format!("case {case}, {reads} reads"));
@@ -1291,7 +1289,7 @@ mod tests {
 
             let mut fake = Fake::new(&[main, right(3688), upright]);
             fake.blind = Some(reads);
-            fake.twist = Some(stubborn);
+            fake.twist = Some(STUBBORN);
             let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
             assert!(fake.applied < reads.max(1), "{reads}: not without looking");
         }
@@ -1306,7 +1304,7 @@ mod tests {
         ];
         // After the first read, which the move starts from.
         for reads in 1..6 {
-            for twist in [None, Some(stubborn as fn(&mut Vec<Screen>))] {
+            for twist in [None, Some(STUBBORN)] {
                 let mut fake = Fake::new(&desk);
                 fake.twist = twist;
                 fake.wakes = Some((reads, WAKES));
