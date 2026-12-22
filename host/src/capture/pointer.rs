@@ -15,6 +15,8 @@ use std::sync::Arc;
 use eternal_wire::v2::control::{pointer_shape_len, POINTER_MAX_SIDE, POINTER_SHAPE_INVERT};
 use parking_lot::Mutex;
 
+use crate::supervisor::Publisher;
+
 // DXGI_OUTDUPL_POINTER_SHAPE_TYPE_*.
 pub const SHAPE_MONOCHROME: u32 = 1;
 pub const SHAPE_COLOR: u32 = 2;
@@ -170,7 +172,8 @@ struct FeedState {
 impl PointerFeed {
     /// A new image gets a new id; the same image again (as a re-created
     /// duplication reports it) keeps its id, so it is not sent again.
-    pub fn set_shape(&self, image: PointerImage) {
+    /// Nothing changes once the capture's pipeline is over.
+    pub(crate) fn set_shape(&self, publisher: Publisher, image: PointerImage) {
         let mut state = self.state.lock();
         if state
             .shape
@@ -179,17 +182,20 @@ impl PointerFeed {
         {
             return;
         }
-        state.last_id = state.last_id.wrapping_add(1).max(1);
-        state.shape = Some(Arc::new(Shape {
-            id: state.last_id,
-            image,
-        }));
+        let id = state.last_id.wrapping_add(1).max(1);
+        let shape = Arc::new(Shape { id, image });
+        publisher.publish(|_| {
+            state.last_id = id;
+            state.shape = Some(shape);
+        });
         drop(state);
         self.changed.notify_one();
     }
 
-    pub fn set_position(&self, position: Position) {
-        self.state.lock().position = Some(position);
+    pub(crate) fn set_position(&self, publisher: Publisher, position: Position) {
+        let mut state = self.state.lock();
+        publisher.publish(|_| state.position = Some(position));
+        drop(state);
         self.changed.notify_one();
     }
 
@@ -197,8 +203,11 @@ impl PointerFeed {
     /// (`capture::PointerPlace::Unknown`): it stays in the video, and no
     /// pointer messages go to the iPad but a hidden state to clear one it
     /// was drawing.
-    pub fn set_withheld(&self, withheld: bool) {
-        self.state.lock().withheld = withheld;
+    #[cfg(windows)]
+    pub(crate) fn set_withheld(&self, publisher: Publisher, withheld: bool) {
+        let mut state = self.state.lock();
+        publisher.publish(|_| state.withheld = withheld);
+        drop(state);
         self.changed.notify_one();
     }
 
@@ -394,6 +403,8 @@ mod tests {
 
     #[test]
     fn the_feed_names_a_new_image_once_and_keeps_the_latest_position() {
+        let shared = crate::control::SharedControl::new(0, 1);
+        let live = Publisher::live(&shared);
         let feed = PointerFeed::default();
         let image = |v: u8| PointerImage {
             source_type: 2,
@@ -403,22 +414,23 @@ mod tests {
             hot: (0, 0),
             bytes: vec![v; 4],
         };
-        feed.set_shape(image(1));
-        feed.set_shape(image(1));
+        feed.set_shape(live, image(1));
+        feed.set_shape(live, image(1));
         assert_eq!(
             feed.latest().0.unwrap().id,
             1,
             "the same image keeps its id"
         );
-        feed.set_shape(image(2));
+        feed.set_shape(live, image(2));
         assert_eq!(feed.latest().0.unwrap().id, 2);
         for x in 0..3 {
-            feed.set_position(Position {
+            let position = Position {
                 visible: true,
                 x,
                 y: 0,
                 host_time_us: 0,
-            });
+            };
+            feed.set_position(live, position);
         }
         assert_eq!(feed.latest().1.unwrap().x, 2);
     }
