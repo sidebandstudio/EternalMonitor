@@ -7549,7 +7549,7 @@ mod tests {
         let now = Instant::now();
         let ipad = PeerId::udp("192.0.2.7:50000".parse().unwrap());
         let mut session = Session::new(1);
-        let mut connect = |session: &mut Session, nonce| {
+        let connect = |session: &mut Session, nonce| {
             let hello = screen_hello(nonce, FEATURE_SCREEN_CONTROLS);
             session.handle_control(ipad, 0, hello, &TestConfig, now);
             session.screen_asker().unwrap()
