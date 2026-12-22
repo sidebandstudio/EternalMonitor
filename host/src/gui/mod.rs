@@ -457,6 +457,9 @@ pub struct AnalyzerApp {
     logo: Option<(f32, u64, egui::TextureHandle)>,
     /// The saved language choice (see `i18n::resolve`).
     settings_language: Option<String>,
+    /// The saved `transport_v3` setting, kept as read: no control changes
+    /// it yet.
+    settings_transport_v3: bool,
     /// A language whose fonts were just installed; it shows from the next
     /// frame, when egui uses them.
     pending_language: Option<Lang>,
@@ -664,6 +667,7 @@ impl AnalyzerApp {
             quality: QualityMeter::default(),
             logo: None,
             settings_language: persisted.language,
+            settings_transport_v3: persisted.transport_v3,
             pending_language: None,
             sign_in: None,
             offscreen: None,
@@ -754,6 +758,7 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            transport_v3: self.settings_transport_v3,
         }
     }
 }

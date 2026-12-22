@@ -205,6 +205,43 @@ pub struct Actions {
     pub ended: Option<SessionEnd>,
 }
 
+impl Actions {
+    /// Adds `other`'s decisions to these. One pass carries at most one
+    /// input event and one report.
+    pub fn merge(&mut self, other: Actions) {
+        self.replies.extend(other.replies);
+        self.new_target = other.new_target.or(self.new_target);
+        self.updated_route = other.updated_route.or(self.updated_route);
+        self.force_idr |= other.force_idr;
+        self.client_lost |= other.client_lost;
+        self.release_input |= other.release_input;
+        debug_assert!(self.report.is_none() || other.report.is_none());
+        if other.report.is_some() {
+            self.report = other.report;
+            self.frames_sent_since_report = other.frames_sent_since_report;
+        }
+        debug_assert!(self.input.is_none() || other.input.is_none());
+        if other.input.is_some() {
+            self.input = other.input;
+            self.input_late = other.input_late;
+        }
+        self.screen_ask = other.screen_ask.or(self.screen_ask.take());
+        self.retransmit = other.retransmit.or(self.retransmit.take());
+        self.goodbye = other.goodbye.or(self.goodbye.take());
+        match (&self.ended, other.ended) {
+            (None, ended) => self.ended = ended,
+            (Some(_), Some(later)) => {
+                // Two sessions ended in one pass: the earlier one's line goes
+                // out now.
+                if let Some(earlier) = self.ended.replace(later) {
+                    tracing::debug!(?earlier.reason, "Session ended in the same pass as another");
+                }
+            }
+            (Some(_), None) => {}
+        }
+    }
+}
+
 /// The stage whose failures made the PC give up, as far as the summary's
 /// `failure=` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,6 +459,9 @@ struct ActiveSession {
     restart_held_since: Option<Instant>,
     /// When the last frame was let through to it.
     last_frame_at: Option<Instant>,
+    /// Committed by the v3 session table, not by a HELLO2: its credential
+    /// is the v3 record, not the pairing token.
+    v3: bool,
 }
 
 /// What a client sent last, for the liveness log lines.
@@ -652,6 +692,10 @@ pub struct Session {
     next_session_id: u32,
     session_id_keys: std::collections::hash_map::RandomState,
     legacy_client_warned: bool,
+    /// v3 is on: every HELLO2 is answered `VersionUnsupported` with
+    /// `accepted_version` 3, and sessions start only through
+    /// [`Self::begin_v3`].
+    v3_only: bool,
 }
 
 impl Session {
@@ -678,7 +722,161 @@ impl Session {
             next_session_id: session_id_seed,
             session_id_keys: std::collections::hash_map::RandomState::new(),
             legacy_client_warned: false,
+            v3_only: false,
         }
+    }
+
+    /// Turns v3 on for this host: from here every HELLO2 is turned away
+    /// with `VersionUnsupported` naming version 3.
+    pub fn require_v3(&mut self) {
+        self.v3_only = true;
+    }
+
+    /// Whether a v3 session may start now: the stream serves clients, and
+    /// isn't a graphics tablet's, which v3 doesn't carry yet.
+    pub(super) fn takes_v3(&self, config: &impl ConfigSource, now: Instant) -> bool {
+        !config.tablet_mode() && self.closed_to_clients(now).is_none()
+    }
+
+    /// Starts the session the v3 session table committed for `source`. The
+    /// HelloAck went in message 2, so nothing is sent here. A live session
+    /// of the same device is superseded; the caller has ended any other.
+    pub fn begin_v3(
+        &mut self,
+        source: PeerId,
+        session_id: u32,
+        hello: &eternal_wire::v3::wire::HelloPayload,
+        now: Instant,
+    ) -> Actions {
+        let mut actions = Actions {
+            ended: self.end(EndReason::Superseded, now),
+            ..Actions::default()
+        };
+        let accepted_hello = eternal_wire::v2::control::Hello2 {
+            proto_min: eternal_wire::v3::PROTOCOL_VERSION,
+            proto_max: eternal_wire::v3::PROTOCOL_VERSION,
+            client_nonce: 0,
+            listen_port: hello.listen_port,
+            decoder_caps: hello.decoder_caps,
+            feature_caps: hello.feature_caps,
+            screen_px_w: hello.screen_px_w,
+            screen_px_h: hello.screen_px_h,
+            screen_pt_w: hello.screen_pt_w,
+            screen_pt_h: hello.screen_pt_h,
+            refresh_hz: hello.refresh_hz,
+            device_name: hello.device_name.clone(),
+            device_id: hello.device_id,
+            preferred_fps: hello.preferred_fps,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        };
+        crate::telemetry::note_client_device(&hello.device_name);
+        info!(
+            peer = %source,
+            session_id,
+            device = %hello.device_name,
+            screen = format!("{}x{}", hello.screen_px_w, hello.screen_px_h),
+            screen_points = format!("{}x{}", hello.screen_pt_w, hello.screen_pt_h),
+            refresh_hz = hello.refresh_hz,
+            preferred_fps = hello.preferred_fps,
+            decoder_caps = hello.decoder_caps,
+            feature_caps = hello.feature_caps,
+            "Client session established (v3)"
+        );
+        let after = match self.last_end {
+            Some((session_id, EndReason::Shutdown)) => Some(session_id),
+            _ => None,
+        };
+        let session = self.active.insert(ActiveSession {
+            session_id,
+            after,
+            tablet: false,
+            accepted_hello,
+            ack: Vec::new(),
+            auth_token: [0; 16],
+            peer: source,
+            offered_ip: None,
+            info: ClientInfo {
+                device_name: hello.device_name.clone(),
+                device_id: hello.device_id,
+                screen_px: (hello.screen_px_w, hello.screen_px_h),
+                refresh_hz: hello.refresh_hz,
+                preferred_fps: hello.preferred_fps,
+                decoder_caps: hello.decoder_caps,
+                feature_caps: hello.feature_caps,
+                connected_at: now,
+            },
+            liveness_deadline: now + LIVENESS_TIMEOUT,
+            heard: (now, Heard::Hello),
+            held_since: None,
+            client_clock: None,
+            late_input: LateInput::default(),
+            awaiting_takeover: false,
+            last_keyframe_grant: None,
+            keyframe_since_grant: None,
+            last_report: None,
+            msg_seq_out: 0,
+            first_video_at: None,
+            frames_received: false,
+            frags_received: false,
+            frames_sent: 0,
+            frames_sent_at_report: 0,
+            max_media_dgram: None,
+            media_size_lowered: 0,
+            bye: None,
+            input_seqs: SeqWindow::default(),
+            // Its sealed confirm came from this address.
+            answered: true,
+            unanswered_sent: 0,
+            withheld: false,
+            last_stream_config: None,
+            restart_held_since: None,
+            last_frame_at: None,
+            v3: true,
+        });
+        actions.new_target = Some(session.media_target());
+        actions.force_idr = true;
+        actions
+    }
+
+    /// The v3 session table moved `session_id`'s destination to `source`
+    /// (a newer authenticated record came from there): control and media
+    /// follow it, to that exact address, where the iPad now receives.
+    pub fn move_v3_peer(&mut self, session_id: u32, source: PeerId) -> Actions {
+        let mut actions = Actions::default();
+        if let Some(session) = self
+            .active
+            .as_mut()
+            .filter(|s| s.v3 && s.session_id == session_id && s.peer != source)
+        {
+            info!(from = %session.peer, to = %source, session_id, "Client moved to a new address");
+            session.peer = source;
+            actions.updated_route = Some(source);
+        }
+        actions
+    }
+
+    /// The v3 session table ended `session_id` (the iPad's BYE, its age or
+    /// counter limit, a Remove): the stream stops for it.
+    pub fn end_v3(&mut self, session_id: u32, reason: EndReason, now: Instant) -> Actions {
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|s| !s.v3 || s.session_id != session_id)
+        {
+            return Actions::default();
+        }
+        let ended = self.end(reason, now);
+        Actions {
+            client_lost: true,
+            ended,
+            ..Actions::default()
+        }
+    }
+
+    /// The live session's id, if v3 committed it.
+    pub fn v3_session_id(&self) -> Option<u32> {
+        self.active.as_ref().filter(|s| s.v3).map(|s| s.session_id)
     }
 
     pub fn is_active(&self) -> bool {
@@ -1042,11 +1240,14 @@ impl Session {
     /// of kilobytes), and capture keeps the pointer in the video for it, as
     /// for any other client. Pointer messages start once the iPad answers;
     /// capture switches then, once, and never again in the session.
+    ///
+    /// None for a v3 session: a sealed image chunk doesn't fit a datagram.
     pub fn pointer_session_id(&self) -> Option<u32> {
         self.active
             .as_ref()
             .filter(|session| {
                 session.answered
+                    && !session.v3
                     && session.info.feature_caps & eternal_wire::v2::control::FEATURE_DRAWS_POINTER
                         != 0
             })
@@ -1313,6 +1514,17 @@ impl Session {
                 now,
             );
         }
+        // A browser's link is encrypted by the browser viewer.
+        if self.v3_only && !matches!(source.link, LinkId::Browser { .. }) {
+            return self.refuse(
+                source,
+                HelloStatus::VersionUnsupported,
+                &hello,
+                hello_len,
+                config,
+                now,
+            );
+        }
 
         // Don't start a stream nothing will serve.
         let closed = self.closed_to_clients(now);
@@ -1535,6 +1747,7 @@ impl Session {
             last_stream_config: None,
             restart_held_since: None,
             last_frame_at: None,
+            v3: false,
         });
 
         // Only a new pairing carries the token. iPads keep the token they
@@ -1779,12 +1992,13 @@ impl Session {
             return actions;
         };
 
-        let revoked = config.pairing().is_some_and(|state| {
-            let state = state.lock();
-            // A browser's view needs pairing to stay on, too.
-            let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
-            paired && session.auth_token != state.ack_token()
-        });
+        let revoked = !session.v3
+            && config.pairing().is_some_and(|state| {
+                let state = state.lock();
+                // A browser's view needs pairing to stay on, too.
+                let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
+                paired && session.auth_token != state.ack_token()
+            });
         if revoked {
             info!(peer = %session.peer, "Pairing credentials changed — reconnect required");
             actions.ended = self.end(EndReason::Revoked, now);
@@ -2213,7 +2427,11 @@ impl Session {
             };
         HelloAck {
             status,
-            accepted_version: 2,
+            accepted_version: if self.v3_only {
+                eternal_wire::v3::PROTOCOL_VERSION
+            } else {
+                2
+            },
             client_nonce,
             session_id,
             heartbeat_interval_ms: HEARTBEAT_INTERVAL.as_millis() as u16,

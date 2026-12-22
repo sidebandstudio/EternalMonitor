@@ -19,6 +19,7 @@ pub mod standby;
 mod tablet;
 pub mod usb;
 pub mod usbmuxd;
+pub mod v3;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -583,7 +584,10 @@ pub async fn start_sender(
         input,
         abr,
         pointer: Default::default(),
+        v3: shared.v3.lock().is_some(),
     };
+    // Wakes the loop when the credential store finished a job (v3 only).
+    let v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
@@ -658,15 +662,22 @@ pub async fn start_sender(
             _ = heartbeat.tick() => {
                 state.pointer.refresh(now());
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, true, now());
+                let actions = v3::tick(&shared, &config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
                 send_screen_state(&links, &shared).await;
+            }
+            // The credential store finished a job (v3 only).
+            _ = async { match &v3_jobs { Some(jobs) => jobs.notified().await, None => std::future::pending().await } } => {
+                beat.mark(Phase::Tick);
+                if let Some(actions) = v3::on_jobs_done(&shared, &config, now()) {
+                    act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                }
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
             _ = shared.power.woken() => {
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
             // The iPad's wish was carried out, or something changed on the PC.
@@ -692,7 +703,7 @@ pub async fn start_sender(
                     info!("Transport loop stopping on running=false");
                     break;
                 }
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
 
@@ -709,6 +720,16 @@ pub async fn start_sender(
                             probe::taken(addr);
                         }
                         let datagram = datagram.as_slice();
+                        // A browser's link is encrypted by the browser viewer.
+                        let v3 = state.v3 && !matches!(src.link, LinkId::Browser { .. });
+                        if v3 && !matches!(classify(datagram), Classified::LegacyHello) {
+                            // Every v3 datagram, and HELLO2 to turn it away;
+                            // no other cleartext control.
+                            if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
+                                act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                            }
+                            continue;
+                        }
                         match classify(datagram) {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
@@ -994,7 +1015,7 @@ pub async fn start_sender(
     // Every way out of the loop comes here, before the links close: an update
     // or a Stop that just stopped the stream must still tell the iPad.
     beat.mark(Phase::Actions);
-    let goodbye = shared.session.lock().take_goodbye();
+    let goodbye = v3::take_goodbye(&shared, now());
     if let Some(goodbye) = goodbye {
         say_goodbye(&links, goodbye).await;
         shared.power.said();
@@ -1216,7 +1237,8 @@ async fn repair_while_pacing(
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
-                if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
+                // In v3 a NACK comes sealed: it waits with the rest.
+                if let (false, Ok((header, message @ ControlMessage::Nack(_)))) = (state.v3, parse_control(&bytes[..len])) {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
                         probe::taken(addr);
@@ -1243,6 +1265,8 @@ struct LoopState {
     input: crate::input::Injector,
     abr: AbrController,
     pointer: pointer::PointerSender,
+    /// v3 is on: control comes sealed, except from a browser.
+    v3: bool,
 }
 
 impl LoopState {
@@ -1440,7 +1464,7 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
         return;
     };
     let message = ControlMessage::ScreenState(state);
-    let datagram = shared.session.lock().encode_for_client(&message);
+    let datagram = v3::encode_for_client(shared, &message, now());
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
     }
@@ -1573,7 +1597,7 @@ async fn apply_bitrate(
         // One immediate notify; the 1s heartbeat's embedded config
         // self-heals any loss.
         let notify = shared.session.lock().stream_config_notify(config);
-        for (destination, datagram) in notify {
+        for (destination, datagram) in v3::seal_replies(shared, notify, now()) {
             let _ = links.send_to(&datagram, destination).await;
         }
     }
@@ -2082,6 +2106,7 @@ mod tests {
             input: crate::input::InputThread::default().begin(Default::default()),
             abr: AbrController::new(15_000_000, true),
             pointer: Default::default(),
+            v3: false,
         }
     }
 

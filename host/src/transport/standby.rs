@@ -135,7 +135,7 @@ async fn serve(
             }
             _ = heartbeat.tick() => {
                 let config = config(shared, bound);
-                let actions = shared.session.lock().restart_tick(&config, super::now());
+                let actions = super::v3::restart_tick(shared, &config, super::now());
                 carry_out(links, shared, actions).await;
                 super::send_screen_state(links, shared).await;
                 super::call_ipads(links, shared).await;
@@ -143,7 +143,7 @@ async fn serve(
             // A Stop during a restart pause ends a session no transport
             // can tell: say it here.
             _ = goodbyes.tick() => {
-                let goodbye = shared.session.lock().take_goodbye();
+                let goodbye = super::v3::take_goodbye(shared, super::now());
                 if let Some(goodbye) = goodbye {
                     super::say_goodbye(links, goodbye).await;
                 }
@@ -255,7 +255,24 @@ async fn answer(
     peer: PeerId,
     datagram: &[u8],
 ) {
-    match classify(datagram) {
+    let classified = classify(datagram);
+    // In v3 mode everything but a browser's goes to v3, as in the stream. No
+    // session starts: the PC isn't streaming.
+    if !matches!(peer.link, LinkId::Browser { .. })
+        && !matches!(classified, Classified::LegacyHello)
+        && shared.v3.lock().is_some()
+    {
+        let config = config(shared, bound);
+        if shared.session.lock().not_streaming().is_some() {
+            if let Some(actions) =
+                super::v3::on_datagram(shared, peer, datagram, &config, super::now())
+            {
+                carry_out(links, shared, actions).await;
+            }
+        }
+        return;
+    }
+    match classified {
         Classified::Control(_) => {}
         Classified::LegacyHello => {
             shared.session.lock().note_legacy_hello(peer);
