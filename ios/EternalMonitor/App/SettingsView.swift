@@ -293,6 +293,8 @@ struct AboutPage: View {
             VStack(spacing: 10) {
                 LogoMark(size: 64)
                 Text(verbatim: "EternalMonitor").font(.app(22, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+                    .lineLimit(DeviceNoun.isPhone ? 1 : nil)
+                    .minimumScaleFactor(DeviceNoun.isPhone ? 0.5 : 1)
                 Text(L("Version \(Self.version)"))
                     .font(.app(15, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)
