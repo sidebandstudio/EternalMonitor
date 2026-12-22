@@ -2,8 +2,9 @@
 use super::super::menu::Dot;
 use super::{Button, Panel, PAD};
 use crate::gui::{theme::*, ScreenMode};
+use crate::i18n;
 use eframe::egui::Color32;
-use windows::core::w;
+use windows::core::HSTRING;
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED};
@@ -30,6 +31,24 @@ pub(super) fn load_fonts() -> Vec<HANDLE> {
         }
     }
     fonts
+}
+
+/// Geist has no Chinese, Japanese or Korean. Windows fills in for one character
+/// at a time, and by its own order: a Chinese word came out half in a Japanese
+/// font. So such a text is written whole in the font Windows has for it.
+pub(super) fn face(text: &str) -> &'static str {
+    let any = |from: char, to: char| text.chars().any(|c| (from..=to).contains(&c));
+    if any('\u{AC00}', '\u{D7AF}') {
+        "Malgun Gothic"
+    } else if any('\u{3040}', '\u{30FF}')
+        || (i18n::active() == i18n::Lang::Ja && any('\u{2E80}', '\u{9FFF}'))
+    {
+        "Yu Gothic UI"
+    } else if any('\u{2E80}', '\u{9FFF}') {
+        "Microsoft YaHei UI"
+    } else {
+        "Geist"
+    }
 }
 
 fn color(value: Color32) -> COLORREF {
@@ -166,7 +185,7 @@ impl Paint {
         let _ = DeleteObject(pen);
     }
 
-    unsafe fn font(&self, size: f32, weight: i32) -> HFONT {
+    unsafe fn font(&self, text: &str, size: f32, weight: i32) -> HFONT {
         CreateFontW(
             -self.px(size),
             0,
@@ -181,7 +200,7 @@ impl Paint {
             CLIP_DEFAULT_PRECIS.0 as u32,
             ANTIALIASED_QUALITY.0 as u32,
             DEFAULT_PITCH.0 as u32,
-            w!("Geist"),
+            &HSTRING::from(face(text)),
         )
     }
 
@@ -212,7 +231,7 @@ impl Paint {
         if !flags.contains(DT_WORDBREAK) {
             align |= DT_VCENTER | DT_SINGLELINE;
         }
-        let font = self.font(size, weight);
+        let font = self.font(value, size, weight);
         let old = SelectObject(self.dc, font);
         let _ = SetTextColor(self.dc, color(c));
         DrawTextW(self.dc, &mut chars, &mut r, align);
@@ -222,7 +241,7 @@ impl Paint {
 
     unsafe fn text_width(&self, value: &str, (size, weight): (f32, i32)) -> f32 {
         let mut extent = SIZE::default();
-        let font = self.font(size, weight);
+        let font = self.font(value, size, weight);
         let old = SelectObject(self.dc, font);
         let _ = GetTextExtentPoint32W(
             self.dc,
@@ -388,4 +407,44 @@ pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT
         let text = [6.0, 0.0, p.width - 12.0, p.height];
         p.text(text, caption, (13.0, 500), ink, DT_CENTER);
     });
+}
+
+/// The characters of `text` its font doesn't have, or None where Windows
+/// lacks that font.
+#[cfg(test)]
+pub(super) fn missing(text: &str) -> Option<String> {
+    unsafe {
+        let paint = Paint {
+            dc: CreateCompatibleDC(None),
+            scale: 1.0,
+            width: 0.0,
+            height: 0.0,
+            rtl: false,
+        };
+        let font = paint.font(text, 14.0, 400);
+        let old = SelectObject(paint.dc, font);
+        let mut name = [0; 64];
+        let length = GetTextFaceW(paint.dc, Some(&mut name)) as usize;
+        let name = String::from_utf16_lossy(&name[..length]);
+        let has = |c: char| {
+            let mut glyphs = [0; 2];
+            let units: Vec<u16> = c.encode_utf16(&mut [0; 2]).to_vec();
+            let text = windows::core::PCWSTR(units.as_ptr());
+            GetGlyphIndicesW(
+                paint.dc,
+                text,
+                units.len() as i32,
+                glyphs.as_mut_ptr(),
+                GGI_MARK_NONEXISTING_GLYPHS,
+            );
+            glyphs[0] != 0xFFFF
+        };
+        let missing = text.chars().filter(|&c| !has(c)).collect();
+        SelectObject(paint.dc, old);
+        let _ = DeleteObject(font);
+        let _ = DeleteDC(paint.dc);
+        name.trim_end_matches('\0')
+            .eq_ignore_ascii_case(face(text))
+            .then_some(missing)
+    }
 }

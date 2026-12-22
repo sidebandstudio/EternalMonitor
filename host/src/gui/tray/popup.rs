@@ -723,6 +723,37 @@ mod tests {
         }
     }
 
+    /// A word drawn from two fonts looks broken, so one font has it all.
+    #[test]
+    fn one_font_has_every_character_of_a_text() {
+        for lang in [i18n::Lang::ZhHans, i18n::Lang::Ja, i18n::Lang::Ko] {
+            i18n::activate(lang);
+            let mut texts: Vec<_> = Button::ALL.into_iter().map(Button::caption).collect();
+            for now in [
+                Now::Fallback,
+                Now::Paused,
+                Now::Code,
+                Now::InTheWay(i18n::tr("No network")),
+                Now::Disconnected,
+                Now::Starting,
+                Now::Ready,
+            ] {
+                let view = view(now, ScreenMode::Second);
+                texts.extend([view.status(), view.note()]);
+                if !view.live() {
+                    texts.push(view.title().to_string().leak());
+                }
+            }
+            for text in texts.into_iter().filter(|text| !text.is_empty()) {
+                // None on a Windows without that language's font.
+                if let Some(missing) = paint::missing(text) {
+                    assert_eq!(missing, "", "{text} in {}", paint::face(text));
+                }
+            }
+        }
+        i18n::activate(i18n::Lang::En);
+    }
+
     /// Saves pictures of the window to look at in `EM_TRAY_PICTURES`.
     #[test]
     #[ignore = "draws pictures for a review"]
