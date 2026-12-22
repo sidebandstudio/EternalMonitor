@@ -322,11 +322,11 @@ impl AnalyzerApp {
             ui,
             ACCENT,
             Icon::Refresh,
-            "Restart the stream to apply your changes",
-            "These display and video changes apply when the stream restarts. The iPad reconnects by itself.",
-            140.0,
+            tr("Restart the stream to use your changes"),
+            tr("Your iPad reconnects by itself."),
+            button_width(tr("Restart now")),
             |ui| {
-                restart = widgets::button(ui, Tone::Primary, None, "Restart now").clicked();
+                restart = widgets::button(ui, Tone::Primary, None, tr("Restart now")).clicked();
             },
         );
         if restart {
@@ -339,8 +339,9 @@ impl AnalyzerApp {
 pub(super) const SOFTWARE_FALLBACK_TITLE: &str =
     "Video is using the processor instead of the graphics card";
 
-/// Explain the CPU fallback. A driver that stalled at startup or a confirmed
-/// old NVIDIA card takes priority over the custom settings explanation.
+/// Explain the CPU fallback. A driver that stalled at startup, or an NVIDIA
+/// driver found too old, is the reason whatever the settings are: going back
+/// to the recommended ones can't help with either.
 pub(super) fn software_fallback_notice(
     customized: bool,
     nvidia_driver_update: Option<NvidiaDriverUpdate>,
@@ -352,12 +353,10 @@ pub(super) fn software_fallback_notice(
     let intel = driver_vendors.contains(&Intel);
     let body = if detection_stalled {
         "The graphics driver did not respond when EternalMonitor started, so the processor encodes the video for now. The picture may lag and the PC may run hot. Click Restart to try the graphics card again.".to_string()
-    } else if nvidia_driver_update == Some(NvidiaDriverUpdate::Unsupported) {
-        return outdated_nvidia_driver_notice(NvidiaDriverUpdate::Unsupported, true);
-    } else if customized {
-        "The graphics card could not encode video with the options chosen in Settings, so the picture may lag and the PC may run hot. Go back to the recommended options first.".to_string()
     } else if let Some(update) = nvidia_driver_update {
         return outdated_nvidia_driver_notice(update, true);
+    } else if customized {
+        "The graphics card could not encode video with the options chosen in Settings, so the picture may lag and the PC may run hot. Go back to the recommended options first.".to_string()
     } else if amd && intel {
         "The AMD and Intel graphics drivers on this PC could not start video encoding on the graphics cards, so the picture may lag and the PC may run hot. Update the AMD and Intel graphics drivers, then click Restart.".to_string()
     } else if amd || intel {
@@ -434,22 +433,23 @@ const NVIDIA_DRIVER_TITLE: &str = "Your NVIDIA graphics card isn't encoding vide
 /// while another graphics card (AMD or Intel) encodes instead, so the
 /// software fallback notice does not show. Shown only while the pipeline
 /// has an AMD or Intel encoder open (`active_encoder`, empty before one
-/// opens and after Stop), unless the encoder chosen in Settings that it
-/// applied (`encoder_override`, empty for Automatic) is not NVIDIA's.
-/// `None` while the software fallback notice shows or when the driver is
-/// not outdated.
+/// opens and after Stop). Not when that is the maker chosen in Settings
+/// (`encoder_override`, empty for Automatic): the choice works, and NVIDIA's
+/// failure is from before it.
 pub(super) fn nvidia_driver_notice(
     using_software_fallback: bool,
     nvidia_driver_update: Option<NvidiaDriverUpdate>,
     encoder_override: &str,
     active_encoder: &str,
 ) -> Option<EncoderNotice> {
-    let other_card = active_encoder.ends_with("_qsv") || active_encoder.ends_with("_amf");
-    let nvidia_or_automatic = encoder_override.is_empty() || encoder_override.ends_with("_nvenc");
+    let maker = |encoder: &str| encoder.rsplit('_').next().unwrap_or_default().to_string();
+    let other_card = matches!(maker(active_encoder).as_str(), "qsv" | "amf");
+    let as_chosen = maker(encoder_override) == maker(active_encoder);
     let update = nvidia_driver_update?;
-    (!using_software_fallback && nvidia_or_automatic && other_card)
+    (!using_software_fallback && other_card && !as_chosen)
         .then(|| outdated_nvidia_driver_notice(update, false))
 }
+
 /// Why Second screen mirrors on Windows 10.
 pub(super) const WINDOWS_10_NOTE: &str =
     "Second screen works on some Windows 10 PCs. It didn't start on this one, so the iPad shows your main screen instead.";
@@ -701,10 +701,7 @@ pub(super) fn gpu_notice(
 }
 
 pub(super) fn gpu_switch_button(gpu: &str) -> String {
-    format!(
-        "Use the {}",
-        super::page_troubleshooting::short_gpu_name(gpu)
-    )
+    format!("Use the {}", super::settings_advanced::short_gpu_name(gpu))
 }
 
 /// Room for a button with `label` in a banner.
@@ -714,7 +711,7 @@ fn button_width(label: &str) -> f32 {
 
 pub(super) fn gpu_switch_body(gpu: &str, app_gpu: &str) -> String {
     format!(
-        "Your screen is connected to the {gpu}, but EternalMonitor is running on the {app_gpu}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Troubleshooting."
+        "Your screen is connected to the {gpu}, but EternalMonitor is running on the {app_gpu}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced."
     )
 }
 

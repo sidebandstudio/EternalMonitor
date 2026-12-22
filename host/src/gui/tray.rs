@@ -64,58 +64,70 @@ impl super::AnalyzerApp {
         use menu::TrayAction;
         let mut show_at = None;
         while let Some(event) = popup::next() {
+            self.tray.used();
             match event {
                 popup::Event::Show(location) => show_at = Some(location),
-                popup::Event::Act(action) => {
-                    self.tray.used();
-                    match action {
-                        TrayAction::Open => self.tray.open(),
-                        TrayAction::Quit => self.tray.quit(),
-                        TrayAction::Stream(command, attempt) => {
-                            self.run_header_command(command, attempt)
-                        }
-                        TrayAction::Mode(second) => {
-                            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
-                            self.set_second_screen(second, running);
-                        }
+                popup::Event::Act(action) => match action {
+                    TrayAction::Open => self.tray.open(),
+                    TrayAction::Quit => self.tray.quit(),
+                    TrayAction::Disconnect => self.control.shared.disconnect_ipad(),
+                    TrayAction::Mode(mode) => {
+                        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+                        self.set_screen_mode(mode, running);
                     }
-                }
+                },
             }
         }
         if show_at.is_none() && !popup::is_open() {
             return;
         }
+        let view = self.tray_snapshot(client);
+        if let Some(location) = show_at {
+            self.tray.show_menu(location, view);
+        } else {
+            popup::update(view);
+        }
+    }
+
+    fn tray_snapshot(&self, client: &super::ClientSnapshot) -> menu::TraySnapshot {
+        use super::{ScreenMode, StreamState};
+        use menu::Now;
         let stats = super::StatsSnapshot::take();
-        let state = super::StreamState::of(&stats, client);
-        let second = self.screen_mode() == super::ScreenMode::Second;
-        let tablet = self.tablet_mode();
-        let live = matches!(
-            state,
-            super::StreamState::Streaming | super::StreamState::Paused
-        );
-        let view = menu::TraySnapshot {
-            state,
-            attempt: stats.stream_start_attempt,
-            second,
-            tablet,
-            vdd: *self.control.shared.vdd_status.lock(),
+        let mode = self.screen_mode();
+        let asking = || {
+            let session = self.control.shared.session.lock();
+            session.asking_for_code(Instant::now()).is_some()
+        };
+        let now = if client.info.is_some() {
+            if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
+                Now::MirroringForNow
+            } else if StreamState::of(&stats, client) == StreamState::Paused {
+                Now::Paused
+            } else {
+                Now::Connected(client.on_usb())
+            }
+        } else if asking() {
+            Now::Code
+        } else if let Some(way) = self
+            .in_the_way(&stats, client)
+            .filter(|way| !way.cable_only)
+        {
+            Now::InTheWay(way.status)
+        } else if self.disconnected(&stats) {
+            Now::Disconnected
+        } else if StreamState::of(&stats, client) != StreamState::Ready {
+            Now::Starting
+        } else {
+            Now::Ready
+        };
+        menu::TraySnapshot {
+            now,
             device: client
                 .info
                 .as_ref()
                 .map(|info| info.device_name.clone())
                 .unwrap_or_default(),
-            link: client.link_name(),
-            fps: self.control.shared.effective_fps(),
-            display: if live && !tablet && !stats.capture_display.is_empty() {
-                stats.capture_display
-            } else {
-                self.chosen_display().to_string()
-            },
-        };
-        if let Some(location) = show_at {
-            self.tray.show_menu(location, view);
-        } else {
-            popup::update(view);
+            mode,
         }
     }
 }
@@ -136,8 +148,8 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GetClassNameW, IsIconic, IsWindowVisible, PostMessageW,
         RegisterWindowMessageW, SetForegroundWindow, ShowWindow, SC_CLOSE, SW_HIDE, SW_MINIMIZE,
-        SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONUP,
-        WM_NCDESTROY, WM_SYSCOMMAND,
+        SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+        WM_LBUTTONDBLCLK, WM_NCDESTROY, WM_SYSCOMMAND,
     };
 
     use super::{
@@ -145,6 +157,7 @@ mod imp {
         TrayCommand,
     };
     use crate::gui::{renderer, update_toast::imp as icons};
+    use crate::i18n::tr;
 
     const CALLBACK: u32 = WM_APP + 2;
     const HIDE_WINDOW: u32 = WM_APP + 3;
@@ -222,11 +235,14 @@ mod imp {
             let Some(hwnd) = self.0.filter(|_| icons::has_tray_icon()) else {
                 return;
             };
+            if popup::just_closed() {
+                return;
+            }
             if !popup::high_contrast() {
                 match popup::show(location, view.clone()) {
                     Ok(()) => return,
                     Err(error) => {
-                        tracing::warn!(%error, "Could not show quick controls, using the system menu")
+                        tracing::warn!(%error, "Could not show the small window, using a system menu")
                     }
                 }
             }
@@ -268,22 +284,28 @@ mod imp {
             })
         }
 
-        /// After each close to the tray until the icon has been used once:
-        /// Do Not Disturb drops the notice without a word to the app.
-        pub(in crate::gui) fn offer_hide_hint(&self, icon_used: bool) {
+        /// Once, at the first close to the tray, and never to a user who has
+        /// found the icon before.
+        pub(in crate::gui) fn offer_hide_hint(&self, icon_used: bool, connected: bool) {
             if needs_hint(CLOSED_TO_TRAY.swap(false, Ordering::Relaxed), icon_used)
                 && self.is_hidden()
                 && unsafe { SHQueryUserNotificationState() }
                     .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
             {
                 icons::show_tray_hint(
-                    super::menu::label("EternalMonitor is still running"),
-                    super::menu::label("Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit."),
+                    super::menu::label(tr("Still running")),
+                    super::menu::label(if connected {
+                        tr("Your iPad stays connected. Click the EternalMonitor icon next to the clock to come back.")
+                    } else {
+                        tr("Click the EternalMonitor icon next to the clock to come back.")
+                    }),
                 );
+                self.used();
             }
         }
 
-        /// Whether the tray icon opened or quit the app since the last call.
+        /// Whether the icon was used, or the note about it shown, since the
+        /// last call.
         pub(in crate::gui) fn take_icon_used(&self) -> bool {
             ICON_USED.swap(false, Ordering::Relaxed)
         }
@@ -450,14 +472,10 @@ mod imp {
             }
             CALLBACK => {
                 match (lparam.0 & 0xffff) as u32 {
-                    NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP => {
-                        ICON_USED.store(true, Ordering::Relaxed);
-                        open_window(hwnd);
-                    }
-                    NIN_BALLOONUSERCLICK => open_window(hwnd),
-                    WM_CONTEXTMENU => {
+                    NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => {
                         popup::queue(popup::Event::Show(wparam));
                     }
+                    WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => open_window(hwnd),
                     _ => {}
                 }
                 return LRESULT(0);
@@ -504,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn each_close_to_the_tray_offers_the_hint_until_the_icon_is_used() {
+    fn only_a_close_to_the_tray_offers_the_note_and_only_once() {
         assert!(needs_hint(true, false));
         assert!(!needs_hint(false, false));
         assert!(!needs_hint(true, true));

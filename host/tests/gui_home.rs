@@ -415,10 +415,10 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
 
     // Forgotten, it still has its cable, and there is a way back to it.
     press(&mut home, "Settings");
-    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+    home.get_by_role_and_label(Role::Button, "Forget")
         .scroll_to_me();
     home.run_steps(4);
-    press(&mut home, "Forget all iPads");
+    press(&mut home, "Forget");
     press(&mut home, "Back");
     press(&mut home, "Connect another iPad");
     home.get_by_role_and_label(Role::Image, "QR code");
@@ -835,10 +835,10 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
 
     // Forgotten with the others.
     press(&mut home, "Settings");
-    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+    home.get_by_role_and_label(Role::Button, "Forget")
         .scroll_to_me();
     home.run_steps(4);
-    press(&mut home, "Forget all iPads");
+    press(&mut home, "Forget");
     press(&mut home, "Back");
     assert!(code(&home));
     assert_eq!(pc.saved().last_ipad, None);

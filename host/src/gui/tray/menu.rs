@@ -1,177 +1,186 @@
-//! Tray controls use the same stream state and command rules as the home page.
+//! What the small window next to the clock says and offers. It uses the home
+//! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
-use super::super::StreamState;
-use crate::control::{SupervisorCommand, VddStatus};
+use super::super::ScreenMode;
 use crate::i18n::{self, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
-    Open,
-    Power,
+    Second,
     Mirror,
-    Extend,
-    Restart,
+    Tablet,
+    Open,
+    Disconnect,
     Quit,
 }
 
 impl Button {
     pub(super) const ALL: [Self; 6] = [
-        Self::Open,
-        Self::Power,
+        Self::Second,
         Self::Mirror,
-        Self::Extend,
-        Self::Restart,
+        Self::Tablet,
+        Self::Open,
+        Self::Disconnect,
         Self::Quit,
     ];
+
+    pub fn mode(self) -> Option<ScreenMode> {
+        match self {
+            Self::Second => Some(ScreenMode::Second),
+            Self::Mirror => Some(ScreenMode::Mirror),
+            Self::Tablet => Some(ScreenMode::Tablet),
+            Self::Open | Self::Disconnect | Self::Quit => None,
+        }
+    }
+
+    pub fn caption(self) -> &'static str {
+        label(match self {
+            Self::Second => tr("Second screen"),
+            Self::Mirror => tr("Mirror"),
+            Self::Tablet => tr("Graphics tablet"),
+            Self::Open => tr("Open"),
+            Self::Disconnect => tr("Disconnect"),
+            Self::Quit => tr("Quit"),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrayAction {
     Open,
-    Mode(bool),
-    Stream(SupervisorCommand, u64),
+    Mode(ScreenMode),
+    Disconnect,
     Quit,
 }
 
-/// Keep device names out of menu commands. A disconnected iPad's name
-/// must never turn the power button back into Stop.
+/// How things stand, as the home page tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Now {
+    /// An iPad is connected; `true` over a cable.
+    Connected(bool),
+    /// It mirrors, because its second screen didn't start.
+    MirroringForNow,
+    Paused,
+    /// An iPad waits for its code.
+    Code,
+    /// Something keeps iPads from connecting: what the home page calls it.
+    InTheWay(&'static str),
+    /// The user disconnected the iPad, and its cable is still in.
+    Disconnected,
+    Starting,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dot {
+    Good,
+    Problem,
+    Quiet,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TraySnapshot {
-    pub state: StreamState,
-    pub attempt: u64,
-    pub second: bool,
-    pub tablet: bool,
-    pub vdd: VddStatus,
+    pub now: Now,
     pub device: String,
-    pub link: &'static str,
-    pub fps: u32,
-    pub display: String,
+    pub mode: ScreenMode,
 }
 
 /// Windows shapes and orders the characters itself.
-pub(super) fn label(key: &'static str) -> &'static str {
-    let text = tr(key);
+pub(super) fn label(text: &'static str) -> &'static str {
     i18n::logical(text).unwrap_or(text)
 }
 
 impl TraySnapshot {
-    pub fn action(&self, button: Button) -> Option<TrayAction> {
-        use SupervisorCommand::{Restart, Start, Stop};
-        let command = match button {
-            Button::Open => return Some(TrayAction::Open),
-            Button::Quit => return Some(TrayAction::Quit),
-            Button::Mirror => return Some(TrayAction::Mode(false)),
-            Button::Extend => return Some(TrayAction::Mode(true)),
-            Button::Power if self.state == StreamState::Off => Start,
-            Button::Power => Stop,
-            Button::Restart => Restart,
-        };
-        self.state
-            .header_commands()
-            .contains(&command)
-            .then_some(TrayAction::Stream(command, self.attempt))
+    /// An iPad is connected, so there is something to choose and to
+    /// disconnect.
+    pub fn live(&self) -> bool {
+        matches!(
+            self.now,
+            Now::Connected(_) | Now::MirroringForNow | Now::Paused
+        )
     }
 
-    pub fn caption(&self, button: Button) -> &'static str {
-        label(match button {
-            Button::Open => "Open",
-            Button::Power if self.state == StreamState::Off => "Start",
-            Button::Power => "Stop",
-            Button::Mirror => "Mirror",
-            Button::Extend => "Second screen",
-            Button::Restart => "Restart stream",
-            Button::Quit => "Quit",
-        })
+    /// None for a button that isn't there now.
+    pub fn action(&self, button: Button) -> Option<TrayAction> {
+        match button {
+            Button::Open => Some(TrayAction::Open),
+            Button::Quit => Some(TrayAction::Quit),
+            Button::Disconnect => self.live().then_some(TrayAction::Disconnect),
+            Button::Second | Button::Mirror | Button::Tablet => {
+                button.mode().filter(|_| self.live()).map(TrayAction::Mode)
+            }
+        }
     }
 
     pub fn title(&self) -> &str {
-        use StreamState::*;
-        match self.state {
-            Ready => label("Ready"),
-            Off => label("Streaming is off"),
-            Starting => label("Starting stream…"),
-            WaitingForPort => label("Waiting for port"),
-            Recovering => label("Restarting stream…"),
-            ShuttingDown => label("Stopping stream…"),
-            Streaming | Paused if self.device.trim().is_empty() => label("Connected iPad"),
-            Streaming | Paused => &self.device,
+        label(match self.now {
+            _ if self.live() && !self.device.trim().is_empty() => return &self.device,
+            Now::Connected(_) | Now::MirroringForNow | Now::Paused => tr("Your iPad"),
+            Now::Code => tr("Waiting for the code"),
+            Now::InTheWay(status) => status,
+            Now::Disconnected => tr("Disconnected"),
+            Now::Starting => tr("Starting"),
+            Now::Ready => tr("Ready for your iPad"),
+        })
+    }
+
+    /// Across from the iPad's name.
+    pub fn status(&self) -> &'static str {
+        match self.now {
+            Now::Connected(true) => label(tr("Cable")),
+            // The same word in every language.
+            Now::Connected(false) => "Wi-Fi",
+            Now::MirroringForNow => label(tr("Mirroring for now")),
+            Now::Paused => label(tr("Paused")),
+            _ => "",
         }
     }
 
-    pub fn detail(&self) -> String {
-        use StreamState::*;
-        match self.state {
-            Streaming if self.tablet => format!("{} · {}", label("Graphics tablet"), self.link),
-            Streaming => format!("{} · {} · {} fps", label("Streaming"), self.link, self.fps),
-            Paused => format!("{} · {}", label("Paused"), self.link),
-            Ready => label("Waiting for an iPad").into(),
-            WaitingForPort | Recovering => label("Retrying automatically").into(),
-            Off => label("No iPad connected").into(),
-            Starting | ShuttingDown => String::new(),
+    /// In place of the modes while no iPad is connected.
+    pub fn note(&self) -> &'static str {
+        label(match self.now {
+            Now::Connected(_) | Now::MirroringForNow | Now::Paused => return "",
+            Now::Code => tr("Click Open to see the code."),
+            Now::InTheWay(_) => tr("Click Open to see what to do."),
+            Now::Disconnected => tr("Click Open to connect it again."),
+            Now::Starting => tr("This takes a moment."),
+            Now::Ready => tr("Open EternalMonitor on your iPad. It connects by itself."),
+        })
+    }
+
+    pub fn dot(&self) -> Dot {
+        match self.now {
+            Now::Connected(_) | Now::Code | Now::Ready => Dot::Good,
+            Now::MirroringForNow | Now::Paused | Now::InTheWay(_) | Now::Starting => Dot::Problem,
+            Now::Disconnected => Dot::Quiet,
         }
     }
 
-    pub fn mirroring_instead(&self) -> bool {
-        self.second
-            && matches!(self.state, StreamState::Streaming | StreamState::Paused)
-            && self.vdd != VddStatus::Active
-    }
-
-    pub fn checked_mode(&self) -> Button {
-        if self.second && !self.mirroring_instead() {
-            Button::Extend
-        } else {
-            Button::Mirror
-        }
-    }
-
-    // Owner-drawn status text isn't a separate Windows control. Include it
-    // and the active display in the window name for screen readers.
+    /// The painted text isn't a control of its own: a screen reader gets it
+    /// with the window's name.
     pub fn window_name(&self) -> String {
-        let detail = self.detail();
+        let mode = Button::ALL
+            .into_iter()
+            .find(|button| self.live() && button.mode() == Some(self.mode))
+            .map_or("", Button::caption);
         [
             "EternalMonitor",
             self.title(),
-            &detail,
-            if self.tablet {
-                label("Graphics tablet")
-            } else {
-                self.caption(self.checked_mode())
-            },
+            self.status(),
+            mode,
+            self.note(),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
     }
+}
 
-    pub fn hint(&self) -> String {
-        if self.tablet {
-            return format!("{} · {}", label("Graphics tablet"), label("Input only"));
-        }
-        if self.mirroring_instead() {
-            return if matches!(self.vdd, VddStatus::Failed | VddStatus::TaskFailed) {
-                label("Second screen unavailable. Mirroring instead.")
-            } else {
-                label("Mirroring until the second screen is available.")
-            }
-            .into();
-        }
-        if self.second {
-            return label("Move windows onto your iPad.").into();
-        }
-        let output = self.display.rsplit('\\').next().unwrap_or_default();
-        if output.is_empty() {
-            label("The iPad shows the same picture as your main screen.").into()
-        } else {
-            let mode = if matches!(self.state, StreamState::Streaming | StreamState::Paused) {
-                label("Mirroring")
-            } else {
-                label("Mirror")
-            };
-            format!("{mode} · {output}")
-        }
-    }
+/// A click on the icon while the window is open closes it: the click itself
+/// arrives right after, and must not open it again.
+pub(super) fn reopens(since_closed: Option<std::time::Duration>) -> bool {
+    since_closed.is_none_or(|since| since > std::time::Duration::from_millis(300))
 }
 
 /// Work-area bounds in physical pixels `(left, top, right, bottom)`.
@@ -183,113 +192,139 @@ pub(super) struct Bounds {
     pub bottom: i32,
 }
 
-/// Places a popup of size `(width, height)` near `(cursor_x, cursor_y)` inside `work`.
+/// Where a window of `width` × `height` goes for the icon at `(x, y)`: over
+/// it, or under it on a taskbar at the top, and inside `work`.
 pub(super) fn place_popup(
-    cursor_x: i32,
-    cursor_y: i32,
+    x: i32,
+    y: i32,
     width: i32,
     height: i32,
     work: Bounds,
     margin: i32,
 ) -> (i32, i32) {
-    let min_x = work.left + margin;
-    let max_x = (work.right - width - margin).max(min_x);
-    let min_y = work.top + margin;
-    let max_y = (work.bottom - height - margin).max(min_y);
-
-    // Prefer opening above the cursor when near the bottom taskbar; otherwise below.
-    let prefer_above = cursor_y + height + margin > work.bottom && cursor_y - height >= min_y;
-    let raw_y = if prefer_above {
-        cursor_y - height
-    } else {
-        cursor_y
+    let above = y >= work.top + (work.bottom - work.top) / 2;
+    let fit = |at: i32, low: i32, high: i32, size: i32| {
+        at.clamp(low + margin, (high - size - margin).max(low + margin))
     };
-
-    // Prefer opening to the right unless clipped by the right edge.
-    let raw_x = if cursor_x + width + margin > work.right && cursor_x - width >= min_x {
-        cursor_x - width
-    } else {
-        cursor_x
-    };
-
-    (raw_x.clamp(min_x, max_x), raw_y.clamp(min_y, max_y))
+    (
+        fit(x - width / 2, work.left, work.right, width),
+        fit(
+            if above { y - height } else { y },
+            work.top,
+            work.bottom,
+            height,
+        ),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
-    fn snapshot(state: StreamState) -> TraySnapshot {
+    const ALL: [Now; 9] = [
+        Now::Connected(true),
+        Now::Connected(false),
+        Now::MirroringForNow,
+        Now::Paused,
+        Now::Code,
+        Now::InTheWay("No network"),
+        Now::Disconnected,
+        Now::Starting,
+        Now::Ready,
+    ];
+
+    fn snapshot(now: Now) -> TraySnapshot {
         TraySnapshot {
-            state,
-            attempt: 41,
-            second: false,
-            tablet: false,
-            vdd: VddStatus::Inactive,
-            device: "iPad Pro".into(),
-            link: "USB",
-            fps: 60,
-            display: r"\\.\DISPLAY2 (1920x1080)".into(),
+            now,
+            device: "Sam's iPad".into(),
+            mode: ScreenMode::Second,
         }
     }
 
     #[test]
-    fn the_same_commands_are_available_in_the_window_and_tray() {
-        use StreamState::*;
-        for state in [
-            Off,
-            Ready,
-            Starting,
-            Streaming,
-            Paused,
-            WaitingForPort,
-            Recovering,
-            ShuttingDown,
-        ] {
-            let view = snapshot(state);
-            let mut commands = Vec::new();
-            for button in Button::ALL {
-                assert!(!view.caption(button).is_empty());
-                if let Some(TrayAction::Stream(command, attempt)) = view.action(button) {
-                    assert_eq!(attempt, 41);
-                    commands.push(command);
-                }
-            }
-            assert_eq!(commands, state.header_commands());
-            assert_eq!(view.action(Button::Open), Some(TrayAction::Open));
-            assert_eq!(view.action(Button::Quit), Some(TrayAction::Quit));
-            assert_eq!(view.action(Button::Mirror), Some(TrayAction::Mode(false)));
-            assert_eq!(view.action(Button::Extend), Some(TrayAction::Mode(true)));
-            assert!(!view.title().is_empty());
+    fn a_connected_ipad_has_its_modes_and_disconnect() {
+        for now in ALL {
+            let view = snapshot(now);
+            let live = matches!(now, Now::Connected(_) | Now::MirroringForNow | Now::Paused);
+            let offered: Vec<_> = Button::ALL
+                .into_iter()
+                .filter_map(|button| view.action(button))
+                .collect();
+            let expected = if live {
+                vec![
+                    TrayAction::Mode(ScreenMode::Second),
+                    TrayAction::Mode(ScreenMode::Mirror),
+                    TrayAction::Mode(ScreenMode::Tablet),
+                    TrayAction::Open,
+                    TrayAction::Disconnect,
+                    TrayAction::Quit,
+                ]
+            } else {
+                vec![TrayAction::Open, TrayAction::Quit]
+            };
+            assert_eq!(offered, expected, "{now:?}");
         }
     }
 
     #[test]
-    fn shows_what_is_being_shared_even_when_second_screen_falls_back() {
-        let mut view = snapshot(StreamState::Streaming);
-        assert_eq!(view.title(), "iPad Pro");
-        assert_eq!(view.detail(), "Streaming · USB · 60 fps");
-        assert_eq!(view.hint(), "Mirroring · DISPLAY2 (1920x1080)");
-        view.second = true;
-        for vdd in [VddStatus::Failed, VddStatus::TaskFailed] {
-            view.vdd = vdd;
-            assert!(view.mirroring_instead());
-            assert_eq!(view.checked_mode(), Button::Mirror);
-            assert!(view.window_name().contains("Mirror"));
-            assert_eq!(view.hint(), "Second screen unavailable. Mirroring instead.");
+    fn one_line_says_how_things_stand() {
+        let line = |now| {
+            let view = snapshot(now);
+            (view.title().to_string(), view.status(), view.dot())
+        };
+        let sam = || "Sam's iPad".to_string();
+        assert_eq!(line(Now::Connected(true)), (sam(), "Cable", Dot::Good));
+        assert_eq!(line(Now::Connected(false)), (sam(), "Wi-Fi", Dot::Good));
+        assert_eq!(line(Now::Paused), (sam(), "Paused", Dot::Problem));
+        assert_eq!(
+            line(Now::MirroringForNow),
+            (sam(), "Mirroring for now", Dot::Problem)
+        );
+        assert_eq!(
+            line(Now::InTheWay("No network")),
+            ("No network".into(), "", Dot::Problem)
+        );
+        assert_eq!(
+            line(Now::Disconnected),
+            ("Disconnected".into(), "", Dot::Quiet)
+        );
+        assert_eq!(
+            line(Now::Ready),
+            ("Ready for your iPad".into(), "", Dot::Good)
+        );
+        // Without an iPad, the place of the modes says what comes next.
+        for now in ALL {
+            let view = snapshot(now);
+            assert_eq!(view.note().is_empty(), view.live(), "{now:?}");
         }
-        view.vdd = VddStatus::Attaching;
-        assert!(view.hint().contains("Mirroring"));
-        view.vdd = VddStatus::Active;
-        assert!(!view.mirroring_instead());
-        assert_eq!(view.checked_mode(), Button::Extend);
-        assert!(view
-            .window_name()
-            .contains("iPad Pro · Streaming · USB · 60 fps · Second screen"));
-        assert_eq!(view.hint(), "Move windows onto your iPad.");
-        view.state = StreamState::Off;
-        assert_ne!(view.title(), view.device);
-        assert!(!view.detail().contains("fps"));
+        // Without a name it is still an iPad.
+        let mut view = snapshot(Now::Connected(true));
+        view.device = " ".into();
+        assert_eq!(view.title(), "Your iPad");
+    }
+
+    #[test]
+    fn a_screen_reader_hears_the_state_and_the_chosen_mode() {
+        let mut view = snapshot(Now::Connected(true));
+        assert_eq!(
+            view.window_name(),
+            "EternalMonitor · Sam's iPad · Cable · Second screen"
+        );
+        view.mode = ScreenMode::Tablet;
+        assert!(view.window_name().ends_with("Graphics tablet"));
+        view.now = Now::Ready;
+        assert_eq!(
+            view.window_name(),
+            "EternalMonitor · Ready for your iPad · Open EternalMonitor on your iPad. It connects by itself."
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_icon_closes_an_open_window() {
+        assert!(reopens(None));
+        assert!(!reopens(Some(Duration::from_millis(120))));
+        assert!(reopens(Some(Duration::from_millis(500))));
     }
 
     #[test]
@@ -308,24 +343,27 @@ mod tests {
     }
 
     #[test]
-    fn popup_placement_stays_inside_monitor_work_area() {
+    fn popup_placement_stays_by_the_icon_and_inside_the_work_area() {
         let work = Bounds {
             left: 0,
             top: 0,
             right: 1920,
             bottom: 1032,
         };
-        // Bottom-right taskbar tray click should open above and left of cursor, clamped inside work area.
-        let (x, y) = place_popup(1880, 1020, 252, 280, work, 6);
-        assert!(x >= work.left + 6 && x + 252 <= work.right - 6, "x={x}");
-        assert!(y >= work.top + 6 && y + 280 <= work.bottom - 6, "y={y}");
-        assert!(
-            y < 1020,
-            "expected popup above cursor near bottom edge, y={y}"
-        );
-
-        // Top-left click should open cleanly inside bounds.
-        let (x, y) = place_popup(10, 10, 252, 280, work, 6);
-        assert_eq!((x, y), (10, 10));
+        // An icon on the taskbar: over the taskbar, in the middle of the icon.
+        let at = place_popup(1700, 1056, 344, 206, work, 12);
+        assert_eq!(at, (1700 - 172, 1032 - 206 - 12));
+        // A taller window for the same icon keeps its foot where it was.
+        let (_, y) = place_popup(1700, 1056, 344, 300, work, 12);
+        assert_eq!(y + 300, at.1 + 206);
+        // By the edge of the screen.
+        let (x, _) = place_popup(1900, 1056, 344, 206, work, 12);
+        assert_eq!(x, 1920 - 344 - 12);
+        // Among the hidden icons, over the icon.
+        let (_, y) = place_popup(1700, 940, 344, 206, work, 12);
+        assert_eq!(y, 940 - 206);
+        // A taskbar at the top.
+        let (x, y) = place_popup(10, 10, 344, 206, work, 12);
+        assert_eq!((x, y), (12, 12));
     }
 }

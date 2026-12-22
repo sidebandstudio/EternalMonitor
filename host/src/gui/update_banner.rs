@@ -530,28 +530,14 @@ impl AnalyzerApp {
         ui.add_space(GAP - 10.0);
     }
 
-    /// The rows in Settings → General.
-    pub(super) fn update_settings(&mut self, ui: &mut Ui) {
-        let mut automatic = self.settings_check_updates;
-        widgets::setting_row(
-            ui,
-            tr("Check for updates automatically"),
-            "Looks for a new version once a day and tells you when one is ready.",
-            64.0,
-            |ui| {
-                widgets::toggle(ui, &mut automatic, "Automatic update checks");
-            },
-        );
-        if automatic != self.settings_check_updates {
-            self.set_check_updates(automatic);
-        }
-        widgets::divider(ui);
+    /// The rows in Settings > Advanced.
+    pub(super) fn update_rows(&mut self, ui: &mut Ui) {
         if crate::updates::is_beta(env!("CARGO_PKG_VERSION")) {
             let mut beta = self.settings_beta_updates;
             widgets::setting_row(
                 ui,
-                "Get Beta updates",
-                "This is a Beta build. Turn this off to be offered only stable releases.",
+                tr("Get Beta updates"),
+                tr("Turn this off to be offered only finished versions."),
                 64.0,
                 |ui| {
                     widgets::toggle(ui, &mut beta, "Get Beta updates");
@@ -560,19 +546,26 @@ impl AnalyzerApp {
             if beta != self.settings_beta_updates {
                 self.set_beta_updates(beta);
             }
-            widgets::divider(ui);
+            widgets::rule(ui);
         }
         let status = self.updates.check_status();
         let available = self.updates.available_version();
         let queued = self.updates.will_queue() && available.is_some();
         let description = match (status, &available) {
-            (CheckStatus::Checking, _) => "Checking for updates…".to_string(),
-            (_, Some(version)) => format!("Windows {version} is available."),
-            (CheckStatus::UpToDate, None) => "You have the latest version.".to_string(),
+            (CheckStatus::Checking, _) => tr("Checking").to_string(),
+            (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
+            (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
             (CheckStatus::Failed, None) => {
-                "Could not check for updates. Check your internet connection.".to_string()
+                tr("Can't check for updates. Is this PC online?").to_string()
             }
-            _ => "Click Check now to look for a new version.".to_string(),
+            _ => String::new(),
+        };
+        let label = if queued {
+            tr("Update after streaming")
+        } else if available.is_some() {
+            tr("Update now")
+        } else {
+            tr("Check now")
         };
         let mut clicked = false;
         widgets::setting_row(
@@ -582,15 +575,8 @@ impl AnalyzerApp {
                 &[("version", env!("CARGO_PKG_VERSION"))],
             ),
             &description,
-            if queued { 200.0 } else { 110.0 },
+            widgets::button_width(ui, None, label),
             |ui| {
-                let label = if queued {
-                    "Update after streaming"
-                } else if available.is_some() {
-                    tr("Update now")
-                } else {
-                    tr("Check now")
-                };
                 clicked = widgets::button_ex(
                     ui,
                     Tone::Secondary,

@@ -22,6 +22,9 @@ pub struct SharedControl {
     /// stutter and an IDR, so ABR steps up less often for it.
     pub encoder_reopens_for_bitrate: Arc<AtomicBool>,
     pub target_fps: Arc<AtomicU32>,
+    /// The picture chosen in Settings, which `target_fps` and `bitrate_bps`
+    /// give way to on a slow connection (see `picture`).
+    pub picture: Arc<Mutex<crate::picture::LivePicture>>,
     pub client_preferred_fps: Arc<AtomicU32>,
     pub encoder_input: Arc<Mutex<crate::encoder::input::EncoderInput>>,
     pub max_dgram: Arc<AtomicU32>,
@@ -227,6 +230,7 @@ impl SharedControl {
             abr_current_bps: Arc::new(AtomicU32::new(initial_bitrate_bps)),
             encoder_reopens_for_bitrate: Arc::new(AtomicBool::new(false)),
             target_fps: Arc::new(AtomicU32::new(DEFAULT_TARGET_FPS)),
+            picture: Arc::default(),
             client_preferred_fps: Arc::new(AtomicU32::new(0)),
             encoder_input: Arc::new(Mutex::new(Default::default())),
             max_dgram: Arc::new(AtomicU32::new(eternal_wire::v2::MAX_DGRAM_SIZE as u32)),
@@ -289,9 +293,15 @@ impl SharedControl {
 
     pub fn effective_fps(&self) -> u32 {
         merge_fps(
-            self.target_fps.load(Ordering::SeqCst),
+            self.host_fps(),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
+    }
+
+    /// The frame rate this PC offers, before the iPad asks for less.
+    pub fn host_fps(&self) -> u32 {
+        let fps = self.target_fps.load(Ordering::SeqCst);
+        self.picture.lock().fps(fps)
     }
 
     /// Second screen is the chosen mode. `capture_target` alone doesn't say

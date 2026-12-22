@@ -330,11 +330,7 @@ impl ConfigSource for SharedConfigSource<'_> {
             stream_epoch: self.stream_epoch,
             width: width.min(u32::from(u16::MAX)) as u16,
             height: height.min(u32::from(u16::MAX)) as u16,
-            fps: self
-                .shared
-                .target_fps
-                .load(Ordering::SeqCst)
-                .min(u32::from(u16::MAX)) as u16,
+            fps: self.shared.host_fps().min(u32::from(u16::MAX)) as u16,
             codec,
             flags: if software {
                 eternal_wire::v2::control::STREAM_FLAG_SOFTWARE_ENCODER
@@ -523,6 +519,7 @@ pub async fn start_sender(
     shared
         .abr_current_bps
         .store(abr.current_bps(), Ordering::SeqCst);
+    shared.picture.lock().stream_started(abr.current_bps());
 
     let probability = |name: &str| {
         std::env::var(name)
@@ -1355,7 +1352,10 @@ async fn act(
             audio_lost = report.audio_packets_lost,
             "Receiver report"
         );
-        let ceiling = shared.bitrate_bps.load(Ordering::SeqCst);
+        let ceiling = shared
+            .picture
+            .lock()
+            .limit_bps(shared.bitrate_bps.load(Ordering::SeqCst));
         // A lowered ceiling clamps the rung immediately; that decision must
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
@@ -1487,6 +1487,11 @@ async fn apply_bitrate(
     config: &impl ConfigSource,
 ) {
     if decision.changed {
+        // First: the encoder may open again for either, and reads both.
+        shared
+            .picture
+            .lock()
+            .adapted(decision.target_bps, Instant::now());
         shared
             .abr_current_bps
             .store(decision.target_bps, Ordering::SeqCst);
@@ -1543,6 +1548,7 @@ async fn execute_actions(
         shared
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
+        shared.picture.lock().ipad_connected();
         *shared.target_addr.lock() = target;
         shared.desk.connected();
         if let Some(info) = info {
