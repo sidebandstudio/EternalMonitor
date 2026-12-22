@@ -672,13 +672,7 @@ impl Session {
     /// Ends the active session for `reason`: remembers why, and returns
     /// its end for the summary line.
     fn end(&mut self, reason: EndReason, now: Instant) -> Option<SessionEnd> {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|session| session.large_hevc.left_without_a_picture())
-        {
-            self.refuse_large_hevc();
-        }
+        self.judge_large_hevc();
         let session = self.active.take()?;
         self.last_end = Some((session.session_id, reason));
         // One entry per address, its time refreshed. Once the memory is
@@ -938,12 +932,12 @@ impl Session {
         self.large_hevc_refusals = large_hevc::Refusals::open(path);
     }
 
-    /// The connected client doesn't show the HEVC picture of a large
-    /// screen: it gets H.264 from the processor.
-    pub fn large_hevc_refused(&self) -> bool {
-        self.active.as_ref().is_some_and(|session| {
-            session.large_hevc.refused || self.large_hevc_refusals.contains(session.info.device_id)
-        })
+    /// The connected client doesn't show the HEVC picture of a screen of
+    /// `size`: it gets H.264 from the processor.
+    pub fn large_hevc_refused(&self, size: (u32, u32)) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|session| session.large_hevc.refused(size))
     }
 
     /// HEVC was turned on or off in Settings. Off takes it from the
@@ -951,32 +945,68 @@ impl Session {
     /// such a screen again.
     pub fn hevc_chosen(&mut self, on: bool) {
         if on {
-            self.large_hevc_refusals.clear();
-            if let Some(session) = self.active.as_mut() {
-                session.large_hevc.refused = false;
-            }
-        } else if self
+            self.forget_large_hevc_refusals();
+        } else if let Some(pixels) = self
             .active
             .as_ref()
-            .is_some_and(|session| session.large_hevc.streaming())
+            .and_then(|session| session.large_hevc.streaming())
         {
-            self.refuse_large_hevc();
+            self.refuse_large_hevc(pixels, true);
         }
     }
 
-    fn refuse_large_hevc(&mut self) {
-        if self.large_hevc_refused() {
-            return;
+    /// Every iPad may try the HEVC picture of a large screen again.
+    pub fn forget_large_hevc_refusals(&mut self) {
+        self.large_hevc_refusals.clear();
+        if let Some(session) = self.active.as_mut() {
+            session.large_hevc.allow();
         }
+    }
+
+    /// The session ends: what it says about the HEVC picture of a large
+    /// screen.
+    fn judge_large_hevc(&mut self) {
+        let Some(session) = self.active.as_ref() else {
+            return;
+        };
+        let watch = &session.large_hevc;
+        let Some(pixels) = watch.streaming() else {
+            return;
+        };
+        if watch.left_without_a_picture() {
+            self.refuse_large_hevc(pixels, false);
+        } else if watch.stopped_showing() {
+            info!(
+                session_id = session.session_id,
+                "The iPad stopped showing the HEVC picture of a large screen"
+            );
+            let device = session.info.device_id;
+            if let Some(from) = self.large_hevc_refusals.stopped_again(device, pixels) {
+                self.refuse_large_hevc(from, false);
+            }
+        }
+    }
+
+    /// From `pixels` on, for the connected iPad.
+    fn refuse_large_hevc(&mut self, pixels: u32, by_user: bool) {
         let Some(session) = self.active.as_mut() else {
             return;
         };
+        if !session.large_hevc.refuse(pixels) {
+            return;
+        }
         warn!(
             session_id = session.session_id,
+            pixels,
+            by_user,
             "HEVC isn't used for a large screen on this iPad any more: the processor encodes it as H.264"
         );
-        session.large_hevc.refused = true;
-        self.large_hevc_refusals.add(session.info.device_id);
+        self.large_hevc_refusals.add(
+            session.info.device_id,
+            pixels,
+            by_user,
+            large_hevc::unix_now(),
+        );
     }
 
     pub fn session_id(&self) -> Option<u32> {
@@ -1490,7 +1520,10 @@ impl Session {
             last_stream_config: None,
             restart_held_since: None,
             last_frame_at: None,
-            large_hevc: Default::default(),
+            large_hevc: large_hevc::Watch::new(
+                self.large_hevc_refusals
+                    .limit(hello.device_id, large_hevc::unix_now()),
+            ),
         });
 
         // Only a new pairing carries the token. iPads keep the token they
@@ -1548,8 +1581,8 @@ impl Session {
         };
         actions.force_idr = session.heard(Heard::Keyframe, now);
         info!(reason = ?request.reason, "Keyframe request received");
-        if session.large_hevc.asked(request.reason, now) {
-            self.refuse_large_hevc();
+        if let Some(pixels) = session.large_hevc.asked(request.reason, now) {
+            self.refuse_large_hevc(pixels, false);
         }
         let Some(session) = self.active.as_mut() else {
             return actions;
@@ -1612,8 +1645,8 @@ impl Session {
                     .saturating_sub(session.frames_sent_at_report);
                 session.frames_sent_at_report = session.frames_sent;
             }
-            if session.large_hevc.reported(&report, now) {
-                self.refuse_large_hevc();
+            if let Some(pixels) = session.large_hevc.reported(&report, now) {
+                self.refuse_large_hevc(pixels, false);
             }
         }
         actions

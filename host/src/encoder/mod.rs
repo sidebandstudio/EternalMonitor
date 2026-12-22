@@ -358,7 +358,7 @@ fn run_encode_loop(
         let too_large = too_large_for_h264(&encoder_name, size);
         let (client_hevc, session_id) = {
             let session = shared.session.lock();
-            let refused = too_large && session.large_hevc_refused();
+            let refused = too_large && session.large_hevc_refused(size);
             (
                 session.client_supports_hevc() && !refused,
                 session.session_id(),
@@ -7464,6 +7464,8 @@ mod tests {
         ffmpeg_next::init().unwrap();
         let missing = ffmpeg_next::encoder::find_by_name("hevc_nvenc").is_none();
         if missing {
+            // The app's own FFmpeg has it, with or without such a card.
+            assert!(!cfg!(windows), "no hevc_nvenc in this FFmpeg build");
             eprintln!("no hevc_nvenc in this FFmpeg build");
         }
         missing
@@ -7498,7 +7500,7 @@ mod tests {
                         let now = Instant::now();
                         session.note_keyframe_sent(id, (1, 0), Some((5120, 64)), now);
                         session.hevc_chosen(false);
-                        assert!(session.large_hevc_refused());
+                        assert!(session.large_hevc_refused((5120, 64)));
                     }
                 }
                 encoder == "libx264"
@@ -7512,6 +7514,143 @@ mod tests {
             ]
         );
         assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+    }
+
+    /// The whole way back, through the real transport: the frames say that
+    /// they are HEVC of a large screen, an iPad reports them and shows no
+    /// picture, and the processor takes over on the same connection. Only
+    /// the card is a stand-in.
+    #[test]
+    fn an_ipad_that_reports_no_large_hevc_gets_h264_from_the_processor() {
+        use eternal_wire::v2::control::{
+            encode_control, parse_control, ControlMessage, Hello2, KeyframeReason, KeyframeRequest,
+            ReceiverReport, CAP_DECODE_H264, CAP_DECODE_HEVC,
+        };
+        use eternal_wire::v2::media::MediaHeader;
+        use std::time::Duration;
+        if no_hevc_nvenc() {
+            return;
+        }
+        // The transport's session starts through `act`, which uses it.
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let ipad = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        ipad.set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let hello = ControlMessage::Hello2(Hello2 {
+            proto_min: 2,
+            proto_max: 2,
+            client_nonce: 1,
+            listen_port: 0,
+            decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+            feature_caps: 0,
+            screen_px_w: 2388,
+            screen_px_h: 1668,
+            screen_pt_w: 1194,
+            screen_pt_h: 834,
+            refresh_hz: 60,
+            device_name: "no large HEVC".into(),
+            device_id: 1,
+            preferred_fps: 0,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        });
+        let mut sessions = std::collections::BTreeSet::new();
+        // Whether HEVC is refused at the size, and at a smaller large one.
+        let mut refused = (false, false);
+        let deliver = |nals: mpsc::Receiver<NALUnit>, shared: &SharedControl| {
+            let transport = {
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    let (_audio_tx, audio_rx) = mpsc::channel(4);
+                    let (supervisor_tx, _supervisor_rx) = std::sync::mpsc::channel();
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(crate::transport::start_sender(
+                            nals,
+                            audio_rx,
+                            port,
+                            shared,
+                            supervisor_tx,
+                            1,
+                        ))
+                        .map_err(|error| error.to_string())
+                        .unwrap();
+                })
+            };
+            let mut id = 0;
+            let mut msg_seq = 0;
+            let mut report = ReceiverReport::default();
+            let mut spoke = Instant::now() - Duration::from_secs(1);
+            let mut bytes = [0u8; 2048];
+            while shared.running.load(Ordering::SeqCst) {
+                if spoke.elapsed() >= Duration::from_millis(200) {
+                    spoke = Instant::now();
+                    let mut say = |message: &ControlMessage| {
+                        msg_seq += 1;
+                        // The transport may not listen yet.
+                        let _ = ipad
+                            .send_to(&encode_control(id, msg_seq, message), ("127.0.0.1", port));
+                    };
+                    if id == 0 {
+                        say(&hello);
+                    } else {
+                        say(&ControlMessage::ReceiverReport(report));
+                        say(&ControlMessage::KeyframeRequest(KeyframeRequest {
+                            stream_epoch: report.stream_epoch,
+                            last_complete_seq: 0,
+                            reason: KeyframeReason::DecodeError,
+                            max_media_dgram: 0,
+                        }));
+                    }
+                }
+                let Ok(len) = ipad.recv(&mut bytes) else {
+                    continue;
+                };
+                if let Ok((_, ControlMessage::HelloAck(ack))) = parse_control(&bytes[..len]) {
+                    id = ack.session_id;
+                } else if let Ok((header, _)) = MediaHeader::decode(&bytes[..len]) {
+                    sessions.insert(header.session_id);
+                    report.stream_epoch = header.stream_epoch;
+                    report.highest_seq = header.frame_seq;
+                    report.frames_complete += u32::from(header.frag_index + 1 == header.frag_count);
+                }
+            }
+            let session = shared.session.lock();
+            refused = (
+                session.large_hevc_refused((5120, 64)),
+                session.large_hevc_refused((5120, 62)),
+            );
+            drop(session);
+            transport.join().unwrap();
+        };
+        let mut tried = Vec::new();
+        let named = stream_to(
+            deliver,
+            || (5120, 64),
+            nvenc_card(),
+            |shared| shared.pairing.lock().required = false,
+            |name| {
+                tried.push(name.to_string());
+                None
+            },
+            |encoder| encoder == "libx264",
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+        assert_eq!(sessions.len(), 1, "it had to connect again");
+        assert_eq!(refused, (true, false));
     }
 
     /// The card refuses a tall screen as HEVC, or its driver doesn't answer.
@@ -7653,6 +7792,22 @@ mod tests {
         size: impl Fn() -> (u32, u32),
         gpu: GpuInfo,
         connect: impl FnOnce(&SharedControl),
+        open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
+        done: impl FnMut(&str) -> bool,
+    ) -> Vec<(String, bool)> {
+        let deliver = |mut nals: mpsc::Receiver<NALUnit>, _: &SharedControl| {
+            while nals.blocking_recv().is_some() {}
+        };
+        stream_to(deliver, size, gpu, connect, open, done)
+    }
+
+    /// [`stream_size_until`] with what is encoded given to `deliver`, on a
+    /// thread of its own, until the stream stops running.
+    fn stream_to(
+        deliver: impl FnOnce(mpsc::Receiver<NALUnit>, &SharedControl) + Send,
+        size: impl Fn() -> (u32, u32),
+        gpu: GpuInfo,
+        connect: impl FnOnce(&SharedControl),
         mut open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
         mut done: impl FnMut(&str) -> bool,
     ) -> Vec<(String, bool)> {
@@ -7668,10 +7823,11 @@ mod tests {
         let previous = stats.lock().clone();
         stats.lock().mark_pipeline_started();
         let (producer, consumer) = crate::capture::frame_slot();
-        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let (tx, rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
         let mut named: Vec<(String, bool)> = Vec::new();
+        let stream = shared.clone();
         std::thread::scope(|scope| {
-            scope.spawn(move || while rx.blocking_recv().is_some() {});
+            scope.spawn(|| deliver(rx, &stream));
             let stage = scope.spawn(move || {
                 run_encode_loop(
                     consumer,
@@ -7728,7 +7884,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             producer.close();
-            assert_eq!(stage.join().unwrap(), Ok(()));
+            let stopped = stage.join().unwrap();
+            stream.running.store(false, Ordering::SeqCst);
+            assert_eq!(stopped, Ok(()));
         });
         *stats.lock() = previous;
         named

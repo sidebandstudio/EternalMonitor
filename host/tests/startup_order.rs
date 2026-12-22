@@ -40,3 +40,18 @@ fn helpers_then_single_instance_then_the_display_reset() {
         "main waits for the startup Disable again"
     );
 }
+
+/// The iPads that show no HEVC of a large screen are known before the first
+/// one can connect. Without this line each would be tried again at every
+/// start of the app, with a few seconds of black.
+#[test]
+fn the_large_hevc_refusals_are_read_before_streaming() {
+    let main: String = include_str!("../src/main.rs").split_whitespace().collect();
+    let read = main
+        .find(".keep_large_hevc_refusals(dir.join(eternal_host::transport::LARGE_HEVC_RECORD));")
+        .expect("main.rs no longer reads them");
+    let streams = main
+        .find("eternal_host::supervisor::run(")
+        .expect("main.rs no longer starts the supervisor");
+    assert!(read < streams);
+}

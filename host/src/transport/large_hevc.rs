@@ -6,18 +6,20 @@
 //! that arrived whole, decoded or not, and say how fast and how late it
 //! decoded, which stays 0 until it has decoded one. One that doesn't show the
 //! picture gets H.264 from the processor instead, in time for its first try:
-//! it gives up after 10 s without a picture.
+//! it gives up after 10 s without a picture. One that shows it and then stops
+//! gets H.264 the second time: it reconnects after 5 s of that.
 //!
 //! Only a keyframe known to have arrived whole counts against an iPad. On a
 //! slow network the picture is missing for another reason.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eternal_wire::v2::control::{KeyframeReason, ReceiverReport};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 /// How long an iPad may take to decode the first keyframe that arrived. Its
@@ -32,7 +34,11 @@ const ASKS: u32 = 3;
 const ASKS_AFTER: Duration = Duration::from_secs(1);
 /// An iPad that leaves after this long without a picture had none.
 const LEFT_AFTER: Duration = Duration::from_secs(2);
-/// After another picture, its decoding still shows in reports for a second.
+/// One that decoded nothing for this long as it leaves had stopped showing
+/// the picture. The rate covers a second, so of the 5 s it waits about 4 show.
+const STOPPED_AFTER: Duration = Duration::from_secs(3);
+/// After another picture, or a loss, what was decoded before it still shows
+/// in reports for a second.
 const SETTLE: Duration = Duration::from_millis(1500);
 /// Keyframes sent since the last report. An iPad asks for two a second.
 const KEYFRAMES_KEPT: usize = 32;
@@ -48,8 +54,8 @@ pub(super) struct Watch {
     /// this one is shown.
     sent_other: bool,
     run: Option<Run>,
-    /// The client doesn't show such a picture.
-    pub refused: bool,
+    /// The client doesn't show such a picture of this many pixels or more.
+    refused_from: Option<u32>,
 }
 
 /// One size streaming as HEVC.
@@ -61,9 +67,12 @@ struct Run {
     keyframes: VecDeque<u32>,
     arrived: Option<Arrived>,
     shown: bool,
+    /// When a frame was last lost, once it is shown.
+    lost: Option<Instant>,
 }
 
-/// Since a report showed that a keyframe arrived whole.
+/// Since a report showed that a keyframe arrived whole. Once the picture is
+/// shown: since the last report of decoding, with no frame lost.
 struct Arrived {
     /// From when a picture is missed.
     from: Instant,
@@ -73,7 +82,51 @@ struct Arrived {
     asks: u32,
 }
 
+impl Arrived {
+    fn new(from: Instant, report: &ReceiverReport, now: Instant) -> Self {
+        Self {
+            from,
+            frames_complete: report.frames_complete,
+            last_report: now,
+            reports: 0,
+            asks: 0,
+        }
+    }
+
+    /// Reports and frames enough to say that nothing is decoded.
+    fn silent(&self, last: &ReceiverReport) -> bool {
+        let since = last.frames_complete.wrapping_sub(self.frames_complete);
+        self.reports >= SILENT_REPORTS && since >= FRAMES_AFTER
+    }
+}
+
 impl Watch {
+    /// For a client that doesn't show such a picture of `refused_from` pixels
+    /// or more ([`Refusals::limit`]).
+    pub fn new(refused_from: Option<u32>) -> Self {
+        Self {
+            refused_from,
+            ..Self::default()
+        }
+    }
+
+    pub fn refused(&self, size: (u32, u32)) -> bool {
+        self.refused_from.is_some_and(|from| pixels(size) >= from)
+    }
+
+    /// False if it was refused already.
+    pub fn refuse(&mut self, pixels: u32) -> bool {
+        let new = self.refused_from.is_none_or(|from| pixels < from);
+        if new {
+            self.refused_from = Some(pixels);
+        }
+        new
+    }
+
+    pub fn allow(&mut self) {
+        self.refused_from = None;
+    }
+
     /// A keyframe goes out as frame `seq` of `epoch`; `size` is that of a
     /// screen streaming as HEVC because of it, None for any other picture.
     pub fn keyframe_sent(
@@ -92,6 +145,10 @@ impl Watch {
             };
             self.settled = self.last;
             self.run.take_if(|run| !run.shown);
+            if let Some(run) = self.run.as_mut() {
+                run.keyframes.clear();
+                run.arrived = None;
+            }
         }
         let Some(size) = size else {
             self.sent_other = true;
@@ -110,8 +167,9 @@ impl Watch {
             keyframes: VecDeque::new(),
             arrived: None,
             shown: false,
+            lost: None,
         });
-        if !run.shown && run.arrived.is_none() {
+        if run.arrived.is_none() {
             if run.keyframes.len() == KEYFRAMES_KEPT {
                 run.keyframes.pop_front();
             }
@@ -119,13 +177,14 @@ impl Watch {
         }
     }
 
-    /// The client reported. True once it is clear that it shows no picture.
-    pub fn reported(&mut self, report: &ReceiverReport, now: Instant) -> bool {
+    /// The client reported. The picture's pixels once it is clear that the
+    /// client doesn't show it.
+    pub fn reported(&mut self, report: &ReceiverReport, now: Instant) -> Option<u32> {
         // One of another stream, or overtaken by the last.
         if self.epoch != Some(report.stream_epoch)
             || is_after(self.last.highest_seq, report.highest_seq)
         {
-            return false;
+            return None;
         }
         self.last = *report;
         // A keyframe takes a while to arrive: a report can fall in between.
@@ -133,9 +192,11 @@ impl Watch {
         if report.assembler_depth == 0 {
             self.settled = *report;
         }
-        let Some(run) = self.run.as_mut().filter(|run| !run.shown) else {
-            return false;
-        };
+        let run = self.run.as_mut()?;
+        if run.shown {
+            run.follow(&before, report, now);
+            return None;
+        }
         // The latency stays from the last frame decoded, so after another
         // picture only the rate counts.
         run.shown = if run.after_another {
@@ -144,33 +205,29 @@ impl Watch {
             report.decode_fps_x10 > 0 || report.e2e_latency_ms_x10 > 0
         };
         if run.shown {
-            return false;
+            run.arrived = Some(Arrived::new(now, report, now));
+            run.follow(&before, report, now);
+            return None;
         }
         if let Some(arrived) = run.arrived.as_mut() {
             arrived.last_report = now;
             arrived.reports += u32::from(now >= arrived.from);
         } else if run.keyframe_arrived(&before, report) {
-            run.arrived = Some(Arrived {
-                from: if run.after_another {
-                    now.max(run.started + SETTLE)
-                } else {
-                    now
-                },
-                frames_complete: report.frames_complete,
-                last_report: now,
-                reports: 0,
-                asks: 0,
-            });
+            let from = if run.after_another {
+                now.max(run.started + SETTLE)
+            } else {
+                now
+            };
+            run.arrived = Some(Arrived::new(from, report, now));
         }
         self.shows_nothing(now)
     }
 
-    /// The client asked for a keyframe. True once it is clear that it shows
-    /// no picture.
-    pub fn asked(&mut self, reason: KeyframeReason, now: Instant) -> bool {
+    /// The client asked for a keyframe. As for [`Self::reported`].
+    pub fn asked(&mut self, reason: KeyframeReason, now: Instant) -> Option<u32> {
         // The other reasons are frames that didn't arrive.
         if !matches!(reason, KeyframeReason::DecodeError | KeyframeReason::Resume) {
-            return false;
+            return None;
         }
         if let Some(arrived) = self.run.as_mut().and_then(|run| run.arrived.as_mut()) {
             arrived.asks += 1;
@@ -178,16 +235,28 @@ impl Watch {
         self.shows_nothing(now)
     }
 
-    /// Whether the client was there long enough to show a picture that
-    /// arrived, and didn't, as its session ends.
+    /// As the session ends: whether the client was there long enough to show
+    /// a picture that arrived, and didn't.
     pub fn left_without_a_picture(&self) -> bool {
         self.missing()
             .is_some_and(|arrived| arrived.last_report >= arrived.from + LEFT_AFTER)
     }
 
-    /// Such a picture streams now.
-    pub fn streaming(&self) -> bool {
-        self.run.is_some()
+    /// As the session ends: whether the client had shown the picture and
+    /// then decoded nothing for a while, though every frame arrived.
+    pub fn stopped_showing(&self) -> bool {
+        self.run
+            .as_ref()
+            .filter(|run| run.shown)
+            .and_then(|run| run.arrived.as_ref())
+            .is_some_and(|arrived| {
+                arrived.last_report >= arrived.from + STOPPED_AFTER && arrived.silent(&self.last)
+            })
+    }
+
+    /// The pixels of such a picture, while one streams.
+    pub fn streaming(&self) -> Option<u32> {
+        self.run.as_ref().map(|run| pixels(run.size))
     }
 
     fn missing(&self) -> Option<&Arrived> {
@@ -197,41 +266,61 @@ impl Watch {
             .and_then(|run| run.arrived.as_ref())
     }
 
-    fn shows_nothing(&self, now: Instant) -> bool {
-        let Some(arrived) = self.missing() else {
-            return false;
-        };
-        let since = self
-            .last
-            .frames_complete
-            .wrapping_sub(arrived.frames_complete);
-        let undecoded = now >= arrived.from + DECODE_WITHIN
-            && arrived.reports >= SILENT_REPORTS
-            && since >= FRAMES_AFTER;
+    fn shows_nothing(&self, now: Instant) -> Option<u32> {
+        let arrived = self.missing()?;
+        let undecoded = now >= arrived.from + DECODE_WITHIN && arrived.silent(&self.last);
         let asks = now >= arrived.from + ASKS_AFTER && arrived.reports > 0 && arrived.asks >= ASKS;
-        undecoded || asks
+        self.streaming().filter(|_| undecoded || asks)
     }
 }
 
 impl Run {
+    /// Follows a picture that is shown, to see whether it stops. After a
+    /// loss nothing is decoded until the next keyframe: that is the network,
+    /// so it starts over from there.
+    fn follow(&mut self, before: &ReceiverReport, report: &ReceiverReport, now: Instant) {
+        if any_lost(before, report) {
+            self.lost = Some(now);
+            self.arrived = None;
+        }
+        let decoding = report.decode_fps_x10 > 0
+            && (self.arrived.is_some() || self.lost.is_none_or(|lost| now >= lost + SETTLE));
+        if decoding || self.arrived.is_none() && self.keyframe_arrived(before, report) {
+            self.arrived = Some(Arrived::new(now, report, now));
+        } else if let Some(arrived) = self.arrived.as_mut() {
+            arrived.last_report = now;
+            arrived.reports += 1;
+        }
+    }
+
     /// Whether a keyframe is among the frames after `before` and up to
-    /// `report`, and every one of those arrived whole. `highest_seq` counts
-    /// a frame from its first packet, so one lost shows as a difference.
+    /// `report`, and every one of those arrived whole.
     fn keyframe_arrived(&mut self, before: &ReceiverReport, report: &ReceiverReport) -> bool {
         if report.assembler_depth > 0 {
             return false;
         }
-        let whole = report.highest_seq.wrapping_sub(before.highest_seq)
-            == report.frames_complete.wrapping_sub(before.frames_complete)
-            && report.frames_dropped == before.frames_dropped;
         let among = self
             .keyframes
             .iter()
             .any(|&seq| is_after(seq, before.highest_seq) && !is_after(seq, report.highest_seq));
         self.keyframes
             .retain(|&seq| is_after(seq, report.highest_seq));
-        whole && among
+        among && !any_lost(before, report)
     }
+}
+
+/// Whether a frame after `before`, with none still arriving then, and up to
+/// `report` was lost. `highest_seq` counts a frame from its first packet, so
+/// one that isn't whole shows as a difference.
+fn any_lost(before: &ReceiverReport, report: &ReceiverReport) -> bool {
+    let sent = report.highest_seq.wrapping_sub(before.highest_seq);
+    let whole = report.frames_complete.wrapping_sub(before.frames_complete);
+    sent.wrapping_sub(whole) > u32::from(report.assembler_depth)
+        || report.frames_dropped != before.frames_dropped
+}
+
+fn pixels((width, height): (u32, u32)) -> u32 {
+    width.saturating_mul(height)
 }
 
 /// Whether frame `seq` comes after frame `than`.
@@ -240,14 +329,46 @@ fn is_after(seq: u32, than: u32) -> bool {
     ahead != 0 && ahead <= u32::MAX / 2
 }
 
-/// Where the iPads are kept, beside the app's other files.
+/// Where the refusals are kept, beside the app's other files.
 pub const RECORD: &str = "large-hevc-refused.json";
 
+const DAY_S: u64 = 24 * 60 * 60;
+/// Then the iPad is tried again: it may have been updated, or replaced by
+/// another with the same id.
+const KEPT_S: u64 = 30 * DAY_S;
+
+/// An iPad didn't show such a picture of `pixels`.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Refusal {
+    pixels: u32,
+    /// In seconds since 1970.
+    at: u64,
+    /// Counts after a restart of the app too. One mistake shouldn't, so it
+    /// takes a second refusal, in another run of the app or on another day,
+    /// or the user, who turned HEVC off.
+    lasting: bool,
+    /// Since the app started. Every refusal counts until it closes.
+    #[serde(skip)]
+    this_run: bool,
+}
+
+impl Refusal {
+    /// A clock set back must not keep one for longer.
+    fn expired(&self, now: u64) -> bool {
+        self.at.abs_diff(now) >= KEPT_S
+    }
+}
+
+type Devices = BTreeMap<u64, Vec<Refusal>>;
+
 /// The iPads that didn't show such a picture, by the id they send when they
-/// connect. Kept on disk, so each is tried only once.
+/// connect. One that sent no id is not remembered. The first refusal is only
+/// noted on disk, to know a second one.
 #[derive(Default)]
 pub(super) struct Refusals {
-    devices: Arc<Mutex<BTreeSet<u64>>>,
+    devices: Arc<Mutex<Devices>>,
+    /// The pixels of a picture each showed and then stopped showing.
+    stopped: BTreeMap<u64, u32>,
     path: Option<PathBuf>,
 }
 
@@ -260,22 +381,67 @@ impl Refusals {
             .unwrap_or_default();
         Self {
             devices: Arc::new(Mutex::new(devices)),
+            stopped: BTreeMap::new(),
             path: Some(path),
         }
     }
 
-    pub fn contains(&self, device: u64) -> bool {
-        self.devices.lock().contains(&device)
+    /// From how many pixels on `device` gets no such picture.
+    pub fn limit(&self, device: u64, now: u64) -> Option<u32> {
+        let devices = self.devices.lock();
+        let refusals = devices.get(&device)?.iter();
+        refusals
+            .filter(|refusal| (refusal.lasting || refusal.this_run) && !refusal.expired(now))
+            .map(|refusal| refusal.pixels)
+            .min()
     }
 
-    /// An iPad that sent no id is not remembered.
-    pub fn add(&self, device: u64) {
-        if device != 0 && self.devices.lock().insert(device) {
-            self.save();
+    pub fn add(&self, device: u64, pixels: u32, by_user: bool, now: u64) {
+        if device == 0 {
+            return;
         }
+        let mut devices = self.devices.lock();
+        devices.retain(|_, refusals| {
+            refusals.retain(|refusal| !refusal.expired(now));
+            !refusals.is_empty()
+        });
+        let refusals = devices.entry(device).or_default();
+        let earlier = refusals
+            .iter()
+            .filter(|refusal| !refusal.this_run || refusal.at.abs_diff(now) >= DAY_S)
+            .map(|refusal| refusal.pixels)
+            .min();
+        let mut refuse = |pixels, lasting| {
+            refusals.push(Refusal {
+                pixels,
+                at: now,
+                lasting,
+                this_run: true,
+            });
+        };
+        // Twice is from the larger of both sizes on.
+        if let Some(larger) = earlier.filter(|&earlier| earlier > pixels) {
+            refuse(larger, true);
+        }
+        let again = earlier.is_some_and(|earlier| earlier <= pixels);
+        refuse(pixels, again || by_user);
+        drop(devices);
+        self.save();
     }
 
-    pub fn clear(&self) {
+    /// `device` showed such a picture and then stopped. The second time, the
+    /// pixels from which on it is refused.
+    pub fn stopped_again(&mut self, device: u64, pixels: u32) -> Option<u32> {
+        if device == 0 {
+            return None;
+        }
+        self.stopped
+            .insert(device, pixels)
+            .map(|earlier| earlier.max(pixels))
+    }
+
+    pub fn clear(&mut self) {
+        self.stopped.clear();
         if !std::mem::take(&mut *self.devices.lock()).is_empty() {
             self.save();
         }
@@ -307,6 +473,13 @@ impl Refusals {
     }
 }
 
+/// Seconds since 1970.
+pub(super) fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 #[cfg(test)]
 mod tests {
     use eternal_wire::v2::control::{
@@ -319,6 +492,7 @@ mod tests {
     use super::*;
 
     const WIDE: (u32, u32) = (5120, 1440);
+    const WIDER: (u32, u32) = (7680, 2160);
     const IPAD: u64 = 42;
     const EPOCH: u32 = 7;
 
@@ -363,6 +537,8 @@ mod tests {
         started: Instant,
         nonce: u32,
         device: u64,
+        size: (u32, u32),
+        epoch: u32,
         next: u32,
         report: ReceiverReport,
     }
@@ -376,6 +552,8 @@ mod tests {
                 started: now,
                 nonce: 0,
                 device: IPAD,
+                size: WIDE,
+                epoch: EPOCH,
                 next: 0,
                 report: ReceiverReport::default(),
             }
@@ -388,7 +566,11 @@ mod tests {
                 .handle_control(peer, id, message, &Pc, self.now);
         }
 
-        /// A new session, whose first frame is a keyframe of the wide
+        fn refused(&self) -> bool {
+            self.session.large_hevc_refused(self.size)
+        }
+
+        /// A new session, whose first frame is a keyframe of the large
         /// screen. True if it goes out as HEVC.
         fn connect(&mut self) -> bool {
             self.nonce += 1;
@@ -412,25 +594,40 @@ mod tests {
             });
             self.send(hello);
             self.started = self.now;
+            self.count_from_here();
+            let hevc = !self.refused();
+            self.keyframe(hevc.then_some(self.size));
+            hevc
+        }
+
+        fn count_from_here(&mut self) {
             self.report = ReceiverReport {
-                stream_epoch: EPOCH,
+                stream_epoch: self.epoch,
                 highest_seq: self.next.wrapping_sub(1),
                 ..ReceiverReport::default()
             };
-            let hevc = !self.session.large_hevc_refused();
-            self.keyframe(hevc.then_some(WIDE));
-            hevc
+        }
+
+        /// The stream restarts: the same session, counted anew.
+        fn restart(&mut self) {
+            self.epoch += 1;
+            self.count_from_here();
+            self.keyframe(Some(self.size));
+        }
+
+        fn leave(&mut self) {
+            self.send(ControlMessage::Bye(ByeReason::UserDisconnect));
         }
 
         fn keyframe(&mut self, large_hevc: Option<(u32, u32)>) {
             let id = self.session.session_id().unwrap();
             self.session
-                .note_keyframe_sent(id, (EPOCH, self.next), large_hevc, self.now);
+                .note_keyframe_sent(id, (self.epoch, self.next), large_hevc, self.now);
         }
 
         fn asks(&mut self, reason: KeyframeReason) {
             self.send(ControlMessage::KeyframeRequest(KeyframeRequest {
-                stream_epoch: EPOCH,
+                stream_epoch: self.epoch,
                 last_complete_seq: 0,
                 reason,
                 max_media_dgram: 0,
@@ -468,7 +665,7 @@ mod tests {
             report.highest_seq = self.next.wrapping_sub(1);
             let report = ControlMessage::ReceiverReport(*report);
             self.send(report);
-            self.session.large_hevc_refused()
+            self.refused()
         }
 
         /// How long after connecting the PC took HEVC from it, within the
@@ -536,9 +733,100 @@ mod tests {
                 assert!(!ipad.half(Half::Undecoded(30)));
             }
             if leaves {
-                ipad.send(ControlMessage::Bye(ByeReason::UserDisconnect));
+                ipad.leave();
             }
             assert!(!ipad.connect(), "HEVC again, left: {leaves}");
+        }
+    }
+
+    /// It had no time to show a picture.
+    #[test]
+    fn an_ipad_that_leaves_at_once_is_no_refusal() {
+        for halves in [1, 2, 4] {
+            let mut ipad = new_ipad();
+            for _ in 0..halves {
+                assert!(!ipad.half(Half::Undecoded(30)));
+            }
+            ipad.leave();
+            assert!(ipad.connect(), "{halves}");
+        }
+    }
+
+    /// The picture is there, its frames don't stop, and the decoder does. The
+    /// iPad asks for keyframes and reconnects after 5 s.
+    #[test]
+    fn an_ipad_that_stops_showing_the_picture_twice_gets_h264() {
+        // With a second of pictures, and with only the first.
+        for first in [Half::Shown(30), Half::Undecoded(30)] {
+            let mut ipad = new_ipad();
+            let stops = |ipad: &mut Ipad| {
+                ipad.half(first);
+                ipad.report.e2e_latency_ms_x10 = 300;
+                for _ in 0..8 {
+                    ipad.asks(KeyframeReason::DecodeError);
+                    ipad.asks(KeyframeReason::Resume);
+                    ipad.keyframe(Some(WIDE));
+                    assert!(!ipad.half(Half::Undecoded(30)), "taken as it streams");
+                }
+            };
+            stops(&mut ipad);
+            assert!(ipad.connect(), "after the first time");
+            stops(&mut ipad);
+            assert!(!ipad.connect(), "after the second time");
+        }
+    }
+
+    /// The same for one that asks for nothing.
+    #[test]
+    fn a_picture_that_stops_in_a_restarted_stream_counts_too() {
+        let mut ipad = new_ipad();
+        for again in [true, false] {
+            ipad.half(Half::Shown(30));
+            ipad.restart();
+            for _ in 0..9 {
+                assert!(!ipad.half(Half::Undecoded(30)), "it was shown before");
+            }
+            assert_eq!(ipad.connect(), again);
+        }
+    }
+
+    #[test]
+    fn a_picture_that_goes_on_or_pauses_or_loses_frames_did_not_stop() {
+        type Each = fn(usize) -> Half;
+        let cases: [(&str, Each); 5] = [
+            ("shown", |_| Half::Shown(30)),
+            // Two pictures within a second only now and then.
+            ("still desktop", |n| match n % 3 {
+                0 => Half::Shown(1),
+                1 => Half::Undecoded(1),
+                _ => Half::Undecoded(0),
+            }),
+            ("paused", |_| Half::Undecoded(0)),
+            ("held shortly", |n| {
+                if n < 4 {
+                    Half::Shown(30)
+                } else {
+                    Half::Undecoded(30)
+                }
+            }),
+            // No keyframe gets through after the loss.
+            ("lost", |n| {
+                if n == 0 {
+                    Half::Broken(3)
+                } else {
+                    Half::Undecoded(30)
+                }
+            }),
+        ];
+        for (name, each) in cases {
+            let mut ipad = new_ipad();
+            for _ in 0..3 {
+                ipad.half(Half::Shown(30));
+                for n in 0..9 {
+                    ipad.half(each(n));
+                }
+                assert!(ipad.connect(), "{name}");
+            }
         }
     }
 
@@ -582,6 +870,77 @@ mod tests {
             assert_eq!(after, None, "{reason:?}");
             assert!(ipad.connect(), "{reason:?}");
         }
+    }
+
+    /// Frames are lost after the picture was shown, and at every report the
+    /// next one is on its way.
+    #[test]
+    fn a_loss_shows_while_frames_arrive() {
+        for dropped in [0, 1] {
+            let mut ipad = new_ipad();
+            for _ in 0..3 {
+                ipad.half(Half::Shown(30));
+                ipad.report.frames_dropped += dropped;
+                ipad.next += 1;
+                for _ in 0..9 {
+                    ipad.now += Duration::from_millis(500);
+                    ipad.next += 29;
+                    ipad.report.decode_fps_x10 = 0;
+                    ipad.report.frames_complete += 29;
+                    ipad.report.highest_seq = ipad.next;
+                    ipad.report.assembler_depth = 1;
+                    let report = ControlMessage::ReceiverReport(ipad.report);
+                    ipad.send(report);
+                }
+                assert!(ipad.connect(), "dropped: {dropped}");
+            }
+        }
+    }
+
+    /// The keyframe arrived, and the iPad asks for others because it lost
+    /// frames. It shows the picture before its time is up.
+    #[test]
+    fn asking_because_of_lost_frames_is_no_refusal() {
+        for reason in [KeyframeReason::GapLoss, KeyframeReason::Startup] {
+            let mut ipad = new_ipad();
+            for _ in 0..6 {
+                ipad.asks(reason);
+                ipad.keyframe(Some(WIDE));
+                assert!(!ipad.half(Half::Undecoded(5)), "{reason:?}");
+            }
+            assert!(!ipad.half(Half::Shown(30)), "{reason:?}");
+            assert!(ipad.connect(), "{reason:?}");
+        }
+    }
+
+    /// Before a picture, a restarted stream gives the iPad its time again.
+    #[test]
+    fn a_restarted_stream_starts_the_count_again() {
+        let mut ipad = new_ipad();
+        for _ in 0..3 {
+            for _ in 0..5 {
+                assert!(!ipad.half(Half::Undecoded(30)));
+            }
+            ipad.restart();
+        }
+        ipad.started = ipad.now;
+        assert!(ipad.refused_after(|_| Half::Undecoded(30)).is_some());
+    }
+
+    /// Nothing arrives after the first frames, and a report from before
+    /// them comes late. Its counts must not look like new frames.
+    #[test]
+    fn an_overtaken_report_is_ignored() {
+        let mut ipad = new_ipad();
+        ipad.half(Half::Undecoded(3));
+        for _ in 0..8 {
+            assert!(!ipad.half(Half::Undecoded(0)));
+        }
+        let mut overtaken = ipad.report;
+        overtaken.highest_seq -= 2;
+        overtaken.frames_complete -= 2;
+        ipad.send(ControlMessage::ReceiverReport(overtaken));
+        assert!(!ipad.refused());
     }
 
     /// Nothing arrives after the keyframe: the network, not the decoder.
@@ -637,54 +996,194 @@ mod tests {
         }
     }
 
+    /// It shows one large size and not a larger one. Each counts for itself
+    /// and for what is larger, whichever way the screen is turned.
     #[test]
-    fn an_ipad_is_remembered_and_only_that_one() {
-        let dir =
-            std::env::temp_dir().join(format!("large-hevc-refused-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(RECORD);
-        let _ = std::fs::remove_file(&path);
-        let mut pc = Session::new(1);
-        pc.keep_large_hevc_refusals(path.clone());
-        let mut ipad = Ipad::new(pc);
-        ipad.connect();
-        ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
-        while !Refusals::open(path.clone()).contains(IPAD) {
-            assert!(Instant::now() < until, "not saved");
-            std::thread::sleep(Duration::from_millis(5));
+    fn a_refusal_counts_for_that_size_and_larger_ones() {
+        let mut ipad = new_ipad();
+        for _ in 0..4 {
+            assert!(!ipad.half(Half::Shown(30)));
         }
-        // The app starts again.
-        let mut pc = Session::new(2);
-        pc.keep_large_hevc_refusals(path);
-        let mut ipad = Ipad::new(pc);
-        assert!(!ipad.connect());
-        ipad.send(ControlMessage::Bye(ByeReason::UserDisconnect));
-        ipad.device = 43;
-        assert!(ipad.connect());
-        // One that sends no id is known only while it is connected.
-        ipad.send(ControlMessage::Bye(ByeReason::UserDisconnect));
-        ipad.device = 0;
-        assert!(ipad.connect());
+        ipad.size = WIDER;
+        ipad.keyframe(Some(WIDER));
+        ipad.started = ipad.now;
+        assert!(!ipad.half(Half::Shown(30)));
+        let after = ipad.refused_after(|_| Half::Undecoded(30));
+        assert!(after.expect("no picture") <= Duration::from_secs(6));
+        for (size, hevc) in [
+            (WIDER, false),
+            ((2160, 7680), false),
+            ((7680, 4320), false),
+            (WIDE, true),
+        ] {
+            ipad.size = size;
+            assert_eq!(ipad.connect(), hevc, "{size:?}");
+        }
         ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
+        for size in [WIDE, WIDER] {
+            ipad.size = size;
+            assert!(!ipad.connect(), "{size:?}");
+        }
+        ipad.size = (5120, 1080);
         assert!(ipad.connect());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Turning HEVC off in Settings takes it from a large screen too, and
-    /// turning it on lets the iPad try one again.
+    /// The app, started again and again with one file.
+    struct App(PathBuf);
+
+    impl App {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("large-hevc-refused-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(RECORD);
+            let _ = std::fs::remove_file(&path);
+            Self(path)
+        }
+
+        fn start(&self) -> Ipad {
+            let mut session = Session::new(1);
+            session.keep_large_hevc_refusals(self.0.clone());
+            Ipad::new(session)
+        }
+
+        fn saved(&self) -> Devices {
+            std::fs::read_to_string(&self.0)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        }
+
+        /// Waits for the file, which a thread writes.
+        fn saves(&self, what: impl Fn(&Devices) -> bool) {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !what(&self.saved()) {
+                assert!(Instant::now() < until, "not saved");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn days_pass(&self, days: u64) {
+            let mut devices = self.saved();
+            for refusal in devices.values_mut().flatten() {
+                refusal.at -= days * DAY_S;
+            }
+            std::fs::write(&self.0, serde_json::to_string(&devices).unwrap()).unwrap();
+        }
+    }
+
+    impl Drop for App {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    fn lasting(devices: &Devices) -> bool {
+        devices.values().flatten().any(|refusal| refusal.lasting)
+    }
+
+    /// The first refusal counts until the app closes. A second one, after a
+    /// restart, counts for 30 days, and then the iPad is tried again.
+    #[test]
+    fn a_refusal_lasts_only_when_it_happens_again() {
+        let app = App::new("again");
+        let mut ipad = app.start();
+        assert!(ipad.connect());
+        ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
+        assert!(!ipad.connect());
+        app.saves(|devices| !devices.is_empty());
+        assert!(!lasting(&app.saved()));
+
+        let mut ipad = app.start();
+        assert!(ipad.connect(), "one refusal outlived the app");
+        ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
+        assert!(!ipad.connect());
+        app.saves(lasting);
+
+        app.days_pass(29);
+        let mut ipad = app.start();
+        assert!(!ipad.connect(), "forgotten");
+        // Another iPad isn't affected.
+        ipad.leave();
+        ipad.device = 43;
+        assert!(ipad.connect());
+
+        app.days_pass(1);
+        let mut ipad = app.start();
+        assert!(ipad.connect(), "kept for more than 30 days");
+        // The old ones don't count for this one.
+        ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
+        app.saves(|devices| !lasting(devices));
+        assert!(app.start().connect());
+    }
+
+    /// On another day too, without a restart. At two sizes it is the larger
+    /// one that was refused twice.
+    #[test]
+    fn a_refusal_on_another_day_lasts_from_the_larger_size_on() {
+        let (wide, wider) = (pixels(WIDE), pixels(WIDER));
+        for (later, limit) in [(60, None), (DAY_S, Some(wider))] {
+            let app = App::new(&format!("day-{later}"));
+            let refusals = Refusals::open(app.0.clone());
+            let now = 1_000 * DAY_S;
+            refusals.add(IPAD, wider, false, now);
+            assert_eq!(refusals.limit(IPAD, now), Some(wider));
+            refusals.add(IPAD, wide, false, now + later);
+            assert_eq!(refusals.limit(IPAD, now + later), Some(wide));
+            app.saves(|devices| devices.values().flatten().any(|r| r.pixels == wide));
+            let refusals = Refusals::open(app.0.clone());
+            assert_eq!(refusals.limit(IPAD, now + later), limit);
+        }
+    }
+
+    /// One that sends no id is known only while it is connected.
+    #[test]
+    fn an_ipad_without_an_id_is_not_remembered() {
+        let mut ipad = Ipad::new(Session::new(1));
+        ipad.device = 0;
+        for _ in 0..2 {
+            assert!(ipad.connect());
+            ipad.refused_after(|_| Half::Undecoded(30)).unwrap();
+        }
+        assert!(ipad.connect());
+    }
+
+    /// Turning HEVC off in Settings takes it from a large screen too, also
+    /// after a restart: the user chose it. Turning it on lets every iPad try
+    /// one again.
     #[test]
     fn the_hevc_setting_counts_for_a_large_screen() {
-        let mut ipad = new_ipad();
+        let app = App::new("setting");
+        let mut ipad = app.start();
+        ipad.connect();
         ipad.half(Half::Shown(30));
         ipad.session.hevc_chosen(false);
-        assert!(ipad.session.large_hevc_refused());
+        assert!(ipad.refused());
+        assert!(!ipad.connect());
+        app.saves(lasting);
+        let mut ipad = app.start();
         assert!(!ipad.connect());
         ipad.session.hevc_chosen(true);
+        assert!(!ipad.refused());
         assert!(ipad.connect());
+        app.saves(Devices::is_empty);
         // Off while a smaller screen streams says nothing about a large one.
         ipad.keyframe(None);
         ipad.session.hevc_chosen(false);
-        assert!(!ipad.session.large_hevc_refused());
+        assert!(!ipad.refused());
+    }
+
+    /// It forgets a picture that stopped once as well.
+    #[test]
+    fn turning_hevc_on_forgets_a_picture_that_stopped() {
+        let mut ipad = new_ipad();
+        for _ in 0..3 {
+            ipad.half(Half::Shown(30));
+            for _ in 0..8 {
+                ipad.half(Half::Undecoded(30));
+            }
+            assert!(ipad.connect());
+            ipad.session.hevc_chosen(true);
+        }
     }
 }
