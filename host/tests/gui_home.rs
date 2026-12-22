@@ -720,6 +720,7 @@ impl<'a> Tapper<'a> {
         Asker {
             session: self.shared.session.lock().session_id().unwrap(),
             device: IPAD_ID,
+            after: None,
         }
     }
 

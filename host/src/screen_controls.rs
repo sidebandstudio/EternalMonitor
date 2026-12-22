@@ -8,6 +8,7 @@
 //! back, without a wish.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
     newer_wish, ScreenAsk, ScreenState, Wish, FIT_FILL, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
@@ -32,11 +33,17 @@ fn known(wish: &Wish) -> bool {
     highest(wish.kind).is_some_and(|highest| (1..=highest).contains(&wish.value))
 }
 
+/// A wish that a restart of the stream left waiting is over by then, as the
+/// device has given it up.
+const WAITS_FOR: Duration = Duration::from_secs(45);
+
 /// Who asks: the session, and the device it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asker {
     pub session: u32,
     pub device: u64,
+    /// The session before it, if it ended only because the stream restarted.
+    pub after: Option<u32>,
 }
 
 type Wake = Box<dyn Fn() + Send + Sync>;
@@ -59,6 +66,8 @@ struct State {
     handled: u32,
     /// The newest wish of each kind that the window has not applied yet.
     waiting: BTreeMap<u8, Wish>,
+    /// When the last of them came.
+    asked: Option<Instant>,
     /// How the screen is, as the window last said.
     now: Option<ScreenState>,
 }
@@ -113,6 +122,7 @@ impl ScreenControls {
                     "The iPad asked to change the screen"
                 );
                 state.waiting.insert(wish.kind, *wish);
+                state.asked = Some(Instant::now());
                 wished = true;
             }
         }
@@ -121,10 +131,12 @@ impl ScreenControls {
         }
     }
 
-    /// The wishes the window has to apply. They stay "on their way" until
-    /// [`Self::tell`] says what came of them.
-    pub(crate) fn waiting(&self) -> Vec<Wish> {
-        self.state.lock().waiting.values().copied().collect()
+    /// The wishes of `asker` that the window has to apply. They stay "on
+    /// their way" until [`Self::tell`] says what came of them.
+    pub(crate) fn waiting(&self, asker: Asker) -> Vec<Wish> {
+        let mut state = self.state.lock();
+        state.meet(asker);
+        state.waiting.values().copied().collect()
     }
 
     /// How the screen is now, with the wishes the window has just `applied`.
@@ -161,13 +173,17 @@ impl ScreenControls {
 }
 
 impl State {
-    /// Numbers count per session. A change of mode can need a new session:
-    /// what the same device asked for before it still waits.
+    /// Numbers count per session, and a wish is forgotten with its session.
+    /// A change of mode restarts the stream and can need a new session: what
+    /// the same device asked for meanwhile still waits.
     fn meet(&mut self, asker: Asker) {
         if self.asker == Some(asker) {
             return;
         }
-        if self.asker.map(|asker| asker.device) != Some(asker.device) {
+        let goes_on = self.asker.is_some_and(|before| {
+            before.device == asker.device && asker.after == Some(before.session)
+        });
+        if !goes_on || self.asked.is_none_or(|asked| asked.elapsed() >= WAITS_FOR) {
             self.waiting.clear();
         }
         // A number from the old session may be higher than any new one.
@@ -191,6 +207,7 @@ mod tests {
     const IPAD: Asker = Asker {
         session: 11,
         device: 7,
+        after: None,
     };
 
     fn wish(number: u32, kind: u8, value: u8) -> Wish {
@@ -237,13 +254,13 @@ mod tests {
         ask(&controls, IPAD, &[second, mirror, side]);
         ask(&controls, IPAD, &[second]);
         ask(&controls, IPAD, &[second, mirror, side]);
-        assert_eq!(controls.waiting(), [mirror, side]);
+        assert_eq!(controls.waiting(IPAD), [mirror, side]);
         assert_eq!(woken.load(Ordering::SeqCst), 1);
 
         // Applied: the doubled and late ones bring none of it back.
         controls.tell(now(MODE_MIRROR), &[mirror, side]);
         ask(&controls, IPAD, &[second, mirror, side]);
-        assert_eq!(controls.waiting(), []);
+        assert_eq!(controls.waiting(IPAD), []);
         assert_eq!(woken.load(Ordering::SeqCst), 1);
     }
 
@@ -261,7 +278,7 @@ mod tests {
         let mirror = wish(2, SCREEN_MODE, MODE_MIRROR);
         ask(&controls, IPAD, &[mirror]);
         controls.tell(now(MODE_SECOND_SCREEN), &[second]);
-        assert_eq!(controls.waiting(), [mirror]);
+        assert_eq!(controls.waiting(IPAD), [mirror]);
         assert_eq!(controls.for_device(IPAD).unwrap().busy, 1 << SCREEN_MODE);
         controls.tell(now(MODE_MIRROR), &[mirror]);
         assert_eq!(controls.for_device(IPAD).unwrap().busy, 0);
@@ -279,31 +296,51 @@ mod tests {
             wish(6, 255, 255),
         ];
         ask(&controls, IPAD, &odd);
-        assert_eq!(controls.waiting(), []);
+        assert_eq!(controls.waiting(IPAD), []);
         assert_eq!(woken.load(Ordering::SeqCst), 0);
         let heard = controls.for_device(IPAD).unwrap();
         assert_eq!((heard.handled, heard.busy), (6, 0));
     }
 
     #[test]
-    fn a_new_session_counts_afresh_and_keeps_only_its_own_devices_wishes() {
+    fn a_wish_outlives_its_session_only_through_a_restart_of_the_stream() {
         let (controls, _) = controls();
         ask(&controls, IPAD, &[wish(900, SCREEN_SIDE, SIDE_LEFT)]);
         let again = Asker {
             session: 12,
+            after: Some(11),
             ..IPAD
         };
         let heard = controls.for_device(again).unwrap();
         assert_eq!((heard.handled, heard.busy), (0, 1 << SCREEN_SIDE));
         ask(&controls, again, &[wish(1, SCREEN_SIDE, SIDE_RIGHT)]);
-        assert_eq!(controls.waiting(), [wish(1, SCREEN_SIDE, SIDE_RIGHT)]);
+        assert_eq!(controls.waiting(again), [wish(1, SCREEN_SIDE, SIDE_RIGHT)]);
 
-        let other = Asker {
+        // It left and came back: nothing it asked for then happens now.
+        let later = Asker {
             session: 13,
-            device: 8,
+            after: None,
+            ..IPAD
         };
-        assert_eq!(controls.for_device(other).unwrap().busy, 0);
-        assert_eq!(controls.waiting(), []);
+        assert_eq!(controls.waiting(later), []);
+        assert_eq!(controls.for_device(later).unwrap().busy, 0);
+
+        // Nor for another device, or long after the restart.
+        ask(&controls, later, &[wish(1, SCREEN_SIDE, SIDE_RIGHT)]);
+        let other = Asker {
+            session: 14,
+            device: 8,
+            after: Some(13),
+        };
+        assert_eq!(controls.waiting(other), []);
+        ask(&controls, other, &[wish(1, SCREEN_SIDE, SIDE_RIGHT)]);
+        controls.state.lock().asked = Instant::now().checked_sub(WAITS_FOR);
+        let much_later = Asker {
+            session: 15,
+            after: Some(14),
+            ..other
+        };
+        assert_eq!(controls.waiting(much_later), []);
     }
 
     #[test]
@@ -316,7 +353,7 @@ mod tests {
         ask(&controls, IPAD, &[side]);
         assert_eq!(controls.for_device(IPAD), None);
         controls.attach(|| {});
-        assert_eq!(controls.waiting(), [side]);
+        assert_eq!(controls.waiting(IPAD), [side]);
     }
 
     #[test]

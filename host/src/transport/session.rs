@@ -355,6 +355,8 @@ pub struct ClientInfo {
 
 struct ActiveSession {
     session_id: u32,
+    /// See [`Asker::after`].
+    after: Option<u32>,
     tablet: bool,
     accepted_hello: eternal_wire::v2::control::Hello2,
     ack: Vec<u8>,
@@ -1260,6 +1262,7 @@ impl Session {
             .map(|session| Asker {
                 session: session.session_id,
                 device: session.info.device_id,
+                after: session.after,
             })
     }
 
@@ -1434,6 +1437,10 @@ impl Session {
         } else {
             actions.ended = self.end(EndReason::Superseded, now);
         }
+        let after = match self.last_end {
+            Some((session_id, EndReason::Shutdown)) => Some(session_id),
+            _ => None,
+        };
         let session_id = self.allocate_session_id();
         // An address whose last session ended before it answered (this
         // HELLO2 may have just superseded it) gets no media until it does.
@@ -1465,6 +1472,7 @@ impl Session {
         );
         self.active = Some(ActiveSession {
             session_id,
+            after,
             tablet,
             accepted_hello: hello.clone(),
             ack: Vec::new(),
@@ -7464,6 +7472,7 @@ mod tests {
         let asker = Asker {
             session: id,
             device: 7,
+            after: None,
         };
         assert_eq!(ask(&mut session, ipad, id).unwrap().0, asker);
         assert_eq!(ask(&mut session, other, id), None, "another address");
@@ -7531,5 +7540,29 @@ mod tests {
                 assert_eq!(ack.host_caps & HOSTCAP_SCREEN_CONTROLS, 0);
             }
         }
+    }
+
+    /// The host says whether a session follows one that its own restart
+    /// ended: what the iPad asked for before that still waits.
+    #[test]
+    fn a_session_after_the_host_s_own_restart_says_so() {
+        let now = Instant::now();
+        let ipad = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        let mut session = Session::new(1);
+        let mut connect = |session: &mut Session, nonce| {
+            let hello = screen_hello(nonce, FEATURE_SCREEN_CONTROLS);
+            session.handle_control(ipad, 0, hello, &TestConfig, now);
+            session.screen_asker().unwrap()
+        };
+        let first = connect(&mut session, 1);
+        assert_eq!(first.after, None);
+        session.shut_down(now, StreamStop::Handoff);
+        session.stream_stopped = false;
+        let second = connect(&mut session, 2);
+        assert_eq!(second.after, Some(first.session));
+        session.disconnect(now);
+        assert_eq!(connect(&mut session, 3).after, None);
+        // It connects again by itself, as after a dropped link.
+        assert_eq!(connect(&mut session, 4).after, None);
     }
 }

@@ -63,8 +63,11 @@ impl AnalyzerApp {
             return;
         };
         let shared = self.control.shared.clone();
+        let Some(asker) = shared.session.lock().screen_asker() else {
+            return;
+        };
         let mut applied = Vec::new();
-        for wish in shared.screen_controls.waiting() {
+        for wish in shared.screen_controls.waiting(asker) {
             // One restart at a time: of the taps made meanwhile only the
             // last is carried out after it. The rest needs the new stream.
             if wish.kind != SCREEN_FIT && self.asks.restarting() {
