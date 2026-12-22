@@ -132,12 +132,11 @@ Setup writes each change to `driver\setup-record.json` before it makes it: the
 unfinished step, the device and packages it added, and a package that was refused
 or failed. So the next Setup finishes or takes back what a crash or restart
 interrupted, and Uninstall removes only what Setup added. For an install up to 0.3.8
-Uninstall also removes what the vendor's setup added, by name, without running its
-uninstaller. Windows' prompt and its
-driver tools have no time limit, so each driver step runs under one
+Uninstall also removes what the vendor's setup added, by name. Windows' prompt and
+its driver tools have no time limit, so each driver step runs under one
 (`vdd-run.ps1`, six minutes where Windows can ask), and a step that runs out of
-time is taken back. In-app updates don't try a refused or failed package again.
-Running Setup by hand does.
+time is taken back. In-app updates don't try a refused or failed package again,
+unless the prompt was answered after its deadline. Running Setup by hand does.
 
 - Enabled only while an iPad is connected. Disabled on exit, target change,
   startup, panic, and 10 s after client loss (the v2 liveness signal finally

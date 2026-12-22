@@ -13,6 +13,8 @@ if (!$owned -and !$record.Step) {
     # Another app's setup may have taken over from ours. The device is its own now, and Windows keeps
     # a package it uses.
     $record.Devices = @()
+    # The vendor's setup ran since: the settings and VDDPATH are for its install now.
+    if ($registration) { $record.Settings = $false; $record.VddPath = '' }
     Remove-Packages
     Restore-Settings
     if (Test-Path $marker) { Remove-Item $marker }

@@ -77,8 +77,10 @@ try {
         Expect "own install beside another app's device, code $problem" "[$d2] oem50 oem77 marker=False settings=False step=" '' { (Saved).Packages -contains $bundledHash }
     }
     # Another app's setup took over since: its device has the id of ours.
-    New-OwnInstall; Set-Vdd $d1 Inf 'oem33.inf'; Copy-Item $inf "$store\oem33.inf"; $global:EMPC.Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
-    Expect 'own install, then another app''s' "[$d1] oem33 oem77 marker=False settings=False step="
+    # It uses the settings and set VDDPATH.
+    Reset-NewPC; $global:EMPC.VddPath = 'D:\Gone'; Invoke-Step 'vdd-driver-repair.ps1' | Out-Null; $global:EMPC.VddPath = $vendorFolder
+    Set-Vdd $d1 Inf 'oem33.inf'; Copy-Item $inf "$store\oem33.inf"; $global:EMPC.Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
+    Expect 'own install, then another app''s' "[$d1] oem33 oem77 marker=False settings=True step=" '' { $global:EMPC.VddPath -eq $vendorFolder }
 
     # An install up to 0.3.8, updated or not: Uninstall removes its device, both packages, the settings,
     # the vendor's files by name, its shortcuts and its entry in Windows' list of apps itself, and starts
@@ -95,6 +97,32 @@ try {
     # Another app's device on the package Setup ships stays, and so does that package.
     New-Updated; $other = Add-Vdd 'oem50.inf' 22
     Expect 'updated install beside another app''s device' "[$other] oem50 oem77 marker=False settings=False step=" '' { (Vendor) -eq ' registered=False' -and (Saved).Packages -contains $bundledHash }
+
+    # A file another program uses stays, and everything else goes.
+    foreach ($busy in 'ControlApp\VDDControl.exe', 'uninstall.bat', 'unins000.exe') {
+        New-Updated; $open = [IO.File]::Open("$vendorFolder\$busy", 'Open', 'Read', 'None')
+        try { Expect "updated install, $busy in use" '[] oem77 marker=False settings=False step=' '' { (Vendor) -eq "$(Split-Path $busy -Leaf) registered=False" -and !(Test-Path $recordPath) } } finally { $open.Dispose() }
+        Remove-Item "$vendorFolder\$busy" -ErrorAction SilentlyContinue
+    }
+    New-OwnInstall; New-Item -ItemType Directory "$root\settings\Logs" | Out-Null; [IO.File]::WriteAllText("$root\settings\Logs\log_1.txt", 'x')
+    $open = [IO.File]::Open("$root\settings\Logs\log_1.txt", 'Open', 'Read', 'None')
+    try { Expect 'own install, a log in use' '[] oem77 marker=False settings=False step=' '' { !(Test-Path $recordPath) } } finally { $open.Dispose() }
+
+    # A folder Setup works in cannot be moved meanwhile, and is not one a link leads to.
+    $folders = & {
+        . "$root\scripts\vdd-device.ps1"
+        New-Item -ItemType Directory "$root\hold\inner" | Out-Null
+        $file = Enter-Folder "$root\hold\inner"
+        "opened=$([bool]$file)"
+        foreach ($folder in 'hold\inner', 'hold') { try { [IO.Directory]::Move("$root\$folder", "$root\moved"); "$folder moved" } catch { "$folder stays" } }
+        if ($file) { $file.Dispose() }
+        "left=$(@(Get-ChildItem "$root\hold" -Recurse -File).Count)"
+        New-Item -ItemType Junction "$root\way" -Target "$root\hold" | Out-Null
+        foreach ($folder in 'way', 'way\inner') { "$folder=$([bool](Enter-Folder "$root\$folder"))" }
+        "none=$([bool](Enter-Folder "$root\nowhere"))"
+    }
+    Remove-Link "$root\way"
+    if (($folders -join ' ') -ne 'opened=True hold\inner stays hold stays left=0 way=False way\inner=False none=False') { $failures += "Holding a folder: $($folders -join ' ')" }
 
     # Links in the driver's folders: nothing they point to goes.
     New-Item -ItemType Directory "$elsewhere\Logs" | Out-Null
@@ -148,7 +176,7 @@ try {
 
     if ($failures) { throw "Removal checks failed:`n  " + ($failures -join "`n  ") }
     foreach ($case in $skipped) { Write-Output "SKIPPED: $case" }
-    Write-Output 'PASS: another app''s driver, own install, files, settings, VDDPATH, package and device of others kept, another app took over, install up to 0.3.8 removed without its uninstaller, links, device or package that stays known to the next Setup, stopped before every step'
+    Write-Output 'PASS: another app''s driver, own install, files, settings, VDDPATH, package and device of others kept, another app took over, files in use, folders held in place, install up to 0.3.8 removed without its uninstaller, links, device or package that stays known to the next Setup, stopped before every step'
 } finally {
     Remove-Scratch $windir
 }

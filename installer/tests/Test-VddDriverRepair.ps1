@@ -368,11 +368,11 @@ try {
     $global:EMPC.Boot++; $global:EMPC.Install = 'ok'; Set-Vdd $d1 Inf $new; $global:EMPC.NewMonitor = $false
     Expect 'update waited, fails after the restart' 0 "on, $backAgain" '*' { Back } $update
     # The new package cannot be deleted: the previous driver is back all the same, and an in-app update
-    # deletes it later.
+    # tries again, since Windows has the package, and deletes it then.
     Reset-Update; $global:EMPC.NewStarts = $false; $global:EMPC.Delete = 5
     Expect 'update fails, package cannot be deleted' 0 "stage new, install new, $backAgain" '*' { (Back) -and (Saved).Packages -contains $bundledHash } $update
     $global:EMPC.Delete = 0
-    Expect 'update failed, package deleted later' 0 'delete new' '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $silentUpdate
+    Expect 'update failed, package deleted later' 0 "install new, $backAgain" '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $silentUpdate
     # The previous driver cannot be put back: Setup fails, and the next one tries that again.
     Reset-Update; $global:EMPC.NewStarts = $false; $global:EMPC.OldStarts = $false
     Expect 'update fails, previous driver back but does not start' 1 'stage new, install new, install old' '*' { (On $old 43) -and (Saved).Step -eq 'update' } $update
@@ -445,8 +445,14 @@ try {
     # The prompt stays open, and a late answer adds the package, which stays Setup's.
     Reset-NewPC; [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, (@{Step='install'; Packages=@($bundledHash)} | ConvertTo-Json))
     Expect 'deadline passed at the prompt' 13 '' '*' { (Refused) -and (Saved).Packages -contains $bundledHash -and !(Test-Path $markerFile) } $undo
+    # An in-app update meanwhile asks nothing, and still knows the package once it is there.
+    Expect 'deadline passed at the prompt, in-app update' 16 '' '' { (Refused) -and (Saved).Packages -contains $bundledHash } $silent
     Copy-Item $bundledFile "$store\$new"
-    Expect 'deadline passed at the prompt, answered later' 0 'add, install new' $d1 { (Only $d1) -and (Saved).Packages -contains $bundledHash }
+    Expect 'deadline passed at the prompt, answered later' 0 'add, install new' $d1 { (Only $d1) -and (Saved).Packages -contains $bundledHash } $silent
+    Reset-Update; [IO.File]::WriteAllText($recordPath, (@{Refused=$bundledHash; Packages=@($bundledHash)} | ConvertTo-Json))
+    Expect 'update, deadline passed at the prompt' 0 '' '*' { (Back) -and (Saved).Packages -contains $bundledHash } $silentUpdate
+    Copy-Item $bundledFile "$store\$new"
+    Expect 'update, deadline passed at the prompt, answered later' 0 'install new, off' '*' { (On $new) -and (Finished) } $silentUpdate
     # An update is taken back on its own device only.
     Reset-PC; Add-Vdd $old 22 | Out-Null; Copy-Item $bundledFile "$store\$new"; Add-Vdd $new 43 | Out-Null
     [IO.File]::WriteAllText($recordPath, (@{Step='update'; Device=$d2; Devices=@($d2)} | ConvertTo-Json))

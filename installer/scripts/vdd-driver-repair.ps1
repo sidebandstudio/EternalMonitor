@@ -204,8 +204,10 @@ try {
     }
     $restarted = $record.Boot
     $record.Boot = 0; $record.Marker = ''
-    # An in-app update doesn't try this package again.
-    $skip = $Silent -and $record.Refused -eq $bundled
+    # An in-app update doesn't try this package again, unless Windows' prompt was answered after its
+    # deadline: Windows has the package now, and the record says it is Setup's.
+    $answered = !$record.Step -and $record.Packages -contains $bundled -and (Find-Package $bundled)
+    $skip = $Silent -and $record.Refused -eq $bundled -and !$answered
     $devices = @(Get-VddDevices)
     $working = @($devices | Where-Object { Test-Healthy $_ })
 
@@ -237,7 +239,7 @@ try {
         $id = $working[0].InstanceId
         if ($skip) {
             # An earlier run may have failed to take all of it back.
-            if ($unfinished) { Undo-Update } elseif (!$new) { Remove-Packages }
+            if ($unfinished) { Undo-Update }
             Write-Output 'Not updating the Virtual Display Driver: this package was refused or failed before. Running Setup by hand tries it again.'
             exit 0
         }

@@ -25,6 +25,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace EternalMonitor {
     // Adds and removes a root-enumerated device, as devcon does, and puts a driver package on one
@@ -133,12 +134,46 @@ namespace EternalMonitor {
             });
         }
     }
+
+    // Where an open file really is, and a path with its short 8.3 names written out. Links in it stay.
+    public static class Paths {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern uint GetLongPathNameW(string name, StringBuilder path, uint size);
+        const int Size = 1024;
+
+        static string Read(StringBuilder path, uint length) {
+            if (length == 0 || length >= Size) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return path.ToString();
+        }
+        public static string Real(SafeFileHandle file) {
+            var path = new StringBuilder(Size);
+            string real = Read(path, GetFinalPathNameByHandleW(file, path, Size, 0));
+            return real.StartsWith(@"\\?\") ? real.Substring(4) : real;
+        }
+        public static string Long(string name) {
+            var path = new StringBuilder(Size);
+            return Read(path, GetLongPathNameW(name, path, Size));
+        }
+    }
 }
 '@
 
 function Use-Native {
     # A compiler warning must not cost the step.
     if (!('EternalMonitor.RootDevice' -as [type])) { Add-Type -TypeDefinition $NativeSource -IgnoreWarnings }
+}
+
+# Opens a new file in this folder, which goes when it is closed, and returns it. Windows renames no
+# folder while a file in it is open. Returns nothing when there is no folder or a link leads to it.
+function Enter-Folder([string]$Folder) {
+    if (!(Test-Path -LiteralPath $Folder -PathType Container)) { return }
+    Use-Native
+    $name = Join-Path $Folder ([IO.Path]::GetRandomFileName())
+    $file = New-Object IO.FileStream($name, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+    if ([EternalMonitor.Paths]::Real($file.SafeFileHandle) -eq [EternalMonitor.Paths]::Long($file.Name)) { return $file }
+    $file.Dispose()
 }
 
 # The Windows calls. The tests replace these.
@@ -318,12 +353,15 @@ function Write-DefaultSettings {
     $record.Settings = $true; Save-Record
     $file = "$settingsFolder\vdd_settings.xml"
     if (!(Test-Path $settingsFolder)) { New-Item -ItemType Directory $settingsFolder | Out-Null }
-    if ((Test-Link $settingsFolder) -or (Test-Link $file)) { throw "$file is a link: Setup does not write it." }
-    if (Test-Path $file) { Remove-Item $file }
-    # A new file, which fails if anything has that name by now.
-    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
-    $stream = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')
-    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+    $hold = Enter-Folder $settingsFolder
+    try {
+        if (!$hold -or (Test-Link $file)) { throw "$file is a link: Setup does not write it." }
+        if (Test-Path $file) { Remove-Item $file }
+        # A new file, which fails if anything has that name by now.
+        $bytes = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
+        $stream = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')
+        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+    } finally { if ($hold) { $hold.Dispose() } }
 }
 
 # A PC that crashes while a file is written can leave it empty or full of zeros. The driver then has no
@@ -333,17 +371,24 @@ function Repair-Settings {
     if ((Test-Path $file) -and !(Test-Link $file) -and !@([IO.File]::ReadAllBytes($file) | Select-Object -First 64 | Where-Object { $_ })) { Write-DefaultSettings }
 }
 
-# Whether this file or folder is a link of any kind (a reparse point).
+# Whether this file is a link of any kind (a reparse point).
 function Test-Link([string]$Path) { try { [bool]([IO.File]::GetAttributes($Path) -band 'ReparsePoint') } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $false } }
 
 # Deletes the files in this folder that have these names, wildcards allowed, then the folder once it is
-# empty. Links stay, and so does everything in a folder that is one or is in one.
+# empty. Links stay, and so does everything in a folder that is one or is in one. A file another
+# program uses stays too, and must not keep the rest.
 function Remove-Files([string]$Folder, [string[]]$Names) {
-    if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Test-Link $Folder) -or (Test-Link (Split-Path $Folder))) { return }
-    foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Force -File)) {
-        if (!(Test-Link $file.FullName) -and @($Names | Where-Object { $file.Name -like $_ })) { Remove-Item -LiteralPath $file.FullName -Force }
-    }
-    if (!(Get-ChildItem -LiteralPath $Folder -Force)) { Remove-Item -LiteralPath $Folder -Force }
+    try {
+        $hold = Enter-Folder $Folder
+        if (!$hold) { return }
+        try {
+            foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Force -File)) {
+                if ((Test-Link $file.FullName) -or !@($Names | Where-Object { $file.Name -like $_ })) { continue }
+                try { Remove-Item -LiteralPath $file.FullName -Force } catch { Write-Output "$($file.FullName) stays: $($_.Exception.Message)" }
+            }
+        } finally { $hold.Dispose() }
+        if (![IO.Directory]::GetFileSystemEntries($Folder)) { [IO.Directory]::Delete($Folder) }
+    } catch { Write-Output "$Folder stays: $($_.Exception.Message)" }
 }
 
 # Undoes Add-Settings: the files Setup, the app and the driver wrote there, then the folders once
