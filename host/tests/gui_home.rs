@@ -28,8 +28,11 @@ use eternal_wire::v2::control::{
 /// The window as it first opens, and the smallest it gets.
 const OPENS: Vec2 = vec2(820.0, 640.0);
 const SMALLEST: Vec2 = vec2(760.0, 560.0);
-const TOKEN: [u8; 16] = [0x11; 16];
+const TOKEN: [u8; 16] = [0x22; 16];
+/// The key in the QR code: another one.
+const QR_KEY: [u8; 16] = [0x11; 16];
 const IPAD: &str = "Test iPad";
+const IPAD_ID: u64 = 7;
 const SIDE: &str = "Where your iPad sits. Use the arrow keys.";
 const START_QUESTION: &str = "Open EternalMonitor when Windows starts?";
 
@@ -114,7 +117,7 @@ fn shared() -> SharedControl {
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, TOKEN);
     // The same QR code in every picture.
-    shared.pairing.lock().set_test_qr_key(TOKEN);
+    shared.pairing.lock().set_test_qr_key(QR_KEY);
     let saved = SettingsFile::load();
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
@@ -186,7 +189,7 @@ fn hello(nonce: u32, token: [u8; 16]) -> ControlMessage {
         screen_pt_h: 834,
         refresh_hz: 120,
         device_name: IPAD.into(),
-        device_id: 7,
+        device_id: IPAD_ID,
         preferred_fps: 60,
         auth_token: token,
         pairing_code: 0,
@@ -377,11 +380,13 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
     pc.afresh();
     let shared = shared();
     shared.cables.plug_in_for_test(7);
+    // Another device is on a cable of its own.
+    shared.cables.plug_in_for_test(8);
     live(&shared, cable());
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     press(&mut home, "Disconnect");
     assert!(!shared.client_connected());
-    assert!(shared.cables.left_alone());
+    assert!(shared.cables.left_alone(Some(IPAD_ID)));
     assert!(shows(&home, "Test iPad is disconnected"));
     snapshot(&mut home, "home-disconnected");
 
@@ -389,6 +394,15 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
     press(&mut home, "Connect another iPad");
     home.get_by_role_and_label(Role::Image, "QR code");
     press(&mut home, "Back to Test iPad");
+    press(&mut home, "Connect again");
+    assert!(!shared.cables.left_alone(None), "the other one never was");
+    assert!(shows(&home, "Ready when you are"));
+
+    // On Wi-Fi now, and the cable it has used is in.
+    live(&shared, wifi());
+    home.run_steps(6);
+    press(&mut home, "Disconnect");
+    assert!(shows(&home, "Test iPad is disconnected"));
 
     // No network, and the button still works: nothing is in its way.
     let address = std::mem::replace(
@@ -399,9 +413,30 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
     assert!(!shows(&home, "This PC isn't on a network"));
     PIPELINE_STATS.lock().listen_addr = address;
 
+    // Forgotten, it still has its cable, and there is a way back to it.
+    press(&mut home, "Settings");
+    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+        .scroll_to_me();
+    home.run_steps(4);
+    press(&mut home, "Forget all iPads");
+    press(&mut home, "Back");
+    press(&mut home, "Connect another iPad");
+    home.get_by_role_and_label(Role::Image, "QR code");
+    press(&mut home, "Back");
     press(&mut home, "Connect again");
-    assert!(!shared.cables.left_alone());
+    assert!(!shared.cables.left_alone(None));
+    results.extend_harness(&mut home);
+    pc.afresh();
+
+    // A phone charges, and the iPad was on Wi-Fi: the PC can't call it.
+    let shared = self::shared();
+    shared.cables.plug_in_for_test(8);
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Disconnect");
+    assert!(!shared.cables.left_alone(None));
     assert!(shows(&home, "Ready when you are"));
+    assert!(!shows(&home, "Connect again"));
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -678,6 +713,19 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     state("home-firewall-all", blocked, "Open Windows Security", false);
     set_test_report(None);
 
+    // No network, but an iPad is on a cable that works.
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.listen_addr = "unknown:9876".into();
+        (stats.usb_devices, stats.usb_ipads) = (1, 1);
+    }
+    let (home, _commands) = window(&shared(), OPENS, 1.0);
+    assert!(shows(
+        &home,
+        "Your cable works without one: open EternalMonitor on your iPad."
+    ));
+    pc.afresh();
+
     // The cable alone waits for something: Wi-Fi's code stays.
     for (name, installed, says, button) in [
         (
@@ -697,6 +745,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
             let mut stats = PIPELINE_STATS.lock();
             stats.usb_service_reachable = false;
             stats.usb_cabled_devices = 1;
+            stats.usb_ipads = 1;
             stats.apple_devices_installed = installed;
         }
         state(name, says, button, true);
@@ -751,7 +800,11 @@ fn a_cable_goes_unused(pc: &Pc, results: &mut SnapshotResults) {
     live(&shared, wifi());
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     let unused = "The cable is plugged in, but you're still on Wi-Fi.";
-    PIPELINE_STATS.lock().usb_cabled_devices = 1;
+    // It works, but a phone only charges on it.
+    PIPELINE_STATS.lock().usb_devices = 1;
+    home.run_steps(24);
+    assert!(!shows(&home, unused));
+    PIPELINE_STATS.lock().usb_ipads = 1;
     home.run_steps(4);
     assert!(shows(&home, "Moving to the cable"));
     assert!(!shows(&home, unused), "it may still take over");

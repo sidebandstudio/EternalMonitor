@@ -340,10 +340,16 @@ impl SharedControl {
     }
 
     /// Disconnect on the home page: the iPad's session ends, it is told why,
-    /// and the PC doesn't call it back over a cable. The stream stays ready
+    /// and the PC doesn't call it back over its cable. The stream stays ready
     /// for the next one.
     pub fn disconnect_ipad(&self) {
-        self.cables.leave_alone();
+        let connected = {
+            let session = self.session.lock();
+            session.peer().zip(session.client_info())
+        };
+        if let Some((peer, info)) = connected {
+            self.cables.leave_alone(peer, info.device_id);
+        }
         if self.session.lock().disconnect(std::time::Instant::now()) {
             tracing::info!("Disconnected from the PC");
             self.power.wake();

@@ -23,6 +23,7 @@ use super::{
 };
 use crate::control::VddStatus;
 use crate::i18n::{tr, trf};
+use crate::pairing::Pairing;
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
@@ -145,6 +146,17 @@ impl Home {
     fn live_for(&self, now: f64) -> f64 {
         self.live.as_ref().map_or(0.0, |live| now - live.since)
     }
+}
+
+/// What the QR code says: this PC's address and, while pairing is on, a key
+/// that runs out.
+fn link(address: &str, pairing: &mut Pairing) -> Result<String, getrandom::Error> {
+    let mut link = format!("eternaldisplay://{address}");
+    if pairing.required {
+        link.push_str("?t=");
+        link.push_str(&crate::pairing::token_hex(&pairing.qr_key(Instant::now())?));
+    }
+    Ok(link)
 }
 
 /// Why Mirror leaves bars, from the shapes of both screens.
@@ -376,7 +388,7 @@ impl AnalyzerApp {
 
     /// A cable went in moments ago, and the iPad still uses Wi-Fi.
     fn cable_arriving(&mut self, snap: &StatsSnapshot, client: &ClientSnapshot, now: f64) -> bool {
-        if client.on_usb() || snap.usb_cabled_devices == 0 {
+        if client.on_usb() || snap.usb_ipads == 0 {
             self.home.cable_since = None;
             return false;
         }
@@ -384,31 +396,21 @@ impl AnalyzerApp {
         snap.usb_service_reachable && now - since < CABLE_SETTLES
     }
 
-    /// The code an iPad scans: this PC's address and, while pairing is on,
-    /// a key that runs out. Encoded again only when they change.
+    /// The code an iPad scans, encoded again only when its link changes.
     fn encode_qr(&mut self, snap: &StatsSnapshot) {
         let address = if snap.listen_addr.is_empty() {
             self.control.shared.target_addr.lock().to_string()
         } else {
             snap.listen_addr.clone()
         };
-        let mut url = format!("eternaldisplay://{address}");
-        {
-            let mut pairing = self.control.shared.pairing.lock();
-            if pairing.required {
-                match pairing.qr_key(Instant::now()) {
-                    Ok(key) => {
-                        url.push_str("?t=");
-                        url.push_str(&crate::pairing::token_hex(&key));
-                    }
-                    Err(error) => {
-                        warn!(%error, "No key for the QR code");
-                        self.home.qr = None;
-                        return;
-                    }
-                }
+        let url = match link(&address, &mut self.control.shared.pairing.lock()) {
+            Ok(url) => url,
+            Err(error) => {
+                warn!(%error, "No key for the QR code");
+                self.home.qr = None;
+                return;
             }
-        }
+        };
         if self
             .home
             .qr
@@ -428,10 +430,16 @@ impl AnalyzerApp {
 
     // ── Waiting ─────────────────────────────────────────────────────────────
 
-    /// The user disconnected the iPad here, and its cable is still in: it
-    /// comes back over it once they say so.
+    /// The page is about an iPad the user disconnected here.
     pub(super) fn disconnected(&self, snap: &StatsSnapshot) -> bool {
-        !self.home.another && snap.usb_service_reachable && self.control.shared.cables.left_alone()
+        !self.home.another && self.can_connect_again(snap)
+    }
+
+    /// The cable of the iPad that was disconnected here is still in: it comes
+    /// back over it once the user says so.
+    fn can_connect_again(&self, snap: &StatsSnapshot) -> bool {
+        let ipad = self.last_ipad.as_ref().map(|known| known.id);
+        snap.usb_service_reachable && self.control.shared.cables.left_alone(ipad)
     }
 
     fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
@@ -453,7 +461,8 @@ impl AnalyzerApp {
                 tr("It stays that way until you connect it again."),
             );
             if widgets::button(ui, Tone::Primary, None, tr("Connect again")).clicked() {
-                self.control.shared.cables.connect();
+                let ipad = self.last_ipad.as_ref().map(|known| known.id);
+                self.control.shared.cables.connect(ipad);
             }
         } else if !blocked {
             if way.is_none() {
@@ -489,10 +498,11 @@ impl AnalyzerApp {
                 app.check_connection(snap);
             }
             if app.home.another {
-                let back = app
-                    .last_ipad
-                    .as_ref()
-                    .map(|known| trf("Back to {device}", &[("device", &known.name)]));
+                let back = match &app.last_ipad {
+                    Some(known) => Some(trf("Back to {device}", &[("device", &known.name)])),
+                    // Forgotten since, but its cable needs no pairing.
+                    None => app.can_connect_again(snap).then(|| tr("Back").to_string()),
+                };
                 if back.is_some_and(|back| widgets::quiet_link(ui, &back).clicked()) {
                     app.home.another = false;
                 }
@@ -1175,6 +1185,23 @@ mod tests {
             feature_caps: 0,
             connected_at: Instant::now(),
         }
+    }
+
+    /// The code in the window carries a key that runs out, never the one
+    /// that lasts, and none while pairing is off.
+    #[test]
+    fn the_qr_code_never_carries_the_lasting_key() {
+        let lasting = [0x22; 16];
+        let mut pairing = Pairing::new(true, lasting).unwrap();
+        let shown = link("192.0.2.10:9876", &mut pairing).unwrap();
+        let key = shown.strip_prefix("eternaldisplay://192.0.2.10:9876?t=");
+        assert_eq!(key.map(str::len), Some(32), "{shown}");
+        assert!(!shown.contains(&crate::pairing::token_hex(&lasting)));
+        pairing.required = false;
+        assert_eq!(
+            link("192.0.2.10:9876", &mut pairing).unwrap(),
+            "eternaldisplay://192.0.2.10:9876"
+        );
     }
 
     /// [`Home::stage`] for a connected iPad.

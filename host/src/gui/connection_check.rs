@@ -362,14 +362,14 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
     }
 }
 
-fn cable(on_usb: bool, on_wifi: bool, plugged: bool, reachable: bool, installed: bool) -> Row {
+fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Plug, "USB cable", status, detail);
     if on_usb {
         row(Good, "Your iPad connected over USB.")
-    } else if !plugged {
+    } else if cables.devices == 0 {
         row(Waiting, "No cable detected. USB is optional on Wi-Fi.")
-    } else if !reachable {
+    } else if !cables.reachable {
         row(
             Attention,
             if on_wifi {
@@ -378,7 +378,7 @@ fn cable(on_usb: bool, on_wifi: bool, plugged: bool, reachable: bool, installed:
                 "Keep Apple Devices open on the PC and unlock your iPad."
             },
         )
-        .action(Action::Apple(installed))
+        .action(Action::Apple(cables.apple_devices_installed))
         .issue("usb_service")
     } else {
         row(
@@ -508,6 +508,27 @@ pub(super) struct InTheWay {
     pub cable_only: bool,
 }
 
+/// What is on the cables: see [`crate::stats::PipelineStats::usb_devices`].
+#[derive(Clone, Copy)]
+struct Cables {
+    reachable: bool,
+    /// iPhones and iPads, whether Windows can reach them or not.
+    devices: usize,
+    ipads: usize,
+    apple_devices_installed: bool,
+}
+
+impl Cables {
+    fn of(snap: &StatsSnapshot) -> Self {
+        Self {
+            reachable: snap.usb_service_reachable,
+            devices: snap.usb_devices + snap.usb_cabled_devices,
+            ipads: snap.usb_ipads,
+            apple_devices_installed: snap.apple_devices_installed,
+        }
+    }
+}
+
 /// `online`: this PC has an address on a network. `port` is what to say
 /// about the stream's port while something holds it. None while an iPad is
 /// connected, and for anything that isn't certain.
@@ -516,19 +537,20 @@ fn in_the_way(
     online: bool,
     port: Option<(String, String)>,
     report: Option<&firewall::Report>,
-    cable_facts: (bool, usize, bool),
+    cables: Cables,
 ) -> Option<InTheWay> {
-    let (reachable, cabled, installed) = cable_facts;
     let network = network(stream, true, Some(online), false, false);
     let firewall = firewall_row(report, false, Link::None);
-    let cable = cable(false, false, cabled > 0, reachable, installed);
+    let cable = cable(false, false, cables);
     let wrong = |row: &Row| row.state == State::Attention;
     // Without the stream nothing works. Then the cable, when the user has
-    // plugged one in.
+    // plugged an iPad in. What may be a phone that charges comes last.
     let row = if matches!(network.action, Action::Start | Action::Retry) {
         network
-    } else {
+    } else if cables.ipads > 0 {
         [cable, network, firewall].into_iter().find(wrong)?
+    } else {
+        [network, firewall, cable].into_iter().find(wrong)?
     };
     let way = |status, (title, body): (&str, &str)| InTheWay {
         status,
@@ -554,7 +576,8 @@ fn in_the_way(
             tr("No network"),
             (
                 tr("This PC isn't on a network"),
-                if cabled > 0 {
+                // An iPad's cable that didn't work came first.
+                if cables.ipads > 0 {
                     tr("Your cable works without one: open EternalMonitor on your iPad.")
                 } else {
                     tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable.")
@@ -563,13 +586,13 @@ fn in_the_way(
         ),
         Action::Firewall(_) | Action::Security => way(
             tr("Can't reach your iPad"),
-            firewall_notice(report, reachable)?,
+            firewall_notice(report, cables.reachable)?,
         ),
         Action::Apple(installed) => InTheWay {
             cable_only: !wrong(&network) && !wrong(&firewall),
             ..way(
                 tr("The cable isn't ready"),
-                usb_cable_notice(reachable, cabled, installed, false)?,
+                usb_cable_notice(cables.reachable, cables.devices, installed, false)?,
             )
         },
         Action::None | Action::Installer => return None,
@@ -605,11 +628,7 @@ impl AnalyzerApp {
                 .as_ref()
                 .and_then(super::port_notice::port_notice_text),
             firewall::latest().as_ref(),
-            (
-                snap.usb_service_reachable,
-                snap.usb_cabled_devices,
-                snap.apple_devices_installed,
-            ),
+            Cables::of(snap),
         );
         // One click brings a disconnected iPad back over its cable.
         way.filter(|way| {
@@ -706,13 +725,7 @@ impl AnalyzerApp {
                 reading,
             ),
             firewall_row(report.as_ref(), waiting, link),
-            cable(
-                client.on_usb(),
-                wifi,
-                snap.usb_cabled_devices > 0 || snap.usb_devices > 0,
-                snap.usb_service_reachable,
-                snap.apple_devices_installed,
-            ),
+            cable(client.on_usb(), wifi, Cables::of(snap)),
             display(
                 status,
                 crate::vdd::task_health(),
@@ -1029,9 +1042,19 @@ mod tests {
         );
     }
 
+    /// `devices` on the cable, of which `ipads` are certainly iPads.
+    fn cables(reachable: bool, devices: usize, ipads: usize) -> Cables {
+        Cables {
+            reachable,
+            devices,
+            ipads,
+            apple_devices_installed: true,
+        }
+    }
+
     #[test]
     fn home_names_only_what_certainly_keeps_an_ipad_out() {
-        let fine = (true, 0, true);
+        let fine = cables(true, 0, 0);
         let ready = |online, cable| in_the_way(StreamState::Ready, online, None, None, cable);
         assert_eq!(ready(true, fine), None);
         for busy in [StreamState::Starting, StreamState::Recovering] {
@@ -1041,25 +1064,31 @@ mod tests {
         assert_eq!((off.action, off.cable_only), (Action::Start, false));
         assert_eq!(ready(false, fine).unwrap().action, Action::Network);
         // A phone or iPad on the cable without Apple Devices: Wi-Fi works.
-        let cable = ready(true, (false, 1, false)).unwrap();
-        assert_eq!(
-            (cable.action, cable.cable_only),
-            (Action::Apple(false), true)
-        );
-        assert_eq!(ready(true, (false, 0, false)), None, "nothing plugged in");
+        for ipads in [0, 1] {
+            let cable = ready(true, cables(false, 1, ipads)).unwrap();
+            assert_eq!(
+                (cable.action, cable.cable_only),
+                (Action::Apple(true), true)
+            );
+        }
+        assert_eq!(ready(true, cables(false, 0, 0)), None, "nothing plugged in");
         // One thing at a time: the cable the user has plugged in first, and
         // then nothing says that Wi-Fi works meanwhile.
-        let cable = ready(false, (false, 1, true)).unwrap();
+        let cable = ready(false, cables(false, 1, 1)).unwrap();
         assert_eq!(
             (cable.action, cable.cable_only),
             (Action::Apple(true), false)
         );
-        let off = in_the_way(StreamState::Off, true, None, None, (false, 1, true)).unwrap();
+        let off = in_the_way(StreamState::Off, true, None, None, cables(false, 1, 1)).unwrap();
         assert_eq!(off.action, Action::Start);
+        // It may be a phone that charges: that hides nothing.
+        let phone = ready(false, cables(false, 1, 0)).unwrap();
+        assert_eq!(phone, ready(false, fine).unwrap());
+        assert_eq!(phone, ready(false, cables(true, 1, 0)).unwrap());
         // Nobody is told to plug in a cable that is in and works.
-        let plugged = ready(false, (true, 1, true)).unwrap();
+        let plugged = ready(false, cables(true, 1, 1)).unwrap();
         assert_eq!(plugged.action, Action::Network);
-        assert_ne!(plugged.body, ready(false, fine).unwrap().body);
+        assert_ne!(plugged.body, phone.body);
         // The port is named once something certainly holds it.
         let waiting = |port| in_the_way(StreamState::WaitingForPort, true, port, None, fine);
         assert_eq!(waiting(None), None);
@@ -1096,7 +1125,7 @@ mod tests {
         let text = summary(&[
             firewall_row(None, false, Link::None),
             versions(false, Some(OlderSide::Pc)),
-            cable(false, false, true, false, false),
+            cable(false, false, cables(false, 1, 1)),
         ]);
         assert_eq!(
             text,
@@ -1106,18 +1135,18 @@ mod tests {
 
     #[test]
     fn cable_presence_is_not_evidence_of_a_usb_session() {
-        let row = cable(false, true, true, true, true);
+        let row = cable(false, true, cables(true, 1, 1));
         assert!(row.detail.contains("still using Wi-Fi"));
         assert_eq!(row.state, State::Waiting);
         assert_eq!(
-            cable(false, false, false, false, false).action,
+            cable(false, false, cables(false, 0, 0)).action,
             Action::None
         );
         assert_eq!(
-            cable(false, true, true, false, true).action,
+            cable(false, true, cables(false, 1, 1)).action,
             Action::Apple(true)
         );
-        assert_eq!(cable(true, false, true, false, false).state, State::Good);
+        assert_eq!(cable(true, false, cables(false, 1, 1)).state, State::Good);
     }
 
     #[test]

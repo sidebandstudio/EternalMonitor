@@ -20,6 +20,8 @@ use eternal_wire::v2::control::{
 /// The window as it first opens, and the smallest it gets.
 const OPENS: egui::Vec2 = egui::vec2(820.0, 640.0);
 const SMALLEST: egui::Vec2 = egui::vec2(760.0, 560.0);
+/// The pairing key. The one in the QR code is another.
+const TOKEN: [u8; 16] = [0x22; 16];
 
 struct Fixture;
 impl ConfigSource for Fixture {
@@ -194,7 +196,7 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     .unwrap();
 
     let shared = SharedControl::new(9876, 15_000_000);
-    shared.pairing.lock().configure(true, [0x11; 16]);
+    shared.pairing.lock().configure(true, TOKEN);
     // The same QR code in every picture.
     shared.pairing.lock().set_test_qr_key([0x11; 16]);
     *PIPELINE_STATS.lock() = pipeline_stats();
@@ -263,7 +265,7 @@ fn connect_app_at(
             device_name: device_name.into(),
             device_id: 7,
             preferred_fps: 60,
-            auth_token: [0x11; 16],
+            auth_token: TOKEN,
             pairing_code: 0,
         }),
         &Fixture,
@@ -352,6 +354,7 @@ fn pipeline_stats() -> PipelineStats {
     stats.bandwidth_mbps = 14.8;
     stats.usb_service_reachable = true;
     stats.usb_devices = 1;
+    stats.usb_ipads = 1;
     stats.usb_link_state = "Connected".into();
     stats.audio = eternal_host::audio::AudioStats::started("PC headphones");
     stats.audio.kbps = 128.0;
@@ -1000,15 +1003,18 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
     assert_eq!(cabled.state().restore_asks, 0);
     let before = {
         let mut stats = PIPELINE_STATS.lock();
-        let before = (stats.usb_cabled_devices, stats.usb_service_reachable);
-        (stats.usb_cabled_devices, stats.usb_service_reachable) = (1, false);
+        let before = (stats.usb_devices, stats.usb_ipads);
+        stats.usb_service_reachable = false;
+        (stats.usb_devices, stats.usb_cabled_devices, stats.usb_ipads) = (0, 1, 1);
         before
     };
     run_together(&mut [&mut cabled], 500, |_, _| {});
     assert_eq!(cabled.state().restore_asks, 1);
     {
         let mut stats = PIPELINE_STATS.lock();
-        (stats.usb_cabled_devices, stats.usb_service_reachable) = before;
+        stats.usb_service_reachable = true;
+        stats.usb_cabled_devices = 0;
+        (stats.usb_devices, stats.usb_ipads) = before;
         stats.listen_addr = address;
     }
     assert_eq!(taken.state().restore_asks, 0);
@@ -2113,7 +2119,7 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
         .query_by_label("How's EternalMonitor working for you? :)")
         .is_none());
     let idle = SharedControl::new(9876, 15_000_000);
-    idle.pairing.lock().configure(true, [0x11; 16]);
+    idle.pairing.lock().configure(true, TOKEN);
     // The same QR code in every picture.
     idle.pairing.lock().set_test_qr_key([0x11; 16]);
     let mut ask = harness(&idle, size, 1.0);

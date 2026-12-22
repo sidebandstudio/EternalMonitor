@@ -1536,19 +1536,17 @@ async fn execute_actions(
     }
 
     if let Some(target) = actions.new_target {
-        let preference = shared
-            .session
-            .lock()
-            .client_info()
+        let info = shared.session.lock().client_info();
+        let preference = info
+            .as_ref()
             .map_or(0, |info| u32::from(info.preferred_fps));
         shared
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
         *shared.target_addr.lock() = target;
         shared.desk.connected();
-        if target.link == LinkId::Udp {
-            // Its user came back over Wi-Fi: a cable that is in may take over.
-            shared.cables.connect();
+        if let Some(info) = info {
+            shared.cables.connected(target, info.device_id);
         }
         {
             let mut stats = PIPELINE_STATS.lock();
@@ -1785,14 +1783,32 @@ mod tests {
                 pairing_code: 0,
             });
             let now = Instant::now();
-            shared.cables.plug_in_for_test(7);
-            shared.cables.leave_alone();
+            // It used a cable before and was disconnected here. So was
+            // another iPad, on another cable.
+            for (cable, ipad) in [(7, 0), (8, 5)] {
+                shared.cables.plug_in_for_test(cable);
+                shared.cables.leave_alone(PeerId::usb(cable), ipad);
+            }
+            // A move of the screen failed for the iPad before.
+            let above = crate::arrangement::Side::Above;
+            let failed = Err(crate::arrangement::NotMoved::PutBack);
+            shared.desk.ask(above);
+            shared.desk.done(Some(5), above, &failed);
+            assert!(shared.desk.failed());
             let accepted = shared
                 .session
                 .lock()
                 .handle_control(peer, 0, hello, &config, now);
             execute_actions(accepted, &links, &shared, &supervisor).await;
-            assert!(!shared.cables.left_alone(), "its user came back over Wi-Fi");
+            assert!(
+                !shared.cables.left_alone(Some(0)),
+                "its user came back over Wi-Fi"
+            );
+            assert!(
+                shared.cables.left_alone(Some(5)),
+                "nobody asked for the other"
+            );
+            assert!(!shared.desk.failed(), "said to the iPad before");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);

@@ -21,6 +21,8 @@ use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, FEATURE_CH
 
 const LANGUAGES: [&str; 8] = ["en", "ar", "zh-Hans", "hi", "ja", "ko", "ru", "de"];
 const SMALLEST: egui::Vec2 = egui::vec2(760.0, 560.0);
+/// The pairing key. The one in the QR code is another.
+const TOKEN: [u8; 16] = [0x22; 16];
 
 fn fixture() -> (std::path::PathBuf, SharedControl) {
     let dir = std::env::temp_dir().join(format!("eternal-gui-languages-{}", std::process::id()));
@@ -30,7 +32,7 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     // Windows built on default settings check for updates; nothing answers.
     std::env::set_var("ETERNAL_UPDATE_BASE", "http://127.0.0.1:9");
     let shared = SharedControl::new(9876, 15_000_000);
-    shared.pairing.lock().configure(true, [0x11; 16]);
+    shared.pairing.lock().configure(true, TOKEN);
     // The same QR code in every picture.
     shared.pairing.lock().set_test_qr_key([0x11; 16]);
     let mut stats = PipelineStats::new();
@@ -281,8 +283,12 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         h.run_steps(6);
         assert!(h.query(id("Connect again")).is_some(), "{code}");
         nothing_is_covered(&h, &format!("{code}, disconnected"));
-        shared.cables.connect();
-        PIPELINE_STATS.lock().usb_service_reachable = false;
+        shared.cables.connect(None);
+        {
+            let mut stats = PIPELINE_STATS.lock();
+            stats.usb_service_reachable = false;
+            (stats.usb_devices, stats.usb_ipads) = (0, 0);
+        }
         *shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
     }
 }
@@ -490,13 +496,14 @@ fn stream_to_an_ipad(shared: &SharedControl) {
         stats.capture_resolution = (1920, 1080);
         stats.usb_service_reachable = true;
         stats.usb_devices = 1;
+        stats.usb_ipads = 1;
         stats.usb_link_state = "Connected".into();
     }
     let peer = PeerId::usb(7);
     let now = std::time::Instant::now();
     {
         let mut session = shared.session.lock();
-        session.handle_control(peer, 0, hello(12, [0x11; 16]), &Pc(shared), now);
+        session.handle_control(peer, 0, hello(12, TOKEN), &Pc(shared), now);
         let session_id = session.session_id().unwrap();
         session.handle_control(
             peer,
