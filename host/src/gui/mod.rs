@@ -859,6 +859,8 @@ impl AnalyzerApp {
     fn set_mirror_display(&mut self, display: String) {
         if self.settings_capture_display != CAPTURE_VIRTUAL_SENTINEL {
             self.set_capture_display(display);
+            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+            self.apply_display(running);
         } else if self.mirror_display != display {
             self.mirror_display = display;
             info!(display = %self.mirror_display, "Display for Mirror selected");
@@ -915,6 +917,12 @@ impl AnalyzerApp {
         } else {
             self.persist_settings();
         }
+        self.apply_display(running);
+    }
+
+    /// The stream shows what was chosen, on the home page or in Settings, at
+    /// once, if it is on.
+    fn apply_display(&mut self, running: bool) {
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
