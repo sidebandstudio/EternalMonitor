@@ -1476,7 +1476,7 @@ fn a_log_never_quotes_a_browser() {
     }
 }
 
-/// Settings > Troubleshooting > Listen on, moved to another network while a
+/// Settings > Advanced > Listen on, moved to another network while a
 /// browser watches on this one.
 #[cfg(debug_assertions)]
 #[test]

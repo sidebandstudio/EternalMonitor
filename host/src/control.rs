@@ -86,7 +86,7 @@ pub struct SharedControl {
     /// the moments before this process leaves). Set and read under
     /// `gpu_switch`'s lock (`capture::recovery::save_gpu_switch`).
     pub gpu_changed_here: Arc<std::sync::atomic::AtomicBool>,
-    /// The graphics cards and screens, for Settings > Troubleshooting. The
+    /// The graphics cards and screens, for Settings > Advanced. The
     /// GUI reads them on Windows when the section opens.
     pub gpu_facts: Arc<Mutex<Option<crate::gpu_preference::GpuFacts>>>,
     /// An update or a restart handing over to another copy (one at a time).

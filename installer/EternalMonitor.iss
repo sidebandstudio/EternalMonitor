@@ -167,7 +167,7 @@ korean.DisplayStatus=필요할 때 켜지는 가상 디스플레이 구성 중..
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; GroupDescription: "{cm:ShortcutsGroup}"
-; Autostart is handled inside the app (Settings -> "Start with Windows",
+; Autostart is handled inside the app (Settings -> "Open when Windows starts",
 ; which writes HKCU\Run for the signed-in user) — no installer task needed.
 
 [Files]

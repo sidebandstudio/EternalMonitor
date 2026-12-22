@@ -254,7 +254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if persisted.listen_on != eternal_host::network::ListenOn::All {
         info!(
             listen_on = persisted.listen_on.label(),
-            "Stream listens on one network (Settings > Troubleshooting)"
+            "Stream listens on one network (Settings > Advanced)"
         );
     }
     *shared.listen_on.lock() = persisted.listen_on.clone();

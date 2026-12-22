@@ -33,14 +33,14 @@ https://apps.apple.com/app/id6774838098
 2. Connect over Wi-Fi
 ---------------------
 1. Keep EternalMonitor running. Its window says "Ready for your iPad".
-   Closing the window keeps your iPad connected. Click the tray icon
-   near the clock to reopen it. Right-click to change display modes,
-   stop or restart the stream, or choose Quit to exit EternalMonitor.
+   Closing the window keeps your iPad connected. Click the EternalMonitor
+   icon next to the clock for a small window: change what the iPad shows,
+   or click Open, Disconnect or Quit.
 2. Open EternalMonitor on the iPad. The first time, it asks to find devices
    on your local network. Tap Allow.
 3. Tap your PC under "Found on this network". Or tap "Scan the code" and
    point the iPad at the code in this window. Or type the Address shown
-   in this window's Settings and tap "Connect to PC".
+   in this window's Settings, under Advanced, and tap "Connect to PC".
 4. The first time, the iPad shows "Pair with your PC". Type the six-digit
    code from this window and tap "Pair iPad". You only do this once.
    Scanning the QR code skips it.
@@ -81,6 +81,9 @@ The iPad reconnects by itself.
   to right-click.
 - Tap with three fingers to show the controls: Keyboard, settings and
   Disconnect.
+- To change the picture, open Settings in this window. "Automatic" picks the
+  best for your Wi-Fi or cable. "Sharper" makes text crisper, "Smoother"
+  makes video and games move more steadily.
 - Sound plays on the iPad when this window says "Sound on iPad" and
   "Play PC audio" is on in the iPad app's settings.
 - To stop, click "Disconnect" in this window. A cable then stays quiet until
@@ -110,12 +113,12 @@ What the iPad says, and what to do:
   network. If so, a firewall is probably blocking EternalMonitor: run
   EternalMonitor-Setup.exe again, or use a USB cable.
 - "Your PC answered, but no picture arrived": choose Mirror in this
-  window, then tap Try again on the iPad. If it already mirrors, click
-  Restart in Settings first.
+  window, then tap Try again on the iPad. If it already mirrors, open
+  Settings, click Advanced, then Restart next to Streaming first.
 - "Lost the connection to your PC": wake the PC, check EternalMonitor is
   open, then tap Try again.
 - "That looks like the pairing code, not the PC's address": type the
-  Address from this window's Settings, not the Pairing code.
+  Address from this window's Settings, under Advanced, not the Pairing code.
 - "That code didn't match. Check the PC and try again.": type the six
   digits shown in this window now.
 - "Local Network is turned off for EternalMonitor": tap Open Settings and
@@ -155,7 +158,8 @@ What this window says, and what to do:
 
 Getting help
 ------------
-In this window, open Performance and click "Copy logs". In the iPad app's
+In this window, open Settings, click Advanced, then Performance, and click
+"Copy logs". In the iPad app's
 settings, open Support, then Diagnostics, then "Export diagnostics". Send both
 with what you tried to hello@sideband.studio, or use the form on
 https://eternalmonitor.dev/download.html#feedback.
