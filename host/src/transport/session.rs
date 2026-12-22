@@ -571,6 +571,25 @@ pub trait ConfigSource {
     }
 }
 
+/// How long a device turned away without the pairing code counts as waiting
+/// for its user to type it.
+const ASKING_FOR: Duration = Duration::from_secs(180);
+/// Longest device name shown before the device has paired, in characters.
+const ASKING_NAME: usize = 40;
+
+/// A device turned away for want of the pairing code.
+struct Asking {
+    name: String,
+    device: u64,
+    at: Instant,
+}
+
+/// The name a device that hasn't paired gave itself, on one short line.
+fn shown_name(name: &str) -> String {
+    let line: String = name.chars().filter(|c| !c.is_control()).collect();
+    line.trim().chars().take(ASKING_NAME).collect()
+}
+
 pub struct Session {
     active: Option<ActiveSession>,
     /// The last session that ended, and why.
@@ -602,6 +621,9 @@ pub struct Session {
     /// Recently refused HELLO2 nonces: a retransmit is the same attempt.
     refused: std::collections::VecDeque<(u32, Instant)>,
     refusal_minute: Option<RefusalMinute>,
+    /// The last device turned away for want of the pairing code
+    /// ([`Self::asking_for_code`]).
+    asking: Option<Asking>,
     /// Wi-Fi addresses whose session ended before they answered (see
     /// [`UNANSWERED_FOR`]).
     unanswered: std::collections::VecDeque<(std::net::IpAddr, Instant)>,
@@ -632,6 +654,7 @@ impl Session {
             ended_for_liveness: None,
             refused: std::collections::VecDeque::new(),
             refusal_minute: None,
+            asking: None,
             unanswered: std::collections::VecDeque::new(),
             unanswered_media: (0, Instant::now()),
             identify_limiter: IdentifyLimiter::default(),
@@ -752,6 +775,32 @@ impl Session {
         }
         self.updating = true;
         true
+    }
+
+    /// Disconnect on the PC: the client is told by the transport's next pass
+    /// and stays away until its user connects again. The stream runs on,
+    /// ready for the next client. Whether there was one.
+    pub fn disconnect(&mut self, now: Instant) -> bool {
+        let ended = self.end_saying(ByeReason::UserDisconnect, EndReason::Stopped, now);
+        let was_connected = ended.is_some();
+        self.stopped = ended.or(self.stopped.take());
+        was_connected
+    }
+
+    /// The name of the device whose user has the pairing code to type now:
+    /// it was turned away without it in the last [`ASKING_FOR`], and hasn't
+    /// connected since.
+    pub fn asking_for_code(&self, now: Instant) -> Option<&str> {
+        self.asking
+            .as_ref()
+            .filter(|asking| now.saturating_duration_since(asking.at) < ASKING_FOR)
+            .map(|asking| asking.name.as_str())
+    }
+
+    /// The user doesn't know that device. It is shown again only if it asks
+    /// again.
+    pub fn dismiss_asking(&mut self) {
+        self.asking = None;
     }
 
     /// Ends the active session for `reason` and leaves `bye` for the
@@ -1303,6 +1352,14 @@ impl Session {
             if session.peer.same_endpoint(source) {
                 source.local_ip = source.local_ip.or(session.peer.local_ip);
             }
+        }
+
+        if self
+            .asking
+            .as_ref()
+            .is_some_and(|asking| grant.used_code || asking.device == hello.device_id)
+        {
+            self.asking = None;
         }
 
         if grant.used_code {
@@ -1979,6 +2036,13 @@ impl Session {
                 self.refused.pop_front();
             }
             self.refused.push_back((hello.client_nonce, now));
+            if status == HelloStatus::Unauthorized {
+                self.asking = Some(Asking {
+                    name: shown_name(&hello.device_name),
+                    device: hello.device_id,
+                    at: now,
+                });
+            }
         }
         let summarized = first && self.summarize_refusal(now);
         Actions {
@@ -4347,6 +4411,67 @@ mod tests {
         now: Instant,
     ) -> Actions {
         session.handle_control(peer, 0, ControlMessage::Hello2(hello), config, now)
+    }
+
+    #[test]
+    fn a_disconnect_on_the_pc_says_goodbye_and_leaves_the_stream_open() {
+        let config = pair_config(true);
+        let mut session = Session::new(10);
+        let peer = addr([192, 0, 2, 1], 50000);
+        let now = Instant::now();
+        assert!(!session.disconnect(now), "nobody to disconnect");
+        let mut hello = pair_hello(1);
+        hello.auth_token = [7; 16];
+        pair_send(&mut session, &config, peer, hello.clone(), now);
+        assert!(session.is_active());
+
+        assert!(session.disconnect(now));
+        assert!(!session.is_active());
+        let actions = session.tick(&config, false, now);
+        let (to, datagram) = actions.goodbye.expect("a goodbye");
+        assert_eq!(to, peer);
+        assert!(matches!(
+            eternal_wire::v2::control::parse_control(&datagram),
+            Ok((_, ControlMessage::Bye(ByeReason::UserDisconnect)))
+        ));
+        assert!(actions.client_lost);
+        assert_eq!(actions.ended.unwrap().reason, EndReason::Stopped);
+
+        // The next Connect on the iPad works.
+        hello.client_nonce = 2;
+        pair_send(&mut session, &config, peer, hello, now);
+        assert!(session.is_active());
+    }
+
+    #[test]
+    fn a_device_without_the_code_is_named_until_it_connects() {
+        let config = pair_config(true);
+        let mut session = Session::new(10);
+        let peer = addr([192, 0, 2, 1], 50000);
+        let now = Instant::now();
+        assert_eq!(session.asking_for_code(now), None);
+        let mut hello = pair_hello(1);
+        hello.device_name = format!("Kitchen\niPad {}", "x".repeat(60));
+        pair_send(&mut session, &config, peer, hello.clone(), now);
+        let name = session.asking_for_code(now).unwrap();
+        assert!(name.starts_with("KitcheniPad x"), "{name}");
+        assert_eq!(name.chars().count(), ASKING_NAME);
+        assert_eq!(session.asking_for_code(now + ASKING_FOR), None);
+
+        // Its lost answer's retransmit is the same attempt: once dismissed,
+        // it stays away until the user tries again.
+        session.dismiss_asking();
+        pair_send(&mut session, &config, peer, hello.clone(), now);
+        assert_eq!(session.asking_for_code(now), None);
+        hello.client_nonce = 2;
+        pair_send(&mut session, &config, peer, hello.clone(), now);
+        assert!(session.asking_for_code(now).is_some());
+
+        hello.client_nonce = 3;
+        hello.pairing_code = config.0.lock().code();
+        pair_send(&mut session, &config, peer, hello, now);
+        assert!(session.is_active());
+        assert_eq!(session.asking_for_code(now), None);
     }
 
     #[test]
