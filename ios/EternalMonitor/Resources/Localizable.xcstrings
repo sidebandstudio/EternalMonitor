@@ -20974,7 +20974,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@، Wi-Fi"
+            "value" : "%@، عبر Wi-Fi"
           }
         },
         "de" : {
@@ -21045,7 +21045,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@، Wi-Fi قوي"
+            "value" : "%@، إشارة Wi-Fi قوية"
           }
         },
         "de" : {
@@ -21116,7 +21116,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@، Wi-Fi ضعيف"
+            "value" : "%@، إشارة Wi-Fi ضعيفة"
           }
         },
         "de" : {
