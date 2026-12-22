@@ -14,11 +14,15 @@ extension XCUIApplication {
     @discardableResult
     func swipeUp(toReveal element: XCUIElement, maxSwipes: Int = 12) -> Bool {
         for _ in 0..<maxSwipes {
-            if element.exists && Self.settled(element, timeout: 3) { return true }
             let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable })
                 ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
-            let frame = list.frame
-            let back = Self.frame(of: element).map { $0.midY < frame.minY } ?? false
+            let frame = list.frame, row = Self.frame(of: element)
+            // The list goes on under the title.
+            let top = max(frame.minY, navigationBars.allElementsBoundByIndex.last.flatMap(Self.frame(of:))?.maxY ?? 0)
+            // The middle of a row that is half off the sheet can count as
+            // hittable, and a tap there closes the sheet or presses Done.
+            if let row, row.midY - 22 >= top, row.midY + 22 <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            let back = row.map { $0.midY - 22 < top } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: frame.height * (back ? 0.35 : 0.65)))
             start.press(forDuration: 0.05,
