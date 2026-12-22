@@ -1,34 +1,53 @@
-//! The Mac host's window ([`Platform::Mac`]), driven as `gui_snapshots.rs`
-//! drives the Windows one. In its own process: both set the settings folder
-//! and the shared statistics.
+//! The Mac host's window ([`Platform::Mac`]) in every state, driven as
+//! `gui_home.rs` drives the Windows one. In its own process: both set the
+//! settings folder and the shared statistics.
 #![cfg(target_os = "macos")]
 
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui;
-use eframe::egui::accesskit::Role;
+use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::{
     kittest::{By, NodeT, Queryable},
     Harness, SnapshotResults,
 };
+use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::control::{GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
-use eternal_host::settings::SettingsFile;
+use eternal_host::pairing::Pairing;
+use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::virtual_display::SecondScreenStatus;
 use eternal_wire::v2::control::{
-    ByeReason, ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
 };
 
-struct Fixture;
-impl ConfigSource for Fixture {
+#[path = "support/window.rs"]
+mod support;
+use support::nothing_is_covered;
+
+/// The window as it first opens, and the smallest it gets.
+const OPENS: Vec2 = vec2(820.0, 640.0);
+const SMALLEST: Vec2 = vec2(760.0, 560.0);
+const TOKEN: [u8; 16] = [0x22; 16];
+/// The key in the QR code: another one.
+const QR_KEY: [u8; 16] = [0x11; 16];
+const DEVICE: &str = "Test iPhone";
+const DEVICE_ID: u64 = 7;
+const SIDE: &str = "Where your device sits. Use the arrow keys.";
+const ASK_PICTURE: &str = "Your Mac can't share its screen yet";
+const ASK_CONTROL: &str = "Your device can't control this Mac yet";
+
+struct Fixture<'a>(&'a SharedControl);
+impl ConfigSource for Fixture<'_> {
     fn host_name(&self) -> String {
-        "Reference PC".into()
+        "Test Mac".into()
     }
     fn stream_config(&self) -> StreamConfig {
         StreamConfig {
@@ -41,129 +60,158 @@ impl ConfigSource for Fixture {
             bitrate_bps: 15_000_000,
         }
     }
-}
-
-fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedControl, name: &str) {
-    harness.run_steps(4);
-    mask_pairing_code(harness, shared);
-    harness.snapshot(name);
-}
-
-/// The production pairing code remains random. Only its six digits are
-/// masked; finding the node proves AccessKit exposes the host's actual code.
-fn mask_pairing_code(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedControl) {
-    let code = format!("{:06}", shared.pairing.lock().code());
-    let shown = format!("{} {}", &code[..3], &code[3..]);
-    if let Some(node) = harness.query_by_label(&shown) {
-        harness.mask(node.rect());
+    fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+        Some(&self.0.pairing)
     }
 }
 
-fn nav(harness: &mut Harness<'_, AnalyzerApp>, page: &str) {
-    harness.get_by_role_and_label(Role::Button, page).click();
-    harness.run_steps(4);
+struct Mac {
+    dir: PathBuf,
 }
 
-/// An iPhone connects over the cable and reports how it receives.
-fn connect(shared: &SharedControl) {
-    let now = Instant::now();
-    let peer = PeerId::usb(7);
-    let mut session = shared.session.lock();
-    let actions = session.handle_control(
-        peer,
-        0,
-        ControlMessage::Hello2(Hello2 {
-            proto_min: 2,
-            proto_max: 2,
-            client_nonce: 12,
-            listen_port: 9877,
-            decoder_caps: 3,
-            feature_caps: 3 | FEATURE_CHECKS_UPDATES,
-            screen_px_w: 2420,
-            screen_px_h: 1668,
-            screen_pt_w: 1210,
-            screen_pt_h: 834,
-            refresh_hz: 120,
-            device_name: "iPhone".into(),
-            device_id: 7,
-            preferred_fps: 60,
-            auth_token: [0x11; 16],
-            pairing_code: 0,
+impl Mac {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("eternal-gui-mac-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
+        // This test never touches the user's real settings.
+        std::env::set_var("APPDATA", &dir);
+        std::env::set_var("COMPUTERNAME", "Test Mac");
+        let mac = Self { dir };
+        mac.afresh();
+        mac
+    }
+
+    /// A new launch of the app on a Mac with one screen and no device known.
+    fn afresh(&self) {
+        settings().save().unwrap();
+        let mut stats = PipelineStats::new();
+        stats.listen_addr = "192.0.2.10:9876".into();
+        stats.pipeline_running = true;
+        stats.capture_resolution = (1512, 982);
+        stats.gpu_name = "Apple M1 Max".into();
+        stats.codec_name = "h264_videotoolbox".into();
+        stats.usb_service_reachable = true;
+        *PIPELINE_STATS.lock() = stats;
+    }
+}
+
+/// What the window asks for once on Windows is asked for here too, to see
+/// that it isn't on a Mac.
+fn settings() -> SettingsFile {
+    SettingsFile {
+        check_for_updates: false,
+        ask_start_on_boot: true,
+        ..Default::default()
+    }
+}
+
+fn known_device() -> SettingsFile {
+    SettingsFile {
+        last_ipad: Some(KnownIpad {
+            id: DEVICE_ID,
+            name: DEVICE.into(),
         }),
-        &Fixture,
-        now,
-    );
+        ..settings()
+    }
+}
+
+/// The Mac host as it is when the app starts.
+fn shared() -> SharedControl {
+    let shared = SharedControl::new(9876, 15_000_000);
+    shared.pairing.lock().configure(true, TOKEN);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key(QR_KEY);
+    // As main.rs leaves it on macOS.
+    shared.audio_enabled.store(false, Ordering::SeqCst);
+    shared.desk.seen(0, vec![screen(0, 1512, 982)], None);
+    shared
+}
+
+fn screen(left: i32, width: i32, height: i32) -> Screen {
+    Screen {
+        id: (0, left as u32),
+        ipad: false,
+        left,
+        top: 0,
+        width,
+        height,
+    }
+}
+
+fn cable() -> PeerId {
+    PeerId::usb(7)
+}
+
+fn wifi() -> PeerId {
+    PeerId::udp(SocketAddr::from(([192, 0, 2, 77], 50000)))
+}
+
+fn hello(nonce: u32, token: [u8; 16]) -> ControlMessage {
+    ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: nonce,
+        listen_port: 50000,
+        decoder_caps: 3,
+        feature_caps: 3 | FEATURE_CHECKS_UPDATES,
+        screen_px_w: 2420,
+        screen_px_h: 1668,
+        screen_pt_w: 1210,
+        screen_pt_h: 834,
+        refresh_hz: 120,
+        device_name: DEVICE.into(),
+        device_id: DEVICE_ID,
+        preferred_fps: 60,
+        auth_token: token,
+        pairing_code: 0,
+    })
+}
+
+/// The device tries to connect without the code, and is turned away.
+fn ask(shared: &SharedControl) {
+    let mut session = shared.session.lock();
+    let hello = hello(11, [0; 16]);
+    let actions = session.handle_control(wifi(), 0, hello, &Fixture(shared), Instant::now());
+    assert_eq!(actions.new_target, None);
+}
+
+/// The device connects, without a picture yet.
+fn connect(shared: &SharedControl, peer: PeerId, ago: Duration) {
+    let mut session = shared.session.lock();
+    let now = Instant::now() - ago;
+    let actions = session.handle_control(peer, 0, hello(12, TOKEN), &Fixture(shared), now);
     assert_eq!(actions.new_target, Some(peer));
-    let session_id = session.session_id().unwrap();
+}
+
+/// The device says it shows pictures.
+fn picture(shared: &SharedControl, peer: PeerId) {
+    let mut session = shared.session.lock();
+    let id = session.session_id().unwrap();
     session.handle_control(
         peer,
-        session_id,
+        id,
         ControlMessage::ReceiverReport(ReceiverReport {
             stream_epoch: 1,
-            highest_seq: 1200,
-            frames_complete: 1200,
-            frames_dropped: 1,
-            frags_received: 970,
-            frags_lost: 10,
-            frags_repaired: 20,
-            jitter_us: 450,
-            decode_fps_x10: 599,
-            assembler_depth: 0,
-            decode_depth: 0,
-            e2e_latency_ms_x10: 184,
+            frames_complete: 40,
+            frags_received: 900,
             rtt_ms_x10: 32,
-            nacks_sent: 10,
-            audio_packets_lost: 0,
-            audio_buffer_ms: 60,
-            pointer_shape_id: 0,
+            ..Default::default()
         }),
-        &Fixture,
-        now,
-    );
-}
-
-/// It says goodbye, as when its user taps Disconnect.
-fn disconnect(shared: &SharedControl) {
-    let mut session = shared.session.lock();
-    let session_id = session.session_id().unwrap();
-    session.handle_control(
-        PeerId::usb(7),
-        session_id,
-        ControlMessage::Bye(ByeReason::UserDisconnect),
-        &Fixture,
+        &Fixture(shared),
         Instant::now(),
     );
-    assert!(session.session_id().is_none());
 }
 
-fn pipeline_stats() -> PipelineStats {
-    let mut stats = PipelineStats::new();
-    stats.listen_addr = "192.0.2.10:9876".into();
-    stats.target_addr = "USB device 7".into();
-    stats.pipeline_running = true;
-    stats.capture_fps = 60.0;
-    stats.encode_fps = 60.0;
-    stats.transport_fps = 60.0;
-    stats.capture_resolution = (2670, 1878);
-    stats.capture_display = "Extended display".into();
-    stats.gpu_name = "Apple M1 Max".into();
-    stats.codec_name = "h264_videotoolbox".into();
-    stats.bitrate_bps = 15_000_000;
-    stats.encode_time_us = 1250;
-    stats.latency_ms = 18.4;
-    stats.bandwidth_mbps = 14.8;
-    stats.usb_service_reachable = true;
-    stats.usb_devices = 1;
-    stats.usb_link_state = "Connected".into();
-    // A fixed, plausible encode-time trace so the chart is deterministic.
-    stats.encode_time_history = (0..300)
-        .map(|i| 1.1 + 0.35 * ((i as f64) * 0.21).sin() + if i % 47 == 0 { 1.6 } else { 0.0 })
-        .collect();
-    stats
+/// A device with its second screen up, right of the Mac. Nothing here makes
+/// a real one.
+fn live(shared: &SharedControl, peer: PeerId) {
+    connect(shared, peer, Duration::ZERO);
+    picture(shared, peer);
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
 }
 
-fn window(shared: &SharedControl, size: egui::Vec2) -> Harness<'static, AnalyzerApp> {
-    let (supervisor_tx, _supervisor_rx) = std::sync::mpsc::channel();
+fn window(shared: &SharedControl, size: Vec2) -> Harness<'static, AnalyzerApp> {
+    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
     let control = GuiControl {
         shared: shared.clone(),
         supervisor_tx,
@@ -171,6 +219,7 @@ fn window(shared: &SharedControl, size: egui::Vec2) -> Harness<'static, Analyzer
     let mut window = Harness::builder()
         .with_size(size)
         .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 4.0)
         .with_theme(egui::Theme::Dark)
         .wgpu()
         .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Mac));
@@ -178,209 +227,418 @@ fn window(shared: &SharedControl, size: egui::Vec2) -> Harness<'static, Analyzer
     window
 }
 
+/// A picture of a state, which also has to speak of a Mac. The pairing code
+/// is another one every time: its digits are masked.
+fn snapshot(window: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    window.run_steps(4);
+    no_windows_wording(window, name);
+    let digits =
+        |text: &str| text.len() == 7 && text.bytes().all(|b| b == b' ' || b.is_ascii_digit());
+    let code = window
+        .query(By::new().predicate(move |node| node.value().is_some_and(|text| digits(&text))))
+        .map(|node| node.rect());
+    if let Some(code) = code {
+        window.mask(code);
+    }
+    window.snapshot(name);
+}
+
+fn shows(window: &Harness<'_, AnalyzerApp>, text: &str) -> bool {
+    window.query_by_label(text).is_some()
+}
+
+fn shows_code(window: &Harness<'_, AnalyzerApp>) -> bool {
+    window
+        .query_by_role_and_label(Role::Image, "QR code")
+        .is_some()
+}
+
+fn buttons(window: &Harness<'_, AnalyzerApp>, label: &str) -> usize {
+    window
+        .query_all_by_role_and_label(Role::Button, label)
+        .count()
+}
+
+fn press(window: &mut Harness<'_, AnalyzerApp>, button: &str) {
+    window.get_by_role_and_label(Role::Button, button).click();
+    window.run_steps(4);
+}
+
+/// One test: the windows share the settings folder and the pipeline figures.
 #[test]
 fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
-    let dir = std::env::temp_dir().join(format!("eternal-gui-mac-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
-    // This integration test never touches the user's real settings.
-    std::env::set_var("APPDATA", &dir);
-    let shared = SharedControl::new(9876, 15_000_000);
-    shared.pairing.lock().configure(true, [0x11; 16]);
-    *PIPELINE_STATS.lock() = pipeline_stats();
+    let mac = Mac::new();
     let mut results = SnapshotResults::new();
-    second_screen_switch(&shared, &mut results);
-    updates_are_off(&shared, &dir, &mut results);
-    windows_only_parts_are_left_out(&shared, &mut results);
-    std::fs::remove_dir_all(dir).unwrap();
+    a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
+    the_device_moves_where_the_user_puts_it(&mac, &mut results);
+    mirror_shows_the_main_screen(&mac, &mut results);
+    each_permission_has_one_button(&mac, &mut results);
+    a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
+    what_is_in_the_way_has_one_button(&mac, &mut results);
+    a_known_device_is_waited_for_by_name(&mac, &mut results);
+    the_other_pages_speak_of_a_mac(&mac, &mut results);
+    home_fits_in_every_language(&mac, &mut results);
+    updates_are_off(&shared(), &mac.dir, &mut results);
+    windows_only_parts_are_left_out(&shared(), &mut results);
+    std::fs::remove_dir_all(&mac.dir).unwrap();
     results.unwrap();
 }
 
-/// What only works on Windows, on a first launch and with every option open:
-/// no setup steps, tablet mode, connection check, display driver, graphics
-/// card or window drawing rows. A saved tablet mode stays off.
-fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut SnapshotResults) {
-    SettingsFile {
-        tablet_mode: true,
-        feedback_ask_done: true,
-        ..Default::default()
+fn a_new_device_goes_from_the_code_to_the_second_screen(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    let mut home = window(&shared, OPENS);
+    assert!(shows_code(&home));
+    for way in ["Scan the code", "Tap this Mac", "Plug in a cable"] {
+        assert!(shows(&home, way), "{way}");
     }
-    .save()
-    .unwrap();
-    let mut window = window(shared, egui::vec2(1040.0, 1400.0));
-    assert!(!shared.tablet_requested.load(Ordering::SeqCst));
-    let absent = |window: &Harness<'_, AnalyzerApp>, labels: &[&str]| {
-        for label in labels {
-            assert!(window.query_by_label(label).is_none(), "{label}");
-        }
-    };
-    absent(
-        &window,
-        &["Graphics tablet", "Check connection", "Skip setup"],
-    );
-    nav(&mut window, "Settings");
-    window.get_by_label("Show options").scroll_to_me();
-    window.run_steps(4);
-    window.get_by_label("Show options").click();
-    window.run_steps(4);
-    for label in ["Smaller network packets", "Listen on"] {
-        window.get_by_label(label);
+    snapshot(&mut home, "mac-first");
+
+    ask(&shared);
+    home.run_steps(4);
+    let code = format!("{:06}", shared.pairing.lock().code());
+    home.get_by_label(&format!("{} {}", &code[..3], &code[3..]));
+    snapshot(&mut home, "mac-pairing");
+
+    // The main screen's picture isn't the second screen: nothing to drag
+    // before macOS has it.
+    connect(&shared, wifi(), Duration::ZERO);
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    snapshot(&mut home, "mac-starting");
+
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+    home.run_steps(12);
+    assert!(shows(&home, "Test iPhone is your second screen"));
+    // What the Mac host can't do yet isn't offered.
+    for label in [
+        "Graphics tablet",
+        "Sound on PC",
+        "Turn upright",
+        "Text size",
+        "Not now",
+    ] {
+        assert!(!shows(&home, label), "{label}");
     }
-    absent(
-        &window,
-        &[
-            "Match the iPad's resolution",
-            "Orientation",
-            "Resolution",
-            "Run setup again",
-            "Graphics card for EternalMonitor",
-            "Window drawing",
-            "Video encoder",
-            "Encoder input",
-            "Keep running in the system tray",
-        ],
-    );
-    no_windows_wording(&mut window, "Settings, options open");
-    results.extend_harness(&mut window);
+    snapshot(&mut home, "mac-second");
+    press(&mut home, "Disconnect");
+    assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+
+    // One that takes its time says so and can be called off.
+    let shared = self::shared();
+    connect(&shared, wifi(), Duration::from_secs(8));
+    let mut home = window(&shared, OPENS);
+    assert!(shows(&home, "Adding your second screen"));
+    snapshot(&mut home, "mac-starting-late");
+    press(&mut home, "Cancel");
+    assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+    mac.afresh();
 }
 
-/// A Second screen switch, on by default, replaces
-/// the mirror / second screen choice, and the line under it says what the
-/// device shows. The switch saves `mac_second_screen`; nothing here creates
-/// a display or opens System Settings.
-fn second_screen_switch(shared: &SharedControl, results: &mut SnapshotResults) {
-    SettingsFile {
-        check_for_updates: false,
-        feedback_ask_done: true,
-        star_clicked: true,
-        ..Default::default()
+fn the_device_moves_where_the_user_puts_it(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, wifi());
+    let mut home = window(&shared, OPENS);
+    let device = home.get_by_role_and_label(Role::Slider, SIDE);
+    assert_eq!(device.value().as_deref(), Some("Right of your Mac"));
+    let from = device.rect().center();
+    let left = egui::pos2(OPENS.x - from.x, from.y);
+    home.drag_at(from);
+    home.run_steps(1);
+    home.hover_at(from - vec2(40.0, 0.0));
+    home.run_steps(1);
+    home.hover_at(left);
+    snapshot(&mut home, "mac-drag");
+    assert_eq!(
+        shared.desk.side(DEVICE_ID),
+        Side::Right,
+        "still in the hand"
+    );
+    home.drop_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(DEVICE_ID), Side::Left);
+    // Away from the pointer.
+    home.hover_at(egui::pos2(4.0, OPENS.y - 4.0));
+    snapshot(&mut home, "mac-second-left");
+
+    for (key, side, says) in [
+        (Key::ArrowUp, Side::Above, "Above your Mac"),
+        (Key::ArrowRight, Side::Right, "Right of your Mac"),
+        (Key::ArrowDown, Side::Below, "Below your Mac"),
+        (Key::ArrowLeft, Side::Left, "Left of your Mac"),
+    ] {
+        home.get_by_role_and_label(Role::Slider, SIDE).focus();
+        home.run_steps(1);
+        home.key_press(key);
+        home.run_steps(3);
+        assert_eq!(shared.desk.side(DEVICE_ID), side);
+        let device = home.get_by_role_and_label(Role::Slider, SIDE);
+        assert_eq!(device.value().as_deref(), Some(says));
     }
-    .save()
-    .unwrap();
-    *shared.capture_block.lock() = None;
+    results.extend_harness(&mut home);
+
+    // Two screens on the desk, as macOS has them, and a move it refused.
+    let shared = self::shared();
+    let mut device = screen(4072, 1210, 834);
+    device.ipad = true;
+    shared.desk.seen(
+        0,
+        vec![screen(0, 1512, 982), screen(1512, 2560, 1440), device],
+        Some(DEVICE_ID),
+    );
+    live(&shared, wifi());
+    let mut home = window(&shared, OPENS);
+    snapshot(&mut home, "mac-two-screens");
+    shared.desk.fail_for_test();
+    home.run_steps(4);
+    // Not pressed: it would open System Settings.
+    home.get_by_role_and_label(Role::Button, "Arrange it in System Settings");
+    snapshot(&mut home, "mac-not-moved");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, cable());
+    let mut home = window(&shared, OPENS);
+    assert!(shows(&home, "Connected by cable"));
+    assert!(
+        SettingsFile::load().mac_second_screen,
+        "on in a new install"
+    );
+    home.get_by_label("Mirror").click();
+    home.run_steps(4);
+    assert!(!SettingsFile::load().mac_second_screen);
     *shared.mac_second_screen.lock() = SecondScreenStatus::Off;
-    // As main.rs leaves it on macOS.
-    shared.audio_enabled.store(false, Ordering::SeqCst);
-    connect(shared);
-    let mut window = window(shared, egui::vec2(1040.0, 820.0));
-    let second_screen_on = || SettingsFile::load().mac_second_screen;
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPhone shows this screen"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    snapshot(&mut home, "mac-mirror");
 
-    assert!(second_screen_on(), "a new install starts with it on");
-    window.get_by_label("Starting the second screen");
-    assert!(window.query_by_label("Use the iPad as").is_none());
-    assert!(window.query_by_label("Stream PC audio").is_none());
-    window.get_by_label("Sound isn't available on Mac yet. Your device gets the picture only.");
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert!(SettingsFile::load().mac_second_screen);
+    assert!(shows(&home, "Adding your second screen"));
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
 
-    *shared.mac_second_screen.lock() = SecondScreenStatus::Mirroring;
-    window.run_steps(4);
-    window.get_by_label("Mirroring your main display (no device connected)");
-    *shared.mac_second_screen.lock() = SecondScreenStatus::NotCapturable(7);
-    window.run_steps(4);
-    window.get_by_label("Mirroring: macOS didn't list the new display yet");
-    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(7);
-    window.run_steps(4);
-    window.get_by_label("Second screen: on the iPhone (2670×1878)");
-    window.get_by_label_contains("Second screen  ·  2670 × 1878");
-    snapshot(&mut window, shared, "mac-second-screen");
+/// Each permission macOS still wants is one sentence with one button, gone
+/// by itself once it is given. Not pressed here: it would open System
+/// Settings.
+fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    let mut home = window(&shared, OPENS);
+    let open = "Open System Settings";
+    assert_eq!(buttons(&home, open), 0);
 
-    // Each permission macOS still wants is one sentence with one button,
-    // gone by itself once it is given. Not clicked here: it would open
-    // System Settings.
-    let settings_buttons = |window: &Harness<'_, AnalyzerApp>| {
-        window
-            .query_all_by_role_and_label(Role::Button, "Open System Settings")
-            .count()
-    };
-    const CONTROL: &str =
-        "Turn on Accessibility for EternalMonitor so your device can control this Mac.";
-    const PICTURE: &str =
-        "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.";
-    assert_eq!(settings_buttons(&window), 0);
+    // Without touch and the keyboard the picture still works: the code stays.
     *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
-    window.run_steps(4);
-    window.get_by_label(CONTROL);
-    window.get_by_label("Second screen: on the iPhone (2670×1878)");
-    assert_eq!(settings_buttons(&window), 1);
-    snapshot(&mut window, shared, "mac-accessibility-off");
+    home.run_steps(4);
+    assert!(shows(&home, ASK_CONTROL) && shows_code(&home));
+    assert_eq!(buttons(&home, open), 1);
+    snapshot(&mut home, "mac-accessibility-off");
 
     // Without the picture too, only the picture is asked for.
     *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
-    window.run_steps(4);
-    window.get_by_label(PICTURE);
-    assert!(window.query_by_label(CONTROL).is_none());
-    assert_eq!(settings_buttons(&window), 1);
-    window.get_by_label("Streaming to iPhone is paused");
-    window.get_by_label("Your Mac can't share its screen yet");
-    assert!(window.query_by_label_contains("message above").is_none());
-    snapshot(&mut window, shared, "mac-screen-recording-off");
+    home.run_steps(4);
+    assert!(shows(&home, ASK_PICTURE) && !shows_code(&home));
+    assert!(!shows(&home, ASK_CONTROL));
+    assert_eq!(buttons(&home, open), 1);
+    snapshot(&mut home, "mac-screen-recording-off");
+
+    // A device that connects meanwhile is named, and shows no screen.
+    connect(&shared, wifi(), Duration::ZERO);
+    home.run_steps(4);
+    assert!(shows(&home, DEVICE) && shows(&home, ASK_PICTURE));
+    assert!(!shows(&home, "Test iPhone is your second screen"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    assert_eq!(buttons(&home, open), 1);
+    snapshot(&mut home, "mac-screen-recording-off-connected");
+
     *shared.capture_block.lock() = None;
+    picture(&shared, wifi());
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+    home.run_steps(8);
+    assert!(shows(&home, "Test iPhone is your second screen"));
+    assert!(shows(&home, ASK_CONTROL) && !shows(&home, ASK_PICTURE));
+    snapshot(&mut home, "mac-accessibility-off-connected");
+
     *shared.input_blocked.lock() = Some(InputBlocked::ScreenLocked);
-    window.run_steps(4);
-    assert_eq!(settings_buttons(&window), 0, "a locked Mac needs nothing");
-    *shared.input_blocked.lock() = None;
+    home.run_steps(4);
+    assert_eq!(buttons(&home, open), 0, "a locked Mac needs nothing");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
 
-    window
-        .get_by_role_and_label(Role::CheckBox, "Second screen")
-        .click();
-    window.run_steps(4);
-    assert!(!second_screen_on(), "the switch saved the setting");
-    window.get_by_label("Off. Your device shows this Mac's main display.");
+fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, wifi());
+    // It keeps asking macOS for this one by itself.
+    *shared.mac_second_screen.lock() = SecondScreenStatus::NotCapturable(9);
+    let mut home = window(&shared, OPENS);
+    assert!(shows(&home, "Mirroring for now"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+    snapshot(&mut home, "mac-second-not-shared");
 
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Unavailable("refused".into());
+    home.run_steps(4);
+    assert!(shows(&home, "The second screen didn't start"));
+    home.get_by_role_and_label(Role::Button, "Try again");
+    snapshot(&mut home, "mac-second-failed");
+    press(&mut home, "What happened");
+    snapshot(&mut home, "mac-second-failed-explained");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
+    use eternal_host::startup::port;
+    let mut state = |name: &str, says: &str, button: &str| {
+        let mut home = window(&shared(), OPENS);
+        assert!(shows(&home, says), "{name}: {says}");
+        assert_eq!(buttons(&home, button), 1, "{name}");
+        assert!(!shows_code(&home), "{name}: a code that leads nowhere");
+        snapshot(&mut home, name);
+        results.extend_harness(&mut home);
+    };
+
+    PIPELINE_STATS.lock().pipeline_running = false;
+    let off = "Click Start streaming so your iPhone or iPad can connect.";
+    state("mac-off", off, "Start streaming");
+
+    let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let held = holder.local_addr().unwrap().port();
+    assert!(!port::check(held));
+    state(
+        "mac-port-taken",
+        "Another program is in the way",
+        "Try again",
+    );
+    drop(holder);
+    assert!(port::check(held));
+
+    mac.afresh();
+    PIPELINE_STATS.lock().listen_addr = "unknown:9876".into();
+    let offline = "This Mac isn't on a network";
+    state("mac-offline", offline, "Open network settings");
+    mac.afresh();
+
+    // A cable that isn't used is named, with nothing to repair on a Mac.
+    let shared = shared();
+    live(&shared, wifi());
+    PIPELINE_STATS.lock().usb_devices = 1;
+    PIPELINE_STATS.lock().usb_ipads = 1;
+    let mut home = window(&shared, OPENS);
+    home.run_steps(24);
+    assert!(shows(
+        &home,
+        "The cable is plugged in, but you're still on Wi-Fi."
+    ));
+    assert!(!shows(&home, "Use the cable"));
+    snapshot(&mut home, "mac-cable-unused");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+fn a_known_device_is_waited_for_by_name(mac: &Mac, results: &mut SnapshotResults) {
+    known_device().save().unwrap();
+    let shared = shared();
+    let mut home = window(&shared, OPENS);
+    assert!(shows(&home, "Ready when you are") && !shows_code(&home));
+    snapshot(&mut home, "mac-back");
+    press(&mut home, "Connect another device");
+    assert!(shows_code(&home));
+    no_windows_wording(&mut home, "another device");
+    press(&mut home, "Back to Test iPhone");
+
+    // One on a cable waits for the user once they disconnect it here.
+    shared.cables.plug_in_for_test(7);
+    live(&shared, cable());
+    home.run_steps(4);
+    press(&mut home, "Disconnect");
+    assert!(shows(&home, "Test iPhone is disconnected"));
+    snapshot(&mut home, "mac-disconnected");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+/// Settings, Performance and the feedback form, with a device connected.
+fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, cable());
+    let mut window = window(&shared, OPENS);
+    press(&mut window, "Settings");
     // Settings can't turn the test tone on: the switch is disabled, and
     // clicking it changes nothing.
-    nav(&mut window, "Settings");
     window.get_by_label("Sound isn't available on Mac yet. Your device gets the picture only.");
     let audio = window.get_by_role_and_label(Role::CheckBox, "Stream Mac audio");
     assert!(audio.accesskit_node().is_disabled());
     audio.click();
     window.run_steps(4);
     assert!(!shared.audio_enabled.load(Ordering::SeqCst));
-    no_windows_wording(&mut window, "Settings");
-    window.get_by_role_and_label(Role::Button, "Forget all devices");
-    assert!(window
-        .query_by_label("How the iPad shows your PC")
-        .is_none());
-    snapshot(&mut window, shared, "mac-settings");
+    snapshot(&mut window, "mac-settings");
+    press(&mut window, "Performance");
+    no_windows_wording(&mut window, "Performance");
+    press(&mut window, "Back");
     window.get_by_label("Source code").scroll_to_me();
     window.run_steps(4);
     no_windows_wording(&mut window, "Settings, scrolled down");
-
-    nav(&mut window, "Performance");
-    no_windows_wording(&mut window, "Performance");
-
-    // Stream, with the device gone: the empty states and the QR dialog.
-    nav(&mut window, "Stream");
-    disconnect(shared);
-    PIPELINE_STATS.lock().usb_link_state = "Waiting for an iPad".into();
-    window.run_steps(4);
-    window.get_by_label("Plug in your iPhone or iPad to connect over USB.");
-    window.get_by_label("Connect an iPhone or iPad");
-    window.get_by_label("Connected device");
-    window.get_by_label("Waiting for your iPhone or iPad");
-    no_windows_wording(&mut window, "Stream, waiting");
-    snapshot(&mut window, shared, "mac-stream-waiting");
-    window
-        .get_by_role_and_label(Role::Button, "QR code")
-        .click();
-    window.run_steps(4);
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
-    window.run_steps(4);
-    no_windows_wording(&mut window, "QR code");
-    window.get_by_label("Done").click();
-    window.run_steps(4);
-
-    window
-        .get_by_role_and_label(Role::Button, "Send feedback")
-        .click();
-    window.run_steps(4);
+    press(&mut window, "Back");
+    press(&mut window, "Help");
+    // It checks Windows Firewall, Apple Devices and the display driver.
+    assert!(!shows(&window, "Check connection"));
+    press(&mut window, "Send feedback");
     window.get_by_role_and_label(Role::CheckBox, "Include app and Mac details");
     no_windows_wording(&mut window, "Send feedback");
     results.extend_harness(&mut window);
+    mac.afresh();
+}
+
+/// The home page at its smallest in every language, with the most it says:
+/// every text and button is inside the window's width, and none is under
+/// another. German is the longest and Arabic reads the other way.
+fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
+    use eternal_host::i18n::Lang;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        SettingsFile {
+            language: Some(code.into()),
+            ..settings()
+        }
+        .save()
+        .unwrap();
+        let shared = shared();
+        *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+        let mut home = window(&shared, SMALLEST);
+        let mut fits = |home: &mut Harness<'_, AnalyzerApp>, state: &str| {
+            home.run_steps(6);
+            nothing_is_covered(home, SMALLEST.x, &format!("{code}, {state}"));
+            if [Lang::De, Lang::Ar].contains(&lang) {
+                home.snapshot(format!("mac-lang-{code}-{state}"));
+            }
+        };
+        fits(&mut home, "waiting");
+        *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+        connect(&shared, wifi(), Duration::ZERO);
+        fits(&mut home, "screen-recording-off");
+        *shared.capture_block.lock() = None;
+        picture(&shared, wifi());
+        *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+        fits(&mut home, "second");
+        results.extend_harness(&mut home);
+    }
+    mac.afresh();
 }
 
 /// The Mac host has no updates yet: its window never checks, offers or
 /// installs one, even with automatic checks on and a newer version cached,
 /// and a version mismatch only says which side is older.
-fn updates_are_off(shared: &SharedControl, dir: &std::path::Path, results: &mut SnapshotResults) {
+fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotResults) {
     SettingsFile {
         check_for_updates: true,
         feedback_ask_done: true,
@@ -434,7 +692,7 @@ fn updates_are_off(shared: &SharedControl, dir: &std::path::Path, results: &mut 
         "the update state was read or written"
     );
 
-    nav(&mut window, "Settings");
+    press(&mut window, "Settings");
     window
         .get_by_label("This Mac doesn't update itself yet. Ask for a new build to update it.")
         .scroll_to_me();
@@ -449,7 +707,7 @@ fn updates_are_off(shared: &SharedControl, dir: &std::path::Path, results: &mut 
     }
 
     // This Mac is older than the app: it says so, with nothing to download.
-    nav(&mut window, "Stream");
+    press(&mut window, "Back");
     eternal_host::updates::note_ipad_protocol(3, 3);
     assert_eq!(
         eternal_host::updates::recent_mismatch(),
@@ -467,7 +725,7 @@ fn updates_are_off(shared: &SharedControl, dir: &std::path::Path, results: &mut 
     ] {
         assert!(window.query_by_label(offer).is_none(), "{offer}");
     }
-    snapshot(&mut window, shared, "mac-version-mismatch");
+    snapshot(&mut window, "mac-version-mismatch");
     window.get_by_role_and_label(Role::Button, "OK").click();
     window.run_steps(4);
     assert!(window
@@ -481,7 +739,55 @@ fn updates_are_off(shared: &SharedControl, dir: &std::path::Path, results: &mut 
     window.get_by_role_and_label(Role::Button, "OK").click();
     window.run_steps(4);
     assert_eq!(eternal_host::updates::recent_mismatch(), None);
-    no_windows_wording(&mut window, "Stream, after a mismatch");
+    no_windows_wording(&mut window, "home, after a mismatch");
+    results.extend_harness(&mut window);
+}
+
+/// What only works on Windows, on a first launch and with every option open:
+/// no setup steps, tablet mode, connection check, display driver, graphics
+/// card or window drawing rows. A saved tablet mode stays off.
+fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut SnapshotResults) {
+    SettingsFile {
+        tablet_mode: true,
+        feedback_ask_done: true,
+        ..Default::default()
+    }
+    .save()
+    .unwrap();
+    let mut window = window(shared, egui::vec2(1040.0, 1400.0));
+    assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+    let absent = |window: &Harness<'_, AnalyzerApp>, labels: &[&str]| {
+        for label in labels {
+            assert!(window.query_by_label(label).is_none(), "{label}");
+        }
+    };
+    absent(
+        &window,
+        &["Graphics tablet", "Check connection", "Skip setup"],
+    );
+    press(&mut window, "Settings");
+    window.get_by_label("Show options").scroll_to_me();
+    window.run_steps(4);
+    window.get_by_label("Show options").click();
+    window.run_steps(4);
+    for label in ["Smaller network packets", "Listen on"] {
+        window.get_by_label(label);
+    }
+    absent(
+        &window,
+        &[
+            "Match the iPad's resolution",
+            "Orientation",
+            "Resolution",
+            "Run setup again",
+            "Graphics card for EternalMonitor",
+            "Window drawing",
+            "Video encoder",
+            "Encoder input",
+            "Keep running in the system tray",
+        ],
+    );
+    no_windows_wording(&mut window, "Settings, options open");
     results.extend_harness(&mut window);
 }
 

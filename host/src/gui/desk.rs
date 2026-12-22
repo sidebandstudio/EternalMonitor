@@ -1,5 +1,5 @@
 //! The picture at the top of the home page: the PC's screens and the iPad,
-//! as they stand in Windows' display arrangement. The user drags the iPad,
+//! as they stand in Windows' or macOS' display arrangement. The user drags the iPad,
 //! or moves it with the arrow keys, to the side where it stands.
 //!
 //! Everything is placed on a [`CANVAS`] and drawn scaled to the window, and
@@ -16,6 +16,7 @@ use qrcode::{Color as QrModule, QrCode};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot};
+use super::Platform;
 use crate::arrangement::{nearest_side, Screen, Side};
 use crate::i18n::tr;
 
@@ -51,6 +52,7 @@ pub(super) enum Shows<'a> {
 }
 
 pub(super) struct Desk<'a> {
+    pub platform: Platform,
     pub screens: &'a [Screen],
     pub pc: &'a str,
     pub ipad: &'a str,
@@ -594,21 +596,24 @@ fn moved_by_user(
     (None, put.filter(|put| *put != side))
 }
 
-pub(super) fn side_name(side: Side) -> &'static str {
+fn side_name(platform: Platform, side: Side) -> &'static str {
     match side {
-        Side::Left => tr("Left of your PC"),
-        Side::Right => tr("Right of your PC"),
-        Side::Above => tr("Above your PC"),
-        Side::Below => tr("Below your PC"),
+        Side::Left => platform.says(tr("Left of your PC"), tr("Left of your Mac")),
+        Side::Right => platform.says(tr("Right of your PC"), tr("Right of your Mac")),
+        Side::Above => platform.says(tr("Above your PC"), tr("Above your Mac")),
+        Side::Below => platform.says(tr("Below your PC"), tr("Below your Mac")),
     }
 }
 
 /// For a screen reader the iPad is a slider whose value is its side.
 fn describe(response: &Response, desk: &Desk<'_>) {
-    let label = tr("Where your iPad sits. Use the arrow keys.");
+    let label = desk.platform.says(
+        tr("Where your iPad sits. Use the arrow keys."),
+        tr("Where your device sits. Use the arrow keys."),
+    );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, label));
     widgets::automation_id(response, label);
-    let side = side_name(desk.side);
+    let side = side_name(desk.platform, desk.side);
     let spoken = crate::i18n::automation(side).map_or(side.to_string(), |names| names.name);
     response.ctx.accesskit_node_builder(response.id, |node| {
         node.set_value(spoken);

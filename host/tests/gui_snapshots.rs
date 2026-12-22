@@ -166,6 +166,8 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
     // This integration test never touches the user's real settings.
     std::env::set_var("APPDATA", &dir);
+    // No name of its own: the pictures say "This PC".
+    std::env::set_var("COMPUTERNAME", "");
     // The popup's quiet period after an iPad leaves, shortened from 20 s.
     std::env::set_var("ETERNAL_UPDATE_POPUP_QUIET_MS", POPUP_QUIET_MS.to_string());
     start_popup_clock();

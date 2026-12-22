@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Frame, Margin, Stroke};
 
 use super::icons::Icon;
+use super::mac_permission::Permission;
 use super::notices::{
     apple_devices_action, firewall_fix_action, firewall_fix_offered, firewall_notice,
     usb_cable_notice, INSTALLER_URL,
@@ -15,7 +16,10 @@ use super::notices::{
 use super::port_notice::{mac_port_notice_text, port_notice_text};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{open_windows_page, AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot, StreamState};
+use super::{
+    open_system_settings, open_windows_page, AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot,
+    StreamState,
+};
 use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
 use crate::i18n::tr;
@@ -241,8 +245,10 @@ pub(super) enum Action {
     Start,
     /// Look at the port again now.
     Retry,
-    /// Windows' network settings.
+    /// The network settings.
     Network,
+    /// macOS' page for this permission.
+    Permission(Permission),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -505,8 +511,9 @@ pub(super) struct InTheWay {
     pub title: String,
     pub body: String,
     pub action: Action,
-    /// Wi-Fi works meanwhile: only the cable waits for this.
-    pub cable_only: bool,
+    /// An iPad can connect meanwhile: only the cable waits for this, or, on
+    /// a Mac, touch and the keyboard.
+    pub still_connects: bool,
 }
 
 /// What is on the cables: see [`crate::stats::PipelineStats::usb_devices`].
@@ -558,7 +565,7 @@ fn in_the_way(
         title: title.into(),
         body: body.into(),
         action: row.action,
-        cable_only: false,
+        still_connects: false,
     };
     Some(match row.action {
         Action::Start => way(
@@ -590,14 +597,64 @@ fn in_the_way(
             firewall_notice(report, cables.reachable)?,
         ),
         Action::Apple(installed) => InTheWay {
-            cable_only: !wrong(&network) && !wrong(&firewall),
+            still_connects: !wrong(&network) && !wrong(&firewall),
             ..way(
                 tr("The cable isn't ready"),
                 usb_cable_notice(cables.reachable, cables.devices, installed, false)?,
             )
         },
-        Action::None | Action::Installer => return None,
+        Action::None | Action::Installer | Action::Permission(_) => return None,
     })
+}
+
+/// [`in_the_way`] on a Mac: no firewall, driver or app of Apple's stands
+/// between, but macOS may still want a permission. `cabled`: an iPhone or
+/// iPad is on a cable, which works without a network.
+fn mac_in_the_way(
+    stream: StreamState,
+    online: bool,
+    port: Option<(String, String)>,
+    permission: Option<Permission>,
+    cabled: bool,
+) -> Option<InTheWay> {
+    let way = |status, title: &str, body: &str, action| {
+        Some(InTheWay {
+            status,
+            title: title.into(),
+            body: body.into(),
+            action,
+            still_connects: false,
+        })
+    };
+    match stream {
+        StreamState::Off => {
+            return way(
+                tr("Streaming is off"),
+                tr("Streaming is off"),
+                tr("Click Start streaming so your iPhone or iPad can connect."),
+                Action::Start,
+            )
+        }
+        StreamState::WaitingForPort => {
+            let (title, body) = port?;
+            return way(tr("Something is in the way"), &title, &body, Action::Retry);
+        }
+        StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => return None,
+        StreamState::Ready | StreamState::Streaming | StreamState::Paused => {}
+    }
+    if permission != Some(Permission::ScreenRecording) && !online {
+        return way(
+            tr("No network"),
+            tr("This Mac isn't on a network"),
+            if cabled {
+                tr("Your cable works without one: open EternalMonitor on your iPhone or iPad.")
+            } else {
+                tr("Connect it to Wi-Fi or Ethernet, or plug your iPhone or iPad in with a cable.")
+            },
+            Action::Network,
+        );
+    }
+    permission.map(Permission::in_the_way)
 }
 
 fn summary(rows: &[Row]) -> String {
@@ -622,16 +679,24 @@ impl AnalyzerApp {
         if client.peer.is_some() {
             return None;
         }
-        let way = in_the_way(
-            StreamState::of(snap, client),
-            snap.online(),
-            crate::startup::port::held().and_then(|held| match self.platform {
-                Platform::Windows => port_notice_text(&held),
-                Platform::Mac => mac_port_notice_text(&held),
-            }),
-            firewall::latest().as_ref(),
-            Cables::of(snap),
-        );
+        let stream = StreamState::of(snap, client);
+        let held = crate::startup::port::held();
+        let way = match self.platform {
+            Platform::Windows => in_the_way(
+                stream,
+                snap.online(),
+                held.as_ref().and_then(port_notice_text),
+                firewall::latest().as_ref(),
+                Cables::of(snap),
+            ),
+            Platform::Mac => mac_in_the_way(
+                stream,
+                snap.online(),
+                held.as_ref().and_then(mac_port_notice_text),
+                client.permission,
+                snap.usb_ipads > 0,
+            ),
+        };
         // One click brings a disconnected iPad back over its cable.
         way.filter(|way| {
             matches!(way.action, Action::Start | Action::Retry) || !self.disconnected(snap)
@@ -677,7 +742,17 @@ impl AnalyzerApp {
             }
             Action::Network => {
                 if button(ui, tr("Open network settings")) {
-                    open_windows_page("ms-settings:network");
+                    match self.platform {
+                        Platform::Windows => open_windows_page("ms-settings:network"),
+                        Platform::Mac => {
+                            open_system_settings("com.apple.Network-Settings.extension")
+                        }
+                    }
+                }
+            }
+            Action::Permission(permission) => {
+                if button(ui, tr("Open System Settings")) {
+                    permission.open_settings();
                 }
             }
         }
@@ -1063,13 +1138,13 @@ mod tests {
             assert_eq!(in_the_way(busy, true, None, None, fine), None);
         }
         let off = in_the_way(StreamState::Off, true, None, None, fine).unwrap();
-        assert_eq!((off.action, off.cable_only), (Action::Start, false));
+        assert_eq!((off.action, off.still_connects), (Action::Start, false));
         assert_eq!(ready(false, fine).unwrap().action, Action::Network);
         // A phone or iPad on the cable without Apple Devices: Wi-Fi works.
         for ipads in [0, 1] {
             let cable = ready(true, cables(false, 1, ipads)).unwrap();
             assert_eq!(
-                (cable.action, cable.cable_only),
+                (cable.action, cable.still_connects),
                 (Action::Apple(true), true)
             );
         }
@@ -1078,7 +1153,7 @@ mod tests {
         // then nothing says that Wi-Fi works meanwhile.
         let cable = ready(false, cables(false, 1, 1)).unwrap();
         assert_eq!(
-            (cable.action, cable.cable_only),
+            (cable.action, cable.still_connects),
             (Action::Apple(true), false)
         );
         let off = in_the_way(StreamState::Off, true, None, None, cables(false, 1, 1)).unwrap();
@@ -1096,6 +1171,43 @@ mod tests {
         assert_eq!(waiting(None), None);
         let held = waiting(Some(("Title".into(), "Body".into()))).unwrap();
         assert_eq!((held.title.as_str(), held.action), ("Title", Action::Retry));
+    }
+
+    /// The stream first, then the picture, the network, and touch last: the
+    /// code stays while only that is missing.
+    #[test]
+    fn a_mac_names_one_thing_at_a_time() {
+        use Permission::{Accessibility, ScreenRecording};
+        let way = |stream, online, permission| {
+            mac_in_the_way(stream, online, None, permission, false)
+                .map(|way| (way.action, way.still_connects))
+        };
+        let ready = StreamState::Ready;
+        assert_eq!(way(ready, true, None), None);
+        assert_eq!(way(StreamState::Starting, false, None), None);
+        assert_eq!(
+            way(StreamState::Off, false, Some(ScreenRecording)),
+            Some((Action::Start, false))
+        );
+        assert_eq!(
+            way(ready, false, Some(ScreenRecording)),
+            Some((Action::Permission(ScreenRecording), false))
+        );
+        assert_eq!(
+            way(ready, false, Some(Accessibility)),
+            Some((Action::Network, false))
+        );
+        assert_eq!(
+            way(ready, true, Some(Accessibility)),
+            Some((Action::Permission(Accessibility), true))
+        );
+        // Nobody is told to plug in a cable that is in and works.
+        let offline = |cabled| mac_in_the_way(ready, false, None, None, cabled).unwrap();
+        assert_ne!(offline(true).body, offline(false).body);
+        let held = Some(("Title".into(), "Body".into()));
+        let port = |port| mac_in_the_way(StreamState::WaitingForPort, true, port, None, false);
+        assert_eq!(port(None), None);
+        assert_eq!(port(held).unwrap().action, Action::Retry);
     }
 
     #[test]

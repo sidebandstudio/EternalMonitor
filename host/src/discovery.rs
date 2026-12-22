@@ -324,6 +324,7 @@ pub fn hostname() -> Option<String> {
         .ok()
         .or_else(|| std::env::var("HOSTNAME").ok())
         .or_else(system_hostname)
+        .filter(|name| !name.is_empty())
 }
 
 /// The system's host name, without `.local`. A Mac app's environment has no

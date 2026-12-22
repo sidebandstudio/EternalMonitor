@@ -25,7 +25,7 @@
 //! or iPad where the Windows window says PC and iPad ([`Platform::says`]).
 //! The home page is the same, without Graphics tablet, sound, turning and
 //! text size, and what is in the way there may be a permission
-//! (`mac_permission`). It leaves out what only works on Windows: the
+//! ([`mac_permission`]). It leaves out what only works on Windows: the
 //! display driver's choices, the graphics card and window drawing rows, the
 //! connection check, starting with Windows and the tray. It has no updates
 //! (`Updater::off`): no checks, banners or popup, and a version mismatch
@@ -38,6 +38,7 @@ mod feedback_panel;
 mod fonts;
 mod home;
 mod icons;
+mod mac_permission;
 mod notices;
 mod page_performance;
 mod page_settings;
@@ -79,6 +80,7 @@ use crate::troubleshooting::{Overrides, WindowDrawing};
 use eternal_wire::v2::control::ReceiverReport;
 
 use icons::Icon;
+use mac_permission::Permission;
 use theme::*;
 
 /// Which host the window is for. Chosen at run time rather than by `cfg`,
@@ -219,17 +221,25 @@ struct ClientSnapshot {
     report: Option<ReceiverReport>,
     /// Why Windows is withholding the screen from it, if it is.
     capture_block: Option<CaptureBlock>,
+    /// What macOS still wants from the user first, if anything.
+    permission: Option<Permission>,
 }
 
 impl ClientSnapshot {
     fn take(control: &GuiControl) -> Self {
+        let capture_block = *control.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        let permission = Permission::missing(capture_block, *control.shared.input_blocked.lock());
+        #[cfg(not(target_os = "macos"))]
+        let permission = None;
         let session = control.shared.session.lock();
         Self {
             info: session.client_info(),
             peer: session.peer(),
             session_id: session.session_id(),
             report: session.last_report(),
-            capture_block: *control.shared.capture_block.lock(),
+            capture_block,
+            permission,
         }
     }
 
@@ -1795,6 +1805,10 @@ impl AnalyzerApp {
         egui::Popup::menu(&button).gap(4.0).show(|ui| {
             ui.set_min_width(190.0);
             for (label, check) in [(tr("Check connection"), true), (tr("Send feedback"), false)] {
+                // It checks Windows Firewall, Apple Devices and the driver.
+                if check && self.platform == Platform::Mac {
+                    continue;
+                }
                 let item =
                     ui.add(egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0)));
                 widgets::automation_id(&item, label);
@@ -2023,7 +2037,24 @@ fn open_windows_page(page: &str) {
     let _ = page;
 }
 
-/// "Animation effects" is off in Windows' settings.
+/// Opens a page of macOS' System Settings, by its address.
+fn open_system_settings(pane: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        info!(pane, "Opening System Settings");
+        if let Err(error) = std::process::Command::new("/usr/bin/open")
+            .arg(format!("x-apple.systempreferences:{pane}"))
+            .spawn()
+        {
+            warn!(%error, "Could not open System Settings");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pane;
+}
+
+/// "Animation effects" is off in Windows' settings, or "Reduce motion" on in
+/// macOS'.
 fn reduced_motion() -> bool {
     #[cfg(windows)]
     {
@@ -2042,8 +2073,27 @@ fn reduced_motion() -> bool {
         };
         read.is_ok() && !animates.as_bool()
     }
+    #[cfg(target_os = "macos")]
+    if mac_reduces_motion() {
+        return true;
+    }
     #[cfg(not(windows))]
     std::env::var_os("ETERNAL_REDUCED_MOTION").is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn mac_reduces_motion() -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    let Some(class) = AnyClass::get(c"NSWorkspace") else {
+        return false;
+    };
+    // SAFETY: both have been there with these types since macOS 10.12, and
+    // the window asks on the main thread.
+    unsafe {
+        let workspace: Retained<AnyObject> = objc2::msg_send![class, sharedWorkspace];
+        objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
+    }
 }
 
 /// Whether the window may turn audio on. The Mac host has no audio

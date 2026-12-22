@@ -13,6 +13,8 @@ use crate::encoder::{NvidiaDriverUpdate, NVENC_MIN_DRIVER};
 use crate::i18n::tr;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::VddProblem;
+#[cfg(target_os = "macos")]
+use crate::virtual_display::SecondScreenStatus;
 
 impl AnalyzerApp {
     /// Restart and fault notices, most urgent first. What keeps an iPad from
@@ -165,6 +167,10 @@ impl AnalyzerApp {
     /// Why the second screen the user asked for isn't there, so the iPad
     /// mirrors the main one.
     pub(super) fn second_screen_problem(&self) -> Option<SecondScreenNotice> {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            return mac_second_screen_notice(&self.control.shared.mac_second_screen.lock());
+        }
         let (_, status, health, problem) = self.problems();
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);
         let mut notice = second_screen_notice(status, health, problem, failure)?;
@@ -658,6 +664,29 @@ pub(super) fn second_screen_notice(
         ),
         _ => None,
     }
+}
+
+/// The same on a Mac, which has no driver to repair.
+#[cfg(target_os = "macos")]
+fn mac_second_screen_notice(status: &SecondScreenStatus) -> Option<SecondScreenNotice> {
+    let (body, retry) = match status {
+        SecondScreenStatus::NotCapturable(_) => (
+            tr("macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself."),
+            false,
+        ),
+        SecondScreenStatus::Unavailable(_) => (
+            tr("macOS couldn't add the second screen. If it keeps happening, restart the Mac."),
+            true,
+        ),
+        SecondScreenStatus::Off | SecondScreenStatus::Mirroring | SecondScreenStatus::Active(_) => {
+            return None
+        }
+    };
+    Some(SecondScreenNotice {
+        body: body.into(),
+        retry,
+        installer: false,
+    })
 }
 
 /// Say that the host tries the second screen again by itself, after a

@@ -417,6 +417,7 @@ fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
         session_id: None,
         report: None,
         capture_block: Some(CaptureBlock::UnsupportedOnThisGpu),
+        permission: None,
     };
     // Capture retries this forever while heartbeats stay current.
     assert!(StreamState::of(&snap, &client) == StreamState::Paused);
@@ -989,6 +990,7 @@ fn feedback_details_leave_out_names_and_addresses() {
         session_id: Some(3),
         report: None,
         capture_block: None,
+        permission: None,
     };
     let details =
         super::feedback_panel::details(Platform::Windows, super::ScreenMode::Second, &client);
@@ -1032,6 +1034,7 @@ fn feedback_details_leave_out_names_and_addresses() {
             session_id: None,
             report: None,
             capture_block: None,
+            permission: None,
         },
     );
     assert!(body(Kind::Idea, "", Some(&idle)).contains("Setup: Mirror, no iPad connected"));
