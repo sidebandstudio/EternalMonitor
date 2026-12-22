@@ -28,7 +28,8 @@ app_pids() {
 }
 
 latest_log() {
-  ls -t "$data"/logs/*.log 2>/dev/null | head -1
+  local logs=("$data"/logs/*.log(Nom))
+  print -r -- ${logs[1]:-}
 }
 
 show_status() {
