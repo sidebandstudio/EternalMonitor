@@ -273,9 +273,7 @@ pub(crate) fn placing_second_screen() -> bool {
 /// process exit.
 pub fn release_at_quit() {
     if let Some(Some(owner)) = OWNER.get() {
-        if let Err(error) = owner.release() {
-            warn!(%error, "The second-screen display did not go away at quit");
-        }
+        owner.release_at_quit();
     }
 }
 

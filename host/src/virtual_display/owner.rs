@@ -251,9 +251,17 @@ impl DisplayOwner {
         let _ = self.requests.send(Request::Arrange { desk });
     }
 
-    /// Removes the display now: the host is quitting.
+    /// Removes the display now, and says whether it is gone.
     pub fn release(&self) -> Result<(), DisplayError> {
         self.ask(|reply| Request::Release { reply })
+    }
+
+    /// Removes the display while the host quits. Returns at once: macOS
+    /// tells a program that a display is gone through its main thread, and
+    /// that is the one quitting. Waiting there would last until the timeout.
+    pub fn release_at_quit(&self) {
+        let (reply, _) = mpsc::channel();
+        let _ = self.requests.send(Request::Release { reply });
     }
 }
 
@@ -386,6 +394,29 @@ mod tests {
         let history: Vec<_> = ops.try_iter().collect();
         assert_eq!(history.len(), 2, "one create, one remove: {history:?}");
         assert_eq!(history[1], Op::Remove(first.id));
+    }
+
+    /// macOS takes the display away at once, but says so only to a main
+    /// thread that isn't waiting.
+    #[test]
+    fn quitting_removes_the_display_and_does_not_wait_for_it() {
+        let (ops_tx, ops) = mpsc::channel();
+        let displays = FakeDisplays {
+            fail_remove: true,
+            ..Default::default()
+        };
+        let owner = DisplayOwner::spawn(
+            move || Ok(Reporting(displays, ops_tx)),
+            || Some(duo()),
+            |_, _| {},
+            |_, _| {},
+        )
+        .unwrap();
+        let shown = owner.want(want(true, Duration::from_secs(60)));
+        let id = shown.unwrap().unwrap().id;
+        owner.release_at_quit();
+        let removed = ops.iter().find(|op| matches!(op, Op::Remove(_)));
+        assert_eq!(removed, Some(Op::Remove(id)));
     }
 
     #[test]
