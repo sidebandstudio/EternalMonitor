@@ -768,7 +768,7 @@ impl AnalyzerApp {
                 ),
             };
             let body = if self.home.no_tablet(info) {
-                tr("The app on this iPad can't be a graphics tablet yet. Look for an update in the App Store.")
+                tr("The app on this iPad can't be a graphics tablet yet.")
             } else {
                 body
             };
