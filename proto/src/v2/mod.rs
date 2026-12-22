@@ -60,7 +60,15 @@ pub enum PacketType {
     PointerShape = 0x1C,
     /// Host → client pointer position and visibility, as for `PointerShape`.
     PointerState = 0x1D,
+    /// Client → host: change the mode, side, rotation, text size or Fill.
+    /// Sent only to hosts with [`control::HOSTCAP_SCREEN_CONTROLS`].
+    ScreenAsk = 0x1E,
+    /// Host → client: how those are now. Sent only to clients with
+    /// [`control::FEATURE_SCREEN_CONTROLS`].
+    ScreenState = 0x1F,
     InputEvent = 0x20,
+    /// Both ways over a cable: whether a call should become a session.
+    Call = 0x21,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -87,7 +95,10 @@ impl PacketType {
             0x19 => Self::Nack,
             0x1C => Self::PointerShape,
             0x1D => Self::PointerState,
+            0x1E => Self::ScreenAsk,
+            0x1F => Self::ScreenState,
             0x20 => Self::InputEvent,
+            0x21 => Self::Call,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,

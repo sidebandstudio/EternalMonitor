@@ -59,6 +59,11 @@ pub const FEATURE_MEDIA_SIZE: u16 = 1 << 6;
 pub const FEATURE_POWER_BYE: u16 = 1 << 7;
 /// Understands an input-only graphics tablet session. This does not grant input.
 pub const FEATURE_TABLET: u16 = 1 << 8;
+/// The device can ask for the mode, the side, the rotation, the text size and
+/// Fill with a [`ScreenAsk`], and shows the [`ScreenState`] it gets back. It
+/// also answers a call over its cable with a [`CallWish`]. Bit 9 is taken by
+/// another change in review.
+pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
@@ -89,6 +94,10 @@ pub const HOSTCAP_KEYFRAME_PER_LOSS: u16 = 1 << 8;
 /// This session carries input and control only. Width and height describe
 /// the mapped monitor (zero when missing), not a video stream.
 pub const HOSTCAP_TABLET: u16 = 1 << 9;
+/// The host takes a [`ScreenAsk`] and sends a [`ScreenState`]. Set only for a
+/// device with [`FEATURE_SCREEN_CONTROLS`]. Bit 10 is taken by another change
+/// in review.
+pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -643,6 +652,107 @@ pub struct PointerState {
     pub host_time_us: u64,
 }
 
+/// What a [`Wish`] is about. [`ScreenState::can`] and [`ScreenState::busy`]
+/// have one bit for each: `1 << kind`.
+pub const SCREEN_MODE: u8 = 1;
+pub const SCREEN_SIDE: u8 = 2;
+pub const SCREEN_TURN: u8 = 3;
+pub const SCREEN_TEXT: u8 = 4;
+pub const SCREEN_FIT: u8 = 5;
+
+/// Values of [`SCREEN_MODE`]. In every kind, 0 is "not known".
+pub const MODE_SECOND_SCREEN: u8 = 1;
+pub const MODE_MIRROR: u8 = 2;
+pub const MODE_TABLET: u8 = 3;
+/// Values of [`SCREEN_SIDE`]: the side of the computer's screens.
+pub const SIDE_LEFT: u8 = 1;
+pub const SIDE_RIGHT: u8 = 2;
+pub const SIDE_ABOVE: u8 = 3;
+pub const SIDE_BELOW: u8 = 4;
+/// Values of [`SCREEN_TURN`].
+pub const TURN_SIDEWAYS: u8 = 1;
+pub const TURN_UPRIGHT: u8 = 2;
+/// Values of [`SCREEN_TEXT`], the smallest text first.
+pub const TEXT_MORE_ROOM: u8 = 1;
+pub const TEXT_NORMAL: u8 = 2;
+pub const TEXT_BIGGER: u8 = 3;
+/// Values of [`SCREEN_FIT`]: the whole picture with bars, or the whole
+/// screen with the picture's edges cut off.
+pub const FIT_WHOLE_PICTURE: u8 = 1;
+pub const FIT_FILL: u8 = 2;
+
+/// The most wishes one [`ScreenAsk`] carries.
+pub const MAX_WISHES: usize = 8;
+
+/// One change the user asked for on the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wish {
+    /// Goes up with every wish of a session, starting at 1. The higher of two
+    /// is the newer one ([`newer_wish`]), whatever order they arrive in.
+    pub number: u32,
+    /// `SCREEN_MODE` and so on. A host ignores a kind it doesn't know.
+    pub kind: u8,
+    /// One of the kind's values. A host ignores a value it doesn't know.
+    pub value: u8,
+}
+
+/// Whether the wish numbered `a` is newer than `b`, across a wrap.
+pub fn newer_wish(a: u32, b: u32) -> bool {
+    (a.wrapping_sub(b) as i32) > 0
+}
+
+/// Client → host: what the user wants changed. It repeats until a
+/// [`ScreenState::handled`] covers it, and always carries every wish the host
+/// has not answered yet, so a lost, doubled or late one changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenAsk {
+    /// 1 to [`MAX_WISHES`].
+    pub wishes: Vec<Wish>,
+}
+
+/// Host → client: how the screen is set now, whoever set it. Latest wins by
+/// `msg_seq`. Sent with every heartbeat, when it changes, and to answer a
+/// [`ScreenAsk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScreenState {
+    /// The newest wish of this session the host has read. A wish up to it
+    /// that is neither busy nor true was not possible.
+    pub handled: u32,
+    /// The kinds that can be changed now.
+    pub can: u8,
+    /// The kinds that are changing now.
+    pub busy: u8,
+    /// The modes offered: `1 << mode`.
+    pub modes: u8,
+    pub mode: u8,
+    pub side: u8,
+    pub turn: u8,
+    pub text: u8,
+    pub fit: u8,
+}
+
+/// Over a cable only the computer can call. This lets both sides say whether
+/// they want the call to become a session, without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CallWish {
+    /// Client → host: the user disconnected. Keep the cable's line open and
+    /// wait; a HELLO2 on it takes this back.
+    Quiet = 0,
+    /// Host → client: the user asks for this device again.
+    Connect = 1,
+}
+
+impl CallWish {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        Some(match value {
+            0 => Self::Quiet,
+            1 => Self::Connect,
+            _ => return None,
+        })
+    }
+}
+
 /// One parsed control message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlMessage {
@@ -661,6 +771,9 @@ pub enum ControlMessage {
     PointerState(PointerState),
     Identify(Identify),
     Identity(Identity),
+    ScreenAsk(ScreenAsk),
+    ScreenState(ScreenState),
+    Call(CallWish),
 }
 
 impl ControlMessage {
@@ -681,6 +794,9 @@ impl ControlMessage {
             Self::PointerState(_) => PacketType::PointerState,
             Self::Identify(_) => PacketType::Identify,
             Self::Identity(_) => PacketType::Identity,
+            Self::ScreenAsk(_) => PacketType::ScreenAsk,
+            Self::ScreenState(_) => PacketType::ScreenState,
+            Self::Call(_) => PacketType::Call,
         }
     }
 }
@@ -866,6 +982,21 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             body.extend_from_slice(&p.y.to_le_bytes());
             body.extend_from_slice(&p.host_time_us.to_le_bytes());
         }
+        ControlMessage::ScreenAsk(ask) => {
+            let count = ask.wishes.len().min(MAX_WISHES);
+            body.push(count as u8);
+            for wish in &ask.wishes[..count] {
+                body.extend_from_slice(&wish.number.to_le_bytes());
+                body.extend_from_slice(&[wish.kind, wish.value]);
+            }
+        }
+        ControlMessage::ScreenState(s) => {
+            body.extend_from_slice(&s.handled.to_le_bytes());
+            body.extend_from_slice(&[
+                s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit,
+            ]);
+        }
+        ControlMessage::Call(wish) => body.push(*wish as u8),
     }
 
     let mut datagram = vec![0u8; CONTROL_HEADER_SIZE + body.len()];
@@ -1165,6 +1296,35 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 proof: r.take(32)?.try_into().unwrap(),
             })
         }
+        PacketType::ScreenAsk => {
+            let count = usize::from(r.u8()?);
+            if !(1..=MAX_WISHES).contains(&count) {
+                return Err(WireError::InvalidField("wish_count"));
+            }
+            let mut wishes = Vec::with_capacity(count);
+            for _ in 0..count {
+                wishes.push(Wish {
+                    number: r.u32()?,
+                    kind: r.u8()?,
+                    value: r.u8()?,
+                });
+            }
+            ControlMessage::ScreenAsk(ScreenAsk { wishes })
+        }
+        PacketType::ScreenState => ControlMessage::ScreenState(ScreenState {
+            handled: r.u32()?,
+            can: r.u8()?,
+            busy: r.u8()?,
+            modes: r.u8()?,
+            mode: r.u8()?,
+            side: r.u8()?,
+            turn: r.u8()?,
+            text: r.u8()?,
+            fit: r.u8()?,
+        }),
+        PacketType::Call => ControlMessage::Call(
+            CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
+        ),
         PacketType::Media | PacketType::MediaFec | PacketType::Audio | PacketType::Error => {
             return Err(WireError::InvalidField("packet_type"));
         }
@@ -1508,6 +1668,32 @@ mod tests {
                 y: 1439,
                 host_time_us: 5_000_001,
             }),
+            ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: vec![
+                    Wish {
+                        number: 7,
+                        kind: SCREEN_MODE,
+                        value: MODE_MIRROR,
+                    },
+                    Wish {
+                        number: 9,
+                        kind: SCREEN_FIT,
+                        value: FIT_FILL,
+                    },
+                ],
+            }),
+            ControlMessage::ScreenState(ScreenState {
+                handled: 9,
+                can: 1 << SCREEN_MODE | 1 << SCREEN_FIT,
+                busy: 1 << SCREEN_MODE,
+                modes: 1 << MODE_SECOND_SCREEN | 1 << MODE_MIRROR,
+                mode: MODE_MIRROR,
+                side: SIDE_ABOVE,
+                turn: TURN_UPRIGHT,
+                text: TEXT_NORMAL,
+                fit: FIT_FILL,
+            }),
+            ControlMessage::Call(CallWish::Connect),
         ]
     }
 
@@ -1644,6 +1830,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn wishes(count: usize) -> Vec<Wish> {
+        (1..=count as u32)
+            .map(|number| Wish {
+                number,
+                kind: SCREEN_SIDE,
+                value: SIDE_LEFT,
+            })
+            .collect()
+    }
+
+    /// The count is checked before anything is read by it, and a kind or
+    /// value this version doesn't know still parses: the host skips it.
+    #[test]
+    fn a_screen_ask_is_bounded_and_leaves_unknown_wishes_to_the_host() {
+        let full = ControlMessage::ScreenAsk(ScreenAsk {
+            wishes: wishes(MAX_WISHES),
+        });
+        let mut datagram = encode_control(1, 1, &full);
+        assert_eq!(parse_control(&datagram).unwrap().1, full);
+        for count in [0, MAX_WISHES as u8 + 1, u8::MAX] {
+            datagram[CONTROL_HEADER_SIZE] = count;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField("wish_count")),
+                "{count}"
+            );
+        }
+        // Never sent: more than fit.
+        let sent = encode_control(
+            1,
+            1,
+            &ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: wishes(MAX_WISHES + 3),
+            }),
+        );
+        assert_eq!(parse_control(&sent).unwrap().1, full);
+
+        let unknown = ControlMessage::ScreenAsk(ScreenAsk {
+            wishes: vec![Wish {
+                number: 1,
+                kind: 200,
+                value: 201,
+            }],
+        });
+        let datagram = encode_control(1, 1, &unknown);
+        assert_eq!(parse_control(&datagram).unwrap().1, unknown);
+    }
+
+    #[test]
+    fn a_later_wish_is_newer_also_after_the_numbers_wrap() {
+        assert!(newer_wish(2, 1));
+        assert!(!newer_wish(1, 1));
+        assert!(!newer_wish(1, 2));
+        assert!(newer_wish(0, u32::MAX));
+        assert!(!newer_wish(u32::MAX, 0));
+    }
+
+    #[test]
+    fn an_unknown_call_wish_is_refused() {
+        let mut datagram = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
+        datagram[CONTROL_HEADER_SIZE] = 2;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("call_wish"))
+        );
     }
 
     #[test]

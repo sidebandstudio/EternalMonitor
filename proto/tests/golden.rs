@@ -690,6 +690,66 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
         "hello_ack_pointer",
         encode_control(0, 7, &ControlMessage::HelloAck(ack)),
     ));
+    vectors.push((
+        "screen_ask",
+        encode_control(
+            0x1234_5678,
+            55,
+            &ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: vec![
+                    Wish {
+                        number: 0x0102_0304,
+                        kind: SCREEN_MODE,
+                        value: MODE_MIRROR,
+                    },
+                    Wish {
+                        number: 0x0102_0305,
+                        kind: SCREEN_SIDE,
+                        value: SIDE_BELOW,
+                    },
+                    Wish {
+                        number: 0x0102_0306,
+                        kind: SCREEN_TURN,
+                        value: TURN_UPRIGHT,
+                    },
+                    Wish {
+                        number: 0x0102_0307,
+                        kind: SCREEN_TEXT,
+                        value: TEXT_BIGGER,
+                    },
+                    Wish {
+                        number: 0x0102_0308,
+                        kind: SCREEN_FIT,
+                        value: FIT_FILL,
+                    },
+                ],
+            }),
+        ),
+    ));
+    vectors.push((
+        "screen_state",
+        encode_control(
+            0x1234_5678,
+            56,
+            &ControlMessage::ScreenState(ScreenState {
+                handled: 0x0102_0308,
+                can: 1 << SCREEN_MODE | 1 << SCREEN_SIDE | 1 << SCREEN_TURN | 1 << SCREEN_TEXT,
+                busy: 1 << SCREEN_SIDE,
+                modes: 1 << MODE_SECOND_SCREEN | 1 << MODE_MIRROR | 1 << MODE_TABLET,
+                mode: MODE_SECOND_SCREEN,
+                side: SIDE_BELOW,
+                turn: TURN_UPRIGHT,
+                text: TEXT_BIGGER,
+                fit: FIT_WHOLE_PICTURE,
+            }),
+        ),
+    ));
+    for (name, wish) in [
+        ("call_quiet", CallWish::Quiet),
+        ("call_connect", CallWish::Connect),
+    ] {
+        vectors.push((name, encode_control(0, 57, &ControlMessage::Call(wish))));
+    }
     vectors
 }
 
@@ -831,6 +891,9 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::Nack as u8, 0x19);
     assert_eq!(PacketType::PointerShape as u8, 0x1C);
     assert_eq!(PacketType::PointerState as u8, 0x1D);
+    assert_eq!(PacketType::ScreenAsk as u8, 0x1E);
+    assert_eq!(PacketType::ScreenState as u8, 0x1F);
+    assert_eq!(PacketType::Call as u8, 0x21);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
     assert_eq!(PacketType::Identity as u8, 0x1B);
@@ -868,6 +931,31 @@ fn identify_request_is_as_long_as_its_answer() {
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES),
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES[..1])
     );
+}
+
+/// The screen controls' bits and numbers: the device sends and shows them.
+#[test]
+fn screen_control_numbers_are_stable() {
+    assert_eq!(FEATURE_SCREEN_CONTROLS, 0x0400);
+    assert_eq!(HOSTCAP_SCREEN_CONTROLS, 0x0800);
+    assert_eq!(
+        [
+            SCREEN_MODE,
+            SCREEN_SIDE,
+            SCREEN_TURN,
+            SCREEN_TEXT,
+            SCREEN_FIT
+        ],
+        [1, 2, 3, 4, 5]
+    );
+    assert_eq!([MODE_SECOND_SCREEN, MODE_MIRROR, MODE_TABLET], [1, 2, 3]);
+    assert_eq!(
+        [SIDE_LEFT, SIDE_RIGHT, SIDE_ABOVE, SIDE_BELOW],
+        [1, 2, 3, 4]
+    );
+    assert_eq!([TURN_SIDEWAYS, TURN_UPRIGHT], [1, 2]);
+    assert_eq!([TEXT_MORE_ROOM, TEXT_NORMAL, TEXT_BIGGER], [1, 2, 3]);
+    assert_eq!([FIT_WHOLE_PICTURE, FIT_FILL], [1, 2]);
 }
 
 /// The pointer bits, and the fields their vectors carry.
