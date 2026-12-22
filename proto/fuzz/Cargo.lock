@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "eternal-wire"
-version = "0.3.4"
+version = "0.3.8"
 dependencies = [
  "ring",
  "snow",
