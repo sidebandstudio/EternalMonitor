@@ -336,6 +336,9 @@ pub enum NotMoved {
     PutBack,
     /// As [`Self::PutBack`], and Windows refused the old arrangement too.
     Stuck(i32),
+    /// Another screen came on meanwhile, or Windows couldn't say which are
+    /// on. The arrangement would leave it out, so it was not applied.
+    OtherScreens,
 }
 
 /// The PC's screens in one order, to compare two reads.
@@ -343,6 +346,46 @@ fn own(screens: &[Screen]) -> Vec<Screen> {
     let mut own: Vec<Screen> = screens.iter().filter(|s| !s.ipad).copied().collect();
     own.sort_by_key(|screen| screen.id);
     own
+}
+
+/// Every change Windows is asked for goes through here: an arrangement for
+/// `screens` turns off a screen it leaves out, and with `keep` for good. So
+/// it is never applied while one is on that it doesn't have.
+fn apply<D: Displays>(
+    displays: &mut D,
+    screens: &[Screen],
+    layout: &D::Layout,
+    keep: bool,
+) -> Result<(), NotMoved> {
+    let has = |now: &Screen| screens.iter().any(|screen| screen.id == now.id);
+    if !displays.read().is_some_and(|(now, _)| now.iter().all(has)) {
+        return Err(NotMoved::OtherScreens);
+    }
+    displays.apply(layout, keep).map_err(NotMoved::Refused)
+}
+
+/// Put `before` back, the arrangement for `screens`. Why nothing moved.
+fn put_back<D: Displays>(
+    displays: &mut D,
+    screens: &[Screen],
+    before: &D::Layout,
+    keep: bool,
+) -> NotMoved {
+    match apply(displays, screens, before, keep) {
+        Ok(()) => NotMoved::PutBack,
+        Err(NotMoved::Refused(code)) => NotMoved::Stuck(code),
+        Err(error) => error,
+    }
+}
+
+/// Whether two reads show the same screens.
+fn same_screens(before: &[Screen], after: &[Screen]) -> bool {
+    let ids = |screens: &[Screen]| {
+        let mut ids: Vec<_> = screens.iter().map(|screen| screen.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    ids(before) == ids(after)
 }
 
 /// Whether two reads show the same screens, each at the same size.
@@ -372,6 +415,8 @@ fn extended(screens: &[Screen]) -> bool {
 /// `before`, when the PC's screens stood as they should: where Windows moved
 /// one of them for it, they are put back. Whether they had to be. On an
 /// error the change itself is undone, with everything as in `before`.
+/// With another screen on by now, or one of them gone, nothing is touched:
+/// what is right for these screens is Windows' to say.
 pub fn keep_own<D: Displays>(
     displays: &mut D,
     before: &(Vec<Screen>, D::Layout),
@@ -380,7 +425,8 @@ pub fn keep_own<D: Displays>(
     if !extended(screens) {
         return Ok(false);
     }
-    if let Some((now, current)) = displays.read() {
+    let same = |now: &[Screen]| same_screens(screens, now);
+    if let Some((now, current)) = displays.read().filter(|(now, _)| same(now)) {
         let size = now.iter().find(|s| s.ipad).map(|s| (s.width, s.height));
         let wanted = size.and_then(|size| resized(screens, size));
         let pc = own(wanted.as_ref().unwrap_or(screens));
@@ -395,21 +441,30 @@ pub fn keep_own<D: Displays>(
             wanted = ?corners(&pc),
             "Windows moved the PC's own screens for the second screen's new size"
         );
-        if let Some(wanted) = wanted.filter(|_| now.len() == screens.len()) {
+        if let Some(wanted) = wanted {
             let after = displays.moved(&current, &wanted);
-            let applied = displays.check(&after).is_ok() && displays.apply(&after, false).is_ok();
+            let applied =
+                displays.check(&after).is_ok() && apply(displays, screens, &after, false).is_ok();
             let stands = applied
                 && displays
                     .read()
-                    .is_some_and(|(now, _)| now.len() == screens.len() && own(&now) == pc);
+                    .is_some_and(|(now, _)| same(&now) && own(&now) == pc);
             if stands {
-                let _ = displays.apply(&after, true);
+                let _ = apply(displays, screens, &after, true);
                 return Ok(true);
             }
         }
+        if displays.read().is_some_and(|(now, _)| same(&now)) {
+            return match put_back(displays, screens, layout, true) {
+                NotMoved::OtherScreens => Ok(false),
+                error => Err(error),
+            };
+        }
     }
-    displays.apply(layout, true).map_err(NotMoved::Stuck)?;
-    Err(NotMoved::PutBack)
+    tracing::info!(
+        "Other screens are on after the second screen's change: leaving them as they are"
+    );
+    Ok(false)
 }
 
 /// Move the iPad to `side`. Already there, it stays exactly where it is,
@@ -434,18 +489,17 @@ pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>,
     }
     let after = displays.moved(&before, &wanted);
     displays.check(&after).map_err(NotMoved::Refused)?;
-    displays.apply(&after, false).map_err(NotMoved::Refused)?;
+    apply(displays, &screens, &after, false)?;
     let now = displays.read().map(|(screens, _)| screens);
     if let Some(now) = now
         .filter(|now| own(now) == pc && now.len() == screens.len() && side_now(now) == Some(side))
     {
         // Windows shows it already; refusing to save it only means it starts
         // from its old place next time, when this puts it back.
-        let _ = displays.apply(&after, true);
+        let _ = apply(displays, &screens, &after, true);
         return Ok(now);
     }
-    displays.apply(&before, false).map_err(NotMoved::Stuck)?;
-    Err(NotMoved::PutBack)
+    Err(put_back(displays, &screens, &before, false))
 }
 
 /// The side each iPad was put on, by the id it sends when it connects.
@@ -841,7 +895,13 @@ mod tests {
         saved: Vec<Screen>,
         refuses: bool,
         twist: Option<fn(&mut Vec<Screen>)>,
+        /// A monitor comes on after this many more reads.
+        wakes: Option<(usize, Screen)>,
+        /// Windows can't say after this many more reads.
+        blind: Option<usize>,
         applied: usize,
+        /// A screen that was on wasn't in what was applied.
+        left_out: bool,
     }
 
     impl Fake {
@@ -851,7 +911,10 @@ mod tests {
                 saved: screens.to_vec(),
                 refuses: false,
                 twist: None,
+                wakes: None,
+                blind: None,
                 applied: 0,
+                left_out: false,
             }
         }
     }
@@ -860,6 +923,15 @@ mod tests {
         type Layout = Vec<Screen>;
 
         fn read(&mut self) -> Option<(Vec<Screen>, Vec<Screen>)> {
+            if let Some((left, monitor)) = self.wakes.take() {
+                match left.checked_sub(1) {
+                    Some(left) => self.wakes = Some((left, monitor)),
+                    None => self.now.push(monitor),
+                }
+            }
+            if let Some(left) = &mut self.blind {
+                *left = left.checked_sub(1)?;
+            }
             Some((self.now.clone(), self.now.clone()))
         }
 
@@ -881,6 +953,8 @@ mod tests {
 
         fn apply(&mut self, layout: &Vec<Screen>, keep: bool) -> Result<(), i32> {
             self.applied += 1;
+            let has = |now: &Screen| layout.iter().any(|screen| screen.id == now.id);
+            self.left_out |= !self.now.iter().all(has);
             self.now = layout.clone();
             if keep {
                 self.saved = layout.clone();
@@ -1155,11 +1229,91 @@ mod tests {
             assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
             assert_eq!((&fake.now, &fake.saved), (&stood.0, &stood.0));
         }
-        // One of them gone: the way back is all that is tried.
+        // One of them gone: nothing is tried.
         let mut fake = Fake::new(&[main, upright(1920, 0)]);
         let stood = (beside.to_vec(), beside.to_vec());
-        assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
-        assert_eq!((fake.applied, &fake.now), (1, &stood.0));
+        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!(fake.applied, 0);
+        // One of them goes while it is put back: nothing more is tried.
+        let mut fake = Fake::new(&[main, screen(2, 3688, 0, 1920, 1080), upright(1920, 0)]);
+        fake.twist = Some(|now| {
+            now.remove(1);
+        });
+        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!((fake.applied, fake.now.len()), (1, 2));
+    }
+
+    const WAKES: Screen = Screen {
+        id: (1, 3),
+        ipad: false,
+        left: -1920,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    /// It came on after `reads` more reads, or not at all: on, it stays on.
+    /// Nothing that was applied left out a screen that was on.
+    fn stays_on(fake: &Fake, what: &str) {
+        let awake = fake.wakes.is_none();
+        assert_eq!(fake.now.contains(&WAKES), awake, "{what}: {:?}", fake.now);
+        assert!(!fake.left_out, "{what}");
+    }
+
+    /// Windows moves the second screen again after it was put back.
+    fn stubborn(now: &mut Vec<Screen>) {
+        now[1].top += 40;
+    }
+
+    /// A monitor of the PC wakes at any moment while the iPad's screen
+    /// turns, or Windows can't say which screens are on.
+    #[test]
+    fn a_monitor_that_wakes_during_a_turn_stays_on() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let right = |left| screen(2, left, 0, 1920, 1080);
+        let before = vec![main, right(4340), ipad(1920, 0)];
+        let upright = Screen {
+            ipad: true,
+            ..screen(99, 1920, 0, 1668, 2420)
+        };
+        for reads in 0..8 {
+            // Where Windows leaves the right one: at its place, or not, and
+            // then it is put back, refused, or moved again.
+            for case in 0..4 {
+                let mut fake = Fake::new(&[main, right(3588 + 100 * case.min(1)), upright]);
+                fake.refuses = case == 2;
+                fake.twist = (case == 3).then_some(stubborn);
+                fake.wakes = Some((reads, WAKES));
+                let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+                stays_on(&fake, &format!("case {case}, {reads} reads"));
+                assert!(reads > 0 || fake.applied == 0, "left alone");
+            }
+
+            let mut fake = Fake::new(&[main, right(3688), upright]);
+            fake.blind = Some(reads);
+            fake.twist = Some(stubborn);
+            let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+            assert!(fake.applied < reads.max(1), "{reads}: not without looking");
+        }
+    }
+
+    #[test]
+    fn a_monitor_that_wakes_during_a_move_stays_on() {
+        let desk = [
+            screen(1, 0, 0, 1920, 1080),
+            screen(2, 1920, 0, 1920, 1080),
+            ipad(3840, 0),
+        ];
+        // After the first read, which the move starts from.
+        for reads in 1..6 {
+            for twist in [None, Some(stubborn as fn(&mut Vec<Screen>))] {
+                let mut fake = Fake::new(&desk);
+                fake.twist = twist;
+                fake.wakes = Some((reads, WAKES));
+                let _ = move_to(&mut fake, Side::Above);
+                stays_on(&fake, &format!("{reads} reads, {}", twist.is_some()));
+            }
+        }
     }
 
     #[test]
