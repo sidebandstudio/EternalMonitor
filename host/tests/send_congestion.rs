@@ -192,6 +192,7 @@ fn keyframe(shared: &SharedControl, fragments: usize) -> NALUnit {
         timestamp: Instant::now(),
         encode_duration_us: 0,
         is_keyframe: true,
+        large_hevc: None,
     }
 }
 

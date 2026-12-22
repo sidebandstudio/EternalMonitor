@@ -223,6 +223,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *shared.vdd_resolutions.lock() = eternal_host::vdd_settings::ResolutionMemory::open(
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
+        shared
+            .session
+            .lock()
+            .keep_large_hevc_refusals(dir.join(eternal_host::transport::LARGE_HEVC_RECORD));
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());

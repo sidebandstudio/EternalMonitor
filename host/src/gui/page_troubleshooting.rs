@@ -373,6 +373,7 @@ impl AnalyzerApp {
         );
         if hevc_env.is_none() && hevc != self.settings_hevc_enabled {
             self.set_hevc(hevc);
+            self.control.shared.session.lock().hevc_chosen(hevc);
         }
         widgets::divider(ui);
 

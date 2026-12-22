@@ -48,6 +48,9 @@ pub struct NALUnit {
     pub timestamp: Instant,
     pub encode_duration_us: u128,
     pub is_keyframe: bool,
+    /// The screen's size, when it is HEVC because the graphics card can't
+    /// encode that size as H.264.
+    pub large_hevc: Option<(u32, u32)>,
 }
 
 /// Runs the H.264 encode loop on the CURRENT thread until the capture slot
@@ -175,8 +178,14 @@ fn run_encode_loop(
         detection_stalled,
     );
     // The processor stands in for a graphics card, unless it was the choice.
+    // For a screen too large for the card that is no problem to report: no
+    // driver update helps, except for a driver known to be too old.
     let software_chosen = is_software_encoder(&encoder_name) && !detection_stalled;
-    let is_fallback = |opened: &str| is_software_encoder(opened) && !software_chosen;
+    let is_fallback = |opened: &str, too_large: bool| {
+        is_software_encoder(opened)
+            && !software_chosen
+            && (!too_large || publisher.stats.lock().nvidia_driver_notice.is_some())
+    };
     // Failed opens count for the launch until Restart forgets them.
     let resets = LAUNCH_FAILURES.lock().resets;
 
@@ -207,6 +216,7 @@ fn run_encode_loop(
     // session changes (hevc_wanted going false resets it).
     let mut hevc_unavailable_warned = false;
     let mut hevc_open_failed = false;
+    let mut last_size = (0, 0);
     let mut stall_recovery = StallRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
@@ -239,8 +249,12 @@ fn run_encode_loop(
     let mut owed_keyframe: Option<OwedKeyframe> = None;
     let mut cadence = CaptureCadence::default();
     let mut idle_since: Option<Instant> = None;
+    // A frame whose encoder failed to open goes to the next one: on a still
+    // desktop another could be most of a second away.
+    let mut kept_frame: Option<RawFrame> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
+            _ if kept_frame.is_some() => (kept_frame.take().expect("just checked"), true),
             None if encoder_state.is_none() && background.is_none() => match frames.blocking_take()
             {
                 Some(frame) => {
@@ -340,17 +354,24 @@ fn run_encode_loop(
         // new session takes effect at the next frame boundary: the user's
         // preference, or a screen the card can't encode as H.264, AND the
         // connected client's advertised decode capability.
+        let size = (raw_frame.width, raw_frame.height);
+        let too_large = too_large_for_h264(&encoder_name, size);
         let (client_hevc, session_id) = {
             let session = shared.session.lock();
-            (session.client_supports_hevc(), session.session_id())
+            let refused = too_large && session.large_hevc_refused();
+            (
+                session.client_supports_hevc() && !refused,
+                session.session_id(),
+            )
         };
-        let too_large = too_large_for_h264(&encoder_name, (raw_frame.width, raw_frame.height));
         let hevc_wanted = wants_hevc(
             too_large,
             shared.hevc_enabled.load(Ordering::SeqCst),
             session_id.map(|_| client_hevc),
         );
-        if !hevc_wanted {
+        // A card can refuse a tall screen as HEVC and take the same one wide.
+        let resized = std::mem::replace(&mut last_size, size) != size;
+        if !hevc_wanted || (too_large && resized) {
             hevc_open_failed = false;
         }
         let preferred = preferred_encoder(
@@ -461,7 +482,7 @@ fn run_encode_loop(
                         publisher,
                         &desired_encoder,
                         &gpu,
-                        is_fallback(&desired_encoder),
+                        is_fallback(&desired_encoder, too_large),
                     ) {
                         return Ok(());
                     }
@@ -490,7 +511,12 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, "libx264", &gpu, is_fallback("libx264")) {
+                    if !note_encoder_opened(
+                        publisher,
+                        "libx264",
+                        &gpu,
+                        is_fallback("libx264", too_large),
+                    ) {
                         return Ok(());
                     }
                 }
@@ -506,6 +532,7 @@ fn run_encode_loop(
                     if !stall_recovery.failed(stalled, &preferred, using, Instant::now()) {
                         hevc_open_failed = true;
                     }
+                    kept_frame = Some(raw_frame);
                     continue;
                 }
                 Err(e) if desired_encoder != "libx264" => {
@@ -562,7 +589,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, name, &gpu, is_fallback(name)) {
+                    if !note_encoder_opened(publisher, name, &gpu, is_fallback(name, too_large)) {
                         return Ok(());
                     }
                 }
@@ -718,10 +745,29 @@ fn run_encode_loop(
                         publisher,
                         &reopen.encoder,
                         &gpu,
-                        is_fallback(&reopen.encoder),
+                        is_fallback(&reopen.encoder, too_large),
                     ) {
                         return Ok(());
                     }
+                }
+                // The card refuses the new size as HEVC: the processor goes on
+                // with this frame, without a pipeline restart.
+                Some((Err(e), reopen))
+                    if reopen.size_changed && too_large && is_hevc_encoder(&reopen.encoder) =>
+                {
+                    warn!(
+                        encoder = %reopen.encoder,
+                        error = %e,
+                        "HEVC encoder failed to open at the new size — staying on H.264"
+                    );
+                    let stalled = is_open_stall(e.as_ref());
+                    if !stall_recovery.failed(stalled, &preferred, "libx264", Instant::now()) {
+                        hevc_open_failed = true;
+                    }
+                    encoder_state = None;
+                    owed_keyframe = None;
+                    kept_frame = Some(raw_frame);
+                    continue;
                 }
                 // The old session cannot take a frame of the new size. A
                 // pipeline restart opens a fresh encoder, with the software
@@ -964,6 +1010,8 @@ fn run_encode_loop(
                         timestamp,
                         encode_duration_us: encode_us,
                         is_keyframe,
+                        large_hevc: (opened_is_hevc && too_large)
+                            .then_some((raw_frame.width, raw_frame.height)),
                     };
 
                     if tx.blocking_send(nal).is_err() {
@@ -1681,18 +1729,24 @@ fn open_limits(encoder_name: &str, opening: Opening) -> crate::stall::Limits {
     }
 }
 
-/// The longest side a graphics card encodes as H.264. A Radeon RX 7600S
-/// opens 4096x4096 and refuses 4098x1440, and opens HEVC up to 8192x4320
-/// (measured December 2026). NVIDIA documents the same H.264 limit.
+/// The longest side a graphics card encodes as H.264: a Radeon RX 7600S, the
+/// graphics part of a Ryzen 7 7800X3D and a GeForce RTX 5080 all open
+/// 4096x4096 and refuse 4098x1440. As HEVC they take 8192x4320. Both AMD
+/// ones refuse a tall screen, 1440x5120, as HEVC too, and the NVIDIA one
+/// takes it (measured December 2026).
 const H264_HARDWARE_MAX_SIDE: u32 = 4096;
 
-/// Whether a capture of `size` is too large for `encoder_name`, a graphics
-/// card's H.264 encoder. Its HEVC encoder takes such a screen, and the
-/// processor does for a client that can't decode HEVC: no H.264 open is
-/// tried that is known to fail.
-fn too_large_for_h264(encoder_name: &str, size: (u32, u32)) -> bool {
-    let (width, height) = encoded_size(size.0, size.1);
+fn exceeds_h264_hardware((width, height): (u32, u32)) -> bool {
+    let (width, height) = encoded_size(width, height);
     width.max(height) > H264_HARDWARE_MAX_SIDE
+}
+
+/// Whether a capture of `size` is too large for `encoder_name`, a graphics
+/// card's H.264 encoder. Its HEVC encoder takes such a screen. The processor
+/// does when the card refuses that too, and for a client that doesn't show
+/// it: no H.264 open is tried that is known to fail.
+fn too_large_for_h264(encoder_name: &str, size: (u32, u32)) -> bool {
+    exceeds_h264_hardware(size)
         && is_hardware_encoder(encoder_name)
         && !is_hevc_encoder(encoder_name)
 }
@@ -2253,6 +2307,10 @@ fn note_open_failure(
         if remembered != Some(true) {
             return;
         }
+    }
+    // A card refuses a size like this whatever its driver.
+    if exceeds_h264_hardware(size) {
+        return;
     }
     // Listing the cards can stall in DXGI, and a new pipeline locks
     // `failures` as it starts: no lock is held meanwhile.
@@ -7363,7 +7421,7 @@ mod tests {
         let connected = parking_lot::Mutex::new(None);
         let mut tried = Vec::new();
         let named = stream_size_until(
-            (5120, 64),
+            || (5120, 64),
             GpuInfo {
                 encoder_name: "h264_nvenc".to_string(),
                 ..GpuInfo::software_fallback()
@@ -7389,10 +7447,185 @@ mod tests {
             named,
             [
                 ("hevc_nvenc".to_string(), false),
-                ("libx264".to_string(), true)
+                ("libx264".to_string(), false)
             ]
         );
         assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+    }
+
+    fn nvenc_card() -> GpuInfo {
+        GpuInfo {
+            encoder_name: "h264_nvenc".to_string(),
+            ..GpuInfo::software_fallback()
+        }
+    }
+
+    fn no_hevc_nvenc() -> bool {
+        ffmpeg_next::init().unwrap();
+        let missing = ffmpeg_next::encoder::find_by_name("hevc_nvenc").is_none();
+        if missing {
+            eprintln!("no hevc_nvenc in this FFmpeg build");
+        }
+        missing
+    }
+
+    /// The iPad doesn't show the HEVC picture of a large screen (see
+    /// `transport::large_hevc`): the processor encodes it as H.264, which is
+    /// no fallback to report.
+    #[test]
+    fn an_ipad_that_shows_no_large_hevc_gets_h264_from_the_processor() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        let connected = parking_lot::Mutex::new(None);
+        let mut tried = Vec::new();
+        let named = stream_size_until(
+            || (5120, 64),
+            nvenc_card(),
+            |shared| {
+                crate::transport::test_hevc_session(shared);
+                *connected.lock() = Some(shared.clone());
+            },
+            |name| {
+                tried.push(name.to_string());
+                None
+            },
+            |encoder| {
+                if encoder == "hevc_nvenc" {
+                    if let Some(shared) = connected.lock().take() {
+                        let mut session = shared.session.lock();
+                        let id = session.session_id().unwrap();
+                        let now = Instant::now();
+                        session.note_keyframe_sent(id, (1, 0), Some((5120, 64)), now);
+                        session.hevc_chosen(false);
+                        assert!(session.large_hevc_refused());
+                    }
+                }
+                encoder == "libx264"
+            },
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+    }
+
+    /// The card refuses a tall screen as HEVC, or its driver doesn't answer.
+    /// The processor encodes the very frame it was opened for, as a still
+    /// desktop has no other for a while. The card's H.264 encoder isn't
+    /// asked.
+    #[test]
+    fn a_large_screen_the_card_refuses_as_hevc_goes_to_the_processor() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        for stalls in [false, true] {
+            let mut tried = Vec::new();
+            let mut asked = 0;
+            let named = stream_size_until(
+                || (64, 5120),
+                nvenc_card(),
+                crate::transport::test_hevc_session,
+                |name| {
+                    tried.push(name.to_string());
+                    (name == "hevc_nvenc").then(|| {
+                        if stalls {
+                            Err(Box::new(OpenStalled("open timed out".into())) as _)
+                        } else {
+                            Err("refused".into())
+                        }
+                    })
+                },
+                |encoder| {
+                    // Called before each frame: only one is published until
+                    // the processor has it.
+                    asked += 1;
+                    let until = Instant::now() + std::time::Duration::from_secs(10);
+                    while asked == 2 && Instant::now() < until {
+                        if PIPELINE_STATS.lock().active_encoder == "libx264" {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    encoder == "libx264" || asked == 3
+                },
+            );
+            assert_eq!(named, [("libx264".to_string(), false)], "stalls: {stalls}");
+            assert_eq!(tried, ["hevc_nvenc", "libx264"], "stalls: {stalls}");
+        }
+    }
+
+    /// A monitor turns while it streams: the card refuses it tall and takes
+    /// it wide. The stream goes on without a pipeline restart both times.
+    #[test]
+    fn a_large_screen_that_turns_goes_to_the_processor_and_back() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        let size = parking_lot::Mutex::new((5120, 64));
+        let mut tried = Vec::new();
+        let mut turned = false;
+        let named = stream_size_until(
+            || *size.lock(),
+            nvenc_card(),
+            crate::transport::test_hevc_session,
+            |name| {
+                tried.push(name.to_string());
+                let tall = *size.lock() == (64, 5120);
+                (name == "hevc_nvenc" && tall).then(|| Err("refused".into()))
+            },
+            |encoder| match encoder {
+                "hevc_nvenc" if turned => true,
+                "hevc_nvenc" => {
+                    *size.lock() = (64, 5120);
+                    false
+                }
+                "libx264" => {
+                    turned = true;
+                    *size.lock() = (5120, 64);
+                    false
+                }
+                _ => false,
+            },
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false),
+                ("hevc_nvenc".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "hevc_nvenc", "libx264", "hevc_nvenc"]);
+    }
+
+    /// The card refuses a screen like this whatever its driver, so the
+    /// window doesn't ask for a driver update. The size is remembered.
+    #[test]
+    fn a_refused_large_screen_asks_for_no_driver_update() {
+        let publisher = a_publisher();
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+        for (size, noted) in [((1440, 5120), false), ((1920, 1080), true)] {
+            note_open_failure(
+                publisher,
+                (&failures, 0),
+                "hevc_amf",
+                size,
+                error.as_ref(),
+                || Some(vec![GpuVendor::Amd]),
+            );
+            assert!(failures.lock().earlier("hevc_amf", size).is_some());
+            assert_eq!(!failures.lock().vendors.is_empty(), noted, "{size:?}");
+        }
+        assert_eq!(
+            publisher.stats.lock().driver_update_vendors,
+            [GpuVendor::Amd]
+        );
     }
 
     /// The encode loop, streaming 64x64 from encoders that `open` names a
@@ -7411,12 +7644,13 @@ mod tests {
                 crate::transport::test_hevc_session(shared);
             }
         };
-        stream_size_until((64, 64), gpu, connect, open, done)
+        stream_size_until(|| (64, 64), gpu, connect, open, done)
     }
 
-    /// [`stream_until`] at `size`, with the client `connect` brings.
+    /// [`stream_until`] at each frame's `size`, with the client `connect`
+    /// brings.
     fn stream_size_until(
-        (width, height): (u32, u32),
+        size: impl Fn() -> (u32, u32),
         gpu: GpuInfo,
         connect: impl FnOnce(&SharedControl),
         mut open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
@@ -7480,6 +7714,7 @@ mod tests {
                     break;
                 }
                 frame_number += 1;
+                let (width, height) = size();
                 producer.publish(RawFrame {
                     frame_number,
                     timestamp: Instant::now(),

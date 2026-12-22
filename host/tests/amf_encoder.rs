@@ -754,6 +754,32 @@ fn a_very_wide_screen_streams_from_the_card_as_hevc() {
     }
 }
 
+/// The same monitor turned to portrait, which the reference Radeon refuses
+/// as HEVC too. The processor encodes it from the first frame on, and the
+/// window doesn't ask for a driver update, which wouldn't help. A card that
+/// takes it streams it as HEVC.
+#[test]
+fn a_very_tall_screen_streams_without_a_driver_note() {
+    let serial = serial();
+    if !amf_available(&serial, "hevc_amf") {
+        return;
+    }
+    let tall = (1440, 5120);
+    PIPELINE_STATS.lock().driver_update_vendors.clear();
+    let run = run_stage(&serial, "h264_amf", |_| tall, None);
+    assert!(!run.software_fallback, "reported as a fallback");
+    assert_eq!(PIPELINE_STATS.lock().driver_update_vendors, []);
+    let codec = if run.codec_name == "H.264 (x264)" {
+        Id::H264
+    } else {
+        assert_eq!(run.codec_name, "HEVC (AMF)");
+        Id::HEVC
+    };
+    eprintln!("1440x5120: {}", run.codec_name);
+    let pictures = decode(codec, &run.packets.iter().collect::<Vec<_>>());
+    assert_eq!(pictures[0], (tall.0, tall.1, 0), "the first frame is lost");
+}
+
 #[test]
 fn amf_hevc_honours_keyframe_requests() {
     let serial = serial();

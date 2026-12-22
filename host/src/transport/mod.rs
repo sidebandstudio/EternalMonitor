@@ -8,6 +8,7 @@ pub(crate) use audio::tests::session as test_session;
 pub mod beat;
 pub mod congestion;
 pub mod fault;
+mod large_hevc;
 pub mod link;
 pub mod pacer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -42,6 +43,7 @@ use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
 use beat::Phase;
 use fault::FaultInjector;
+pub use large_hevc::RECORD as LARGE_HEVC_RECORD;
 use link::{LinkId, PeerId};
 use pacer::{Deadline, FramePacer, PacingClock};
 use retransmit::RetransmitRing;
@@ -808,7 +810,9 @@ pub async fn start_sender(
                 let frag_count = frag_count_usize as u16;
                 let capture_ts_us = crate::clock::instant_to_us(nal.timestamp);
                 if nal.is_keyframe {
-                    shared.session.lock().note_keyframe_sent(session_id, stream_epoch, frame_seq);
+                    shared.session.lock().note_keyframe_sent(
+                        session_id, (stream_epoch, frame_seq), nal.large_hevc, now(),
+                    );
                 }
 
                 // A browser takes the picture whole: its own packets are

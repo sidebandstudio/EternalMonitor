@@ -389,7 +389,7 @@ impl Default for RecordSaver {
     }
 }
 
-fn write_record(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_record(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
