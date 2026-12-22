@@ -1,11 +1,11 @@
-# The Rust jobs from ci.yml, for feat/mac-host only. ci.yml runs on main and
-# pull requests, and this branch has neither. No artifacts are uploaded and no
-# secrets are used: the repository is public.
+# The Rust jobs from ci.yml, for feat/0.4-mac-host only. ci.yml runs on main
+# and pull requests, and this branch has neither. No artifacts are uploaded and
+# no secrets are used: the repository is public.
 name: Mac host (Rust)
 
 on:
   push:
-    branches: [feat/mac-host]
+    branches: [feat/0.4-mac-host]
 
 permissions:
   contents: read
@@ -93,6 +93,18 @@ jobs:
       - name: Verify virtual display driver binding checks
         shell: powershell
         run: ./installer/tests/Test-VddDriverVerification.ps1
+      - name: Verify Setup repairs a preserved virtual display driver
+        shell: powershell
+        run: ./installer/tests/Test-VddDriverRepair.ps1
+      - name: Verify Setup restores lost screens and never fails on it
+        shell: powershell
+        run: ./installer/tests/Test-DisplayGuard.ps1
+      - name: Verify Setup hands its language to the app
+        shell: powershell
+        run: ./installer/tests/Test-InstallerLanguages.ps1
+      - name: Verify Setup installs the virtual display driver on Windows 10
+        shell: powershell
+        run: ./installer/tests/Test-InstallerWindows10.ps1
 
   rust-macos:
     name: Rust (macOS, full workspace + E2E)

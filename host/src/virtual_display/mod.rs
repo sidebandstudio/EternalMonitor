@@ -550,7 +550,7 @@ mod tests {
     fn a_folded_first_connection_makes_the_inner_display_and_a_fold_keeps_it() {
         let mut screen = SecondScreen::new(FakeDisplays::default());
         let display = screen
-            .ensure(client(DUO, (1398, 2034)), "Ali's Duo", None)
+            .ensure(client(DUO, (1398, 2034)), "My iPhone", None)
             .unwrap();
         assert_eq!(
             (display.profile.width_px, display.profile.height_px),
@@ -563,14 +563,14 @@ mod tests {
         // Unfolded, then folded again: same display, no mode change.
         for screen_px in [(1878, 2670), (1398, 2034), (2034, 1398)] {
             assert_eq!(
-                screen.ensure(client(DUO, screen_px), "Ali's Duo", None),
+                screen.ensure(client(DUO, screen_px), "My iPhone", None),
                 Ok(display)
             );
         }
         assert_eq!(
             screen.manager.ops,
             [Op::Create(DisplaySpec {
-                name: "EternalMonitor (Ali's Duo)".into(),
+                name: "EternalMonitor (My iPhone)".into(),
                 serial: serial_for(DUO),
                 profile: display.profile,
             })]
@@ -901,7 +901,6 @@ mod tests {
 
     #[test]
     fn a_stale_request_for_another_device_cannot_replace_the_live_clients_display() {
-        // Sol's sequence, round 5.
         let start = Instant::now();
         let mut keeper = Keeper::new(FakeDisplays::default());
         let b = live(client(DUO, (2670, 1878)));
@@ -1163,7 +1162,6 @@ mod tests {
 
     #[test]
     fn an_edited_profile_survives_a_stale_request_and_applies_on_the_next_matching_pass() {
-        // Sol's round 6, variant 1.
         let start = Instant::now();
         let (mut keeper, saves) = recording();
         let inner = profile_for(client(DUO, (2670, 1878)), None);

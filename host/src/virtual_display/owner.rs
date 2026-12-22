@@ -448,8 +448,8 @@ mod tests {
             devices,
             "one save each"
         );
-        // A save that delayed the next answer (about 10 ms each, Sol's
-        // round 9) would put one pass in five over p95. The bound on the
+        // A save that delayed the next answer (about 10 ms each)
+        // would put one pass in five over p95. The bound on the
         // maximum leaves room for the scheduler on a loaded machine, which
         // stalls a pass as long with no saves at all.
         assert!(p50 < Duration::from_millis(2), "p50 {p50:?}");

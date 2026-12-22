@@ -7,31 +7,51 @@
 //! - on Stream, the "Pairing", "USB connection" and "PC audio" rows, and a
 //!   "Connected iPad" card that lists "Decode rate" and "Repaired fragments"
 //!   (or "Waiting for an iPad" when nobody is connected);
-//! - on Settings, the "Encoder input" row;
+//! - on Settings, the "Encoder input" row, under "Troubleshooting", which
+//!   opens when clicked;
 //! - at the top of Stream, the "Mirror my screen" and "Second screen" choice.
 //! - in the sidebar, "Send feedback" and the GitHub star card (see
-//!   `feedback_panel.rs`).
+//!   `feedback_panel.rs`);
+//! - in first-run setup, "Next", "Back", "Skip setup" and "Done".
+//!
+//! In another language these widgets show and are named by the translation,
+//! and keep their English name as their UI Automation AutomationId (AccessKit
+//! `author_id`, see `widgets::automation_id`): scripts and tests find them by
+//! that id first, then by name, so the same name works in every language.
 //!
 //! The Mac host's window ([`Platform::Mac`]) names this Mac and the iPhone
 //! or iPad where the Windows window says PC and iPad ([`Platform::says`]).
 //! On Stream, a "Second screen" switch with its status line replaces the
-//! mirror / second screen choice, and the audio row says the stream is video
-//! only. Settings leaves out the Windows display driver's choices. It has
-//! no updates (`Updater::off`): no checks, banners or popup, and a version
-//! mismatch only says which side is older.
+//! mirror / second screen / graphics tablet choice, and the audio row says
+//! the stream is video only. It leaves out what only works on Windows: the
+//! display driver's choices, the graphics card and window drawing rows, the
+//! connection check, first-run setup and the tray. It has no updates
+//! (`Updater::off`): no checks, banners or popup, and a version mismatch
+//! only says which side is older.
 
+mod connection_check;
+mod driver_wait;
 mod feedback_panel;
+mod fonts;
 mod icons;
 #[cfg(target_os = "macos")]
 mod mac_second_screen;
 mod page_performance;
 mod page_settings;
 mod page_stream;
-mod renderer;
+mod page_troubleshooting;
+mod port_notice;
+pub(crate) mod renderer;
+mod setup;
+mod sign_in;
 mod theme;
+#[cfg(any(windows, test))]
+mod tray;
 mod update_banner;
 mod update_toast;
 mod widgets;
+
+pub use sign_in::ShowRequests;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -43,12 +63,18 @@ use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
-use crate::capture::{enumerate_outputs, OutputInfo};
+use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl};
+use crate::gpu_preference::{Change, Preference, SwitchRecord};
+use crate::handoff::Handoff;
+use crate::i18n::{self, tr, trf, Lang};
+use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
+use crate::supervisor::StreamStatus;
 use crate::transport::link::{LinkId, PeerId};
 use crate::transport::session::ClientInfo;
+use crate::troubleshooting::{Overrides, WindowDrawing};
 use eternal_wire::v2::control::ReceiverReport;
 
 use icons::Icon;
@@ -101,7 +127,12 @@ struct StatsSnapshot {
     nal_bytes_last: usize,
     bitrate_bps: u32,
     codec_name: String,
+    encoder_override: String,
+    active_encoder: String,
     using_software_fallback: bool,
+    nvidia_driver_update: Option<crate::encoder::NvidiaDriverUpdate>,
+    gpu_detection_stalled: bool,
+    driver_update_vendors: Vec<crate::gpu::GpuVendor>,
     gpu_name: String,
     capture_display: String,
     transport_fps: f64,
@@ -120,6 +151,8 @@ struct StatsSnapshot {
     bandwidth_mbps: f64,
     encode_time_history: Vec<f64>,
     pipeline_running: bool,
+    stream_status: Option<StreamStatus>,
+    stream_start_attempt: u64,
     uptime_secs: f64,
     mdns_active: bool,
 }
@@ -138,7 +171,12 @@ impl StatsSnapshot {
             nal_bytes_last: s.nal_bytes_last,
             bitrate_bps: s.bitrate_bps,
             codec_name: s.codec_name.clone(),
+            encoder_override: s.encoder_override.clone(),
+            active_encoder: s.active_encoder.clone(),
             using_software_fallback: s.using_software_fallback,
+            nvidia_driver_update: s.nvidia_driver_update(),
+            gpu_detection_stalled: s.gpu_detection_stalled,
+            driver_update_vendors: s.driver_update_vendors.clone(),
             gpu_name: s.gpu_name.clone(),
             capture_display: s.capture_display.clone(),
             transport_fps: s.transport_fps,
@@ -157,6 +195,8 @@ impl StatsSnapshot {
             bandwidth_mbps: s.bandwidth_mbps,
             encode_time_history: s.encode_time_history.iter().copied().collect(),
             pipeline_running: s.pipeline_running,
+            stream_status: s.stream_status,
+            stream_start_attempt: s.stream_start_attempt,
             uptime_secs: s.uptime_secs(),
             mdns_active: s.mdns_active,
         }
@@ -185,11 +225,14 @@ impl ClientSnapshot {
         }
     }
 
-    fn link_name(&self) -> &'static str {
-        if self
-            .peer
+    /// Whether an iPad is streaming over the USB cable right now.
+    fn on_usb(&self) -> bool {
+        self.peer
             .is_some_and(|p| matches!(p.link, LinkId::Usb { .. }))
-        {
+    }
+
+    fn link_name(&self) -> &'static str {
+        if self.on_usb() {
             "USB"
         } else {
             "Wi-Fi"
@@ -198,9 +241,13 @@ impl ClientSnapshot {
 }
 
 /// What the header says about the stream as a whole.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamState {
     Off,
+    Starting,
+    Recovering,
+    WaitingForPort,
+    ShuttingDown,
     Ready,
     Streaming,
     /// An iPad is connected, but Windows withholds the screen, so its
@@ -210,28 +257,47 @@ enum StreamState {
 
 impl StreamState {
     fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
-        if !snap.pipeline_running {
-            StreamState::Off
-        } else if client.info.is_none() {
-            StreamState::Ready
-        } else if client.capture_block.is_some() {
-            StreamState::Paused
+        let status = snap.stream_status.unwrap_or(if snap.pipeline_running {
+            StreamStatus::Running
         } else {
-            StreamState::Streaming
+            StreamStatus::Stopped
+        });
+        Self::from_status(
+            status,
+            client.info.is_some(),
+            client.capture_block.is_some(),
+        )
+    }
+
+    fn from_status(status: StreamStatus, connected: bool, capture_blocked: bool) -> Self {
+        match status {
+            StreamStatus::Stopped => Self::Off,
+            StreamStatus::Starting => Self::Starting,
+            StreamStatus::Recovering => Self::Recovering,
+            StreamStatus::WaitingForPort => Self::WaitingForPort,
+            StreamStatus::ShuttingDown => Self::ShuttingDown,
+            StreamStatus::Running if !connected => Self::Ready,
+            StreamStatus::Running if capture_blocked => Self::Paused,
+            StreamStatus::Running => Self::Streaming,
         }
     }
 
     fn color(self) -> Color32 {
         match self {
-            StreamState::Off => TEXT_FAINT,
+            Self::Off | Self::WaitingForPort | Self::ShuttingDown => TEXT_FAINT,
             StreamState::Ready | StreamState::Streaming => ACCENT,
-            StreamState::Paused => WARNING,
+            Self::Paused | Self::Recovering | Self::Starting => WARNING,
         }
     }
 
     fn dot(self) -> widgets::Dot {
         match self {
-            StreamState::Off | StreamState::Paused => widgets::Dot::Idle,
+            Self::Off
+            | Self::Paused
+            | Self::Starting
+            | Self::Recovering
+            | Self::WaitingForPort
+            | Self::ShuttingDown => widgets::Dot::Idle,
             StreamState::Ready => widgets::Dot::Ready,
             StreamState::Streaming => widgets::Dot::Live,
         }
@@ -241,6 +307,13 @@ impl StreamState {
 // The same two names appear on the iPad, in SETUP.md and on the website.
 const CAPTURE_AUTO_LABEL: &str = "Mirror my screen";
 const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenMode {
+    Mirror,
+    Second,
+    Tablet,
+}
 // The settings sentinel for the managed virtual display lives in control.rs
 // (shared with the startup preload).
 use crate::control::CAPTURE_VIRTUAL_SENTINEL;
@@ -324,9 +397,14 @@ pub struct AnalyzerApp {
     settings_fps_target: u32,
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
+    settings_beta_updates: bool,
     updates: crate::updates::Updater,
+    update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
+    /// A restarted update waits for decoded video even after its banner is dismissed.
+    update_video: update_banner::UpdateVideo,
+    connection_check: Option<connection_check::Check>,
     /// When an iPad last had a session, for the popup's quiet period. Starts
     /// at launch: after a login start, a USB iPad connects within seconds.
     ipad_last_seen: Option<Instant>,
@@ -338,28 +416,81 @@ pub struct AnalyzerApp {
     /// pairing reset).
     settings_error: Option<String>,
     settings_start_on_boot: bool,
+    settings_keep_running_in_tray: bool,
+    tray_icon_used: bool,
+    #[cfg(windows)]
+    tray: tray::Tray,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
+    settings_vdd_orientation: crate::vdd_settings::Orientation,
     /// Set when a high-frequency control (the bitrate slider) changed; the
     /// settings file is written once the value has been stable for 800 ms.
     settings_dirty_at: Option<Instant>,
     settings_encoder_choice: String, // display label, e.g. "Auto" or "NVENC"
     /// DXGI `DeviceName` of the chosen capture display; empty string means auto (primary).
     settings_capture_display: String,
+    /// The display the graphics tablet maps to, empty for the main one.
+    /// Mirror keeps its own choice above.
+    settings_tablet_display: String,
+    // Return to the monitor the user chose when leaving Second screen.
+    last_mirror: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
     show_qr_modal: bool,
     qr_cache: Option<(String, QrCode)>,
+    /// The home network address offered under a VPN's or virtual switch's.
+    address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
     /// The Send feedback dialog, while open.
     feedback: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
+    /// Settings > Troubleshooting is open.
+    troubleshooting_open: bool,
+    /// The networks Listen on offers, by name with their address, listed
+    /// when Troubleshooting opens.
+    listen_choices: crate::network::ListenChoices,
+    /// Which Troubleshooting values an environment variable fixes.
+    overrides: Overrides,
+    settings_window_drawing: WindowDrawing,
+    /// EternalMonitor's own Windows graphics preference value, read when
+    /// Troubleshooting opens.
+    gpu_value: Option<String>,
+    /// A graphics card choice waiting for "Restart EternalMonitor".
+    gpu_choice: Option<Change>,
+    /// The graphics card switch record as last saved; capture changes it.
+    saved_gpu_switch: Option<SwitchRecord>,
+    /// Why a graphics card setting couldn't be saved, when it couldn't.
+    gpu_error: Option<String>,
+    /// "Restart EternalMonitor": waiting for the new copy, or failed.
+    restart: crate::relaunch::Restart,
+    /// A restart an update refused (its reason says which button), and an
+    /// update a restart refused, while what refused it hands over.
+    restart_refused: Option<Reason>,
+    update_refused: bool,
     history: History,
     quality: QualityMeter,
-    logo: Option<(f32, egui::TextureHandle)>,
+    /// The logo for a scale and the window renderer's device it was made
+    /// on: textures go with a lost device.
+    logo: Option<(f32, u64, egui::TextureHandle)>,
+    /// The saved language choice (see `i18n::resolve`).
+    settings_language: Option<String>,
+    /// A language whose fonts were just installed; it shows from the next
+    /// frame, when egui uses them.
+    pending_language: Option<Lang>,
+    /// First-run setup, while open.
+    setup: Option<setup::Setup>,
+    /// Windows started this launch at sign-in, until the window is like any
+    /// other ([`sign_in::SignIn`]).
+    sign_in: Option<sign_in::SignIn>,
+    /// Where the warnings are drawn while the window is minimised in
+    /// [`sign_in::GRACE`], to see whether it would show one.
+    offscreen: Option<egui::Context>,
+    /// One-shot deadline after startup to trim cold GPU/shader init pages
+    /// from the Windows working set once the first frames have painted.
+    startup_trim_at: Option<Instant>,
 }
 
 impl AnalyzerApp {
@@ -372,11 +503,13 @@ impl AnalyzerApp {
         control: GuiControl,
         platform: Platform,
     ) -> Self {
-        theme::install(&cc.egui_ctx);
-
+        renderer::remember_window(cc);
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
         let persisted = SettingsFile::load();
+        let language = theme::install(&cc.egui_ctx, i18n::resolve(persisted.language.as_deref()));
+        i18n::activate(language);
+        info!(language = language.code(), "Window language");
 
         let runtime_bitrate_mbps =
             control.shared.bitrate_bps.load(Ordering::SeqCst) as f32 / 1_000_000.0;
@@ -393,18 +526,24 @@ impl AnalyzerApp {
             runtime_bitrate_mbps
         };
 
+        // An environment variable wins over each saved value (developers,
+        // CI); the settings below keep the saved values, which are what the
+        // file stores.
+        let overrides = Overrides::from_process(&persisted).unwrap_or_else(|_| {
+            Overrides::resolve(&persisted, |_| None).expect("no environment, no error")
+        });
         let fps_target = if [30, 60, 90, 120].contains(&persisted.target_fps) {
             persisted.target_fps
         } else {
-            control.shared.target_fps.load(Ordering::SeqCst)
+            crate::control::DEFAULT_TARGET_FPS
         };
         control
             .shared
             .target_fps
-            .store(fps_target, Ordering::SeqCst);
+            .store(overrides.target_fps.value, Ordering::SeqCst);
+        *control.shared.encoder_override.lock() = overrides.encoder.value.clone();
 
         let encoder_choice = if let Some(name) = persisted.encoder_override.as_deref() {
-            *control.shared.encoder_override.lock() = Some(name.to_string());
             ENCODER_CHOICES
                 .iter()
                 .find(|(_, ffmpeg)| *ffmpeg == name)
@@ -417,6 +556,14 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
+        // The Mac host doesn't post input yet, so it has no tablet mode.
+        control.shared.tablet_requested.store(
+            persisted.tablet_mode && platform == Platform::Windows,
+            Ordering::SeqCst,
+        );
+        let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
+        *control.shared.tablet_target.lock() =
+            CaptureTarget::from_setting(persisted.tablet_display.as_deref());
         let settings_capture_display = match persisted.capture_display.as_deref() {
             Some(s) if s == CAPTURE_VIRTUAL_SENTINEL => {
                 *control.shared.capture_target.lock() = CaptureTarget::VirtualExtended;
@@ -431,14 +578,15 @@ impl AnalyzerApp {
                 String::new()
             }
         };
-        let available_outputs = enumerate_outputs();
+        // Before the first paint, so a stuck driver must not hold it.
+        let available_outputs = listing::outputs_at_startup(&control.shared);
 
         // Same model as encoder_override: push the persisted preference into
         // SharedControl so the encoder honours it without a restart.
         control
             .shared
             .hevc_enabled
-            .store(persisted.hevc_enabled, Ordering::SeqCst);
+            .store(overrides.hevc.value, Ordering::SeqCst);
         // The Mac host has no audio capture yet; main.rs keeps it off.
         if platform == Platform::Windows {
             control
@@ -447,48 +595,50 @@ impl AnalyzerApp {
                 .store(persisted.stream_audio, Ordering::SeqCst);
         }
 
-        let start_on_boot = if persisted.start_on_boot != read_startup_registry() {
-            // Persisted state disagrees with the registry — trust the registry as ground truth.
-            read_startup_registry()
-        } else {
-            persisted.start_on_boot
-        };
+        // The registry is the ground truth; an entry that is on is written
+        // again for the current exe, with the sign-in argument.
+        let start_on_boot = crate::autostart::refresh_at_launch(read_startup_registry(), || {
+            set_startup_registry(true)
+        });
 
-        // If autostart is enabled, refresh the stored HKCU\Run path to the *current* exe location.
-        // After an installer upgrade or a move, the old path would silently fail to launch on boot.
-        if start_on_boot {
-            if let Err(error) = set_startup_registry(true) {
-                warn!(error = %error, "Failed to refresh startup registry path on launch");
-            }
-        }
-
+        #[cfg(windows)]
+        let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
+        let (send_update_notice, update_notices) = std::sync::mpsc::channel();
         // The updater fetches and starts the Windows installer. The Mac host
-        // has no updates yet (plan point 8): it never checks or offers one.
+        // has no updates yet: it never checks or offers one.
         let updates = if platform == Platform::Mac {
             crate::updates::Updater::off()
         } else {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
                 persisted.check_for_updates,
+                persisted.beta_updates,
                 control.shared.session.clone(),
+                control.shared.handoff.clone(),
                 std::sync::Arc::new(move |version: Option<&str>| {
                     if let Some(version) = version {
-                        update_toast::show(&ctx, version);
+                        let _ = send_update_notice.send(version.to_owned());
                     }
                     ctx.request_repaint();
                 }),
             )
         };
-        let encoder_input = *control.shared.encoder_input.lock();
+        *control.shared.encoder_input.lock() = overrides.encoder_input.value;
+        let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
+        let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         Self {
-            settings_encoder_input: encoder_input,
+            settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
+            settings_beta_updates: persisted.beta_updates,
+            update_notices,
+            update_video: update_banner::UpdateVideo::new(updates.just_installed()),
             updates,
             update_popup_open: false,
-            ipad_last_seen: Some(Instant::now()),
+            connection_check: None,
+            ipad_last_seen: Some(popup_now()),
             popup_quiet: popup_quiet(),
             ipad_notice_dismissed: false,
-            settings_packet_size: control.shared.max_dgram.load(Ordering::SeqCst),
+            settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
             platform,
             #[cfg(target_os = "macos")]
@@ -498,15 +648,27 @@ impl AnalyzerApp {
             settings_fps_target: fps_target,
             settings_error: None,
             settings_start_on_boot: start_on_boot,
+            settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            tray_icon_used: persisted.tray_icon_used,
+            #[cfg(windows)]
+            tray,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
+            settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
+            last_mirror: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+                String::new()
+            } else {
+                settings_capture_display.clone()
+            },
             settings_capture_display,
+            settings_tablet_display,
             available_outputs,
             restart_pending: false,
             show_qr_modal: false,
             qr_cache: None,
+            address_hint: Default::default(),
             copied: None,
             feedback: None,
             feedback_ask: crate::feedback::Ask::new(
@@ -514,17 +676,54 @@ impl AnalyzerApp {
                 persisted.feedback_ask_done,
             ),
             star_clicked: persisted.star_clicked,
+            troubleshooting_open: false,
+            listen_choices: Default::default(),
+            overrides,
+            settings_window_drawing: persisted.window_drawing,
+            gpu_value: None,
+            gpu_choice: None,
+            saved_gpu_switch,
+            gpu_error: None,
+            restart,
+            restart_refused: None,
+            update_refused: false,
             history: History::new(),
             quality: QualityMeter::default(),
             logo: None,
+            settings_language: persisted.language,
+            pending_language: None,
+            // Its steps are about Windows and Apple Devices.
+            setup: (platform == Platform::Windows && crate::settings::fresh_install())
+                .then(setup::Setup::default),
+            sign_in: None,
+            offscreen: None,
+            startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         }
     }
 
-    fn persist_settings(&self) {
-        self.settings_file().save();
+    /// Windows started this launch at sign-in ("Start with Windows"): the
+    /// window goes to the taskbar once it is confirmed drawing.
+    /// `show_requests` hears later launches asking to show it.
+    pub fn started_at_sign_in(mut self, show_requests: ShowRequests) -> Self {
+        self.sign_in = Some(sign_in::SignIn::new(show_requests));
+        self
     }
 
-    /// The settings as the window would save them.
+    fn persist_settings(&self) {
+        // Logged in `save`; nothing here depends on the file.
+        let _ = self.settings_file().save();
+    }
+
+    fn flush_settings_if_due(&mut self) {
+        if self
+            .settings_dirty_at
+            .is_some_and(|dirty_at| dirty_at.elapsed() >= Duration::from_millis(800))
+        {
+            self.settings_dirty_at = None;
+            self.persist_settings();
+        }
+    }
+
     fn settings_file(&self) -> SettingsFile {
         let encoder_override = ENCODER_CHOICES
             .iter()
@@ -536,9 +735,10 @@ impl AnalyzerApp {
                     Some((*ffmpeg).to_string())
                 }
             });
-        // Kept by the host itself, not edited here: carried over from the
-        // file, or from its last good values while it cannot be read.
+        // Kept by the Mac host itself, not edited here: carried over from
+        // the file, or from its last good values while it cannot be read.
         let on_disk = crate::settings::settings_path()
+            .filter(|_| cfg!(target_os = "macos"))
             .map(|path| SettingsFile::current_or_last_good(&path))
             .unwrap_or_default();
         let pairing = self.control.shared.pairing.lock();
@@ -552,20 +752,31 @@ impl AnalyzerApp {
             encoder_override,
             encoder_input: self.settings_encoder_input,
             check_for_updates: self.settings_check_updates,
+            beta_updates: self.settings_beta_updates,
             capture_display: if self.settings_capture_display.is_empty() {
                 None
             } else {
                 Some(self.settings_capture_display.clone())
             },
+            tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
+            tablet_display: (!self.settings_tablet_display.is_empty())
+                .then(|| self.settings_tablet_display.clone()),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
             vdd_match_resolution: self.settings_vdd_match,
+            vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
+            keep_running_in_tray: self.settings_keep_running_in_tray,
+            tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
+            listen_on: self.control.shared.listen_on.lock().clone(),
             feedback_sessions: self.feedback_ask.long_sessions,
             feedback_ask_done: self.feedback_ask.done,
             star_clicked: self.star_clicked,
+            window_drawing: self.settings_window_drawing,
+            gpu_switch: self.control.shared.gpu_switch.lock().clone(),
+            language: self.settings_language.clone(),
             mac_second_screen: on_disk.mac_second_screen,
             mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
@@ -594,6 +805,7 @@ impl AnalyzerApp {
             return;
         }
         self.settings_fps_target = fps;
+        let fps = self.overrides.target_fps.live(fps);
         self.control.shared.target_fps.store(fps, Ordering::SeqCst);
         info!(target_fps = fps, "Capture target FPS updated from GUI");
         self.persist_settings();
@@ -601,8 +813,13 @@ impl AnalyzerApp {
 
     fn set_packet_size(&mut self, bytes: u32) {
         self.settings_packet_size = bytes;
-        self.control.shared.max_dgram.store(bytes, Ordering::SeqCst);
-        self.settings_dirty_at = Some(Instant::now());
+        let bytes = self.overrides.max_dgram.live(bytes as u16);
+        self.control
+            .shared
+            .max_dgram
+            .store(u32::from(bytes), Ordering::SeqCst);
+        info!(max_dgram = bytes, "Media packet size changed");
+        self.persist_settings();
     }
 
     fn set_encoder_input(&mut self, input: crate::encoder::input::EncoderInput) {
@@ -610,9 +827,9 @@ impl AnalyzerApp {
             return;
         }
         self.settings_encoder_input = input;
-        *self.control.shared.encoder_input.lock() = input;
+        *self.control.shared.encoder_input.lock() = self.overrides.encoder_input.live(input);
         self.persist_settings();
-        self.restart_pending = true;
+        self.restart_pending |= self.overrides.encoder_input.env().is_none();
     }
 
     fn set_encoder_choice(&mut self, label: &str) {
@@ -624,21 +841,26 @@ impl AnalyzerApp {
             .iter()
             .find(|(choice, _)| *choice == label)
             .map(|(_, ffmpeg)| (*ffmpeg).to_string());
-        *self.control.shared.encoder_override.lock() = ffmpeg_name
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        *self.control.shared.encoder_override.lock() = self.overrides.encoder.live(
+            ffmpeg_name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        );
         info!(
             encoder = self.settings_encoder_choice,
             "Encoder override set — takes effect on next stream restart"
         );
         self.persist_settings();
-        self.restart_pending = true;
+        self.restart_pending |= self.overrides.encoder.env().is_none();
     }
 
     fn set_capture_display(&mut self, display: String) {
         if self.settings_capture_display == display {
             return;
+        }
+        if display != CAPTURE_VIRTUAL_SENTINEL {
+            self.last_mirror.clone_from(&display);
         }
         self.settings_capture_display = display;
         *self.control.shared.capture_target.lock() = if self.settings_capture_display.is_empty() {
@@ -648,28 +870,92 @@ impl AnalyzerApp {
         } else {
             CaptureTarget::Output(self.settings_capture_display.clone())
         };
-        info!(
-            display = %self.settings_capture_display,
-            "Capture display set — takes effect on next stream restart"
-        );
+        info!(display = %self.settings_capture_display, "Display selected");
         self.persist_settings();
         self.restart_pending = true;
     }
 
-    /// The Stream page's mirror / second screen choice. It applies straight
-    /// away: a running stream restarts and the iPad reconnects by itself.
-    fn set_second_screen(&mut self, second: bool, running: bool) {
-        let display = if second {
-            CAPTURE_VIRTUAL_SENTINEL.to_string()
-        } else {
-            String::new()
-        };
-        if self.settings_capture_display == display {
+    /// The tablet's display. Its watcher follows the change at once.
+    fn set_tablet_display(&mut self, display: String) {
+        if self.settings_tablet_display == display {
             return;
         }
-        self.set_capture_display(display);
+        self.settings_tablet_display = display;
+        *self.control.shared.tablet_target.lock() =
+            CaptureTarget::from_setting(Some(&self.settings_tablet_display));
+        info!(display = %self.settings_tablet_display, "Graphics tablet display selected");
+        self.persist_settings();
+    }
+
+    /// The display the chosen mode uses: where the tablet maps, or what the
+    /// stream shows.
+    fn chosen_display(&self) -> &str {
+        if self.tablet_mode() {
+            &self.settings_tablet_display
+        } else {
+            &self.settings_capture_display
+        }
+    }
+
+    fn tablet_mode(&self) -> bool {
+        self.control.shared.tablet_requested.load(Ordering::SeqCst)
+    }
+
+    fn screen_mode(&self) -> ScreenMode {
+        if self.tablet_mode() {
+            ScreenMode::Tablet
+        } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+            ScreenMode::Second
+        } else {
+            ScreenMode::Mirror
+        }
+    }
+
+    fn set_second_screen(&mut self, second: bool, running: bool) {
+        self.set_screen_mode(
+            if second {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            },
+            running,
+        );
+    }
+
+    fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        if mode == self.screen_mode() {
+            return;
+        }
+        self.control
+            .shared
+            .tablet_requested
+            .store(mode == ScreenMode::Tablet, Ordering::SeqCst);
+        // A tablet leaves the stream's display alone, so going back to
+        // Mirror or Second screen shares what it did before.
+        let display = match mode {
+            ScreenMode::Tablet => None,
+            _ => mode_target(
+                &self.settings_capture_display,
+                &self.last_mirror,
+                mode == ScreenMode::Second,
+            ),
+        };
+        if let Some(display) = display {
+            self.set_capture_display(display.to_owned());
+        } else {
+            self.persist_settings();
+        }
         if running {
-            self.restart_stream();
+            // Stop may still be queued when the tray or window changes mode.
+            // Recheck the display driver, but never turn streaming back on.
+            self.prepare_stream_restart();
+            self.control
+                .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
+        } else {
+            // A restart clears pipeline_running while the old workers exit.
+            // Let the supervisor apply a change made in that window. It
+            // ignores this command if the user actually stopped the stream.
+            self.control.request_restart_if_on();
         }
     }
 
@@ -678,8 +964,9 @@ impl AnalyzerApp {
     /// Off removes the display at once, running or not (a stopped stream
     /// has no capture pass to do it), on its own thread so the window never
     /// waits for macOS. Each change is numbered, so an off request still on
-    /// its way when the user switches on again is ignored. A running stream restarts: capture picks the
-    /// display for a new generation, and the device reconnects by itself.
+    /// its way when the user switches on again is ignored. A running stream
+    /// restarts: capture picks the display for a new generation, and the
+    /// device reconnects by itself.
     #[cfg(target_os = "macos")]
     fn set_mac_second_screen(&mut self, on: bool, running: bool) {
         if self.settings_mac_second_screen == on {
@@ -689,7 +976,8 @@ impl AnalyzerApp {
         let revision = crate::capture::second_screen_switched();
         let mut file = self.settings_file();
         file.mac_second_screen = on;
-        file.save();
+        // Logged in `save`, as in `persist_settings`.
+        let _ = file.save();
         info!(on, "Second screen switched from the window");
         if !on {
             if let Err(error) = std::thread::Builder::new()
@@ -712,7 +1000,7 @@ impl AnalyzerApp {
     }
 
     fn refresh_outputs(&mut self) {
-        self.available_outputs = enumerate_outputs();
+        self.available_outputs = listing::outputs(&self.control.shared);
         info!(
             count = self.available_outputs.len(),
             "Re-enumerated display outputs"
@@ -728,8 +1016,33 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
+    /// Landscape or Portrait for the second screen. A second screen on now,
+    /// with modes written for its iPad, is turned off and on in the new
+    /// shape through a stream restart (`capture::reuse_vdd` finds its modes
+    /// lack the new size), while streaming is on; otherwise the next start
+    /// uses it. A stream the user stopped stays stopped.
+    fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
+        self.settings_vdd_orientation = orientation;
+        *self.control.shared.vdd_orientation.lock() = orientation;
+        let live = self.settings_vdd_match && self.control.shared.vdd_output.lock().is_some();
+        info!(
+            ?orientation,
+            restart = live,
+            "Second screen orientation changed"
+        );
+        self.persist_settings();
+        if live {
+            // Not `restart_stream`, which forgets the encoders that failed
+            // this launch (a turn says nothing about their drivers) and
+            // starts a stream that is off.
+            self.restart_pending = false;
+            self.control.request_restart_if_on();
+        }
+    }
+
     fn set_hevc(&mut self, enabled: bool) {
         self.settings_hevc_enabled = enabled;
+        let enabled = self.overrides.hevc.live(enabled);
         self.control
             .shared
             .hevc_enabled
@@ -761,19 +1074,64 @@ impl AnalyzerApp {
         }
     }
 
+    /// `choice` is a language code or `i18n::SYSTEM`. The window redraws in
+    /// it from the next frame, once its fonts are in.
+    fn set_language(&mut self, ctx: &egui::Context, choice: &str) {
+        if self.settings_language.as_deref() == Some(choice) {
+            return;
+        }
+        self.settings_language = Some(choice.to_string());
+        self.persist_settings();
+        let language = theme::set_language(ctx, i18n::resolve(Some(choice)));
+        info!(
+            choice,
+            language = language.code(),
+            "Window language changed"
+        );
+        self.pending_language = Some(language);
+        ctx.request_repaint();
+    }
+
+    /// What the language picker shows as chosen: `None` for System
+    /// language. Before a choice in the app, the installer's.
+    fn language_choice(&self) -> Option<Lang> {
+        match self.settings_language.as_deref() {
+            Some(i18n::SYSTEM) => None,
+            Some(code) => Lang::from_code(code).or_else(i18n::installer_language),
+            None => i18n::installer_language(),
+        }
+    }
+
     fn set_check_updates(&mut self, enabled: bool) {
         self.settings_check_updates = enabled;
         self.updates.set_auto(enabled);
         self.persist_settings();
     }
 
+    fn set_beta_updates(&mut self, enabled: bool) {
+        self.settings_beta_updates = enabled;
+        self.updates.set_beta(enabled);
+        self.persist_settings();
+    }
+
     fn set_require_pairing(&mut self, required: bool) {
-        self.control.shared.pairing.lock().required = required;
+        {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.required = required;
+            pairing.log_if_off();
+        }
         self.persist_settings();
     }
 
     fn new_pairing_code(&mut self) {
         let result = self.control.shared.pairing.lock().rotate_code();
+        if let Err(error) = result {
+            self.settings_error = Some(format!("Could not create a pairing code: {error}"));
+        }
+    }
+
+    fn resume_code_pairing(&mut self) {
+        let result = self.control.shared.pairing.lock().resume_code_pairing();
         if let Err(error) = result {
             self.settings_error = Some(format!("Could not create a pairing code: {error}"));
         }
@@ -788,8 +1146,242 @@ impl AnalyzerApp {
     }
 
     fn restart_stream(&mut self) {
-        self.restart_pending = false;
+        self.prepare_stream_restart();
         self.control.request_restart();
+    }
+
+    fn prepare_stream_restart(&mut self) {
+        self.restart_pending = false;
+        // The user may have updated a driver, as the fallback notice asks.
+        crate::encoder::forget_launch_failures();
+    }
+
+    /// The Stream page notice: move EternalMonitor onto the card the screen
+    /// is wired to. The value is saved now; Windows applies it when the app
+    /// starts, so EternalMonitor then restarts.
+    fn switch_graphics_card(&mut self, preference: Preference, gpu: &str) {
+        if !self.restart_allowed() {
+            return;
+        }
+        info!(
+            ?preference,
+            gpu, "Graphics card switch: saving the card the screen is wired to"
+        );
+        let saved = self.save_gpu(|store, record, persist| {
+            crate::gpu_preference::switch(store, record, preference, gpu, persist)
+        });
+        if saved {
+            self.restart_now(Reason::GraphicsCard);
+        }
+    }
+
+    /// Puts EternalMonitor's graphics card setting back as it was before the
+    /// switch, and restarts. A refused write keeps the switch and its Undo.
+    fn undo_graphics_switch(&mut self) {
+        if !self.restart_allowed() {
+            return;
+        }
+        let Some(record) = self.control.shared.gpu_switch.lock().clone() else {
+            return;
+        };
+        info!(
+            preference = ?crate::gpu_preference::preference_in(record.before.as_deref()),
+            "Graphics card switch undone"
+        );
+        if self
+            .save_gpu(|store, record, persist| crate::gpu_preference::undo(store, record, persist))
+        {
+            self.restart_now(Reason::GraphicsCard);
+        }
+    }
+
+    /// Runs `save` on EternalMonitor's own graphics preference with the
+    /// switch record; each record it keeps is saved to settings.json, and
+    /// the last one is shared with capture once it worked (see
+    /// `save_gpu_switch`). False, with the reason shown, when it failed:
+    /// then nothing changed.
+    fn save_gpu(
+        &mut self,
+        save: impl FnOnce(
+            &mut crate::gpu_preference::OwnValue,
+            &mut Option<SwitchRecord>,
+            &mut dyn FnMut(&Option<SwitchRecord>) -> Result<(), String>,
+        ) -> Result<(), String>,
+    ) -> bool {
+        let last_saved = std::cell::RefCell::new(None);
+        let result = crate::capture::recovery::save_gpu_switch(&self.control.shared, |record| {
+            let mut store = crate::gpu_preference::OwnValue::new()?;
+            save(&mut store, record, &mut |record| {
+                let file = SettingsFile {
+                    gpu_switch: record.clone(),
+                    ..self.settings_file()
+                };
+                file.save()?;
+                *last_saved.borrow_mut() = Some(record.clone());
+                Ok(())
+            })
+        });
+        // A verdict capture made meanwhile (a refused write leaves it
+        // shared) is saved by the next frame.
+        if let Some(saved) = last_saved.into_inner() {
+            self.saved_gpu_switch = saved;
+        }
+        match result {
+            Ok(()) => {
+                self.gpu_error = None;
+                self.gpu_value = crate::gpu_preference::read_value().ok().flatten();
+                true
+            }
+            Err(error) => {
+                warn!(%error, "Could not save the graphics card setting");
+                self.gpu_error = Some(error);
+                false
+            }
+        }
+    }
+
+    /// Starts the new copy and closes this window once it runs (see
+    /// `relaunch`). Every restart button does nothing while one waits, and
+    /// says why while an update hands over.
+    fn restart_now(&mut self, reason: Reason) {
+        match self.restart.begin(reason, crate::relaunch::hand_over_now) {
+            Ok(()) => info!(?reason, "Restarting EternalMonitor"),
+            Err(handoff) => self.refuse_restart(handoff, reason),
+        }
+    }
+
+    /// Whether a graphics card restart could start now. Checked before the
+    /// change is saved, so a change is never saved without its restart.
+    fn restart_allowed(&mut self) -> bool {
+        match self.restart.blocked() {
+            Some(handoff) => {
+                self.refuse_restart(handoff, Reason::GraphicsCard);
+                false
+            }
+            None => true,
+        }
+    }
+
+    fn refuse_restart(&mut self, handoff: Handoff, reason: Reason) {
+        if handoff == Handoff::Update {
+            info!(?reason, "Restart refused: an update is installing");
+            self.restart_refused = Some(reason);
+        }
+    }
+
+    /// Troubleshooting's Listen on choice, applied when the stream restarts.
+    fn set_listen_on(&mut self, choice: crate::network::ListenOn) {
+        if *self.control.shared.listen_on.lock() == choice {
+            return;
+        }
+        info!(
+            listen_on = choice.label(),
+            "Listen on changed — takes effect on next stream restart"
+        );
+        *self.control.shared.listen_on.lock() = choice;
+        self.listen_choices = crate::network::listen_choices();
+        self.refresh_listen_addr();
+        self.persist_settings();
+        self.restart_pending = true;
+    }
+
+    /// The Address row and QR code follow the Listen on choice.
+    fn refresh_listen_addr(&self) {
+        let port = PIPELINE_STATS
+            .lock()
+            .listen_addr
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse::<u16>().ok());
+        if let Some(port) = port {
+            // Resolved before locking: the stats lock is shared with every
+            // pipeline thread.
+            let choice = self.control.shared.listen_on.lock().clone();
+            let listen_addr = listen_address(&choice, port);
+            PIPELINE_STATS.lock().set_listen_addr(listen_addr);
+        }
+    }
+
+    /// Reads the graphics cards and EternalMonitor's own preference when
+    /// Troubleshooting opens. Outside Windows the fixture's facts stay.
+    fn refresh_gpu_facts(&mut self) {
+        if let Some(facts) = crate::gpu_preference::facts() {
+            *self.control.shared.gpu_facts.lock() = Some(facts);
+        }
+        self.gpu_value = crate::gpu_preference::read_value().ok().flatten();
+    }
+
+    /// Troubleshooting's graphics card choice, applied at the restart.
+    fn choose_graphics_card(&mut self, preference: Preference) {
+        let current = crate::gpu_preference::preference_in(self.gpu_value.as_deref()).unwrap_or(0);
+        self.gpu_choice = (preference.value() != current).then_some(Change::Set(preference));
+    }
+
+    fn apply_graphics_card(&mut self) {
+        if !self.restart_allowed() {
+            return;
+        }
+        let Some(change) = self.gpu_choice.clone() else {
+            return;
+        };
+        info!(
+            preference = match &change {
+                Change::Set(preference) => preference.value(),
+                Change::Restore(value) =>
+                    crate::gpu_preference::preference_in(value.as_deref()).unwrap_or(0),
+            },
+            "Graphics card choice changed in Troubleshooting"
+        );
+        // The user's own choice, or Reset's undo, replaces any switch the
+        // notice made.
+        let saved = self.save_gpu(|store, record, persist| {
+            crate::gpu_preference::save_change(store, record, &change, None, persist)
+        });
+        if saved {
+            self.gpu_choice = None;
+            self.restart_now(Reason::GraphicsCard);
+        }
+    }
+
+    fn set_window_drawing(&mut self, drawing: WindowDrawing) {
+        if self.settings_window_drawing == drawing {
+            return;
+        }
+        self.settings_window_drawing = drawing;
+        info!(
+            ?drawing,
+            "Window drawing changed — applies at the next start"
+        );
+        self.persist_settings();
+    }
+
+    /// Every Troubleshooting option back to Automatic. A value an
+    /// environment variable sets stays in effect; only the saved choice
+    /// goes. The graphics card waits for "Restart EternalMonitor", like any
+    /// change to it.
+    fn reset_troubleshooting(&mut self) {
+        info!("Troubleshooting settings reset to Automatic");
+        self.set_encoder_choice(ENCODER_AUTO_LABEL);
+        self.set_encoder_input(crate::encoder::input::EncoderInput::default());
+        if self.settings_hevc_enabled {
+            self.set_hevc(false);
+        }
+        if self.settings_packet_size != u32::from(crate::troubleshooting::FULL_PACKET) {
+            self.set_packet_size(u32::from(crate::troubleshooting::FULL_PACKET));
+        }
+        self.set_window_drawing(WindowDrawing::Automatic);
+        self.set_listen_on(crate::network::ListenOn::All);
+        // A switch the notice made is undone, back to what the user had;
+        // otherwise a preference is cleared.
+        let record = self.control.shared.gpu_switch.lock().clone();
+        self.gpu_choice = match record {
+            Some(record) => {
+                (record.before != self.gpu_value).then_some(Change::Restore(record.before))
+            }
+            None => crate::gpu_preference::preference_in(self.gpu_value.as_deref())
+                .filter(|&value| value != 0)
+                .map(|_| Change::Set(Preference::Automatic)),
+        };
     }
 
     fn copy(&mut self, ctx: &egui::Context, what: Copied, text: String) {
@@ -805,7 +1397,12 @@ impl AnalyzerApp {
 
 impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
-        update_toast::hide();
+        #[cfg(windows)]
+        {
+            update_toast::imp::shutdown();
+            self.tray.set_enabled(false);
+            self.record_tray_icon_use();
+        }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
@@ -815,26 +1412,27 @@ impl eframe::App for AnalyzerApp {
         CANVAS.to_normalized_gamma_f32()
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         renderer::frame_started(ui.ctx());
+        renderer::release_render_state(frame);
         crate::startup::simulate_window_failure();
         let ctx = ui.ctx().clone();
-        if let Some(dirty_at) = self.settings_dirty_at {
-            if dirty_at.elapsed() >= Duration::from_millis(800) {
-                self.settings_dirty_at = None;
-                self.persist_settings();
-            }
+        if let Some(language) = self.pending_language.take() {
+            i18n::activate(language);
         }
-        // (A debounced write still pending at window close is flushed by on_exit.)
-        // Live numbers refresh five times a second. Input and animations
-        // repaint on their own, and a quieter window leaves the GPU to the
-        // encoder.
-        ctx.request_repaint_after(Duration::from_millis(200));
-
+        i18n::begin_pass();
+        // Work that must go on while the window is minimised is in `logic`.
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
         self.history.sample(&snap, Instant::now());
-        self.observe_session(&client);
+        // A refusal is shown while what refused it still hands over.
+        let holder = self.control.shared.handoff.holder();
+        if holder != Some(Handoff::Update) {
+            self.restart_refused = None;
+        }
+        if holder != Some(Handoff::Restart) {
+            self.update_refused = false;
+        }
         if !snap.pipeline_running {
             // A stopped pipeline starts with the new settings anyway.
             self.restart_pending = false;
@@ -864,7 +1462,9 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                self.update_banner(ui, &snap, &client);
+                                self.tick_updates(ui.ctx(), &client);
+                                self.update_banner(ui, &client);
+                                self.restart_banner(ui);
                                 match self.page {
                                     Page::Stream => self.stream_page(ui, &snap, &client),
                                     Page::Performance => self.performance_page(ui, &snap),
@@ -877,9 +1477,213 @@ impl eframe::App for AnalyzerApp {
         if self.show_qr_modal {
             self.draw_qr_modal(&ctx, &snap);
         }
+        self.draw_connection_check(&ctx, &snap, &client);
+        self.draw_setup(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
+        self.finish_sign_in_pass(&ctx);
     }
+
+    /// eframe calls this before every UI pass and, while the window is
+    /// minimised and runs no UI pass, on its own: the work here goes on
+    /// whether or not the window is drawn.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Live numbers refresh five times a second. Input and animations
+        // repaint on their own, and a quieter window leaves the GPU to the
+        // encoder. Minimised, this keeps `logic` running.
+        ctx.request_repaint_after(Duration::from_millis(200));
+
+        #[cfg(windows)]
+        {
+            self.tray.retry_icon();
+            self.record_tray_icon_use();
+            self.tray.offer_hide_hint(self.tray_icon_used);
+        }
+        for version in self.update_notices.try_iter() {
+            update_toast::show(ctx, &version);
+        }
+        self.flush_settings_if_due();
+
+        // Holds no lock: a second screen record writer that could not start
+        // is started here, once its wait is over.
+        crate::capture::second_screen::retry_saving(&self.control.shared);
+        let client = ClientSnapshot::take(&self.control);
+        self.observe_session(&client);
+        #[cfg(windows)]
+        self.tray_controls(&client);
+        if ctx.input(|i| update_tick_in_logic(i.viewport())) {
+            self.tick_updates(ctx, &client);
+        }
+        // The new copy runs: this one leaves.
+        if self.restart.poll() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if self.restart.busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        // Capture recorded how a graphics card switch went: save that.
+        let gpu_switch = self.control.shared.gpu_switch.lock().clone();
+        if gpu_switch != self.saved_gpu_switch {
+            self.saved_gpu_switch = gpu_switch;
+            self.persist_settings();
+        }
+        if self.startup_trim_at.is_some_and(|at| Instant::now() >= at) {
+            self.startup_trim_at = None;
+            trim_working_set();
+        }
+        self.sign_in_logic(ctx);
+    }
+}
+
+/// Every named Windows output is a mirror. Selecting the current mode
+/// cannot change the shared monitor or trigger another restart.
+fn mode_target<'a>(current: &str, last_mirror: &'a str, second: bool) -> Option<&'a str> {
+    if (current == CAPTURE_VIRTUAL_SENTINEL) == second {
+        None
+    } else if second {
+        Some(CAPTURE_VIRTUAL_SENTINEL)
+    } else {
+        Some(last_mirror)
+    }
+}
+
+fn update_tick_in_logic(viewport: &egui::ViewportInfo) -> bool {
+    // Match eframe's visibility check for the root viewport.
+    viewport.visible() == Some(false)
+}
+
+impl AnalyzerApp {
+    #[cfg(windows)]
+    fn record_tray_icon_use(&mut self) {
+        if self.tray.take_icon_used() && !self.tray_icon_used {
+            self.tray_icon_used = true;
+            self.settings_dirty_at = Some(Instant::now());
+        }
+    }
+
+    /// A sign-in start, at every pass and while minimised: whether the user
+    /// took the window, and in the grace, whether a warning brings it back.
+    fn sign_in_logic(&mut self, ctx: &egui::Context) {
+        let Some(sign_in) = self.sign_in.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+        if sign_in.observe(now, ctx.cumulative_frame_nr(), focused, minimized) {
+            #[cfg(windows)]
+            self.tray.show_after_second_launch();
+        }
+        if minimized == Some(true) && sign_in.in_grace() {
+            // Nothing draws a minimised window: draw its warnings offscreen.
+            let needs_user = self.setup.is_some() || self.warning_offscreen(ctx);
+            let command = self
+                .sign_in
+                .as_mut()
+                .and_then(|sign_in| sign_in.decide(now, true, needs_user));
+            self.sign_in_command(ctx, command);
+        }
+        if self.sign_in.as_ref().is_some_and(sign_in::SignIn::done) {
+            self.sign_in = None;
+            self.offscreen = None;
+        }
+    }
+
+    /// After the pass drew everything: whether a window started at sign-in
+    /// goes to the taskbar now, stays on screen, or comes back.
+    fn finish_sign_in_pass(&mut self, ctx: &egui::Context) {
+        if self.sign_in.is_none() {
+            return;
+        }
+        // Read only in a UI pass: `logic` alone sees the last pass's input.
+        let user_acted = ctx.input(|i| {
+            i.pointer.any_pressed()
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+        });
+        let needs_user =
+            self.setup.is_some() || self.update_popup_open || widgets::warning_shown(ctx);
+        let Some(sign_in) = self.sign_in.as_mut() else {
+            return;
+        };
+        if user_acted {
+            sign_in.user_input();
+        }
+        let command = sign_in.decide(Instant::now(), renderer::drawing(), needs_user);
+        self.sign_in_command(ctx, command);
+    }
+
+    /// Whether the banners the Stream page starts with would show a warning
+    /// or error now ([`widgets::warning_shown`]), drawn where no one sees them.
+    fn warning_offscreen(&mut self, ctx: &egui::Context) -> bool {
+        let offscreen = self
+            .offscreen
+            .get_or_insert_with(|| {
+                let offscreen = egui::Context::default();
+                offscreen.set_fonts(ctx.fonts(|fonts| fonts.definitions().clone()));
+                offscreen.set_theme(egui::Theme::Dark);
+                offscreen.set_style_of(egui::Theme::Dark, ctx.style_of(egui::Theme::Dark));
+                offscreen
+            })
+            .clone();
+        let snap = StatsSnapshot::take();
+        let client = ClientSnapshot::take(&self.control);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 640.0),
+            )),
+            ..Default::default()
+        };
+        let mut shown = false;
+        let output = offscreen.run_ui(input, |ui| {
+            self.update_banner(ui, &client);
+            self.restart_banner(ui);
+            self.notices(ui, &snap, &client);
+            shown = widgets::warning_shown(ui.ctx());
+        });
+        // Nothing is painted: its fonts' texture is never made.
+        output.drop_without_applying_deltas();
+        shown
+    }
+    fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
+        #[cfg(windows)]
+        if self.tray.sign_in_command(command) {
+            return;
+        }
+        match command {
+            Some(sign_in::Command::Minimise) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+            }
+            Some(sign_in::Command::Restore) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false))
+            }
+            None => {}
+        }
+    }
+}
+
+/// The time the update popup's quiet period reads. Debug builds let the GUI
+/// tests hold it and move it themselves, so whether the popup waited does
+/// not depend on how fast a machine draws frames. Release builds always
+/// read the real time.
+#[cfg(debug_assertions)]
+static POPUP_CLOCK: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+
+/// Debug builds only: runs the popup's quiet period on `now` instead of the
+/// real time, until called with `None`.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn set_popup_clock(now: Option<Instant>) {
+    *POPUP_CLOCK.lock() = now;
+}
+
+fn popup_now() -> Instant {
+    #[cfg(debug_assertions)]
+    if let Some(now) = *POPUP_CLOCK.lock() {
+        return now;
+    }
+    Instant::now()
 }
 
 /// [`update_banner::POPUP_QUIET`]. Debug builds only:
@@ -914,10 +1718,10 @@ impl AnalyzerApp {
                 self.draw_brand(ui);
                 ui.add_space(26.0);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                let stream = self.nav_item(ui, Page::Stream, Icon::Display, "Stream");
+                let stream = self.nav_item(ui, Page::Stream, Icon::Display, tr("Stream"));
                 let performance =
-                    self.nav_item(ui, Page::Performance, Icon::Activity, "Performance");
-                let settings = self.nav_item(ui, Page::Settings, Icon::Sliders, "Settings");
+                    self.nav_item(ui, Page::Performance, Icon::Activity, tr("Performance"));
+                let settings = self.nav_item(ui, Page::Settings, Icon::Sliders, tr("Settings"));
                 // A lime bar marks the open page and slides to the one clicked.
                 let active = match self.page {
                     Page::Stream => stream,
@@ -936,11 +1740,17 @@ impl AnalyzerApp {
                 );
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(faint(format!("Version {}", env!("CARGO_PKG_VERSION"))));
+                    let version = trf(
+                        "Version {version}",
+                        &[("version", env!("CARGO_PKG_VERSION"))],
+                    );
+                    let response = ui.label(faint(&version));
+                    widgets::automation_id(&response, &version);
                     ui.add_space(6.0);
-                    sidebar_status(ui, snap, client, self.platform);
+                    sidebar_status(ui, snap, client, self.tablet_mode(), self.platform);
                     ui.add_space(6.0);
-                    if feedback_panel::sidebar_action(ui, Icon::Mail, "Send feedback").clicked() {
+                    if feedback_panel::sidebar_action(ui, Icon::Mail, tr("Send feedback")).clicked()
+                    {
                         self.open_feedback();
                     }
                     ui.add_space(2.0);
@@ -952,14 +1762,19 @@ impl AnalyzerApp {
     fn draw_brand(&mut self, ui: &mut egui::Ui) {
         const LOGO: f32 = 30.0;
         let ppp = ui.ctx().pixels_per_point();
-        if self.logo.as_ref().is_none_or(|(scale, _)| *scale != ppp) {
+        let device = renderer::devices();
+        if self
+            .logo
+            .as_ref()
+            .is_none_or(|(scale, made_on, _)| (*scale, *made_on) != (ppp, device))
+        {
             let pixels = (LOGO * ppp).round().max(1.0) as usize;
-            self.logo = logo_texture(ui.ctx(), pixels).map(|texture| (ppp, texture));
+            self.logo = logo_texture(ui.ctx(), pixels).map(|texture| (ppp, device, texture));
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
-            if let Some((_, texture)) = &self.logo {
+            if let Some((_, _, texture)) = &self.logo {
                 ui.painter().image(
                     texture.id(),
                     rect,
@@ -981,6 +1796,7 @@ impl AnalyzerApp {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        widgets::automation_id(&response, label);
         if response.clicked() {
             self.page = page;
         }
@@ -1036,22 +1852,37 @@ fn sidebar_status(
     ui: &mut egui::Ui,
     snap: &StatsSnapshot,
     client: &ClientSnapshot,
+    tablet: bool,
     platform: Platform,
 ) {
     let state = StreamState::of(snap, client);
     let (title, detail) = match state {
-        StreamState::Off => ("Stopped".to_string(), "Streaming is off".to_string()),
+        StreamState::Off | StreamState::ShuttingDown => (
+            tr("Stopped").to_string(),
+            tr("Streaming is off").to_string(),
+        ),
+        StreamState::Starting => ("Starting stream…".to_string(), String::new()),
+        StreamState::Recovering => (
+            "Restarting stream…".to_string(),
+            "Trying again automatically.".to_string(),
+        ),
+        StreamState::WaitingForPort => (
+            "Waiting".to_string(),
+            "Waiting for the stream port…".to_string(),
+        ),
         StreamState::Ready => (
-            "Ready".to_string(),
+            tr("Ready").to_string(),
             platform
-                .says("Waiting for an iPad", "Waiting for your device")
+                .says(tr("Waiting for an iPad"), tr("Waiting for your device"))
                 .to_string(),
         ),
         StreamState::Streaming | StreamState::Paused => (
             if state == StreamState::Paused {
-                "Paused"
+                tr("Paused")
+            } else if tablet {
+                tr("Graphics tablet")
             } else {
-                "Streaming"
+                tr("Streaming")
             }
             .to_string(),
             format!(
@@ -1078,8 +1909,9 @@ fn sidebar_status(
                 widgets::status_dot(ui, dot.center(), state.color(), 4.0, state.dot());
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(strong(title));
-                    ui.add(egui::Label::new(faint(detail)).truncate());
+                    let response = ui.label(strong(&title));
+                    widgets::automation_id(&response, &title);
+                    widgets::truncated(ui, &detail, faint);
                 });
             });
         });
@@ -1130,28 +1962,25 @@ fn logo_texture(ctx: &egui::Context, pixels: usize) -> Option<egui::TextureHandl
 // ── QR dialog ───────────────────────────────────────────────────────────────
 
 impl AnalyzerApp {
-    fn open_qr(&mut self, snap: &StatsSnapshot) {
+    fn open_qr(&mut self) {
         // Re-resolve the LAN address on open — DHCP renews and interface
         // changes would otherwise leave the QR encoding a stale IP from
         // process start.
-        if let Some(port) = snap
-            .listen_addr
-            .rsplit(':')
-            .next()
-            .and_then(|p| p.parse::<u16>().ok())
-        {
-            PIPELINE_STATS.lock().set_listen_addr(detect_local_ip(port));
-        }
+        self.refresh_listen_addr();
         self.show_qr_modal = true;
     }
 
-    fn draw_qr_modal(&mut self, ctx: &egui::Context, snap: &StatsSnapshot) {
-        let platform = self.platform;
-        let listen_addr = if snap.listen_addr.is_empty() {
+    /// The address the QR code and the pairing step show.
+    fn qr_address(&self, snap: &StatsSnapshot) -> String {
+        if snap.listen_addr.is_empty() {
             self.control.shared.target_addr.lock().to_string()
         } else {
             snap.listen_addr.clone()
-        };
+        }
+    }
+
+    /// The pairing QR code on a white tile `tile` points wide.
+    fn qr_tile(&mut self, ui: &mut egui::Ui, listen_addr: &str, tile: f32) {
         let url = format!(
             "eternaldisplay://{}?t={}",
             listen_addr,
@@ -1173,7 +2002,44 @@ impl AnalyzerApp {
                 }
             }
         }
+        let (rect, _) = ui.allocate_exact_size(vec2(tile, tile), Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 14.0, Color32::WHITE);
+        match self.qr_cache.as_ref().map(|(_, code)| code) {
+            Some(code) => {
+                let width = code.width();
+                let modules = code.to_colors();
+                let quiet = 16.0_f32 * tile / 244.0;
+                let module = ((tile - 2.0 * quiet) / width as f32).floor().max(1.0);
+                let offset = (tile - module * width as f32) / 2.0;
+                let origin = rect.min + vec2(offset, offset);
+                for y in 0..width {
+                    for x in 0..width {
+                        if matches!(modules[y * width + x], QrModuleColor::Dark) {
+                            let cell = Rect::from_min_size(
+                                origin + vec2(x as f32 * module, y as f32 * module),
+                                vec2(module, module),
+                            );
+                            painter.rect_filled(cell, 0.0, Color32::BLACK);
+                        }
+                    }
+                }
+            }
+            None => {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "The QR code could not be created",
+                    egui::FontId::new(SMALL, egui::FontFamily::Proportional),
+                    DANGER,
+                );
+            }
+        }
+    }
 
+    fn draw_qr_modal(&mut self, ctx: &egui::Context, snap: &StatsSnapshot) {
+        let platform = self.platform;
+        let listen_addr = self.qr_address(snap);
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::new("qr-dialog"))
             .backdrop_color(Color32::from_black_alpha(175))
@@ -1194,13 +2060,15 @@ impl AnalyzerApp {
                 ui.set_width(320.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.vertical_centered(|ui| {
-                    ui.label(overline("QR code"));
-                    ui.label(
-                        egui::RichText::new("Scan to connect")
+                    widgets::overline_label(ui, tr("QR code"));
+                    let title = tr("Scan to connect");
+                    let response = ui.label(
+                        egui::RichText::new(title)
                             .family(semibold())
                             .size(20.0)
                             .color(TEXT),
                     );
+                    widgets::automation_id(&response, title);
                     ui.add(
                         egui::Label::new(muted(platform.says(
                             "On your iPad, open EternalMonitor, tap Scan QR code and point the camera at this code.",
@@ -1209,40 +2077,7 @@ impl AnalyzerApp {
                         .wrap(),
                     );
                     ui.add_space(12.0);
-                    let tile = 244.0;
-                    let (rect, _) = ui.allocate_exact_size(vec2(tile, tile), Sense::hover());
-                    let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, 14.0, Color32::WHITE);
-                    match self.qr_cache.as_ref().map(|(_, code)| code) {
-                        Some(code) => {
-                            let width = code.width();
-                            let modules = code.to_colors();
-                            let quiet = 16.0_f32;
-                            let module = ((tile - 2.0 * quiet) / width as f32).floor().max(1.0);
-                            let offset = (tile - module * width as f32) / 2.0;
-                            let origin = rect.min + vec2(offset, offset);
-                            for y in 0..width {
-                                for x in 0..width {
-                                    if matches!(modules[y * width + x], QrModuleColor::Dark) {
-                                        let cell = Rect::from_min_size(
-                                            origin + vec2(x as f32 * module, y as f32 * module),
-                                            vec2(module, module),
-                                        );
-                                        painter.rect_filled(cell, 0.0, Color32::BLACK);
-                                    }
-                                }
-                            }
-                        }
-                        None => {
-                            painter.text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "The QR code could not be created",
-                                egui::FontId::new(SMALL, egui::FontFamily::Proportional),
-                                DANGER,
-                            );
-                        }
-                    }
+                    self.qr_tile(ui, &listen_addr, 244.0);
                     ui.add_space(12.0);
                     ui.label(mono(listen_addr.clone(), 14.0));
                     ui.add(
@@ -1254,7 +2089,7 @@ impl AnalyzerApp {
                     );
                     ui.add_space(14.0);
                     let width = ui.available_width();
-                    if widgets::button_ex(ui, Tone::Primary, None, "Done", true, width).clicked() {
+                    if widgets::button_ex(ui, Tone::Primary, None, tr("Done"), true, width).clicked() {
                         close = true;
                     }
                 });
@@ -1452,13 +2287,62 @@ pub fn detect_local_ip(listen_port: u16) -> String {
     format!("unknown:{listen_port}")
 }
 
+/// Where iPads reach the stream: [`detect_local_ip`] when it listens on
+/// every network, else the chosen network's address. "unknown" while that
+/// network isn't connected.
+pub fn listen_address(choice: &crate::network::ListenOn, listen_port: u16) -> String {
+    shown_address(crate::network::listen_ip_now(choice), listen_port)
+}
+
+/// What the Address row shows for a stream listening on `ip`.
+pub fn shown_address(ip: std::net::Ipv4Addr, listen_port: u16) -> String {
+    match ip {
+        ip if ip.is_unspecified() => detect_local_ip(listen_port),
+        ip if ip.is_loopback() => format!("unknown:{listen_port}"),
+        ip => format!("{ip}:{listen_port}"),
+    }
+}
+
+/// The app quits from outside its window, as when Windows closes it for an
+/// installer, perhaps before the window is confirmed drawing. As for a quit
+/// from the graphics driver notice, this launch's renderer marker goes
+/// without counting, so the next launch avoids no backend, and nothing still
+/// in the driver saves it again.
+pub fn quitting_from_outside() {
+    #[cfg(windows)]
+    remove_icons();
+    renderer::abandon();
+}
+
+#[cfg(windows)]
+pub(in crate::gui) fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+#[cfg(not(windows))]
+pub(in crate::gui) fn trim_working_set() {}
+
+/// Removes the tray and update icons from the thread that is quitting: the
+/// window's own thread may be stuck in the graphics driver.
+#[cfg(windows)]
+fn remove_icons() {
+    update_toast::imp::shutdown();
+    update_toast::imp::disable_tray();
+}
+
 /// Set from a termination signal handler (async-signal-safe: a store). The
 /// window then closes as if its close button was clicked, so the host's
 /// usual teardown runs.
+#[cfg(unix)]
 pub static CLOSE_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Closes the window once [`CLOSE_REQUESTED`] is set.
+#[cfg(unix)]
 fn close_when_requested(ctx: egui::Context) {
     std::thread::spawn(move || {
         while !CLOSE_REQUESTED.load(Ordering::SeqCst) {
@@ -1471,7 +2355,15 @@ fn close_when_requested(ctx: egui::Context) {
 }
 
 /// Launch the GUI window. Blocks the calling thread.
-pub fn run_gui(control: GuiControl) -> eframe::Result<()> {
+/// Runs the window until it closes; `sign_in` when Windows started this
+/// launch at sign-in, with its show requests. `quit_while_stuck` is the app's quit
+/// path, for a Cancel in the graphics driver notice while the window's
+/// thread is stuck before its first frame; it ends the process.
+pub fn run_gui(
+    control: GuiControl,
+    sign_in: Option<ShowRequests>,
+    quit_while_stuck: Box<dyn FnOnce() + Send>,
+) -> eframe::Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
 
@@ -1483,16 +2375,70 @@ pub fn run_gui(control: GuiControl) -> eframe::Result<()> {
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
-    renderer::configure(&mut options.wgpu_options);
+    // The window's thread makes its first graphics call only once the
+    // driver has answered the same calls on another thread, and is watched
+    // until it is confirmed drawing.
+    let prepared = renderer::prepare();
+    #[cfg(windows)]
+    let watch = {
+        let prompt = driver_wait::Prompt::new(driver_wait::MessageNotice::default());
+        let skip_listing = prepared.listing_avoided();
+        let probe_limits = crate::stall::Call::GpuProbe.limits();
+        let opened = driver_wait::before_window(
+            crate::stall::lanes(),
+            crate::stall::Call::GpuDetect.limits(),
+            probe_limits,
+            &prompt,
+            driver_wait::POLL,
+            || renderer::adapter_list(skip_listing),
+            |adapters| {
+                renderer::configure(&mut options.wgpu_options, prepared, adapters);
+                renderer::probe_spec(&options.wgpu_options)
+            },
+            |spec| renderer::adapter_probe(spec.clone()),
+        );
+        if !opened {
+            renderer::abandon();
+            return Ok(());
+        }
+        let watch = driver_wait::watch_first_paint(
+            prompt,
+            probe_limits.limit,
+            driver_wait::PROOF_WITHIN,
+            driver_wait::POLL,
+            std::time::Instant::now,
+            renderer::last_pass,
+            renderer::window_held,
+            move || {
+                remove_icons();
+                renderer::abandon();
+                quit_while_stuck();
+            },
+        );
+        renderer::when_drawing(watch.finisher());
+        watch
+    };
+    #[cfg(not(windows))]
+    {
+        renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
+        drop(quit_while_stuck);
+    }
 
     let result = eframe::run_native(
         "EternalMonitor",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
+            #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone());
-            Ok(Box::new(AnalyzerApp::new(cc, control)))
+            let app = AnalyzerApp::new(cc, control);
+            Ok(Box::new(match sign_in {
+                Some(show_requests) => app.started_at_sign_in(show_requests),
+                None => app,
+            }))
         }),
     );
+    #[cfg(windows)]
+    let _ = watch.stop();
     if result.is_ok() {
         renderer::window_closed();
     }

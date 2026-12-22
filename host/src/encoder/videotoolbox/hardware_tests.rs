@@ -1214,12 +1214,16 @@ fn run_loop_with_bitrate_increase(
     let (producer, consumer) = crate::capture::frame_slot();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4096);
     let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+    // The loop leaves once its pipeline is no longer the running one.
+    crate::stats::PIPELINE_STATS.lock().mark_pipeline_started();
     let loop_shared = shared.clone();
     // The pipeline's capture and encode threads run at this QoS
     // (`run_encode_stage`); without it a loaded machine starves them.
     let encoder = std::thread::spawn(move || {
         crate::capture::timing::set_stream_qos();
-        super::run_encode_loop(consumer, tx, loop_shared, generation).map_err(|e| e.to_string())
+        let gpu = crate::gpu::GpuInfo::detect();
+        super::run_encode_loop(consumer, tx, loop_shared, &gpu, generation)
+            .map_err(|e| e.to_string())
     });
     crate::capture::timing::set_stream_qos();
     let (width, height) = size;
@@ -1247,6 +1251,7 @@ fn run_loop_with_bitrate_increase(
             data: Arc::new(frame.clone()),
             width,
             height,
+            cached: false,
             #[cfg(target_os = "macos")]
             surface: None,
         });
@@ -1356,7 +1361,7 @@ fn level_after_increase(label: &str, codec: Codec, from: u32, to: u32) -> (u8, u
     (before, after)
 }
 
-/// Sol's repro: H.264 1280x720 at 30 fps, 15 Mbps raised to 50 live. Level
+/// H.264 1280x720 at 30 fps, 15 Mbps raised to 50 live. Level
 /// 3.1 carries 17.5 Mbps; the stream must declare 4.1 after the raise.
 #[test]
 #[ignore = "needs a hardware VideoToolbox encoder"]

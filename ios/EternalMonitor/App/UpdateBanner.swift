@@ -41,7 +41,7 @@ struct UpdateBanner: View {
                             .foregroundStyle(Theme.textMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button("Open TestFlight") { TestFlightLink.open() }
+                    Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
                         .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                         .accessibilityIdentifier("update.openTestFlight")
                 }
@@ -62,6 +62,54 @@ struct UpdateBanner: View {
             .accessibilityIdentifier("update.banner")
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
+    }
+}
+
+/// Connect screen: the PC this iPad found or streamed from runs an
+/// EternalMonitor older than 0.3.4. Quiet, and only in the screen's flow.
+struct OldPCCard: View {
+    let card: OldPCPrompt.Card
+    let close: () -> Void
+
+    var body: some View {
+        let title = L("Your PC app is out of date")
+        let detail = L("Update EternalMonitor on \(card.pc) for faster, steadier streaming. Download it on the PC from eternalmonitor.dev.")
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 34, height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.accent.opacity(0.1))
+                )
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.app(15, .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(Theme.text)
+                Text(detail)
+                    .font(.app(13, relativeTo: .footnote))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("connect.oldPC")
+            Spacer(minLength: 0)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, -6)
+            .accessibilityLabel(Text(verbatim: L("Close")))
+            .accessibilityIdentifier("connect.oldPCClose")
+        }
+        .card(padding: 12)
+        .transition(.opacity)
     }
 }
 
@@ -103,9 +151,11 @@ struct UpdatePopup: View {
                         Button("Later") { close() }
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("updatePopup.later")
-                        Button("Open TestFlight") {
+                        Button {
                             close()
                             TestFlightLink.open()
+                        } label: {
+                            Text(verbatim: "Open TestFlight")
                         }
                         .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                         .accessibilityIdentifier("updatePopup.openTestFlight")
@@ -131,19 +181,26 @@ struct UpdatePopup: View {
 /// Settings: automatic checks and, when there is one, the waiting update.
 struct UpdateSettingsSection: View {
     @ObservedObject private var updates = UpdateChecker.shared
+    @ObservedObject private var language = LanguageStore.shared
 
     var body: some View {
         Section {
             Toggle(isOn: $updates.automatic) {
-                label("Check for updates automatically", "arrow.triangle.2.circlepath")
+                label(L("Check for updates automatically"), "arrow.triangle.2.circlepath")
             }
             .accessibilityIdentifier("settings.checkForUpdates")
-            if updates.automatic, let available = updates.available {
+            if updates.distribution == .appStore {
+                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: {
+                    label(L("Open App Store"), "arrow.up.forward.app")
+                }
+                .accessibilityHint("Opens EternalMonitor in the App Store to check for iPad updates")
+                .accessibilityIdentifier("settings.openAppStore")
+            } else if updates.automatic, let available = updates.available {
                 Button { TestFlightLink.open() } label: {
                     HStack {
                         label("A new version is ready in TestFlight", "arrow.down.circle")
                         Spacer()
-                        Text("Open TestFlight")
+                        Text(L("Open TestFlight"))
                             .font(.app(15, relativeTo: .callout))
                             .foregroundStyle(Theme.accent)
                     }
@@ -153,14 +210,20 @@ struct UpdateSettingsSection: View {
                 .accessibilityIdentifier("settings.openTestFlight")
             }
         } header: {
-            Text("UPDATES")
+            Text(L("Updates").uppercased())
                 .font(.app(12, .medium, relativeTo: .caption))
                 .tracking(1.1)
                 .foregroundStyle(Theme.textFaint)
         } footer: {
-            Text("Updates install through TestFlight. In TestFlight, open EternalMonitor and turn on Automatic Updates to get new versions without asking. Update EternalMonitor on your PC at the same time.")
-                .font(.app(13, relativeTo: .footnote))
-                .foregroundStyle(Theme.textFaint)
+            Group {
+                if updates.distribution == .appStore {
+                    Text("The App Store manages iPad updates. Automatic checks here tell you when the Windows app has an update.")
+                } else {
+                    Text("Turn on Automatic Updates in TestFlight to get new iPad builds. Update the Windows app when it asks.")
+                }
+            }
+            .font(.app(13, relativeTo: .footnote))
+            .foregroundStyle(Theme.textFaint)
         }
         .listRowBackground(Theme.surfaceRaised)
     }
@@ -182,10 +245,16 @@ struct VersionMismatchAction: View {
     let mismatch: VersionMismatch?
 
     var body: some View {
-        if mismatch?.opensTestFlight == true {
-            Button("Open TestFlight") { TestFlightLink.open() }
-                .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                .accessibilityIdentifier("mismatch.openTestFlight")
+        if mismatch?.opensIPadUpdate == true {
+            if Distribution.current == .appStore {
+                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: { Text(verbatim: "Open App Store") }
+                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    .accessibilityIdentifier("mismatch.openAppStore")
+            } else {
+                Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
+                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    .accessibilityIdentifier("mismatch.openTestFlight")
+            }
         }
     }
 }

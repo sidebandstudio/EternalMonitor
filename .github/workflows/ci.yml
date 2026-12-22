@@ -88,6 +88,18 @@ jobs:
       - name: Verify virtual display driver binding checks
         shell: powershell
         run: ./installer/tests/Test-VddDriverVerification.ps1
+      - name: Verify Setup repairs a preserved virtual display driver
+        shell: powershell
+        run: ./installer/tests/Test-VddDriverRepair.ps1
+      - name: Verify Setup restores lost screens and never fails on it
+        shell: powershell
+        run: ./installer/tests/Test-DisplayGuard.ps1
+      - name: Verify Setup hands its language to the app
+        shell: powershell
+        run: ./installer/tests/Test-InstallerLanguages.ps1
+      - name: Verify Setup installs the virtual display driver on Windows 10
+        shell: powershell
+        run: ./installer/tests/Test-InstallerWindows10.ps1
 
   rust-macos:
     name: Rust (macOS, full workspace + E2E)
@@ -106,18 +118,72 @@ jobs:
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo test --workspace --locked
-      - name: Retain GUI comparison images
+      - name: Check the host-gui-snapshots artifact for secret values
+        # Artifacts are public and not masked like the job log.
+        id: snapshot-scan
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN host/tests/snapshots/
+      - name: Retain GUI comparison images
+        if: always() && steps.snapshot-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: host-gui-snapshots
           path: host/tests/snapshots/
           retention-days: 7
 
+  browser-viewer:
+    # The viewer is off in shipped builds, so the jobs above don't compile it.
+    # Everything else in the host is tested there.
+    name: Browser viewer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache FFmpeg 7.1.1 shared SDK
+        id: ffmpeg-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: C:\ffmpeg
+          key: ffmpeg-7.1.1-full_build-shared
+      - name: Download FFmpeg 7.1.1 shared SDK
+        if: runner.os == 'Windows' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-full_build-shared.7z"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.7z
+          7z x ffmpeg.7z -oC:\ffmpeg-extract | Out-Null
+          Move-Item C:\ffmpeg-extract\ffmpeg-7.1.1-full_build-shared C:\ffmpeg
+      - name: Configure FFmpeg environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "FFMPEG_DIR=C:\ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\ffmpeg\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Install FFmpeg 7.1 SDK (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint the host with the viewer
+        run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
+      - name: Test the viewer
+        run: cargo test -p eternal-host --features browser-viewer --locked --lib --test browser_viewer
+
   ios-build:
     name: iOS (simulator build)
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -138,13 +204,20 @@ jobs:
           xcodebuild -version
           UDID=$(python3 scripts/ci_simulator.py citest "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-18-6)
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - name: Run iOS unit tests and connection/settings UI tests
+      - name: Run iOS unit tests and connection/settings/setup UI tests
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/ConnectScreenTests
-      - name: Retain iOS test evidence
+          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/SetupTests
+      - name: Check the ios-test-evidence artifact for secret values
+        # Artifacts are public and not masked like the job log.
+        id: evidence-scan
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/ios-tests-*.log build/ios-tests-*.xcresult build/ios-ui-host-*.log build/ios-ui-usb-host-*.log build/ios-ui-pairing-host-*.log build/ios-usb-proxy-*.log build/screenshots/ui-*
+      - name: Retain iOS test evidence
+        if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: ios-test-evidence
@@ -162,7 +235,8 @@ jobs:
     name: System E2E (simulator streaming)
     # Measure the real encoder and client together on a fresh runner.
     runs-on: macos-15
-    timeout-minutes: 30
+    # A passing run takes 18-29 minutes, so 30 cut off a healthy run.
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -171,7 +245,14 @@ jobs:
         run: |
           # Indexing the SDK and build output competes with both software codecs.
           # This is a disposable CI VM, never a developer's machine.
-          sudo mdutil -a -i off
+          # A freshly booted VM's Preboot volume can still be changing its
+          # indexing state ("kMDConfigSearchLevelTransitioning"), which fails
+          # the whole command. That settles, so ask again.
+          for attempt in 1 2 3 4 5; do
+            sudo mdutil -a -i off && break
+            [ "$attempt" = 5 ] && exit 1
+            sleep 5
+          done
           xcrun simctl list devices booted
           xcrun simctl shutdown all
       - name: Install XcodeGen and streaming SDK
@@ -230,8 +311,15 @@ jobs:
           vm_stat > build/e2e/vm-after.txt
           sysctl vm.swapusage >> build/e2e/vm-after.txt
           exit "$status"
-      - name: Retain streaming evidence
+      - name: Check the system-e2e-evidence artifact for secret values
+        # Artifacts are public and not masked like the job log.
+        id: evidence-scan
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/e2e-report.md build/e2e/ build/screenshots/e2e-*.png
+      - name: Retain streaming evidence
+        if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: system-e2e-evidence

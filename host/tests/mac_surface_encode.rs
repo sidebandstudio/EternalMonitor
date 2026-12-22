@@ -56,6 +56,7 @@ fn surface_only_frames_are_encoded_on_the_ffmpeg_path() {
             data: Arc::new(Vec::new()),
             width,
             height,
+            cached: false,
             surface: Some(surface),
         });
         std::thread::sleep(Duration::from_millis(20));

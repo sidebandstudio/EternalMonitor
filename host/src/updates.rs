@@ -2,27 +2,61 @@
 //! threads: checks and downloads use one worker thread.
 //!
 //! The website's `latest.json` names the newest Windows release and iPad
-//! build. It is bumped only after Apple approves the matching TestFlight build,
-//! so the PC never offers an update the iPad cannot match yet. Before
+//! build. The PC reads only the Windows entry, which may be newer than the
+//! iPad's while its TestFlight build awaits Apple. Before
 //! installing, the installer's SHA-256 must match both that manifest and the
 //! GitHub release body, which are published by different steps.
+//!
+//! A Beta build (`x.y.z-beta.…`) also reads the nightly's fixed `beta`
+//! GitHub release (scripts/nightly.py) and is offered the newer of that Beta
+//! and the stable release. Stable builds never see a Beta. A Beta needs a
+//! manifest signed with a pinned Ed25519 key that GitHub does not hold
+//! (scripts/sign_beta_manifest.py): the release body and the installer's
+//! digest are both written by whoever can publish releases.
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eternal_updater::quote_arg;
+use eternal_updater::{quote_arg, UpdateResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+
+use crate::handoff::{Gate, Handoff};
+use crate::remote_config::Rollout;
 
 /// Where people can always get the installer by hand.
 pub const WEBSITE_DOWNLOAD: &str = "https://eternalmonitor.dev/download.html";
 pub use eternal_updater::SETUP_FLAGS;
 const INSTALLER_NAME: &str = "EternalMonitor-Setup.exe";
+/// The nightly's fixed release and its installer (scripts/nightly.py).
+const BETA_TAG: &str = "beta";
+const BETA_INSTALLER_NAME: &str = "EternalMonitor-Setup-beta.exe";
+/// The Beta's signed manifest and its raw Ed25519 signature, assets of the
+/// same release.
+const BETA_MANIFEST_NAME: &str = "beta-manifest.txt";
+const BETA_SIGNATURE_NAME: &str = "beta-manifest.sig";
+const MAX_MANIFEST_BYTES: u64 = 4 * 1024;
+/// The Ed25519 public key Beta manifests are signed with, raw.
+const BETA_PUBLIC_KEY: [u8; 32] = [
+    0x82, 0xc2, 0xaf, 0x21, 0xc6, 0x85, 0xd2, 0xc0, 0x42, 0xc5, 0x1f, 0x72, 0xa3, 0x4c, 0x78, 0xbd,
+    0xb5, 0xd0, 0x04, 0xba, 0xd8, 0x9e, 0x75, 0xa8, 0x30, 0x6a, 0x43, 0x22, 0x4d, 0x16, 0xec, 0x5a,
+];
+/// What the popup says under a Beta's title.
+const BETA_NOTE: &str = "A Beta build with the newest fixes, for testing.";
+/// A new Beta comes out most nights. Its notification and popup come at
+/// most this often, and its Later covers every Beta for this long.
+const BETA_INTERVAL: u64 = 24 * 60 * 60;
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 /// A relaunch checks again only when the last check is this old, so a crash
 /// loop or repeated restarts cannot hammer the website.
 const STARTUP_INTERVAL: u64 = 60 * 60;
+/// A saved release older than this is checked again at launch before it is
+/// offered, so a release taken back in latest.json stops being offered soon.
+const RECHECK_OFFER: u64 = 5 * 60;
+/// How long the failure message waits for its check, the website's
+/// latest.json included.
+pub const FAILURE_CHECK: Duration = Duration::from_secs(3);
 const LATER_INTERVAL: u64 = 24 * 60 * 60;
 /// A closed update popup stays away this long for the same version.
 const POPUP_INTERVAL: u64 = 3 * 24 * 60 * 60;
@@ -47,6 +81,8 @@ pub struct Endpoints {
     /// Hosts the download may start at or be redirected to.
     pub download_hosts: Vec<String>,
     pub https_only: bool,
+    /// The Ed25519 public key a Beta manifest must be signed with.
+    pub beta_key: [u8; 32],
 }
 
 impl Endpoints {
@@ -63,6 +99,7 @@ impl Endpoints {
                 "release-assets.githubusercontent.com".into(),
             ],
             https_only: true,
+            beta_key: BETA_PUBLIC_KEY,
         }
     }
 
@@ -88,6 +125,7 @@ impl Endpoints {
             installer_prefix: format!("{base}/releases/download/"),
             download_hosts: vec![host],
             https_only: false,
+            beta_key: BETA_PUBLIC_KEY,
         })
     }
 }
@@ -108,6 +146,23 @@ pub fn newer_stable(candidate: &str, current: &str) -> Option<String> {
     (release > current).then(|| release.to_string())
 }
 
+/// Whether `version` is a Beta channel build: `x.y.z-beta.…`, either the
+/// nightly's `<next>-beta.<YYYYMMDD>.<run>` or a hand-made `-beta.1`.
+pub fn is_beta(version: &str) -> bool {
+    semver::Version::parse(version).is_ok_and(|version| version.pre.as_str().starts_with("beta."))
+}
+
+/// Whether `candidate` is newer than `current` by semver, previews included.
+/// Build metadata is ignored; malformed versions are never newer.
+fn newer(candidate: &str, current: &str) -> bool {
+    let parse = |version: &str| {
+        let mut version = semver::Version::parse(version).ok()?;
+        version.build = semver::BuildMetadata::EMPTY;
+        Some(version)
+    };
+    matches!((parse(candidate), parse(current)), (Some(a), Some(b)) if a > b)
+}
+
 /// The Windows release named by the manifest, already validated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
@@ -120,10 +175,20 @@ pub struct Release {
     /// One short sentence the popup shows under its message.
     #[serde(default)]
     pub note: Option<String>,
+    /// Spreads the automatic prompt for this release over a few days.
+    /// Missing means everyone at once.
+    #[serde(default, deserialize_with = "Rollout::saved")]
+    pub rollout: Option<Rollout>,
 }
 
 fn recommended() -> bool {
     true
+}
+
+impl Release {
+    fn is_beta(&self) -> bool {
+        is_beta(&self.version)
+    }
 }
 
 /// Unknown fields are ignored, so a newer manifest still parses here.
@@ -143,17 +208,32 @@ struct ManifestWindows {
     recommended: serde_json::Value,
     #[serde(default)]
     note: serde_json::Value,
+    #[serde(default)]
+    rollout: serde_json::Value,
 }
 
 const MAX_NOTE_CHARS: usize = 200;
+
+/// Control, format (U+200B and the like) and line or paragraph separator
+/// characters: invisible, or a break the popup's one line can't show.
+/// check-versions.sh and the iPad refuse the same categories.
+fn hidden(c: char) -> bool {
+    use unicode_general_category::{get_general_category, GeneralCategory};
+    matches!(
+        get_general_category(c),
+        GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    )
+}
 
 /// A note the popup can show: one trimmed line, not empty and not too long.
 /// Anything else is dropped rather than failing the check.
 fn short_note(note: Option<&str>) -> Option<String> {
     let note = note?.trim();
-    let fits = !note.is_empty()
-        && note.chars().count() <= MAX_NOTE_CHARS
-        && !note.chars().any(char::is_control);
+    let fits =
+        !note.is_empty() && note.chars().count() <= MAX_NOTE_CHARS && !note.chars().any(hidden);
     fits.then(|| note.to_string())
 }
 
@@ -183,6 +263,7 @@ pub fn parse_manifest(data: &[u8], endpoints: &Endpoints) -> Result<Release, Upd
         sha256,
         recommended: windows.recommended.as_bool().unwrap_or(true),
         note: short_note(windows.note.as_str()),
+        rollout: Rollout::parse(&windows.rollout),
     })
 }
 
@@ -249,6 +330,164 @@ pub fn check_github_release(data: &[u8], release: &Release) -> Result<u64, Updat
 fn published_sha256(body: &str) -> Option<String> {
     let pattern = regex::Regex::new(r"(?is)SHA-256.*?\b([0-9a-f]{64})\b").ok()?;
     Some(pattern.captures(body)?[1].to_ascii_lowercase())
+}
+
+/// The `beta` release as GitHub lists it, checked: the Beta its body names,
+/// the installer's size, and where its signed manifest and signature are.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BetaListing {
+    pub release: Release,
+    pub size: u64,
+    manifest: String,
+    signature: String,
+}
+
+/// The Beta channel's fixed `beta` release as the GitHub API returns it.
+/// scripts/nightly.py writes the body: a line `Version <version>, from the
+/// Beta channel…` and the installer's SHA-256 in a code block. GitHub's own
+/// digest of the installer must match it, and the signed manifest's assets
+/// must be there; [`check_beta_manifest`] checks those against the listing.
+pub fn parse_beta(data: &[u8], endpoints: &Endpoints) -> Result<BetaListing, UpdateError> {
+    let bad = |why: &str| UpdateError::BadManifest(why.into());
+    let unsafe_download = |why: &str| UpdateError::UnsafeDownload(why.into());
+    let github: GithubRelease =
+        serde_json::from_slice(data).map_err(|error| bad(&error.to_string()))?;
+    if github.tag_name != BETA_TAG || github.draft || !github.prerelease {
+        return Err(unsafe_download("release is not the published Beta"));
+    }
+    let body = github.body.as_deref().unwrap_or_default();
+    let version = only_match(r"(?m)^Version (\S+), from the Beta channel", body)
+        .and_then(|version| semver::Version::parse(&version).ok())
+        .filter(|version| is_beta(&version.to_string()) && version.build.is_empty())
+        .ok_or_else(|| bad("Beta has no version"))?;
+    let sha256 = only_match(
+        r"(?m)^SHA-256 of EternalMonitor-Setup-beta\.exe:\s*```\s*([0-9A-Fa-f]{64})\s*```",
+        body,
+    )
+    .ok_or_else(|| bad("Beta has no SHA-256"))?
+    .to_ascii_lowercase();
+    // Each asset must be the release's own file of that name.
+    let asset = |name: &str| {
+        let url = format!("{}{BETA_TAG}/{name}", endpoints.installer_prefix);
+        match github.assets.iter().find(|asset| asset.name == name) {
+            Some(asset) if asset.browser_download_url == url => Ok(asset),
+            Some(_) => Err(unsafe_download("unexpected Beta asset URL")),
+            None => Err(bad("Beta asset missing")),
+        }
+    };
+    let installer = asset(BETA_INSTALLER_NAME)?;
+    if installer.digest.as_deref().map(str::to_ascii_lowercase) != Some(format!("sha256:{sha256}"))
+    {
+        return Err(unsafe_download("GitHub digest is missing or differs"));
+    }
+    if installer.size == 0 || installer.size > MAX_INSTALLER_BYTES {
+        return Err(unsafe_download("installer size out of range"));
+    }
+    Ok(BetaListing {
+        release: Release {
+            version: version.to_string(),
+            installer: installer.browser_download_url.clone(),
+            sha256,
+            recommended: false,
+            note: Some(BETA_NOTE.into()),
+            rollout: None,
+        },
+        size: installer.size,
+        manifest: asset(BETA_MANIFEST_NAME)?.browser_download_url.clone(),
+        signature: asset(BETA_SIGNATURE_NAME)?.browser_download_url.clone(),
+    })
+}
+
+/// The first group of `pattern`'s one match in `text`. None, or two, is
+/// `None`.
+fn only_match(pattern: &str, text: &str) -> Option<String> {
+    let pattern = regex::Regex::new(pattern).ok()?;
+    let mut matches = pattern.captures_iter(text);
+    let first = matches.next()?[1].to_string();
+    matches.next().is_none().then_some(first)
+}
+
+/// What `beta-manifest.txt` says, signed outside GitHub.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BetaManifest {
+    pub version: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+impl BetaManifest {
+    /// The canonical text, version 1: UTF-8, every line ending in LF.
+    pub fn text(&self) -> String {
+        format!(
+            "eternalmonitor-beta-manifest 1\nversion={}\nsha256={}\nsize={}\nasset={BETA_INSTALLER_NAME}\n",
+            self.version, self.sha256, self.size
+        )
+    }
+
+    /// Only the canonical text parses: its fields must render back to the
+    /// same bytes, so no spacing, case or line ending varies.
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(data).ok()?;
+        // The header and asset lines are checked by rendering back.
+        let mut lines = text.strip_suffix('\n')?.split('\n').skip(1);
+        let mut field = |key: &str| {
+            let line = lines.next()?;
+            line.strip_prefix(key)?
+                .strip_prefix('=')
+                .map(str::to_string)
+        };
+        let manifest = Self {
+            version: field("version")?,
+            sha256: field("sha256")?,
+            size: field("size")?.parse().ok()?,
+        };
+        let valid = semver::Version::parse(&manifest.version).is_ok_and(|version| {
+            version.to_string() == manifest.version && version.build.is_empty()
+        }) && is_beta(&manifest.version)
+            && is_sha256(&manifest.sha256)
+            && manifest.sha256 == manifest.sha256.to_ascii_lowercase();
+        (valid && manifest.text().as_bytes() == data).then_some(manifest)
+    }
+}
+
+/// The manifest must carry a valid signature by `key` and name the Beta,
+/// hash and size the listing does. Anything else means no offer.
+pub fn check_beta_manifest(
+    listing: &BetaListing,
+    manifest: &[u8],
+    signature: &[u8],
+    key: &[u8; 32],
+) -> Result<(), UpdateError> {
+    use ring::signature::{UnparsedPublicKey, ED25519};
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(manifest, signature)
+        .map_err(|_| UpdateError::UnsafeDownload("Beta signature is not valid".into()))?;
+    let manifest = BetaManifest::parse(manifest)
+        .ok_or_else(|| UpdateError::BadManifest("malformed Beta manifest".into()))?;
+    let release = &listing.release;
+    if (&manifest.version, &manifest.sha256, manifest.size)
+        != (&release.version, &release.sha256, listing.size)
+    {
+        return Err(UpdateError::UnsafeDownload(
+            "Beta manifest differs from the release".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the verified Beta release against the one chosen and returns the
+/// installer's size. A Beta published since then is refused: its hash is
+/// not the one the helper will check.
+fn check_beta_release(listing: &BetaListing, release: &Release) -> Result<u64, UpdateError> {
+    let published = &listing.release;
+    if (&published.version, &published.installer, &published.sha256)
+        != (&release.version, &release.installer, &release.sha256)
+    {
+        return Err(UpdateError::UnsafeDownload(
+            "the Beta release changed".into(),
+        ));
+    }
+    Ok(listing.size)
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -327,7 +566,11 @@ fn agent(timeout: Duration) -> ureq::Agent {
 }
 
 fn get_json(url: &str, accept: &str) -> Result<Vec<u8>, UpdateError> {
-    agent(Duration::from_secs(10))
+    get_json_within(url, accept, Duration::from_secs(10))
+}
+
+fn get_json_within(url: &str, accept: &str, timeout: Duration) -> Result<Vec<u8>, UpdateError> {
+    agent(timeout)
         .get(url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", accept)
@@ -350,6 +593,252 @@ pub fn fetch_manifest(endpoints: &Endpoints) -> Result<Release, UpdateError> {
     parse_manifest(&data, endpoints)
 }
 
+const GITHUB_JSON: &str = "application/vnd.github+json";
+
+/// The newest Beta, offered only with a valid signed manifest.
+pub fn fetch_beta(endpoints: &Endpoints) -> Result<Release, UpdateError> {
+    verified_beta(endpoints).map(|listing| listing.release)
+}
+
+/// An explicit lookup from Check connection. The PC downloads the same
+/// small list for every check. It sends no symptoms, IDs or version numbers.
+/// The list can only name a fix, never choose an installer or supply a URL.
+///
+/// `highest` is the newest Beta this PC has verified. As in the updater, an
+/// older one published again is refused.
+pub fn beta_fix(issue: &str, highest: Option<&str>) -> Result<Option<String>, UpdateError> {
+    let endpoints = Endpoints::production();
+    let data = get_json(
+        "https://eternalmonitor.dev/beta-fixes.json",
+        "application/json",
+    )?;
+    let current = env!("CARGO_PKG_VERSION");
+    matching_fix(&data, issue, current, highest, || {
+        fetch_beta(&endpoints).map(|release| release.version)
+    })
+}
+
+fn matching_fix(
+    data: &[u8],
+    issue: &str,
+    current: &str,
+    highest: Option<&str>,
+    verified_version: impl FnOnce() -> Result<String, UpdateError>,
+) -> Result<Option<String>, UpdateError> {
+    #[derive(Deserialize)]
+    struct List {
+        schema: u32,
+        fixes: Vec<Fix>,
+    }
+    #[derive(Deserialize)]
+    struct Fix {
+        issue: String,
+        affected: Vec<String>,
+        beta: String,
+    }
+    let list: List =
+        serde_json::from_slice(data).map_err(|e| UpdateError::BadManifest(e.to_string()))?;
+    if list.schema != 1 {
+        return Err(UpdateError::BadManifest("unknown fix list schema".into()));
+    }
+    // Listings may overlap while a new Beta is rolling out. Check every
+    // applicable version against the single verified manifest.
+    let mut candidates = list
+        .fixes
+        .iter()
+        .filter(|fix| {
+            fix.issue == issue
+                && fix.affected.iter().any(|version| version == current)
+                && is_beta(&fix.beta)
+                && newer(&fix.beta, current)
+        })
+        .peekable();
+    if candidates.peek().is_none() {
+        return Ok(None);
+    }
+    let published = verified_version()?;
+    if highest.is_some_and(|highest| newer(highest, &published)) {
+        return Ok(None);
+    }
+    Ok(candidates
+        .any(|fix| fix.beta == published)
+        .then_some(published))
+}
+
+/// The `beta` release, once its signed manifest checks out.
+fn verified_beta(endpoints: &Endpoints) -> Result<BetaListing, UpdateError> {
+    let data = get_json(&format!("{}{BETA_TAG}", endpoints.release_api), GITHUB_JSON)?;
+    let listing = parse_beta(&data, endpoints)?;
+    let manifest = get_asset(&listing.manifest, endpoints)?;
+    let signature = get_asset(&listing.signature, endpoints)?;
+    check_beta_manifest(&listing, &manifest, &signature, &endpoints.beta_key)?;
+    Ok(listing)
+}
+
+/// A manifest file, following redirects only to allowed hosts. One that
+/// isn't served or is too large is a bad Beta, not a network problem, so the
+/// saved Beta goes too.
+fn get_asset(url: &str, endpoints: &Endpoints) -> Result<Vec<u8>, UpdateError> {
+    let bad = |why: String| UpdateError::BadManifest(why);
+    let network = |error: ureq::Error| match error {
+        ureq::Error::StatusCode(status) => bad(format!("Beta file: HTTP {status}")),
+        ureq::Error::BodyExceedsLimit(_) => bad("Beta file too large".into()),
+        error => UpdateError::Network(error.to_string()),
+    };
+    let unsafe_download = |why: String| UpdateError::UnsafeDownload(why);
+    let agent = agent(Duration::from_secs(10));
+    let mut url = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        if !allowed_url(&url, endpoints) {
+            return Err(unsafe_download(format!("host not allowed: {url}")));
+        }
+        let mut response = agent
+            .get(&url)
+            .header("User-Agent", USER_AGENT)
+            .call()
+            .map_err(network)?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| unsafe_download("redirect without a location".into()))?;
+            url = resolve_redirect(&url, location)
+                .ok_or_else(|| unsafe_download(format!("bad redirect: {location}")))?;
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(bad(format!("Beta file: HTTP {}", response.status())));
+        }
+        return response
+            .body_mut()
+            .with_config()
+            .limit(MAX_MANIFEST_BYTES)
+            .read_to_vec()
+            .map_err(network);
+    }
+    Err(unsafe_download("too many redirects".into()))
+}
+
+// ── The failure message ─────────────────────────────────────────────────────
+
+/// Whether the failure message can offer a newer version, and how that was
+/// found out. Versions only: nothing about the PC or the failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureOffer {
+    /// A stable version newer than this one.
+    pub version: Option<String>,
+    /// Where the answer came from: `live`, `saved` or `none`.
+    pub source: &'static str,
+    /// The website's latest.json: `ok`, `failed` or `off` (checks are off).
+    pub fetch: &'static str,
+}
+
+impl FailureOffer {
+    /// The log line's text, without its level and time.
+    pub fn describe(&self) -> String {
+        let outcome = match &self.version {
+            Some(version) => format!("offered version={version}"),
+            None => "not offered".into(),
+        };
+        format!(
+            "Update offer on the failure message: {outcome} source={} fetch={}",
+            self.source, self.fetch
+        )
+    }
+}
+
+/// Decides the offer from the saved release and, when update checks are on,
+/// the website's answer (`None` when checks are off). A failed fetch falls
+/// back to the saved release; an answer from the website replaces it, so a
+/// release taken back is not offered.
+fn failure_offer(
+    current: &str,
+    saved: Option<&Release>,
+    fetched: Option<Result<Release, UpdateError>>,
+) -> FailureOffer {
+    let newer = |release: Option<&Release>| {
+        release.and_then(|release| newer_stable(&release.version, current))
+    };
+    let from_saved = |fetch| FailureOffer {
+        version: newer(saved),
+        source: if saved.is_some() { "saved" } else { "none" },
+        fetch,
+    };
+    match fetched {
+        None => from_saved("off"),
+        Some(Err(_)) => from_saved("failed"),
+        Some(Ok(release)) => FailureOffer {
+            version: newer(Some(&release)),
+            source: "live",
+            fetch: "ok",
+        },
+    }
+}
+
+/// What the message that tells the user EternalMonitor failed knows without
+/// the website: the saved release, and whether update checks are on.
+pub struct FailureLookup {
+    saved: Option<Release>,
+    checks: bool,
+}
+
+/// Reads the saved update state and settings. Nothing is downloaded,
+/// installed or saved, here or in [`FailureLookup::finish`].
+pub fn failure_lookup() -> FailureLookup {
+    FailureLookup {
+        saved: load(state_path().as_deref()).latest,
+        checks: crate::settings::SettingsFile::load().check_for_updates,
+    }
+}
+
+impl FailureLookup {
+    /// The offer if the website does not answer in time.
+    pub fn saved_offer(&self) -> FailureOffer {
+        let late = || Err(UpdateError::Network("timed out".into()));
+        failure_offer(
+            env!("CARGO_PKG_VERSION"),
+            self.saved.as_ref(),
+            self.checks.then(late),
+        )
+    }
+
+    /// The offer with the website's latest.json, validated as an update
+    /// check does, when update checks are on and it answers by `deadline`.
+    pub fn finish(self, deadline: Instant) -> FailureOffer {
+        self.finish_from(Endpoints::from_env(), deadline)
+    }
+
+    fn finish_from(self, endpoints: Endpoints, deadline: Instant) -> FailureOffer {
+        let fetched = self.checks.then(|| fetch_by(endpoints, deadline));
+        failure_offer(env!("CARGO_PKG_VERSION"), self.saved.as_ref(), fetched)
+    }
+}
+
+/// latest.json by `deadline`, name lookup included, validated as an update
+/// check does.
+fn fetch_by(endpoints: Endpoints, deadline: Instant) -> Result<Release, UpdateError> {
+    let timed_out = || UpdateError::Network("timed out".into());
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(timed_out());
+    }
+    let (tx, rx) = mpsc::channel();
+    // A request that outlasts its own timeout (a stuck name lookup) must not
+    // hold the caller; its thread ends on its own.
+    std::thread::Builder::new()
+        .name("failure-offer".into())
+        .spawn(move || {
+            let _ = tx.send(
+                get_json_within(&endpoints.manifest, "application/json", left)
+                    .and_then(|data| parse_manifest(&data, &endpoints)),
+            );
+        })
+        .map_err(|error| UpdateError::Network(error.to_string()))?;
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or_else(|_| Err(timed_out()))
+}
+
 /// Downloads into a new, randomly named folder under `root`, verifies, and
 /// returns the installer path. A failed or unverified download leaves no
 /// installer behind.
@@ -360,9 +849,14 @@ pub fn download(
     progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, UpdateError> {
     let io = |error: std::io::Error| UpdateError::Network(error.to_string());
-    let api = format!("{}v{}", endpoints.release_api, release.version);
-    let github = get_json(&api, "application/vnd.github+json")?;
-    let size = check_github_release(&github, release)?;
+    let size = if release.is_beta() {
+        // The signed manifest is checked again, right before the download.
+        check_beta_release(&verified_beta(endpoints)?, release)?
+    } else {
+        let api = format!("{}v{}", endpoints.release_api, release.version);
+        let github = get_json(&api, GITHUB_JSON)?;
+        check_github_release(&github, release)?
+    };
     // Earlier updates are finished; their folders can go.
     let _ = std::fs::remove_dir_all(root);
     std::fs::create_dir_all(root).map_err(io)?;
@@ -619,7 +1113,7 @@ fn start_install(setup: &Path, release: &Release) -> Result<(), UpdateError> {
         sha256: release.sha256.clone(),
         app,
         // The listen port, if one was given, survives the restart.
-        app_args: std::env::args_os().skip(1).collect(),
+        app_args: crate::relaunch::own_args(std::env::args_os().skip(1)),
         host_pid: std::process::id(),
         log: dir.join("update.log"),
     };
@@ -703,6 +1197,28 @@ struct Saved {
     popup: Option<(String, u64)>,
     /// Written just before Setup starts: `(from, to)`.
     pending: Option<(String, String)>,
+    /// Where the helper writes how that update ended.
+    #[serde(default)]
+    pending_result: Option<PathBuf>,
+    /// A random id that places this install in staged rollouts. It never
+    /// leaves the PC.
+    #[serde(default)]
+    rollout_id: Option<String>,
+    /// The staged version whose prompt this install has reached. It keeps
+    /// showing for that version, whatever the clock does later.
+    #[serde(default)]
+    rollout_reached: Option<String>,
+    /// The newest Beta, as last read. Offered only to a Beta build.
+    #[serde(default)]
+    beta: Option<Release>,
+    /// When a notification last announced a Beta.
+    #[serde(default)]
+    beta_notified: Option<u64>,
+    /// The highest Beta whose signed manifest checked out. An older signed
+    /// Beta served later is refused, so replaying one can't hold testers
+    /// back on it.
+    #[serde(default)]
+    beta_highest: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -738,6 +1254,8 @@ pub enum Notice {
     Installing(String),
     Failed(String),
     Updated(String),
+    /// The new version runs, but part of the update failed: the message.
+    Incomplete(String),
 }
 
 /// The popup shown over the window when an automatic check finds an update.
@@ -771,59 +1289,303 @@ pub enum Command {
 pub struct State {
     current: String,
     auto: bool,
+    /// A Beta build also reads the Beta channel unless this is off
+    /// (Settings).
+    beta_updates: bool,
     manual_check: bool,
     saved: Saved,
-    /// The release being downloaded, waited for or installed. A check that
-    /// finds a newer one meanwhile leaves it alone: the helper checks the
-    /// file against this release's hash.
+    /// The release being downloaded, waited for or installed. The helper
+    /// checks the file against this release's hash. A check that replaces
+    /// the offered release meanwhile stops the update before its download
+    /// or handoff (see `still_offered`).
     chosen: Option<Release>,
     phase: Phase,
     check: CheckStatus,
     updated: Option<String>,
+    /// Shown once instead of `updated`: the new version runs, but part of
+    /// its Setup failed.
+    incomplete: Option<String>,
     idle_since: Option<Instant>,
     force: bool,
     /// As of the last GUI frame.
     streaming: bool,
     /// The helper has taken over; the GUI should close.
     close: bool,
+    /// The saved release is not offered until the launch check answers.
+    recheck: bool,
+    /// The popup's version already logged as shown in this run.
+    popup_logged: Option<String>,
+    /// Held from handing the installer over until it goes back to waiting
+    /// or fails; never while a restart hands over (see `handoff`).
+    gate: Gate,
+}
+
+/// How an update a previous run handed to Setup ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Previous {
+    Updated,
+    /// The new version runs, but Setup failed after replacing it: the
+    /// banner's message.
+    Incomplete(String),
+    /// The banner's message.
+    Failed(String),
+}
+
+/// Takes the update a previous run handed to Setup out of `saved`, logs how
+/// it ended, with the helper's result when it left one, and returns what the
+/// banner shows.
+fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
+    let (from, to) = saved.pending.take()?;
+    let result = saved
+        .pending_result
+        .take()
+        .and_then(|path| UpdateResult::read(&path));
+    let exit = match &result {
+        Some(UpdateResult::Setup { exit, .. }) => Some(*exit),
+        _ => None,
+    };
+    if !newer(&to, current) {
+        // Setup replaces the app before its last steps, so the new version
+        // can run after Setup failed.
+        return Some(match exit {
+            Some(0) => {
+                tracing::info!(%from, %to, setup_exit = 0, "Update finished");
+                Previous::Updated
+            }
+            Some(setup_exit) => {
+                tracing::warn!(%from, %to, setup_exit, "Update finished with problems");
+                Previous::Incomplete(incomplete_message(setup_exit))
+            }
+            None => {
+                tracing::info!(%from, %to, "Update finished");
+                Previous::Updated
+            }
+        });
+    }
+    match &result {
+        Some(UpdateResult::Setup { exit, files_in_use }) => {
+            tracing::warn!(%from, %to, setup_exit = exit, files_in_use, "Update did not finish")
+        }
+        Some(UpdateResult::Skipped(reason)) => {
+            tracing::warn!(%from, %to, %reason, "Update did not finish")
+        }
+        None => tracing::warn!(%from, %to, reason = "no-result", "Update did not finish"),
+    }
+    Some(Previous::Failed(failure_message(current, result.as_ref())))
+}
+
+/// The banner's message for an update that did not finish. Setup's exit
+/// codes are Inno Setup's: 2 when the user cancels before it installs, which
+/// includes saying No to the Windows permission prompt, and 5 when they
+/// cancel while it installs, or when a file it must replace is in use.
+fn failure_message(current: &str, result: Option<&UpdateResult>) -> String {
+    use eternal_updater::reason;
+    let kept = format!("so you still have version {current}");
+    match result {
+        Some(UpdateResult::Setup {
+            files_in_use: true, ..
+        }) => format!(
+            "Another program was using EternalMonitor's files, {kept}. Restart the PC, then click Try again."
+        ),
+        Some(UpdateResult::Setup { exit: 2 | 5, .. }) => format!(
+            "The update was cancelled, {kept}. Click Try again, then click Yes when Windows asks for permission."
+        ),
+        Some(UpdateResult::Skipped(why)) if why == reason::HOST_OPEN || why == reason::OTHER_COPY => {
+            format!(
+                "Another copy of EternalMonitor was still open, {kept}. Close it or restart the PC, then click Try again."
+            )
+        }
+        // An older helper leaves no result; Setup's 0 with the old version
+        // still running says nothing either.
+        Some(UpdateResult::Setup { exit: 0, .. }) | None => format!(
+            "The update did not finish, {kept}. If Windows asks for permission, click Yes."
+        ),
+        Some(_) => format!(
+            "The installer could not finish, {kept}. Click Try again, or download it from the website."
+        ),
+    }
+}
+
+/// The installer's exit code when the virtual display driver could not be
+/// installed or repaired (installer/EternalMonitor.iss).
+const SETUP_VDD_FAILED: i32 = 20;
+
+/// The banner's message for an update that installed the new version, but
+/// whose Setup failed afterwards.
+fn incomplete_message(setup_exit: i32) -> String {
+    if setup_exit == SETUP_VDD_FAILED {
+        "EternalMonitor updated, but the virtual display driver couldn't be repaired. Second screen may not work. Reinstall from the website to fix it.".into()
+    } else {
+        "Some parts of the update didn't finish. Reinstall from the website.".into()
+    }
+}
+
+/// How the update a previous run started ended, taken at launch by
+/// [`report_previous_update`] for the banner.
+static PREVIOUS: Mutex<Option<Previous>> = parking_lot::const_mutex(None);
+
+/// Called at launch before the window and renderer: logs how an update the
+/// previous run handed to Setup ended, even if this version then fails to
+/// start. The banner shows it once the window is up.
+pub fn report_previous_update() {
+    let path = state_path();
+    let mut saved = load(path.as_deref());
+    if let Some(previous) = take_pending(env!("CARGO_PKG_VERSION"), &mut saved) {
+        save(path.as_deref(), &saved);
+        *PREVIOUS.lock() = Some(previous);
+    }
 }
 
 impl State {
+    #[cfg(test)]
     fn new(current: &str, auto: bool, saved: Saved) -> Self {
+        Self::resume(current, auto, saved, None)
+    }
+
+    /// `previous`: what [`report_previous_update`] already took out of
+    /// `saved`. Anything still pending is taken here.
+    fn resume(current: &str, auto: bool, saved: Saved, previous: Option<Previous>) -> Self {
         let mut state = Self {
             current: current.into(),
             auto,
+            beta_updates: true,
             manual_check: false,
             saved,
             chosen: None,
             phase: Phase::Idle,
             check: CheckStatus::NotChecked,
             updated: None,
+            incomplete: None,
             idle_since: None,
             force: false,
             streaming: false,
             close: false,
+            recheck: false,
+            popup_logged: None,
+            gate: Gate::default(),
         };
-        // A previous run started Setup. The relaunched version tells us how it went.
-        if let Some((from, to)) = state.saved.pending.take() {
-            if newer_stable(&to, &state.current).is_none() {
-                state.updated = Some(state.current.clone());
-            } else {
-                tracing::warn!(%from, %to, "Update did not finish");
-                state.phase = Phase::Failed(format!(
-                    "The update did not finish, so you still have version {}. If Windows asks for permission, click Yes.",
-                    state.current
-                ));
+        if state.saved.rollout_id.is_none() {
+            let mut random = [0u8; 16];
+            if getrandom::fill(&mut random).is_ok() {
+                state.saved.rollout_id = Some(hex(&random));
             }
+        }
+        // A previous run started Setup. The relaunched version tells us how it went.
+        match previous.or_else(|| take_pending(current, &mut state.saved)) {
+            Some(Previous::Updated) => state.updated = Some(state.current.clone()),
+            Some(Previous::Incomplete(message)) => state.incomplete = Some(message),
+            Some(Previous::Failed(message)) => state.phase = Phase::Failed(message),
+            None => {}
         }
         state
     }
 
+    /// The saved release would be offered, but its check is older than
+    /// [`RECHECK_OFFER`]: check again before offering it.
+    fn offer_is_stale(&self, now: u64) -> bool {
+        self.auto
+            && self.available().is_some()
+            && self
+                .saved
+                .checked_at
+                .is_none_or(|last| now.saturating_sub(last) >= RECHECK_OFFER || last > now)
+    }
+
+    /// The newer of the stable release and, on a Beta build, the Beta, if
+    /// it is newer than this version.
     fn available(&self) -> Option<&Release> {
-        self.saved
+        let stable = self
+            .saved
             .latest
             .as_ref()
-            .filter(|latest| newer_stable(&latest.version, &self.current).is_some())
+            .filter(|latest| newer_stable(&latest.version, &self.current).is_some());
+        let beta = self.saved.beta.as_ref().filter(|beta| {
+            self.beta_channel() && beta.is_beta() && newer(&beta.version, &self.current)
+        });
+        match (stable, beta) {
+            (Some(stable), Some(beta)) if newer(&beta.version, &stable.version) => Some(beta),
+            (stable, beta) => stable.or(beta),
+        }
+    }
+
+    /// This is a Beta build and Beta updates are on.
+    fn beta_channel(&self) -> bool {
+        self.beta_updates && is_beta(&self.current)
+    }
+
+    /// The Beta channel's answer, taken before [`Self::finish_check`] of the
+    /// same check. Offline, the saved Beta stays; a Beta that fails its
+    /// checks, or is older than one verified before, is not offered, and
+    /// neither is the one saved before it.
+    fn finish_beta(&mut self, result: Result<Release, UpdateError>) {
+        match result {
+            Ok(release) => match &self.saved.beta_highest {
+                Some(highest) if newer(highest, &release.version) => {
+                    tracing::warn!(version = %release.version, %highest, "Older Beta refused");
+                    self.saved.beta = None;
+                }
+                _ => {
+                    self.saved.beta_highest = Some(release.version.clone());
+                    self.saved.beta = Some(release);
+                }
+            },
+            Err(error @ UpdateError::Network(_)) => {
+                tracing::info!(%error, "Beta check unavailable");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Beta release refused");
+                self.saved.beta = None;
+            }
+        }
+    }
+
+    /// A Beta is not announced while a stream runs, nor within a day of
+    /// the last Beta notification.
+    fn beta_quiet(&mut self, now: u64, version: &str) -> bool {
+        // A time ahead of the clock counts as now, as for the popup.
+        if let Some(at) = self.saved.beta_notified.as_mut() {
+            *at = (*at).min(now);
+        }
+        is_beta(version)
+            && (self.streaming
+                || self
+                    .saved
+                    .beta_notified
+                    .is_some_and(|at| now - at < BETA_INTERVAL))
+    }
+
+    /// The available release is staged and this install's turn has not come:
+    /// automatic checks don't announce it yet. Asking always shows it.
+    fn held_back(&self, now: u64) -> bool {
+        let (Some(release), Some(id)) = (self.available(), &self.saved.rollout_id) else {
+            return false;
+        };
+        !self.manual_check
+            && self.saved.rollout_reached.as_ref() != Some(&release.version)
+            && release
+                .rollout
+                .is_some_and(|rollout| !rollout.shows(id, &release.version, now))
+    }
+
+    /// Remember that this install's turn came for the available staged
+    /// release, so its prompt doesn't go away again.
+    fn reach_rollout(&mut self, now: u64) {
+        let (Some(release), Some(id)) = (self.available(), &self.saved.rollout_id) else {
+            return;
+        };
+        let reached = release
+            .rollout
+            .is_some_and(|rollout| rollout.shows(id, &release.version, now));
+        if reached && self.saved.rollout_reached.as_ref() != Some(&release.version) {
+            self.saved.rollout_reached = Some(release.version.clone());
+        }
+    }
+
+    /// Whether to check at launch. A saved release that would be offered
+    /// waits for that check, unless the last check is only minutes old.
+    fn launch_check(&mut self, now: u64) -> bool {
+        self.recheck = self.offer_is_stale(now);
+        self.recheck || self.due(now, STARTUP_INTERVAL)
     }
 
     fn due(&self, now: u64, interval: u64) -> bool {
@@ -849,12 +1611,16 @@ impl State {
     ) -> Option<String> {
         // Failures count too, so an offline PC is not asked again every launch.
         self.saved.checked_at = Some(now);
+        // Offline, the saved release is offered as before.
+        self.recheck = false;
         match result {
             Ok(release) => {
                 self.saved.latest = Some(release);
-                self.check = if self.available().is_some() {
+                self.check = if let Some(release) = self.available() {
+                    tracing::info!(version = %release.version, manual, "Update available");
                     CheckStatus::Available
                 } else {
+                    tracing::info!(manual, "Update check found no newer version");
                     CheckStatus::UpToDate
                 };
             }
@@ -871,18 +1637,30 @@ impl State {
             }
             return None;
         }
+        self.reach_rollout(now);
         let version = self.available()?.version.clone();
-        if !self.auto || self.snoozed(now) || self.saved.notified.as_deref() == Some(&version) {
+        if !self.auto
+            || self.snoozed(now)
+            || self.held_back(now)
+            || self.saved.notified.as_deref() == Some(&version)
+            || self.beta_quiet(now, &version)
+        {
             return None;
         }
         self.saved.notified = Some(version.clone());
+        if is_beta(&version) {
+            self.saved.beta_notified = Some(now);
+        }
         Some(version)
     }
 
+    /// Later covers its version, and on a Beta every newer Beta, for a day.
     fn snoozed(&self, now: u64) -> bool {
         match (&self.saved.later, self.available()) {
             (Some((version, at)), Some(latest)) => {
-                *version == latest.version && now.saturating_sub(*at) < LATER_INTERVAL && *at <= now
+                (*version == latest.version || (is_beta(version) && latest.is_beta()))
+                    && now.saturating_sub(*at) < LATER_INTERVAL
+                    && *at <= now
             }
             _ => false,
         }
@@ -905,17 +1683,25 @@ impl State {
             Phase::Failed(message) => return Some(Notice::Failed(message.clone())),
             Phase::Idle => {}
         }
+        if let Some(message) = &self.incomplete {
+            return Some(Notice::Incomplete(message.clone()));
+        }
         if let Some(version) = &self.updated {
             return Some(Notice::Updated(version.clone()));
         }
         let release = self.available()?;
-        ((self.auto || self.manual_check) && !self.snoozed(now))
-            .then(|| Notice::Available(release.version.clone()))
+        ((self.auto || self.manual_check)
+            && !self.recheck
+            && !self.snoozed(now)
+            && !self.held_back(now))
+        .then(|| Notice::Available(release.version.clone()))
     }
 
     /// Once per version while the banner offers it, then at most every
-    /// three days after it is closed. Never when automatic checks are off.
+    /// three days after it is closed; a Beta at most once a day, whichever
+    /// Beta was closed. Never when automatic checks are off.
     fn popup(&mut self, now: u64) -> Option<Popup> {
+        self.reach_rollout(now);
         // Closed "in the future" means the clock was set back: count it as
         // closed now, so the next reminder is three days from this clock,
         // neither at once nor never.
@@ -926,15 +1712,23 @@ impl State {
             return None;
         }
         let release = self.available()?;
-        let closed =
-            self.saved.popup.as_ref().is_some_and(|(version, at)| {
-                *version == release.version && now - at < POPUP_INTERVAL
-            });
+        let closed = self.saved.popup.as_ref().is_some_and(|(version, at)| {
+            (*version == release.version && now - at < POPUP_INTERVAL)
+                || (is_beta(version) && release.is_beta() && now - at < BETA_INTERVAL)
+        });
         (!closed).then(|| Popup {
             version: release.version.clone(),
             recommended: release.recommended,
             note: release.note.clone(),
         })
+    }
+
+    /// The GUI put the popup on screen. Logged once per version and run.
+    fn popup_shown(&mut self, version: &str) {
+        if self.popup_logged.as_deref() != Some(version) {
+            tracing::info!(%version, "Update popup shown");
+            self.popup_logged = Some(version.to_string());
+        }
     }
 
     fn popup_closed(&mut self, now: u64) {
@@ -948,17 +1742,25 @@ impl State {
             self.saved.later = Some((version, now));
         }
         self.updated = None;
+        self.incomplete = None;
         if matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Idle;
         }
     }
 
+    /// The launch check of a saved release has not answered yet. Until it
+    /// does, nothing starts an update: the release may have been taken back.
+    fn rechecking(&self) -> bool {
+        self.recheck
+    }
+
     /// The user chose Update now (or Try again).
     fn update_now(&mut self, streaming: bool) -> Option<Command> {
-        if !matches!(self.phase, Phase::Idle | Phase::Failed(_)) {
+        if !matches!(self.phase, Phase::Idle | Phase::Failed(_)) || self.recheck {
             return None;
         }
         let release = self.available()?.clone();
+        tracing::info!(version = %release.version, streaming, "Update now clicked");
         self.force = false;
         self.chosen = Some(release.clone());
         if streaming {
@@ -973,8 +1775,48 @@ impl State {
         Some(Command::Download(release))
     }
 
+    /// Downloads the release offered now, or goes back to offering nothing.
+    fn download_offered(&mut self) -> Option<Command> {
+        self.chosen = self.available().cloned();
+        self.phase = if self.chosen.is_some() {
+            Phase::Downloading {
+                received: 0,
+                total: 0,
+            }
+        } else {
+            Phase::Idle
+        };
+        self.chosen.clone().map(Command::Download)
+    }
+
+    /// Whether `release` is still the one offered. A check may have replaced
+    /// it since the user chose it: then the update stops, and the banner
+    /// offers the new answer, if it names a newer version.
+    fn still_offered(&mut self, release: &Release) -> bool {
+        let offered = self.available().is_some_and(|latest| {
+            (&latest.version, &latest.installer, &latest.sha256)
+                == (&release.version, &release.installer, &release.sha256)
+        });
+        if !offered {
+            tracing::info!(
+                version = %release.version,
+                offered = ?self.available().map(|latest| &latest.version),
+                "Update stopped: the website now offers another release"
+            );
+            self.chosen = None;
+            self.phase = Phase::Idle;
+        }
+        offered
+    }
+
+    /// The worker is about to download `release`.
+    fn download_starts(&mut self, release: &Release) -> bool {
+        matches!(self.phase, Phase::Downloading { .. }) && self.still_offered(release)
+    }
+
     /// "Update now" again while a stream runs: the user accepts the disconnect.
     fn force_now(&mut self) -> Option<Command> {
+        tracing::info!("Stop and update clicked");
         self.force = true;
         self.idle_since = None;
         match std::mem::replace(&mut self.phase, Phase::Idle) {
@@ -982,14 +1824,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            Phase::Queued(None) => {
-                self.phase = Phase::Downloading {
-                    received: 0,
-                    total: 0,
-                };
-                self.chosen = self.available().cloned();
-                self.chosen.clone().map(Command::Download)
-            }
+            Phase::Queued(None) => self.download_offered(),
             other => {
                 self.phase = other;
                 None
@@ -1022,14 +1857,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            _ => {
-                self.phase = Phase::Downloading {
-                    received: 0,
-                    total: 0,
-                };
-                self.chosen = self.available().cloned();
-                self.chosen.clone().map(Command::Download)
-            }
+            _ => self.download_offered(),
         }
     }
 
@@ -1049,7 +1877,9 @@ impl State {
         };
     }
 
-    /// Hands the installer to the GUI unless a stream would be cut.
+    /// Hands the installer to the GUI unless a stream would be cut. While a
+    /// restart hands over it stays ready: if the restart works this copy
+    /// closes, and if not the update goes ahead.
     fn take_ready(&mut self, streaming: bool) -> Option<(PathBuf, Release)> {
         let Phase::Ready(path) = &self.phase else {
             return None;
@@ -1061,8 +1891,15 @@ impl State {
         }
         let path = path.clone();
         let release = self.chosen.clone()?;
+        if !self.still_offered(&release) {
+            return None;
+        }
+        self.gate.claim(Handoff::Update).ok()?;
         self.phase = Phase::Installing;
         self.saved.pending = Some((self.current.clone(), release.version.clone()));
+        self.saved.pending_result = path
+            .parent()
+            .map(|dir| dir.join(eternal_updater::RESULT_FILE));
         Some((path, release))
     }
 
@@ -1073,6 +1910,8 @@ impl State {
             self.phase = Phase::Queued(Some(path));
             self.idle_since = None;
             self.saved.pending = None;
+            self.saved.pending_result = None;
+            self.gate.release(Handoff::Update);
         }
     }
 
@@ -1087,7 +1926,9 @@ impl State {
         tracing::warn!(%error, "Could not start the update");
         self.close = false;
         self.saved.pending = None;
+        self.saved.pending_result = None;
         self.phase = Phase::Failed(error.message().into());
+        self.gate.release(Handoff::Update);
     }
 }
 
@@ -1187,7 +2028,7 @@ pub fn mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
         ),
         OlderSide::Ipad => (
             "Update the iPad app to connect",
-            "The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, open TestFlight and tap Update.",
+            "The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.",
         ),
     }
 }
@@ -1279,18 +2120,50 @@ pub struct Updater {
     in_place: bool,
 }
 
+/// Debug builds: whether the GUI tests are holding update checks. A held
+/// check waits before its request, so the request's 10 s timeout starts
+/// only once a test is ready for the answer.
+#[cfg(debug_assertions)]
+static CHECKS_HELD: (parking_lot::Mutex<bool>, parking_lot::Condvar) =
+    (parking_lot::const_mutex(false), parking_lot::Condvar::new());
+
+/// Debug builds only: holds update checks before their request, or lets
+/// them go.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn hold_checks(hold: bool) {
+    *CHECKS_HELD.0.lock() = hold;
+    CHECKS_HELD.1.notify_all();
+}
+
+fn wait_while_checks_held() {
+    #[cfg(debug_assertions)]
+    {
+        let mut held = CHECKS_HELD.0.lock();
+        while *held {
+            CHECKS_HELD.1.wait(&mut held);
+        }
+    }
+}
+
 impl Updater {
-    pub fn start(auto: bool, session: SharedSession, wake: Wake) -> Self {
+    /// `gate` is the process's handoff gate, shared with the window's
+    /// restart. `beta`: a Beta build also offers newer Betas.
+    pub fn start(auto: bool, beta: bool, session: SharedSession, gate: Gate, wake: Wake) -> Self {
         let path = state_path();
         let saved = load(path.as_deref());
-        let state = Arc::new(Mutex::new(State::new(
+        let mut state = State::resume(
             env!("CARGO_PKG_VERSION"),
             auto,
             saved,
-        )));
+            PREVIOUS.lock().take(),
+        );
+        state.gate = gate;
+        state.beta_updates = beta;
+        let state = Arc::new(Mutex::new(state));
         save(path.as_deref(), &state.lock().saved);
         let (tx, rx) = mpsc::channel();
-        if state.lock().due(now_secs(), STARTUP_INTERVAL) {
+        if state.lock().launch_check(now_secs()) {
             let _ = tx.send(Command::Check { manual: false });
         }
         let worker = Worker {
@@ -1300,12 +2173,11 @@ impl Updater {
             session,
             wake,
         };
-        if let Err(error) = std::thread::Builder::new()
-            .name("updates".into())
-            .spawn(move || worker.run(rx))
-        {
-            tracing::warn!(%error, "Could not start the update worker");
-        }
+        start_worker(&state, || {
+            std::thread::Builder::new()
+                .name("updates".into())
+                .spawn(move || worker.run(rx))
+        });
         let in_place = std::env::current_exe()
             .is_ok_and(|exe| installs_in_place(&exe, install_dir().as_deref()));
         Self {
@@ -1317,17 +2189,18 @@ impl Updater {
     }
 
     /// An updater that never runs: the Mac host's, until it has updates of
-    /// its own (plan point 8). There is no worker, so nothing is ever
+    /// its own. There is no worker, so nothing is ever
     /// checked, downloaded or installed, and no state file is read or
     /// written; requests go nowhere. It has nothing to offer: no notice, no
     /// popup, no version available.
     pub fn off() -> Self {
         let (tx, _) = mpsc::channel();
         Self {
-            state: Arc::new(Mutex::new(State::new(
+            state: Arc::new(Mutex::new(State::resume(
                 env!("CARGO_PKG_VERSION"),
                 false,
                 Saved::default(),
+                None,
             ))),
             path: None,
             tx,
@@ -1341,6 +2214,24 @@ impl Updater {
         self.in_place
     }
 
+    /// The newest Beta this PC has verified (see [`State::finish_beta`]).
+    pub(crate) fn highest_beta(&self) -> Option<String> {
+        self.state.lock().saved.beta_highest.clone()
+    }
+
+    pub(crate) fn just_installed(&self) -> bool {
+        self.state.lock().updated.is_some()
+    }
+
+    /// The GUI harness uses its cached release without a download worker.
+    /// Detach the worker and persistence before simulating a Setup install.
+    #[cfg(debug_assertions)]
+    pub(crate) fn preview_setup_copy(&mut self) {
+        self.tx = mpsc::channel().0;
+        self.path = None;
+        self.in_place = true;
+    }
+
     fn with<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         changing(&self.state, self.path.as_deref(), change)
     }
@@ -1352,7 +2243,11 @@ impl Updater {
     }
 
     pub fn notice(&self) -> Option<Notice> {
-        self.state.lock().notice(now_secs())
+        self.with(|state| {
+            let now = now_secs();
+            state.reach_rollout(now);
+            state.notice(now)
+        })
     }
 
     pub fn popup(&self) -> Option<Popup> {
@@ -1364,8 +2259,32 @@ impl Updater {
         self.with(|state| state.popup_closed(now_secs()));
     }
 
+    /// The popup for `version` is on screen.
+    pub fn popup_shown(&self, version: &str) {
+        self.state.lock().popup_shown(version);
+    }
+
     pub fn check_status(&self) -> CheckStatus {
         self.state.lock().check
+    }
+
+    /// See [`State::rechecking`].
+    pub fn rechecking(&self) -> bool {
+        self.state.lock().rechecking()
+    }
+
+    /// The banner may be drawing just as a check finishes. Never display a
+    /// different release's notes alongside the version the user can see.
+    pub fn note_for(&self, version: &str) -> Option<String> {
+        self.state
+            .lock()
+            .available()
+            .filter(|release| release.version == version)
+            .and_then(|release| release.note.clone())
+    }
+
+    pub fn will_queue(&self) -> bool {
+        self.installs_in_place() && self.state.lock().streaming
     }
 
     /// A newer version, unless automatic checks are off and nobody asked.
@@ -1373,7 +2292,7 @@ impl Updater {
         let state = self.state.lock();
         state
             .available()
-            .filter(|_| state.auto || state.manual_check)
+            .filter(|_| (state.auto || state.manual_check) && !state.recheck)
             .map(|r| r.version.clone())
     }
 
@@ -1383,6 +2302,17 @@ impl Updater {
             state.due(now_secs(), CHECK_INTERVAL)
         });
         if due {
+            self.send(Some(Command::Check { manual: false }));
+        }
+    }
+
+    /// Turning Beta updates back on reads the Beta channel again.
+    pub fn set_beta(&self, beta: bool) {
+        let check = self.with(|state| {
+            state.beta_updates = beta;
+            state.auto && state.beta_channel()
+        });
+        if check {
             self.send(Some(Command::Check { manual: false }));
         }
     }
@@ -1428,6 +2358,18 @@ impl Updater {
     }
 }
 
+/// Without a worker the launch check never answers, so the saved release is
+/// offered as it is offline instead of waiting for that check for good.
+fn start_worker(
+    state: &Mutex<State>,
+    spawn: impl FnOnce() -> std::io::Result<std::thread::JoinHandle<()>>,
+) {
+    if let Err(error) = spawn() {
+        tracing::warn!(%error, "Could not start the update worker");
+        state.lock().recheck = false;
+    }
+}
+
 struct Worker {
     state: Arc<Mutex<State>>,
     path: Option<PathBuf>,
@@ -1451,14 +2393,39 @@ impl Worker {
             };
             match command {
                 Command::Check { manual } => {
-                    self.state.lock().begin_check(manual);
+                    let beta = {
+                        let mut state = self.state.lock();
+                        state.begin_check(manual);
+                        state.beta_channel()
+                    };
                     (self.wake)(None);
-                    let result = fetch_manifest(&self.endpoints);
-                    let notify =
-                        self.update(|state| state.finish_check(now_secs(), manual, result));
+                    wait_while_checks_held();
+                    let beta = beta.then(|| fetch_beta(&self.endpoints));
+                    let result =
+                        get_json(&self.endpoints.manifest, "application/json").and_then(|data| {
+                            // Per-PC settings apply from the next app run.
+                            crate::remote_config::save_fetched(&data);
+                            parse_manifest(&data, &self.endpoints)
+                        });
+                    let notify = self.update(|state| {
+                        if let Some(beta) = beta {
+                            state.finish_beta(beta);
+                        }
+                        state.finish_check(now_secs(), manual, result)
+                    });
                     (self.wake)(notify.as_deref());
                 }
                 Command::Download(release) => {
+                    // A Beta published since the check replaces the offer
+                    // here, rather than failing the download's hash check.
+                    if release.is_beta() {
+                        let latest = fetch_beta(&self.endpoints);
+                        self.update(|state| state.finish_beta(latest));
+                    }
+                    if !self.update(|state| state.download_starts(&release)) {
+                        (self.wake)(None);
+                        continue;
+                    }
                     let state = self.state.clone();
                     let wake = self.wake.clone();
                     let mut last = Instant::now();

@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: SidebandStudio.EternalMonitor
+PackageVersion: 0.3.6
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+Scope: machine
+ElevationRequirement: elevatesSelf
+UpgradeBehavior: install
+ProductCode: '{B7E6F2C4-3A91-4E0D-9C2A-ETERNALMONITOR}_is1'
+ReleaseDate: 2026-11-25
+AppsAndFeaturesEntries:
+- DisplayName: EternalMonitor
+  Publisher: Sideband Studio
+  ProductCode: '{B7E6F2C4-3A91-4E0D-9C2A-ETERNALMONITOR}_is1'
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.6/EternalMonitor-Setup.exe
+  InstallerSha256: 10F24605C41224626626CD5043CF64078468E080A96B4A899F02C8A3A1B40149
+ManifestType: installer
+ManifestVersion: 1.9.0

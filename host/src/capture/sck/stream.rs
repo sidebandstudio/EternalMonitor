@@ -387,7 +387,7 @@ pub fn run_capture_loop(
         let mut cached: Option<Surface> = None;
         let mut was_watching = false;
         let mut resumed = false;
-        let publish = |surface: Surface, at: Instant, frame_number: &mut u64| {
+        let publish = |surface: Surface, at: Instant, cached: bool, frame_number: &mut u64| {
             *frame_number += 1;
             let (width, height) = surface.size();
             PIPELINE_STATS.lock().record_capture(width, height);
@@ -398,6 +398,7 @@ pub fn run_capture_loop(
                 data: Arc::clone(&empty),
                 width,
                 height,
+                cached,
                 surface: Some(surface),
             });
         };
@@ -441,7 +442,7 @@ pub fn run_capture_loop(
                 }
                 Step::Resend => {
                     if let Some(surface) = cached.clone() {
-                        publish(surface, now, frame_number);
+                        publish(surface, now, true, frame_number);
                         pacing.resent(now);
                     }
                     continue;
@@ -471,7 +472,7 @@ pub fn run_capture_loop(
                         Some(FrameUse::Publish) => {
                             if let Some(surface) = delivered.surface {
                                 cached = Some(surface.clone());
-                                publish(surface, delivered.at, frame_number);
+                                publish(surface, delivered.at, false, frame_number);
                             }
                         }
                         Some(FrameUse::Cache) => cached = delivered.surface,

@@ -34,6 +34,88 @@ final class DiagnosticsUploadTests: XCTestCase {
         XCTAssertFalse(upload.enabled)
     }
 
+    func testTimeoutSummaryAloneCanPassTheConnectionInfoFilter() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let config = DiagnosticsUpload.Configuration(endpoint: URL(string: "https://upload.invalid/v1/events")!, ingestKey: "write-only", allowHTTP: false)
+        let upload = DiagnosticsUpload(directory: directory, configuration: config, defaults: defaults, automaticallyFlush: false)
+        defer { upload.shutdown() }
+        let facts = NoReplyFacts.line(when: "timeout", watch: nil, host: "pc.local", port: 9876, path: nil)
+        for line in [facts, facts + " pc.local", facts + "\n", facts.replacingOccurrences(of: "timeout", with: "watch_end"),
+                     facts.replacingOccurrences(of: "path=unknown", with: "path=pc.local")] {
+            upload.record(level: "info", category: "connection", message: line, timestamp: Date())
+        }
+        upload.record(level: "info", category: "ctrl", message: facts, timestamp: Date())
+        _ = await upload.status()
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        let events = try files.flatMap { try JSONDecoder().decode(DiagnosticsUpload.Batch.self, from: Data(contentsOf: $0)).events }
+        XCTAssertEqual(events.map(\.message), [facts])
+        upload.setEnabled(false)
+        upload.record(level: "info", category: "connection", message: facts, timestamp: Date())
+        _ = await upload.status()
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
+
+    func testOutboxLeavesOutThePCName() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let config = DiagnosticsUpload.Configuration(endpoint: URL(string: "http://127.0.0.1:1/v1/events")!, ingestKey: "write-only", allowHTTP: true)
+        let upload = DiagnosticsUpload(directory: directory, configuration: config, defaults: defaults, automaticallyFlush: false)
+        defer { upload.shutdown() }
+        SupportDiagnostics.notePCName("ASH-DESKTOP")
+        for message in [
+            "Session 5 established with ASH-DESKTOP",
+            "Connected to ASH-DESKTOP session_id=5 host_caps=3 liveness_ms=3000 config=StreamConfig()",
+            "Connection closed by ash-desktop before a picture",
+        ] {
+            upload.record(level: "warning", category: "ctrl", message: message, timestamp: Date())
+        }
+        upload.record(level: "info", category: "ctrl", message: "Routine playback detail", timestamp: Date())
+        _ = await upload.status()
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        XCTAssertEqual(files.count, 1)
+        let events = try files.flatMap { try JSONDecoder().decode(DiagnosticsUpload.Batch.self, from: Data(contentsOf: $0)).events }
+        XCTAssertEqual(events.sorted { $0.sequence < $1.sequence }.map(\.message), [
+            "Session 5 established with %COMPUTERNAME%",
+            "Connected to %COMPUTERNAME% session_id=5 host_caps=3 liveness_ms=3000 config=StreamConfig()",
+            "Connection closed by %COMPUTERNAME% before a picture",
+        ])
+    }
+
+    /// Each line is redacted as it is queued: a name the registry later lets go stays out of it.
+    func testEveryTypedAddressLeavesItsLinesAfterManyOthers() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let config = DiagnosticsUpload.Configuration(endpoint: URL(string: "http://127.0.0.1:1/v1/events")!, ingestKey: "write-only", allowHTTP: true)
+        let upload = DiagnosticsUpload(directory: directory, configuration: config, defaults: defaults)
+        defer { upload.shutdown() }
+        let addresses = (0..<40).map { "studio-\($0)-annex.local" } + ["jane-office.local"]
+        for address in addresses {
+            SupportDiagnostics.noteTypedAddress(address)
+            let bare = address.replacingOccurrences(of: ".local", with: "")
+            upload.record(level: "warning", category: "connection", message: "Starting connection attempt=1 transport=WiFi to \(address):9876 drawing=false", timestamp: Date())
+            upload.record(level: "warning", category: "connection", message: "Cannot resolve \(bare): nodename nor servname provided", timestamp: Date())
+        }
+        _ = await upload.status()
+        let messages = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .flatMap { try JSONDecoder().decode(DiagnosticsUpload.Batch.self, from: Data(contentsOf: $0)).events }
+            .sorted { $0.sequence < $1.sequence }.map(\.message)
+        XCTAssertEqual(messages.count, 82)
+        XCTAssertEqual(Set(messages), [
+            "Starting connection attempt=1 transport=WiFi to %COMPUTERNAME%:9876 drawing=false",
+            "Cannot resolve %COMPUTERNAME%: nodename nor servname provided",
+        ])
+    }
+
     func testWrongAcknowledgementKeepsOutboxUntilMatchingRetry() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = UUID().uuidString
@@ -78,7 +160,7 @@ final class DiagnosticsUploadTests: XCTestCase {
         XCTAssertTrue(failedStatus.contains("dropped=8"), failedStatus)
         try FileManager.default.removeItem(at: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        upload.record(level: "info", category: "storage", message: "recovered", timestamp: Date())
+        upload.record(level: "error", category: "storage", message: "recovered", timestamp: Date())
         _ = await upload.status()
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         var count = 0

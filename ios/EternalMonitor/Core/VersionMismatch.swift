@@ -16,8 +16,12 @@ enum VersionMismatch: Equatable {
         return nil
     }
 
-    var message: String {
+    var message: String { message(for: .current) }
+
+    func message(for distribution: Distribution) -> String {
         switch self {
+        case .iPadOlder where distribution == .appStore:
+            return "This iPad app is older than EternalMonitor on your PC, so they can't connect. Update the iPad app: open the App Store and tap Update."
         case .iPadOlder:
             return "This iPad app is older than EternalMonitor on your PC, so they can't connect. Update the iPad app: open TestFlight and tap Update."
         case .pcOlder:
@@ -28,7 +32,7 @@ enum VersionMismatch: Equatable {
     }
 
     /// Only the iPad side can act here; the PC side has its own Update now.
-    var opensTestFlight: Bool { self == .iPadOlder }
+    var opensIPadUpdate: Bool { self == .iPadOlder }
 
     /// Used when the host gave no usable version.
     static let unknownMessage = "This app and EternalMonitor on your PC are different versions. Update both, then try again."

@@ -34,7 +34,7 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SetupTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/USBStreamTests*) SELECTED=1; NEED_STREAM=1; NEED_USB=1 ;;
@@ -60,7 +60,8 @@ if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" 
 fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
-    (cd "$ROOT" && cargo build -q --release -p eternal-host --locked)
+    # usb-direct: the USB tests point the host at usb_proxy.py.
+    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
@@ -147,14 +148,28 @@ then status=1; fi
 if [ -d "$RESULT" ]; then
     xcrun xcresulttool export attachments --path "$RESULT" --output-path "$SHOTS" || status=1
     python3 - "$ROOT/scripts/pixels.sh" "$SHOTS" <<'PY' || status=1
-import pathlib,subprocess,sys
-paths=sorted(pathlib.Path(sys.argv[2]).glob('*.png'))
+import json,pathlib,subprocess,sys
+shots=pathlib.Path(sys.argv[2])
+paths=sorted(shots.glob('*.png'))
+# The tablet test deliberately turns every pixel off. Check that exact
+# attachment for black, keeping the ordinary UI check for all other shots.
+blank=set()
+if (shots/'manifest.json').is_file():
+    for test in json.loads((shots/'manifest.json').read_text()):
+        if test.get('testIdentifier') != 'DisplayStateTests/testTabletAreaBlankAndReturn()':
+            continue
+        for attachment in test.get('attachments', []):
+            if attachment.get('suggestedHumanReadableName', '').startswith('tablet-blank_'):
+                blank.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
-    result=subprocess.run([sys.argv[1],str(path),'--assert-ui'],text=True,capture_output=True)
+    check=[] if path.name in blank else ['--assert-ui']
+    result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
         sys.exit(result.stderr)
+    if path.name in blank and json.loads(result.stdout)['mean_luminance'] > 0.1:
+        sys.exit('FAIL: the blank tablet surface should be black')
 PY
 fi
 echo "Result bundle: $RESULT"

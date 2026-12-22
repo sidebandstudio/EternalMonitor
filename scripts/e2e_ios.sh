@@ -30,6 +30,9 @@ case "$TRANSPORT" in udp|usb|takeover) ;; *) echo "Invalid EM_TRANSPORT: $TRANSP
 SIZE="${EM_SIZE:-640x360}"
 SYNTH_W="${SIZE%x*}"
 SYNTH_H="${SIZE#*x}"
+# An odd size streams without its last column or row.
+VIDEO_W=$((SYNTH_W / 2 * 2))
+VIDEO_H=$((SYNTH_H / 2 * 2))
 SCENARIO="${EM_SCENARIO:-$CODEC-$TRANSPORT}"
 OUT="${EM_OUTPUT_DIR:-$ROOT/build/e2e/$SCENARIO}"
 SHOT="${EM_SCREENSHOT:-$ROOT/build/screenshots/e2e-$SCENARIO.png}"
@@ -84,6 +87,23 @@ stop_app() {
     fi
     bounded 15 xcrun simctl terminate "$UDID" com.eternal.monitor 2>/dev/null || true
 }
+# Stop the host before the app. An app that goes first leaves the host to
+# expire the client's liveness instead of ending the session at shutdown.
+# EM_STOP_REMOTE_HOST=1 does the same for a host started by remote.sh.
+stop_host() {
+    if [ -n "$HOST_PID" ]; then
+        kill -TERM "$HOST_PID" 2>/dev/null || true
+        for _ in $(seq 40); do
+            kill -0 "$HOST_PID" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "$HOST_PID" 2>/dev/null; then kill -KILL "$HOST_PID" 2>/dev/null || true; fi
+        wait "$HOST_PID" 2>/dev/null || true
+    fi
+    if [ "${EM_STOP_REMOTE_HOST:-0}" = 1 ]; then
+        "$ROOT/scripts/win/remote.sh" stop-host || return 1
+    fi
+}
 cleanup() {
     status=$?
     trap - EXIT
@@ -96,13 +116,13 @@ cleanup() {
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null || true
     [ -n "$MONITOR_PID" ] && wait "$MONITOR_PID" 2>/dev/null || true
     [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null || true
+    stop_host || status=1
     [ -n "$UDID" ] && stop_app
     # The live log is a hard link into the app container. Detach the retained
     # copy before another test launch truncates the simulator's log in place.
     if [ -f "$APP_LOG" ]; then
         cp "$APP_LOG" "$APP_LOG.snapshot" && mv "$APP_LOG.snapshot" "$APP_LOG" || status=1
     fi
-    [ -n "$HOST_PID" ] && kill "$HOST_PID" 2>/dev/null || true
     [ -n "$INSTALL_DIR" ] && rm -rf "$INSTALL_DIR"
     if [ "$status" -ne 0 ]; then
         python3 - "$OUT/result.json" "$SCENARIO" "$((SECONDS - STARTED))" <<'PY'
@@ -146,7 +166,7 @@ xcodebuild build \
     -derivedDataPath "$ROOT/ios/build/e2e" \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -quiet
 echo "==> Building host"
-(cd "$ROOT" && cargo build -q --release -p eternal-host --locked)
+(cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct --locked)
 fi
 APP="$ROOT/ios/build/e2e/Build/Products/Release-iphonesimulator/EternalMonitor.app"
 [ -d "$APP" ] || { echo "FAIL: app bundle not found at $APP"; exit 1; }
@@ -310,8 +330,8 @@ if [ "$TRANSPORT" = takeover ] && ! grep -q 'superseding session in place' "$HOS
     echo "FAIL: host did not preserve the session during USB takeover"; exit 1
 fi
 
-if ! grep -q "w=$SYNTH_W h=$SYNTH_H" <<<"$last_stats"; then
-    echo "FAIL: decoded resolution mismatch: $last_stats (expected ${SYNTH_W}x${SYNTH_H})"
+if ! grep -q "w=$VIDEO_W h=$VIDEO_H" <<<"$last_stats"; then
+    echo "FAIL: decoded resolution mismatch: $last_stats (expected ${VIDEO_W}x${VIDEO_H})"
     exit 1
 fi
 
@@ -334,7 +354,7 @@ PYBITRATE
 fi
 
 "$ROOT/scripts/screenshot.sh" "$UDID" "$SHOT"
-"$ROOT/scripts/pixels.sh" "$SHOT" --video "$SIZE" --assert-pattern > "$OUT/pixels.json"
+"$ROOT/scripts/pixels.sh" "$SHOT" --video "${VIDEO_W}x${VIDEO_H}" --assert-pattern > "$OUT/pixels.json"
 python3 "$ROOT/scripts/e2e_stats.py" "$MEASURED_LOG" --output "$OUT/result.json" \
     --scenario "$SCENARIO" --screenshot "$SHOT" --elapsed "$((SECONDS - STARTED))" \
     --min-frames "$WANT_DECODED" --duration "$MIN_SECONDS" --min-fps "$MIN_FPS" \

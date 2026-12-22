@@ -22,20 +22,20 @@ What you need
   needs Windows 10 version 22H2 (build 19045) or Windows 11. On older
   Windows 10, use Wi-Fi.
 
-Both apps must come from the same version of EternalMonitor. The download
-page always lists the matching pair:
-https://eternalmonitor.dev/download.html
+Install the Windows and iPad versions listed on eternalmonitor.dev/download.html.
+These versions work together even when their version numbers differ.
 
 1. Install the iPad app
 -----------------------
-On the iPad, install TestFlight from the App Store. Then open this invite on
-the iPad and tap Accept and Install:
-https://testflight.apple.com/join/ppc9QfXc
+On your iPad, open EternalMonitor in the App Store. Tap Get, then Open.
+https://apps.apple.com/app/id6774838098
 
 2. Connect over Wi-Fi
 ---------------------
-1. Keep this EternalMonitor window open. It says "Ready for your iPad".
-   You can minimize it. Closing it stops streaming.
+1. Keep EternalMonitor running. Its window says "Ready for your iPad".
+   Closing the window keeps your iPad connected. Click the tray icon
+   near the clock to reopen it. Right-click to change display modes,
+   stop or restart the stream, or choose Quit to exit EternalMonitor.
 2. Open EternalMonitor on the iPad. The first time, it asks to find devices
    on your local network. Tap Allow.
 3. Tap your PC under "Found on this network". Or tap "Scan QR code" and
@@ -92,8 +92,8 @@ settings so you can choose which side the iPad is on. To mirror again, click
 ----------
 When a new version is out, this window says "EternalMonitor ... is
 available". Click "Update now" and click Yes when Windows asks. If you are
-streaming, the update waits until you stop. On the iPad, tap "Open
-TestFlight", then Update.
+streaming, the update waits until you stop. On the iPad, update the app in
+the App Store, or in TestFlight if you joined the beta.
 
 If something goes wrong
 -----------------------
@@ -107,21 +107,23 @@ What the iPad says, and what to do:
   iPad", the PC is awake, and both are on the same Wi-Fi, not a guest
   network. If so, a firewall is probably blocking EternalMonitor: run
   EternalMonitor-Setup.exe again, or use a USB cable.
-- "Your PC answered, but no picture arrived": follow any message in this
-  window, click Restart, then tap Try again on the iPad.
+- "Your PC answered, but no picture arrived": choose Mirror my screen at
+  the top of the Stream page, then tap Try again on the iPad. If it
+  already mirrors, click Restart first.
 - "Lost the connection to your PC": wake the PC, check EternalMonitor is
   open, then tap Try again.
 - "That looks like the pairing code, not the PC's address": type the
   Address from this window, not the Pairing code.
 - "That code didn't match. Check the PC and try again.": type the six
   digits shown in this window now.
-- "EternalMonitor isn't allowed on your local network": tap Open Settings
-  and turn on Local Network.
+- "Local Network is turned off for EternalMonitor": tap Open Settings and
+  turn on Local Network (or Settings > Privacy & Security > Local Network >
+  EternalMonitor), then tap Try again. A USB cable works without it.
 - "The connection over the cable stopped": keep EternalMonitor and Apple
   Devices open, unlock the iPad, then unplug the cable and plug it in again.
 - "This iPad app is older than EternalMonitor on your PC, so they can't
-  connect. Update the iPad app: open TestFlight and tap Update.": tap Open
-  TestFlight, then Update.
+  connect. Update the iPad app: open the App Store and tap Update.": tap
+  Open App Store, then Update. A TestFlight build says TestFlight instead.
 - "EternalMonitor on your PC is older than this iPad app, so they can't
   connect. Update EternalMonitor on your PC: click Update now on the PC, or
   download it from eternalmonitor.dev.": in this window, click "Update now".
@@ -146,8 +148,8 @@ What this window says, and what to do:
   the message above it; the picture comes back by itself.
 - "Your PC is showing the lock screen or a permission prompt": unlock the
   PC or answer the prompt. The picture comes back by itself.
-- "Update the iPad app to connect": on the iPad, open TestFlight and tap
-  Update.
+- "Update the iPad app to connect": on the iPad, update EternalMonitor in
+  the App Store, or in TestFlight if you're in the beta.
 
 Getting help
 ------------

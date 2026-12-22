@@ -69,14 +69,27 @@ final class PairingStore: ObservableObject {
         return "\(host.contains(":") ? "[\(host)]" : host):\(port)"
     }
 
-    static func valid(_ token: Data) -> Bool { token.count == 16 && token.contains(where: { $0 != 0 }) }
+    nonisolated static func valid(_ token: Data) -> Bool { token.count == 16 && token.contains(where: { $0 != 0 }) }
 
     func token(address: String) throws -> Data? {
         try storage.records().first { $0.account.hasSuffix("|\(address)") && Self.valid($0.token) }?.token
     }
 
+    /// The name of the PC paired at `address`, if it gave one.
+    func pcName(address: String) -> String? {
+        guard let account = (try? storage.records())?.first(where: { $0.account.hasSuffix("|\(address)") && Self.valid($0.token) })?.account
+        else { return nil }
+        let name = String(account.dropLast(address.count + 1))
+        return name.isEmpty ? nil : name
+    }
+
     func isPaired(host: String, port: UInt16) -> Bool {
         (try? token(address: Self.address(host: host, port: port))) != nil
+    }
+
+    /// Any PC paired with this iPad.
+    var hasPairings: Bool {
+        (try? storage.records())?.contains { Self.valid($0.token) } ?? false
     }
 
     func save(token: Data, hostName: String, address: String) throws {

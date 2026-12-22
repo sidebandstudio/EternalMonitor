@@ -143,6 +143,8 @@ final class FrameAssemblerTests: XCTestCase {
 
         enableRepair()
         add(seq: 1, index: 1, count: 2, byte: 2)
+        now = 1_000
+        add(seq: 2, index: 0, count: 1, byte: 3)
         assembler.tick(at: 124_999)
         XCTAssertEqual(keyframes, 0)
         assembler.tick(at: 125_000)
@@ -161,8 +163,10 @@ final class FrameAssemblerTests: XCTestCase {
         XCTAssertEqual(nacks.count, 2)
         assembler.tick(at: 60_000)
         XCTAssertEqual(nacks.count, 2, "one retry, even while the repair path is silent")
+        // Nothing newer waits, so at its deadline the frame is asked for again.
         assembler.tick(at: 125_000)
-        XCTAssertEqual(keyframes, 1)
+        XCTAssertEqual(nacks.count, 3)
+        XCTAssertEqual(keyframes, 0)
     }
 
     func testMissingTailIsDetectedWithoutAnotherDatagram() {
@@ -172,22 +176,229 @@ final class FrameAssemblerTests: XCTestCase {
         XCTAssertTrue(nacks.isEmpty)
         assembler.tick(at: 16_667)
         XCTAssertEqual(nacks.first?.missing, [1])
-        // Nothing else arrives, so the frame uses its stall allowance.
+        // Nothing else arrives, so the frame uses its stall allowance, and
+        // then is held rather than dropped: nothing newer waits behind it.
         assembler.tick(at: 141_666)
-        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(nacks.count, 2)
         assembler.tick(at: 141_667)
+        XCTAssertEqual(nacks.count, 3)
+        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+    }
+
+    /// A still desktop sends a frame every few hundred milliseconds, and WiFi
+    /// power saving can hold a repair as long. One iPad asked for 500
+    /// keyframes in an afternoon, nearly all while its desktop was still.
+    func testStillDesktopWaitsForALateRepairInsteadOfAKeyframe() {
+        enableRepair()
+        var seq: UInt32 = 1
+        for frameStart in stride(from: UInt64(0), to: 2_000_000, by: 250_000) {
+            now = frameStart
+            add(seq: seq, index: 0, count: 2, byte: 1)
+            // The tail is lost; its repair arrives 150 ms after the request.
+            for at in stride(from: frameStart, to: frameStart + 167_000, by: 1_000) {
+                assembler.tick(at: at)
+            }
+            now = frameStart + 167_000
+            add(seq: seq, index: 1, count: 2, byte: 2, retransmit: true)
+            seq += 1
+        }
+        XCTAssertEqual(completed.count, 8)
+        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+    }
+
+    /// A starved PC sent nothing for 350 ms while frames 352 and 353 were
+    /// both incomplete, then both repairs. Nothing complete waited behind
+    /// them, so dropping 352 gained nothing but an extra keyframe.
+    func testTwoIncompleteFramesWaitOutASilentPCWithoutAKeyframe() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        now = 16_667
+        add(seq: 353, index: 1, count: 2, byte: 4)
+        for at in stride(from: UInt64(16_667), to: 366_667, by: 1_000) { assembler.tick(at: at) }
+        XCTAssertTrue(completed.isEmpty)
+        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        now = 366_667
+        add(seq: 352, index: 0, count: 2, byte: 1, retransmit: true)
+        add(seq: 353, index: 0, count: 2, byte: 3, retransmit: true)
+        XCTAssertEqual(completed, [Data([1, 2]), Data([3, 4])])
+        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+    }
+
+    /// With a complete frame waiting behind them, the incomplete frames keep
+    /// the stall allowance: each is dropped 100 ms past its deadline.
+    func testACompleteFrameBehindIncompleteOnesIsNotHeldBack() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        now = 16_667
+        add(seq: 353, index: 1, count: 2, byte: 4)
+        now = 33_334
+        add(seq: 354, index: 0, count: 1, byte: 5)
+        assembler.tick(at: 124_999)
+        XCTAssertEqual(keyframes, 0)
+        assembler.tick(at: 125_000)
+        XCTAssertEqual(keyframes, 1)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        assembler.tick(at: 141_666)
+        XCTAssertTrue(completed.isEmpty)
+        assembler.tick(at: 141_667)
+        XCTAssertEqual(completed, [Data([5])])
+        XCTAssertEqual(keyframes, 2)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 2)
+    }
+
+    /// A dead stream still recovers. The first hold deadline a second past
+    /// the gap (1.1 s with the hold's retry cadence) retires both frames with
+    /// one keyframe request, and the keyframe is shown.
+    func testADeadStreamGivesUpOnceWithOneKeyframeRequest() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        now = 16_667
+        add(seq: 353, index: 1, count: 2, byte: 4)
+        for at in stride(from: UInt64(16_667), to: 1_100_000, by: 1_000) { assembler.tick(at: at) }
+        XCTAssertEqual(keyframes, 0)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        for at in stride(from: UInt64(1_100_000), to: 3_000_000, by: 1_000) { assembler.tick(at: at) }
+        XCTAssertEqual(keyframes, 1)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 2)
+        let nacksBefore = nacks.count
+        now = 3_000_000
+        add(seq: 353, index: 0, count: 2, byte: 3, retransmit: true)
+        XCTAssertTrue(completed.isEmpty, "a late repair for a retired frame is ignored")
+        add(seq: 354, index: 0, count: 1, byte: 5, keyframe: true)
+        XCTAssertEqual(completed, [Data([5])])
+        XCTAssertEqual(keyframes, 1)
+        XCTAssertEqual(nacks.count, nacksBefore, "and no longer asked for")
+    }
+
+    /// A frame held for a second is retired, but a keyframe arriving behind
+    /// it needs no earlier frame. It used to be retired too, and its last
+    /// fragment was then ignored.
+    func testTheHoldBackstopKeepsAKeyframeThatIsStillArriving() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        for at in stride(from: UInt64(1_000), to: 1_090_000, by: 1_000) { assembler.tick(at: at) }
+        now = 1_090_000
+        add(seq: 353, index: 0, count: 2, byte: 3, keyframe: true)
+        assembler.tick(at: 1_100_000)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 1)
+        now = 1_105_000
+        add(seq: 353, index: 1, count: 2, byte: 4, keyframe: true)
+        XCTAssertEqual(completed, [Data([3, 4])])
+        XCTAssertEqual(keyframes, 1)
+    }
+
+    /// A held frame with a complete frame behind it waits one repair window
+    /// from the first newer frame's first fragment, partial or not. It used
+    /// to wait from the complete frame's, 10 ms longer here.
+    func testAHeldFrameWaitsOneWindowFromTheFirstNewerFrame() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        assembler.tick(at: 125_000)
+        assembler.tick(at: 150_000)
+        now = 160_000
+        add(seq: 353, index: 1, count: 2, byte: 4)
+        now = 170_000
+        add(seq: 354, index: 0, count: 1, byte: 5)
+        assembler.tick(at: 184_999)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        XCTAssertEqual(keyframes, 0)
+        assembler.tick(at: 185_000)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 1)
+    }
+
+    /// A frame held with newer frames already behind it goes as soon as a
+    /// complete frame arrives: without them it would not have been held.
+    func testACompleteFrameEndsAHoldThatNewerFramesOverran() {
+        enableRepair()
+        add(seq: 352, index: 1, count: 2, byte: 2)
+        now = 16_667
+        add(seq: 353, index: 1, count: 2, byte: 4)
+        assembler.tick(at: 125_000)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        now = 130_000
+        add(seq: 354, index: 0, count: 1, byte: 5)
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 1)
+    }
+
+    /// A complete keyframe needs no earlier frame. Received at 320 ms behind a
+    /// held frame, it used to wait out that frame's repair window until 345 ms.
+    func testCompleteKeyframeIsShownAtOnceAndRetiresAHeldFrame() {
+        enableRepair()
+        add(seq: 1, index: 0, count: 2, byte: 1)
+        for at in stride(from: UInt64(0), through: 316_667, by: 1_000) { assembler.tick(at: at) }
+        XCTAssertTrue(completed.isEmpty)
+        now = 320_000
+        add(seq: 2, index: 0, count: 1, byte: 2, keyframe: true)
+        XCTAssertEqual(completed, [Data([2])], "shown at once")
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 0, "the keyframe already replaces the held frame")
+        now = 321_000
+        add(seq: 1, index: 1, count: 2, byte: 3, retransmit: true)
+        XCTAssertEqual(completed.count, 1, "a late repair for a retired frame is ignored")
+    }
+
+    func testRepairHoldsAtMostThirtyTwoFrames() {
+        enableRepair()
+        let bound = UInt32(FrameAssembler.maxPendingFrames)
+        XCTAssertEqual(bound, 32)
+        add(seq: 1, index: 0, count: 2, byte: 1)
+        for seq in UInt32(2)...bound { add(seq: seq, index: 0, count: 1, byte: UInt8(seq)) }
+        XCTAssertTrue(completed.isEmpty)
+        add(seq: bound + 1, index: 0, count: 1, byte: UInt8(bound + 1))
+        XCTAssertEqual(completed, (2...(bound + 1)).map { Data([UInt8($0)]) })
+        XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 1)
+    }
+
+    private func enableClockWithoutRepair() {
+        now = 0
+        keyframes = 0
+        assembler = FrameAssembler(nowUs: { [weak self] in self?.now ?? 0 })
+        assembler.onFrameAssembled = { [weak self] data, _, _, _ in self?.completed.append(data) }
+        assembler.onNeedsKeyframe = { [weak self] _, _ in self?.keyframes += 1 }
+    }
+
+    /// Over a slow USB tunnel a big keyframe arrives over hundreds of
+    /// milliseconds, every fragment in order. Dropping it 100 ms after its
+    /// first fragment asked for another keyframe, just as slow.
+    func testWithoutRepairAFrameThatKeepsArrivingIsNotDropped() {
+        enableClockWithoutRepair()
+        for index in UInt16(0)..<10 {
+            now = UInt64(index) * 30_000
+            assembler.tick(at: now)
+            add(seq: 1, index: index, count: 10, byte: UInt8(index), keyframe: true)
+        }
+        XCTAssertEqual(completed.count, 1)
+        XCTAssertEqual(keyframes, 0)
+        // A frame whose fragments stop is still dropped 100 ms later.
+        now = 400_000
+        add(seq: 2, index: 0, count: 2, byte: 1)
+        assembler.tick(at: 499_999)
+        XCTAssertEqual(keyframes, 0)
+        assembler.tick(at: 500_000)
         XCTAssertEqual(keyframes, 1)
         XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
     }
 
-    func testRepairHoldsAtMostEightFrames() {
-        enableRepair()
-        add(seq: 1, index: 0, count: 2, byte: 1)
-        for seq in UInt32(2)...8 { add(seq: seq, index: 0, count: 1, byte: UInt8(seq)) }
-        XCTAssertTrue(completed.isEmpty)
-        add(seq: 9, index: 0, count: 1, byte: 9)
-        XCTAssertEqual(completed, (2...9).map { Data([UInt8($0)]) })
+    /// The host sends a keyframe after a frame it could not finish. Once the
+    /// keyframe is decoded, the partial frame is no reason for another.
+    func testWithoutRepairADeliveredKeyframeDropsOlderPartialsWithoutAnotherRequest() {
+        enableClockWithoutRepair()
+        add(seq: 1, index: 0, count: 3, byte: 1, keyframe: true)
+        add(seq: 2, index: 0, count: 1, byte: 2, keyframe: true)
+        XCTAssertEqual(completed.count, 1)
         XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 1)
+        XCTAssertEqual(keyframes, 0)
+        // A delta frame does not replace the lost reference.
+        add(seq: 3, index: 0, count: 2, byte: 3)
+        add(seq: 4, index: 0, count: 1, byte: 4)
         XCTAssertEqual(keyframes, 1)
     }
 
@@ -212,6 +423,8 @@ final class FrameAssemblerTests: XCTestCase {
         XCTAssertEqual(nacks.map(\.missing), [Array(0..<64), [64]])
         XCTAssertTrue(nacks.allSatisfy(\.isValid))
         XCTAssertEqual(keyframes, 0)
+        now = 1_000
+        add(seq: 2, index: 0, count: 1, byte: 2)
         assembler.tick(at: 125_000)
         XCTAssertEqual(keyframes, 1)
         XCTAssertEqual(assembler.counters.withLock { $0.fragsLost }, 65)
@@ -417,5 +630,135 @@ final class FrameAssemblerTests: XCTestCase {
         assembler.reset()
         add(seq: 1, index: 0, count: 1, epoch: 2, byte: 0xB)
         XCTAssertEqual(completed, [Data([0xB])], "any epoch must be accepted after reset")
+    }
+
+    /// An older PC sends these for every frame it fragments differently:
+    /// the first is logged, the rest are counted for the stream summary,
+    /// across a stream restart too.
+    func testMismatchedCountsAreLoggedOnceAndCounted() {
+        for seq in UInt32(1)...5 {
+            add(seq: seq, index: 0, count: 3, byte: 0xA)
+            add(seq: seq, index: 1, count: 2, byte: 0xB)
+        }
+        assembler.reset()
+        add(seq: 9, index: 0, count: 3, byte: 0xA)
+        add(seq: 9, index: 1, count: 2, byte: 0xB)
+        let logged = diagnostics.filter { $0.contains("mismatched count") }
+        XCTAssertEqual(logged, ["Ignored fragment for seq=1 with mismatched count 2 (frame has 3);"
+            + " later ones this session are counted in the stream summary"])
+        XCTAssertEqual(assembler.mismatchedCountFragments.withLock { $0 }, 6)
+        XCTAssertEqual(FrameAssembler().mismatchedCountFragments.withLock { $0 }, 0, "a new session starts at zero")
+    }
+
+    /// The session's first keyframe loses fragments for good, and the frames
+    /// after it never complete either. 2 s after the first fragment, and
+    /// again every 2 s while fragments still arrive, the app hears which
+    /// fragments are missing, so it can ask for a fresh keyframe. A
+    /// completed frame ends it.
+    func testAFirstFrameThatNeverCompletesIsReportedWithItsMissingFragments() {
+        now = 0
+        assembler = FrameAssembler(nowUs: { [weak self] in self?.now ?? 0 })
+        assembler.onFrameAssembled = { [weak self] data, _, _, _ in self?.completed.append(data) }
+        var reports: [(epoch: UInt32, missing: String)] = []
+        assembler.onNoFrameYet = { reports.append(($0, $1)) }
+
+        for index: UInt16 in [0, 1, 3] { add(seq: 1, index: index, count: 5, epoch: 7, byte: 1, keyframe: true) }
+        now = 200_000
+        assembler.tick()
+        now = 1_000_000
+        add(seq: 2, index: 0, count: 2, epoch: 7, byte: 2)
+        now = 1_999_999
+        assembler.tick()
+        XCTAssertTrue(reports.isEmpty, "\(reports)")
+
+        now = 2_000_000
+        assembler.tick()
+        XCTAssertEqual(reports.map(\.epoch), [7])
+        XCTAssertEqual(reports.first?.missing, "seq=1 keyframe dropped with 3/5 fragments, missing 2,4;"
+            + " seq=2 dropped with 1/2 fragments, missing 1; largest fragment 1 bytes")
+
+        // Nothing arrived since: no second report, however long it waits.
+        now = 9_000_000
+        assembler.tick()
+        XCTAssertEqual(reports.count, 1)
+        // Video again: reported at once, as 2 s have passed.
+        add(seq: 3, index: 1, count: 2, epoch: 7, byte: 3)
+        XCTAssertEqual(reports.count, 2)
+
+        add(seq: 4, index: 0, count: 1, epoch: 7, byte: 4)
+        XCTAssertEqual(completed, [Data([4])])
+        for step in UInt64(1)...5 {
+            now = 9_000_000 + step * 2_000_000
+            add(seq: 4 + UInt32(step), index: 0, count: 2, epoch: 7, byte: 5)
+            assembler.tick()
+        }
+        XCTAssertEqual(reports.count, 2, "a frame completed")
+    }
+
+    /// With repair on, the missing fragment is asked for as before; the
+    /// report names it once the frame has waited 2 s without completing.
+    func testARepairedSessionAlsoReportsAFirstKeyframeThatNeverCompletes() {
+        enableRepair()
+        var reports: [String] = []
+        assembler.onNoFrameYet = { _, missing in reports.append(missing) }
+        add(seq: 1, index: 0, count: 3, byte: 1, keyframe: true)
+        add(seq: 1, index: 2, count: 3, byte: 3, keyframe: true)
+        while now < 1_990_000 {
+            now += 10_000
+            assembler.tick()
+        }
+        XCTAssertTrue(reports.isEmpty, "\(reports)")
+        XCTAssertEqual(nacks.first?.missing, [1])
+        now = 2_000_000
+        add(seq: 2, index: 0, count: 2, byte: 4)
+        XCTAssertEqual(reports.count, 1, "\(reports)")
+        XCTAssertTrue(reports.first?.hasPrefix("seq=1 keyframe dropped with 2/3 fragments, missing 1;") == true, "\(reports)")
+        XCTAssertTrue(completed.isEmpty)
+    }
+
+    /// Over the cable a large first keyframe can take longer than 2 s to
+    /// arrive, in order and without loss. That isn't a frame that never
+    /// completes: no report, so no request for another keyframe that would
+    /// only queue behind it.
+    func testAKeyframeStillArrivingInOrderIsNotReported() {
+        now = 0
+        assembler = FrameAssembler(nowUs: { [weak self] in self?.now ?? 0 })
+        assembler.onFrameAssembled = { [weak self] data, _, _, _ in self?.completed.append(data) }
+        var reports: [String] = []
+        assembler.onNoFrameYet = { _, missing in reports.append(missing) }
+        for index in UInt16(0)..<350 {
+            now = UInt64(index) * 10_000
+            add(seq: 1, index: index, count: 350, byte: 1, keyframe: true)
+            now += 5_000
+            assembler.tick()
+        }
+        XCTAssertEqual(reports, [])
+        XCTAssertEqual(completed.count, 1, "the keyframe arrived whole after 3.5 s")
+    }
+
+    /// The same keyframe stalls with its tail missing for good: it is
+    /// reported as soon as it has stopped arriving and is dropped.
+    func testAKeyframeThatStopsArrivingIsReported() {
+        now = 0
+        assembler = FrameAssembler(nowUs: { [weak self] in self?.now ?? 0 })
+        var reports: [String] = []
+        assembler.onNoFrameYet = { _, missing in reports.append(missing) }
+        for index in UInt16(0)..<250 {
+            now = UInt64(index) * 10_000
+            add(seq: 1, index: index, count: 350, byte: 1, keyframe: true)
+            assembler.tick()
+        }
+        XCTAssertEqual(reports, [], "still arriving at 2.49 s")
+        now = 2_600_000
+        assembler.tick()
+        XCTAssertEqual(reports, ["seq=1 keyframe dropped with 250/350 fragments, missing 250-349; largest fragment 1 bytes"])
+    }
+
+    func testMissingFragmentsAreListedAsRanges() {
+        XCTAssertEqual(FrameAssembler.ranges([0, 1, 2, 5, 7, 8]), "0-2,5,7-8")
+        XCTAssertEqual(FrameAssembler.ranges(stride(from: 0, to: 40, by: 4).map { UInt16($0) }),
+                       "0,4,8,12,16,20,24,28 and 2 more ranges")
+        XCTAssertEqual(FrameAssembler.ranges([UInt16.max - 1, UInt16.max]), "65534-65535")
+        XCTAssertEqual(FrameAssembler.ranges([]), "")
     }
 }

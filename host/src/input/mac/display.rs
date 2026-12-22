@@ -92,7 +92,7 @@ pub fn point_to_capture_pixel(
 mod tests {
     use super::*;
 
-    /// devbox1's external display: 1x, at the origin.
+    /// An external display: 1x, at the origin.
     const MAIN: DisplayBounds = DisplayBounds {
         x: 0.0,
         y: 0.0,

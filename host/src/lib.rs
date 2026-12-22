@@ -3,30 +3,49 @@
 
 pub mod audio;
 pub mod autostart;
+#[cfg(feature = "browser-viewer")]
+pub mod browser;
 pub mod capture;
 pub mod clock;
 pub mod console;
 pub mod control;
 pub mod diagnostics;
 pub mod discovery;
+pub mod display_guard;
+#[cfg(any(target_os = "macos", test))]
 pub mod display_profile;
 pub mod encoder;
 pub mod feedback;
+pub mod firewall;
+pub mod firewall_fix;
+pub mod gpu_preference;
+pub mod gpu_wake;
 pub mod gui;
+pub mod handoff;
+pub mod i18n;
 pub mod input;
 pub mod log_repeat;
 pub mod logging;
+pub mod network;
 pub mod pairing;
 pub mod pipeline;
+pub mod power;
+pub mod relaunch;
+pub mod remote_config;
 pub mod settings;
 pub mod single_instance;
+pub mod stall;
 pub mod startup;
 pub mod stats;
 pub mod supervisor;
 pub mod transport;
+pub mod troubleshooting;
 pub mod updates;
 pub mod vdd;
+pub mod vdd_device;
+pub mod vdd_driver_log;
 pub mod vdd_settings;
+pub mod vdd_snapshot;
 #[cfg(any(target_os = "macos", test))]
 pub mod virtual_display;
 

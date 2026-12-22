@@ -677,7 +677,7 @@ mod tests {
         // 4096 px is 256 MBs wide: 256^2 > 8 * 5120 rules out 3.2, although
         // its frame-size budget (5,120 MBs) covers the 4,096-MB frame.
         assert_eq!(level((4096, 256), 30, 4 * MBPS), "4.0");
-        // Sol's repro: 1280x720 at 30 fps is 3.1 by size and rate, which
+        // Measured: 1280x720 at 30 fps is 3.1 by size and rate, which
         // carries 14,000 x 1,250 = 17.5 Mbps (VideoToolbox refuses 18 at
         // 3.1). 50 Mbps needs 4.1.
         assert_eq!(level((1280, 720), 30, 15 * MBPS), "3.1");
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn a_higher_bitrate_ceiling_reopens_only_when_the_level_must_rise() {
-        // Sol's repro: H.264 1280x720 at 30, opened at 15 Mbps (3.1).
+        // H.264 1280x720 at 30, opened at 15 Mbps (3.1).
         let opened = plan(Codec::H264, (1280, 720), 30, 15 * MBPS);
         let raised = plan(Codec::H264, (1280, 720), 30, 50 * MBPS);
         assert_eq!(plan_change(&opened, 30, &raised), PlanChange::Reopen);

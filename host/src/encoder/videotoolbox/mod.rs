@@ -38,6 +38,7 @@ use self::session::{FrameInfo, OutputQueue, Tuning, VtError, VtSession};
 use super::NALUnit;
 use crate::capture::FrameSlot;
 use crate::control::SharedControl;
+use crate::gpu::GpuInfo;
 use crate::stats::PIPELINE_STATS;
 
 /// Frames inside the encoder plus encoded frames the transport has not
@@ -161,19 +162,32 @@ impl Drop for Forwarder {
 }
 
 /// After every open: the codec and the planned rate go on the wire
-/// (HELLO_ACK/heartbeat `StreamConfig`), the codec into the GUI too.
-fn note_session_opened(shared: &SharedControl, plan: &SessionPlan) {
-    shared.active_codec.store(
-        match plan.codec {
-            Codec::Hevc => eternal_wire::v2::control::CODEC_HEVC,
-            Codec::H264 => eternal_wire::v2::control::CODEC_H264,
-        },
-        Ordering::SeqCst,
+/// (HELLO_ACK/heartbeat `StreamConfig`), the codec into the GUI too. False
+/// when the pipeline has stopped or restarted meanwhile: the session must
+/// not send video.
+fn note_session_opened(
+    shared: &SharedControl,
+    gpu: &GpuInfo,
+    plan: &SessionPlan,
+    generation: u64,
+) -> bool {
+    let encoder_name = match plan.codec {
+        Codec::Hevc => "hevc_videotoolbox",
+        Codec::H264 => "h264_videotoolbox",
+    };
+    let accepted = super::note_encoder_opened(
+        &PIPELINE_STATS,
+        shared,
+        encoder_name,
+        gpu,
+        || crate::supervisor::generation_is_current(generation),
+        // Hardware or nothing: this backend never falls back to software.
+        Some(false),
     );
-    note_frame_rate(shared, plan.encode_fps);
-    PIPELINE_STATS
-        .lock()
-        .set_codec_name(plan.codec.display_name());
+    if accepted {
+        note_frame_rate(shared, plan.encode_fps);
+    }
+    accepted
 }
 
 /// The rate the iPad's assembler times gaps and repairs by: what the
@@ -304,6 +318,7 @@ pub(super) fn run_encode_loop(
     frames: FrameSlot,
     tx: mpsc::Sender<NALUnit>,
     shared: SharedControl,
+    gpu: &GpuInfo,
     generation: u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tuning = Tuning::from_env();
@@ -313,8 +328,15 @@ pub(super) fn run_encode_loop(
         ?hevc_limit,
         "Using the direct VideoToolbox encoder"
     );
-    // Hardware or nothing: this backend never reports a software fallback.
-    PIPELINE_STATS.lock().set_software_fallback(false);
+    let overridden = shared.encoder_override.lock().as_deref() == Some("videotoolbox");
+    super::note_encoder_starting(
+        &PIPELINE_STATS,
+        || crate::supervisor::generation_is_current(generation),
+        "videotoolbox",
+        &gpu.codec_display_name,
+        overridden,
+        false,
+    );
     let output = OutputQueue::new();
     let forwarder = Forwarder::spawn(output.clone(), tx, shared.clone(), generation)?;
     // Declared after the forwarder so it drops first: closing the session
@@ -429,7 +451,9 @@ pub(super) fn run_encode_loop(
                 match VtSession::new(plan, bitrate, tuning, output.clone()) {
                     Ok(opened) => {
                         info!(properties = %opened.describe(), "VideoToolbox session ready");
-                        note_session_opened(&shared, &plan);
+                        if !note_session_opened(&shared, gpu, &plan, generation) {
+                            return Ok(());
+                        }
                         failed_opens = 0;
                         reopen_after = None;
                         level_checked = false;
@@ -731,7 +755,7 @@ mod tests {
 
     #[test]
     fn a_persistent_high_tier_ends_in_h264_without_an_idr_storm() {
-        // Sol's injection: full size at 60 fps, Main tier predicted, High
+        // Injected: full size at 60 fps, Main tier predicted, High
         // written every time. Far below the measured switch rate, so the
         // tier model is wrong here: straight to H.264 at 60.
         let (reopens, state, plan) = drive(FULL, 60, HevcLimit::MainTier, 40, always_high);

@@ -3,7 +3,64 @@
 <head>
   <meta charset="UTF-8">
   <script>document.documentElement.className = 'js';</script>
+  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    /* The language, before anything shows. English needs nothing more; another
+       language starts loading here and the page waits for it, at most 3 s.
+       docs/i18n.js explains; every page has this same script. */
+    (function () {
+      var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
+      var match = function (tag) {
+        var p = String(tag || '').toLowerCase().split(/[-_]/);
+        // Traditional Chinese has no translation: null means English.
+        if (p[0] === 'zh') return p.indexOf('hans') < 0 && (p.indexOf('hant') > 0 || /^(tw|hk|mo)$/.test(p[1] || '')) ? null : 'zh-Hans';
+        if (p[0] === 'pt') return 'pt-BR';
+        return /^(en|es|ar|hi|ru|ja|fr|de|ko)$/.test(p[0]) ? p[0] : '';
+      };
+      var lang = match(new URLSearchParams(location.search).get('lang'));
+      try {
+        if (lang) localStorage.setItem('em-lang', lang);
+        else lang = match(localStorage.getItem('em-lang'));
+      } catch (e) {}
+      var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+      for (var i = 0; !lang && i < list.length; i++) {
+        lang = match(list[i]);
+        if (lang === null) lang = 'en';
+      }
+      var boot = window.emLang = { lang: lang || 'en', translated: document.currentScript.hasAttribute('data-translated') };
+      if (boot.lang === 'en') return;
+      root.classList.add('not-english', 'i18n-wait');
+      if (boot.translated) { root.lang = boot.lang; root.dir = boot.lang === 'ar' ? 'rtl' : 'ltr'; }
+      // Too slow or no strings: English (docs/i18n.js does it once it runs).
+      var english = function () {
+        // Once only: a download that fails after the timeout must not undo a
+        // language the visitor has chosen since.
+        if (boot.done) return;
+        boot.done = true;
+        clearTimeout(boot.timer);
+        if (boot.fail) return boot.fail();
+        boot.lang = 'en';
+        boot.strings = null;
+        root.classList.remove('not-english', 'i18n-wait');
+        root.lang = 'en';
+        root.dir = 'ltr';
+      };
+      boot.timer = setTimeout(english, 3000);
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings.catch(english);
+    })();
+  </script>
+  <script src="i18n.js" async></script>
   <title>Updates | EternalMonitor</title>
   <meta name="description" content="What's new in each EternalMonitor release, and what it fixes.">
   <link rel="canonical" href="https://eternalmonitor.dev/updates.html">
@@ -40,15 +97,36 @@
         <a href="./#how" class="nav-link hide-sm">How it works</a>
         <a href="updates.html" class="nav-link hide-sm" aria-current="page">Updates</a>
         <a href="known-issues.html" class="nav-link hide-sm">Known issues</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener">
+        <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="Star on GitHub">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
-          <span>GitHub</span>
+          <span aria-hidden="true">GitHub</span>
+          <span class="visually-hidden">Star on GitHub</span>
           <span class="count" data-stars></span>
         </a>
-        <a href="download.html" class="btn btn-primary btn-sm">Download</a>
+        <a href="https://discord.gg/Xc7NykBZ6z" class="nav-link" target="_blank" rel="noopener" aria-label="Sideband Studio on Discord">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+          <span>Discord</span>
+        </a>
+        <div class="lang" data-lang>
+          <button type="button" class="nav-link lang-button" aria-expanded="false" aria-controls="lang-menu">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M1.6 8h12.8M8 1.6c1.7 1.8 2.5 3.9 2.5 6.4S9.7 12.6 8 14.4M8 1.6C6.3 3.4 5.5 5.5 5.5 8s.8 4.6 2.5 6.4"/></svg>
+            <span class="visually-hidden" data-i18n="lang.label">Language</span>
+            <span class="lang-name" data-lang-name>English</span>
+          </button>
+          <ul class="lang-menu" id="lang-menu" hidden></ul>
+        </div>
+        <a href="?lang=en" class="nav-link lang-english" lang="en" hreflang="en" data-lang-english hidden>English</a>
+        <a href="download.html" class="btn btn-primary btn-sm"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg><span>Download</span></a>
       </div>
     </nav>
   </header>
+
+  <aside class="mac-notice" aria-label="Note for Mac visitors">
+    <div class="container mac-notice-inner">
+      <p><strong>On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
+    </div>
+  </aside>
 
   <main id="main">
     <section class="page-head">
@@ -59,6 +137,131 @@
     </section>
 
     <section class="container posts">
+      <article class="post" id="v0-3-8" aria-labelledby="v0-3-8-title">
+        <p class="post-meta"><a href="#v0-3-8" class="post-version">0.3.8</a><time datetime="2026-12-21">December 21, 2026</time></p>
+        <h2 id="v0-3-8-title">Stop removes the second screen.</h2>
+        <ul class="post-list">
+          <li>Clicking <strong>Stop</strong> in the app or the tray removes the virtual monitor, even while EternalMonitor stays open. It also goes away when a stream fails and needs a restart.</li>
+          <li>If the connection drops for a moment, the iPad still has 10 seconds to reconnect without moving your windows.</li>
+          <li>Second screen starts on PCs where Windows PowerShell is missing from the system search path.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or run the <a href="download.html">Windows installer</a>.</dd></div>
+            <div><dt>iPad</dt><dd>Nothing to install. Your current iPad app keeps working.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-7" aria-labelledby="v0-3-7-title">
+        <p class="post-meta"><a href="#v0-3-7" class="post-version">0.3.7</a><time datetime="2026-12-18">December 18, 2026</time></p>
+        <h2 id="v0-3-7-title">Control your stream from the Windows tray.</h2>
+        <div class="post-tray">
+          <ul class="post-list">
+            <li>By default, your iPad stays connected when you close the PC window. Click the EternalMonitor icon near the clock to reopen the window. If the icon is hidden, click the up arrow first.</li>
+            <li>Right-click the icon to switch between <strong>Mirror my screen</strong> and <strong>Second screen</strong>, or to restart the stream.</li>
+            <li><strong>Stop</strong> disconnects the iPad. <strong>Start</strong> lets it reconnect. <strong>Quit</strong> exits the app.</li>
+            <li>Prefer to exit when you close the window? Turn off <strong>Keep running in the system tray</strong> in Settings.</li>
+          </ul>
+          <img src="assets/windows-tray.png" width="334" height="324" alt="The tray shows an iPad Pro streaming over USB at 60 fps with Second screen selected.">
+        </div>
+        <ul class="post-list">
+          <li>Windows keeps your paired iPads when it encounters an unfamiliar setting.</li>
+          <li>Connections are more reliable when your PC uses Ethernet, Wi-Fi and a VPN together.</li>
+          <li>Picture quality recovers more reliably after a slowdown or a switch between Wi-Fi and USB.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or run the <a href="download.html">Windows installer</a>.</dd></div>
+            <div><dt>iPad</dt><dd>Already on 0.3.6? You can keep using it. New users can get <a href="https://apps.apple.com/app/id6774838098">EternalMonitor on the App Store</a> for free.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-6" aria-labelledby="v0-3-6-title">
+        <p class="post-meta"><a href="#v0-3-6" class="post-version">0.3.6</a><time datetime="2026-11-25">November 25, 2026</time></p>
+        <h2 id="v0-3-6-title">Portrait for the second screen.</h2>
+        <ul class="post-list">
+          <li><strong>Portrait:</strong> in the PC app, <strong>Settings</strong>, then <strong>Display</strong>, then <strong>Orientation</strong> makes the second screen tall, for a chat or a long page with the iPad held upright.</li>
+          <li>Mirroring a screen you turned to Portrait in Windows shows a picture.</li>
+          <li>Routine log lines stay on your device. Diagnostics carry warnings, errors, crash reports and a short summary of each session, sent to EternalMonitor's new support address.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or download Setup from the <a href="download.html">download page</a> and run it.</dd></div>
+            <div><dt>iPad</dt><dd>Open <a href="https://apps.apple.com/app/id6774838098">EternalMonitor on the App Store</a> and tap <strong>Update</strong>. Beta testers can update in TestFlight.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-5" aria-labelledby="v0-3-5-title">
+        <p class="post-meta"><a href="#v0-3-5" class="post-version">0.3.5</a><time datetime="2026-11-20">November 20, 2026</time></p>
+        <h2 id="v0-3-5-title">The iPad reconnects by itself, and says why a stream stopped.</h2>
+        <ul class="post-list">
+          <li>When a paired PC comes back on your network, the iPad connects by itself. It can also find a saved PC whose address changed.</li>
+          <li>The iPad says when the PC is locked, restarting its stream, asleep or out of date, and it hears at once when the PC sleeps, shuts down or signs out.</li>
+          <li>When both apps support it, the iPad draws the pointer apart from the video, so it can move while the desktop is still.</li>
+          <li>With <strong>Match the iPad's resolution</strong> on, pick the second screen's <strong>Resolution</strong> for each iPad in <strong>Settings</strong>, then <strong>Display</strong>. A smaller size can make text larger and motion smoother.</li>
+          <li>Second screen can start when Windows already shows the virtual display, and its background tasks can run on laptops on battery.</li>
+          <li>If a Windows Firewall rule blocks EternalMonitor, the PC says so and can remove it in one click.</li>
+          <li>If a hardware encoder is slow to open, video starts on the processor and switches over if the encoder opens in time. Supported NVIDIA and Intel Quick Sync encoders change quality without restarting.</li>
+          <li>On lossy Wi-Fi, the iPad keeps repairing a picture for longer. If no video arrives, it can ask for smaller packets or try the PC's other address.</li>
+          <li>Screens with an odd width or height stream too.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or download Setup from the <a href="download.html">download page</a> and run it.</dd></div>
+            <div><dt>iPad</dt><dd>Open TestFlight on the iPad and tap <strong>Update</strong>. Update both apps for the iPad's new features.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-4" aria-labelledby="v0-3-4-title">
+        <p class="post-meta"><a href="#v0-3-4" class="post-version">0.3.4</a><time datetime="2026-11-03">November 3, 2026</time></p>
+        <h2 id="v0-3-4-title">11 languages, and the right graphics card on two-card laptops.</h2>
+        <ul class="post-list">
+          <li>Both apps come in 11 languages, picked in setup or in <strong>Settings</strong>.</li>
+          <li>On laptops with two graphics cards, the PC spots when Windows runs it on the card that drives no screen, and switches it in one click.</li>
+          <li>On NVIDIA graphics, an iPad Pro's full-size second screen gets nearly every frame with <strong>Encoder input</strong> on Automatic, up from about 91%.</li>
+          <li>After a lost frame on Wi-Fi, the iPad keeps the last clear picture while the next one arrives.</li>
+          <li>If Wi-Fi briefly cuts the iPad off, the PC keeps streaming for up to 10 seconds, and the iPad reconnects at once when the PC ends a session.</li>
+          <li>A new <strong>Troubleshooting</strong> section in Settings has the graphics card, window drawing, video encoder and VPN packet size.</li>
+          <li>EternalMonitor no longer closes at start on PCs with AMD graphics, or crashes on some with Intel graphics.</li>
+          <li>Diagnostics leave out your PC's, iPad's and audio devices' names, and your Windows user name.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or download Setup from the <a href="download.html">download page</a> and run it.</dd></div>
+            <div><dt>iPad</dt><dd>Open TestFlight on the iPad and tap <strong>Update</strong>.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-3" aria-labelledby="v0-3-3-title">
+        <p class="post-meta"><a href="#v0-3-3" class="post-version">0.3.3</a><time datetime="2026-10-27">October 27, 2026</time></p>
+        <h2 id="v0-3-3-title">Second screen starts on more PCs, and the blinking stops.</h2>
+        <ul class="post-list">
+          <li><strong>Second screen</strong> starts on PCs where it didn't, most often laptops with Intel and NVIDIA graphics. The PC now starts it on the graphics card that drives your main screen.</li>
+          <li>The iPad shows your PC's main screen as soon as it connects, then switches to the second screen once Windows adds it. If the second screen never shows a picture, the mirror stays.</li>
+          <li>Over USB, the PC's screen no longer blinks and Windows no longer plays its connect and disconnect sounds in a loop.</li>
+          <li>With <strong>Match the iPad's resolution</strong> on, the second screen starts at the iPad's resolution instead of a small, blurry 800×600.</li>
+          <li>When the second screen doesn't appear, the PC's Stream page says why and what to do. Running Setup again repairs the display driver.</li>
+          <li>The first picture arrives sooner on NVIDIA and Intel graphics.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to update</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>On 0.3.2, click <strong>Update now</strong> in the app. On older versions, download Setup from the <a href="download.html">download page</a> and run it.</dd></div>
+            <div><dt>iPad</dt><dd>Open TestFlight on the iPad and tap <strong>Update</strong>.</dd></div>
+          </dl>
+        </div>
+      </article>
+
       <article class="post" id="v0-3-2" aria-labelledby="v0-3-2-title">
         <p class="post-meta"><a href="#v0-3-2" class="post-version">0.3.2</a><time datetime="2026-10-23">October 23, 2026</time></p>
         <h2 id="v0-3-2-title">Apple Pencil lands under the tip, and the iPad can fill its screen.</h2>
@@ -100,9 +303,17 @@
         <a href="./">Home</a>
         <a href="download.html">Download</a>
         <a href="known-issues.html">Known issues</a>
-        <a href="updates.html">Updates</a>
+        <a href="updates.html" aria-current="page">Updates</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
+        <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
+        <a href="compatibility.html">Compatibility</a>
+        <a href="alternatives.html">Alternatives</a>
+        <a href="press.html">Press kit</a>
+        <a href="privacy.html">Privacy</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
         <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>
       </nav>
     </div>

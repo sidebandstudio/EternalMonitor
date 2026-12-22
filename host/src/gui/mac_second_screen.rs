@@ -7,6 +7,7 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot};
 use crate::capture::recovery::CaptureBlock;
+use crate::i18n::tr;
 use crate::virtual_display::SecondScreenStatus;
 
 /// What the status line says, and whether it offers System Settings.
@@ -25,7 +26,7 @@ impl AnalyzerApp {
     ) {
         let was_on = self.settings_mac_second_screen;
         let mut on = was_on;
-        let status = self.control.shared.second_screen.lock().clone();
+        let status = self.control.shared.mac_second_screen.lock().clone();
         let line = status_line(
             on,
             &status,
@@ -36,7 +37,9 @@ impl AnalyzerApp {
         );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            ui.label(RichText::new("Second screen").family(medium()).color(TEXT));
+            let label = tr(super::CAPTURE_VIRTUAL_LABEL);
+            let response = ui.label(RichText::new(label).family(medium()).color(TEXT));
+            widgets::automation_id(&response, label);
             widgets::toggle(ui, &mut on, "Second screen");
         });
         ui.add_space(2.0);
@@ -48,7 +51,7 @@ impl AnalyzerApp {
         ui.add(egui::Label::new(RichText::new(line.text).color(color)).wrap());
         if line.open_settings {
             ui.add_space(6.0);
-            if widgets::button(ui, Tone::Secondary, None, "Open System Settings").clicked() {
+            if widgets::button(ui, Tone::Secondary, None, tr("Open System Settings")).clicked() {
                 super::open_screen_recording_settings();
             }
         }
@@ -61,10 +64,10 @@ impl AnalyzerApp {
 /// The header's word for what the device shows.
 pub(super) fn mode_label(on: bool, status: &SecondScreenStatus) -> &'static str {
     match status {
-        _ if !on => "Test picture",
-        SecondScreenStatus::Active(_) => super::CAPTURE_VIRTUAL_LABEL,
-        SecondScreenStatus::Off => "Starting",
-        _ => "Mirroring",
+        _ if !on => tr("Test picture"),
+        SecondScreenStatus::Active(_) => tr(super::CAPTURE_VIRTUAL_LABEL),
+        SecondScreenStatus::Off => tr("Starting"),
+        _ => tr("Mirroring"),
     }
 }
 

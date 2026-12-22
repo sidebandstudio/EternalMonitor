@@ -12,8 +12,7 @@
 //! cannot be made, the main display is mirrored. Mirror mode is the
 //! fallback, not a mode of its own yet.
 //!
-//! Input is not wired here. Posting CGEvents waits on the transport
-//! security decision (plan-v2 point 2); until then the relay keeps
+//! Input is not wired here. Until CGEvents are posted, the relay keeps
 //! recording, as on every non-Windows host.
 
 use std::path::PathBuf;
@@ -29,7 +28,6 @@ use super::FrameSlot;
 use crate::control::SharedControl;
 use crate::display_profile::{ClientScreen, ProfileIo, ProfileStore, ProfileView};
 use crate::settings::SettingsFile;
-use crate::supervisor::StopReason;
 use crate::virtual_display::mac::{CgVirtualDisplays, ModeChange};
 use crate::virtual_display::owner::DisplayOwner;
 use crate::virtual_display::{LiveClient, SecondScreenStatus, Want};
@@ -134,23 +132,19 @@ fn switched_off(owner: &DisplayOwner, revisions: &'static AtomicU64, revision: u
     }
 }
 
-/// The pipeline stopped. An automatic restart (`StopReason::Recovering`)
-/// keeps the display, so the user's windows stay where they are. When
-/// streaming is over (Stop, or the supervisor giving up) it goes at once
-/// rather than after the grace period: with the transport down no device
-/// can come back within it, the stopped transport never ends the session,
-/// and a display nobody sees would keep the user's windows on it. Starting
-/// again makes a new one, which macOS puts back where the user arranged it.
-pub fn stream_stopped(reason: StopReason) {
+/// Streaming is over (Stop, or the supervisor giving up): the display goes
+/// at once rather than after the grace period. With the transport down no
+/// device can come back within it, and a display nobody sees would keep the
+/// user's windows on it. Starting again makes a new one, which macOS puts
+/// back where the user arranged it. The supervisor doesn't call this for an
+/// automatic restart, which keeps the display and the windows on it.
+pub fn stream_stopped() {
     if let Some(Some(owner)) = OWNER.get() {
-        after_stop(owner, reason);
+        after_stop(owner);
     }
 }
 
-fn after_stop(owner: &DisplayOwner, reason: StopReason) {
-    if !reason.ends_streaming() {
-        return;
-    }
+fn after_stop(owner: &DisplayOwner) {
     if let Err(error) = owner.release() {
         warn!(%error, "The second-screen display did not go away when the stream stopped");
     }
@@ -316,7 +310,7 @@ impl<'a> Targets<'a> {
     }
 
     fn set_status(&self, status: SecondScreenStatus) {
-        let mut current = self.shared.second_screen.lock();
+        let mut current = self.shared.mac_second_screen.lock();
         if *current == status {
             return;
         }
@@ -875,7 +869,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stale_and_idle_passes_never_write_over_an_edited_profile() {
-        // Sol's round 6. The owner's live session is the Duo's (B); `seen`
+        // The owner's live session is the Duo's (B); `seen`
         // is what a stale capture pass snapshotted: an iPad (A).
         let live = SharedControl::new(0, 15_000_000);
         let seen = SharedControl::new(0, 15_000_000);
@@ -1171,7 +1165,7 @@ pub(crate) mod tests {
         let (owner, ops) = fake_owner(&shared);
         let id = connect_capture_then_stop(&shared, &owner, &ops);
         let stopped = Instant::now();
-        after_stop(&owner, StopReason::User);
+        after_stop(&owner);
         assert_eq!(ops.try_iter().collect::<Vec<_>>(), [Op::Remove(id)]);
         assert!(stopped.elapsed() < crate::virtual_display::MIN_GRACE);
         // Past the grace period the session still reads active, and the
@@ -1195,10 +1189,11 @@ pub(crate) mod tests {
         ));
     }
 
-    /// The supervisor's effect, applied as its runtime loop applies it.
-    fn apply(owner: &DisplayOwner, effect: crate::supervisor::Effect) {
-        if let crate::supervisor::Effect::StopPipeline(reason) = effect {
-            after_stop(owner, reason);
+    /// The pipeline stopped in the machine's state, as the supervisor's
+    /// `finish_pipeline_effect` applies it.
+    fn apply(owner: &DisplayOwner, machine: &crate::supervisor::Machine) {
+        if crate::supervisor::stop_when_stopped(&machine.state).is_some() {
+            after_stop(owner);
         }
     }
 
@@ -1216,7 +1211,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_automatic_restart_keeps_the_display_and_its_id() {
-        use crate::supervisor::{Effect, Machine, Stage, StageOutcome, StopReason};
+        use crate::supervisor::{Effect, Machine, Stage, StageOutcome};
         let shared = SharedControl::new(0, 15_000_000);
         let (owner, ops) = fake_owner(&shared);
         let id = connect_capture_then_stop(&shared, &owner, &ops);
@@ -1228,8 +1223,8 @@ pub(crate) mod tests {
             &StageOutcome::Failed("encoder failed".into()),
             failed,
         );
-        assert_eq!(effect, Effect::StopPipeline(StopReason::Recovering));
-        apply(&owner, effect);
+        assert_eq!(effect, Effect::StopPipeline);
+        apply(&owner, &machine);
         assert_eq!(
             machine.on_tick(failed + Duration::from_secs(1)),
             Effect::Start
@@ -1242,26 +1237,27 @@ pub(crate) mod tests {
     #[test]
     fn stopping_from_the_window_removes_the_display() {
         use crate::control::SupervisorCommand;
-        use crate::supervisor::{Effect, Machine, StopReason};
+        use crate::supervisor::{Effect, Machine};
         let shared = SharedControl::new(0, 15_000_000);
         let (owner, ops) = fake_owner(&shared);
         let id = connect_capture_then_stop(&shared, &owner, &ops);
-        let effect = Machine::new(1).on_command(&SupervisorCommand::Stop);
-        assert_eq!(effect, Effect::StopPipeline(StopReason::User));
-        apply(&owner, effect);
+        let mut machine = Machine::new(1);
+        let effect = machine.on_command(&SupervisorCommand::Stop);
+        assert_eq!(effect, Effect::StopPipeline);
+        apply(&owner, &machine);
         assert_eq!(ops.try_iter().collect::<Vec<_>>(), [Op::Remove(id)]);
     }
 
     #[test]
     fn giving_up_after_repeated_failures_removes_the_display() {
-        use crate::supervisor::{Effect, Machine, Stage, StageOutcome, StopReason};
+        use crate::supervisor::{Effect, Machine, Stage, StageOutcome, SupervisorState};
         let shared = SharedControl::new(0, 15_000_000);
         let (owner, ops) = fake_owner(&shared);
         let id = connect_capture_then_stop(&shared, &owner, &ops);
         let mut machine = Machine::new(1);
         let start = Instant::now();
         let mut generation = 1;
-        let reason = loop {
+        loop {
             let at = start + Duration::from_secs(generation);
             let effect = machine.on_stage_exit(
                 generation,
@@ -1269,21 +1265,18 @@ pub(crate) mod tests {
                 &StageOutcome::Failed("capture failed".into()),
                 at,
             );
-            let Effect::StopPipeline(reason) = effect else {
-                panic!("{effect:?}");
-            };
-            apply(&owner, effect);
-            if reason == StopReason::GaveUp {
-                break reason;
+            assert_eq!(effect, Effect::StopPipeline);
+            apply(&owner, &machine);
+            if matches!(machine.state, SupervisorState::Failed { .. }) {
+                break;
             }
-            assert_eq!(reason, StopReason::Recovering);
+            assert!(matches!(machine.state, SupervisorState::BackingOff { .. }));
             // Each automatic restart finds the same display.
             assert_eq!(ops.try_iter().collect::<Vec<_>>(), []);
             assert_eq!(capture_again(&shared, &owner), id);
             generation += 1;
             machine.note_started(generation);
-        };
-        assert_eq!(reason, StopReason::GaveUp);
+        }
         assert_eq!(ops.try_iter().collect::<Vec<_>>(), [Op::Remove(id)]);
     }
 
@@ -1363,7 +1356,10 @@ pub(crate) mod tests {
         assert_eq!(checks.load(Ordering::SeqCst), 4);
         // Three pauses between answers, well inside the bound.
         assert!(start.elapsed() >= LIST_POLL * 3 && start.elapsed() < LIST_WAIT);
-        assert_eq!(*shared.second_screen.lock(), SecondScreenStatus::Active(id));
+        assert_eq!(
+            *shared.mac_second_screen.lock(),
+            SecondScreenStatus::Active(id)
+        );
         // Seen once, never asked again.
         targets.display(Instant::now());
         assert_eq!(checks.load(Ordering::SeqCst), 4);
@@ -1372,7 +1368,7 @@ pub(crate) mod tests {
     #[test]
     fn a_slow_lister_reaches_the_mirror_fallback_in_four_seconds_with_heartbeats() {
         let shared = SharedControl::new(0, 15_000_000);
-        let machine = crate::supervisor::Machine::new(1);
+        let mut machine = crate::supervisor::Machine::new(1);
         let (owner, ops) = fake_owner(&shared);
         // Every call takes 10 s, longer than the 3 s watchdog.
         let lister = Scripted {
@@ -1394,13 +1390,13 @@ pub(crate) mod tests {
         assert_eq!(
             crate::supervisor::wedge_reason_at(
                 &shared,
-                &machine,
+                &mut machine,
                 crate::clock::host_now_us() / 1000
             ),
             None,
             "the watchdog sees a live stage"
         );
-        let SecondScreenStatus::NotCapturable(id) = *shared.second_screen.lock() else {
+        let SecondScreenStatus::NotCapturable(id) = *shared.mac_second_screen.lock() else {
             panic!("a clear status")
         };
         assert!(matches!(ops.try_recv(), Ok(Op::Create(_))));
@@ -1437,7 +1433,7 @@ pub(crate) mod tests {
         let Ok(Op::Create(_)) = ops.try_recv() else {
             panic!("the display was made")
         };
-        let SecondScreenStatus::NotCapturable(id) = *shared.second_screen.lock() else {
+        let SecondScreenStatus::NotCapturable(id) = *shared.mac_second_screen.lock() else {
             panic!("a clear status")
         };
         // Until the recheck, capture stays on the main display and nothing
@@ -1484,7 +1480,7 @@ pub(crate) mod tests {
         assert!(targets.not_listed(id, now));
         assert_eq!(targets.display(now), MAIN);
         assert_eq!(
-            *shared.second_screen.lock(),
+            *shared.mac_second_screen.lock(),
             SecondScreenStatus::NotCapturable(id)
         );
         // The main display missing is a real failure.

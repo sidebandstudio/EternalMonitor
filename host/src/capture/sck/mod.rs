@@ -1053,7 +1053,7 @@ mod tests {
     fn quiet_watchdog(shared: &crate::control::SharedControl) -> bool {
         crate::supervisor::wedge_reason_at(
             shared,
-            &crate::supervisor::Machine::new(1),
+            &mut crate::supervisor::Machine::new(1),
             crate::clock::host_now_us() / 1000,
         )
         .is_none()

@@ -5,6 +5,36 @@ Apple Pencil input uses the native Windows Ink pen API on Windows 10 version
 events. The host does not send a second mouse click for the same Pencil event.
 Windows may promote pen input to mouse messages for applications that request it.
 
+## Graphics tablet sessions
+
+[Graphics tablet](../SETUP.md#use-the-ipad-as-a-graphics-tablet-optional)
+uses absolute coordinates on one Windows monitor. The iPad normalizes samples
+inside the active rectangle, including coalesced Pencil samples. A contact
+must start inside the rectangle. A drag that crosses an edge stays at that
+edge until it returns or lifts. Pencil mode ignores fingers on the drawing
+surface. Finger mode sends absolute mouse events. On a PC without Windows
+pen injection, Pencil also controls the mouse without pressure or tilt.
+
+The host samples monitor bounds without opening desktop duplication. If
+the selected monitor disappears, its mapping goes stale or its bounds
+change, the host releases held input. A missing named monitor never falls
+back to another screen. The iPad learns the monitor size from the handshake
+and subsequent heartbeats. Zero dimensions pause the pad.
+
+The iPad advertises `FEATURE_TABLET` (bit 8) in HELLO2. A PC set to Graphics
+tablet accepts only an authenticated client offering both this feature and
+`FEATURE_WANTS_INPUT`. A client without tablet support gets the existing
+version response. A tablet-aware client without input permission gets
+`TabletNeedsInput` (status 9). Only an accepted HELLO_ACK with
+`HOSTCAP_TABLET` (bit 9) enters this mode. A PC that ignores the feature
+continues to send video as usual. Switching between video and input-only
+sessions requires a new handshake.
+
+Pairing, liveness checks, receiver reports and input use the existing Wi-Fi
+or USB transport. The host skips capture, audio and encoding. It sends no
+independent pointer stream. The iPad enters the tablet surface without
+waiting for a first frame and keeps its media receiver closed.
+
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
@@ -35,8 +65,10 @@ Older hosts continue to receive the existing mouse-style Pencil events outside
 drawing mode. A current host that cannot create the Windows pen device turns
 those Pencil events into mouse input at the same position. Drawing mode shows
 an unavailable message if the connected host does not advertise native pen
-support. The host logs failures to create or inject the Windows pen device once
-per error code, with the sample's position and the virtual screen.
+support. The host logs a failure to create the Windows pen device once. It logs
+a frame Windows refuses the first time for each error code, with the sample's
+position and the virtual screen, and the 10th, 100th, 1000th and so on time
+with the count and the error code only.
 
 ## Stroke delivery and latency
 
@@ -142,6 +174,24 @@ USB remains the preferred drawing connection because Wi-Fi can lose samples.
 - Each session logs `Input mapping geometry` once, and again when it changes:
   the captured display and virtual screen rectangles, the pen origin, the DPI
   awareness and whether Pencil uses the native pen or the mouse fallback.
+- Beyond six frames at once, pen frames go to Windows 250 µs apart. Windows
+  refuses a frame with `E_INVALIDARG` (0x80070057) once a dozen or so come
+  faster than about one every 100 µs. On the reference PC, 64 samples sent
+  back to back lost about one frame in twenty from the 13th on, frames 50 µs
+  apart about one in eighty, and frames 100 µs or more apart none. Samples
+  come that fast only as a backlog, after Wi-Fi or the PC stalled; the
+  backlog then drains at 4000 frames a second. The iPad sends each batch of
+  coalesced samples together, at most four at 60 Hz plus the move and up
+  that end a stroke, so normal drawing is never held back. A held frame
+  waits in the native queue, which does not coalesce or overflow while it is
+  only waiting for its spacing, and a deadline thread wakes the transport
+  when it may go, so the transport never blocks. Each pass of the transport
+  loop starts by sending one chunk of a held backlog that is due, at most six
+  frames or about 1 ms of them, then serves one NACK answer, input or video
+  frame before the next chunk, so a backlog neither holds the transport nor
+  waits behind continuous video. A frame
+  Windows refuses still starts a new contact at that sample, once, even if
+  the new contact waits for its spacing or for Windows to be ready.
 - The injector retries `ERROR_NOT_READY` for up to 2 ms because Windows can
   reject calls spaced less than its 0.1 ms timestamp resolution. If a frame
   is still refused after that, Windows' input queue is stuck: later frames

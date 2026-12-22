@@ -22,8 +22,9 @@ before you publish details.
 Knowing these limits helps you judge whether a finding is new.
 
 - The stream is not encrypted. Video, audio and input cross the local network in
-  the clear, so anyone who can capture that traffic can see it. This is documented
-  and intended to change later; it does not need a report.
+  the clear. Until a future protocol version, someone who can watch the local
+  network can read the stream and the pairing token. This is documented and
+  intended to change; it does not need a report.
 - Pairing controls who may connect. A new iPad on Wi-Fi needs the host's six-digit
   code or its QR token. The host limits wrong guesses, and the iPad keeps the token
   in its Keychain. USB connections trust physical access and need no code.
@@ -32,7 +33,16 @@ Knowing these limits helps you judge whether a finding is new.
 - The installer is not code-signed yet. Check its SHA-256 against the release page.
 - In-app updates (Windows) trust the network for nothing: the host fetches over
   HTTPS from an allowlist of GitHub hosts, and the installer must match the
-  SHA-256 in both eternalmonitor.dev/latest.json and the GitHub release. Against
+  SHA-256 in both eternalmonitor.dev/latest.json and the GitHub release. A Beta
+  build may also update to the newer Beta from the fixed `beta` GitHub release.
+  Beta updates are signed: the release must carry a manifest with a valid
+  Ed25519 signature by a public key pinned in the app, made with a key the
+  release workflows don't have, and the manifest's version, SHA-256 and size
+  must match the release body, GitHub's digest of the installer and the
+  downloaded file. Without a valid signature no Beta is offered, and a signed
+  Beta older than one the install has already verified is refused, so an old
+  signed release can't be replayed to hold testers back. Stable builds never
+  take a Beta. Against
   other software already running as your Windows user, the updater adds defense
   in depth rather than a guarantee. Its helper loads DLLs only from System32 and
   imports only Windows system libraries. It inherits only its output pipe from
@@ -49,6 +59,6 @@ Knowing these limits helps you judge whether a finding is new.
 Reports are welcome for anything that lets someone:
 
 - connect or inject input without pairing;
-- read or reuse a pairing token;
+- get a pairing token without watching the local network;
 - run code through the host, the installer or its scheduled tasks;
 - crash the host or the iPad app with crafted network traffic.

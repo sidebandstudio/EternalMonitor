@@ -9,10 +9,74 @@ use eframe::egui::{self, vec2, Color32, Frame, Margin, Rect, Sense, Stroke, Ui};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{
-    update_toast, AnalyzerApp, ClientSnapshot, Page, Platform, StatsSnapshot, StreamState,
-};
+use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, Platform};
+use crate::handoff::Handoff;
+use crate::i18n::{tr, trf};
 use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum UpdateVideo {
+    NotExpected,
+    Waiting,
+    /// The first confirmation has been logged. Keep the banner's evidence
+    /// only for the session that actually received video.
+    Reported(Option<u32>),
+}
+
+impl UpdateVideo {
+    pub(super) fn new(just_installed: bool) -> Self {
+        if just_installed {
+            Self::Waiting
+        } else {
+            Self::NotExpected
+        }
+    }
+
+    /// Only the first successful session after Setup emits a diagnostic.
+    fn observe(&mut self, session_id: Option<u32>, report: Option<super::ReceiverReport>) -> bool {
+        let confirmed = session_id
+            .filter(|_| report.is_some_and(|r| r.frames_complete > 0 && r.decode_fps_x10 > 0));
+        match self {
+            Self::Waiting if confirmed.is_some() => {
+                *self = Self::Reported(confirmed);
+                return true;
+            }
+            // A pause in the same session keeps its confirmation. A new
+            // session has to confirm for itself, even on the same cable.
+            Self::Reported(previous) if *previous != session_id => *previous = confirmed,
+            _ => {}
+        }
+        false
+    }
+
+    fn confirmed_for(&self, session_id: Option<u32>) -> bool {
+        session_id.is_some() && *self == Self::Reported(session_id)
+    }
+}
+
+fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static str, String) {
+    let (button, detail) = if !managed {
+        (
+            "Update now",
+            "Update now opens the download page. Run the Windows installer when you're ready.",
+        )
+    } else if queued {
+        (
+            "Update after streaming",
+            "Your iPad stays connected. When you stop streaming, Windows will ask for permission to install the update.",
+        )
+    } else {
+        (
+            "Update now",
+            "Windows will ask for permission, then EternalMonitor restarts.",
+        )
+    };
+    let detail = match note {
+        Some(note) => format!("{note} {detail}"),
+        None => detail.to_owned(),
+    };
+    (button, detail)
+}
 
 /// The popup's last line: what Update now does from here.
 pub(super) fn popup_hint(installs_in_place: bool) -> &'static str {
@@ -76,20 +140,33 @@ impl PopupGate {
 }
 
 impl AnalyzerApp {
-    pub(super) fn update_banner(
-        &mut self,
-        ui: &mut Ui,
-        snap: &StatsSnapshot,
-        client: &ClientSnapshot,
-    ) {
-        let streaming = StreamState::of(snap, client) == StreamState::Streaming;
+    /// Exercise the installed-copy controls in the offline GUI harness.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn preview_setup_copy(&mut self) {
+        self.updates.preview_setup_copy();
+    }
+
+    /// A queued update starts once streaming stops; the window closes for
+    /// Setup.
+    pub(super) fn tick_updates(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
+        // Capture can pause during a lock screen or a display change. The
+        // update must wait for the session to end, even then.
+        let streaming = client.info.is_some();
+        if self.update_video.observe(client.session_id, client.report) {
+            // The diagnostics batch already includes the running version.
+            tracing::info!("post_update result=ipad_received_video");
+        }
         if self.updates.tick(streaming) {
             // Setup is waiting for this process to exit. Close the normal way
             // so the stream, virtual display and mDNS shut down cleanly.
             update_toast::hide();
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if streaming {
+    }
+
+    pub(super) fn update_banner(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
+        if client.info.is_some() {
             // A connected iPad means the versions work together.
             crate::updates::clear_mismatch();
         } else if let Some(side) = crate::updates::recent_mismatch() {
@@ -98,41 +175,38 @@ impl AnalyzerApp {
         let Some(notice) = self.updates.notice() else {
             return;
         };
-        let platform = self.platform;
         let mut action = None;
         match &notice {
-            Notice::Available(version) => widgets::banner(
-                ui,
-                ACCENT,
-                Icon::Download,
-                &format!("EternalMonitor {version} is available"),
-                if self.updates.installs_in_place() {
-                    "Windows will ask for permission, then EternalMonitor restarts. Update the iPad app in TestFlight too."
-                } else {
-                    platform.says(
-                        "Update now opens the download page. Install the new version, then open EternalMonitor again. Update the iPad app in TestFlight too.",
-                        "Update now opens the download page. Install the new version, then open EternalMonitor again. Update the app on your iPhone or iPad in TestFlight too.",
-                    )
-                },
-                190.0,
-                |ui| {
-                    if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
-                        action = Some(Action::Later);
-                    }
-                    if widgets::button(ui, Tone::Primary, None, "Update now").clicked() {
-                        action = Some(Action::UpdateNow);
-                    }
-                },
-            ),
+            Notice::Available(version) => {
+                let queued = self.updates.will_queue();
+                let (button, detail) = update_prompt(
+                    queued,
+                    self.updates.installs_in_place(),
+                    self.updates.note_for(version).as_deref(),
+                );
+                widgets::banner(
+                    ui,
+                    ACCENT,
+                    Icon::Download,
+                    &format!("EternalMonitor {version} for Windows is available"),
+                    &detail,
+                    if queued { 258.0 } else { 190.0 },
+                    |ui| {
+                        if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                            action = Some(Action::Later);
+                        }
+                        if widgets::button(ui, Tone::Primary, None, button).clicked() {
+                            action = Some(Action::UpdateNow);
+                        }
+                    },
+                );
+            }
             Notice::Queued(_) => widgets::banner(
                 ui,
                 ACCENT,
                 Icon::Download,
-                "The update will install when you stop streaming",
-                platform.says(
-                    "Your iPad stays connected until then. Stop and update closes the stream now.",
-                    "Your device stays connected until then. Stop and update closes the stream now.",
-                ),
+                "EternalMonitor update queued on this PC",
+                "When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.",
                 230.0,
                 |ui| {
                     if widgets::button(ui, Tone::Ghost, None, "Cancel").clicked() {
@@ -173,32 +247,71 @@ impl AnalyzerApp {
                 0.0,
                 |_| {},
             ),
-            Notice::Failed(message) => widgets::banner(
+            Notice::Failed(message) => {
+                // Try again waits until the launch check says which release
+                // is current.
+                let checking = self.updates.rechecking();
+                let body = if checking {
+                    format!("{message}\nChecking for the latest version…")
+                } else {
+                    message.clone()
+                };
+                widgets::banner(
+                    ui,
+                    WARNING,
+                    Icon::Warning,
+                    "The update did not finish",
+                    &body,
+                    340.0,
+                    |ui| {
+                        if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                            action = Some(Action::Later);
+                        }
+                        if widgets::button_ex(
+                            ui,
+                            Tone::Secondary,
+                            None,
+                            "Try again",
+                            !checking,
+                            0.0,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::UpdateNow);
+                        }
+                        widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
+                    },
+                );
+            }
+            Notice::Incomplete(message) => widgets::banner(
                 ui,
                 WARNING,
                 Icon::Warning,
-                "The update did not finish",
+                "Part of the update did not finish",
                 message,
-                340.0,
+                260.0,
                 |ui| {
-                    if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                    widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
+                    if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
                         action = Some(Action::Later);
                     }
-                    if widgets::button(ui, Tone::Secondary, None, "Try again").clicked() {
-                        action = Some(Action::UpdateNow);
-                    }
-                    widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
                 },
             ),
             Notice::Updated(version) => widgets::banner(
                 ui,
                 ACCENT,
                 Icon::Check,
-                &format!("EternalMonitor is updated to {version}"),
-                platform.says(
-                    "If the iPad app asks for an update, open TestFlight on the iPad and tap Update.",
-                    "If the app on your iPhone or iPad asks for an update, open TestFlight on it and tap Update.",
-                ),
+                &format!("EternalMonitor for Windows is now on {version}"),
+                if self.update_video.confirmed_for(client.session_id) {
+                    "Your iPad received video after the update."
+                } else if client.peer.is_some() && self.tablet_mode() {
+                    // A graphics tablet gets no video to confirm.
+                    "Your iPad connected after the update."
+                } else if client.peer.is_some() {
+                    "Your iPad connected. Waiting for it to confirm video."
+                } else {
+                    "Connect your iPad to check the picture. Only update the iPad app if it asks."
+                },
                 60.0,
                 |ui| {
                     if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
@@ -206,6 +319,14 @@ impl AnalyzerApp {
                     }
                 },
             ),
+        }
+        // An update refused, or a ready one waiting, while a restart hands
+        // over.
+        if self.update_refused
+            || matches!(notice, Notice::Installing(_))
+                && self.control.shared.handoff.holder() == Some(Handoff::Restart)
+        {
+            self.handoff_line(ui, Handoff::Restart);
         }
         ui.add_space(GAP - 10.0);
         if let Some(action) = action {
@@ -226,7 +347,7 @@ impl AnalyzerApp {
         let connected = ipad_nearby(
             client.info.is_some(),
             &mut self.ipad_last_seen,
-            Instant::now(),
+            super::popup_now(),
             self.popup_quiet,
         );
         let Some(popup) = self.updates.popup() else {
@@ -234,6 +355,8 @@ impl AnalyzerApp {
             return;
         };
         let other = self.show_qr_modal
+            || self.connection_check.is_some()
+            || self.setup.is_some()
             || self.feedback.is_some()
             || self.feedback_ask.due(client.info.is_some())
             || egui::Popup::is_any_open(ctx);
@@ -245,7 +368,12 @@ impl AnalyzerApp {
             self.page == Page::Stream,
             busy,
         ) {
-            PopupGate::Show => self.update_popup_open = true,
+            PopupGate::Show => {
+                if !self.update_popup_open {
+                    self.updates.popup_shown(&popup.version);
+                }
+                self.update_popup_open = true;
+            }
             PopupGate::Wait => return,
             PopupGate::Hide => {
                 self.update_popup_open = false;
@@ -351,8 +479,22 @@ impl AnalyzerApp {
 
     fn update_action(&mut self, ctx: &egui::Context, action: Action) {
         update_toast::hide();
+        let installs = match action {
+            Action::UpdateNow => self.updates.installs_in_place(),
+            Action::Force => true,
+            Action::Cancel | Action::Later => false,
+        };
+        if installs && self.control.shared.handoff.holder() == Some(Handoff::Restart) {
+            tracing::info!("Update refused: EternalMonitor is restarting");
+            self.update_refused = true;
+            return;
+        }
         match action {
             Action::UpdateNow if !self.updates.installs_in_place() => {
+                tracing::info!(
+                    version = ?self.updates.available_version(),
+                    "Update now clicked; opening the download page for a copy Setup does not replace"
+                );
                 ctx.open_url(egui::OpenUrl::new_tab(WEBSITE_DOWNLOAD));
             }
             Action::UpdateNow => self.updates.update_now(),
@@ -414,7 +556,10 @@ impl AnalyzerApp {
         if self.platform == Platform::Mac {
             widgets::setting_row(
                 ui,
-                &format!("Version {}", env!("CARGO_PKG_VERSION")),
+                &trf(
+                    "Version {version}",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                ),
                 "This Mac doesn't update itself yet. Ask for a new build to update it.",
                 0.0,
                 |_| {},
@@ -424,7 +569,7 @@ impl AnalyzerApp {
         let mut automatic = self.settings_check_updates;
         widgets::setting_row(
             ui,
-            "Check for updates automatically",
+            tr("Check for updates automatically"),
             "Looks for a new version once a day and tells you when one is ready.",
             64.0,
             |ui| {
@@ -435,11 +580,28 @@ impl AnalyzerApp {
             self.set_check_updates(automatic);
         }
         widgets::divider(ui);
+        if crate::updates::is_beta(env!("CARGO_PKG_VERSION")) {
+            let mut beta = self.settings_beta_updates;
+            widgets::setting_row(
+                ui,
+                "Get Beta updates",
+                "This is a Beta build. Turn this off to be offered only stable releases.",
+                64.0,
+                |ui| {
+                    widgets::toggle(ui, &mut beta, "Get Beta updates");
+                },
+            );
+            if beta != self.settings_beta_updates {
+                self.set_beta_updates(beta);
+            }
+            widgets::divider(ui);
+        }
         let status = self.updates.check_status();
         let available = self.updates.available_version();
+        let queued = self.updates.will_queue() && available.is_some();
         let description = match (status, &available) {
             (CheckStatus::Checking, _) => "Checking for updates…".to_string(),
-            (_, Some(version)) => format!("Version {version} is ready to install."),
+            (_, Some(version)) => format!("Windows {version} is available."),
             (CheckStatus::UpToDate, None) => "You have the latest version.".to_string(),
             (CheckStatus::Failed, None) => {
                 "Could not check for updates. Check your internet connection.".to_string()
@@ -449,14 +611,19 @@ impl AnalyzerApp {
         let mut clicked = false;
         widgets::setting_row(
             ui,
-            &format!("Version {}", env!("CARGO_PKG_VERSION")),
+            &trf(
+                "Version {version}",
+                &[("version", env!("CARGO_PKG_VERSION"))],
+            ),
             &description,
-            110.0,
+            if queued { 200.0 } else { 110.0 },
             |ui| {
-                let label = if available.is_some() {
-                    "Update now"
+                let label = if queued {
+                    "Update after streaming"
+                } else if available.is_some() {
+                    tr("Update now")
                 } else {
-                    "Check now"
+                    tr("Check now")
                 };
                 clicked = widgets::button_ex(
                     ui,
@@ -479,13 +646,6 @@ impl AnalyzerApp {
     }
 }
 
-enum Action {
-    UpdateNow,
-    Force,
-    Cancel,
-    Later,
-}
-
 /// The Mac window's [`crate::updates::mismatch_text`].
 fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
@@ -495,7 +655,73 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
         ),
         OlderSide::Ipad => (
             "Update the app on your iPhone or iPad to connect",
-            "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, open TestFlight and tap Update.",
+            "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.",
         ),
+    }
+}
+
+enum Action {
+    UpdateNow,
+    Force,
+    Cancel,
+    Later,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{update_prompt, UpdateVideo};
+    use crate::gui::ReceiverReport;
+
+    #[test]
+    fn post_update_waits_for_decoded_video_and_records_it_only_once() {
+        let mut status = UpdateVideo::new(true);
+        let mut report = ReceiverReport {
+            frames_complete: 12,
+            ..Default::default()
+        };
+        assert!(!status.observe(Some(1), None));
+        assert!(!status.observe(Some(1), Some(report)));
+        assert_eq!(status, UpdateVideo::Waiting);
+        report.decode_fps_x10 = 300;
+        assert!(!status.observe(None, Some(report)));
+        assert!(status.observe(Some(1), Some(report)));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.observe(Some(1), Some(report)));
+        assert!(!UpdateVideo::new(false).observe(Some(1), Some(report)));
+    }
+
+    #[test]
+    fn post_update_confirmation_belongs_only_to_the_session_that_received_video() {
+        let mut status = UpdateVideo::new(true);
+        let video = ReceiverReport {
+            frames_complete: 1,
+            decode_fps_x10: 300,
+            ..Default::default()
+        };
+        assert!(status.observe(Some(1), Some(video)));
+        assert!(!status.observe(Some(1), None));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.confirmed_for(Some(2)));
+
+        // The window can miss the disconnect while minimized.
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
+        assert!(!status.observe(Some(2), Some(video)));
+        assert!(status.confirmed_for(Some(2)));
+        assert!(!status.observe(None, None));
+        assert!(!status.confirmed_for(None));
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
+    }
+
+    #[test]
+    fn prompt_explains_what_the_button_will_do() {
+        let (label, text) = update_prompt(true, true, Some("Fixes a missing screen."));
+        assert_eq!(label, "Update after streaming");
+        assert!(text.contains("Fixes a missing screen."));
+        assert!(text.contains("stays connected"));
+        assert!(!text.contains("Update the iPad"));
+        assert_eq!(update_prompt(false, true, None).0, "Update now");
+        assert!(update_prompt(true, false, None).1.contains("download page"));
     }
 }

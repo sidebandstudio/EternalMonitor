@@ -14,29 +14,58 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The Stream page's "Fix it" for a Windows Firewall block starts this
+    // exe as administrator to change the firewall rules for this exe, and
+    // nothing else: no settings, log, window or single-instance check.
+    eternal_host::firewall_fix::run_if_requested();
+    // Before anything below creates the settings folder or a file in it: a
+    // folder that held nothing means a fresh install, which opens first-run
+    // setup. Upgrades never see it.
+    eternal_host::settings::note_launch();
     // Helper modes are dispatched first, before logging and before the
     // single-instance check below: a `--failure-reporter` copy outlives the
     // host it watches and must never be turned away as a second instance,
     // open the session log or touch the virtual display the way a host does.
     eternal_host::startup::run_reporter_if_requested();
-    eternal_host::console::join_parent_console();
-
-    // Before any DXGI query or window: monitor rects and injected input must
-    // be physical pixels from the start, not only once the GUI's event loop
-    // opts in. Unaware, a 125% monitor reports 2048x1152 instead of 2560x1440.
+    // Before any DXGI query or window (a restart copy's message too):
+    // monitor rects and injected input must be physical pixels from the
+    // start, not only once the GUI's event loop opts in. Unaware, a 125%
+    // monitor reports 2048x1152 instead of 2560x1440.
     #[cfg(windows)]
     eternal_host::input::windows_inject::become_per_monitor_dpi_aware();
+
+    // A copy started by "Restart EternalMonitor" tells the old window it runs
+    // before anything else, then waits for the old host to exit and takes
+    // over its single-instance mutex (or explains and exits).
+    let restart_started = std::time::Instant::now();
+    let restarted = eternal_host::relaunch::take_over_if_requested();
+    let restart_wait = restarted.is_some().then(|| restart_started.elapsed());
+    eternal_host::console::join_parent_console();
+    // "Start with Windows": the window goes to the taskbar once it draws.
+    let at_sign_in = eternal_host::autostart::started_at_sign_in(std::env::args_os().skip(1));
 
     // One host per installation; a second launch shows the first one and
     // exits. Checked after helper-mode dispatch and before anything a host
     // owns: opening the session log rotates it and the uploader drains the
     // shared outbox, so a launch that loses here must not reach either, and
     // must not reset the virtual display the first host is streaming.
-    let Some(instance) = eternal_host::single_instance::acquire() else {
-        eprintln!("EternalMonitor is already running; showing its window");
-        eternal_host::single_instance::show_existing();
-        return Ok(());
+    let instance = match restarted {
+        Some(Some(instance)) => instance,
+        Some(None) => return Ok(()),
+        None => {
+            let Some(instance) = eternal_host::single_instance::acquire() else {
+                // Only a launch the user started brings the window up.
+                if !at_sign_in {
+                    eprintln!("EternalMonitor is already running; showing its window");
+                    eternal_host::single_instance::show_existing();
+                }
+                return Ok(());
+            };
+            instance
+        }
     };
+    // From here, a launch the user starts asks this one to keep its window up.
+    let sign_in = at_sign_in.then(eternal_host::single_instance::show_requests);
 
     // Anchor the process-wide media clock before anything else runs.
     clock::init();
@@ -55,10 +84,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_writer(move || memory_writer.clone())
         .with_filter(logging::MdnsDedupFilter::new());
 
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(stdout_layer)
+    let logs = tracing_subscriber::registry().with(env_filter);
+    #[cfg(feature = "browser-viewer")]
+    let logs = logs.with(tracing_subscriber::filter::filter_fn(
+        eternal_host::browser::may_log,
+    ));
+    logs.with(stdout_layer)
         .with(memory_layer)
+        .with(eternal_host::diagnostics::FallbackWatch)
         .init();
 
     let _uploads = eternal_host::telemetry::UploadGuard::start();
@@ -70,12 +103,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(problem) = &instance.problem {
         tracing::warn!(%problem, "Could not check for another EternalMonitor");
     }
+    if let Some(waited) = restart_wait {
+        info!(
+            waited_ms = waited.as_millis() as u64,
+            "Started by Restart EternalMonitor once the previous copy had exited"
+        );
+    }
 
     // Never leave a virtual display attached across runs. If a previous run crashed or was
     // force-killed while streaming the virtual extended display, the VDD device is still enabled
-    // and shows up as a phantom monitor. Disabling it unconditionally at startup guarantees the
-    // managed display only ever exists while EternalMonitor is actively using it.
-    vdd::disable();
+    // and shows up as a phantom monitor. Disabling it at startup, unless Windows already reports it
+    // disabled, guarantees the managed display only ever exists while EternalMonitor is actively
+    // using it. It runs beside startup: a slow or hung task used to hold a Mirror stream's first
+    // frame for up to 30 s.
+    vdd::disable_in_background();
 
     // Belt-and-suspenders: a panic anywhere (GUI, supervisor, pipeline threads) must still tear
     // the virtual display down before the process unwinds, so a crash can't strand a phantom
@@ -83,6 +124,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // queued for support instead of the window closing without a word.
     eternal_host::startup::install_failure_hooks();
     eternal_host::startup::take_previous_crashes();
+    // Before the renderer: a new version that fails to start still logs how
+    // the update to it went.
+    eternal_host::updates::report_previous_update();
 
     let listen_port: u16 = std::env::args()
         .nth(1)
@@ -101,25 +145,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Best-effort capture source for the banner — reflects the default (primary). The
     // authoritative per-run source (including a persisted/fallback selection) is logged
-    // inside the capture loop when the stream starts.
-    let capture_summary = {
-        let outputs = capture::enumerate_outputs();
-        outputs
-            .iter()
-            .find(|o| o.is_primary)
-            .or_else(|| outputs.first())
-            .map(|o| format!("{} ({}x{})", o.device_name, o.width, o.height))
-            .unwrap_or_else(|| "unknown".to_string())
-    };
-
-    info!("══════════════════════════════════");
-    info!("  EternalMonitor v{}", env!("CARGO_PKG_VERSION"));
-    info!("  GPU:     {} ({})", gpu_info.name, gpu_info.vendor);
-    info!("  VRAM:    {} MB", gpu_info.dedicated_vram_mb);
-    info!("  Encoder: {}", gpu_info.codec_display_name);
-    info!("  Capture: {}", capture_summary);
-    info!("  Listen:  0.0.0.0:{}", listen_port);
-    info!("══════════════════════════════════");
+    // inside the capture loop when the stream starts. Time-boxed with GPU
+    // detection: it would wait on the same driver.
+    let capture_summary = capture::listing::startup_display_label();
 
     // Load persisted settings BEFORE the first pipeline spawns, so generation
     // 0 already streams with the user's bitrate/fps/encoder/display/codec.
@@ -127,6 +155,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // runs never did.) The GUI re-applies the same values at startup, which
     // is idempotent.
     let mut persisted = eternal_host::settings::SettingsFile::load();
+    // The address the stream binds (transport::start_sender), with the
+    // Listen on choice applied.
+    let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);
+
+    info!("══════════════════════════════════");
+    info!("  EternalMonitor v{}", env!("CARGO_PKG_VERSION"));
+    info!("  GPU:     {} ({})", gpu_info.name, gpu_info.vendor);
+    info!("  VRAM:    {} MB", gpu_info.dedicated_vram_mb);
+    info!("  Encoder: {}", gpu_info.codec_display_name);
+    info!("  Capture: {}", capture_summary);
+    info!("  Listen:  {}:{}", listen_ip, listen_port);
+    info!("══════════════════════════════════");
+    eternal_host::network::log_addresses();
+    eternal_host::firewall::watch(listen_port);
+
     let auth_token = persisted
         .ensure_auth_token()
         .map_err(eternal_host::startup::fatal)?;
@@ -141,35 +184,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut pairing = shared.pairing.lock();
         pairing.configure(persisted.require_pairing, auth_token);
         pairing.log_code();
+        pairing.log_if_off();
     }
-    let max_dgram = std::env::var("ETERNAL_MAX_DGRAM")
-        .ok()
-        .and_then(|value| value.trim().parse::<u16>().ok())
-        .unwrap_or(persisted.max_dgram)
-        .clamp(576, 1400);
+    // Each Troubleshooting knob: an environment variable (developers, CI)
+    // wins, then the saved setting, then Automatic.
+    let overrides = eternal_host::troubleshooting::Overrides::from_process(&persisted)
+        .map_err(eternal_host::startup::fatal)?;
+    let gpu_value = eternal_host::gpu_preference::read_value().ok().flatten();
+    overrides.log(eternal_host::gpu_preference::preference_in(
+        gpu_value.as_deref(),
+    ));
+    if let Some(record) = persisted.gpu_switch.as_mut().filter(|r| r.checking) {
+        let saved =
+            eternal_host::gpu_preference::started_after_switch(record, gpu_value.as_deref());
+        info!(
+            gpu = %record.gpu,
+            preference = ?record.preference,
+            saved,
+            "Graphics card switch: started again after the switch"
+        );
+        if !saved {
+            let _ = persisted.save();
+        }
+    }
+    let max_dgram = overrides.max_dgram.value;
     shared
         .max_dgram
         .store(u32::from(max_dgram), std::sync::atomic::Ordering::SeqCst);
     info!(max_dgram, "Media packet size configured");
-    if [30, 60, 90, 120].contains(&persisted.target_fps) {
-        shared
-            .target_fps
-            .store(persisted.target_fps, std::sync::atomic::Ordering::SeqCst);
+    shared.target_fps.store(
+        overrides.target_fps.value,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    *shared.encoder_override.lock() = overrides.encoder.value.clone();
+    *shared.encoder_input.lock() = overrides.encoder_input.value;
+    *shared.gpu_switch.lock() = persisted.gpu_switch.clone();
+    if let Some(dir) = eternal_host::settings::app_data_dir() {
+        *shared.vdd_resolutions.lock() = eternal_host::vdd_settings::ResolutionMemory::open(
+            dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
+        );
     }
-    if let Some(name) = persisted.encoder_override.clone() {
-        *shared.encoder_override.lock() = Some(name);
-    }
-    *shared.encoder_input.lock() = match std::env::var("ETERNAL_INPUT") {
-        Ok(value) => eternal_host::encoder::input::EncoderInput::from_env(&value)
-            .ok_or_else(|| format!("Invalid ETERNAL_INPUT {value:?}; use auto, bgra or yuv420"))
-            .map_err(eternal_host::startup::fatal)?,
-        Err(_) => persisted.encoder_input,
-    };
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
+    *shared.tablet_target.lock() =
+        eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
+    shared
+        .tablet_requested
+        .store(persisted.tablet_mode, std::sync::atomic::Ordering::SeqCst);
+    eternal_host::remote_config::load();
+    #[cfg(windows)]
+    eternal_host::capture::second_screen::load_memory(&shared);
+    #[cfg(windows)]
+    eternal_host::capture::second_screen::check_windows(&shared);
+    eternal_host::remote_config::log_launch();
     shared
         .hevc_enabled
-        .store(persisted.hevc_enabled, std::sync::atomic::Ordering::SeqCst);
+        .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
     shared
         .audio_enabled
         .store(persisted.stream_audio, std::sync::atomic::Ordering::SeqCst);
@@ -182,47 +252,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .audio_enabled
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
+    *shared.vdd_orientation.lock() = persisted.vdd_orientation;
 
+    if persisted.listen_on != eternal_host::network::ListenOn::All {
+        info!(
+            listen_on = persisted.listen_on.label(),
+            "Stream listens on one network (Settings > Troubleshooting)"
+        );
+    }
+    *shared.listen_on.lock() = persisted.listen_on.clone();
+    let listen_addr = gui::listen_address(&persisted.listen_on, listen_port);
     {
         let mut stats = stats::PIPELINE_STATS.lock();
         stats.set_bitrate(initial_bitrate);
-        stats.set_listen_addr(gui::detect_local_ip(listen_port));
+        stats.set_listen_addr(listen_addr);
         stats.set_target_addr(shared.target_addr.lock().to_string());
         stats.set_gpu_name(gpu_info.name.clone());
         stats.set_codec_name(gpu_info.codec_display_name.clone());
-    }
-
-    // Optional encoder override from the environment, applied BEFORE the first pipeline run
-    // so it takes effect without a manual stream restart. Useful for testing a specific
-    // encoder, e.g. `set ETERNAL_ENCODER=h264_amf` to force the AMD path.
-    if let Ok(name) = std::env::var("ETERNAL_ENCODER") {
-        let name = name.trim().to_string();
-        if !name.is_empty() {
-            info!(encoder = %name, "Encoder forced from ETERNAL_ENCODER (no restart needed)");
-            *shared.encoder_override.lock() = Some(name);
-        }
-    }
-    // Optional HEVC preference override for automation (the E2E harness runs headless without
-    // the GUI toggle). When present it is authoritative in BOTH directions, so
-    // ETERNAL_HEVC=0 pins H.264 regardless of the persisted setting.
-    if let Ok(value) = std::env::var("ETERNAL_HEVC") {
-        let enabled = value.trim() == "1";
-        info!(enabled, "HEVC preference forced from ETERNAL_HEVC");
-        shared
-            .hevc_enabled
-            .store(enabled, std::sync::atomic::Ordering::SeqCst);
-    }
-    // Optional target FPS override (e.g. ETERNAL_FPS=30) to lighten encode load — useful when
-    // testing a hardware encoder on a weak/integrated GPU.
-    if let Ok(fps) = std::env::var("ETERNAL_FPS") {
-        if let Ok(fps) = fps.trim().parse::<u32>() {
-            if fps > 0 {
-                info!(fps, "Target FPS forced from ETERNAL_FPS");
-                shared
-                    .target_fps
-                    .store(fps, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
     }
 
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -231,7 +277,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared: shared.clone(),
         supervisor_tx: supervisor_tx.clone(),
     };
-
     /// Set by the termination-signal handler; the headless loop polls it.
     static SHUTDOWN_REQUESTED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
@@ -253,11 +298,137 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // An iPad looking for PCs starts waking the encoder's graphics card, which
+    // a laptop powers off when idle (see `gpu_wake`).
+    let wake_shared = shared.clone();
+    let mut wake_gate = eternal_host::gpu_wake::WakeGate::default();
+    let on_browse = move || {
+        // The card of the encoder that streams, as its last open published.
+        let Some(adapter_index) = *wake_shared.wake_adapter.lock() else {
+            return;
+        };
+        let sessions = wake_shared.session.lock().sessions_started();
+        if wake_gate.browse(
+            std::time::Instant::now(),
+            wake_shared.client_connected(),
+            sessions,
+        ) {
+            // A HELLO between here and the wake's device takes priority.
+            let shared = wake_shared.clone();
+            eternal_host::gpu_wake::wake(adapter_index, move || {
+                !shared.client_connected() && shared.session.lock().sessions_started() == sessions
+            });
+        }
+    };
+
+    // Seed the wake adapter from the initial GPU detection so iPad discovery
+    // can wake the encoder card before the first session opens an encoder.
+    *shared.wake_adapter.lock() =
+        eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
+
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
 
-    let mdns = discovery::advertise_service(listen_port);
+    let mdns = discovery::advertise_service(listen_port, on_browse);
+
+    #[cfg(feature = "browser-viewer")]
+    let browser_viewer =
+        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
+
+    // The quit path, once: after the window closes (or the headless loop
+    // ends), or from the first-paint watcher when the user quits while the
+    // window's thread is stuck in the graphics driver and may never return.
+    let quit_control = gui_control.clone();
+    let quit_once: QuitOnce = std::sync::Arc::new(parking_lot::Mutex::new(Some(Box::new(
+        move |window_error: Option<String>| {
+            let stop_streaming = || {
+                eternal_host::diagnostics::log_session_end_at_quit(&quit_control.shared);
+                quit_control.shared.stop();
+                quit_control.request_shutdown();
+
+                // Never leave the virtual display attached after we exit — it should only exist while
+                // EternalMonitor is actively using it. No Enable starts once the second screen worker
+                // is shut down, so this Disable is the last change. If it may still be on, the failure
+                // reporter turns it off after this process exits.
+                eternal_host::capture::second_screen::shut_down(&quit_control.shared);
+                eternal_host::startup::display_off_at_quit(vdd::disable);
+                #[cfg(target_os = "macos")]
+                eternal_host::capture::release_second_screen_at_quit();
+            };
+            // A window error is saved first and shown after the cleanup, as a panic is.
+            match window_error {
+                Some(detail) => eternal_host::startup::report_after(&detail, stop_streaming),
+                None => stop_streaming(),
+            }
+
+            // Give the supervisor a bounded amount of time to shut down cleanly,
+            // exiting the moment it finishes instead of always burning the full
+            // window. If it doesn't finish (blocked on DXGI acquire, etc.),
+            // force-exit so the process never lingers as an invisible zombie.
+            let (supervisor_done_tx, supervisor_done_rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                if let Err(error) = supervisor_thread.join() {
+                    error!(error = ?error, "Supervisor thread panicked");
+                }
+                let _ = supervisor_done_tx.send(());
+            });
+
+            // Say goodbye on mDNS while the supervisor winds down, so iPads drop the
+            // host from their scan list promptly (process::exit skips destructors —
+            // without this no goodbye is ever sent).
+            if let Some(mdns) = mdns {
+                discovery::say_goodbye(mdns);
+            }
+
+            if supervisor_done_rx
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .is_err()
+            {
+                tracing::warn!("Supervisor did not shut down within 3s — forcing exit");
+            }
+
+            // The stream has said goodbye to its client; a browser has it from
+            // there. This gives the last words time to leave.
+            #[cfg(feature = "browser-viewer")]
+            if let Some(browser_viewer) = browser_viewer {
+                browser_viewer.stop(std::time::Duration::from_secs(1));
+            }
+
+            // Release every key and button the iPad left held, behind whatever the
+            // last stream queued, unless Windows is stuck.
+            quit_control
+                .shared
+                .input
+                .finish(std::time::Duration::from_millis(500));
+
+            // The window is gone and the display is off, so a slow disk keeps no one
+            // waiting on screen: give the second screen record up to 30 s to land.
+            eternal_host::capture::second_screen::finish_saving(&quit_control.shared);
+
+            eternal_host::startup::simulate_slow_exit();
+            info!("EternalMonitor shutting down");
+            // process::exit skips destructors. Flush the log writers and the upload
+            // outbox first, so a normal quit is told apart from a crash.
+            logging::flush_before_exit(_session_guard, _uploads, _stdout_guard);
+            eternal_host::startup::finish();
+            std::process::exit(0);
+        },
+    ))));
+
+    // Sleep, shutdown and sign-out end the iPad's session with a goodbye. An
+    // installer closing the app takes the quit path, as Quit EternalMonitor does.
+    #[cfg(windows)]
+    eternal_host::power::watch(gui_control.shared.clone(), {
+        let quit_once = std::sync::Arc::clone(&quit_once);
+        Box::new(move || {
+            gui::quitting_from_outside();
+            let quit = quit_once.lock().take();
+            if let Some(quit) = quit {
+                quit(None);
+            }
+        })
+    });
 
     let mut window_error = None;
     // SIGTERM/SIGINT end a headless run, or close the window, through the
@@ -288,6 +459,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_sample = std::time::Instant::now();
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
                 let sample = stats::PIPELINE_STATS.lock();
@@ -305,58 +477,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         info!("Termination signal received — shutting down cleanly");
-    } else if let Err(e) = gui::run_gui(gui_control.clone()) {
+    } else if let Err(e) = gui::run_gui(gui_control.clone(), sign_in, {
+        let quit_once = std::sync::Arc::clone(&quit_once);
+        Box::new(move || {
+            let quit = quit_once.lock().take();
+            if let Some(quit) = quit {
+                quit(None);
+            }
+        })
+    }) {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
     }
 
-    let stop_streaming = || {
-        gui_control.shared.stop();
-        gui_control.request_shutdown();
-
-        // Never leave the virtual display attached after we exit — it should only exist while
-        // EternalMonitor is actively using it. If it may still be on, the failure reporter
-        // turns it off after this process exits.
-        eternal_host::startup::display_off_at_quit(vdd::disable);
-        #[cfg(target_os = "macos")]
-        eternal_host::capture::release_second_screen_at_quit();
-    };
-    // A window error is saved first and shown after the cleanup, as a panic is.
-    match window_error {
-        Some(detail) => eternal_host::startup::report_after(&detail, stop_streaming),
-        None => stop_streaming(),
+    // The quit path ends the process. Without it, the first-paint watcher
+    // took it and is ending the process.
+    let quit = quit_once.lock().take();
+    if let Some(quit) = quit {
+        quit(window_error);
     }
-
-    // Give the supervisor a bounded amount of time to shut down cleanly,
-    // exiting the moment it finishes instead of always burning the full
-    // window. If it doesn't finish (blocked on DXGI acquire, etc.),
-    // force-exit so the process never lingers as an invisible zombie.
-    let (supervisor_done_tx, supervisor_done_rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        if let Err(error) = supervisor_thread.join() {
-            error!(error = ?error, "Supervisor thread panicked");
-        }
-        let _ = supervisor_done_tx.send(());
-    });
-
-    // Say goodbye on mDNS while the supervisor winds down, so iPads drop the
-    // host from their scan list promptly (process::exit skips destructors —
-    // without this no goodbye is ever sent).
-    if let Some(mdns) = mdns {
-        discovery::say_goodbye(mdns);
+    loop {
+        std::thread::park();
     }
-
-    if supervisor_done_rx
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .is_err()
-    {
-        tracing::warn!("Supervisor did not shut down within 3s — forcing exit");
-    }
-
-    info!("EternalMonitor shutting down");
-    // process::exit skips destructors. Flush the log writers and the upload
-    // outbox first, so a normal quit is told apart from a crash.
-    logging::flush_before_exit(_session_guard, _uploads, _stdout_guard);
-    eternal_host::startup::finish();
-    std::process::exit(0);
 }
+
+/// The quit path; taken by whichever ends the process first.
+type QuitOnce = std::sync::Arc<parking_lot::Mutex<Option<Box<dyn FnOnce(Option<String>) + Send>>>>;

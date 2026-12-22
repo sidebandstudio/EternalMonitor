@@ -3,22 +3,34 @@ import SwiftUI
 struct ConnectView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var recentStore = RecentConnectionStore.shared
     @StateObject private var scanner = NetworkScanner()
     @ObservedObject private var pairings = PairingStore.shared
+    @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var updates = UpdateChecker.shared
+    @ObservedObject private var oldPC = OldPCPrompt.shared
 
     @State private var hostIP: String = ""
     @State private var port: String = "9876"
     @State private var showSettings = false
+    @State private var showSetup = false
+    /// Run setup again was tapped in Settings; setup opens once it closes.
+    @State private var setupAfterSettings = false
+    @State private var setupOutcome: SetupOutcome = .finished
     // track whether we've already pre-filled from lastHost so we
     // don't clobber user edits on every re-render.
     @State private var didPrefillFromLastHost = false
     @State private var showQRScanner = false
     @State private var showDetails = false
     @State private var feedbackRequest: FeedbackRequest?
+    @State private var starAsk = StarAsk()
+    @Environment(\.openURL) private var openURL
     /// Send feedback was tapped and its sheet is on the way (Mail first
     /// collects diagnostics). Nothing else may open meanwhile.
     @State private var preparingFeedback = false
+    /// Setup was finished or skipped, or this is an upgrade (the name is
+    /// from the tips card setup replaced).
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
     @FocusState private var focusedField: Field?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -51,8 +63,23 @@ struct ConnectView: View {
             && connectionManager.feedbackAsk.due(streaming: connectionManager.state == .connected)
     }
 
+    private var address: ManualAddress { ManualAddress(hostIP, port: port) }
+
     private var canConnect: Bool {
-        !normalizedHostIP.isEmpty && parsedPort != nil
+        if case .ready = address { return true }
+        return false
+    }
+
+    private func useAddress(_ host: String, _ value: UInt16) {
+        hostIP = host
+        port = String(value)
+    }
+
+    private func connectManually() {
+        guard case let .ready(host, value) = address else { return }
+        focusedField = nil
+        useAddress(host, value)
+        connectionManager.connect(host: host, port: value)
     }
 
     var body: some View {
@@ -70,11 +97,6 @@ struct ConnectView: View {
 
                             UpdateBanner()
 
-                            if !didSeeOnboarding {
-                                onboardingCard
-                                    .entrance(appeared, delay: 0.08)
-                            }
-
                             if let problem = connectionManager.problem {
                                 problemBanner(problem)
                             } else if let error = connectionManager.connectionError {
@@ -88,6 +110,10 @@ struct ConnectView: View {
                                     },
                                     notNow: { withAnimation(Motion.fade) { connectionManager.finishFeedbackAsk() } }
                                 )
+                            }
+
+                            if let card = oldPC.card {
+                                OldPCCard(card: card, close: { withAnimation(Motion.fade) { oldPC.close() } })
                             }
 
                             if isConnecting {
@@ -116,6 +142,16 @@ struct ConnectView: View {
                                     .entrance(appeared, delay: 0.26)
                             }
 
+                            // Last, so it never moves the PCs or the controls.
+                            if connectionManager.isIdleOnConnect
+                                && starAsk.shown(connectionManager.feedbackAsk, streaming: connectionManager.state == .connected,
+                                                 updateBanner: updates.banner != nil) {
+                                StarAskCard(thanked: starAsk.tapped, open: openRepository, close: {
+                                    withAnimation(Motion.fade) { starAsk.close() }
+                                })
+                                .entrance(appeared, delay: 0.32)
+                            }
+
                             if isConnecting || connectionManager.connectionError != nil || connectionManager.problem != nil
                                 || !connectionManager.diagnostics.isEmpty {
                                 diagnosticsSection
@@ -135,7 +171,7 @@ struct ConnectView: View {
                 // while typing, over a sheet (Settings, QR scanner, pairing,
                 // Mail or the feedback copy sheet) or next to the feedback ask.
                 UpdatePopup(allowed: connectionManager.isIdleOnConnect && focusedField == nil
-                    && !showSettings && !showQRScanner && connectionManager.pairingPrompt == nil
+                    && !showSettings && !showSetup && !showQRScanner && connectionManager.pairingPrompt == nil
                     && feedbackRequest == nil && !preparingFeedback && !showsFeedbackAsk)
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -149,17 +185,32 @@ struct ConnectView: View {
                             .foregroundStyle(Theme.text)
                             .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("Settings")
+                    .accessibilityLabel(L("Settings"))
                     .accessibilityIdentifier("settings.button")
                 }
             }
             .sheet(item: $connectionManager.pairingPrompt, onDismiss: connectionManager.pairingSheetDismissed) { model in
                 PairingSheet(model: model, submit: connectionManager.submitPairing, cancel: connectionManager.cancel)
+                    .appLanguage()
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
+            .sheet(isPresented: $showSettings, onDismiss: {
+                if setupAfterSettings {
+                    setupAfterSettings = false
+                    showSetup = true
+                }
+            }) {
+                SettingsView(runSetup: {
+                    setupAfterSettings = true
+                    showSettings = false
+                })
+                .appLanguage()
+            }
+            .fullScreenCover(isPresented: $showSetup, onDismiss: finishSetup) {
+                SetupView(scanner: scanner, outcome: $setupOutcome)
+                    .appLanguage()
             }
             .feedbackSheet($feedbackRequest)
+            .onChange(of: showQRScanner) { _, shown in connectionManager.choosingPC = shown }
             .sheet(isPresented: $showQRScanner) {
                 QRScannerView(
                     onScan: { value in
@@ -171,9 +222,11 @@ struct ConnectView: View {
             }
             .onAppear {
                 appeared = true
+                connectionManager.discoveryForHelp = scanner
                 #if DEBUG
                 if UIPreview.opensSettings { showSettings = true }
                 if UIPreview.opensFeedback { startFeedback(.general) }
+                if UIPreview.opensSetup && !didSeeOnboarding { showSetup = true; return }
                 #endif
                 if !didPrefillFromLastHost && hostIP.isEmpty && !settings.lastHost.isEmpty {
                     hostIP = settings.lastHost
@@ -182,12 +235,28 @@ struct ConnectView: View {
                     }
                     didPrefillFromLastHost = true
                 }
-                // Look for PCs straight away, so the usual first step is
-                // tapping your PC rather than typing an address.
-                if connectionManager.state == .disconnected && !scanner.isScanning && scanner.hosts.isEmpty {
-                    scanner.startScan()
+                if !didSeeOnboarding {
+                    if FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings) {
+                        // Setup explains Local Network before the search
+                        // makes iPadOS ask for it.
+                        showSetup = true
+                        return
+                    }
+                    didSeeOnboarding = true
                 }
+                startScanIfIdle()
             }
+            // Back from Settings, where Local Network may now be on: search
+            // again rather than keep showing the old denial.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && scanner.searchProblem == .localNetworkOff { scanner.startScan() }
+            }
+            // The old-PC card shows only here, never over a stream.
+            .onAppear(perform: offerOldPC)
+            .onChange(of: connectionManager.state) { _, _ in offerOldPC() }
+            .onChange(of: scanner.hosts) { _, _ in offerOldPC() }
+            .onChange(of: showSetup) { _, _ in offerOldPC() }
+            .onDisappear { oldPC.close() }
             .animation(.easeInOut(duration: 0.2), value: isConnecting)
             .animation(.easeInOut(duration: 0.2), value: connectionManager.connectionError)
             .animation(.easeInOut(duration: 0.2), value: connectionManager.problem)
@@ -206,7 +275,7 @@ struct ConnectView: View {
                 Text("EternalMonitor")
                     .font(.app(30, .semibold, relativeTo: .largeTitle))
                     .foregroundStyle(Theme.text)
-                Text("Use this iPad as a second screen for your Windows PC.")
+                Text(L("Use this iPad as a second screen for your Windows PC."))
                     .font(.app(16, relativeTo: .body))
                     .foregroundStyle(Theme.textMuted)
                     .multilineTextAlignment(.center)
@@ -215,45 +284,37 @@ struct ConnectView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Onboarding
+    // MARK: - Setup
 
-    private var onboardingCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                SectionHeader(title: "How it works")
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { didSeeOnboarding = true }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.textFaint)
-                        .frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("Dismiss tips")
-            }
-            onboardingStep(1, "Install and open EternalMonitor on your Windows PC.")
-            onboardingStep(2, "Tap your PC when it appears below, scan the QR code on the PC, or plug in a USB cable.")
-            onboardingStep(3, "The first time on Wi-Fi, type the six-digit pairing code the PC shows.")
-            onboardingStep(4, "Your PC's screen is mirrored at first. To use this iPad as a second screen, choose Second screen in EternalMonitor on the PC.")
+    /// Look for PCs straight away, so the usual first step is tapping your
+    /// PC rather than typing an address.
+    private func startScanIfIdle() {
+        if connectionManager.state == .disconnected && !scanner.isScanning && scanner.hosts.isEmpty {
+            scanner.startScan()
         }
-        .card()
-        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
-    private func onboardingStep(_ n: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text("\(n)")
-                .font(.appMono(12, medium: true))
-                .foregroundStyle(Theme.onAccent)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Theme.accent))
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.app(15, relativeTo: .body))
-                .foregroundStyle(Theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+    /// Setup closed: carry on with the way to connect it chose.
+    private func finishSetup() {
+        didSeeOnboarding = true
+        let outcome = setupOutcome
+        setupOutcome = .finished
+        switch outcome {
+        case .connect(let host, let port):
+            hostIP = host
+            self.port = String(port)
+            // Setup offers only the PCs Bonjour found.
+            connectionManager.connect(host: host, port: port, found: true)
+            return
+        case .scanQR:
+            showQRScanner = true
+        case .usb:
+            settings.allowUSB = true
+            if connectionManager.usbStatus == "USB: disconnected" { connectionManager.resumeUSBConnections() }
+        case .finished:
+            break
         }
+        startScanIfIdle()
     }
 
     // MARK: - Error banner
@@ -290,8 +351,19 @@ struct ConnectView: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
+    /// Two buttons in a row, or one under the other when large text needs it.
+    private func besideOrBelow<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        let buttons = buttons()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { buttons }
+            VStack(alignment: .leading, spacing: 10) { buttons }
+        }
+    }
+
     private func problemBanner(_ problem: ConnectionProblem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let help = connectionManager.connectionHelp
+        let title = problem == .usbFailed ? problem.title : help?.title ?? problem.title
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.warning)
@@ -299,25 +371,52 @@ struct ConnectView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(problem.title)
+                Text(title)
                     .font(.app(16, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
                     .accessibilityIdentifier("connect.problemTitle")
-                Text(problem.detail)
+                Text(help?.detail ?? problem.detail)
                     .font(.app(14, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("connect.problemDetail")
-                if !problem.actions.isEmpty {
+                if connectionManager.watchingForPC {
+                    Text(verbatim: help == .offline || help == .pathUnavailable || help == .otherNetwork
+                         ? "This iPad will retry when it finds your paired PC on the network."
+                         : "This iPad will reconnect when your paired PC responds.")
+                        .font(.app(14, .medium, relativeTo: .callout))
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("connect.problemWaiting")
+                }
+                if help == .otherNetwork {
+                    besideOrBelow {
+                        Button { focusedField = nil; showQRScanner = true } label: {
+                            Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                        }
+                        .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                        .accessibilityIdentifier("connect.recoveryQR")
+                        Button { connectionManager.retry() } label: { Text(verbatim: "Try again") }
+                            .buttonStyle(PillButtonStyle())
+                            .accessibilityIdentifier("connect.retry")
+                    }
+                    .padding(.top, 4)
+                } else if !problem.actions.isEmpty {
                     HStack(spacing: 10) {
                         ForEach(problem.actions, id: \.self) { action in
                             switch action {
                             case .retry:
-                                Button("Try again") { connectionManager.retry() }
-                                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                                // Only one filled button a card: Open Settings
+                                // comes first where the card offers it.
+                                // Problem cards stay English, buttons included,
+                                // so they match the steps the card names.
+                                Button { connectionManager.retry() } label: { Text(verbatim: "Try again") }
+                                    .buttonStyle(problem.actions.contains(.openSettings)
+                                        ? PillButtonStyle()
+                                        : PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                                     .accessibilityIdentifier("connect.retry")
                             case .openSettings:
-                                Button("Open Settings") { openAppSettings() }
+                                Button { openAppSettings() } label: { Text(verbatim: "Open Settings") }
                                     .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                                     .accessibilityIdentifier("connect.openSettings")
                             }
@@ -327,7 +426,7 @@ struct ConnectView: View {
                 }
                 if problem.canReport {
                     Button {
-                        startFeedback(.problem(problem.title))
+                        startFeedback(.problem(title))
                     } label: {
                         Label("Report this problem", systemImage: "envelope")
                             .font(.app(13.5, .medium, relativeTo: .footnote))
@@ -370,6 +469,16 @@ struct ConnectView: View {
         }
     }
 
+    /// The star card: the repository in the browser, as Settings' link
+    /// opens it, and the card's thank-you from then on.
+    private func openRepository() {
+        if let url = URL(string: Feedback.repoURL) {
+            openURL(url)
+        }
+        SupportDiagnostics.shared.record("info", "feedback", "GitHub star card tapped")
+        withAnimation(Motion.fade) { starAsk.tap() }
+    }
+
     private func openAppSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
@@ -381,7 +490,7 @@ struct ConnectView: View {
     private var connectCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Connect to your PC")
+                Text(L("Connect to your PC"))
                     .font(.app(20, .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.text)
                 Text("Your PC appears below when EternalMonitor is open on it. You can also scan its QR code, or type the Address it shows.")
@@ -392,8 +501,16 @@ struct ConnectView: View {
             HStack(alignment: .top, spacing: 10) {
                 // .URL keyboard: hostnames and IPv6 need letters and colons, which
                 // a decimal pad made impossible to type.
-                field(label: "PC address", placeholder: "192.168.1.20", text: $hostIP, field: .host, keyboard: .URL)
-                field(label: "Port", placeholder: "9876", text: $port, field: .port, keyboard: .numberPad)
+                field(label: L("PC address"), placeholder: "192.168.1.20", text: $hostIP, field: .host, keyboard: .URL)
+                    .onChange(of: hostIP) { old, new in
+                        // Split a paste immediately. A single typed digit might
+                        // still be the first of several in the port.
+                        if new.count - old.count > 1, case let .ready(host, value) = address,
+                           host != normalizedHostIP {
+                            useAddress(host, value)
+                        }
+                    }
+                field(label: L("Port"), placeholder: "9876", text: $port, field: .port, keyboard: .numberPad)
                     .frame(width: 104)
             }
 
@@ -402,45 +519,66 @@ struct ConnectView: View {
                     hostIP = settings.lastHost
                     if settings.lastPort != 0 { port = String(settings.lastPort) }
                 } label: {
-                    Label("Use last PC: \(settings.lastHost)", systemImage: "clock.arrow.circlepath")
+                    Label(L("Use last PC: \(settings.lastHost)"), systemImage: "clock.arrow.circlepath")
                         .font(.app(13, .medium, relativeTo: .footnote))
                         .foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain)
             }
 
-            if !port.isEmpty && parsedPort == nil {
+            if case let .choose(host, pasted, current) = address {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The address and Port field have different ports. Which one should we use?")
+                        .font(.app(14, relativeTo: .callout))
+                    besideOrBelow {
+                        Button("Use \(pasted.formatted(.number.grouping(.never)))") { useAddress(host, pasted) }
+                            .buttonStyle(PillButtonStyle())
+                        Button("Keep \(current.formatted(.number.grouping(.never)))") { useAddress(host, current) }
+                            .buttonStyle(PillButtonStyle())
+                    }
+                }
+                .accessibilityIdentifier("connect.portChoice")
+            } else if address == .invalidAddress {
+                Text("Enter just the PC address, for example 192.168.1.20 or 192.168.1.20:9876.")
+                    .font(.app(13, relativeTo: .footnote))
+                    .foregroundStyle(Theme.warning)
+            } else if address == .invalidPastedPort {
+                Text("The port after the PC address must be between 1 and 65535. You can also leave it out.")
+                    .font(.app(13, relativeTo: .footnote))
+                    .foregroundStyle(Theme.warning)
+            } else if address == .invalidPort || (address == .empty && !port.isEmpty && parsedPort == nil) {
                 Text("Enter a port between 1 and 65535.")
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.warning)
             }
 
-            Button {
-                focusedField = nil
-                guard let p = parsedPort else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    connectionManager.connect(host: normalizedHostIP, port: p)
+            Group {
+                if let problem = connectionManager.problem, !problem.actions.isEmpty {
+                    Button(action: connectManually) { Text(L("Connect")) }
+                        .buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Button(action: connectManually) { Text(L("Connect")) }
+                        .buttonStyle(PrimaryButtonStyle())
                 }
-            } label: {
-                Text("Connect")
             }
-            .buttonStyle(PrimaryButtonStyle())
             .disabled(!canConnect)
-            .accessibilityLabel("Connect to PC")
+            .accessibilityLabel(L("Connect to PC"))
             .accessibilityIdentifier("connect.button")
 
             let layout = sizeClass == .compact
                 ? AnyLayout(VStackLayout(spacing: 10))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
-                Button {
-                    focusedField = nil
-                    showQRScanner = true
-                } label: {
-                    Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                if connectionManager.connectionHelp != .otherNetwork {
+                    Button {
+                        focusedField = nil
+                        showQRScanner = true
+                    } label: {
+                        Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("connect.qr")
                 }
-                .buttonStyle(SecondaryButtonStyle())
-                .accessibilityIdentifier("connect.qr")
 
                 Button {
                     focusedField = nil
@@ -452,7 +590,7 @@ struct ConnectView: View {
                         } else {
                             Image(systemName: "dot.radiowaves.left.and.right")
                         }
-                        Text(scanner.isScanning ? "Searching…" : "Find PCs")
+                        Text(scanner.isScanning ? L("Searching…") : L("Find PCs"))
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -490,13 +628,12 @@ struct ConnectView: View {
                 .onSubmit {
                     if field == .host {
                         focusedField = .port
-                    } else if canConnect, let p = parsedPort {
-                        focusedField = nil
-                        connectionManager.connect(host: normalizedHostIP, port: p)
+                    } else {
+                        connectManually()
                     }
                 }
                 .focused($focusedField, equals: field)
-                .accessibilityLabel(field == .host ? "PC address" : "Port")
+                .accessibilityLabel(label)
                 .accessibilityIdentifier(field == .host ? "connect.host" : "connect.port")
         }
     }
@@ -508,13 +645,22 @@ struct ConnectView: View {
             HStack(spacing: 14) {
                 PulseRings(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Connecting…")
+                    Text(L("Connecting…"))
                         .font(.app(18, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
-                    Text(normalizedHostIP.isEmpty ? "Waiting for your PC" : "Reaching \(normalizedHostIP)")
-                        .font(.app(14, relativeTo: .callout))
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(1)
+                    // The PC answered and said why no picture comes yet.
+                    if let card = connectionManager.pcGraphicsCard {
+                        Text(card.short)
+                            .font(.app(14, relativeTo: .callout))
+                            .foregroundStyle(Theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("connect.pcGraphicsCard")
+                    } else {
+                        Text(normalizedHostIP.isEmpty ? L("Waiting for your PC") : L("Reaching \(normalizedHostIP)"))
+                            .font(.app(14, relativeTo: .callout))
+                            .foregroundStyle(Theme.textMuted)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -524,7 +670,7 @@ struct ConnectView: View {
                     connectionManager.cancel()
                 }
             } label: {
-                Text("Cancel")
+                Text(L("Cancel"))
             }
             .buttonStyle(SecondaryButtonStyle())
         }
@@ -545,10 +691,11 @@ struct ConnectView: View {
                         .fill(Theme.surfaceRaised)
                 )
             VStack(alignment: .leading, spacing: 2) {
-                Text("USB cable")
+                Text(L("USB cable"))
                     .font(.app(15, .medium, relativeTo: .subheadline))
                     .foregroundStyle(Theme.text)
-                Text(USBStatusText.describe(connectionManager.usbStatus))
+                Text(USBStatusText.describe(connectionManager.usbStatus,
+                    appleDevicesUnreachable: connectionManager.appleDevicesUnreachable != nil))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -556,13 +703,13 @@ struct ConnectView: View {
             }
             Spacer(minLength: 8)
             if settings.allowUSB && connectionManager.usbStatus == "USB: disconnected" {
-                Button("Connect USB") { connectionManager.resumeUSBConnections() }
+                Button(L("Connect USB")) { connectionManager.resumeUSBConnections() }
                     .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                     .accessibilityIdentifier("connect.usb")
             } else if !settings.allowUSB {
-                Button("Turn on") { settings.allowUSB = true }
+                Button(L("Turn on")) { settings.allowUSB = true }
                     .buttonStyle(PillButtonStyle())
-                    .accessibilityLabel("Turn on USB connections")
+                    .accessibilityLabel(L("Turn on USB connections"))
             }
         }
         .card(padding: 14)
@@ -575,10 +722,8 @@ struct ConnectView: View {
             hostIP = target.host
             port = String(target.port)
             connectionManager.connect(host: target.host, port: target.port, token: target.token)
-        case .failure(.wrongScheme):
-            connectionManager.connectionError = "That QR code isn't from EternalMonitor. Scan the code shown on the PC’s Stream page."
-        case .failure:
-            connectionManager.connectionError = "That QR code couldn't be read. Try again, or type the address instead."
+        case .failure(let error):
+            connectionManager.reportQRFailure(error)
         }
     }
 
@@ -604,11 +749,12 @@ struct ConnectView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("connect.scanEmpty")
                 }
-                if scanner.searchProblem == .localNetworkOff {
-                    Button("Open Settings") { openAppSettings() }
-                        .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                } else {
-                    Button("Search again") { scanner.startScan() }
+                HStack(spacing: 10) {
+                    if scanner.searchProblem == .localNetworkOff {
+                        Button { openAppSettings() } label: { Text(verbatim: "Open Settings") }
+                            .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                    }
+                    Button { scanner.startScan() } label: { Text(verbatim: "Search again") }
                         .buttonStyle(PillButtonStyle())
                 }
             }
@@ -623,7 +769,9 @@ struct ConnectView: View {
     static func scanEmptyAdvice(_ problem: NetworkScanner.SearchProblem?) -> (title: String?, detail: String) {
         switch problem {
         case .localNetworkOff:
-            return ("EternalMonitor can't look for PCs", "Turn on Local Network for EternalMonitor in Settings.")
+            return ("EternalMonitor can't look for PCs",
+                "Local Network is turned off for EternalMonitor. " + ConnectionProblem.localNetworkSteps(then: "Search again")
+                    + " A USB cable works without this setting.")
         case .couldNotSearch:
             // NetServiceBrowser can report Local Network being off this way
             // too, so the Settings advice stays as the last resort.
@@ -637,7 +785,7 @@ struct ConnectView: View {
 
     private var discoveredSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Found on this network", trailing: scanner.statusMessage.isEmpty ? nil : scanner.statusMessage)
+            SectionHeader(title: L("Found on this network"), trailing: scanner.statusMessage.isEmpty ? nil : scanner.statusMessage)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -648,19 +796,22 @@ struct ConnectView: View {
                         guard let address = host.address else { return }
                         hostIP = address
                         port = "\(host.port)"
-                        connectionManager.connect(host: address, port: host.port)
+                        oldPC.connecting(service: host.name, address: address)
+                        connectionManager.connect(host: address, port: host.port, found: true)
                     } label: {
                         hostRow(
                             icon: "desktopcomputer",
                             title: host.name,
                             subtitle: Self.discoveredSubtitle(host),
                             badge: nil,
-                            paired: false
+                            paired: false,
+                            note: updates.pcNeedsUpdate(PCVersions.version(address: host.address, name: host.name))
+                                ? Self.pcUpdateNote : nil
                         )
                     }
                     .buttonStyle(RowButtonStyle())
                     .disabled(isConnecting || host.address == nil)
-                    .accessibilityHint(host.address == nil ? "" : "Connects to this PC")
+                    .accessibilityHint(host.address == nil ? "" : L("Connects to this PC"))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -669,11 +820,23 @@ struct ConnectView: View {
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
+    /// Under a found PC whose EternalMonitor is older than the newest for
+    /// Windows. Update text stays English, like the other update text.
+    static let pcUpdateNote = "Update EternalMonitor on your PC"
+
     static func discoveredSubtitle(_ host: DiscoveredHost) -> String {
-        if let address = host.address { return "Tap to connect · \(address)" }
+        if let address = host.address { return L("Tap to connect · \(address)") }
         return host.finding
-            ? "Finding…"
+            ? L("Finding…")
             : "Couldn't get its address. Type the Address shown on the PC."
+    }
+
+    /// Notes the PCs the search lists, each with its own TXT version, and
+    /// shows a waiting old-PC card while nothing is streaming and setup is
+    /// closed.
+    private func offerOldPC() {
+        oldPC.discovered(scanner.hosts)
+        if connectionManager.state == .disconnected && !showSetup { oldPC.show() }
     }
 
     private var unlistedRecents: [RecentConnection] {
@@ -682,7 +845,7 @@ struct ConnectView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Recent")
+            SectionHeader(title: L("Recent"))
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -700,7 +863,7 @@ struct ConnectView: View {
                         hostRow(
                             icon: conn.isUSB ? "cable.connector" : "desktopcomputer",
                             title: conn.host,
-                            subtitle: conn.isUSB ? "Plug in the cable to connect" : "Tap to connect",
+                            subtitle: conn.isUSB ? L("Plug in the cable to connect") : L("Tap to connect"),
                             badge: conn.isUSB ? "USB" : "Wi-Fi",
                             paired: conn.isUSB || pairings.isPaired(host: conn.host, port: conn.port)
                         )
@@ -721,7 +884,8 @@ struct ConnectView: View {
             .padding(.leading, 70)
     }
 
-    private func hostRow(icon: String, title: String, subtitle: String, badge: String?, paired: Bool) -> some View {
+    private func hostRow(icon: String, title: String, subtitle: String, badge: String?, paired: Bool,
+                         note: String? = nil) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .medium))
@@ -740,13 +904,20 @@ struct ConnectView: View {
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
+                if let note {
+                    Label(note, systemImage: "arrow.up.circle")
+                        .font(.app(12.5, relativeTo: .caption))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(2)
+                        .accessibilityIdentifier("discovered.pcUpdate")
+                }
             }
             Spacer(minLength: 8)
             if paired {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textMuted)
-                    .accessibilityLabel("Paired PC")
+                    .accessibilityLabel(L("Paired PC"))
                     .accessibilityIdentifier("recent.paired")
             }
             if let badge {
@@ -757,7 +928,7 @@ struct ConnectView: View {
                     .padding(.vertical, 4)
                     .background(Capsule().fill(Theme.surfaceRaised))
             }
-            Image(systemName: "chevron.right")
+            Image(systemName: "chevron.forward")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.textFaint)
         }

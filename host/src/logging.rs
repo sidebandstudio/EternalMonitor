@@ -244,7 +244,9 @@ impl MemoryLogWriter {
             .to_string();
         self.current_line.clear();
         let line = redact_support_text(&line);
-        if let Some(repeats) = self.repeats.clone() {
+        // A session summary uploads exactly as written: never collapsed.
+        let summary = crate::telemetry::session_summary(&line).is_some();
+        if let Some(repeats) = self.repeats.clone().filter(|_| !summary) {
             let lines = repeats.lock().push(&line, std::time::Instant::now());
             for line in lines {
                 self.emit(line);
@@ -348,7 +350,7 @@ pub fn session_log_text() -> Option<String> {
         .lock()
         .clone()
         .unwrap_or_else(|| "none".to_string());
-    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\nLogs may contain PC/device names and local network addresses.\n\n--- Startup evidence ---\n{}\n",
+    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\nLogs may contain this PC's name, the Windows user name and user folder, device names and network addresses.\n\n--- Startup evidence ---\n{}\n",
         crate::diagnostics::system_report(), STARTUP_LOG.lock().join("\n"));
     let path = session_log_path();
     for suffix in [".2", ".1", ""] {
@@ -541,11 +543,50 @@ impl Visit for MessageVisitor {
     }
 }
 
+/// Call before a test sets the subscriber that captures its log lines.
+///
+/// `tracing` decides once, for the whole process, whether a log line is
+/// wanted: the first time any thread runs it. While only one subscriber is
+/// registered, it asks only the thread running the line, so a test thread
+/// with no subscriber caches the line as unwanted and the test capturing it
+/// on another thread never sees it. A second registered subscriber, nobody's
+/// default, makes `tracing` ask every live subscriber instead.
+#[cfg(test)]
+pub(crate) fn prepare_log_capture() {
+    static ANOTHER: Lazy<tracing::Dispatch> =
+        Lazy::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    Lazy::force(&ANOTHER);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// A line another thread runs first, with no subscriber, still reaches
+    /// the capturing test.
+    #[test]
+    fn a_capture_sees_a_line_another_thread_ran_first() {
+        use tracing_subscriber::prelude::*;
+        fn line() {
+            tracing::info!("first run elsewhere");
+        }
+        struct Count(Arc<Mutex<usize>>);
+        impl<S: Subscriber> tracing_subscriber::Layer<S> for Count {
+            fn on_event(&self, _: &Event<'_>, _: Context<'_, S>) {
+                *self.0.lock() += 1;
+            }
+        }
+        prepare_log_capture();
+        let count = Arc::new(Mutex::new(0));
+        let _capture = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(Count(Arc::clone(&count))),
+        );
+        std::thread::spawn(line).join().unwrap();
+        line();
+        assert_eq!(*count.lock(), 1);
+    }
 
     #[test]
     fn mdns_success_announcements_do_not_hide_real_errors() {
@@ -563,6 +604,7 @@ mod tests {
                 .with_writer(move || writer.clone())
                 .with_filter(MdnsDedupFilter::new()),
         );
+        prepare_log_capture();
         tracing::subscriber::with_default(subscriber, || {
             // The log-to-tracing bridge stores the original module in log.target.
             tracing::error!(target: "log", { log.target = "mdns_sd::service_daemon" },
@@ -645,6 +687,56 @@ mod tests {
         let lines: Vec<_> = shared.lock().iter().cloned().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines[1].contains("access lost [repeated 19 more times"));
+    }
+
+    /// Uploads leave device names out (`crate::telemetry`); the user's own
+    /// log and "Copy logs" keep them.
+    #[test]
+    fn the_session_log_keeps_device_names() {
+        let shared = Arc::new(Mutex::new(VecDeque::new()));
+        let mut writer = MemoryLogWriter {
+            shared: shared.clone(),
+            session_file: None,
+            current_line: Vec::new(),
+            repeats: Some(Default::default()),
+        };
+        let lines = [
+            "2026-10-30T09:12:00.123456Z  INFO WASAPI loopback active \
+             device=Headphones (Maria's AirPods) rate=48000 channels=2",
+            "2026-10-30T09:12:00.223456Z  INFO PC audio session started (Opus, 48 kHz stereo, 20 ms) \
+             session_id=5 device=\"Headphones (Maria's AirPods)\" bitrate=96000",
+        ];
+        for line in lines {
+            writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+            assert!(!crate::telemetry::uploaded(line).contains("Maria"));
+        }
+        assert_eq!(shared.lock().iter().collect::<Vec<_>>(), lines);
+    }
+
+    #[test]
+    fn session_summaries_are_never_collapsed() {
+        let shared = Arc::new(Mutex::new(VecDeque::new()));
+        let mut writer = MemoryLogWriter {
+            shared: shared.clone(),
+            session_file: None,
+            current_line: Vec::new(),
+            repeats: Some(Default::default()),
+        };
+        let summary =
+            b"2026-10-21T03:10:19.347613Z  INFO session_summary v=1 role=pc session_id=- \
+            nonce=0000000000000001 transport=wifi mode=mirror stage=hello_sent outcome=error \
+            failure=other fallback=none end=error ttff_ms=- duration_ms=0 os=win:0.0 hw=pc gpu=- \
+            hybrid=-\n";
+        for _ in 0..3 {
+            writer.write_all(summary).unwrap();
+        }
+        writer.emit_repeat_summaries(None);
+        let lines: Vec<_> = shared.lock().iter().cloned().collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(
+            lines.iter().all(|line| line.ends_with(" hybrid=-")),
+            "{lines:?}"
+        );
     }
 
     #[test]
@@ -763,6 +855,7 @@ mod tests {
                 .with_ansi(false)
                 .with_writer(move || writer.clone()),
         );
+        prepare_log_capture();
         tracing::subscriber::with_default(subscriber, || {
             crate::diagnostics::install_ffmpeg_logging();
             let format =

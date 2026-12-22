@@ -8,8 +8,7 @@
 //! changes: the client letterboxes it onto the outer screen
 //! (`fit` below) instead of the host resizing the display, which would
 //! move the user's windows (and on macOS 26 may leave a display that can
-//! no longer be removed). See `~/Services/fleet/tasks/mac-host/plan-v2.md`,
-//! point 5.
+//! no longer be removed).
 //!
 //! A saved profile wins over the size the client reports, so a device keeps
 //! the display its user last had. Profiles live in their own file,
