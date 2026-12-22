@@ -55,7 +55,8 @@ final class USBStreamTests: UITestCase {
 
     private func launchApp(autoconnect: String = "") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-pictureFit", "fit"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-playPCaudio", "NO",
+                               "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = autoconnect
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
