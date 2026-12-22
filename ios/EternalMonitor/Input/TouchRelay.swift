@@ -168,7 +168,7 @@ struct TouchRelayMachine {
     // MARK: - Inputs
 
     mutating func touchBegan(
-        at point: Point?, isPencil: Bool, timeUs: UInt64
+        at point: Point?, isPencil: Bool, pressure: UInt16 = 0, timeUs: UInt64
     ) -> [Output] {
         if let point { lastInsidePoint = point }
         touchCount += 1
@@ -180,7 +180,8 @@ struct TouchRelayMachine {
             }
             if isPencil {
                 mode = .leftDown(isPencil: true)
-                return edge(Phase.began, kind: Kind.pencil, buttons: 1, at: point, timeUs: timeUs)
+                return edge(Phase.began, kind: Kind.pencil, buttons: 1, at: point, timeUs: timeUs,
+                            pressure: pressure)
             }
             mode = .pending(start: point, isPencil: false)
             pendingSinceUs = timeUs

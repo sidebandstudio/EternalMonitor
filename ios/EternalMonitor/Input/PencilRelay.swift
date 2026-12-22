@@ -9,23 +9,19 @@ struct PencilReading {
     var tiltX: Int16
     var tiltY: Int16
     var timeUs: UInt64
-    /// False while UIKit still expects to update this sample's force: an
-    /// estimated 0 at touch-down says nothing about the Pencil.
-    var forceIsFinal: Bool
-    /// The sample as the tip lifts. Every Pencil's force falls there, so it
-    /// says nothing about the sensor either.
-    var atLift: Bool
-    /// What UIKit reported, for the Pencil diagnostics line.
-    var force: CGFloat
-    var maximumForce: CGFloat
+    let force: CGFloat
+    let maximumForce: CGFloat
+    let altitude: CGFloat
+    /// UIKit still expects to replace this estimated force with a measured one.
+    let expectsForce: Bool
 
     init(point: TouchRelayMachine.Point, force: CGFloat, maximumForce: CGFloat,
-         altitude: CGFloat, azimuth: CGFloat, timeUs: UInt64, forceIsFinal: Bool = true, atLift: Bool = false) {
+         altitude: CGFloat, azimuth: CGFloat, timeUs: UInt64, expectsForce: Bool = false) {
         self.point = point
-        self.forceIsFinal = forceIsFinal
-        self.atLift = atLift
         self.force = force
         self.maximumForce = maximumForce
+        self.altitude = altitude
+        self.expectsForce = expectsForce
         // A device without a pressure sensor still draws at a fixed pressure.
         let normalized = maximumForce.isFinite && maximumForce > 0 && force.isFinite
             ? min(1, max(0, force / maximumForce)) : 0.5
@@ -53,166 +49,140 @@ struct PencilReading {
     }
 }
 
-/// Whether the Pencil senses pressure. UIKit names neither the Pencil model
-/// nor its sensors, and the USB-C Pencil has none on iPad or iPhone, so this
-/// is learned from what the Pencil reports. Without a sensor, contact draws at
-/// a fixed 500, because Windows apps draw nothing at 0.
+/// Draws at a steady pressure with a Pencil that has no pressure sensor.
 ///
-/// Only final readings away from the lift count: UIKit can send an estimated
-/// force first, and every force falls as the tip lifts. On iPad one measured
-/// force means a sensor, for good, as iPad has always sent what it measures.
-/// Every other lesson takes a completed stroke: a palm, a rotation or the next
-/// touch-down can cancel one on readings no finished stroke would send.
-/// "No sensor" takes a stroke of several final readings, all 0, with no
-/// estimated force above 0 either, so a short tap teaches nothing. iPhone takes
-/// only the USB-C Pencil and starts without pressure; it believes a sensor only
-/// from forces that vary within a stroke, so a small constant still draws at 500.
-struct PencilPressure: Equatable {
-    enum Sensor {
-        case unknown
-        case pressure
-        case none
-    }
-
-    /// What one stroke reported.
-    struct Stroke: Equatable {
-        var maximumForce: CGFloat = 0
-        var finalReadings = 0
-        var forces = Set<CGFloat>()
-        var lowest: UInt16 = .max
-        var highest: UInt16 = 0
-        var estimated = false
-        var estimatedForce = false
-    }
-
-    static let zeroReadingsForNoSensor = 3
-    /// The spread of final pressures, out of 1000, that proves a sensor on iPhone.
-    static let variationForPressure: UInt16 = 50
-
-    private(set) var sensor: Sensor
-    /// iPhone's rule: a sensor only from forces that vary.
-    let needsVariation: Bool
-    private(set) var stroke = Stroke()
-
-    init(sensor: Sensor = .unknown, needsVariation: Bool = false) {
-        self.sensor = sensor
-        self.needsVariation = needsVariation
-    }
-
-    /// iPhone supports only the USB-C Pencil, so it starts without pressure.
-    /// iPad always sends the measured force, 0 included. Starting it at
-    /// `.unknown` would let it learn a Pencil without a sensor too.
-    static var deviceDefault: PencilPressure {
-        DeviceNoun.isPhone ? PencilPressure(sensor: .none, needsVariation: true) : PencilPressure(sensor: .pressure)
-    }
-
-    /// What this app session has learned, so a reconnect needn't learn again.
-    @MainActor static var session = deviceDefault
-
-    mutating func strokeBegan() {
-        stroke = Stroke()
-    }
-
-    mutating func observe(_ reading: PencilReading) {
-        stroke.maximumForce = reading.maximumForce
-        guard !reading.atLift else { return }
-        guard reading.forceIsFinal else {
-            stroke.estimated = true
-            if reading.pressure > 0 { stroke.estimatedForce = true }
-            return
-        }
-        stroke.finalReadings += 1
-        if reading.force.isFinite { stroke.forces.insert(reading.force) }
-        stroke.lowest = min(stroke.lowest, reading.pressure)
-        stroke.highest = max(stroke.highest, reading.pressure)
-        if !needsVariation && reading.pressure > 0 { sensor = .pressure }
-    }
-
-    mutating func strokeEnded(completed: Bool) {
-        guard completed else { return }
-        if needsVariation && stroke.finalReadings >= 2
-            && stroke.highest - stroke.lowest >= Self.variationForPressure {
-            sensor = .pressure
-        }
-        if sensor == .unknown && stroke.finalReadings >= Self.zeroReadingsForNoSensor
-            && stroke.highest == 0 && !stroke.estimatedForce {
-            sensor = .none
-        }
-    }
-
-    /// The diagnostics line for the stroke that just ended: forces and counts
-    /// only, never where the Pencil was.
-    var strokeSummary: String {
-        let forces = stroke.forces
-        func value(_ force: CGFloat?) -> String { force.map { String(format: "%.4f", $0) } ?? "none" }
-        return "max_force=\(value(stroke.maximumForce)) final=\(stroke.finalReadings) "
-            + "min=\(value(forces.min())) max=\(value(forces.max())) distinct=\(forces.count) "
-            + "estimated=\(stroke.estimated) estimated_force=\(stroke.estimatedForce) learned=\(sensor)"
-    }
-
-    /// Strokes logged this session, each once, so this is also the stroke's
-    /// number. The first few show what the hardware reports; after that the
-    /// lines would only repeat.
-    @MainActor static var strokesLogged = 0
+/// UIKit doesn't name the Pencil. One with a sensor sends its force by radio,
+/// so UIKit marks the first force of every stroke as an estimate it expects to
+/// update. One without a sensor has nothing to send. It was seen to report a
+/// constant 1, UIKit's force of an average touch, which is only a quarter of
+/// the maximum. 0 is treated the same way.
+///
+/// A Pencil with a sensor must never draw differently, so every doubt counts
+/// as a sensor, and one real force settles it until the app restarts.
+final class PencilPressure {
+    static let shared = PencilPressure(sensor: startingSensor)
+    /// An iPhone takes only the USB-C Pencil, which has no pressure sensor.
+    static var startingSensor: Sensor { DeviceNoun.isPhone ? .missing : .unknown }
+    static let steadyPressure: UInt16 = 500
+    /// This many readings of exactly 1 in one stroke can't come from a sensor.
+    static let constantReadings = 30
     static let strokesToLog = 8
 
-    @MainActor static func logStroke(_ pressure: PencilPressure, to diagnostics: SupportDiagnostics = .shared) {
-        guard strokesLogged < strokesToLog else { return }
-        strokesLogged += 1
-        diagnostics.record("info", "pencil", "stroke=\(strokesLogged) \(pressure.strokeSummary)")
+    enum Sensor: String { case unknown, present, missing }
+
+    private struct Stroke {
+        let first: PencilReading
+        var count = 0
+        var force: (low: CGFloat, high: CGFloat)
+        var altitude: (low: CGFloat, high: CGFloat)
     }
 
-    func pressure(for reading: PencilReading) -> UInt16 {
-        sensor == .none ? 500 : reading.pressure
+    private(set) var sensor: Sensor
+    /// The stroke being drawn has no measured pressure.
+    private(set) var isSteady = false
+    /// What the Pencil reported for the last stroke. Never where it was.
+    private(set) var report: String?
+    private var stroke: Stroke?
+    private var strokesLogged = 0
+    private let log: (String) -> Void
+
+    init(sensor: Sensor = .unknown, log: @escaping (String) -> Void = { SupportDiagnostics.shared.record("info", "pencil", $0) }) {
+        self.sensor = sensor
+        self.log = log
+    }
+
+    func began(_ reading: PencilReading) {
+        stroke = Stroke(first: reading, force: (reading.force, reading.force),
+                        altitude: (reading.altitude, reading.altitude))
+        isSteady = sensor == .missing || (sensor == .unknown && !reading.expectsForce)
+        observe(reading)
+    }
+
+    func moved(_ reading: PencilReading) { observe(reading) }
+
+    func ended(completed: Bool) {
+        guard let stroke else { return }
+        if completed, sensor == .unknown, stroke.count >= Self.constantReadings,
+           Self.isAverageTouch(stroke.force.low), Self.isAverageTouch(stroke.force.high) {
+            sensor = .missing
+        }
+        let line = Self.describe(stroke, steady: isSteady, sensor: sensor)
+        report = line
+        if strokesLogged < Self.strokesToLog {
+            strokesLogged += 1
+            log(line)
+        }
+        self.stroke = nil
+        isSteady = false
+    }
+
+    /// The reading as it is sent to the PC.
+    func drawn(_ reading: PencilReading) -> PencilReading {
+        guard isSteady else { return reading }
+        var reading = reading
+        reading.pressure = Self.steadyPressure
+        // Lying flat on the glass it couldn't draw: this Pencil has no tilt.
+        if reading.altitude <= 0 {
+            reading.tiltX = 0
+            reading.tiltY = 0
+        }
+        return reading
+    }
+
+    private func observe(_ reading: PencilReading) {
+        if reading.force.isFinite, reading.maximumForce > 0, reading.force != 0, !Self.isAverageTouch(reading.force) {
+            sensor = .present
+            isSteady = false
+        }
+        guard var stroke else { return }
+        stroke.count += 1
+        stroke.force = (min(stroke.force.low, reading.force), max(stroke.force.high, reading.force))
+        stroke.altitude = (min(stroke.altitude.low, reading.altitude), max(stroke.altitude.high, reading.altitude))
+        self.stroke = stroke
+    }
+
+    private static func isAverageTouch(_ force: CGFloat) -> Bool { abs(force - 1) < 0.001 }
+
+    private static func describe(_ stroke: Stroke, steady: Bool, sensor: Sensor) -> String {
+        let degrees = 180 / CGFloat.pi
+        return String(format: "force=%.3f-%.3f first=%.3f maximum=%.3f angle=%.0f-%.0f",
+                      stroke.force.low, stroke.force.high, stroke.first.force, stroke.first.maximumForce,
+                      stroke.altitude.low * degrees, stroke.altitude.high * degrees)
+            + " readings=\(stroke.count) update_expected=\(stroke.first.expectsForce)"
+            + " sensor=\(sensor.rawValue) sent=\(steady ? "steady" : "measured")"
     }
 }
 
 /// Independent from finger gestures, which must never end a Pencil stroke.
 struct PencilRelayMachine {
+    /// Nil for a finger, whose pressure isn't sent.
+    var pressure: PencilPressure? = .shared
     private(set) var isDown = false
     private var last: PencilReading?
-    /// The view keeps this for the app session; see `PencilPressure.session`.
-    var pressure: PencilPressure
-    /// The stroke that ended last, however it ended, until the view logs it.
-    private var endedStroke: PencilPressure?
-
-    init(pressure: PencilPressure = PencilPressure()) {
-        self.pressure = pressure
-    }
 
     mutating func began(_ reading: PencilReading) -> [WireInputEvent] {
         let releases = cancel()
         isDown = true
-        pressure.strokeBegan()
-        return releases + [contact(reading, phase: 0)]
+        pressure?.began(reading)
+        let sample = pressure?.drawn(reading) ?? reading
+        last = sample
+        return releases + [sample.event(phase: 0, contact: true)]
     }
 
     mutating func moved(_ reading: PencilReading) -> [WireInputEvent] {
         guard isDown, reading.timeUs > (last?.timeUs ?? 0) else { return [] }
-        return [contact(reading, phase: 1)]
+        pressure?.moved(reading)
+        let sample = pressure?.drawn(reading) ?? reading
+        last = sample
+        return [sample.event(phase: 1, contact: true)]
     }
 
     mutating func ended(_ reading: PencilReading?, cancelled: Bool) -> [WireInputEvent] {
-        guard isDown, let sample = reading ?? last else { return [] }
+        guard isDown, let sample = reading.map({ pressure?.drawn($0) ?? $0 }) ?? last else { return [] }
         isDown = false
         last = nil
-        pressure.strokeEnded(completed: !cancelled)
-        endedStroke = pressure
+        pressure?.ended(completed: !cancelled)
         return [sample.event(phase: cancelled ? 3 : 2, contact: true)]
-    }
-
-    /// Each ended stroke once, so the diagnostics log it once.
-    mutating func takeEndedStroke() -> PencilPressure? {
-        defer { endedStroke = nil }
-        return endedStroke
-    }
-
-    private mutating func contact(_ reading: PencilReading, phase: UInt8) -> WireInputEvent {
-        pressure.observe(reading)
-        var sample = reading
-        sample.pressure = pressure.pressure(for: reading)
-        last = sample
-        return sample.event(phase: phase, contact: true)
     }
 
     mutating func hover(_ reading: PencilReading?) -> [WireInputEvent] {

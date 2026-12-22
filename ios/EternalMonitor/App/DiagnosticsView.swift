@@ -77,6 +77,18 @@ struct DiagnosticsView: View {
             }
             .listRowBackground(Theme.surfaceRaised)
 
+            Section {
+                Text(PencilPressure.shared.report ?? "Draw a line with your Pencil while connected, then come back here.")
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("diagnostics.pencil")
+            } header: {
+                Text("Apple Pencil")
+            } footer: {
+                Text("What your Pencil reported for its last line. Include it when you write to us about drawing.")
+            }
+            .listRowBackground(Theme.surfaceRaised)
+
             // Below the action rows: the status line grows from one line to
             // several when it loads, and above them it moved Copy and Export
             // down under a finger about to tap them.

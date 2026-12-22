@@ -141,15 +141,13 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         preview.frame = view.bounds
         view.layer.insertSublayer(preview, at: 0)
         previewLayer = preview
-        if DeviceNoun.isPhone {
-            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
-            rotatePreview(to: coordinator.videoRotationAngleForHorizonLevelPreview)
-            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak self] _, change in
-                guard let angle = change.newValue else { return }
-                Task { @MainActor in self?.rotatePreview(to: angle) }
-            }
-            rotationCoordinator = coordinator
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+        rotatePreview(to: coordinator.videoRotationAngleForHorizonLevelPreview)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak self] _, change in
+            guard let angle = change.newValue else { return }
+            Task { @MainActor in self?.rotatePreview(to: angle) }
         }
+        rotationCoordinator = coordinator
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.captureSession.startRunning()
         }

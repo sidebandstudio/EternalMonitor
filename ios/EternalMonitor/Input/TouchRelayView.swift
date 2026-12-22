@@ -60,9 +60,8 @@ final class RelayTouchUIView: UIView {
         didSet { if oldValue != pictureFit { pictureMoved() } }
     }
 
-    /// Where the first strokes' Pencil lines go.
-    var diagnostics = SupportDiagnostics.shared
     private var machine = TouchRelayMachine()
+    var pressure = PencilPressure.shared { didSet { pencil.pressure = pressure } }
     private var pencil = PencilRelayMachine()
     private var pencilTouch: UITouch?
     private var ignoredTouches = Set<UITouch>()
@@ -257,7 +256,7 @@ final class RelayTouchUIView: UIView {
     @objc private func cancelInput() {
         holdTimer?.cancel()
         holdTimer = nil
-        onEvents?(keyboard.cancel() + pointer.ended(at: nil) + cancelPencil())
+        onEvents?(keyboard.cancel() + pointer.ended(at: nil) + pencil.cancel())
         pencilTouch = nil
         ignoredTouches.removeAll()
         // Cancel active touch edges without toggling the HUD.
@@ -280,7 +279,7 @@ final class RelayTouchUIView: UIView {
         holdTimer = nil
         // Keep tracking a cancelled tip until it lifts: its samples send
         // nothing more, and palms that land meanwhile are still rejected.
-        onEvents?(pointer.ended(at: nil) + cancelPencil())
+        onEvents?(pointer.ended(at: nil) + pencil.cancel())
         run(machine.threeFingerTap(timeUs: ControlChannel.clientNowUs()).filter {
             if case .toggleHUD = $0 { return false }; return true
         })
@@ -376,11 +375,7 @@ final class RelayTouchUIView: UIView {
                 machine = TouchRelayMachine()
                 machine.videoPixelSize = videoSize
                 ignoredTouches.formUnion(event?.allTouches?.filter { $0.type != .pencil } ?? [])
-                // A stroke still down already holds the session's lesson and
-                // what it has added; began() ends it without losing either.
-                if !pencil.isDown { pencil.pressure = PencilPressure.session }
                 onEvents?(pointer.ended(at: nil) + pencil.began(reading))
-                logEndedPencilStroke()
                 pencilTouch = touch
             }
         }
@@ -395,9 +390,13 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.began(at: norm(touch), mask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 1))) }
                 continue
             }
+            let isPencil = touch.type == .pencil
+            if isPencil, let reading = pencilReading(touch, clamp: true) { pressure.began(reading) }
             run(machine.touchBegan(
                 at: norm(touch),
-                isPencil: touch.type == .pencil,
+                isPencil: isPencil,
+                // Known only when it isn't measured; a measured one follows with the first move.
+                pressure: isPencil && pressure.isSteady ? PencilPressure.steadyPressure : 0,
                 timeUs: now
             ))
         }
@@ -439,7 +438,11 @@ final class RelayTouchUIView: UIView {
             if keyboardSupported { onEvents?(pointer.moved(to: norm(touch))) }
             return
         }
-        let force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        var force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        if touch.type == .pencil {
+            if let reading = pencilReading(touch, clamp: true) { pressure.moved(reading) }
+            if pressure.isSteady { force = CGFloat(PencilPressure.steadyPressure) / 1000 }
+        }
         run(machine.touchMoved(
             to: norm(touch),
             centroid: centroid(of: event),
@@ -462,12 +465,9 @@ final class RelayTouchUIView: UIView {
         if let pencilTouch, touches.contains(pencilTouch) {
             if !cancelled {
                 let samples = event?.coalescedTouches(for: pencilTouch) ?? []
-                onEvents?(samples.enumerated().compactMap { index, sample in
-                    pencilReading(sample, clamp: true, atLift: index == samples.count - 1)
-                }.flatMap { pencil.moved($0) })
+                onEvents?(samples.compactMap { pencilReading($0, clamp: true) }.flatMap { pencil.moved($0) })
             }
-            onEvents?(pencil.ended(pencilReading(pencilTouch, clamp: true, atLift: true), cancelled: cancelled))
-            savePencilLesson()
+            onEvents?(pencil.ended(pencilReading(pencilTouch, clamp: true), cancelled: cancelled))
             self.pencilTouch = nil
         }
         for touch in touches {
@@ -478,6 +478,7 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.ended(at: norm(touch), remainingMask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 0))) }
                 continue
             }
+            if touch.type == .pencil { pressure.ended(completed: !cancelled) }
             run(machine.touchEnded(at: norm(touch), cancelled: cancelled, timeUs: now))
         }
         let remaining = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
@@ -488,26 +489,7 @@ final class RelayTouchUIView: UIView {
         }
     }
 
-    /// Ends a stroke or hover. A stroke's lesson about pressure is kept.
-    private func cancelPencil() -> [WireInputEvent] {
-        guard pencil.isDown else { return pencil.cancel() }
-        let events = pencil.cancel()
-        savePencilLesson()
-        return events
-    }
-
-    private func savePencilLesson() {
-        PencilPressure.session = pencil.pressure
-        logEndedPencilStroke()
-    }
-
-    /// A stroke ends once: at its lift, or earlier when it is cancelled.
-    /// Only an iPhone has a sensor to learn about.
-    private func logEndedPencilStroke() {
-        if let stroke = pencil.takeEndedStroke(), DeviceNoun.isPhone { PencilPressure.logStroke(stroke, to: diagnostics) }
-    }
-
-    private func pencilReading(_ touch: UITouch, clamp: Bool = false, atLift: Bool = false) -> PencilReading? {
+    private func pencilReading(_ touch: UITouch, clamp: Bool = false) -> PencilReading? {
         var location = touch.preciseLocation(in: self)
         if clamp {
             let rect = mapper.visibleRect
@@ -519,8 +501,7 @@ final class RelayTouchUIView: UIView {
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
-            forceIsFinal: !touch.estimatedPropertiesExpectingUpdates.contains(.force),
-            atLift: atLift || touch.phase == .ended || touch.phase == .cancelled)
+            expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     @objc private func pencilHovered(_ gesture: UIHoverGestureRecognizer) {
