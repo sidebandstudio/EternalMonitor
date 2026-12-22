@@ -652,6 +652,9 @@ fn prepare_vdd_settings(
                     turned_modes(shared, crate::vdd_settings::default_modes()),
                 )
             });
+            let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
+            let first = crate::vdd_settings::requested_mode(&modes, choice);
+            let modes = crate::vdd_settings::both_ways(modes);
             let written = crate::vdd_settings::write_with_pin_logged(
                 path, record, owned, &modes, gpu, driver_log,
             );
@@ -660,15 +663,14 @@ fn prepare_vdd_settings(
                     if driver_log {
                         logged = "on";
                     }
-                    let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
                     *shared.vdd_prepared.lock() = Some(PreparedModes {
                         device,
                         modes: modes.clone(),
-                        choice,
+                        settled: first,
                     });
                     info!(
                         ?modes,
-                        requested = ?wanted_vdd(shared).0,
+                        requested = ?wanted_vdd(shared),
                         "Wrote virtual display mode list for the connected client"
                     );
                 }
@@ -748,15 +750,16 @@ pub(crate) fn running_driver_cursor(shared: &SharedControl) -> crate::vdd_settin
     cursor
 }
 
-/// The mode list written for the second screen before its Enable, and the
-/// iPad it was written for (0 when none was connected or it sent no id).
+/// The mode list written for the second screen before its Enable, every size
+/// both ways up, and the iPad it was written for (0 when none was connected
+/// or it sent no id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedModes {
     pub device: u64,
     pub modes: Vec<crate::vdd_settings::VddMode>,
-    /// The saved choice the display was last settled for (none: the
-    /// panel's own size).
-    pub choice: Option<(u32, u32)>,
+    /// The mode the display was last settled on, or starts at: the size
+    /// chosen for that iPad, the way up picked then.
+    pub settled: Option<crate::vdd_settings::VddMode>,
 }
 
 /// The connected iPad's id and the second screen modes offered for it,
@@ -780,12 +783,9 @@ fn turned_modes(
 
 /// The mode the second screen should have now: the connected iPad's latest
 /// choice, or the size it starts at, among the modes written for the driver,
-/// or the first of them. None when this host left the modes to the driver.
-/// Also the connected iPad's size it comes from (none: the panel's own),
-/// which a settle records.
-pub(crate) fn wanted_vdd(
-    shared: &SharedControl,
-) -> (Option<crate::vdd_settings::VddMode>, Option<(u32, u32)>) {
+/// or the first of them, the way up picked. None when this host left the
+/// modes to the driver.
+pub(crate) fn wanted_vdd(shared: &SharedControl) -> Option<crate::vdd_settings::VddMode> {
     // The connected iPad's modes; the written ones when none is connected.
     let prepared = shared.vdd_prepared.lock().as_ref().map(|p| p.modes.clone());
     let connected = connected_vdd_modes(shared);
@@ -794,8 +794,7 @@ pub(crate) fn wanted_vdd(
         memory.size_for(*device, modes)
     });
     let modes = prepared.map(|written| connected.map_or(written, |(_, modes)| modes));
-    let wanted = modes.and_then(|modes| crate::vdd_settings::requested_mode(&modes, chosen));
-    (wanted, chosen)
+    modes.and_then(|modes| crate::vdd_settings::requested_mode(&modes, chosen))
 }
 
 /// The app's Resolution choice for the connected iPad.
@@ -877,22 +876,25 @@ pub fn click_vdd_resolution(shared: &SharedControl, clicked: (u32, u32)) {
 /// What a start does with a second screen still on from before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reuse {
-    /// Capture it as it is: the iPad and saved choice it was last settled
-    /// for, or modes this host didn't write.
+    /// Capture it as it is: the iPad and size it was last settled for, or
+    /// modes this host didn't write.
     Keep,
-    /// Another iPad or choice the loaded modes serve: settle it again on the
-    /// saved choice, read once the settle is claimed, then capture it.
+    /// Another iPad, choice or way up the loaded modes serve: settle it again
+    /// on what is wanted, read once the settle is claimed, then capture it.
     Settle,
     /// The loaded modes lack a size this connection needs: the driver reads
     /// them when it starts, so turn it off and on.
     Restart,
 }
 
-/// The second screen was settled for the connected iPad and its saved
-/// `choice`, on the modes written for the driver: a reuse keeps it only for
-/// that iPad and choice.
+/// The second screen was settled on `wanted` for the connected iPad, on the
+/// modes written for the driver: a reuse keeps it only for that iPad and
+/// size.
 #[cfg(any(windows, test, debug_assertions))]
-pub(crate) fn note_settled_for(shared: &SharedControl, choice: Option<(u32, u32)>) {
+pub(crate) fn note_settled_for(
+    shared: &SharedControl,
+    wanted: Option<crate::vdd_settings::VddMode>,
+) {
     let Some(device) = shared
         .session
         .lock()
@@ -903,16 +905,15 @@ pub(crate) fn note_settled_for(shared: &SharedControl, choice: Option<(u32, u32)
     };
     if let Some(prepared) = shared.vdd_prepared.lock().as_mut() {
         prepared.device = device;
-        prepared.choice = choice;
+        prepared.settled = wanted;
     }
 }
 
 /// What a start does with the second screen still on. The driver is turned
 /// off and on only when the modes it loaded lack a size this connection
-/// needs: the iPad's own, or its saved choice. A refresh rate or a shorter
-/// list alone keeps the display. Kept for the iPad and saved choice it was
-/// last settled for (for the same iPad with no choice: kept, as before
-/// resolutions could be chosen); otherwise settled again.
+/// needs: the iPad's own, or its saved choice. They have both ways up. A
+/// refresh rate or a shorter list alone keeps the display. Kept for the iPad
+/// and size it was last settled for; otherwise settled again.
 pub(crate) fn reuse_vdd(shared: &SharedControl) -> Reuse {
     let Some(prepared) = shared.vdd_prepared.lock().clone() else {
         return Reuse::Keep;
@@ -920,16 +921,15 @@ pub(crate) fn reuse_vdd(shared: &SharedControl) -> Reuse {
     let Some((device, modes)) = connected_vdd_modes(shared) else {
         return Reuse::Keep;
     };
-    let (wanted, choice) = wanted_vdd(shared);
+    let wanted = wanted_vdd(shared);
     let loaded = crate::vdd_settings::sizes(&prepared.modes);
+    let size = |mode: &crate::vdd_settings::VddMode| (mode.width, mode.height);
     let needed = modes.first().into_iter().chain(&wanted);
-    if needed
-        .map(|mode| (mode.width, mode.height))
-        .any(|size| !loaded.contains(&size))
-    {
+    if needed.map(size).any(|size| !loaded.contains(&size)) {
         return Reuse::Restart;
     }
-    if device == prepared.device && choice == prepared.choice {
+    if device == prepared.device && wanted.as_ref().map(size) == prepared.settled.as_ref().map(size)
+    {
         Reuse::Keep
     } else {
         Reuse::Settle
@@ -1014,11 +1014,16 @@ fn settle_vdd_mode(
         .as_ref()
         .map_or_else(Vec::new, |prepared| prepared.modes.clone());
     let tries = crate::vdd_settings::modes_to_try(mode, &modes);
+    let screens = crate::arrangement::screens_now().unwrap_or_default();
+    let corner = |mode: crate::vdd_settings::VddMode| {
+        let size = (mode.width as i32, mode.height as i32);
+        crate::arrangement::corner_for(&screens, size)
+    };
     let mut set = false;
     let mut fallback = None;
     for &attempt in &tries {
         set = (attempt.width, attempt.height) == (chosen.width, chosen.height)
-            || crate::vdd_device::set_display_mode(&chosen.device_name, attempt);
+            || crate::vdd_device::set_display_mode(&chosen.device_name, attempt, corner(attempt));
         if set {
             fallback = (attempt != mode).then_some(attempt);
             break;
@@ -1036,7 +1041,7 @@ fn settle_vdd_mode(
                 height,
                 ..last
             };
-            set = crate::vdd_device::set_display_mode(&chosen.device_name, size);
+            set = crate::vdd_device::set_display_mode(&chosen.device_name, size, corner(size));
             fallback = Some(size);
         }
     }
@@ -2198,8 +2203,8 @@ mod tests {
         let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
         *shared.vdd_prepared.lock() = Some(super::PreparedModes {
             device,
-            modes,
-            choice,
+            settled: crate::vdd_settings::requested_mode(&modes, choice),
+            modes: crate::vdd_settings::both_ways(modes),
         });
     }
 
@@ -2404,11 +2409,11 @@ mod tests {
     fn the_wanted_mode_is_the_latest_choice() {
         let shared = SharedControl::new(0, 1);
         connect_ipad(&shared, 7, (1488, 2266));
-        assert_eq!(super::wanted_vdd(&shared).0, None, "nothing written");
+        assert_eq!(super::wanted_vdd(&shared), None, "nothing written");
         prepare_for_connected(&shared);
-        assert_eq!(super::wanted_vdd(&shared).0, Some(at(2266, 1488)));
+        assert_eq!(super::wanted_vdd(&shared), Some(at(2266, 1488)));
         super::choose_vdd_resolution(&shared, (914, 600));
-        assert_eq!(super::wanted_vdd(&shared).0, Some(at(914, 600)));
+        assert_eq!(super::wanted_vdd(&shared), Some(at(914, 600)));
     }
 
     #[test]

@@ -657,8 +657,10 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     home.get_by_label("Bigger text").click();
     home.run_steps(4);
     assert!(size().saved.0 * 10 < size().sizes[0].0 * 6, "{:?}", size());
+    while commands.try_recv().is_ok() {}
     home.get_by_label("Turn upright").click();
     home.run_steps(8);
+    assert!(commands.try_recv().is_err(), "the stream goes on");
     let turned = size();
     assert!(turned.saved.0 < turned.saved.1, "{turned:?}");
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");

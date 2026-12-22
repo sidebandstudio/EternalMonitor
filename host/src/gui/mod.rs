@@ -931,27 +931,17 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Landscape or Portrait for the second screen. A second screen on now,
-    /// with modes written for its iPad, is turned off and on in the new
-    /// shape through a stream restart (`capture::reuse_vdd` finds its modes
-    /// lack the new size), while streaming is on; otherwise the next start
-    /// uses it. A stream the user stopped stays stopped.
+    /// Landscape or Portrait for the second screen. One that is on, with
+    /// modes written for its iPad, changes its size at once and the stream
+    /// goes on; otherwise the next start uses it.
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
         let live = self.settings_vdd_match && self.control.shared.vdd_output.lock().is_some();
-        info!(
-            ?orientation,
-            restart = live,
-            "Second screen orientation changed"
-        );
+        info!(?orientation, live, "Second screen orientation changed");
         self.persist_settings();
         if live {
-            // Not `restart_stream`, which forgets the encoders that failed
-            // this launch (a turn says nothing about their drivers) and
-            // starts a stream that is off.
-            self.restart_pending = false;
-            self.control.request_restart_if_on();
+            crate::capture::second_screen::settle_again(&self.control.shared);
         }
     }
 

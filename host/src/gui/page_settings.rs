@@ -605,11 +605,10 @@ pub(super) fn resolution_description(matching: bool, connected: bool) -> &'stati
     }
 }
 
-/// What Orientation does, and when a change applies: at once on a second
-/// screen that is on, which turns off and on in the new shape.
+/// What Orientation does, and when a change applies.
 pub(super) fn orientation_description(matching: bool) -> &'static str {
     if matching {
-        "Used by Second screen. Portrait makes it a tall screen, for a chat or a long page, with the iPad held upright. A change turns the second screen off and on again."
+        "Used by Second screen. Portrait makes it a tall screen, for a chat or a long page, with the iPad held upright. A change applies at once."
     } else {
         "Used by Second screen. Turn on Match the iPad's resolution to choose one."
     }

@@ -145,6 +145,11 @@ fn touch(a: &Screen, b: &Screen) -> bool {
     beside || stacked
 }
 
+/// They share a piece of the desktop.
+fn covers(a: &Screen, b: &Screen) -> bool {
+    a.left < b.right() && b.left < a.right() && a.top < b.bottom() && b.top < a.bottom()
+}
+
 /// The PC's screens as they stand without the iPad. Between two of them, it
 /// holds them apart, and Windows allows no gap: those beyond it move up to
 /// the primary's. `None` when that doesn't bring them together.
@@ -216,6 +221,36 @@ fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
         Side::Above => (x, edge.top - ipad.height),
         Side::Below => (x, edge.bottom()),
     })
+}
+
+/// Where the iPad's corner goes when its screen becomes `width` by `height`,
+/// for it to stay on its side: it grows and shrinks away from the PC's
+/// screens. In the same change as the size, so that Windows never finds two
+/// screens on top of each other and moves one of the PC's. `None` when the
+/// corner stays, and between two of the PC's screens, where Windows decides.
+pub fn corner_for(screens: &[Screen], (width, height): (i32, i32)) -> Option<(i32, i32)> {
+    let side = side_now(screens)?;
+    if between(screens) {
+        return None;
+    }
+    let mut resized = screens.to_vec();
+    let ipad = resized.iter_mut().find(|screen| screen.ipad)?;
+    let before = *ipad;
+    (ipad.width, ipad.height) = (width, height);
+    match side {
+        Side::Left => ipad.left = before.right() - width,
+        Side::Above => ipad.top = before.bottom() - height,
+        Side::Right | Side::Below => {}
+    }
+    let ipad = *ipad;
+    let mut own = screens.iter().filter(|screen| !screen.ipad);
+    let fits = own.clone().any(|s| touch(&ipad, s)) && !own.any(|s| covers(&ipad, s));
+    let corner = if fits {
+        (ipad.left, ipad.top)
+    } else {
+        spot(&resized, side)?
+    };
+    (corner != (before.left, before.top)).then_some(corner)
 }
 
 /// What a move needs from Windows.
@@ -518,6 +553,12 @@ pub fn refresh(shared: &crate::control::SharedControl) {
 
 #[cfg(windows)]
 pub(crate) use windows_impl::Windows;
+
+/// The screens on the desktop now.
+#[cfg(windows)]
+pub(crate) fn screens_now() -> Option<Vec<Screen>> {
+    Windows.read().map(|(screens, _)| screens)
+}
 
 #[cfg(windows)]
 mod windows_impl {
@@ -833,6 +874,62 @@ mod tests {
         for desk in desks() {
             assert!(!between(&desk), "{desk:?}");
         }
+    }
+
+    /// Turned, the iPad's screen stays on its side, against the PC's screens
+    /// and over none of them, and turned back it is where it was.
+    #[test]
+    fn a_turned_ipad_stays_on_its_side_and_covers_nothing() {
+        let turn = |desk: &[Screen]| {
+            let mut after = desk.to_vec();
+            let ipad = after.iter_mut().find(|screen| screen.ipad).unwrap();
+            let size = (ipad.height, ipad.width);
+            (ipad.left, ipad.top) = corner_for(desk, size).unwrap_or((ipad.left, ipad.top));
+            (ipad.width, ipad.height) = size;
+            after
+        };
+        for desk in desks() {
+            for side in SIDES {
+                let stands = move_to(&mut Fake::new(&desk), side).unwrap();
+                let turned = turn(&stands);
+                let ipad = *turned.iter().find(|screen| screen.ipad).unwrap();
+                assert_eq!(side_now(&turned), Some(side), "{stands:?}");
+                let pc = own(&turned);
+                assert!(pc.iter().any(|s| touch(&ipad, s)), "{turned:?}");
+                assert!(!pc.iter().any(|s| covers(&ipad, s)), "{turned:?}");
+                assert_eq!(turn(&turned), stands, "and back");
+            }
+        }
+    }
+
+    /// Beside a screen, and growing into another: it goes past that one.
+    /// Between two of the PC's, Windows closes or widens the gap itself.
+    #[test]
+    fn a_growing_ipad_makes_room_or_leaves_it_to_windows() {
+        let main = screen(1, 0, 0, 3440, 1440);
+        let tall = Screen {
+            ipad: true,
+            ..screen(99, 3440, 0, 1668, 2420)
+        };
+        let desk = [
+            main,
+            tall,
+            screen(2, 0, 1440, 1920, 980),
+            screen(3, 1000, 2420, 3440, 1440),
+        ];
+        let (left, top) = corner_for(&desk, (2420, 2600)).unwrap();
+        let ipad = Screen {
+            left,
+            top,
+            width: 2420,
+            height: 2600,
+            ..tall
+        };
+        assert!(!own(&desk).iter().any(|s| covers(&ipad, s)), "{ipad:?}");
+        assert!(own(&desk).iter().any(|s| touch(&ipad, s)), "{ipad:?}");
+
+        let between_two = [main, tall, screen(2, 5108, 0, 1920, 1080)];
+        assert_eq!(corner_for(&between_two, (2420, 1668)), None);
     }
 
     #[test]
