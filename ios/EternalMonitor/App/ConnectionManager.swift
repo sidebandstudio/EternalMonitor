@@ -641,7 +641,7 @@ final class ConnectionManager: ObservableObject {
             disconnect()
             problem = nil
         }
-        cableWait = .asked
+        waitForCable(.asked)
         resumeUSBConnections()
     }
 
@@ -2569,7 +2569,9 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether nothing asks the PC while this iPad waits for it, because
     /// Bonjour doesn't list it: Try again does.
-    var needsTryAgain: Bool { transportMode != "USB" && reconnectAttempt == 0 && !isAskingPC }
+    var needsTryAgain: Bool {
+        state == .disconnected && transportMode != "USB" && reconnectAttempt == 0 && !isAskingPC
+    }
 
     /// The PC answered and sent no picture, again.
     var noPictureAgain: Bool { noPictureStreak.failures > 1 }
