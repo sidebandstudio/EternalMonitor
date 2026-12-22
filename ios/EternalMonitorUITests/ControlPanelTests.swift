@@ -100,6 +100,15 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 5))
     }
 
+    /// The second tap lands beside the panel while it still comes in.
+    func testAPanelOnItsWayInCanBeSentBack() {
+        let app = launch("second", handle: "0.12")
+        app.controlsHandle.doubleTap()
+        XCTAssertTrue(app.controlPanel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+        app.openControls()
+    }
+
     /// The handle slides out of the way and stays there. Pulled down it
     /// opens the panel. Neither it nor the strip beside it is dead for the
     /// PC's picture: beside the handle, touches go to the picture.
