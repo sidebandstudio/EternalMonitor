@@ -31,10 +31,10 @@ const STEP_HOLDS: Duration = Duration::from_secs(30);
 /// One bad moment lowers the bitrate once. A connection that is too slow
 /// lowers it again within this time, also after it climbed back in between.
 const FALLS_AGAIN: Duration = Duration::from_secs(90);
-/// Pictures further apart than this are a screen that stands still. Those of
-/// a film are closer.
-const STILL: Duration = Duration::from_millis(50);
-/// Movement this long tells how many pictures come.
+/// Pictures further apart than this are a screen that stands still, or one
+/// where someone types. Those of a film or a slow PC are closer.
+const STILL: Duration = Duration::from_millis(100);
+/// Movement this long without a break tells how many pictures come.
 const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// The first rest at Automatic's frame rate, and the longest.
 const REST: Duration = Duration::from_secs(60);
@@ -209,6 +209,7 @@ impl LivePicture {
             return;
         }
         let Some(gap) = gap.filter(|&gap| gap <= STILL) else {
+            self.came = Default::default();
             return;
         };
         self.came.0 += 1;
@@ -549,7 +550,13 @@ mod tests {
 
     #[test]
     fn smoother_rests_while_far_fewer_pictures_come() {
-        for (per_second, rests) in [(120, false), (100, false), (60, true), (24, true)] {
+        for (per_second, rests) in [
+            (120, false),
+            (100, false),
+            (60, true),
+            (24, true),
+            (12, true),
+        ] {
             let (mut live, mut now) = (LivePicture::default(), Instant::now());
             live.choose(Some(Picture::Smoother));
             live.stream_started(AUTOMATIC_BPS);
@@ -580,6 +587,8 @@ mod tests {
         // Typing and a blinking cursor, with a scroll now and then.
         for _ in 0..200 {
             assert_eq!(pictures(&mut live, &mut now, 8, 5), 0);
+            assert_eq!(pictures(&mut live, &mut now, 15, 2), 0);
+            assert_eq!(pictures(&mut live, &mut now, 2, 1), 0);
             assert_eq!(pictures(&mut live, &mut now, 120, 1), 0);
         }
         assert_eq!(live.instead(), None);
