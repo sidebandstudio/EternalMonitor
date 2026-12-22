@@ -84,9 +84,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_writer(move || memory_writer.clone())
         .with_filter(logging::MdnsDedupFilter::new());
 
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(stdout_layer)
+    let logs = tracing_subscriber::registry().with(env_filter);
+    #[cfg(feature = "browser-viewer")]
+    let logs = logs.with(tracing_subscriber::filter::filter_fn(
+        eternal_host::browser::may_log,
+    ));
+    logs.with(stdout_layer)
         .with(memory_layer)
         .with(eternal_host::diagnostics::FallbackWatch)
         .init();
@@ -318,6 +321,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mdns = discovery::advertise_service(listen_port, on_browse);
 
+    #[cfg(feature = "browser-viewer")]
+    let browser_viewer =
+        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
+
     // The quit path, once: after the window closes (or the headless loop
     // ends), or from the first-paint watcher when the user quits while the
     // window's thread is stuck in the graphics driver and may never return.
@@ -366,6 +373,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .is_err()
             {
                 tracing::warn!("Supervisor did not shut down within 3s — forcing exit");
+            }
+
+            // The stream has said goodbye to its client; a browser has it from
+            // there. This gives the last words time to leave.
+            #[cfg(feature = "browser-viewer")]
+            if let Some(browser_viewer) = browser_viewer {
+                browser_viewer.stop(std::time::Duration::from_secs(1));
             }
 
             // Release every key and button the iPad left held, behind whatever the

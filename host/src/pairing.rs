@@ -71,6 +71,8 @@ pub struct Pairing {
     code: u32,
     limiter: RateLimiter,
     budget: CodeBudget,
+    /// Browsers' own, so theirs never pauses the iPads' codes.
+    browser_budget: CodeBudget,
 }
 
 pub struct Grant {
@@ -90,6 +92,7 @@ impl Pairing {
             code: random_code(0)?,
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
+            browser_budget: CodeBudget::default(),
         })
     }
 
@@ -145,6 +148,7 @@ impl Pairing {
     pub fn resume_code_pairing(&mut self) -> Result<(), getrandom::Error> {
         self.rotate_code()?;
         self.budget = CodeBudget::default();
+        self.browser_budget = CodeBudget::default();
         self.limiter = RateLimiter::default();
         info!("Code pairing resumed from the PC");
         Ok(())
@@ -175,6 +179,11 @@ impl Pairing {
         hello: &Hello2,
         now: Instant,
     ) -> Result<Grant, HelloStatus> {
+        let browser = matches!(peer.link, LinkId::Browser { .. });
+        if !self.required && browser {
+            // Turning pairing off lets iPads in, never a browser.
+            return Err(HelloStatus::Unauthorized);
+        }
         if !self.required {
             return Ok(Grant {
                 token: [0; 16],
@@ -189,15 +198,17 @@ impl Pairing {
                 new_pairing: false,
             });
         }
-        let usb = matches!(peer.link, LinkId::Usb { .. });
-        if !usb
-            && peer
-                .addr
-                .is_some_and(|addr| self.limiter.blocked(addr.ip(), now))
-        {
+        let usb = peer.link.is_usb();
+        let source = Source::of(peer);
+        if source.is_some_and(|source| self.limiter.blocked(source, now)) {
             return Err(HelloStatus::RateLimited);
         }
-        if !usb && hello.pairing_code != 0 && self.budget.paused(now) {
+        let budget = if browser {
+            &mut self.browser_budget
+        } else {
+            &mut self.budget
+        };
+        if !usb && hello.pairing_code != 0 && budget.paused(now) {
             return Err(HelloStatus::RateLimited);
         }
         if hello.pairing_code != 0 && bool::from(hello.pairing_code.ct_eq(&self.code)) {
@@ -215,16 +226,27 @@ impl Pairing {
             });
         }
         let mut limited = false;
-        if let Some(addr) = peer.addr {
-            if self
-                .limiter
-                .fail(addr.ip(), FailedRequest::from(hello), now)
-            {
-                warn!(ip = %addr.ip(), "Pairing rate limited for 60 seconds");
+        if let Some(source) = source {
+            if self.limiter.fail(source, FailedRequest::from(hello), now) {
+                match source {
+                    Source::Address(ip) => warn!(%ip, "Pairing rate limited for 60 seconds"),
+                    Source::Browsers => {
+                        warn!("Pairing from browsers rate limited for 60 seconds")
+                    }
+                }
                 limited = true;
             }
         }
-        if hello.pairing_code != 0 && self.budget.spend(FailedRequest::from(hello), now) {
+        if browser {
+            if hello.pairing_code != 0 && self.browser_budget.spend(hello.into(), now) {
+                warn!(
+                    wrong_codes = CODE_BUDGET,
+                    minutes = BUDGET_WINDOW.as_secs() / 60,
+                    "Too many wrong pairing codes from browsers: they can't pair with one for now"
+                );
+                limited = true;
+            }
+        } else if hello.pairing_code != 0 && self.budget.spend(FailedRequest::from(hello), now) {
             warn!(
                 wrong_codes = CODE_BUDGET,
                 minutes = BUDGET_WINDOW.as_secs() / 60,
@@ -284,9 +306,28 @@ impl CodeBudget {
     }
 }
 
+/// Whose failed requests count together: each network address on its own,
+/// and every browser as one, as their links carry no address.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    Address(IpAddr),
+    Browsers,
+}
+
+impl Source {
+    /// None for the cable, which pairs without a code.
+    fn of(peer: PeerId) -> Option<Self> {
+        match peer.link {
+            LinkId::Udp => peer.addr.map(|addr| Self::Address(addr.ip())),
+            LinkId::Usb { .. } => None,
+            LinkId::Browser { .. } => Some(Self::Browsers),
+        }
+    }
+}
+
 #[derive(Default)]
 struct RateLimiter {
-    entries: HashMap<IpAddr, Attempts>,
+    entries: HashMap<Source, Attempts>,
     // Untracked addresses share a bucket when full. Never evict a live ban:
     // cycling spoofed IPs must not reset another address's failed attempts.
     overflow: Option<Attempts>,
@@ -336,23 +377,23 @@ impl RateLimiter {
             self.overflow = None;
         }
     }
-    fn blocked(&mut self, ip: IpAddr, now: Instant) -> bool {
+    fn blocked(&mut self, source: Source, now: Instant) -> bool {
         self.prune(now);
         self.entries
-            .get(&ip)
+            .get(&source)
             .or(self.overflow.as_ref())
             .is_some_and(|entry| entry.blocked(now))
     }
     /// True only when this failure starts a ban (one warning per ban).
-    fn fail(&mut self, ip: IpAddr, request: FailedRequest, now: Instant) -> bool {
+    fn fail(&mut self, source: Source, request: FailedRequest, now: Instant) -> bool {
         self.prune(now);
         let fresh = || Attempts {
             since: now,
             failures: Vec::with_capacity(5),
             blocked_until: None,
         };
-        let entry = if self.entries.contains_key(&ip) || self.entries.len() < MAX_IPS {
-            self.entries.entry(ip).or_insert_with(fresh)
+        let entry = if self.entries.contains_key(&source) || self.entries.len() < MAX_IPS {
+            self.entries.entry(source).or_insert_with(fresh)
         } else {
             self.overflow.get_or_insert_with(fresh)
         };
@@ -481,6 +522,10 @@ mod tests {
         ))
     }
 
+    fn address(ip: &str) -> Source {
+        Source::Address(ip.parse().unwrap())
+    }
+
     fn wrong_code(pairing: &Pairing) -> u32 {
         pairing.code() % 999_999 + 1
     }
@@ -530,6 +575,93 @@ mod tests {
         assert_eq!(pairing.code_pairing_paused(refilled), None);
         let grant = pairing.authorize(wifi(300), &hello(300, [0; 16], code), refilled);
         assert!(grant.is_ok_and(|grant| grant.used_code && grant.new_pairing));
+    }
+
+    /// Browsers' links carry no address, so their wrong codes count as one
+    /// source's. Paired browsers and other devices connect meanwhile.
+    #[test]
+    fn wrong_codes_from_browsers_count_together() {
+        let token = [7; 16];
+        let mut pairing = Pairing::new(true, token).unwrap();
+        let now = Instant::now();
+        let mut refusals = Vec::new();
+        let log = logged(|| {
+            for n in 1..=5 {
+                let wrong = hello(n, [0; 16], wrong_code(&pairing));
+                refusals.push(pairing.authorize(PeerId::browser(n), &wrong, now).err());
+            }
+        });
+        assert_eq!(refusals[..4], [Some(HelloStatus::Unauthorized); 4]);
+        assert_eq!(refusals[4], Some(HelloStatus::RateLimited));
+        assert!(log.contains("Pairing from browsers rate limited"), "{log}");
+        let right = hello(6, [0; 16], pairing.code());
+        assert_eq!(
+            pairing.authorize(PeerId::browser(6), &right, now).err(),
+            Some(HelloStatus::RateLimited)
+        );
+        assert!(pairing.authorize(wifi(1), &right, now).is_ok());
+        let paired = hello(7, token, 0);
+        assert!(pairing.authorize(PeerId::browser(7), &paired, now).is_ok());
+        assert!(pairing
+            .authorize(PeerId::browser(6), &right, now + WINDOW)
+            .is_ok_and(|grant| grant.used_code && grant.new_pairing));
+    }
+
+    #[test]
+    fn wrong_codes_from_browsers_never_pause_or_change_the_ipads_code() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        let start = Instant::now();
+        let code = pairing.code();
+        // Past the limit for a minute, minute after minute.
+        for n in 0..60 {
+            let at = start + WINDOW * (n / 5);
+            let wrong = hello(n, [0; 16], wrong_code(&pairing));
+            assert!(pairing.authorize(PeerId::browser(1), &wrong, at).is_err());
+        }
+        let now = start + WINDOW * 11;
+        assert_eq!(pairing.code(), code);
+        assert_eq!(pairing.code_pairing_paused(now), None);
+        let right = hello(100, [0; 16], code);
+        assert_eq!(
+            pairing.authorize(PeerId::browser(2), &right, now).err(),
+            Some(HelloStatus::RateLimited),
+            "browsers wait"
+        );
+        assert!(pairing
+            .authorize(wifi(1), &right, now)
+            .is_ok_and(|grant| grant.used_code));
+        // And the iPads' wrong codes never pause browsers.
+        for n in 0..CODE_BUDGET as u32 {
+            let wrong = hello(200 + n, [0; 16], wrong_code(&pairing));
+            assert!(pairing.authorize(wifi(10 + n), &wrong, now).is_err());
+        }
+        assert!(pairing.code_pairing_paused(now).is_some());
+        let later = now + BUDGET_WINDOW - Duration::from_secs(1);
+        let right = hello(300, [0; 16], pairing.code());
+        assert!(pairing.authorize(PeerId::browser(3), &right, later).is_ok());
+    }
+
+    #[test]
+    fn a_browser_needs_pairing_turned_on() {
+        let mut pairing = Pairing::new(false, [7; 16]).unwrap();
+        let now = Instant::now();
+        assert!(pairing
+            .authorize(wifi(1), &hello(1, [0; 16], 0), now)
+            .is_ok());
+        let code = pairing.code();
+        for asking in [
+            hello(2, [0; 16], 0),
+            hello(3, [0; 16], code),
+            hello(4, [7; 16], 0),
+        ] {
+            assert_eq!(
+                pairing.authorize(PeerId::browser(1), &asking, now).err(),
+                Some(HelloStatus::Unauthorized)
+            );
+        }
+        pairing.configure(true, [7; 16]);
+        let right = hello(5, [0; 16], code);
+        assert!(pairing.authorize(PeerId::browser(1), &right, now).is_ok());
     }
 
     #[test]
@@ -624,8 +756,8 @@ mod tests {
     #[test]
     fn failures_are_per_ip_and_bans_expire_without_extension() {
         let mut limiter = RateLimiter::default();
-        let ip = "192.0.2.1".parse().unwrap();
-        let other = "192.0.2.2".parse().unwrap();
+        let ip = address("192.0.2.1");
+        let other = address("192.0.2.2");
         let start = Instant::now();
         for second in 0..4 {
             assert!(!limiter.fail(
@@ -650,20 +782,20 @@ mod tests {
     fn unexpired_limits_survive_address_flood_and_partial_windows_expire() {
         let mut limiter = RateLimiter::default();
         let start = Instant::now();
-        let ip = "192.0.2.1".parse().unwrap();
+        let ip = address("192.0.2.1");
         for n in 0..5 {
             limiter.fail(ip, guess(n), start);
         }
         for n in 0..1024 {
             limiter.fail(
-                IpAddr::V6(std::net::Ipv6Addr::from(n)),
+                Source::Address(IpAddr::V6(std::net::Ipv6Addr::from(n))),
                 guess(n as u32),
                 start,
             );
         }
         assert_eq!(limiter.entries.len(), MAX_IPS);
         assert!(limiter.blocked(ip, start));
-        assert!(limiter.blocked("198.51.100.1".parse().unwrap(), start));
+        assert!(limiter.blocked(address("198.51.100.1"), start));
         let later = start + WINDOW;
         assert!(!limiter.blocked(ip, later));
         assert_eq!(limiter.entries.len(), 0);
