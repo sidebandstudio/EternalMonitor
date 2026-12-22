@@ -690,6 +690,8 @@ impl AnalyzerApp {
                 self.set_tablet_display(choice);
             } else {
                 self.set_capture_display(choice);
+                let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+                self.apply_display(running);
             }
         }
     }
