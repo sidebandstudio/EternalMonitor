@@ -51,7 +51,12 @@ struct ConnectView: View {
             SettingsView(runSetup: {
                 showSettings = false
                 didSeeOnboarding = false
+            }, typeAddress: {
+                showSettings = false
+                goHome()
+                typesAddress = true
             })
+            .environment(\.openHelp, getHelp)
             .appLanguage()
         }
         .sheet(isPresented: $showQRScanner) {

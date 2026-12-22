@@ -1458,7 +1458,7 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
@@ -2490,7 +2490,7 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
     }
 
-    /// Settings > Reconnect automatically changed. Off ends everything that
+    /// Settings > Connect by itself changed. Off ends everything that
     /// connects by itself, with a try that is already under way. What the
     /// user started goes on.
     func automaticReconnectChanged() {
@@ -2786,7 +2786,7 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Settings negotiated at connect (Drawing mode, Control PC) apply after
+    /// Settings negotiated at connect (Drawing mode, touch) apply after
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }

@@ -15,7 +15,8 @@ extension XCUIApplication {
     func swipeUp(toReveal element: XCUIElement, maxSwipes: Int = 12) -> Bool {
         for _ in 0..<maxSwipes {
             if element.exists && Self.settled(element, timeout: 3) { return true }
-            let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
+            let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable })
+                ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
             let frame = list.frame
             let back = Self.frame(of: element).map { $0.midY < frame.minY } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
@@ -25,6 +26,18 @@ extension XCUIApplication {
                         withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         return element.exists && Self.settled(element)
+    }
+
+    /// Unfolds Advanced in Settings and scrolls to `element` in it.
+    func openAdvanced(toReveal element: XCUIElement? = nil) -> Bool {
+        let advanced = buttons["settings.advanced"], first = buttons["settings.targetFPS"]
+        guard swipeUp(toReveal: advanced) else { return false }
+        // A busy simulator can lose a tap.
+        for _ in 0..<3 where !first.exists {
+            advanced.tap()
+            _ = first.waitForExistence(timeout: 5)
+        }
+        return swipeUp(toReveal: element ?? first)
     }
 
     /// Taps the button `label` in the menu just opened. Until the menu has

@@ -111,7 +111,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(app.chooseMenuItem("システムの言語"), app.debugDescription)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
         let runSetup = app.buttons["settings.runSetup"]
-        XCTAssertTrue(app.swipeUp(toReveal: runSetup))
+        XCTAssertTrue(app.openAdvanced(toReveal: runSetup))
         runSetup.tap()
         XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
         find.tap()
@@ -127,7 +127,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.swipeUp(toReveal: forget))
+        XCTAssertTrue(app.openAdvanced(toReveal: forget))
         forget.tap()
         app.buttons["settings.done"].tap()
     }

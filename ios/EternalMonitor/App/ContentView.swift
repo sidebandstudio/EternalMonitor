@@ -18,6 +18,7 @@ struct ContentView: View {
                 }
             }
         }
+        .environment(\.openHelp) { help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
         .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()

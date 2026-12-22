@@ -9,7 +9,7 @@ import SwiftUI
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
-/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-about`.
+/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-advanced|settings-back`.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
@@ -20,9 +20,8 @@ enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
     static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" }
     static var opensQuality: Bool { mode == "quality" }
-    static var opensSettings: Bool { mode == "settings" || mode == "settings-about" }
-    /// Scrolls Settings to Support and About.
-    static var scrollsToAbout: Bool { mode == "settings-about" }
+    static var opensSettings: Bool { mode == "settings" || mode == "settings-advanced" || mode == "settings-back" }
+    static var opensAdvanced: Bool { mode == "settings-advanced" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
     static var opensFeedback: Bool { mode == "feedback" }
     static var opensHelp: Bool { mode == "help" || mode == "help-back" }
@@ -118,7 +117,7 @@ enum UIPreview {
         case "stopped-on-pc", "stopped-on-pc-cable":
             manager.preview(problem: .pcEndedSession)
             if mode == "stopped-on-pc-cable" { manager.transportMode = "USB" }
-        case "help-back":
+        case "help-back", "settings-back":
             // The PC comes back while Get help is open.
             manager.preview(problem: .noReply(usb: false))
             Task { @MainActor in

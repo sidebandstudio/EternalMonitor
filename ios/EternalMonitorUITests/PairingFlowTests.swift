@@ -40,7 +40,7 @@ final class PairingFlowTests: UITestCase {
         capture("pairing-token-reconnect", app: app)
         app.tapHUDControl("display.settings", until: app.navigationBars["Settings"])
         let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.swipeUp(toReveal: forget))
+        XCTAssertTrue(app.openAdvanced(toReveal: forget))
         forget.tap()
         app.buttons["settings.done"].tap()
         disconnect(app)

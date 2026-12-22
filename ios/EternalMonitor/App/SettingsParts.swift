@@ -1,0 +1,259 @@
+import SwiftUI
+
+// The pieces of the Settings sheet and its pages: a page of cards, a card of
+// rows, and the rows.
+
+/// One page of Settings: cards that scroll under the title and Done.
+struct SettingsPage<Content: View>: View {
+    let title: String
+    /// The first page has its title at the side, as Get help does.
+    var first = false
+    let done: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) { content }
+                .padding(EdgeInsets(top: 10, leading: 22, bottom: 24, trailing: 22))
+        }
+        .background(Self.background.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if first {
+                heading
+                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(L("Done"), action: done)
+                    .font(.app(17, .semibold, relativeTo: .body))
+                    .foregroundStyle(Theme.accent)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("settings.done")
+            }
+        }
+        .toolbarBackground(Self.background, for: .navigationBar)
+        .tint(Theme.accent)
+    }
+
+    @ToolbarContentBuilder private var heading: some ToolbarContent {
+        let item = ToolbarItem(placement: .topBarLeading) {
+            Text(title)
+                .font(.app(23, .semibold, relativeTo: .title2))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+                .accessibilityAddTraits(.isHeader)
+        }
+        // iPadOS 26 puts what is in a bar on glass, like a button.
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
+        #else
+        item
+        #endif
+    }
+
+    /// As in Get help.
+    private static var background: Color { Color(hex: 0x0F0F11) }
+}
+
+/// Rows that belong together, with a line between them.
+struct SettingsCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(spacing: 0) { content }
+            .background(Theme.surface)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+    }
+}
+
+struct SettingsLine: View {
+    var body: some View { Rectangle().fill(Theme.border).frame(height: 1) }
+}
+
+/// The room a row takes, whatever is in it.
+private struct SettingsRowSpace: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+}
+
+/// What a row is called, and what that means in a few words.
+struct SettingsLabel: View {
+    let title: String
+    var detail: String?
+    var strong = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.app(17, strong ? .semibold : .medium, relativeTo: .body)).foregroundStyle(Theme.text)
+            if let detail {
+                Text(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A row with something beside its label, or under it when the text is very large.
+struct SettingsRow<Trailing: View>: View {
+    let title: String
+    var detail: String?
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+            SettingsLabel(title: title, detail: detail)
+            trailing
+        }
+        .modifier(SettingsRowSpace())
+    }
+}
+
+struct SettingsSwitch: View {
+    let title: String
+    var detail: String?
+    @Binding var isOn: Bool
+    let id: String
+
+    var body: some View {
+        Toggle(isOn: $isOn) { SettingsLabel(title: title, detail: detail) }
+            .accessibilityIdentifier(id)
+            .modifier(SettingsRowSpace())
+    }
+}
+
+/// One of a few values, chosen from a menu. A segmented control in a
+/// scrolling page takes a flick that starts on it as a tap.
+struct SettingsMenu<Value: Hashable, Options: View>: View {
+    let title: String
+    var detail: String?
+    @Binding var selection: Value
+    /// The chosen value, as the menu names it.
+    let value: String
+    let id: String
+    @ViewBuilder let options: Options
+
+    var body: some View {
+        SettingsRow(title: title, detail: detail) {
+            Menu {
+                Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: 9) {
+                    Text(value)
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                }
+                .modifier(SettingsButtonLook())
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+            .accessibilityIdentifier(id)
+        }
+    }
+}
+
+private struct SettingsButtonLook: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .font(.app(16, .medium, relativeTo: .body))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 6)
+            .frame(minHeight: 44)
+            .background(shape.fill(Theme.surfaceRaised))
+            .overlay(shape.strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .contentShape(shape)
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(.highlight)
+    }
+}
+
+/// The button at the end of a row.
+struct SettingsButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(SettingsButtonLook())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}
+
+/// A whole row to press. `symbol` says where it leads.
+struct SettingsAction: View {
+    let title: String
+    var detail: String?
+    var symbol = "chevron.forward"
+
+    var body: some View {
+        HStack(spacing: 16) {
+            SettingsLabel(title: title, detail: detail)
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.textFaint)
+                .accessibilityHidden(true)
+        }
+        .modifier(SettingsRowSpace())
+    }
+}
+
+/// Opens in the browser or in Mail.
+struct SettingsLink: View {
+    let title: String
+    var detail: String?
+    let url: String
+    let id: String
+
+    var body: some View {
+        if let destination = URL(string: url) {
+            Link(destination: destination) { SettingsAction(title: title, detail: detail, symbol: "arrow.up.forward") }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// Something to read, not to change.
+struct SettingsValue: View {
+    let title: String
+    let value: String
+    var id = ""
+
+    var body: some View {
+        SettingsRow(title: title) {
+            Text(value).font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted).multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// A few sentences under a card.
+struct SettingsNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.app(15, relativeTo: .callout))
+            .foregroundStyle(Theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 6)
+    }
+}

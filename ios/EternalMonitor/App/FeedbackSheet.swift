@@ -158,7 +158,7 @@ struct FeedbackCopySheet: View {
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("feedback.copyReport")
                         } else {
-                            Text(L("To add diagnostics, open Settings, then Diagnostics, tap Copy diagnostics and paste them into your email."))
+                            Text(L("To add diagnostics, open Settings, Advanced, Diagnostics, tap Copy diagnostics and paste them into your email."))
                         }
                         if Distribution.current == .testFlight {
                             Text(L("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback."))

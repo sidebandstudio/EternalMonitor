@@ -25,6 +25,9 @@ final class AudioStreamTests: UITestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         setSwitch(toggle, in: app, to: "1")
         let audio = app.descendants(matching: .any)["settings.hostAudio"].firstMatch
+        let diagnostics = app.buttons["settings.diagnostics"]
+        XCTAssertTrue(app.openAdvanced(toReveal: diagnostics), app.debugDescription)
+        diagnostics.tap()
         XCTAssertTrue(app.swipeUp(toReveal: audio), app.debugDescription)
         let activeAudio = NSPredicate(format: "value CONTAINS %@", "Opus 128 kbps, buffer")
         expectation(for: activeAudio, evaluatedWith: audio)

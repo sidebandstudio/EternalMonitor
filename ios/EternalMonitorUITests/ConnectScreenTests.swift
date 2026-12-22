@@ -245,7 +245,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.done"].exists)
         let allowUSB = app.switches["settings.allowUSB"]
-        XCTAssertTrue(allowUSB.exists)
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         // Start from USB on. The setting is saved, so a run that failed
         // between the two presses below left it off for every later run. A
         // launch argument can't set it: it would shadow the toggle.
@@ -261,7 +261,7 @@ final class ConnectScreenTests: UITestCase {
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.navigationBars["Settings"])
         waitForExpectations(timeout: 30)
         settings.tap()
-        XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         XCTAssertEqual(allowUSB.value as? String, "0", "the setting is kept")
         app.buttons["settings.done"].tap()
         // Asking for the cable turns it on again.
@@ -274,7 +274,7 @@ final class ConnectScreenTests: UITestCase {
         app.buttons["connect.cableBack"].tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
-        XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         XCTAssertEqual(allowUSB.value as? String, "1")
         app.buttons["settings.done"].tap()
     }
@@ -376,7 +376,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
         let diagnostics = app.buttons["settings.diagnostics"]
-        XCTAssertTrue(app.swipeUp(toReveal: diagnostics))
+        XCTAssertTrue(app.openAdvanced(toReveal: diagnostics))
         diagnostics.tap()
         let copy = app.buttons["diagnostics.copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
@@ -425,7 +425,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
         let rate = app.buttons["settings.targetFPS"]
-        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: rate))
         XCTAssertEqual(app.switches["settings.allowUSB"].value as? String, "0")
         XCTAssertEqual(rate.value as? String, "60 fps")
         rate.tap()
@@ -438,10 +438,11 @@ final class ConnectScreenTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
-        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: rate))
         XCTAssertEqual(rate.value as? String, "120 fps")
         rate.tap()
-        app.buttons["60 fps"].tap()
+        app.buttons["Automatic"].tap()
+        XCTAssertEqual(rate.value as? String, "Automatic")
         app.buttons["settings.done"].tap()
     }
 
