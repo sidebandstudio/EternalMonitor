@@ -1052,7 +1052,11 @@ pub(crate) mod tests {
     fn the_chosen_text_size_is_the_displays_and_the_picture_stays_the_devices() {
         let mut shared = SharedControl::new(0, 15_000_000);
         shared.this_mac = true;
-        shared.vdd_resolutions.lock().normal_text = true;
+        {
+            let mut sizes = shared.vdd_resolutions.lock();
+            sizes.normal_text = true;
+            sizes.duo_bigger_text = true;
+        }
         let (owner, ops) = fake_owner(&shared);
         let mut targets = targets(
             &shared,
@@ -1070,9 +1074,9 @@ pub(crate) mod tests {
         let menu = || crate::capture::vdd_resolution_menu(&shared).unwrap();
         let sizes = menu().text_sizes().unwrap();
         assert_eq!(sizes, [(2670, 1878), (2002, 1408), (1334, 938)]);
-        assert_eq!(menu().current, sizes[1], "a new device starts at Normal");
+        assert_eq!(menu().current, sizes[2], "a new Duo starts at Bigger");
 
-        for size in [sizes[2], sizes[0], sizes[1]] {
+        for size in [sizes[1], sizes[0], sizes[2]] {
             crate::capture::choose_vdd_resolution(&shared, size);
             assert_eq!(menu().saved, size);
             let deadline = Instant::now() + Duration::from_secs(30);

@@ -561,7 +561,8 @@ Read back field by field from built events, without posting any:
 ### The second screen's three sizes on a Mac
 
 A second screen has the same three sizes as on a PC, More room, Normal and Bigger
-text, and starts at Normal. The display is made with all three as modes, so a new
+text. An iPad starts at Normal, an iPhone Duo at Bigger: at Normal the menu bar and
+the pointer are hard to see on its small screen. The display is made with all three as modes, so a new
 size doesn't take the display away and the windows stay where they are. macOS
 draws Normal and Bigger text at two pixels a point and the picture is scaled to
 the device's own pixels, so text stays sharp.

@@ -73,8 +73,7 @@ pub struct ClientScreen {
 }
 
 /// Whether a reported screen is either of the Duo's, in either orientation.
-pub fn is_duo_screen(screen_px: (u16, u16)) -> bool {
-    let (w, h) = (u32::from(screen_px.0), u32::from(screen_px.1));
+pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
     [DUO_INNER, DUO_OUTER]
         .iter()
         .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
@@ -93,10 +92,10 @@ pub fn profile_for(client: ClientScreen, saved: Option<DisplayProfile>) -> Displ
         0 => 60,
         hz => u32::from(hz),
     };
-    let (width_px, height_px) = if is_duo_screen(client.screen_px) {
+    let (w, h) = (u32::from(client.screen_px.0), u32::from(client.screen_px.1));
+    let (width_px, height_px) = if is_duo_screen((w, h)) {
         DUO_INNER
     } else {
-        let (w, h) = (u32::from(client.screen_px.0), u32::from(client.screen_px.1));
         (w.max(h) & !1, w.min(h) & !1)
     };
     DisplayProfile {
