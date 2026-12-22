@@ -42,6 +42,8 @@ struct SettingsPage<Content: View>: View {
                 .font(.app(23, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .fixedSize()
+                // In line with the cards.
+                .padding(.leading, 8)
                 .accessibilityAddTraits(.isHeader)
         }
         // iPadOS 26 puts what is in a bar on glass, like a button.
