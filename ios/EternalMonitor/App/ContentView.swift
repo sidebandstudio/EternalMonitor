@@ -4,6 +4,12 @@ struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     /// Get help. It stays open, with what was typed, when the PC comes back.
     @State private var help: HelpRequest?
+    @StateObject private var controls = StreamControlsModel()
+
+    /// Also between two sessions, while the PC changes its mode.
+    private var showsControls: Bool {
+        connectionManager.state == .connected || connectionManager.modeOnItsWay != nil
+    }
 
     var body: some View {
         Group {
@@ -18,6 +24,11 @@ struct ContentView: View {
                 }
             }
         }
+        // The panel and a change of mode are all there is to hear.
+        .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
+        .overlay { if showsControls { StreamControls() } }
+        .environmentObject(controls)
+        .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
         .environment(\.openHelp) { help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
         .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }

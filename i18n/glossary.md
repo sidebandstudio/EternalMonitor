@@ -82,6 +82,15 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Connect by itself | Conectar automáticamente | الاتصال تلقائيًا | 自动连接 | अपने-आप कनेक्ट करें | Подключаться автоматически | 自動的に接続 | Conectar automaticamente | Se connecter automatiquement | Automatisch verbinden | 자동으로 연결 |
 | Touch controls the PC | Controlar el PC con el tacto | التحكم في الكمبيوتر باللمس | 触控操作电脑 | टच से PC नियंत्रित करें | Управлять ПК касаниями | タッチで PC を操作 | Controlar o PC por toque | Contrôler le PC au toucher | PC per Touch steuern | 터치로 PC 제어 |
 | Diagnostics | Diagnóstico | التشخيص | 诊断 | डायग्नोस्टिक्स | Диагностика | 診断 | Diagnóstico | Diagnostic | Diagnose | 진단 |
+| Picture on the iPad (Fit or Fill) | Imagen | الصورة | 画面 | तस्वीर | Изображение | 画面表示 | Imagem | Image | Bild | 화면 |
+| Position | Posición | الموضع | 位置 | स्थिति | Положение | 位置 | Posição | Position | Position | 위치 |
+| Upright | Vertical | رأسي | 竖向 | खड़ा | Вертикально | 縦向き | Na vertical | À la verticale | Hochkant | 세로로 |
+| Sideways | Horizontal | أفقي | 横向 | आड़ा | Горизонтально | 横向き | Na horizontal | À l’horizontale | Quer | 가로로 |
+| Stay awake | Mantener activa | إبقاء الشاشة مضاءة | 保持常亮 | चालू रखें | Не гаснуть | 画面を消さない | Manter ativa | Rester allumé | Anlassen | 켜진 상태 유지 |
+| Dim screen | Atenuar pantalla | تعتيم الشاشة | 调暗屏幕 | स्क्रीन मंद करें | Затемнить экран | 画面を暗くする | Escurecer a tela | Assombrir l’écran | Bildschirm abdunkeln | 화면 어둡게 |
+| Draw with | Dibujar con | الرسم بـ | 绘画工具 | इससे ड्रॉ करें | Чем рисовать | 描く道具 | Desenhar com | Dessiner avec | Zeichnen mit | 그리기 도구 |
+| Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
+| Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 | Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
 | Picture | Imagen | الصورة | 画面 | तस्वीर | Изображение | 映像 | Imagem | Image | Bild | 화면 |
 | Sharper (picture choice) | Más nítida | أوضح | 更清晰 | ज़्यादा साफ़ | Чётче | くっきり | Mais nítida | Plus nette | Schärfer | 더 선명하게 |

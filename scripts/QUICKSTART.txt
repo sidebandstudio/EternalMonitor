@@ -80,8 +80,9 @@ The iPad reconnects by itself.
 -----------
 - Tap to click. Drag to move something. Two fingers scroll. Touch and hold
   to right-click.
-- Tap with three fingers to show the controls: Keyboard, settings and
-  Disconnect.
+- On the iPad, tap the small bar at the top of the picture to open the
+  controls: text size, sound, keyboard, where the iPad sits, Settings and
+  Disconnect. A tap with three fingers opens them too.
 - To change the picture, open Settings in this window. "Automatic" picks the
   best for your Wi-Fi or cable. "Sharper" makes text crisper, "Smoother"
   makes video and games move more steadily.

@@ -189,7 +189,7 @@ iPad.
 To mirror one particular monitor, open **Settings**, click **Advanced** and
 choose it under **Mirror this monitor**.
 
-The choice is made on the PC, not in the iPad app's settings.
+You can also choose on the iPad, in the controls over the picture.
 
 ## Draw with Apple Pencil (optional)
 
@@ -205,7 +205,7 @@ Apple Pencil works as a pen in Windows drawing apps, with pressure and tilt.
    pressure there.
 
 In Drawing mode, fingers on the canvas are ignored and PC audio is muted. Tap
-the round sliders button in the top right corner to show the controls. Apple
+the bar at the top to open the controls. Apple
 Pencil (USB-C) has no pressure sensor, so its strokes don't change width with
 pressure. If the iPad says **Apple Pencil can't draw on this PC**, the PC has
 an older EternalMonitor or a Windows 10 version before 1809. Update both.
@@ -218,21 +218,22 @@ Both apps need a build with **Graphics tablet** support.
 
 1. On the iPad, open **Settings** and turn on **Touch controls the PC**.
    **Drawing mode** also allows input.
-2. In the PC window, with the iPad connected, click **Graphics tablet**. To
-   draw on another monitor, open **Settings**, click **Advanced** and choose it
-   under **Map tablet to**. Connect the iPad again if it doesn't reconnect. This doesn't change
-   which monitor **Mirror** shows.
-3. On the iPad, tap **Active area**. Choose **Apple Pencil** to rest your hand
-   on the iPad while drawing. Choose **Finger** to tap and drag with a finger.
+2. On the iPad, tap the bar at the top and choose **Graphics tablet**. Or
+   click it in the PC window, with the iPad connected. To draw on another
+   monitor, open **Settings** there, click **Advanced** and choose it under
+   **Map tablet to**. Connect the iPad again if it doesn't reconnect. This
+   doesn't change which monitor **Mirror** shows.
+3. Tap the bar at the top again. **Draw with** switches between **Apple
+   Pencil**, which lets you rest your hand on the iPad, and **Finger**.
    Turn on **Move without clicking** to aim with the pointer and click with your
    keyboard or mouse, as in osu!. It works with an Apple Pencil that can't hover.
-4. Set **Size**, **Horizontal position** and **Vertical position**. Each
-   corner of the marked area maps to the same corner of the selected monitor.
-   Keep **Match display proportions** on so circles stay round. Tap **Done**.
+4. Tap **Drawing area** and set **Size**, **Horizontal position** and
+   **Vertical position**. Each corner of the marked area maps to the same corner
+   of the selected monitor. Keep **Match display proportions** on so circles stay round. Tap **Done**.
 
-**Blank screen** hides the guides and controls. The active area stays in the
-same place. Tap the top edge to bring the controls back. **Reset area** returns
-the pad to its full, centered size.
+**Dim screen** turns the pad black. The drawing area stays in the same place,
+and so does the bar at the top. **Reset area** returns the pad to its full,
+centered size.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
 choose another one under **Map tablet to**. Click **Refresh displays** if the list
@@ -243,9 +244,14 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
 
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.
   **Touch and hold** to right-click. Apple Pencil works as a pen in Windows.
-- **Show the controls:** tap with **three fingers**. With **Touch
-  controls the PC** off, a single tap works. The controls have **Keyboard**, a gear button for settings
-  and **Disconnect**.
+- **Open the controls:** tap the small bar at the top of the picture, or pull
+  it down. A tap with **three fingers** works too. Slide the bar sideways if it
+  covers something. Tap beside the controls to close them.
+- **Change the screen from the iPad:** the controls switch between **Second
+  screen**, **Mirror** and **Graphics tablet**. In Second screen they also have
+  **Text size**, **Upright** and **Position**. In Mirror, **Fit** shows the whole
+  picture or fills the iPad and trims the edges. Below them are **Settings** and
+  **Disconnect**. With an older app on the PC, change the screen there.
 - **Picture:** in the PC window's **Settings**, **Automatic** picks the best for
   your Wi-Fi or cable. **Sharper** makes text crisper, best on a cable or strong
   Wi-Fi. **Smoother** makes video and games move more steadily, on an iPad whose
@@ -261,12 +267,13 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
   works as Ctrl. Change it to the Windows key with **⌘ key acts as**, under
   **Advanced** in the app's settings.
 - **Live numbers:** in the app's settings on the iPad, open **Advanced** and
-  turn on **Show live numbers** to see frame rate and connection quality.
+  turn on **Show live numbers** to see frame rate and connection quality while the
+  controls are open.
 - **Frame rate:** under **Advanced** too. **Automatic** follows the PC, up to
   what the iPad's screen can do. A number asks for that at most.
 
-The app's settings open from the gear button, in the top corner before you
-connect or in the controls while streaming.
+The app's settings open from the gear button in the top corner before you
+connect, or from **Settings** in the controls while streaming.
 
 ## Keep both apps up to date
 

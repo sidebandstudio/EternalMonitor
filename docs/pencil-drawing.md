@@ -51,8 +51,8 @@ waiting for a first frame and keeps its media receiver closed.
    tilt enabled for one of its properties.
 
 Drawing mode enables remote input, ignores fingers on the canvas, and mutes
-stream audio. Keyboard and trackpad controls remain available. The small
-drawing controls button reveals the toolbar without a three-finger gesture.
+stream audio. Keyboard and trackpad controls remain available. The bar at the
+top edge opens the controls, and leaves while you draw.
 The mode applies at the next connection. Outside drawing mode, a Pencil stroke
 also suppresses concurrent finger gestures until those fingers lift.
 

@@ -235,6 +235,22 @@ final class FakeUDPHost: @unchecked Sendable {
             Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent))))
     }
 
+    /// How this PC says its screen is, as message `seq` of the session.
+    func sendScreen(_ state: ScreenState, seq: UInt32) {
+        send(Wire.encodeControl(sessionId: 41, msgSeq: seq, message: .screenState(state)))
+    }
+
+    /// The wishes in the next message that carries any, or none after
+    /// `seconds`.
+    func wishes(within seconds: Double = 5) -> [Wish] {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            guard let (data, _, _) = receive() else { continue }
+            if case .screenAsk(let ask)? = Wire.parseControl(data)?.message { return ask.wishes }
+        }
+        return []
+    }
+
     /// The 64x64 H.264 keyframe fixture.
     static func keyframe() throws -> Data {
         guard let url = Bundle(for: FakeUDPHost.self).url(forResource: "single_idr_64x64", withExtension: "h264",

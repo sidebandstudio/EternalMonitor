@@ -8,12 +8,8 @@ final class PairingFlowTests: UITestCase {
         let host = try XCTUnwrap(environment["EM_PAIRING_HOST"])
         XCTAssertEqual(code.count, 6)
         let app = XCUIApplication()
-        // VoiceOver keeps the HUD up, so Disconnect is there from the first
-        // frame until the test acts. Otherwise the HUD hides five seconds
-        // after the stream opens, which a starved runner can miss.
-        // HUDHideTests covers the HUD hiding by itself.
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "NO",
-                               "-pictureFit", "fit", "-assumeVoiceOver", "YES"]
+                               "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
@@ -26,7 +22,7 @@ final class PairingFlowTests: UITestCase {
         XCTAssertEqual(value(of: digits), "", "a wrong code clears")
         capture("pairing-wrong-code", app: app)
         enter(code, app)
-        let connected = app.buttons["display.disconnect"].waitForExistence(timeout: 10)
+        let connected = app.controlsHandle.waitForExistence(timeout: 10)
         if !connected { capture("pairing-right-code", app: app) }
         XCTAssertTrue(connected, "The right code did not pair; the digits show \(value(of: digits)), error: \(errorText(app))")
         XCTAssertFalse(digits.exists)
@@ -35,10 +31,10 @@ final class PairingFlowTests: UITestCase {
         app.terminate()
         // A new process must obtain its token from Keychain and skip the code.
         launchCleanly(app)
-        XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
         XCTAssertFalse(digits.exists)
         capture("pairing-token-reconnect", app: app)
-        app.tapHUDControl("display.settings", until: app.navigationBars["Settings"])
+        app.tapControl("display.settings", until: app.navigationBars["Settings"])
         let forget = app.buttons["settings.forgetPairings"]
         XCTAssertTrue(app.openAdvanced(toReveal: forget))
         forget.tap()
@@ -52,7 +48,7 @@ final class PairingFlowTests: UITestCase {
     }
 
     private func disconnect(_ app: XCUIApplication) {
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
     }
 
     /// Taps the screen's own keys. A busy simulator can lose a tap, so each

@@ -107,7 +107,7 @@ final class SettingsTests: UITestCase {
     /// Over the picture too. There, nothing leads away from it.
     func testSettingsOverThePicture() {
         let app = launch("display")
-        app.tapHUDControl("display.settings", until: app.buttons["settings.done"])
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
         XCTAssertTrue(app.openAdvanced())
         XCTAssertTrue(movesIntoView(app.switches["settings.resume"]))
         XCTAssertFalse(app.buttons["settings.typeAddress"].exists)
@@ -117,7 +117,7 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(app.buttons["help.send"].waitForExistence(timeout: 10), app.debugDescription)
         capture("settings-help-stream", app)
         app.buttons["help.cancel"].tap()
-        app.tapHUDControl("display.settings", until: app.buttons["settings.done"])
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
     }
 
     func testTypeAnAddressFromSettings() {
