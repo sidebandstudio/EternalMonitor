@@ -1024,9 +1024,7 @@ pub(super) fn second_screen_size_text(matching: bool, connected: bool, on: bool)
 pub(super) fn orientation_text(matching: bool, on: bool, turns: bool) -> &'static str {
     if !matching {
         tr("Choose Match the iPad above to use this.")
-    } else if turns {
-        tr("Portrait is a tall second screen. It turns off and on for a moment.")
-    } else if on {
+    } else if on && !turns {
         tr("Portrait is a tall second screen. Used when the second screen starts again.")
     } else {
         tr("Portrait is a tall second screen, for an iPad held upright.")

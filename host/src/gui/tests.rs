@@ -887,7 +887,6 @@ fn the_second_screen_rows_say_only_what_is_true_now() {
     use super::settings_advanced::{orientation_text, second_screen_size_text};
     let waits = "when the second screen starts again";
     assert!(orientation_text(true, true, false).contains(waits));
-    assert!(orientation_text(true, true, true).contains("turns off and on"));
     for text in [
         orientation_text(true, true, true),
         orientation_text(true, false, false),
