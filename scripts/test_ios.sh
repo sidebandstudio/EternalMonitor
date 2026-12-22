@@ -81,7 +81,7 @@ PYSETTINGS
     HOST_PID=$!
     fi
     if [ "$NEED_USB" = 1 ]; then
-    python3 "$ROOT/scripts/usb_proxy.py" --control-port 19874 > "$ROOT/build/ios-usb-proxy-$STAMP.log" 2>&1 &
+    python3 "$ROOT/scripts/usb_proxy.py" --control-port 19874 --target 19879 > "$ROOT/build/ios-usb-proxy-$STAMP.log" 2>&1 &
     USB_PROXY_PID=$!
     APPDATA="$ROOT/build/ui-usb-state" ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
         ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \

@@ -58,8 +58,9 @@ final class USBStreamTests: UITestCase {
                                "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = autoconnect
         app.launchEnvironment["EM_E2E_LOG"] = "1"
-        // Where scripts/usb_proxy.py calls.
-        app.launchEnvironment["EM_USB_PORT"] = "9877"
+        // Where scripts/test_ios.sh has the PC call: 9877 may be taken by an
+        // app on another simulator.
+        app.launchEnvironment["EM_USB_PORT"] = "19879"
         launchCleanly(app)
         return app
     }
