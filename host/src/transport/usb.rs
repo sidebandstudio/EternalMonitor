@@ -1,6 +1,6 @@
 //! Device discovery and USB tunnel lifetime, independent of video pacing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -98,7 +98,9 @@ const LIST_SETTLES: Duration = Duration::from_secs(10);
 /// An iPad that answers for itself (`FEATURE_SCREEN_CONTROLS`) keeps being
 /// called instead: it holds the line without a session, says it is
 /// disconnected ([`CallWish::Quiet`]) and comes back with a tap. The user can
-/// ask for it on the PC too ([`CallWish::Connect`]).
+/// ask for it on the PC too, or take its cable out and put it back in
+/// ([`CallWish::Connect`]). A cable that was in when this launch began, or
+/// stayed in while the PC slept, asks for nothing.
 ///
 /// By the device's own serial number, because Apple's service gives a new
 /// number when it restarts. No `Debug`: the serial number stays in here.
@@ -113,8 +115,8 @@ struct Cable {
     alone: watch::Sender<bool>,
     /// The iPad on it is disconnected and answers for itself.
     quiet: bool,
-    /// The user asks for that iPad, or put its cable back in, until it
-    /// connects.
+    /// The user asks for that iPad, or took its cable out to put it back
+    /// in, until it connects.
     wanted: bool,
     /// It has yet to be told so.
     call: bool,
@@ -136,27 +138,25 @@ impl Cables {
         cable.alone.subscribe()
     }
 
-    /// Every cable that isn't one of these was pulled out.
-    fn keep(&self, serials: &HashSet<&str>) {
+    /// Every cable that isn't listed was pulled out: also one that is back
+    /// already, under a new number.
+    fn keep(&self, listed: &HashMap<u32, String>) {
         for (serial, cable) in self.0.lock().iter_mut() {
-            if !serials.contains(serial.as_str()) {
-                // The user takes a cable out and puts it back in for the
-                // iPad to connect, also one that is disconnected.
-                let again = cable.quiet || cable.wanted;
-                cable.number = None;
-                cable.free();
-                cable.wanted = again;
+            let listed = cable.number.and_then(|number| listed.get(&number));
+            if listed != Some(serial) {
+                cable.pulled_out();
             }
         }
     }
 
-    /// `ipad` has connected. One that comes over Wi-Fi may use its cable.
+    /// `ipad` has connected. One that comes over Wi-Fi may use its cable,
+    /// and one whose cable is out can still put it back in.
     pub(super) fn connected(&self, peer: PeerId, ipad: u64) {
         for cable in self.0.lock().values_mut() {
             if cable.is_at(peer) {
                 cable.ipad = Some(ipad);
             }
-            if cable.ipad == Some(ipad) {
+            if cable.ipad == Some(ipad) && cable.number.is_some() {
                 cable.free();
             }
         }
@@ -233,6 +233,14 @@ impl Cables {
 }
 
 impl Cable {
+    /// Who puts it back in wants the iPad to connect, also one that is
+    /// disconnected.
+    fn pulled_out(&mut self) {
+        self.number = None;
+        self.free();
+        self.wanted = true;
+    }
+
     /// Nothing the user did before holds for it any more.
     fn free(&mut self) {
         self.alone.send_replace(false);
@@ -713,16 +721,19 @@ fn log_closed(generation: u64, report: Option<CloseReport>) {
     );
 }
 
+/// What the cable of [`direct_endpoint`] is kept by.
+const DIRECT: &str = "direct";
+
 #[derive(Clone)]
 enum Source {
-    Direct(String),
+    Direct(String, Arc<Cables>),
     Device(Arc<Client>, u32),
 }
 
 impl Source {
     fn peer(&self) -> PeerId {
         PeerId::usb(match self {
-            Self::Direct(_) => 0,
+            Self::Direct(..) => 0,
             Self::Device(_, id) => *id,
         })
     }
@@ -730,13 +741,20 @@ impl Source {
     async fn connect(&self) -> Result<BoxedTunnel, usbmuxd::Error> {
         match self {
             Self::Device(client, id) => client.connect_device(*id, usbmuxd::APP_PORT).await,
-            Self::Direct(address) => {
+            Self::Direct(address, cables) => {
                 let socket =
                     tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(address))
                         .await
                         .map_err(|_| {
                             io::Error::new(io::ErrorKind::TimedOut, "direct USB connect timeout")
-                        })??;
+                        })?
+                        // Nobody listens: the test has its cable out.
+                        .inspect_err(|_| {
+                            if let Some(cable) = cables.0.lock().get_mut(DIRECT) {
+                                cable.pulled_out();
+                            }
+                        })?;
+                cables.plugged_in(DIRECT, 0);
                 socket.set_nodelay(true)?;
                 // A large kernel send queue would hide a stalled app and turn
                 // queued video into latency before our frame limit can act.
@@ -854,8 +872,8 @@ async fn supervise(
             stats.usb_ipads = 1;
             stats.usb_link_state = "Waiting for direct test listener".into();
         }
-        let alone = cables.plugged_in("direct", 0);
-        device_worker(Source::Direct(address), events, force_idr, alone).await;
+        let alone = cables.plugged_in(DIRECT, 0);
+        device_worker(Source::Direct(address, cables), events, force_idr, alone).await;
         return;
     }
 
@@ -1008,7 +1026,7 @@ async fn supervise_devices(
                     false
                 });
                 if available && settled.is_none_or(|settled| now >= settled) {
-                    cables.keep(&ids.values().map(String::as_str).collect());
+                    cables.keep(&ids);
                 }
                 for (id, key) in ids {
                     handles.entry(id).or_insert_with(|| {
@@ -1548,7 +1566,7 @@ mod tests {
         cables.leave_alone(wifi, 7, false);
         assert!(!cables.left_alone(None), "it has used none yet");
         cables.connected(PeerId::usb(3), 7);
-        cables.keep(&HashSet::from(["two"]));
+        cables.keep(&HashMap::from([(4, "two".into())]));
         cables.leave_alone(wifi, 7, false);
         assert!(!cables.left_alone(None), "its cable is out");
 
@@ -1591,16 +1609,137 @@ mod tests {
             "it came, then its user disconnected"
         );
         assert!(cables.left_alone(Some(7)));
+    }
 
-        // The cable out and in again is the user's too.
-        cables.keep(&HashSet::new());
+    /// An iPad on `cables` that is disconnected, at `number`.
+    fn disconnected(number: u32) -> Cables {
+        let cables = Cables::default();
+        cables.plugged_in("one", number);
+        cables.connected(PeerId::usb(number), 7);
+        assert_eq!(cables.quiet(PeerId::usb(number)), CallWish::Waiting);
+        cables
+    }
+
+    /// Who takes the cable out and puts it back in wants the iPad to
+    /// connect. It hears so until it has.
+    #[test]
+    fn a_disconnected_ipad_is_asked_for_when_its_cable_is_back() {
+        let cables = disconnected(3);
+        cables.keep(&HashMap::new());
         assert!(!cables.left_alone(None), "its cable is out");
         cables.plugged_in("one", 5);
-        assert_eq!(cables.quiet(PeerId::usb(5)), CallWish::Connect);
+        for _ in 0..2 {
+            assert_eq!(cables.quiet(PeerId::usb(5)), CallWish::Connect);
+        }
         cables.connected(PeerId::usb(5), 7);
-        cables.keep(&HashSet::new());
+        assert_eq!(cables.quiet(PeerId::usb(5)), CallWish::Waiting);
+
+        // Out and in between two looks at the list.
+        cables.keep(&HashMap::from([(6, "one".into())]));
         cables.plugged_in("one", 6);
-        assert_eq!(cables.quiet(PeerId::usb(6)), CallWish::Waiting);
+        assert_eq!(cables.quiet(PeerId::usb(6)), CallWish::Connect);
+
+        // Out before the iPad could say that it is disconnected.
+        cables.connected(PeerId::usb(6), 7);
+        cables.keep(&HashMap::new());
+        cables.plugged_in("one", 7);
+        assert_eq!(cables.quiet(PeerId::usb(7)), CallWish::Connect);
+
+        // Disconnected on Wi-Fi, where it went on without its cable.
+        let wifi = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        cables.connected(PeerId::usb(7), 7);
+        cables.keep(&HashMap::new());
+        cables.connected(wifi, 7);
+        cables.leave_alone(wifi, 7, true);
+        cables.plugged_in("one", 8);
+        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
+
+        // Another cable that comes and goes is no wish for this iPad.
+        cables.connected(PeerId::usb(8), 7);
+        cables.plugged_in("two", 9);
+        cables.keep(&HashMap::from([(8, "one".into())]));
+        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Waiting);
+    }
+
+    /// To a PC that has just started, a cable that is in was never out.
+    #[test]
+    fn a_disconnected_ipad_is_left_in_peace_when_the_pc_starts_again() {
+        disconnected(3);
+        let started = Cables::default();
+        for number in [3, 4] {
+            started.plugged_in("one", number);
+            started.keep(&HashMap::from([(number, "one".into())]));
+            let line = PeerId::usb(number);
+            assert_eq!(started.quiet(line), CallWish::Waiting);
+            assert!(started.left_alone(None), "the home page offers it");
+        }
+    }
+
+    /// After a sleep, or when Apple's service has started anew, the iPad is
+    /// missing from the list for a moment and has a new number then. Its
+    /// cable was in all the time. Later the same is a cable out and in.
+    #[tokio::test]
+    async fn a_disconnected_ipad_is_left_in_peace_when_the_pc_wakes_up() {
+        let mut service = FlakyService::start().await;
+        let stats: &'static Mutex<PipelineStats> =
+            Box::leak(Box::new(Mutex::new(PipelineStats::default())));
+        let cables = Arc::new(Cables::default());
+        let (mut poller, _opened) = Poller::start(&service, stats, Arc::clone(&cables)).await;
+        poller.poll(0).await;
+        let _ipad = service.tunnel().await;
+        assert_eq!(cables.quiet(PeerId::usb(3)), CallWish::Waiting);
+
+        // Awake again: without the iPad at first.
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(600).await;
+        service.unplugged.store(false, Ordering::SeqCst);
+        service.number.store(4, Ordering::SeqCst);
+        poller.poll(602).await;
+        let _ipad = service.tunnel().await;
+        assert_eq!(cables.quiet(PeerId::usb(4)), CallWish::Waiting);
+
+        // Apple's service was away.
+        service.failing.store(true, Ordering::SeqCst);
+        poller.poll(604).await;
+        service.failing.store(false, Ordering::SeqCst);
+        service.number.store(5, Ordering::SeqCst);
+        for secs in [606, 608, 611, 614, 617] {
+            poller.poll(secs).await;
+        }
+        let _ipad = service.tunnel().await;
+        assert_eq!(cables.quiet(PeerId::usb(5)), CallWish::Waiting);
+
+        // The cable: out for one look at the list, then for less.
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(619).await;
+        service.unplugged.store(false, Ordering::SeqCst);
+        for (secs, number) in [(621, 6), (623, 7)] {
+            service.number.store(number, Ordering::SeqCst);
+            poller.poll(secs).await;
+            let _ipad = service.tunnel().await;
+            let line = PeerId::usb(number as u32);
+            assert_eq!(cables.quiet(line), CallWish::Connect);
+            cables.connected(line, 7);
+            assert_eq!(cables.quiet(line), CallWish::Waiting);
+        }
+        poller.supervisor.abort();
+    }
+
+    /// The tests' own endpoint: its cable is out while nobody listens there.
+    #[tokio::test]
+    async fn the_direct_endpoint_has_a_cable_too() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let cables = Arc::new(Cables::default());
+        cables.plugged_in(DIRECT, 0);
+        let source = Source::Direct(address.clone(), Arc::clone(&cables));
+        source.connect().await.unwrap();
+        assert_eq!(cables.quiet(source.peer()), CallWish::Waiting);
+        drop(listener);
+        assert!(source.connect().await.is_err());
+        let _listener = tokio::net::TcpListener::bind(address).await.unwrap();
+        source.connect().await.unwrap();
+        assert_eq!(cables.quiet(source.peer()), CallWish::Connect);
     }
 
     /// Disconnect on the PC lasts on a cable: an iPad of any version takes
