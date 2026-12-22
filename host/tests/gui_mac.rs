@@ -76,6 +76,8 @@ impl Mac {
         // This test never touches the user's real settings.
         std::env::set_var("APPDATA", &dir);
         std::env::set_var("COMPUTERNAME", "Test Mac");
+        // The same pictures whether or not this Mac reduces motion.
+        std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
         let mac = Self { dir };
         mac.afresh();
         mac
