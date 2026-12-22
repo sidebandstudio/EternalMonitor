@@ -59,6 +59,11 @@ final class DuoFoldTests: UITestCase {
         connect.tap()
 
         let digits = app.descendants(matching: .any)["pairing.code"]
+        // A busy simulator can lose a tap: then the address is still there.
+        if !digits.waitForExistence(timeout: 5) && connect.exists {
+            print("The tap on Connect was lost")
+            connect.tap()
+        }
         XCTAssertTrue(digits.waitForExistence(timeout: 10), "Connect on the inner screen did not ask for the code")
         for digit in code.prefix(3) { app.buttons["pairing.key.\(digit)"].tap() }
         let typed = code.prefix(3).map(String.init).joined(separator: " ")
