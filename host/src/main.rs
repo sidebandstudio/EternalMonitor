@@ -84,9 +84,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_writer(move || memory_writer.clone())
         .with_filter(logging::MdnsDedupFilter::new());
 
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(stdout_layer)
+    let logs = tracing_subscriber::registry().with(env_filter);
+    #[cfg(feature = "browser-viewer")]
+    let logs = logs.with(tracing_subscriber::filter::filter_fn(
+        eternal_host::browser::may_log,
+    ));
+    logs.with(stdout_layer)
         .with(memory_layer)
         .with(eternal_host::diagnostics::FallbackWatch)
         .init();
@@ -251,10 +254,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.listen_on.lock() = persisted.listen_on.clone();
     let listen_addr = gui::listen_address(&persisted.listen_on, listen_port);
     {
+        let target_addr = shared.target_addr.lock().to_string();
         let mut stats = stats::PIPELINE_STATS.lock();
         stats.set_bitrate(initial_bitrate);
         stats.set_listen_addr(listen_addr);
-        stats.set_target_addr(shared.target_addr.lock().to_string());
+        stats.set_target_addr(target_addr);
         stats.set_gpu_name(gpu_info.name.clone());
         stats.set_codec_name(gpu_info.codec_display_name.clone());
     }
@@ -307,11 +311,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // Seed the wake adapter from the initial GPU detection so iPad discovery
+    // can wake the encoder card before the first session opens an encoder.
+    *shared.wake_adapter.lock() =
+        eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
+
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
 
     let mdns = discovery::advertise_service(listen_port, on_browse);
+
+    #[cfg(feature = "browser-viewer")]
+    let browser_viewer =
+        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
 
     // The quit path, once: after the window closes (or the headless loop
     // ends), or from the first-paint watcher when the user quits while the
@@ -361,6 +374,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .is_err()
             {
                 tracing::warn!("Supervisor did not shut down within 3s — forcing exit");
+            }
+
+            // The stream has said goodbye to its client; a browser has it from
+            // there. This gives the last words time to leave.
+            #[cfg(feature = "browser-viewer")]
+            if let Some(browser_viewer) = browser_viewer {
+                browser_viewer.stop(std::time::Duration::from_secs(1));
             }
 
             // Release every key and button the iPad left held, behind whatever the
@@ -428,7 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
-                let sample = stats::PIPELINE_STATS.lock();
+                let sample = stats::PIPELINE_STATS.lock().clone();
                 info!(
                     captured = sample.capture_frame_count,
                     encoded = sample.encode_frame_count,

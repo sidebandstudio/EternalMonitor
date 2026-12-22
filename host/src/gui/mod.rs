@@ -19,6 +19,7 @@
 //! `author_id`, see `widgets::automation_id`): scripts and tests find them by
 //! that id first, then by name, so the same name works in every language.
 
+mod connection_check;
 mod driver_wait;
 mod feedback_panel;
 mod fonts;
@@ -357,6 +358,9 @@ pub struct AnalyzerApp {
     update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
+    /// A restarted update waits for decoded video even after its banner is dismissed.
+    update_video: update_banner::UpdateVideo,
+    connection_check: Option<connection_check::Check>,
     /// When an iPad last had a session, for the popup's quiet period. Starts
     /// at launch: after a login start, a USB iPad connects within seconds.
     ipad_last_seen: Option<Instant>,
@@ -440,6 +444,9 @@ pub struct AnalyzerApp {
     /// Where the warnings are drawn while the window is minimised in
     /// [`sign_in::GRACE`], to see whether it would show one.
     offscreen: Option<egui::Context>,
+    /// One-shot deadline after startup to trim cold GPU/shader init pages
+    /// from the Windows working set once the first frames have painted.
+    startup_trim_at: Option<Instant>,
 }
 
 impl AnalyzerApp {
@@ -564,8 +571,10 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             update_notices,
+            update_video: update_banner::UpdateVideo::new(updates.just_installed()),
             updates,
             update_popup_open: false,
+            connection_check: None,
             ipad_last_seen: Some(popup_now()),
             popup_quiet: popup_quiet(),
             ipad_notice_dismissed: false,
@@ -623,6 +632,7 @@ impl AnalyzerApp {
             setup: crate::settings::fresh_install().then(setup::Setup::default),
             sign_in: None,
             offscreen: None,
+            startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         }
     }
 
@@ -865,7 +875,10 @@ impl AnalyzerApp {
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
-            self.prepare_stream_restart();
+            self.restart_pending = false;
+            // As the supervisor does for Restart. This one is dropped only
+            // while the stream is off.
+            crate::encoder::forget_launch_failures();
             self.control
                 .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
         } else {
@@ -1029,14 +1042,8 @@ impl AnalyzerApp {
     }
 
     fn restart_stream(&mut self) {
-        self.prepare_stream_restart();
-        self.control.request_restart();
-    }
-
-    fn prepare_stream_restart(&mut self) {
         self.restart_pending = false;
-        // The user may have updated a driver, as the fallback notice asks.
-        crate::encoder::forget_launch_failures();
+        self.control.request_restart();
     }
 
     /// The Stream page notice: move EternalMonitor onto the card the screen
@@ -1345,8 +1352,8 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &snap, &client);
-                                self.update_banner(ui, &snap, &client);
+                                self.tick_updates(ui.ctx(), &client);
+                                self.update_banner(ui, &client);
                                 self.restart_banner(ui);
                                 match self.page {
                                     Page::Stream => self.stream_page(ui, &snap, &client),
@@ -1360,6 +1367,7 @@ impl eframe::App for AnalyzerApp {
         if self.show_qr_modal {
             self.draw_qr_modal(&ctx, &snap);
         }
+        self.draw_connection_check(&ctx, &snap, &client);
         self.draw_setup(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
@@ -1394,7 +1402,7 @@ impl eframe::App for AnalyzerApp {
         #[cfg(windows)]
         self.tray_controls(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
-            self.tick_updates(ctx, &StatsSnapshot::take(), &client);
+            self.tick_updates(ctx, &client);
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
@@ -1408,6 +1416,10 @@ impl eframe::App for AnalyzerApp {
         if gpu_switch != self.saved_gpu_switch {
             self.saved_gpu_switch = gpu_switch;
             self.persist_settings();
+        }
+        if self.startup_trim_at.is_some_and(|at| Instant::now() >= at) {
+            self.startup_trim_at = None;
+            trim_working_set();
         }
         self.sign_in_logic(ctx);
     }
@@ -1515,7 +1527,7 @@ impl AnalyzerApp {
         };
         let mut shown = false;
         let output = offscreen.run_ui(input, |ui| {
-            self.update_banner(ui, &snap, &client);
+            self.update_banner(ui, &client);
             self.restart_banner(ui);
             self.notices(ui, &snap, &client);
             shown = widgets::warning_shown(ui.ctx());
@@ -2156,6 +2168,18 @@ pub fn quitting_from_outside() {
     remove_icons();
     renderer::abandon();
 }
+
+#[cfg(windows)]
+pub(in crate::gui) fn trim_working_set() {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
+#[cfg(not(windows))]
+pub(in crate::gui) fn trim_working_set() {}
 
 /// Removes the tray and update icons from the thread that is quitting: the
 /// window's own thread may be stuck in the graphics driver.

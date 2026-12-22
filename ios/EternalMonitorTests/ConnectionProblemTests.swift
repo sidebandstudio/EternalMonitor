@@ -43,10 +43,13 @@ final class ConnectionProblemTests: XCTestCase {
     }
 
     /// PCs on 0.3.1 and 0.3.2 answer but send no picture in Second screen
-    /// mode. The card says to mirror, naming the choice as both versions do.
+    /// mode. Keep both names for the workaround. A timeout alone doesn't
+    /// establish which mode the PC was using.
     func testNoPictureSaysToMirrorTheScreen() {
         let detail = ConnectionProblem.noPicture.detail
-        XCTAssertTrue(detail.hasPrefix("The PC's second screen didn't start."), detail)
+        XCTAssertTrue(detail.hasPrefix("Open Stream in EternalMonitor on your PC."), detail)
+        XCTAssertTrue(detail.contains("If you're using Second screen"), detail)
+        XCTAssertTrue(detail.contains("already mirroring, click Restart on the Stream page"), detail)
         XCTAssertTrue(detail.contains("choose Mirror my screen") && detail.contains("Main display (mirror)"), detail)
         XCTAssertTrue(detail.contains("try again"), detail)
         XCTAssertEqual(ConnectionProblem.noPicture.actions, [.retry])

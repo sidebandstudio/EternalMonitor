@@ -363,6 +363,7 @@ mod imp {
         }
         let _ = ShowWindow(hwnd, SW_HIDE);
         renderer::pause_present_proof();
+        crate::gui::trim_working_set();
     }
 
     /// Menus are dark whatever the Windows app mode, like the window.

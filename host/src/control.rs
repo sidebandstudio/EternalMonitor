@@ -119,6 +119,9 @@ pub struct SharedControl {
     /// Wakes the transport to send a goodbye the PC going down left, and
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
+    /// The links of browsers viewing this PC (`transport::browser`).
+    #[cfg(feature = "browser-viewer")]
+    pub browsers: Arc<crate::transport::browser::BrowserLinks>,
     /// Desktop-space rectangle of the output currently being captured, set by
     /// the capture stage at (re)init. The input relay maps the client's
     /// normalized touch coordinates onto this rect. `None` until the first
@@ -258,6 +261,8 @@ impl SharedControl {
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            #[cfg(feature = "browser-viewer")]
+            browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
             input: Arc::default(),
             hevc_enabled: Arc::new(AtomicBool::new(false)),
@@ -491,16 +496,17 @@ mod tests {
                 !shared.client_draws_pointer(),
                 "not before it holds the image"
             );
-            shared
-                .pointer
-                .set_shape(crate::capture::pointer::PointerImage {
+            shared.pointer.set_shape(
+                crate::supervisor::Publisher::live(&shared),
+                crate::capture::pointer::PointerImage {
                     source_type: 2,
                     flags: 0,
                     width: 1,
                     height: 1,
                     hot: (0, 0),
                     bytes: vec![nonce as u8; 4],
-                });
+                },
+            );
             let current = shared.pointer.latest().0.unwrap().id;
             shared.note_pointer_report(current + 1);
             assert!(!shared.client_draws_pointer(), "another image");

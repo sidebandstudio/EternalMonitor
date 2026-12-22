@@ -5,6 +5,84 @@ final class ConnectScreenTests: UITestCase {
         continueAfterFailure = false
     }
 
+    func testRecoveryCardsMatchTheEvidence() {
+        for (mode, title, action) in [
+            ("error-visible", "We found your PC, but it didn't answer", "connect.retry"),
+            ("error-network", "Check the network first", "connect.recoveryQR"),
+            ("error-wifi-off", "Your iPad is offline", "connect.retry"),
+            ("error-no-picture", "Your PC answered, but no picture arrived", "connect.retry")
+        ] {
+            let app = XCUIApplication()
+            app.launchEnvironment["EM_UI_PREVIEW"] = mode
+            app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+            app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
+            launchCleanly(app)
+            let heading = app.staticTexts["connect.problemTitle"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 12))
+            XCTAssertEqual(heading.label, title)
+            XCTAssertTrue(app.buttons[action].isHittable)
+            XCTAssertEqual(app.buttons["connect.qr"].exists, mode != "error-network")
+            XCTAssertTrue(app.buttons["connect.button"].exists)
+            XCTAssertTrue(app.buttons["connect.reportProblem"].exists)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = mode
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.terminate()
+        }
+    }
+
+    func testSavedAddressContainingAPortIsSplit() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "recent"
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "studio.local:9888", "-lastPort", "9876"]
+        launchCleanly(app)
+        let host = app.textFields["connect.host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 12))
+        XCTAssertEqual(host.value as? String, "studio.local")
+        XCTAssertEqual(app.textFields["connect.port"].value as? String, "9888")
+        XCTAssertTrue(app.buttons["connect.button"].isEnabled)
+    }
+
+    func testCustomPortIsKeptUntilTheUserChooses() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "recent"
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "studio.local:9888", "-lastPort", "9955"]
+        launchCleanly(app)
+        let keep = app.buttons["Keep 9955"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Use 9888"].exists)
+        XCTAssertFalse(app.buttons["connect.button"].isEnabled)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "port-choice"
+        shot.lifetime = .keepAlways
+        add(shot)
+        keep.tap()
+        XCTAssertEqual(app.textFields["connect.host"].value as? String, "studio.local")
+        XCTAssertEqual(app.textFields["connect.port"].value as? String, "9955")
+        XCTAssertTrue(app.buttons["connect.button"].isEnabled)
+        XCTAssertFalse(keep.exists)
+    }
+
+    func testResumePausedCableFromTheConnectScreen() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "usb-paused"
+        app.launchEnvironment["EM_USB_PORT"] = "0"
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-checkForUpdates", "<false/>"]
+        launchCleanly(app)
+        let resume = app.buttons["connect.usb"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 12))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "resume-usb"
+        shot.lifetime = .keepAlways
+        add(shot)
+        resume.tap()
+        let listening = NSPredicate(format: "label == %@", "Plug this iPad into your PC. Keep Apple Devices open on the PC.")
+        expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
+        waitForExpectations(timeout: 5)
+        XCTAssertFalse(resume.exists)
+    }
+
     func testConnectControls() {
         let app = XCUIApplication()
         // No long session yet, a card that was never closed and no update
@@ -67,6 +145,8 @@ final class ConnectScreenTests: UITestCase {
     func testAnOldPCsCardNamesThePCAndCloses() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
+        // An empty address disables Connect regardless of the update notice.
+        app.launchArguments += ["-lastHost", "studio.local", "-lastPort", "9876"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "old-pc"
         app.launchEnvironment["EM_USB_PORT"] = "0"
         launchCleanly(app)
@@ -176,7 +256,7 @@ final class ConnectScreenTests: UITestCase {
     /// being read as a numeric address that never answers.
     func testPairingCodeAsAddressIsExplainedAtOnce() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "390756", "-lastPort", "9876"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "390 756", "-lastPort", "9876"]
         launchCleanly(app)
         XCTAssertTrue(app.buttons["connect.button"].waitForExistence(timeout: 10))
         app.buttons["connect.button"].tap()

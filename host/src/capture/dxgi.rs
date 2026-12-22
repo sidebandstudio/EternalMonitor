@@ -27,7 +27,7 @@ use super::{
 use crate::control::{CaptureTarget, SharedControl};
 use crate::gpu_preference::Outcome;
 use crate::stall::{Call, Stall};
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
@@ -130,30 +130,97 @@ pub(super) fn list_outputs(factory: &IDXGIFactory1, _: Judged) -> (Vec<Listed>, 
     (outputs, adapter_index)
 }
 
+const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
+
+enum ActiveExit {
+    Stop,
+    Idle,
+}
+
 /// Enumerate adapters, select the output to duplicate, create duplication,
-/// and pull frames at the target fps. Runs on a blocking thread — never call from async context.
+/// and pull frames at the target fps. Waits without allocating D3D11/DXGI
+/// resources while no iPad is connected, and releases them after an idle
+/// grace once the iPad leaves. Runs on a blocking thread — never call from async context.
 pub fn run_capture_loop(
     slot: &FrameSlot,
     shared: SharedControl,
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Capture the target once for this generation so an idle teardown/reopen
+    // never silently switches to a pending Settings change without a restart.
+    let requested_target = shared.capture_target.lock().clone();
+    // Reconcile once before the idle wait so a stuck second screen is cleaned
+    // up without waiting for an iPad to connect.
+    if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
+        return Ok(());
+    }
+    loop {
+        while super::capture_is_current(&shared, generation)
+            && !client_connected(&shared)
+            && shared.vdd_output.lock().is_none()
+        {
+            idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !super::capture_is_current(&shared, generation) {
+            return Ok(());
+        }
+        match run_active_capture_loop(
+            slot,
+            shared.clone(),
+            generation,
+            frame_number,
+            &requested_target,
+        )? {
+            ActiveExit::Stop => return Ok(()),
+            ActiveExit::Idle => {
+                info!("Released idle DXGI capture device (no client connected)");
+            }
+        }
+    }
+}
+
+fn run_active_capture_loop(
+    slot: &FrameSlot,
+    shared: SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+    requested_target: &CaptureTarget,
+) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
+    let publisher = Publisher::new(&shared, generation);
     // The capture adapter FOLLOWS the chosen output (which may differ from the
     // encoder-detection adapter on a multi-GPU system); the encoder stays vendor-based
     // and independent.
-    let requested_target = shared.capture_target.lock().clone();
     // Turn the virtual display on/off to match the request before enumerating, so the
     // managed virtual output only exists while we're capturing it (and only while an iPad
     // is connected).
-    let Some(target) = reconcile_virtual_display(&requested_target, &shared, generation) else {
-        return Ok(());
+    let Some(target) = reconcile_virtual_display(requested_target, publisher) else {
+        return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
         if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    if !client_connected(&shared) && !second_screen {
+        // Wait without allocating D3D11/DXGI or waking the encoder while the
+        // virtual display finishes turning off in the background.
+        while super::capture_is_current(&shared, generation)
+            && !client_connected(&shared)
+            && shared.vdd_output.lock().is_some()
+        {
+            idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !super::capture_is_current(&shared, generation) {
+            return Ok(ActiveExit::Stop);
+        }
+        if !client_connected(&shared) {
+            return Ok(ActiveExit::Idle);
+        }
+    }
     // DXGI factories snapshot adapters at creation. Enable the driver first,
     // then enumerate and open the chosen output from the same fresh factory.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
-    let (listed, adapters) = super::listing::listed(&shared, &factory);
+    let (listed, adapters) = super::listing::listed(publisher, &factory);
     let outputs: Vec<OutputInfo> = listed.iter().map(|listed| listed.info.clone()).collect();
     for o in &outputs {
         info!(
@@ -211,11 +278,10 @@ pub fn run_capture_loop(
             id: adapter_id(desc),
             name: adapter_name.clone(),
         });
-    {
-        let mut stats = PIPELINE_STATS.lock();
+    publisher.publish(|stats| {
         stats.set_gpu_name(adapter_name.clone());
         stats.set_capture_display(capture_label);
-    }
+    });
 
     // --- Create D3D11 device on the selected adapter ---
     let device = {
@@ -236,11 +302,17 @@ pub fn run_capture_loop(
         duplicate_output(&output1, &device, super::hold_watchdog(&shared, generation))?
             .inspect_err(|error| {
                 if error.code() == DXGI_ERROR_UNSUPPORTED {
-                    check_gpu(&output1, &shared, mirror_card.as_ref().map(|card| card.id));
+                    let card = mirror_card.as_ref().map(|card| card.id);
+                    check_gpu(&output1, &shared, generation, card);
                 }
             })
             .map_err(blocked_or_error)?
     });
+    if !super::capture_is_current(&shared, generation) {
+        // Let go of the display at once: Windows allows one duplication of
+        // it, and the next pipeline wants it.
+        return Ok(ActiveExit::Stop);
+    }
     info!("Desktop duplication active");
     note_gpu_outcome(&shared, Outcome::Worked);
     if !second_screen {
@@ -273,7 +345,7 @@ pub fn run_capture_loop(
     );
     if second_screen {
         // The size the second screen is at, for the app; a resize updates it.
-        super::note_vdd_size(&shared, &chosen.device_name, (frame_width, frame_height));
+        super::note_vdd_size(publisher, &chosen.device_name, (frame_width, frame_height));
     }
     if frame_width == 0 || frame_height == 0 {
         return Err(format!(
@@ -287,7 +359,7 @@ pub fn run_capture_loop(
     // (not ModeDesc) is authoritative — under DPI virtualization the two can
     // differ, and injected coordinates live in desktop space. On a turned
     // screen both are the upright desktop's size (measured on an RTX 5080).
-    publish_capture_geometry(&output1, &shared);
+    publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
     let mut staging_texture: ID3D11Texture2D = unsafe {
@@ -325,6 +397,7 @@ pub fn run_capture_loop(
     let mut recovery = LossRecovery::default();
     let mut resumed = false;
     let mut idle = IdleGate::new();
+    let mut idle_since: Option<Instant> = None;
     let mut picture = Picture::default();
     let mut start_picture = StartPicture::new(Instant::now());
     // ACCESS_LOST from a call after the acquire (ReleaseFrame, the staging
@@ -343,23 +416,23 @@ pub fn run_capture_loop(
     } else {
         crate::vdd_settings::DriverCursor::Unknown
     };
-    shared
-        .pointer
-        .set_withheld(second_screen && driver == crate::vdd_settings::DriverCursor::Unknown);
+    let withheld = second_screen && driver == crate::vdd_settings::DriverCursor::Unknown;
     let place_of = |cursor: &CursorState| pointer_place(second_screen, driver, cursor.size());
     let mut place;
-    {
-        // The feed outlives this capture: a position from the output
-        // captured before (the mirror a second screen starts from) would be
-        // drawn on this one until Desktop Duplication reports its own,
-        // which it does once the pointer is on this output.
-        shared.pointer.set_position(super::pointer::Position {
+    shared.pointer.set_withheld(publisher, withheld);
+    // The feed outlives this capture: a position from the output captured
+    // before (the mirror a second screen starts from) would be drawn on this
+    // one until Desktop Duplication reports its own, which it does once the
+    // pointer is on this output.
+    shared.pointer.set_position(
+        publisher,
+        super::pointer::Position {
             visible: false,
             x: 0,
             y: 0,
             host_time_us: crate::clock::host_now_us(),
-        });
-    }
+        },
+    );
 
     loop {
         if !shared.running.load(Ordering::SeqCst)
@@ -381,6 +454,15 @@ pub fn run_capture_loop(
                     chosen.device_name
                 ),
             }));
+        }
+
+        if client_connected(&shared) {
+            idle_since = None;
+        } else {
+            let since = *idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= IDLE_TEARDOWN_DELAY && shared.vdd_output.lock().is_none() {
+                return Ok(ActiveExit::Idle);
+            }
         }
 
         let wait = idle.wait_before_acquire(client_connected(&shared), Instant::now());
@@ -448,7 +530,7 @@ pub fn run_capture_loop(
                     if client_connected(&shared) {
                         resend_last_frame(
                             slot,
-                            &shared,
+                            publisher,
                             frame_number,
                             &mut last_send,
                             &last_frame,
@@ -474,11 +556,10 @@ pub fn run_capture_loop(
                 picture.cached();
                 let now = Instant::now();
                 if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
+                    if !super::note_frame(publisher, (frame_width, frame_height)) {
+                        return Ok(ActiveExit::Stop);
+                    }
                     *frame_number += 1;
-                    PIPELINE_STATS
-                        .lock()
-                        .record_capture(frame_width, frame_height);
-                    heartbeat(&shared.hb_capture_frame_ms);
                     slot.publish(RawFrame {
                         frame_number: *frame_number,
                         timestamp: now,
@@ -529,7 +610,7 @@ pub fn run_capture_loop(
                 resumed = false;
             }
             if !resumed {
-                note_capture_resumed(&shared);
+                note_capture_resumed(publisher);
                 resumed = true;
             }
         }
@@ -556,7 +637,7 @@ pub fn run_capture_loop(
                         cursor.hot,
                         &cursor.shape,
                     ) {
-                        shared.pointer.set_shape(image);
+                        shared.pointer.set_shape(publisher, image);
                     }
                 }
                 if frame_info.LastMouseUpdateTime != 0 || new_shape {
@@ -565,13 +646,14 @@ pub fn run_capture_loop(
                         cursor_x = frame_info.PointerPosition.Position.x;
                         cursor_y = frame_info.PointerPosition.Position.y;
                     }
-                    shared.pointer.set_position(super::pointer::Position {
+                    let position = super::pointer::Position {
                         // Only a pointer Windows keeps apart is shown apart.
                         visible: cursor_visible && place == PointerPlace::Apart,
                         x: cursor_x,
                         y: cursor_y,
                         host_time_us: crate::clock::host_now_us(),
-                    });
+                    };
+                    shared.pointer.set_position(publisher, position);
                 }
 
                 // --- Get dirty rect count ---
@@ -634,7 +716,7 @@ pub fn run_capture_loop(
                         {
                             resend_last_frame(
                                 slot,
-                                &shared,
+                                publisher,
                                 frame_number,
                                 &mut last_send,
                                 &last_frame,
@@ -671,7 +753,7 @@ pub fn run_capture_loop(
                         picture.resized();
                         start_picture.duplicated(Instant::now());
                         if second_screen {
-                            super::note_vdd_size(&shared, &chosen.device_name, upright);
+                            super::note_vdd_size(publisher, &chosen.device_name, upright);
                         }
                         staging_texture = unsafe {
                             let mut tex = None;
@@ -761,11 +843,9 @@ pub fn run_capture_loop(
                 if let Some(data) = frame_data {
                     picture.cached();
                     if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
-                        PIPELINE_STATS
-                            .lock()
-                            .record_capture(frame_width, frame_height);
-                        heartbeat(&shared.hb_capture_frame_ms);
-
+                        if !super::note_frame(publisher, (frame_width, frame_height)) {
+                            return Ok(ActiveExit::Stop);
+                        }
                         slot.publish(RawFrame {
                             frame_number: *frame_number,
                             timestamp: now,
@@ -775,7 +855,7 @@ pub fn run_capture_loop(
                             cached: false,
                         });
                         last_send = now;
-                    } else {
+                    } else if super::capture_is_current(&shared, generation) {
                         idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
                     }
                     // The displaced spare (if any) plus last_frame keep at most
@@ -810,7 +890,7 @@ pub fn run_capture_loop(
                 {
                     resend_last_frame(
                         slot,
-                        &shared,
+                        publisher,
                         frame_number,
                         &mut last_send,
                         &last_frame,
@@ -849,11 +929,11 @@ pub fn run_capture_loop(
                 let allowed = keepalive_allowed(picture.real(), second_screen);
                 let dims = (frame_width, frame_height);
                 let call = super::second_screen::driver_call(&shared, generation);
-                let moved = target_moved(&shared, &output1, &chosen, &target, false, || {
+                let moved = target_moved(publisher, &output1, &chosen, &target, false, || {
                     if crate::supervisor::generation_is_current(generation) {
                         keep_picture_alive(
                             slot,
-                            &shared,
+                            publisher,
                             frame_number,
                             &mut last_send,
                             &last_frame,
@@ -901,12 +981,12 @@ pub fn run_capture_loop(
                         if !shared.running.load(Ordering::SeqCst)
                             || !crate::supervisor::generation_is_current(generation)
                         {
-                            return Ok(());
+                            return Ok(ActiveExit::Stop);
                         }
                         warn_if_overdue(&mut recovery);
                         keep_picture_alive(
                             slot,
-                            &shared,
+                            publisher,
                             frame_number,
                             &mut last_send,
                             &last_frame,
@@ -927,7 +1007,7 @@ pub fn run_capture_loop(
                         warn_if_overdue(&mut recovery);
                         keep_picture_alive(
                             slot,
-                            &shared,
+                            publisher,
                             frame_number,
                             &mut last_send,
                             &last_frame,
@@ -972,18 +1052,18 @@ pub fn run_capture_loop(
                             }
                             // Tell the GUI why while the retries continue.
                             if let Some(block) = CaptureBlock::from_hresult(last_code.0) {
-                                super::recovery::note_capture_blocked(&shared, block);
+                                super::recovery::note_capture_blocked(publisher, block);
                             }
                             // The output may be gone: look at the whole layout.
                             let allowed = keepalive_allowed(picture.real(), second_screen);
                             let dims = (frame_width, frame_height);
                             let call = super::second_screen::driver_call(&shared, generation);
                             let moved =
-                                target_moved(&shared, &output1, &chosen, &target, true, || {
+                                target_moved(publisher, &output1, &chosen, &target, true, || {
                                     if crate::supervisor::generation_is_current(generation) {
                                         keep_picture_alive(
                                             slot,
-                                            &shared,
+                                            publisher,
                                             frame_number,
                                             &mut last_send,
                                             &last_frame,
@@ -1030,7 +1110,7 @@ pub fn run_capture_loop(
                     start_picture.duplicated(Instant::now());
                     if second_screen {
                         // The size the app shows; nothing else is done.
-                        super::note_vdd_size(&shared, &chosen.device_name, (new_w, new_h));
+                        super::note_vdd_size(publisher, &chosen.device_name, (new_w, new_h));
                     }
                     staging_texture = unsafe {
                         let mut tex = None;
@@ -1044,7 +1124,7 @@ pub fn run_capture_loop(
                 }
                 // A resolution/topology change usually moves the output's
                 // desktop rect too — keep the input mapping in sync.
-                publish_capture_geometry(&output1, &shared);
+                publish_capture_geometry(&output1, publisher);
                 continue;
             }
             Err(e) => {
@@ -1065,7 +1145,7 @@ pub fn run_capture_loop(
         }
     }
 
-    Ok(())
+    Ok(ActiveExit::Stop)
 }
 
 /// D3D11CreateDevice under its time limit; see [`crate::stall`].
@@ -1116,16 +1196,17 @@ fn duplicate_output(
 /// frame (and any pending IDR) while the desktop itself delivers none.
 fn resend_last_frame(
     slot: &FrameSlot,
-    shared: &SharedControl,
+    publisher: Publisher,
     frame_number: &mut u64,
     last_send: &mut Instant,
     last_frame: &Arc<Vec<u8>>,
     (width, height): (u32, u32),
 ) {
+    if !super::note_frame(publisher, (width, height)) {
+        return;
+    }
     *frame_number += 1;
     let now = Instant::now();
-    PIPELINE_STATS.lock().record_capture(width, height);
-    heartbeat(&shared.hb_capture_frame_ms);
     slot.publish(RawFrame {
         frame_number: *frame_number,
         timestamp: now,
@@ -1143,6 +1224,7 @@ fn resend_last_frame(
 fn check_gpu(
     output: &IDXGIOutput1,
     shared: &SharedControl,
+    generation: u64,
     mirror_card: Option<crate::gpu_preference::AdapterId>,
 ) {
     note_gpu_outcome(shared, Outcome::StillUnsupported);
@@ -1150,7 +1232,11 @@ fn check_gpu(
         return;
     };
     let screen = utf16_to_string(&desc.DeviceName);
-    super::note_gpu_refused(shared, &screen, crate::gpu_preference::facts(), mirror_card);
+    let facts = crate::gpu_preference::facts();
+    // Read from Windows: the stream this refusal is about may be over.
+    if super::capture_is_current(shared, generation) {
+        super::note_gpu_refused(shared, &screen, facts, mirror_card);
+    }
 }
 
 /// An adapter's LUID, as the graphics card checks compare it.
@@ -1212,7 +1298,7 @@ fn access_lost_or(
 /// listing without it as it was, is a detach for a second screen's proof
 /// (see [`super::second_screen::note_detached`]).
 fn target_moved(
-    shared: &SharedControl,
+    publisher: Publisher,
     output: &IDXGIOutput1,
     chosen: &OutputInfo,
     target: &CaptureTarget,
@@ -1234,13 +1320,18 @@ fn target_moved(
         if same.unwrap_or(true) {
             return false;
         }
-        super::second_screen::note_detached(shared);
+        super::second_screen::note_detached(publisher);
     }
-    let (shared, target, chosen) = (shared.clone(), target.clone(), chosen.clone());
+    let (shared, generation) = (publisher.shared.clone(), publisher.generation);
+    let (target, chosen) = (target.clone(), chosen.clone());
     let started = Instant::now();
     let moved = crate::stall::run(
         Call::ListOutputs,
-        move || super::target_moved(&super::listing::outputs(&shared), &target, &chosen),
+        move || {
+            let publisher = Publisher::new(&shared, generation);
+            let outputs = super::listing::outputs_for(publisher);
+            super::target_moved(&outputs, &target, &chosen)
+        },
         progress,
     )
     .unwrap_or(false);
@@ -1269,7 +1360,7 @@ fn moved_away(chosen: &OutputInfo) -> Box<dyn std::error::Error + Send + Sync> {
 /// would otherwise go without one (see [`recovery_poll`]), if `allowed`.
 fn keep_picture_alive(
     slot: &FrameSlot,
-    shared: &SharedControl,
+    publisher: Publisher,
     frame_number: &mut u64,
     last_send: &mut Instant,
     last_frame: &Arc<Vec<u8>>,
@@ -1277,8 +1368,8 @@ fn keep_picture_alive(
     allowed: bool,
 ) {
     let now_ms = crate::clock::host_now_us() / 1000;
-    if recovery_poll(shared, now_ms, last_send.elapsed()) && allowed {
-        resend_last_frame(slot, shared, frame_number, last_send, last_frame, dims);
+    if recovery_poll(publisher.shared, now_ms, last_send.elapsed()) && allowed {
+        resend_last_frame(slot, publisher, frame_number, last_send, last_frame, dims);
     }
 }
 
@@ -1306,15 +1397,17 @@ fn unavailable_or_error(
 /// out so the capture loop can recreate it after a mid-stream resolution change.
 /// Push the captured output's desktop-space rect into shared state so the
 /// input relay maps the client's normalized touches onto the right monitor.
-fn publish_capture_geometry(output: &IDXGIOutput1, shared: &SharedControl) {
+fn publish_capture_geometry(output: &IDXGIOutput1, publisher: Publisher) {
     if let Ok(desc) = unsafe { output.GetDesc() } {
         let r = desc.DesktopCoordinates;
-        *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
+        let geometry = crate::input::CaptureGeometry {
             left: r.left,
             top: r.top,
             width: (r.right - r.left).max(1) as u32,
             height: (r.bottom - r.top).max(1) as u32,
-        });
+        };
+        let mut current = publisher.shared.capture_geometry.lock();
+        publisher.publish(|_| *current = Some(geometry));
     }
 }
 
@@ -1706,7 +1799,7 @@ mod tests {
     fn the_screen_is_read_through_gdi_only_at_its_own_size() {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.expect("DXGI factory");
         let shared = SharedControl::new(0, 8_000_000);
-        let (listed, _) = super::super::listing::listed(&shared, &factory);
+        let (listed, _) = super::super::listing::listed(Publisher::live(&shared), &factory);
         let Some(primary) = listed.into_iter().find(|listed| listed.info.is_primary) else {
             eprintln!("skipping: no display output is listed in this session");
             return;
@@ -1806,7 +1899,7 @@ mod tests {
         let only = std::env::var("ETERNAL_ROTATION_ONLY").ok();
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.expect("DXGI factory");
         let shared = SharedControl::new(0, 8_000_000);
-        let (listed, _) = super::super::listing::listed(&shared, &factory);
+        let (listed, _) = super::super::listing::listed(Publisher::live(&shared), &factory);
         if listed.is_empty() && only.is_none() {
             eprintln!("skipping: no display output is listed in this session");
             return;

@@ -32,6 +32,23 @@ final class UpdateBannerTests: UITestCase {
         add(screenshot)
     }
 
+    func testStoreSettingsPointToTheAppStoreEvenWithATestFlightManifest() {
+        let app = XCUIApplication()
+        app.launchEnvironment["EM_DISTRIBUTION"] = "AppStore"
+        app.launchEnvironment["EM_UPDATE_MANIFEST"] = manifest
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "YES"]
+        launchCleanly(app)
+        let settings = app.buttons["settings.button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 12))
+        settings.tap()
+        let store = app.buttons["settings.openAppStore"]
+        for _ in 0..<4 where !store.isHittable { app.swipeUp() }
+        XCTAssertTrue(store.isHittable)
+        XCTAssertFalse(app.buttons["settings.openTestFlight"].exists)
+        XCTAssertFalse(app.buttons["update.openTestFlight"].exists)
+        attach(app, "store-settings")
+    }
+
     func testBannerAndSettingsRowOpenTestFlight() {
         let app = launch(manifest: manifest)
         let banner = app.otherElements["update.banner"]

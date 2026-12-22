@@ -220,3 +220,24 @@ drawing, which no rule overrides.
 The PC saves the manifest's values in `remote-config.json` after each check
 and applies them at the next launch for up to 14 days; with automatic
 checks off, or offline for longer, it returns to the defaults.
+
+## Optional Beta suggestions
+
+The Windows connection check looks up [beta-fixes.json](beta-fixes.json)
+only after the user clicks **Check for a fix**. It requests the same static
+file for every issue. The request does not include a support ID, version
+or diagnosis. Each entry in the schema 1 `fixes` array has three fields.
+
+| Field | Meaning |
+| --- | --- |
+| `issue` | One observed condition. The UI currently looks up `second_screen_tasks`, `second_screen` or `usb_service`. |
+| `affected` | Exact Windows app versions for which the fix is relevant. |
+| `beta` | The new Windows Beta version containing the change. |
+
+Add a mapping only when the change is in the published Beta. Remove it
+when the fix ships to all affected builds. The client requires a newer
+Beta and an exact match with the currently published, signed Beta manifest.
+A stale entry therefore disappears when the Beta advances. An empty
+`fixes` array is valid. The file cannot supply a link or installer.
+**View Beta** opens the existing GitHub Beta page. The user must still
+choose a download and the update channel stays unchanged.

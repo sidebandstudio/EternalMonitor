@@ -1,6 +1,8 @@
 pub mod abr;
 pub mod apple_usb;
 mod audio;
+#[cfg(feature = "browser-viewer")]
+pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
@@ -255,6 +257,41 @@ pub(crate) fn test_stream_config(
     .stream_config()
 }
 
+/// Connects an iPad that decodes H.265 to `shared`'s session.
+#[cfg(test)]
+pub(crate) fn test_hevc_session(shared: &SharedControl) {
+    use eternal_wire::v2::control::{Hello2, CAP_DECODE_H264, CAP_DECODE_HEVC};
+    shared.pairing.lock().required = false;
+    let hello = ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 1,
+        listen_port: 50_000,
+        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        feature_caps: 0,
+        screen_px_w: 1920,
+        screen_px_h: 1080,
+        screen_pt_w: 960,
+        screen_pt_h: 540,
+        refresh_hz: 60,
+        device_name: "H.265 test".into(),
+        device_id: 0,
+        preferred_fps: 0,
+        auth_token: [0; 16],
+        pairing_code: 0,
+    });
+    let config = SharedConfigSource {
+        shared,
+        stream_epoch: 1,
+        pen_available: false,
+        listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+    };
+    let peer = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 50_000)));
+    let mut session = shared.session.lock();
+    session.handle_control(peer, 0, hello, &config, Instant::now());
+    assert!(session.client_supports_hevc());
+}
+
 impl ConfigSource for SharedConfigSource<'_> {
     fn pairing(&self) -> Option<&parking_lot::Mutex<crate::pairing::Pairing>> {
         Some(&self.shared.pairing)
@@ -464,10 +501,9 @@ pub async fn start_sender(
     // that came back shows its address. Resolved before locking: the stats
     // lock is shared with every pipeline thread.
     let shown = crate::gui::shown_address(bind_ip, listen_port);
+    let target_addr = shared.target_addr.lock().to_string();
     PIPELINE_STATS.lock().set_listen_addr(shown);
-    PIPELINE_STATS
-        .lock()
-        .set_target_addr(shared.target_addr.lock().to_string());
+    PIPELINE_STATS.lock().set_target_addr(target_addr);
 
     let input = if shared.tablet_mode {
         shared.input.begin_tablet()
@@ -540,6 +576,8 @@ pub async fn start_sender(
     let pacing_clock = PacingClock::new()?;
 
     let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+    #[cfg(feature = "browser-viewer")]
+    links.serve_browsers(&shared.browsers);
     if resume_session(&shared, &mut state.abr) {
         debug!("Dropped a goodbye left while the stream was stopped");
     }
@@ -765,6 +803,36 @@ pub async fn start_sender(
                     shared.session.lock().note_keyframe_sent(session_id, stream_epoch, frame_seq);
                 }
 
+                // A browser takes the picture whole: its own packets are
+                // made, paced and repaired past the link.
+                #[cfg(feature = "browser-viewer")]
+                if matches!(target_addr.link, LinkId::Browser { .. }) {
+                    // One jitter sample a picture, as browsers take them.
+                    state.abr.note_udp_fragment_sent(
+                        stream_epoch, frame_seq, capture_ts_us, crate::clock::host_now_us(),
+                        1, Duration::ZERO,
+                    );
+                    let total_bytes = payload.len();
+                    let picture = browser::AccessUnit {
+                        session_id,
+                        stream_epoch,
+                        frame_seq,
+                        is_keyframe: nal.is_keyframe,
+                        captured: nal.timestamp,
+                        data: nal.data,
+                    };
+                    if let Err(error) = links.send_picture(target_addr, picture) {
+                        log_send_failed(target_addr.link, &error);
+                    }
+                    PIPELINE_STATS.lock().record_transport(
+                        total_bytes as u64,
+                        1,
+                        nal.encode_duration_us as f64 / 1000.0,
+                        target_addr.to_string(),
+                    );
+                    continue;
+                }
+
                 let mut send_failed = false;
                 let keep_for_repair = shared.session.lock().client_supports_nack();
                 let mut stored = Vec::with_capacity(frag_count_usize);
@@ -917,8 +985,9 @@ pub async fn start_sender(
 }
 
 /// The UDP socket iPads send HELLO2 to and the stream is sent from, bound
-/// to `bind_addr`. The standby responder binds it the same way.
-fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+/// to `bind_addr`. The standby responder binds it the same way, and the
+/// browser viewer its browsers' own.
+pub(crate) fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)?;
     // A 4 MiB send buffer lets the kernel absorb whatever the pacer's
     // hard budget doesn't smooth (best effort — some platforms clamp it).
@@ -1001,6 +1070,7 @@ fn log_send_failed(link: LinkId, error: &std::io::Error) {
     let link = match link {
         LinkId::Udp => "wifi",
         LinkId::Usb { .. } => "usb",
+        LinkId::Browser { .. } => "browser",
     };
     warn!(link = %link, error = %error, "UDP send failed");
 }
@@ -1095,13 +1165,12 @@ async fn send_repairs(
         }
     }
     if sent > 0 {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.transport_retransmits += sent;
-        debug!(
-            seq = nack.frame_seq,
-            retransmits = stats.transport_retransmits,
-            "NACK fragments resent"
-        );
+        let retransmits = {
+            let mut stats = PIPELINE_STATS.lock();
+            stats.transport_retransmits += sent;
+            stats.transport_retransmits
+        };
+        debug!(seq = nack.frame_seq, retransmits, "NACK fragments resent");
     }
 }
 
@@ -1193,7 +1262,7 @@ fn resume_session(shared: &SharedControl, abr: &mut AbrController) -> bool {
 
 /// A session on `on` started for ABR ([`AbrController::new_session`]).
 fn abr_session_started(abr: &mut AbrController, on: LinkId) {
-    abr.new_session((on != LinkId::Udp).then(link::tunnel_congestion_drops));
+    abr.new_session(on.is_usb().then(link::tunnel_congestion_drops));
 }
 
 fn update_media_route(shared: &SharedControl, updated_route: Option<PeerId>) {
@@ -1293,8 +1362,8 @@ async fn act(
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
         let clamped = state.abr.set_ceiling(ceiling);
-        let tunnel_drops =
-            (shared.target_addr.lock().link != LinkId::Udp).then(link::tunnel_congestion_drops);
+        let on_usb = shared.target_addr.lock().link.is_usb();
+        let tunnel_drops = on_usb.then(link::tunnel_congestion_drops);
         state
             .abr
             .encoder_reopens(shared.encoder_reopens_for_bitrate.load(Ordering::Relaxed));
@@ -2146,20 +2215,23 @@ mod tests {
             "a cable counts as answered"
         );
         let (side, total_bytes) = (256u16, 256usize * 256 * 4);
-        shared.pointer.set_shape(PointerImage {
+        let live = crate::supervisor::Publisher::live(&shared);
+        let image = PointerImage {
             source_type: 2,
             flags: 0,
             width: side,
             height: side,
             hot: (0, 0),
             bytes: (0..total_bytes).map(|i| i as u8).collect(),
-        });
-        shared.pointer.set_position(Position {
+        };
+        shared.pointer.set_shape(live, image);
+        let position = Position {
             visible: true,
             x: 10,
             y: 10,
             host_time_us: 0,
-        });
+        };
+        shared.pointer.set_position(live, position);
         let chunk_count = total_bytes.div_ceil(eternal_wire::v2::control::POINTER_CHUNK_MAX);
         assert!(chunk_count > 64, "{chunk_count} chunks");
 
@@ -2523,8 +2595,9 @@ mod tests {
         // back on the desktop.
         let mut attempts = 0;
         let mut while_blocked = Vec::new();
+        let publisher = crate::supervisor::Publisher::live(&shared);
         let result = run_until_unblocked(
-            &shared,
+            publisher,
             |_| {
                 attempts += 1;
                 if attempts < 3 {
@@ -2544,7 +2617,7 @@ mod tests {
         );
         assert!(result.is_ok());
         assert_eq!(while_blocked, [NOTICE_PC_LOCKED, NOTICE_PC_LOCKED]);
-        note_capture_resumed(&shared);
+        note_capture_resumed(publisher);
         assert_eq!(notices(), [NOTICE_NONE]);
     }
 

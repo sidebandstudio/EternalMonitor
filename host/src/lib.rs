@@ -3,6 +3,8 @@
 
 pub mod audio;
 pub mod autostart;
+#[cfg(feature = "browser-viewer")]
+pub mod browser;
 pub mod capture;
 pub mod clock;
 pub mod console;

@@ -79,7 +79,7 @@ pub(super) mod imp {
             (icons.tray, icons.update.take())
         };
         close_update_window(update);
-        let title = format!("EternalMonitor {version} is available");
+        let title = format!("EternalMonitor {version} for Windows is available");
         if let Some(hwnd) = tray {
             match unsafe { balloon(HWND(hwnd as _), &title, UPDATE_BODY, NIF_INFO) } {
                 Ok(shown) => {

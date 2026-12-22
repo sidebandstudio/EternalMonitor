@@ -48,7 +48,17 @@ skrifa = "0.44"
 # Socket options (send-buffer sizing) before handing the socket to tokio
 socket2 = "0.5"
 
+# The browser viewer: WebRTC, and the small web server in front of it
+# (docs/decisions.md says why these)
+http-body-util = { version = "0.1", optional = true }
+hyper = { version = "1", features = ["http1", "server"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"], optional = true }
+
 [features]
+# View and control this PC from a browser on the network (src/browser).
+# Shipped builds leave it out.
+browser-viewer = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]
 # Lets a release build obey ETERNAL_SIMULATE_STARTUP_FAILURE, for native
 # failure-path checks. Debug builds always do; shipped builds never do.
 fault-injection = ["windows/Win32_Graphics_Direct3D12"]

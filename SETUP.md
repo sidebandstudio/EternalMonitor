@@ -262,15 +262,22 @@ or in the controls while streaming.
 
 ## Keep both apps up to date
 
-Keep both devices up to date.
+The Windows and iPad apps can have different version numbers. Update the
+device named in the message.
 
-**On the PC:** a banner says **EternalMonitor 0.3.2 is available** (with the
-new version number), and Windows shows one notification. Click **Update now**.
-When Windows asks for permission, click **Yes**. EternalMonitor closes,
-installs the update and opens again by itself. If you are streaming, the update
-waits until you stop. **Later** hides the banner until the next day. When no
-iPad is connected, a small window also says **EternalMonitor 0.3.2 is ready**.
-After **Later** it comes back at most every three days.
+**On the PC**, a banner says **EternalMonitor … for Windows is available**.
+If you installed with Setup and you're streaming, click **Update after streaming**
+to keep your iPad connected. Stop streaming when you're ready, or use
+**Stop and update** to start the update right away. Otherwise, use **Update now**.
+Windows asks for permission before the installer runs. When the app opens
+again, connect your iPad. The banner confirms when the connected iPad
+reports receiving video. If you switch iPads, it waits for the new iPad to
+confirm its own picture.
+
+If **Update now** opens the download page, run the Windows installer yourself.
+**Later** hides the banner until the next day. A reminder window can also
+appear while no iPad is connected. After **Later** it comes back at most
+every three days.
 
 In the PC window's **Settings**, **Check for updates automatically** turns the
 daily check on or off. **Check now** checks right away.
@@ -290,6 +297,22 @@ about you or your devices.
 
 ## If something goes wrong
 
+On the PC, open **Stream** and click **Check connection**. Check the network,
+Windows Firewall, USB, Second screen and app compatibility in one place.
+USB is optional when you're using Wi-Fi. A check that couldn't finish
+doesn't prove anything is broken. Use **Check again** after making a change.
+
+Use **Fix it** only when offered for a blocking rule. **Get help** includes
+a short summary that you can review before sending. If **Check for a fix**
+appears, it looks for a Beta related to the issue. Opening the Beta page
+doesn't install anything or change your update channel.
+
+On iPad, you can paste an address with a port into the address field.
+If the port conflicts with a port you entered, choose which one to use.
+To stop retries while the iPad is offline or waiting for a paired PC, turn
+off **Reconnect automatically** in the iPad app's **Settings**. You can
+still tap **Try again**.
+
 Find the message you see in the first column. Each one is quoted exactly as
 the app shows it, so you can search this page for its first few words. The
 apps use curly apostrophes (’) in a few messages; if a search finds nothing,
@@ -303,14 +326,16 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **EternalMonitor can't look for PCs** | The iPad isn't allowed to search your local network. | Tap **Open Settings** and turn on **Local Network**, or go to **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**. Then tap **Search again**. A USB cable works without this setting. |
 | **Couldn't search for PCs** | The iPad's search for PCs failed for a reason other than Local Network access. | Tap **Search again**, or scan the QR code or type the **Address** shown in the PC window. If it keeps failing, turn on **Local Network** for EternalMonitor in the iPad's Settings. |
 | **Couldn't get its address. Type the Address shown on the PC.** under a found PC | The iPad saw the PC's name but not its address. | Type the **Address** shown in the PC window, then tap **Connect to PC**. |
-| **Your PC didn't answer** | Nothing came back from the PC. It may be closed, asleep, on another network, or blocked by a firewall. | Check that EternalMonitor is open on the PC and says **Ready for your iPad**, that the PC is awake, and that both are on the same Wi-Fi, not a guest network. If all of that is right, Windows Firewall or security software is probably blocking EternalMonitor: run EternalMonitor-Setup.exe again, or use a USB cable. Then tap **Try again**. If you open EternalMonitor on the PC within a few minutes of the message appearing, the iPad connects by itself. |
-| **Your PC didn't answer over the cable** | The cable is connected, but EternalMonitor on the PC didn't reply through it. | Check that EternalMonitor and Apple Devices are both open on the PC, then unplug the cable and plug it in again. |
-| **Your PC answered, but no picture arrived** | The connection worked, but the PC's second screen didn't start, or the PC couldn't send its screen. | On the PC, choose **Mirror my screen** (**Main display (mirror)** in version 0.3.1), then tap **Try again** on the iPad. If the PC already mirrors, click **Restart** there first. After two attempts in a row end this way, the iPad stops reconnecting by itself until you tap **Try again**. |
+| **Your PC didn't answer** | The iPad got no reply. | Wake your PC and check that **Stream** says **Ready for your iPad**. Join the same network, open **Check connection** on the PC and tap **Try again** on the iPad. If **Reconnect automatically** is on, the iPad can retry a paired PC when it finds and verifies it. |
+| **Your PC answered, but no picture arrived** | The iPad didn't receive a complete picture. | Open **Stream** in EternalMonitor on the PC. If you're using Second screen, choose **Mirror my screen** (**Main display (mirror)** in 0.3.1). If you're already mirroring, click **Restart** on **Stream**. Tap **Try again** on the iPad. After two attempts without a picture, the iPad pauses automatic retries until you retry. |
 | **That looks like the pairing code, not the PC's address** | A six-digit number was typed where the address goes. | Type the **Address** from the PC window, for example 192.168.1.20. The iPad asks for the code after it connects. |
 | **That looks like your router's address, not your PC's** | Nothing answered at an address ending in .1, which is usually the Wi-Fi router. | Type the **Address** shown in the PC window. |
 | **That address doesn't look right** | The iPad couldn't find anything by that name. | Type the **Address** exactly as the PC window shows it. |
-| **Wi-Fi is off** | iPadOS has no network for the connection: Wi-Fi is off on the iPad, or it hasn't joined a network. | Turn on Wi-Fi and join the same network as the PC, or use a USB cable. |
-| **This iPad isn't connected to a network** | Wi-Fi is off on the iPad, or it hasn't joined a network. | Turn on Wi-Fi and join the same network as the PC, or use a USB cable. |
+| **We found your PC, but it didn't answer** | The PC appeared at that address on the same network. | On the PC, open **Stream**, select **Check connection** and look for a firewall warning. Then try again. |
+| **Check the network first** | The address appears to be on a different network and the iPad didn't find your PC. | Join the PC's network and scan the QR code on **Stream**. |
+| **Your iPad is offline** | Your iPad couldn't use the network. | Connect to Wi-Fi or use a USB cable. |
+| **Check the network connection** | The iPad couldn't reach that address. | Check the PC's address and connect both devices to the same network. |
+| **Your PC didn't answer over USB** | The cable connection failed. | Unlock your iPad and check it appears in Apple Devices on the PC. Tap **Trust** if asked. |
 | **Local Network is turned off for EternalMonitor** | Local Network access is off for EternalMonitor on the iPad, so it can't reach the PC over Wi-Fi. | Tap **Open Settings** and turn on **Local Network**, or go to **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**. Then tap **Try again**. A USB cable works without this setting. |
 | **Couldn't connect to your PC** | The connection failed for another reason. | Check that both are on the same Wi-Fi and that EternalMonitor is open on the PC, then tap **Try again**. |
 | **This iPad couldn't start the connection** | Something on the iPad side didn't start. | Close EternalMonitor on the iPad and open it again. |
@@ -359,7 +384,8 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
 | **EternalMonitor … is ready** | A new version is ready, and updating is recommended. | Click **Update now**, as on the banner. **Later** asks again in three days. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |
-| **EternalMonitor … is available** | A new version is ready. | Click **Update now**, then **Yes** when Windows asks. If you are streaming, the update waits until you stop, or click **Stop and update**. |
+| **EternalMonitor … for Windows is available** | A Windows update is ready. | Choose **Update after streaming** to finish your session first, or **Update now** when idle. |
+| **EternalMonitor update queued on this PC** | The update is waiting for the stream to end. | Choose **Cancel** to remove it or **Stop and update** to end the stream now. Windows will ask for permission to install. |
 | **The update did not finish** | The update couldn't download or install. You still have the old version. | Click **Try again**. If it fails again, click **Download from the website** and run the installer. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
 | **Audio unavailable: …. Video continues. Turn Stream PC audio off and on to retry.** (… is the reason) | The PC's sound couldn't be captured. Video keeps working. | Turn **Stream PC audio** off and on again on the **Stream** page. |
@@ -410,6 +436,6 @@ your home Wi-Fi.
 
 ### Automatic diagnostics
 
-Configured releases send device information, errors and stream statistics to EternalMonitor support automatically. Windows Settings and iPad Settings → Support → Diagnostics show the current upload state and an automatic sharing control. Offline events retry after reconnection or relaunch. Graphics card and display names and network addresses may be included. From 0.3.4, Windows uploads remove the PC's name, the Windows user name, the user folder in file paths, the iPad's name and audio device names, keeping only each audio device's kind, such as headphones, and iPad uploads remove the PC's name; earlier versions include them. Pairing credentials, screen frames and audio are excluded. Manual exports remain available.
+Configured releases send device information, errors and stream statistics to EternalMonitor support automatically. After a timeout, the iPad can report whether it found the PC and whether the address was on the same network. After a Windows update, the PC can report when the iPad first confirms it received video. Windows Settings and iPad Settings → Support → Diagnostics show the current upload state and an automatic sharing control. Offline events retry after reconnection or relaunch. Graphics card and display names and network addresses may be included. From 0.3.4, Windows uploads remove the PC's name, the Windows user name, the user folder in file paths, the iPad's name and audio device names, keeping only each audio device's kind, such as headphones, and iPad uploads remove the PC's name; earlier versions include them. Pairing credentials, screen frames and audio are excluded. Manual exports remain available.
 
 Uploads use encrypted HTTPS. Support history is retained for up to 30 days and may be removed sooner when storage limits are reached. Deleted or expired diagnostics can remain in daily backups for up to 7 more days. Disabling sharing clears pending uploads; diagnostics already sent expire under the retention policy. To have your diagnostics deleted, first turn sharing off on each device, because queued uploads retry. Then email hello@sideband.studio with each device's ID; the PC and the iPad each have their own. On Windows, open Settings and, under **Automatically share diagnostics**, write down the 32-character value after `installation_id=`, or use **Send feedback** → **Copy with logs**, which includes it. On iPad, copy the Support ID in Settings → Support → Diagnostics in versions that show it; otherwise use **Copy diagnostics** and send that. The [privacy notice](https://eternalmonitor.dev/privacy.html) covers what is sent and why. Existing releases require an update to enable uploads.

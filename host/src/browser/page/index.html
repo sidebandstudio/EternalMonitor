@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EternalMonitor</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/viewer.css">
+<script type="module" src="/viewer.js"></script>
+</head>
+<body>
+<main id="setup">
+  <h1>EternalMonitor</h1>
+  <p>See and control your PC in this browser, over your own network.</p>
+  <form id="connect">
+    <div id="pairing">
+      <label for="code">Pairing code from your PC</label>
+      <input id="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000">
+      <label class="option"><input id="remember" type="checkbox"> Remember this browser on this PC</label>
+    </div>
+    <button id="forget" type="button" hidden>Forget saved pairing</button>
+    <label class="option"><input id="control" type="checkbox"> Control the PC with touch, mouse, pen and keyboard</label>
+    <label class="option"><input id="sound" type="checkbox"> Play the PC's audio</label>
+    <label class="option"><input id="fast" type="checkbox" checked> Lower second screen resolution for less lag</label>
+    <button id="start">Connect</button>
+  </form>
+  <p id="status" role="status">Use this on a network you trust.</p>
+</main>
+
+<section id="viewer" hidden>
+  <video id="display" playsinline autoplay muted></video>
+  <audio id="player"></audio>
+  <div id="toolbar" role="toolbar" aria-label="Viewer">
+    <button id="fullscreen" type="button">Fullscreen</button>
+    <button id="keyboard" type="button" hidden>Keyboard</button>
+    <button id="mute" type="button" hidden>Play audio</button>
+    <button id="disconnect" type="button">Disconnect</button>
+    <button id="toggle" type="button" aria-expanded="true" aria-label="Hide controls">−</button>
+  </div>
+  <p id="notice" role="status" hidden></p>
+  <input id="typing" aria-label="Type on the PC" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
+  <details id="stats">
+    <summary>Stats</summary>
+    <dl>
+      <dt>Displayed</dt><dd id="displayed">—</dd>
+      <dt>Decoded</dt><dd id="decoded">—</dd>
+      <dt>Bitrate</dt><dd id="bitrate">—</dd>
+      <dt>Packet loss</dt><dd id="loss">—</dd>
+      <dt>Decode time</dt><dd id="decode">—</dd>
+      <dt>Jitter</dt><dd id="jitter">—</dd>
+      <dt>Buffered</dt><dd id="buffer">—</dd>
+    </dl>
+  </details>
+</section>
+</body>
+</html>

@@ -224,6 +224,8 @@ struct SurfaceState {
     resizing: bool,
     needs_reconfigure: bool,
     needs_recreate: bool,
+    // EternalMonitor patch: only detach a surface on hide once it has been visible.
+    seen_visible: bool,
 }
 
 /// Everything you need to paint egui with [`wgpu`] on [`winit`].
@@ -245,6 +247,9 @@ pub struct Painter {
     depth_texture_view: ViewportIdMap<wgpu::TextureView>,
     msaa_texture_view: ViewportIdMap<wgpu::TextureView>,
     surfaces: ViewportIdMap<SurfaceState>,
+    // EternalMonitor patch: viewports whose surface was detached while hidden
+    // in the tray; recreated on the next visible set_window call.
+    detached_while_hidden: ViewportIdSet,
     capture_tx: CaptureSender,
     capture_rx: CaptureReceiver,
 
@@ -303,6 +308,7 @@ impl Painter {
             depth_texture_view: Default::default(),
             surfaces: Default::default(),
             msaa_texture_view: Default::default(),
+            detached_while_hidden: Default::default(),
 
             capture_tx,
             capture_rx,
@@ -434,19 +440,56 @@ impl Painter {
         profiling::scope!("Painter::set_window"); // profile_function gives bad names for async functions
 
         if let Some(window) = window {
-            let size = window.inner_size();
-            if !self.surfaces.contains_key(&viewport_id) {
+            let visible = window.is_visible();
+            if visible != Some(false) {
+                self.detached_while_hidden.remove(&viewport_id);
+            }
+            if let Some(surface_state) = self.surfaces.get_mut(&viewport_id) {
+                match visible {
+                    Some(true) => surface_state.seen_visible = true,
+                    Some(false)
+                        if surface_state.seen_visible
+                            && !self.rebuilding
+                            && !self.device_lost.load(Ordering::SeqCst) =>
+                    {
+                        self.surfaces.remove(&viewport_id);
+                        self.depth_texture_view.remove(&viewport_id);
+                        self.msaa_texture_view.remove(&viewport_id);
+                        self.detached_while_hidden.insert(viewport_id);
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+            if !self.surfaces.contains_key(&viewport_id)
+                && !self.detached_while_hidden.contains(&viewport_id)
+            {
+                if visible != Some(false)
+                    && self.device_lost.load(Ordering::SeqCst)
+                    && !self.rebuilding
+                {
+                    self.drop_lost_device();
+                }
                 // EternalMonitor patch: a lost device is replaced off this thread.
                 if self.rebuilding {
                     self.replace_device(viewport_id, window);
                     return Ok(());
                 }
-                let surface = self.instance.create_surface(window)?;
-                self.add_surface(surface, viewport_id, size).await?;
+                if !self.device_lost.load(Ordering::SeqCst) {
+                    let size = window.inner_size();
+                    let surface = self.instance.create_surface(window)?;
+                    self.add_surface(surface, viewport_id, size).await?;
+                    if let Some(surface_state) = self.surfaces.get_mut(&viewport_id)
+                        && visible == Some(true)
+                    {
+                        surface_state.seen_visible = true;
+                    }
+                }
             }
         } else {
             log::warn!("No window - clearing all surfaces");
             self.surfaces.clear();
+            self.detached_while_hidden.clear();
         }
         Ok(())
     }
@@ -476,6 +519,7 @@ impl Painter {
         } else {
             log::warn!("No window - clearing all surfaces");
             self.surfaces.clear();
+            self.detached_while_hidden.clear();
         }
         Ok(())
     }
@@ -503,6 +547,9 @@ impl Painter {
     /// EternalMonitor patch: forget a lost device and everything made on it. eframe calls
     /// [`Self::set_window`] before each paint, which builds a new device and surfaces.
     fn drop_lost_device(&mut self) {
+        if let Some(render_state) = &self.render_state {
+            let _ = render_state.device.poll(wgpu::PollType::Poll);
+        }
         self.render_state = None;
         self.surfaces.clear();
         self.depth_texture_view.clear();
@@ -677,8 +724,8 @@ impl Painter {
         self.device_lost = lost;
         self.render_state = Some(render_state);
         let size = window.inner_size();
-        self.install_surface(surface, viewport_id, size.width, size.height, false);
         self.rebuilding = false;
+        self.install_surface(surface, viewport_id, size.width, size.height, false);
         self.restore_fonts = true;
         log::info!("Replaced the lost wgpu device");
     }
@@ -759,6 +806,7 @@ impl Painter {
                 resizing,
                 needs_reconfigure: false,
                 needs_recreate: false,
+                seen_visible: false,
             },
         );
         let Some(width) = NonZeroU32::new(width) else {
@@ -794,8 +842,15 @@ impl Painter {
         let width = width_in_pixels.get();
         let height = height_in_pixels.get();
 
-        let render_state = self.render_state.as_ref().unwrap();
-        let surface_state = self.surfaces.get_mut(&viewport_id).unwrap();
+        if self.rebuilding || self.device_lost.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(render_state) = self.render_state.as_ref() else {
+            return;
+        };
+        let Some(surface_state) = self.surfaces.get_mut(&viewport_id) else {
+            return;
+        };
 
         surface_state.width = width;
         surface_state.height = height;
@@ -1306,6 +1361,8 @@ impl Painter {
 
     pub fn gc_viewports(&mut self, active_viewports: &ViewportIdSet) {
         self.surfaces.retain(|id, _| active_viewports.contains(id));
+        self.detached_while_hidden
+            .retain(|id| active_viewports.contains(id));
         self.depth_texture_view
             .retain(|id, _| active_viewports.contains(id));
         self.msaa_texture_view

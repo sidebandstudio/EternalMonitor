@@ -618,7 +618,7 @@ impl AnalyzerApp {
             SupervisorCommand::Start | SupervisorCommand::Restart => {
                 let restart = command == SupervisorCommand::Restart;
                 if restart {
-                    self.prepare_stream_restart();
+                    self.restart_pending = false;
                 }
                 self.control
                     .request_pipeline_start(SupervisorCommand::StartFromHeader {
@@ -784,6 +784,20 @@ impl AnalyzerApp {
             let note = tr("Not needed while pairing is off.");
             let response = ui.label(muted(note));
             widgets::automation_id(&response, note);
+        }
+        ui.add_space(4.0);
+        if widgets::button(
+            ui,
+            Tone::Secondary,
+            Some(Icon::Activity),
+            tr("Check connection"),
+        )
+        .clicked()
+        {
+            self.connection_check = Some(super::connection_check::Check::start(
+                snap,
+                &self.control.shared.listen_on.lock(),
+            ));
         }
         if copy && online {
             self.copy(ui.ctx(), Copied::Address, snap.listen_addr.clone());
@@ -1119,7 +1133,7 @@ fn the_stream_header_has_no_buttons_during_a_start_attempt() {
             restart: command == Restart,
             attempt: stats.lock().stream_start_attempt,
         };
-        let effect = machine.on_queued_command(request, &stats);
+        let effect = machine.on_queued_command(request, &stats, || ());
         assert!(matches!(effect, Effect::Start | Effect::Restart));
         finish_pipeline_effect(&effect, &machine.state, &shared, &stats, &mut None, 1);
 
@@ -1138,9 +1152,12 @@ fn the_stream_header_has_no_buttons_during_a_start_attempt() {
             machine.wait_for_port(now);
         }
         // A command from the previous header may still be in the FIFO.
-        assert_eq!(machine.on_queued_command(request, &stats), Effect::None);
         assert_eq!(
-            machine.on_queued_command(Stop, &stats),
+            machine.on_queued_command(request, &stats, || ()),
+            Effect::None
+        );
+        assert_eq!(
+            machine.on_queued_command(Stop, &stats, || ()),
             Effect::StopPipeline
         );
         assert_eq!(machine.state, SupervisorState::Stopped);
@@ -1267,7 +1284,7 @@ pub(super) const WINDOWS_10_NOTE: &str =
     "Second screen needs Windows 11, so the iPad shows your main screen instead.";
 pub(super) const SECOND_SCREEN_FAILED_TITLE: &str =
     "The second screen couldn't start, so your main screen is mirrored";
-const INSTALLER_URL: &str = "https://eternalmonitor.dev/download.html";
+pub(super) const INSTALLER_URL: &str = "https://eternalmonitor.dev/download.html";
 
 /// Debug builds only, for screenshots: `ETERNAL_SIMULATE_PROBLEM` names one
 /// problem for the Stream page to show without it happening.
@@ -1795,7 +1812,7 @@ pub(super) struct UsbSummary {
 }
 
 /// Opens Apple Devices when it is installed, otherwise links to its Store page.
-fn apple_devices_action(ui: &mut Ui, installed: bool) {
+pub(super) fn apple_devices_action(ui: &mut Ui, installed: bool) {
     if installed {
         if widgets::button(ui, Tone::Primary, None, tr("Open Apple Devices")).clicked() {
             crate::transport::apple_usb::open_apple_devices();
@@ -1845,7 +1862,7 @@ pub(super) fn firewall_fix_offered(report: Option<&crate::firewall::Report>) -> 
 }
 
 /// Runs the fix; it asks Windows for administrator rights once.
-fn firewall_fix_action(ui: &mut Ui, progress: crate::firewall_fix::Progress, port: u16) {
+pub(super) fn firewall_fix_action(ui: &mut Ui, progress: crate::firewall_fix::Progress, port: u16) {
     let running = progress == crate::firewall_fix::Progress::Running;
     let clicked = ui
         .add_enabled_ui(!running, |ui| {
@@ -1941,7 +1958,8 @@ pub(super) fn usb_summary(
             "Connected",
         ),
         "Waiting for the iPad app" => (
-            "iPad plugged in. Open EternalMonitor on it to connect.".to_string(),
+            "iPad plugged in. Open EternalMonitor on it. If USB is paused, tap Connect USB."
+                .to_string(),
             "Ready",
         ),
         "Waiting for an iPad" => (
