@@ -104,7 +104,7 @@ final class KeyboardRelayTests: UITestCase {
         // A lost signal can close the keyboard too, so a run with one proves
         // nothing even if every check passed.
         guard signalLosses(app) == 0 else { return nil }
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"], reveal: .threeFingersTogether)
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingersTogether)
         stopIfRunning(app)
         return before
     }

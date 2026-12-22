@@ -16,16 +16,22 @@ final class USBStreamTests: UITestCase {
 
     func testUSBAutoconnectAndManualDisconnect() {
         let app = launchApp()
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].exists)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-connected", app: app)
         // A slow screenshot can use up the HUD's timer before the tap.
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"], reveal: .threeFingerTap)
-        XCTAssertTrue(app.buttons["connect.usb"].exists)
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].label.contains("Paused"))
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingerTap)
+        // The PC keeps dialling over the cable; Disconnect holds until the
+        // cable is asked for again.
+        XCTAssertFalse(app.buttons["display.hud"].waitForExistence(timeout: 3))
         capture("usb-disconnected", app: app)
+        let useCable = app.buttons["connect.useCable"]
+        let notHere = app.buttons["connect.notHere"]
+        if notHere.waitForExistence(timeout: 1) { notHere.tap() }
+        XCTAssertTrue(useCable.waitForExistence(timeout: 15), app.debugDescription)
+        useCable.tap()
+        assertTransport("USB", app: app)
     }
 
     func testUSBTakesOverWiFiAndUnplugFallsBack() {
