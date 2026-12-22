@@ -198,6 +198,7 @@
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection.": "Windows आने वाले सभी कनेक्शन रोक रहा है। इसे फ़ायरवॉल और नेटवर्क सुरक्षा में बंद करें।",
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.": "Windows आने वाले सभी कनेक्शन रोक रहा है। इसे फ़ायरवॉल और नेटवर्क सुरक्षा में बंद करें, या केबल इस्तेमाल करें।",
   "Windows didn't allow it. You can try again now, or later in Settings.": "Windows ने इसकी अनुमति नहीं दी। अभी फिर से कोशिश करें, या बाद में सेटिंग्स में।",
+  "Windows didn't change the screen, so it stays as it was.": "Windows ने स्क्रीन नहीं बदली, इसलिए वह वैसी ही है जैसी थी।",
   "Windows didn't move the screen, so it stays where it was.": "Windows ने स्क्रीन नहीं हटाई, इसलिए वह वहीं है जहाँ थी।",
   "Windows is taking its time. Nothing is wrong yet, this keeps trying.": "Windows को थोड़ा समय लग रहा है। अभी कोई गड़बड़ी नहीं है, कोशिश जारी है।",
   "Windows reaches an iPad by cable through Apple Devices, from Apple.": "Windows केबल से iPad तक Apple के Apple Devices ऐप के ज़रिए पहुँचता है।",

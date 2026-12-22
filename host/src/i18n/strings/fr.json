@@ -198,6 +198,7 @@
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection.": "Windows bloque toutes les connexions entrantes. Désactivez ce blocage dans Pare-feu et protection du réseau.",
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.": "Windows bloque toutes les connexions entrantes. Désactivez ce blocage dans Pare-feu et protection du réseau, ou utilisez un câble.",
   "Windows didn't allow it. You can try again now, or later in Settings.": "Windows ne l’a pas permis. Réessayez maintenant, ou plus tard dans les Paramètres.",
+  "Windows didn't change the screen, so it stays as it was.": "Windows n’a pas modifié l’écran, il reste donc comme il était.",
   "Windows didn't move the screen, so it stays where it was.": "Windows n’a pas déplacé l’écran, il reste donc où il était.",
   "Windows is taking its time. Nothing is wrong yet, this keeps trying.": "Windows prend son temps. Rien d’anormal pour l’instant, les essais continuent.",
   "Windows reaches an iPad by cable through Apple Devices, from Apple.": "Windows communique avec un iPad par câble grâce à Apple Devices, d’Apple.",

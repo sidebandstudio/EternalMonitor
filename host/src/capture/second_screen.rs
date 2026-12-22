@@ -302,6 +302,10 @@ pub(crate) struct State {
     /// A size was picked in the app since the display was last settled:
     /// the next start settles it again (see [`settle_again`]).
     settle_asked: bool,
+    /// Windows refused the display a size it offers ([`note_settled`]): it
+    /// is tried again once the user's desktop, away before, is back. Whether
+    /// it was away when last asked, and when to ask next.
+    refused: Option<(bool, Instant)>,
     proving: Option<Proving>,
     /// The second screen that captured its first image: the capture
     /// generation and the output. The stage opening that same output again
@@ -449,7 +453,8 @@ impl State {
                 self.release_requested = false;
                 if std::mem::take(&mut self.switch_pending) {
                     Step::Switch
-                } else if std::mem::take(&mut self.kept_met) {
+                } else if std::mem::take(&mut self.kept_met) || self.back_since_refused(now, secure)
+                {
                     Step::CheckKept
                 } else {
                     Step::Nothing
@@ -626,6 +631,18 @@ impl State {
         );
         *status = VddStatus::WaitingForClient;
         self.failure = None;
+    }
+
+    /// Whether the desktop is back after Windows refused the display its
+    /// size, as it can while the PC is locked. Asked as [`Self::retry_if_back`]
+    /// asks.
+    fn back_since_refused(&mut self, now: Instant, secure: bool) -> bool {
+        let Some((was_away, _)) = self.refused.filter(|(_, next)| now >= *next) else {
+            return false;
+        };
+        let away = secure || self.desktop_away();
+        self.refused = Some((away, now + DESKTOP_CHECK));
+        was_away && !away
     }
 
     /// Save the failure for later connections and app runs, unless
@@ -2331,7 +2348,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 shared.second_screen.lock().settle_asked = false;
                 let wanted = super::wanted_vdd(shared);
                 let output = driver.settle(output, wanted);
-                super::note_settled_for(shared, wanted);
+                note_settled(shared, driver, wanted, &output);
                 stand_as_before(shared, driver);
                 live_since(shared, &output);
                 if !note_attached_if_selected(shared, output.device_name.clone())
@@ -2525,7 +2542,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             shared.second_screen.lock().settle_asked = false;
             let wanted = super::wanted_vdd(shared);
             let chosen = driver.settle(chosen, wanted);
-            super::note_settled_for(shared, wanted);
+            note_settled(shared, driver, wanted, &chosen);
             stand_as_before(shared, driver);
             if let Some(monitors) = monitors.filter(|_| selected()) {
                 driver.keep_refresh_rates(&monitors);
@@ -2822,13 +2839,42 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
     let Some(mode) = wanted else {
         return;
     };
-    if (output.width, output.height) != (mode.width, mode.height) {
-        let settled = driver.settle(output, Some(mode));
-        shared.vdd_live.lock().size = Some((settled.width, settled.height));
+    let mut output = output;
+    let before = (output.width, output.height);
+    if before != (mode.width, mode.height) {
+        output = driver.settle(output, wanted);
+        let now = (output.width, output.height);
+        shared.vdd_live.lock().size = Some(now);
+        shared.desk.resized(now != before);
         // Windows may have put the new size on another side.
         stand_as_before(shared, driver);
     }
-    super::note_settled_for(shared, wanted);
+    note_settled(shared, driver, wanted, &output);
+}
+
+/// The display was brought to `wanted` and stands as `output`. Where Windows
+/// refused a size it offers, what it stands at is noted, so it is tried
+/// again at the next connection, and once a locked PC is unlocked. A size it
+/// doesn't offer counts as done: trying again would turn the display off and
+/// on each time.
+#[cfg(any(windows, test, debug_assertions))]
+fn note_settled(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    wanted: Option<VddMode>,
+    output: &OutputInfo,
+) {
+    let refused = wanted.is_some_and(|mode| {
+        (mode.width, mode.height) != (output.width, output.height) && driver.offers(output, mode)
+    });
+    let stands = wanted.map(|mode| VddMode {
+        width: output.width,
+        height: output.height,
+        ..mode
+    });
+    super::note_settled_for(shared, if refused { stands } else { wanted });
+    let mut state = shared.second_screen.lock();
+    state.refused = refused.then(|| (state.desktop_away(), driver.now()));
 }
 
 /// [`Command::CheckKept`]: the reuse rules for the display kept from before,
@@ -2874,15 +2920,16 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
                 device = %output.device_name,
                 "Virtual display kept from before — setting the connected iPad's mode"
             );
+            let mut output = output;
             if wanted.is_some_and(|mode| (mode.width, mode.height) != (output.width, output.height))
             {
-                let settled = driver.settle(output, wanted);
-                shared.vdd_live.lock().size = Some((settled.width, settled.height));
+                output = driver.settle(output, wanted);
+                shared.vdd_live.lock().size = Some((output.width, output.height));
                 stand_as_before(shared, driver);
             } else {
                 stand_for_another(shared, driver);
             }
-            super::note_settled_for(shared, wanted);
+            note_settled(shared, driver, wanted, &output);
         }
         Reuse::Restart => start_again(shared, driver, attach_timeout),
     }
@@ -2959,8 +3006,9 @@ fn ending_queued(shared: &SharedControl) -> bool {
 }
 
 /// Tests: whether a settle was asked for and has not run.
-#[cfg(test)]
-pub(crate) fn settle_queued(shared: &SharedControl) -> bool {
+#[cfg(any(test, debug_assertions))]
+#[doc(hidden)]
+pub fn settle_queued(shared: &SharedControl) -> bool {
     shared.second_screen.lock().settle_asked
         || shared
             .vdd_worker
@@ -3354,6 +3402,7 @@ impl Driver for WindowsDriver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arrangement::Failed;
     use crate::capture::tests::{
         connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
         reconcile_virtual_display,
@@ -3499,12 +3548,14 @@ mod tests {
         /// The mode each settle was asked for.
         wanted: RefCell<Vec<Option<VddMode>>>,
         /// Where a settle leaves the display; by default the mode asked for.
-        settle_to: Option<(u32, u32)>,
+        settle_to: Cell<Option<(u32, u32)>>,
         /// The display's size, once a settle or the test set it.
         size: Cell<Option<(u32, u32)>>,
         /// It still runs with an earlier version's list, which has every
         /// size one way up only, until it is turned on again.
         old_list: Cell<bool>,
+        /// Windows doesn't offer the sizes asked for, whatever its list says.
+        not_offered: Cell<bool>,
         /// When the PC's monitors were read, and given their refresh rates
         /// back: after so many calls.
         monitors_read: RefCell<Vec<usize>>,
@@ -3546,9 +3597,10 @@ mod tests {
                 device_since_on: Vec::new(),
                 calls: RefCell::new(Vec::new()),
                 wanted: RefCell::new(Vec::new()),
-                settle_to: None,
+                settle_to: Cell::new(None),
                 size: Cell::new(None),
                 old_list: Cell::new(false),
+                not_offered: Cell::new(false),
                 monitors_read: RefCell::new(Vec::new()),
                 rates_kept: RefCell::new(Vec::new()),
                 sets: RefCell::new(Vec::new()),
@@ -3673,7 +3725,7 @@ mod tests {
             self.wanted.borrow_mut().push(wanted);
             self.sleep(self.settle_takes);
             self.calls.borrow_mut().push(Call::Settle);
-            if let Some(size) = self.settle_to.or(wanted.map(|m| (m.width, m.height))) {
+            if let Some(size) = self.settle_to.get().or(wanted.map(|m| (m.width, m.height))) {
                 if size != (chosen.width, chosen.height) {
                     self.sets.borrow_mut().push(size);
                 }
@@ -3684,7 +3736,8 @@ mod tests {
         }
 
         fn offers(&self, display: &OutputInfo, mode: VddMode) -> bool {
-            !self.old_list.get() || mode.upright() == (display.height > display.width)
+            let turned = mode.upright() != (display.height > display.width);
+            !(self.not_offered.get() || turned && self.old_list.get())
         }
 
         fn monitors(&self) -> Option<Vec<Monitor>> {
@@ -6324,7 +6377,7 @@ mod tests {
         let calls = driver.calls();
         run(&shared, &driver, ATTACH_TIMEOUT, false);
         assert_eq!(driver.calls(), calls);
-        assert!(!shared.desk.failed(), "it simply left");
+        assert_eq!(shared.desk.failed(), None, "it simply left");
     }
 
     /// A display kept from before stands where the last iPad's was.
@@ -6424,6 +6477,92 @@ mod tests {
             run(&shared, &driver, ATTACH_TIMEOUT, false);
             assert_eq!(driver.size.get(), Some((992, 1510)));
             assert_eq!(driver.toggles.borrow().len(), 1);
+        }
+    }
+
+    /// Windows refuses the turn. The app knows how the screen stands, says
+    /// so for a moment, and turns it once the iPad is back, or the PC is
+    /// unlocked.
+    #[test]
+    fn a_refused_turn_is_tried_again() {
+        use std::sync::atomic::AtomicBool;
+        let on_sleep = |_| {};
+        let stood = Some((2266, 1488));
+        for how in ["reconnect", "restart", "press", "unlock", "lock later"] {
+            let (shared, driver) = streaming_for_ipad_1(&on_sleep);
+            let away = std::sync::Arc::new(AtomicBool::new(how == "unlock"));
+            shared.second_screen.lock().fake_desktop_away = Some(away.clone());
+            let mut now = driver.now();
+            assert_eq!(next_step(&shared, now), Step::Switch);
+            driver.settle_to.set(stood);
+            assert_eq!(
+                turn(&shared, &driver, Orientation::Portrait),
+                [Call::Settle]
+            );
+            assert_eq!(shared.vdd_live.lock().size, stood);
+            assert!(!crate::capture::stands_upright(&shared), "as it stands");
+            assert_eq!(shared.desk.failed(), Some(Failed::Size));
+            now = nothing_for(&shared, now, secs(5.0));
+            driver.settle_to.set(None);
+            let before = driver.calls().len();
+            match how {
+                "press" => {
+                    turn(&shared, &driver, Orientation::Portrait);
+                    assert_eq!(shared.desk.failed(), None);
+                }
+                "reconnect" | "restart" => {
+                    disconnect(&shared);
+                    connect_ipad(&shared, 1, (1488, 2266));
+                    if how == "restart" {
+                        attach(&shared, &driver, ATTACH_TIMEOUT);
+                    } else {
+                        note_connected(&shared, now);
+                        assert_eq!(next_step(&shared, now), Step::CheckKept);
+                        check_kept(&shared, &driver, ATTACH_TIMEOUT);
+                    }
+                }
+                _ => {
+                    away.store(true, Ordering::Relaxed);
+                    now = nothing_for(&shared, now, secs(5.0));
+                    away.store(false, Ordering::Relaxed);
+                    now += DESKTOP_CHECK;
+                    assert_eq!(next_step(&shared, now), Step::CheckKept, "{how}");
+                    check_kept(&shared, &driver, ATTACH_TIMEOUT);
+                }
+            }
+            assert_eq!(driver.calls().split_off(before), [Call::Settle], "{how}");
+            assert_eq!(driver.size.get(), Some((1488, 2266)), "{how}");
+            assert!(crate::capture::stands_upright(&shared));
+            shared.second_screen.lock().switch_pending = false;
+            // Turned: nothing is left to try.
+            away.store(true, Ordering::Relaxed);
+            now = nothing_for(&shared, now, secs(2.0));
+            away.store(false, Ordering::Relaxed);
+            nothing_for(&shared, now, secs(2.0));
+        }
+    }
+
+    /// Windows doesn't offer the size, not even with the new list: the
+    /// display is turned off and on for it once, and not at each connection.
+    #[test]
+    fn a_size_windows_does_not_offer_is_not_tried_at_every_connection() {
+        let on_sleep = |_| {};
+        let (shared, driver) = streaming_for_ipad_1(&on_sleep);
+        driver.not_offered.set(true);
+        driver.settle_to.set(Some((2266, 1488)));
+        let calls = turn(&shared, &driver, Orientation::Portrait);
+        assert!(calls.contains(&Call::Enable), "{calls:?}");
+        assert!(!crate::capture::stands_upright(&shared), "as it stands");
+        for streaming in [true, false] {
+            disconnect(&shared);
+            connect_ipad(&shared, 1, (1488, 2266));
+            let before = driver.calls().len();
+            if streaming {
+                check_kept(&shared, &driver, ATTACH_TIMEOUT);
+            } else {
+                attach(&shared, &driver, ATTACH_TIMEOUT);
+            }
+            assert_eq!(driver.calls().split_off(before), [], "{streaming}");
         }
     }
 
@@ -6649,9 +6788,10 @@ mod tests {
                 assert!(shared.vdd_resolutions.lock().choose(1, &modes, saved));
             }
             prepare_for_connected(&shared);
-            let mut driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
+            let driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
             // The best offered size: neither native nor 1700x1116.
-            driver.settle_to = Some((1920, 1080));
+            driver.not_offered.set(true);
+            driver.settle_to.set(Some((1920, 1080)));
             attach(&shared, &driver, ATTACH_TIMEOUT);
             shared.second_screen.lock().attaching = false;
             // Windows changes the size while streaming.
@@ -6876,6 +7016,9 @@ mod tests {
             } else {
                 assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
             }
+            // The PC's monitors have the rates this display left them.
+            assert!(driver.monitors_read.borrow().is_empty());
+            assert!(driver.rates_kept.borrow().is_empty());
         }
     }
 
@@ -7396,8 +7539,8 @@ mod tests {
         assert_eq!(next_step(&shared, Instant::now()), Step::Attach);
         prepare_for_connected(&shared);
         let on_sleep = |_| {};
-        let mut driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
-        driver.settle_to = Some((1600, 1200));
+        let driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
+        driver.settle_to.set(Some((1600, 1200)));
         attach(&shared, &driver, ATTACH_TIMEOUT);
         moved_on(&shared);
         let menu = crate::capture::vdd_resolution_menu(&shared).unwrap();

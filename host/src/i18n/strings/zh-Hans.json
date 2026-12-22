@@ -198,6 +198,7 @@
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection.": "Windows 阻止了所有传入连接。请在“防火墙和网络保护”中关闭此项。",
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.": "Windows 阻止了所有传入连接。请在“防火墙和网络保护”中关闭此项，或使用线缆。",
   "Windows didn't allow it. You can try again now, or later in Settings.": "Windows 没有允许。你可以现在重试，或稍后在设置中重试。",
+  "Windows didn't change the screen, so it stays as it was.": "Windows 未能更改屏幕，因此保持原样。",
   "Windows didn't move the screen, so it stays where it was.": "Windows 未能移动屏幕，因此位置保持不变。",
   "Windows is taking its time. Nothing is wrong yet, this keeps trying.": "Windows 需要多一点时间。目前没有问题，仍在继续尝试。",
   "Windows reaches an iPad by cable through Apple Devices, from Apple.": "Windows 通过 Apple 的 Apple Devices 用线缆连接 iPad。",

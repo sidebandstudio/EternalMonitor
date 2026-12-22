@@ -198,6 +198,7 @@
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection.": "Windowsがすべての着信接続をブロックしています。「ファイアウォールとネットワーク保護」でオフにしてください。",
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.": "Windowsがすべての着信接続をブロックしています。「ファイアウォールとネットワーク保護」でオフにするか、ケーブルを使ってください。",
   "Windows didn't allow it. You can try again now, or later in Settings.": "Windowsで許可されませんでした。今すぐ、またはあとで設定からもう一度試せます。",
+  "Windows didn't change the screen, so it stays as it was.": "Windowsが画面を変更できなかったため、元のままです。",
   "Windows didn't move the screen, so it stays where it was.": "Windowsが画面を動かせなかったため、元の位置のままです。",
   "Windows is taking its time. Nothing is wrong yet, this keeps trying.": "Windowsの処理に時間がかかっています。まだ問題はなく、試行を続けています。",
   "Windows reaches an iPad by cable through Apple Devices, from Apple.": "WindowsはAppleのApple Devicesを通じて、ケーブルでiPadに接続します。",

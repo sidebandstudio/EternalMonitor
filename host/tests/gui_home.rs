@@ -21,6 +21,7 @@ use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
+use eternal_host::vdd_settings::Orientation;
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
 };
@@ -266,6 +267,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
@@ -688,6 +690,32 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     assert!(!shows(&home, "Restart now"));
     results.extend_harness(&mut home);
     pc.afresh();
+}
+
+/// The button asks for the turn. What it says next is how the screen stands,
+/// not what was asked: Windows can refuse.
+fn the_button_turns_the_screen_and_says_how_it_stands(pc: &Pc, results: &mut SnapshotResults) {
+    use eternal_host::capture::second_screen::settle_queued;
+    pc.save(second_screen());
+    let shared = shared();
+    live(&shared, cable());
+    let (width, height) = eternal_host::capture::vdd_resolution_menu(&shared)
+        .unwrap()
+        .current;
+    shared.vdd_live.lock().size = Some((width, height));
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(!settle_queued(&shared));
+    press(&mut home, "Turn upright");
+    assert!(settle_queued(&shared), "the second screen is asked to turn");
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Portrait);
+    assert!(shows(&home, "Turn upright") && !shows(&home, "Turn sideways"));
+
+    shared.vdd_live.lock().size = Some((height, width));
+    home.run_steps(4);
+    press(&mut home, "Turn sideways");
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Landscape);
+    assert!(shows(&home, "Turn sideways"));
+    results.extend_harness(&mut home);
 }
 
 fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {

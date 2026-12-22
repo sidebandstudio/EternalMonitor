@@ -198,6 +198,7 @@
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection.": "Windows가 들어오는 모든 연결을 차단하고 있습니다. 방화벽 및 네트워크 보호에서 끄세요.",
   "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.": "Windows가 들어오는 모든 연결을 차단하고 있습니다. 방화벽 및 네트워크 보호에서 끄거나 케이블을 사용하세요.",
   "Windows didn't allow it. You can try again now, or later in Settings.": "Windows에서 허용하지 않았습니다. 지금 다시 시도하거나 나중에 설정에서 시도하세요.",
+  "Windows didn't change the screen, so it stays as it was.": "Windows가 화면을 바꾸지 못해 원래 상태 그대로입니다.",
   "Windows didn't move the screen, so it stays where it was.": "Windows가 화면을 옮기지 못해 원래 위치에 그대로 있습니다.",
   "Windows is taking its time. Nothing is wrong yet, this keeps trying.": "Windows가 시간이 좀 걸리고 있습니다. 아직 문제는 없으며 계속 시도합니다.",
   "Windows reaches an iPad by cable through Apple Devices, from Apple.": "Windows는 Apple의 Apple Devices를 통해 케이블로 iPad에 연결합니다.",
