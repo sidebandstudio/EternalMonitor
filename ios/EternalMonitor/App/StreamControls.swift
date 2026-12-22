@@ -86,7 +86,7 @@ struct StreamControls: View {
         ZStack(alignment: .top) {
             ZStack {
                 if let mode = connection.modeOnItsWay {
-                    ModeOnItsWay(mode: mode).transition(.opacity)
+                    ModeOnItsWay(mode: mode, panelOpen: model.isOpen).transition(.opacity)
                 }
             }
             .animation(Motion.fade, value: connection.modeOnItsWay)
@@ -292,7 +292,9 @@ private struct ControlsHandle: View {
         .opacity(away ? 0 : 1)
         .offset(y: away && !reduceMotion ? -24 : 0)
         .allowsHitTesting(!away)
-        .ignoresSafeArea()
+        // In a window on iPadOS 26 a drag in the strip at its top moves the
+        // window. That strip is the safe area; in full screen there is none.
+        .ignoresSafeArea(edges: [.horizontal, .bottom])
     }
 
     private func drag(_ width: CGFloat) -> some Gesture {
@@ -344,6 +346,7 @@ private struct HandleHint: View {
 /// did at the PC. The connection may close and open under it.
 private struct ModeOnItsWay: View {
     let mode: ScreenControls.Mode
+    let panelOpen: Bool
 
     var body: some View {
         VStack(spacing: 18) {
@@ -354,6 +357,8 @@ private struct ModeOnItsWay: View {
                 .multilineTextAlignment(.center)
         }
         .padding(24)
+        // In the room the panel leaves.
+        .padding(.top, panelOpen ? 420 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas.opacity(0.94).ignoresSafeArea())
         .contentShape(Rectangle())
