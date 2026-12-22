@@ -23,6 +23,12 @@
 //! arrangement, and it may push screens together that don't touch, so there
 //! the read afterwards decides alone. The thread that makes the display
 //! (`virtual_display::owner`) moves it.
+//!
+//! What stays afterwards on a Mac: the side, in this app's own
+//! [`SIDE_RECORD`]. The arrangement itself is only set for the login session,
+//! so nothing of it is written to macOS' settings. macOS keeps one for each
+//! set of screens, so the one with only the Mac's own screens is never
+//! touched and is back as soon as the second screen is gone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -484,8 +490,8 @@ mod mac_impl {
 
     use objc2_core_graphics::{
         CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
-        CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayModelNumber, CGDisplayVendorNumber,
-        CGError, CGGetActiveDisplayList,
+        CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayConfigRef, CGDisplayModelNumber,
+        CGDisplayVendorNumber, CGError, CGGetActiveDisplayList,
     };
 
     use super::Screen;
@@ -538,6 +544,24 @@ mod mac_impl {
             .collect()
     }
 
+    /// `CGConfigureDisplayOrigin`: the display, then how far right and how
+    /// far down.
+    type SetOrigin = unsafe extern "C-unwind" fn(CGDisplayConfigRef, u32, i32, i32) -> CGError;
+
+    /// Gives every screen its corner in `config`.
+    ///
+    /// # Safety
+    /// `config` must be one that `set` takes.
+    unsafe fn place(
+        config: CGDisplayConfigRef,
+        corners: &Corners,
+        set: SetOrigin,
+    ) -> Result<(), i32> {
+        corners
+            .iter()
+            .try_for_each(|&(id, (x, y))| done(unsafe { set(config, id, x, y) }))
+    }
+
     fn corners(screens: &[Screen]) -> Corners {
         screens.iter().map(|s| (s.id.1, (s.left, s.top))).collect()
     }
@@ -573,11 +597,11 @@ mod mac_impl {
         }
 
         /// Every screen is named with its corner, so that none is pushed
-        /// along. Without `keep`, macOS goes back by itself when this
-        /// process ends.
+        /// along. With `keep` it stays until the user signs out, and without
+        /// it macOS goes back by itself when this process ends.
         fn apply(&mut self, layout: &Layout, keep: bool) -> Result<(), i32> {
             let option = if keep {
-                CGConfigureOption::Permanently
+                CGConfigureOption::ForSession
             } else {
                 CGConfigureOption::ForAppOnly
             };
@@ -586,11 +610,9 @@ mod mac_impl {
             // thread only, and not after the call that ends it.
             unsafe {
                 done(CGBeginDisplayConfiguration(&mut config))?;
-                for &(id, (x, y)) in &layout.corners {
-                    if let Err(code) = done(CGConfigureDisplayOrigin(config, id, x, y)) {
-                        CGCancelDisplayConfiguration(config);
-                        return Err(code);
-                    }
+                if let Err(code) = place(config, &layout.corners, CGConfigureDisplayOrigin) {
+                    CGCancelDisplayConfiguration(config);
+                    return Err(code);
                 }
                 done(CGCompleteDisplayConfiguration(config, option))?;
             }
@@ -601,6 +623,49 @@ mod mac_impl {
                 std::thread::sleep(Duration::from_millis(20));
             }
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::cell::RefCell;
+
+        thread_local! {
+            static SET: RefCell<Corners> = const { RefCell::new(Vec::new()) };
+        }
+
+        /// Takes what `CGConfigureDisplayOrigin` takes, and moves nothing.
+        unsafe extern "C-unwind" fn note(
+            _: CGDisplayConfigRef,
+            id: u32,
+            right: i32,
+            down: i32,
+        ) -> CGError {
+            SET.with_borrow_mut(|set| set.push((id, (right, down))));
+            if id == 9 {
+                CGError::Failure
+            } else {
+                CGError::Success
+            }
+        }
+
+        #[test]
+        fn a_screen_goes_as_far_right_and_down_as_it_should() {
+            let layout = Layout {
+                corners: vec![(1, (0, 0)), (2, (1512, -300))],
+                ipad: Some(2),
+            };
+            let moved = super::super::Displays::moved(&Mac, &layout, (-1335, 40));
+            // SAFETY: `note` takes any configuration.
+            let place = |corners| unsafe { place(std::ptr::null_mut(), corners, note) };
+            assert_eq!(place(&moved.corners), Ok(()));
+            assert_eq!(SET.take(), [(1, (0, 0)), (2, (-1335, 40))]);
+            assert_eq!(
+                place(&vec![(9, (0, 0)), (1, (0, 0))]),
+                Err(CGError::Failure.0)
+            );
+            assert_eq!(SET.take(), [(9, (0, 0))], "the rest isn't tried");
         }
     }
 }
