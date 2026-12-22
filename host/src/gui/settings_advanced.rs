@@ -157,12 +157,7 @@ impl AnalyzerApp {
             fixed.is_none(),
             current,
             &with_current([30, 60, 90, 120], current),
-            |fps| {
-                automatic_or(
-                    fps == Picture::Automatic.fps(),
-                    trf("{number} fps", &[("number", &fps.to_string())]),
-                )
-            },
+            |fps| automatic_or(fps == Picture::Automatic.fps(), format!("{fps} fps")),
         );
         if let Some(fps) = picked {
             self.set_fps(fps);

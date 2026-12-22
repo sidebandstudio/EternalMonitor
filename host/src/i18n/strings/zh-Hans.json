@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "你的屏幕连接到 {card}。请打开 Windows 的“设置 > 系统 > 屏幕 > 显示卡”，选择 EternalMonitor，然后选择 {card}。然后退出 EternalMonitor 并重新打开。",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "你的屏幕连接到 {screen_card}，但 EternalMonitor 在 {app_card} 上运行。点击按钮，EternalMonitor 会在正确的显卡上重启。以后可以在“设置 > 高级”中更改。",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} 上次没有启动，所以 EternalMonitor 自行选择了。",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "已下载 {percent}%。",
   "{screen} is connected to the {card}.": "{screen} 连接到 {card}。",
   "Power saving ({card})": "节能（{card}）",

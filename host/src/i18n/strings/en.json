@@ -507,7 +507,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} didn't start last time, so EternalMonitor chose by itself.",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% downloaded.",
   "{screen} is connected to the {card}.": "{screen} is connected to the {card}.",
   "Choose another only if the picture stays away or looks broken.": "Choose another only if the picture stays away or looks broken.",

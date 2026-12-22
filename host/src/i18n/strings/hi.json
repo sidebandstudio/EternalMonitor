@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "आपकी स्क्रीन {card} से जुड़ी है। Windows सेटिंग्स > सिस्टम > डिस्प्ले > ग्राफ़िक्स खोलें, EternalMonitor चुनें और {card} चुनें। फिर EternalMonitor बंद करके दोबारा खोलें।",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "आपकी स्क्रीन {screen_card} से जुड़ी है, पर EternalMonitor {app_card} पर चल रहा है। बटन पर क्लिक करें और EternalMonitor सही कार्ड पर रीस्टार्ट होगा। इसे बाद में सेटिंग्स > उन्नत में बदल सकते हैं।",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} पिछली बार शुरू नहीं हुआ, इसलिए EternalMonitor ने खुद चुना।",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% डाउनलोड हुआ।",
   "{screen} is connected to the {card}.": "{screen}, {card} से जुड़ा है।",
   "Power saving ({card})": "पावर की बचत ({card})",

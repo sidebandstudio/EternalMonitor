@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "画面は {card} につながっています。Windowsの「設定」>「システム」>「ディスプレイ」>「グラフィック」を開き、EternalMonitorを選んで {card} を選んでください。そのあとEternalMonitorを終了し、もう一度開いてください。",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "画面は {screen_card} につながっていますが、EternalMonitorは {app_card} で動いています。ボタンをクリックすると、EternalMonitorが正しいカードで再起動します。あとで「設定」>「詳細」で変更できます。",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "前回 {choice} で起動しなかったため、EternalMonitorが自動で選びました。",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% ダウンロード済み。",
   "{screen} is connected to the {card}.": "{screen} は {card} につながっています。",
   "Power saving ({card})": "省電力（{card}）",

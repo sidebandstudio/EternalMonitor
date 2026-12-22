@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "Ваш экран подключён к {card}. Откройте Параметры Windows > Система > Дисплей > Графика, выберите EternalMonitor, затем {card}. Потом выйдите из EternalMonitor и откройте его снова.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "Ваш экран подключён к {screen_card}, а EternalMonitor работает на {app_card}. Нажмите кнопку, и EternalMonitor перезапустится на нужной видеокарте. Позже это можно изменить в Настройки > Дополнительно.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice}: в прошлый раз не запустилось, поэтому EternalMonitor выбрал сам.",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "Скачано {percent}%.",
   "{screen} is connected to the {card}.": "{screen} подключён к {card}.",
   "Power saving ({card})": "Энергосбережение ({card})",

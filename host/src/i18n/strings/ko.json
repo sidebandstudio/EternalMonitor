@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "화면이 {card}에 연결되어 있습니다. Windows 설정 > 시스템 > 디스플레이 > 그래픽을 열고 EternalMonitor를 선택한 다음 {card}를 고르세요. 그런 다음 EternalMonitor를 종료하고 다시 여세요.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "화면은 {screen_card}에 연결되어 있지만 EternalMonitor는 {app_card}에서 실행 중입니다. 버튼을 클릭하면 EternalMonitor가 맞는 카드에서 다시 시작됩니다. 나중에 설정 > 고급에서 바꿀 수 있습니다.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "지난번에 {choice}(으)로 시작되지 않아서 EternalMonitor가 직접 골랐습니다.",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% 다운로드됨.",
   "{screen} is connected to the {card}.": "{screen}: {card}에 연결됨.",
   "Power saving ({card})": "절전({card})",

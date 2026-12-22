@@ -510,7 +510,6 @@
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "Dein Bildschirm hängt an der {card}. Öffne Windows-Einstellungen > System > Bildschirm > Grafik, wähle EternalMonitor und dann die {card}. Beende dann EternalMonitor und öffne es wieder.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "Dein Bildschirm hängt an der {screen_card}, aber EternalMonitor läuft auf der {app_card}. Klicke auf die Schaltfläche, dann startet EternalMonitor auf der richtigen Karte neu. Du kannst das später unter Einstellungen > Erweitert ändern.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} ist beim letzten Mal nicht gestartet, deshalb hat EternalMonitor selbst gewählt.",
-  "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent} % geladen.",
   "{screen} is connected to the {card}.": "{screen} hängt an der {card}.",
   "Power saving ({card})": "Energie sparen ({card})",
