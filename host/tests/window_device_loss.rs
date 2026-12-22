@@ -23,8 +23,18 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+/// An instance with the backends the app's window uses. On Windows that
+/// leaves out OpenGL: AMD's driver for it can hang as a thread exits.
+fn instance() -> wgpu::Instance {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    if cfg!(windows) {
+        descriptor.backends = wgpu::Backends::DX12 | wgpu::Backends::VULKAN;
+    }
+    wgpu::Instance::new(descriptor)
+}
+
 fn device() -> (wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = instance();
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("a graphics adapter");
     block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device")
@@ -240,7 +250,7 @@ fn a_replacement_device_is_made_without_any_window_or_surface() {
     // adapter identities only, so a thread stuck in a driver can't hold the
     // window or touch it after it is gone.
     let config = WgpuConfiguration::default();
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = instance();
     let drew_on = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("a graphics adapter");
     let preferred = AdapterKey::of(&drew_on);

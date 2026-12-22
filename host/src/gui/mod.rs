@@ -956,7 +956,10 @@ impl AnalyzerApp {
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
-            self.prepare_stream_restart();
+            self.restart_pending = false;
+            // As the supervisor does for Restart. This one is dropped only
+            // while the stream is off.
+            crate::encoder::forget_launch_failures();
             self.control
                 .request_pipeline_start(crate::control::SupervisorCommand::RestartIfOn);
         } else {
@@ -1154,14 +1157,8 @@ impl AnalyzerApp {
     }
 
     fn restart_stream(&mut self) {
-        self.prepare_stream_restart();
-        self.control.request_restart();
-    }
-
-    fn prepare_stream_restart(&mut self) {
         self.restart_pending = false;
-        // The user may have updated a driver, as the fallback notice asks.
-        crate::encoder::forget_launch_failures();
+        self.control.request_restart();
     }
 
     /// The Stream page notice: move EternalMonitor onto the card the screen

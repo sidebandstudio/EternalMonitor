@@ -268,10 +268,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.listen_on.lock() = persisted.listen_on.clone();
     let listen_addr = gui::listen_address(&persisted.listen_on, listen_port);
     {
+        let target_addr = shared.target_addr.lock().to_string();
         let mut stats = stats::PIPELINE_STATS.lock();
         stats.set_bitrate(initial_bitrate);
         stats.set_listen_addr(listen_addr);
-        stats.set_target_addr(shared.target_addr.lock().to_string());
+        stats.set_target_addr(target_addr);
         stats.set_gpu_name(gpu_info.name.clone());
         stats.set_codec_name(gpu_info.codec_display_name.clone());
     }
@@ -467,7 +468,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
-                let sample = stats::PIPELINE_STATS.lock();
+                let sample = stats::PIPELINE_STATS.lock().clone();
                 info!(
                     captured = sample.capture_frame_count,
                     encoded = sample.encode_frame_count,

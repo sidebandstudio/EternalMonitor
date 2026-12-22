@@ -37,8 +37,7 @@ pub async fn run_pipeline_supervised(
         #[cfg(any(windows, test, debug_assertions))]
         capture::reconcile_virtual_display(
             &crate::control::CaptureTarget::PrimaryAuto,
-            &shared,
-            generation,
+            crate::supervisor::Publisher::new(&shared, generation),
         );
         info!(generation, "Graphics tablet ready (no video or audio)");
     } else {
@@ -165,7 +164,7 @@ mod tests {
         let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         let mut running = stats::PipelineStats::default();
         running.mark_pipeline_started();
-        running.note_encoder_opened("h264_qsv", true);
+        running.note_encoder_opened("h264_qsv");
         let stats = parking_lot::Mutex::new(running);
 
         note_pipeline_stopped(&stats, generation.wrapping_sub(1));
