@@ -365,10 +365,13 @@ try {
         $global:EMPC.InstallOld = 'ok'; Set-Vdd $d1 Problem 22
         Expect "update failed, previous driver back later, $way" 0 $backAgain '*' { Back } $silentUpdate
     }
+    # Windows refuses once to turn the device off, as right after an install.
+    Reset-Update; $global:EMPC.DisableRefuses = 1
+    Expect 'update, turned off at the second try' 0 'stage new, install new, off, off' '*' { (On $new) -and (Finished) } $update
     # The device cannot be turned off after its start check: not a success either way.
     foreach ($way in 'DisableThrows', 'DisableIgnored') {
         Reset-Update; $global:EMPC[$way] = $true
-        Expect "update, $way" 1 'stage new, install new, off, install old, off' '*' { (On $old 0) -and (Saved).Step -eq 'update' } $update
+        Expect "update, $way" 1 'stage new, install new, off, off, off, install old, off, off, off' '*' { (On $old 0) -and (Saved).Step -eq 'update' } $update
     }
     # Left alone: a device that runs, none, two, a broken one, another package, another app's.
     foreach ($left in @(@($old, 0), @($old, 43), @('oem77.inf', 22))) {

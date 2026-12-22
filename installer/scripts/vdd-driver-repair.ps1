@@ -117,10 +117,13 @@ function Test-Monitor([string]$Id) {
     $children -and @(Get-PnpDevice | Where-Object { $children -contains $_.InstanceId -and $_.Status -eq 'OK' })
 }
 
-# Turns the device off, and checks that it is.
+# Turns the device off, and checks that it is. Windows can refuse that right after an install.
 function Disable-Device([string]$Id) {
-    if ([int](Get-Device $Id).Problem -ne 22) { Disable-PnpDevice -InstanceId $Id -Confirm:$false }
-    if ([int](Get-Device $Id).Problem -ne 22) { throw "Windows did not turn the device $Id off." }
+    for ($try = 0; [int](Get-Device $Id).Problem -ne 22; $try++) {
+        if ($try -eq 3) { throw "Windows did not turn the device $Id off." }
+        if ($try) { Start-Sleep -Seconds 1 }
+        try { Disable-PnpDevice -InstanceId $Id -Confirm:$false } catch { Write-Output "Could not turn $Id off: $($_.Exception.Message)" }
+    }
 }
 
 # Puts the device back on the vendor's package, which Windows still has, and deletes the new one if

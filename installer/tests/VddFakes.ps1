@@ -60,8 +60,8 @@ function Reset-PC {
         # Whether a device starts on the shipped package, on the vendor's, and shows a monitor on the
         # shipped one, and on any.
         NewStarts = $true; OldStarts = $true; NewMonitor = $true; Monitors = $true
-        # Turning a device on or off throws, or turning it off is ignored.
-        EnableThrows = $false; DisableThrows = $false; DisableIgnored = $false
+        # Turning a device on or off throws, turning it off throws this many times, or is ignored.
+        EnableThrows = $false; DisableThrows = $false; DisableRefuses = 0; DisableIgnored = $false
         # Devices Windows reports removing that stay, that stay registered but not present, or without
         # their hardware ids, and a device query that fails once, right after a removal.
         Sticky = @(); Phantom = @(); Stripped = @(); FailQueryAfterRemove = $false; QueryFails = $false
@@ -257,7 +257,7 @@ function Enable-PnpDevice {
 function Disable-PnpDevice {
     [CmdletBinding(SupportsShouldProcess)] param([string]$InstanceId)
     Step 'off'
-    if ($global:EMPC.DisableThrows) { throw 'Generic failure' }
+    if ($global:EMPC.DisableThrows -or $global:EMPC.DisableRefuses-- -gt 0) { throw 'Generic failure' }
     if (!$global:EMPC.DisableIgnored) { Set-Vdd $InstanceId Problem 22 }
 }
 # The vendor's uninstaller: every device with the hardware id, one of the packages, its folder and its
