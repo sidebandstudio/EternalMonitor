@@ -377,7 +377,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
         (
             120,
             60,
-            "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.",
+            "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.",
         ),
     ] {
         let (shared, mut window) = settings(smoother.clone(), OPENS);

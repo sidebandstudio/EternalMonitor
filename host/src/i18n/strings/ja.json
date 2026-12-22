@@ -289,7 +289,7 @@
   "Ideas from people using EternalMonitor decide what we build next.": "次に何を作るかは、EternalMonitorを使っている方のアイデアで決まります。",
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "Windowsが許可を求めたら、「はい」をクリックしてください。EternalMonitorは自動で閉じて、開き直します。",
   "If it doesn't connect and both are on the same network, use {address}.": "接続されず、両方が同じネットワークにある場合は、{address} を使ってください。",
-  "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "iPadのEternalMonitorで「設定」を開き、「フレームレート」を「自動」か120にしてください。",
+  "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.": "iPadでEternalMonitorの「設定」を開き、「フレームレート」を「自動」か120にしてください。",
   "In use: {name}.": "使用中：{name}。",
   "Include app and PC details": "アプリとPCの情報を含める",
   "Installing EternalMonitor {version}": "EternalMonitor {version} をインストール中",
