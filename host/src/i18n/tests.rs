@@ -91,6 +91,14 @@ fn the_source_and_the_english_file_agree() {
     let mut translated = BTreeSet::new();
     let pattern = regex::Regex::new(r#"\btrf?\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
+    // A quote that starts or ends no ordinary text.
+    let other = regex::Regex::new(r#"\br"[^"]*"|'"'"#).unwrap();
+    // `tr(TITLE)` or `text(lang, TITLE)`, and what TITLE says.
+    let named = regex::Regex::new(r"\b(?:trf?\(|text\(lang,)\s*(?:\w+::)*([A-Z][A-Z_0-9]+)\s*[,)]")
+        .unwrap();
+    let constant =
+        regex::Regex::new(r#"const ([A-Z_0-9]+): &str =\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let (mut names, mut constants) = (BTreeSet::new(), BTreeMap::new());
     let mut stack = vec![src];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -103,10 +111,19 @@ fn the_source_and_the_english_file_agree() {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let unescape = |s: &str| s.replace("\\\"", "\"").replace("\\'", "'");
                 translated.extend(pattern.captures_iter(&text).map(|c| unescape(&c[1])));
+                names.extend(named.captures_iter(&text).map(|c| c[1].to_string()));
+                constants.extend(
+                    constant
+                        .captures_iter(&text)
+                        .map(|c| (c[1].to_string(), unescape(&c[2]))),
+                );
+                let text = other.replace_all(&text, "");
                 literals.extend(literal.captures_iter(&text).map(|c| unescape(&c[1])));
             }
         }
     }
+    assert!(names.len() > 5, "{names:?}");
+    translated.extend(names.iter().map(|name| constants[name].clone()));
     let missing: Vec<_> = translated
         .iter()
         .filter(|k| !english.contains_key(*k))
@@ -114,6 +131,81 @@ fn the_source_and_the_english_file_agree() {
     assert!(missing.is_empty(), "en.json lacks {missing:?}");
     let unused: Vec<_> = english.keys().filter(|k| !literals.contains(*k)).collect();
     assert!(unused.is_empty(), "no source uses {unused:?}");
+    // A text of no `tr` stays English in every language, but for these, which
+    // reach it another way. One that ends in a space is how a text starts.
+    let handed_on = [
+        // How good the connection is, and the USB connection's badge.
+        "Excellent",
+        "Good",
+        "Fair",
+        "Poor",
+        "Measuring",
+        "Connected",
+        "Unavailable",
+        // Check connection's states and titles.
+        "Ready",
+        "Waiting",
+        "Not checked",
+        "Needs attention",
+        "App versions",
+        "Windows Firewall",
+        // The kinds of feedback.
+        "Problem",
+        "Idea",
+        "Something I like",
+        // Titles and errors that come with an update, the firewall's repair
+        // or an iPad.
+        "Your iPad app is out of date",
+        "Update it on your iPad. It's highly recommended.",
+        "The update ",
+        "The downloaded update ",
+        "The installer could not ",
+        "Another copy of EternalMonitor was still ",
+        "Another program was using EternalMonitor's ",
+        "EternalMonitor updated, but ",
+        "Some parts of the update ",
+        "Windows didn't apply the whole fix. ",
+        "Windows didn't let EternalMonitor add its firewall ",
+    ];
+    let untranslated: Vec<_> = english
+        .keys()
+        .filter(|key| !translated.contains(*key))
+        .filter(|key| {
+            !handed_on
+                .iter()
+                .any(|text| *text == key.as_str() || text.ends_with(' ') && key.starts_with(text))
+        })
+        .collect();
+    assert!(
+        untranslated.is_empty(),
+        "never translated: {untranslated:?}"
+    );
+}
+
+#[test]
+fn joined_sentences_keep_their_order_in_every_language() {
+    let (first, second) = (
+        "Your change is saved.",
+        "Quit EternalMonitor and open it again.",
+    );
+    for lang in Lang::ALL {
+        activate(lang);
+        let read = strings(lang);
+        let shown = join(&[tr(first), tr(second)]);
+        let (id, name) = ids(&shown).unwrap();
+        assert_eq!(id, format!("{first} {second}"), "{}", lang.code());
+        let at = name.find(&read[first]).unwrap();
+        assert!(at < name.find(&read[second]).unwrap(), "{name}");
+        // As drawn, an Arabic line starts on the right.
+        assert_eq!(shown == name, !lang.is_rtl(), "{}", lang.code());
+        // What is in no table, such as a release's own note, stays as it is.
+        let noted = join(&["Fixes a missing screen.", tr(second)]);
+        assert!(ids(&noted)
+            .unwrap()
+            .1
+            .starts_with("Fixes a missing screen."));
+    }
+    activate(Lang::En);
 }
 
 /// The glossary's terms, shared with the iPad app, read the same here.
@@ -264,11 +356,11 @@ fn translations_switch_and_keep_their_english_ids() {
         Some(("Streaming to iPad Pro".into(), streaming.clone()))
     );
     // A status line is read part by part.
-    let mirroring = tr("Mirroring");
+    let mirroring = tr("Mirroring for now");
     assert_eq!(
         ids(&format!("USB  ·  {mirroring}  ·  60 fps")),
         Some((
-            "USB  ·  Mirroring  ·  60 fps".into(),
+            "USB  ·  Mirroring for now  ·  60 fps".into(),
             format!("USB  ·  {mirroring}  ·  60 fps")
         ))
     );

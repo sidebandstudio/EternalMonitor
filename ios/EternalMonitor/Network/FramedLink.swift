@@ -11,6 +11,9 @@ final class FramedLink: MediaLink {
     var onListenerReady: ((UInt16) -> Void)?
     var onClosed: (() -> Void)?
     var onPreambleReady: (() -> Void)?
+    /// Hears the PC while the link is held without a session. Set and read on
+    /// `controlQueue`; `start` ends it.
+    private var onHeldDatagram: ((Data) -> Void)?
 
     private let queue = DispatchQueue(label: "com.eternal.usb", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -25,6 +28,7 @@ final class FramedLink: MediaLink {
     private let record: (_ level: String, _ category: String, _ message: String) -> Void
 
     var controlQueue: DispatchQueue { queue }
+    var isOpen: Bool { onQueue { connection != nil } }
 
     init(connection: NWConnection,
          record: @escaping (String, String, String) -> Void = { SupportDiagnostics.shared.record($0, $1, $2) }) {
@@ -68,12 +72,24 @@ final class FramedLink: MediaLink {
         }
     }
 
+    /// Keeps the link open without a session. `heard` gets what the PC says.
+    func hold(_ heard: @escaping (Data) -> Void) {
+        onQueue {
+            guard connection != nil, !started else { return }
+            onHeldDatagram = heard
+            let packets = bufferedPackets
+            bufferedPackets.removeAll()
+            packets.forEach(heard)
+        }
+    }
+
     @discardableResult
     func start(host: String) -> Bool {
         onQueue {
             guard connection != nil, framer.preambleReceived else { return false }
             guard !started else { return true }
             started = true
+            onHeldDatagram = nil
             onConnectionEstablished?()
             onListenerReady?(9877)
             let packets = bufferedPackets
@@ -128,6 +144,8 @@ final class FramedLink: MediaLink {
                     }
                     if self.started {
                         for packet in packets { self.datagrams.handle(packet) }
+                    } else if let heard = self.onHeldDatagram {
+                        packets.forEach(heard)
                     } else {
                         guard self.bufferedPackets.count + packets.count <= 64 else {
                             self.fail(LinkError(.protocolMismatch, "USB data arrived before a session was ready.")); return

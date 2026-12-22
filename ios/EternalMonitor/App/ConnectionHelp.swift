@@ -58,18 +58,22 @@ enum ManualAddress: Equatable {
     }
 }
 
-/// No addresses or host names. The card and feedback use the same result.
+/// What this iPad found out about a PC that didn't answer. No addresses or
+/// host names. The screen (`Trouble`) and feedback use the same result.
 /// A timeout alone is never evidence of a firewall block.
 enum ConnectionHelp: String, Equatable {
     case visible = "pc_visible"
     case otherNetwork = "other_network"
     case offline = "no_network"
+    case mobileData = "mobile_data"
     case pathUnavailable = "path_unavailable"
     case usb = "usb_no_reply"
     case localNetwork = "local_network_denied"
     case noPicture = "no_picture"
 
-    static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?) -> Self? {
+    static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?,
+                        homeAddress: (String) -> Bool = MovedPC.isHomeAddress) -> Self? {
+        if path?.kind == "cellular", homeAddress(host) { return .mobileData }
         guard let path, ["wifi", "wired"].contains(path.kind), let route = path.route,
               let local = MovedPC.onSubnet(host, over: route) else { return nil }
         if local && watch?.isListed(host: host, port: port) == true { return .visible }
@@ -83,31 +87,9 @@ enum ConnectionHelp: String, Equatable {
         case .noNetwork: return .pathUnavailable
         case .usbFailed, .noReply(usb: true): return .usb
         case .localNetworkBlocked: return .localNetwork
+        case .otherNetwork: return .otherNetwork
         case .noPicture: return .noPicture
         default: return nil
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .visible: return "We found your PC, but it didn't answer"
-        case .otherNetwork: return "Check the network first"
-        case .offline: return "Your iPad is offline"
-        case .pathUnavailable: return "Check the network connection"
-        case .usb: return "Your PC didn't answer over USB"
-        case .localNetwork: return ConnectionProblem.localNetworkBlocked.title
-        case .noPicture: return "Your PC answered, but no picture arrived"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .visible: return "Open Stream in EternalMonitor on your PC. Look for a firewall warning and choose Fix it if offered. Then try again."
-        case .otherNetwork: return "This address looks like it's on another network. Join the same network as your PC, then scan the QR code on its Stream page."
-        case .offline, .pathUnavailable: return "Join the same Wi-Fi network as your PC, or use a USB cable."
-        case .usb: return "Open EternalMonitor on your PC, then unplug the cable and plug it in again. If that doesn't help, open Apple Devices on your PC and check that it shows your iPad. If asked, tap Trust on your iPad."
-        case .localNetwork: return ConnectionProblem.localNetworkBlocked.detail
-        case .noPicture: return ConnectionProblem.noPicture.detail
         }
     }
 
@@ -116,6 +98,7 @@ enum ConnectionHelp: String, Equatable {
         case .visible: return "PC listed at the tried address on the same network. No reply."
         case .otherNetwork: return "PC not listed. Address outside the local subnet."
         case .offline: return "No usable network path on the iPad."
+        case .mobileData: return "The iPad uses mobile data. The address is one of a home network."
         case .pathUnavailable: return "The iPad couldn't reach that address. Network state unconfirmed."
         case .usb: return "USB connection failed. Check Apple Devices on the PC."
         case .localNetwork: return "iPadOS denied Local Network access."

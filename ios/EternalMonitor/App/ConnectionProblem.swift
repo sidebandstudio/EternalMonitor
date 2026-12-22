@@ -1,9 +1,8 @@
 import Foundation
 import Network
 
-/// A connection problem told in plain words: what happened, what to do, and
-/// the button that does it. The technical detail stays in Connection details
-/// and the support log.
+/// What stopped a connection. `Trouble` says it in plain words, with the one
+/// thing to do about it; the technical detail stays in the support log.
 enum ConnectionProblem: Equatable {
     /// Nothing came back from the address (PC closed, asleep, other network,
     /// blocked by a firewall or the router).
@@ -26,6 +25,8 @@ enum ConnectionProblem: Equatable {
     /// Wi-Fi is off, or joined to no network.
     case wifiOff
     case localNetworkBlocked
+    /// This iPad has a network, and the PC's address isn't on it.
+    case otherNetwork
     case couldNotConnect
     /// The cable connection failed after it had opened.
     case usbFailed
@@ -71,19 +72,18 @@ enum ConnectionProblem: Equatable {
         }
 
         /// The PC's reason for `.failed`, in words, if this iPad knows it.
-        /// The PC's Stream page says the same.
-        static func failedReason(_ token: String) -> String? {
+        static func failedReason(_ token: String) -> String.LocalizationValue? {
             switch token {
-            case "capture": return "Capturing your screen kept failing"
-            case "encoder": return "Encoding the video kept failing"
-            case "transport": return "Sending the video kept failing"
-            case "secure_desktop": return "Your PC is showing the lock screen or a permission prompt"
-            case "display_changing": return "Windows is changing the display"
-            case "no_display": return "No display is on"
-            case "unsupported_gpu": return "Windows won't share this screen from the graphics card EternalMonitor uses"
-            case "too_many_capture_apps": return "Another app is recording or sharing your screen"
-            case "session_disconnected": return "This Windows session is disconnected"
-            case "driver_not_responding": return "The graphics driver isn't responding"
+            case "capture": return "Capturing the screen kept failing."
+            case "encoder": return "Making the video kept failing."
+            case "transport": return "Sending the video kept failing."
+            case "secure_desktop": return "It shows the lock screen or a permission prompt."
+            case "display_changing": return "Windows is changing the display."
+            case "no_display": return "None of its screens are on."
+            case "unsupported_gpu": return "Windows won't share the screen from this graphics card."
+            case "too_many_capture_apps": return "Another app is recording or sharing the screen."
+            case "session_disconnected": return "Nobody is signed in to Windows right now."
+            case "driver_not_responding": return "The graphics driver isn't responding."
             default: return nil
             }
         }
@@ -105,152 +105,28 @@ enum ConnectionProblem: Equatable {
         case usbTurnedOff
     }
 
-    enum Action: Equatable {
-        case retry
-        case openSettings
-    }
-
-    var title: String {
+    /// This iPad's own network is what stands in the way.
+    var isAboutTheNetwork: Bool {
         switch self {
-        case .noReply(usb: false): return "Your PC didn't answer"
-        case .noReply(usb: true): return "Your PC didn't answer over the cable"
-        case .noReplyAtNewAddress: return "Your PC didn't answer at its new address"
-        case .noPicture: return "Your PC answered, but no picture arrived"
-        case .receiverNotReady: return "This iPad couldn't start the connection"
-        case .badAddress: return "That address doesn't look right"
-        case .pairingCodeAsAddress: return "That looks like the pairing code, not the PC's address"
-        case .routerAddress: return "That looks like your router's address, not your PC's"
-        case .noNetwork: return "This iPad isn't connected to a network"
-        case .wifiOff: return "Wi-Fi is off"
-        case .localNetworkBlocked: return "Local Network is turned off for EternalMonitor"
-        case .couldNotConnect: return "Couldn't connect to your PC"
-        case .usbFailed: return "The connection over the cable stopped"
-        case .lost(.pcStoppedResponding): return "Lost the connection to your PC"
-        case .lost(.cableUnplugged): return "The USB cable was disconnected"
-        case .lost(.usbTurnedOff): return "USB connections were turned off"
-        case .reconnecting: return "Reconnecting to your PC…"
-        case .reconnectFailed: return "Couldn't reconnect to your PC"
-        case .pcEndedSession: return "Your PC ended the session"
-        // Also what a PC that restarts by itself sends: true for both.
-        case .pcEndedSessionOnError: return "The connection to your PC ended"
-        case .pcAsleep: return "Your PC went to sleep"
-        case .pcPoweringOff: return "Your PC is shutting down or signing out"
-        case .pcBusy: return "Your PC is already streaming to another device"
-        case .pcUpdating(.reconnecting), .pcUpdating(.manual): return "Your PC is updating EternalMonitor"
-        case .pcUpdating(.notBack): return "Your PC hasn't come back from its update yet"
-        case .pcNotStreaming(.stopped): return "Your PC isn't streaming"
-        case .pcNotStreaming(.restarting): return "Your PC is restarting the stream…"
-        case .pcNotStreaming(.failed): return "Your PC stopped streaming after repeated errors"
-        case .pcGraphicsCard(.screen): return "Your PC can't share its screen from its current graphics card"
-        case .pcGraphicsCard(.secondScreen): return "The second screen didn't start, and your PC can't share its main screen"
+        case .noNetwork, .wifiOff, .localNetworkBlocked, .otherNetwork: return true
+        default: return false
         }
     }
 
-    var detail: String {
+    /// It is about the cable, which needs no network.
+    var isAboutTheCable: Bool {
         switch self {
-        case .noReply(usb: false):
-            return "Check that EternalMonitor is open on the PC and says Ready for your iPad, that the PC is awake, "
-                + "and that both are on the same Wi-Fi, not a guest network. If all of that is right, Windows Firewall "
-                + "or security software on the PC may be blocking EternalMonitor: run the PC installer again, or connect with a USB cable."
-        case .noReplyAtNewAddress(let address):
-            return "This iPad found your PC on the network at a new address, \(address), but EternalMonitor didn't answer there. "
-                + "Check that the PC says Ready for your iPad. If it does, Windows Firewall or security software on the PC "
-                + "may be blocking EternalMonitor: run the PC installer again, or connect with a USB cable."
-        case .noReply(usb: true):
-            return "Check that EternalMonitor and Apple Devices are both open on the PC, then unplug the cable and plug it in again."
-        case .noPicture:
-            return "Open Stream in EternalMonitor on your PC. If you're using Second screen, choose Mirror my screen "
-                + "(Main display (mirror) in 0.3.1) and try again. If you're already mirroring, click Restart on the Stream page."
-        case .receiverNotReady:
-            return "Close EternalMonitor on this iPad and open it again."
-        case .badAddress(let host):
-            return "This iPad couldn't find \"\(host)\". Type the Address exactly as the PC window shows it, for example 192.168.1.20."
-        case .pairingCodeAsAddress:
-            return "Type the Address shown in the EternalMonitor window on the PC, for example 192.168.1.20. "
-                + "This iPad asks for the pairing code after it connects."
-        case .routerAddress:
-            return "Addresses ending in .1 usually belong to the Wi-Fi router. Type the Address shown in the "
-                + "EternalMonitor window on the PC, for example 192.168.1.20."
-        case .noNetwork, .wifiOff:
-            return "Turn on Wi-Fi and join the same network as your PC, or connect with a USB cable."
-        case .localNetworkBlocked:
-            return "iPadOS is stopping this app from reaching your PC over Wi-Fi. "
-                + Self.localNetworkSteps(then: "Try again") + " A USB cable works without this setting."
-        case .couldNotConnect:
-            return "Check that this iPad and your PC are on the same Wi-Fi and that EternalMonitor is open on the PC, then try again."
-        case .usbFailed:
-            return "Keep EternalMonitor and Apple Devices open on the PC, unlock this iPad, then unplug the cable and plug it in again."
-        case .lost(.pcStoppedResponding):
-            return "The PC may have gone to sleep, closed EternalMonitor, or lost its network. Wake the PC, check EternalMonitor is open, then try again."
-        case .lost(.cableUnplugged):
-            return "Plug the cable back in. This iPad reconnects by itself."
-        case .lost(.usbTurnedOff):
-            return "Turn on Allow USB connections in Settings to use the cable again."
-        case .reconnecting(let attempt, let total):
-            return "Attempt \(attempt) of \(total). Keep EternalMonitor open on the PC."
-        case .reconnectFailed:
-            return "Check that the PC is awake and EternalMonitor is open on it, then try again."
-        case .pcEndedSession:
-            return "Someone clicked Stop on the PC, changed a setting that restarts the stream, or closed EternalMonitor. Try again when the PC says Ready for your iPad."
-        case .pcEndedSessionOnError:
-            return "The connection to your PC dropped, or the PC ran into a problem. Tap Try again to reconnect."
-        case .pcAsleep:
-            return "Wake the PC, then tap Try again."
-        case .pcPoweringOff:
-            return "Tap Try again once the PC is on, someone has signed in, and EternalMonitor is open."
-        case .pcUpdating(.reconnecting):
-            return "This iPad reconnects when it's back. If it doesn't, check that EternalMonitor opened again on the PC, then try again."
-        case .pcUpdating(.manual):
-            return "Tap Try again once EternalMonitor has opened again on the PC."
-        case .pcUpdating(.notBack):
-            return "Check that EternalMonitor opened again on the PC, then try again. Windows may still be waiting for you to approve the update there."
-        case .pcBusy:
-            return "Disconnect the other iPad first, then try again."
-        case .pcNotStreaming(.stopped):
-            return "Click Start streaming in EternalMonitor on the PC. This iPad connects as soon as it starts."
-        case .pcNotStreaming(.restarting):
-            return "This iPad connects as soon as it's back."
-        case .pcNotStreaming(.failed(let token)):
-            let start = "Click Start streaming in EternalMonitor on the PC to try again. This iPad connects as soon as it starts."
-            return StreamWait.failedReason(token).map { "\($0). \(start)" } ?? start
-        case .pcGraphicsCard(.screen):
-            return "Windows won't let EternalMonitor share the screen from the graphics card it runs on. "
-                + "The EternalMonitor window on the PC says how to switch it. Then try again."
-        case .pcGraphicsCard(.secondScreen):
-            return "Windows won't let EternalMonitor share the PC's main screen from the graphics card it runs on, "
-                + "so it can't mirror it instead. The EternalMonitor window on the PC says how to switch the card. Then try again."
+        case .noReply(usb: true), .usbFailed, .lost(.cableUnplugged): return true
+        default: return false
         }
     }
 
-    /// Where Local Network is turned on, then the button to tap. The
-    /// switch is on the app's own Settings page (Open Settings) once iPadOS
-    /// has asked for it, and always in Privacy & Security.
-    static func localNetworkSteps(then button: String) -> String {
-        "Tap Open Settings and turn on Local Network, or go to Settings > Privacy & Security > Local Network "
-            + "and turn on EternalMonitor. Then tap \(button)."
-    }
-
-    /// Whether the card offers Report this problem. Not on cards that only
-    /// say what is happening or what the user did: a reconnect or an update
-    /// still under way, the cable pulled out, USB turned off, the PC busy
-    /// with another device, or the pairing code typed as the address.
-    var canReport: Bool {
+    /// The PC said so, or showed it: no guess of this iPad replaces it.
+    var isAnswer: Bool {
         switch self {
-        case .reconnecting, .pcUpdating(.reconnecting), .pcUpdating(.manual),
-             .lost(.cableUnplugged), .lost(.usbTurnedOff), .pcBusy, .pairingCodeAsAddress,
-             .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcAsleep, .pcPoweringOff:
-            return false
-        default:
+        case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard:
             return true
-        }
-    }
-
-    var actions: [Action] {
-        switch self {
-        case .localNetworkBlocked: return [.openSettings, .retry]
-        case .reconnecting, .lost(.cableUnplugged), .lost(.usbTurnedOff), .receiverNotReady, .pairingCodeAsAddress,
-             .pcNotStreaming: return []
-        default: return [.retry]
+        default: return false
         }
     }
 
@@ -298,6 +174,9 @@ enum ConnectionProblem: Equatable {
     /// PC updates it turns sessions away (Busy), then stops answering until
     /// the new version starts; neither replaces the update as the reason.
     static func kept(_ kept: ConnectionProblem?, after attempt: ConnectionProblem?) -> ConnectionProblem? {
+        // The cable came out or failed: that this iPad has no Wi-Fi either
+        // isn't what to do something about.
+        if kept?.isAboutTheCable == true, attempt?.isAboutTheNetwork == true { return kept }
         if case .pcUpdating = kept, [.pcBusy, .noReply(usb: false), .pcEndedSession, .pcEndedSessionOnError].contains(attempt) {
             return kept
         }
@@ -311,7 +190,7 @@ enum ConnectionProblem: Equatable {
         switch reason {
         case .hostShuttingDown: return .pcUpdating(.reconnecting)
         case .error: return .pcEndedSessionOnError
-        case .userDisconnect, .superseded, .appBackground: return .pcEndedSession
+        case .userDisconnect, .hostDisconnected, .superseded, .appBackground: return .pcEndedSession
         case .hostSleeping: return .pcAsleep
         case .hostPoweringOff: return .pcPoweringOff
         }
@@ -390,8 +269,11 @@ struct NoPictureStreak: Equatable {
     /// doesn't say where the PC is on Wi-Fi, so an answer over it keeps this.
     private(set) var address: String?
     private(set) var timeouts = 0
+    /// Attempts at that PC without a picture in this series, those before a
+    /// Try again too.
+    private(set) var failures = 0
     /// That PC answered and sent no picture in this series.
-    private(set) var answeredWithoutPicture = false
+    var answeredWithoutPicture: Bool { failures > 0 }
 
     var stopsReconnecting: Bool { timeouts >= Self.limit }
 
@@ -412,7 +294,7 @@ struct NoPictureStreak: Equatable {
     mutating func endedWithoutPicture() {
         guard pc != nil else { return }
         timeouts += 1
-        answeredWithoutPicture = true
+        failures += 1
     }
 
     /// The problem to show for a timeout at `address` (nil over the cable).
@@ -444,14 +326,10 @@ enum USBStatusText {
         switch status {
         case "USB: off": return L("Off. Turn on to connect with a cable.")
         case "USB: waiting for a cable" where appleDevicesUnreachable:
-            // A problem: stays English, like the other problem text.
-            return "Last time this iPad connected, your PC couldn't reach Apple Devices. If the cable doesn't connect, "
-                + "open Apple Devices on the PC, or install it from the Microsoft Store. Wi-Fi still works."
-        case "USB: waiting for a cable": return L("Plug this iPad into your PC. Keep Apple Devices open on the PC.")
-        case "USB: disconnected": return L("Paused. Tap Connect USB to use the cable again.")
+            return L("Last time, your PC couldn't reach Apple Devices. Open it on the PC, or get it from the Microsoft Store.")
+        case "USB: waiting for a cable", "USB: disconnected": return L("Keep Apple Devices open on the PC.")
         case "USB: connecting": return L("Connecting over the cable…")
-        // A problem: stays English, like the other problem text.
-        case "USB: unavailable": return "The cable can't be used right now. Wi-Fi still works."
+        case "USB: unavailable": return L("The cable can't be used right now. Wi-Fi still works.")
         default:
             if status.hasPrefix("USB: connected to ") {
                 let name = String(status.dropFirst("USB: connected to ".count))

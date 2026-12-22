@@ -11,7 +11,7 @@ use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, Platform};
 use crate::handoff::Handoff;
-use crate::i18n::{tr, trf};
+use crate::i18n::{join, tr, trf};
 use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,25 +54,49 @@ impl UpdateVideo {
     }
 }
 
+/// "EternalMonitor 0.4.1 for Windows is available", in the banner and in the
+/// notification.
+pub(super) fn available_title(version: &str) -> String {
+    trf(
+        "EternalMonitor {version} for Windows is available",
+        &[("version", version)],
+    )
+}
+
+/// How an update ended, as `updates` kept it, in the language shown.
+fn translated(message: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let key = message.replace(version, "{version}");
+    trf(&key, &[("version", version)])
+}
+
+/// Room for these buttons side by side in a banner.
+fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widths = labels
+        .iter()
+        .map(|label| widgets::button_width(ui, None, label) + 8.0);
+    widths.sum()
+}
+
 fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static str, String) {
     let (button, detail) = if !managed {
         (
-            "Update now",
-            "Update now opens the download page. Run the Windows installer when you're ready.",
+            tr("Update now"),
+            tr("Update now opens the download page. Run the Windows installer when you're ready."),
         )
     } else if queued {
         (
-            "Update after streaming",
-            "Your iPad stays connected. When you stop streaming, Windows will ask for permission to install the update.",
+            tr("Update after streaming"),
+            tr("Your iPad stays connected. When you stop streaming, Windows will ask for permission to install the update."),
         )
     } else {
         (
-            "Update now",
-            "Windows will ask for permission, then EternalMonitor restarts.",
+            tr("Update now"),
+            tr("Windows will ask for permission, then EternalMonitor restarts."),
         )
     };
     let detail = match note {
-        Some(note) => format!("{note} {detail}"),
+        Some(note) => join(&[note, detail]),
         None => detail.to_owned(),
     };
     (button, detail)
@@ -81,9 +105,9 @@ fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static s
 /// The popup's last line: what Update now does from here.
 pub(super) fn popup_hint(installs_in_place: bool) -> &'static str {
     if installs_in_place {
-        "Windows will ask for permission, then EternalMonitor restarts."
+        tr("Windows will ask for permission, then EternalMonitor restarts.")
     } else {
-        "Update now opens the download page."
+        tr("Update now opens the download page.")
     }
 }
 
@@ -184,15 +208,17 @@ impl AnalyzerApp {
                     self.updates.installs_in_place(),
                     self.updates.note_for(version).as_deref(),
                 );
+                let title = available_title(version);
+                let width = buttons_width(ui, &[tr("Later"), button]);
                 widgets::banner(
                     ui,
                     ACCENT,
                     Icon::Download,
-                    &format!("EternalMonitor {version} for Windows is available"),
+                    &title,
                     &detail,
-                    if queued { 258.0 } else { 190.0 },
+                    width,
                     |ui| {
-                        if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                        if widgets::button(ui, Tone::Ghost, None, tr("Later")).clicked() {
                             action = Some(Action::Later);
                         }
                         if widgets::button(ui, Tone::Primary, None, button).clicked() {
@@ -201,32 +227,42 @@ impl AnalyzerApp {
                     },
                 );
             }
-            Notice::Queued(_) => widgets::banner(
-                ui,
-                ACCENT,
-                Icon::Download,
-                "EternalMonitor update queued on this PC",
-                "When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.",
-                230.0,
-                |ui| {
-                    if widgets::button(ui, Tone::Ghost, None, "Cancel").clicked() {
-                        action = Some(Action::Cancel);
-                    }
-                    if widgets::button(ui, Tone::Secondary, None, "Stop and update").clicked() {
-                        action = Some(Action::Force);
-                    }
-                },
-            ),
+            Notice::Queued(_) => {
+                let (cancel, stop) = (tr("Cancel"), tr("Stop and update"));
+                let width = buttons_width(ui, &[cancel, stop]);
+                widgets::banner(
+                    ui,
+                    ACCENT,
+                    Icon::Download,
+                    tr("EternalMonitor updates when you stop streaming"),
+                    tr("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now."),
+                    width,
+                    |ui| {
+                        if widgets::button(ui, Tone::Ghost, None, cancel).clicked() {
+                            action = Some(Action::Cancel);
+                        }
+                        if widgets::button(ui, Tone::Secondary, None, stop).clicked() {
+                            action = Some(Action::Force);
+                        }
+                    },
+                );
+            }
             Notice::Downloading(version, fraction) => {
                 let body = match fraction {
-                    Some(fraction) => format!("{:.0}% downloaded.", fraction * 100.0),
-                    None => "Starting the download.".into(),
+                    Some(fraction) => trf(
+                        "{percent}% downloaded.",
+                        &[("percent", &format!("{:.0}", fraction * 100.0))],
+                    ),
+                    None => tr("Starting the download.").into(),
                 };
                 widgets::banner(
                     ui,
                     ACCENT,
                     Icon::Download,
-                    &format!("Downloading EternalMonitor {version}"),
+                    &trf(
+                        "Downloading EternalMonitor {version}",
+                        &[("version", version)],
+                    ),
                     &body,
                     170.0,
                     |ui| {
@@ -242,8 +278,11 @@ impl AnalyzerApp {
                 ui,
                 ACCENT,
                 Icon::Download,
-                &format!("Installing EternalMonitor {version}"),
-                "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.",
+                &trf(
+                    "Installing EternalMonitor {version}",
+                    &[("version", version)],
+                ),
+                tr("If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself."),
                 0.0,
                 |_| {},
             ),
@@ -251,27 +290,28 @@ impl AnalyzerApp {
                 // Try again waits until the launch check says which release
                 // is current.
                 let checking = self.updates.rechecking();
-                let body = if checking {
-                    format!("{message}\nChecking for the latest version…")
-                } else {
-                    message.clone()
-                };
+                let mut body = translated(message);
+                if checking {
+                    body = join(&[&body, tr("Checking for the latest version…")]);
+                }
+                let website = tr("Download from the website");
+                let width = buttons_width(ui, &[tr("Later"), tr("Try again"), website]);
                 widgets::banner(
                     ui,
                     WARNING,
                     Icon::Warning,
-                    "The update did not finish",
+                    tr("The update did not finish"),
                     &body,
-                    340.0,
+                    width,
                     |ui| {
-                        if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                        if widgets::button(ui, Tone::Ghost, None, tr("Later")).clicked() {
                             action = Some(Action::Later);
                         }
                         if widgets::button_ex(
                             ui,
                             Tone::Secondary,
                             None,
-                            "Try again",
+                            tr("Try again"),
                             !checking,
                             0.0,
                         )
@@ -279,42 +319,49 @@ impl AnalyzerApp {
                         {
                             action = Some(Action::UpdateNow);
                         }
-                        widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
+                        widgets::link(ui, website, WEBSITE_DOWNLOAD);
                     },
                 );
             }
-            Notice::Incomplete(message) => widgets::banner(
-                ui,
-                WARNING,
-                Icon::Warning,
-                "Part of the update did not finish",
-                message,
-                260.0,
-                |ui| {
-                    widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
-                    if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
-                        action = Some(Action::Later);
-                    }
-                },
-            ),
+            Notice::Incomplete(message) => {
+                let website = tr("Download from the website");
+                let width = buttons_width(ui, &[website, tr("OK")]);
+                widgets::banner(
+                    ui,
+                    WARNING,
+                    Icon::Warning,
+                    tr("Part of the update did not finish"),
+                    &translated(message),
+                    width,
+                    |ui| {
+                        widgets::link(ui, website, WEBSITE_DOWNLOAD);
+                        if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
+                            action = Some(Action::Later);
+                        }
+                    },
+                );
+            }
             Notice::Updated(version) => widgets::banner(
                 ui,
                 ACCENT,
                 Icon::Check,
-                &format!("EternalMonitor for Windows is now on {version}"),
+                &trf(
+                    "EternalMonitor for Windows is now on {version}",
+                    &[("version", version)],
+                ),
                 if self.update_video.confirmed_for(client.session_id) {
-                    "Your iPad received video after the update."
+                    tr("Your iPad received video after the update.")
                 } else if client.peer.is_some() && self.tablet_mode() {
                     // A graphics tablet gets no video to confirm.
-                    "Your iPad connected after the update."
+                    tr("Your iPad connected after the update.")
                 } else if client.peer.is_some() {
-                    "Your iPad connected. Waiting for it to confirm video."
+                    tr("Your iPad connected. Waiting for it to confirm video.")
                 } else {
-                    "Connect your iPad to check the picture. Only update the iPad app if it asks."
+                    tr("Connect your iPad to check the picture. Only update the iPad app if it asks.")
                 },
                 60.0,
                 |ui| {
-                    if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
+                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
                         action = Some(Action::Later);
                     }
                 },
@@ -396,10 +443,7 @@ impl AnalyzerApp {
                     }),
             )
             .show(ctx, |ui| {
-                ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-                    node.set_role(egui::accesskit::Role::Dialog);
-                    node.set_label("Update ready");
-                });
+                widgets::dialog(ui, tr("Update ready"));
                 ui.set_width(340.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let (badge, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -412,26 +456,23 @@ impl AnalyzerApp {
                     ACCENT,
                 );
                 ui.add_space(6.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(popup.title())
-                            .family(semibold())
-                            .size(18.0)
-                            .color(TEXT),
-                    )
-                    .wrap(),
-                );
-                ui.add(egui::Label::new(strong(popup.message())).wrap());
+                widgets::wrapped(ui, &popup.title(), |text| {
+                    egui::RichText::new(text)
+                        .family(semibold())
+                        .size(18.0)
+                        .color(TEXT)
+                });
+                widgets::wrapped(ui, popup.message(), strong);
                 if let Some(note) = &popup.note {
-                    ui.add(egui::Label::new(muted(note)).wrap());
+                    widgets::wrapped(ui, note, muted);
                 }
-                ui.add(egui::Label::new(faint(hint)).wrap());
+                widgets::wrapped(ui, hint, faint);
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, Tone::Primary, None, "Update now").clicked() {
+                    if widgets::button(ui, Tone::Primary, None, tr("Update now")).clicked() {
                         action = Some(Action::UpdateNow);
                     }
-                    if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                    if widgets::button(ui, Tone::Ghost, None, tr("Later")).clicked() {
                         action = Some(Action::Later);
                     }
                 });
@@ -461,14 +502,14 @@ impl AnalyzerApp {
             return;
         }
         let (title, body) = match self.platform {
-            Platform::Windows => IPAD_OUT_OF_DATE,
+            Platform::Windows => (tr(IPAD_OUT_OF_DATE.0), tr(IPAD_OUT_OF_DATE.1)),
             Platform::Mac => (
-                "The app on your iPhone or iPad is out of date",
-                IPAD_OUT_OF_DATE.1,
+                tr("The app on your iPhone or iPad is out of date"),
+                tr("Update it there. It's highly recommended."),
             ),
         };
         widgets::banner(ui, ACCENT, Icon::Download, title, body, 60.0, |ui| {
-            if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
+            if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
                 self.ipad_notice_dismissed = true;
             }
         });
@@ -513,20 +554,22 @@ impl AnalyzerApp {
             // download page for it): it says what is older, and that's all.
             OlderSide::Pc if self.platform == Platform::Mac => {
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, 60.0, |ui| {
-                    if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
+                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
                         crate::updates::clear_mismatch();
                     }
                 });
             }
             OlderSide::Pc => {
                 let available = self.updates.available_version().is_some();
-                widgets::banner(ui, WARNING, Icon::Warning, title, body, 300.0, |ui| {
-                    widgets::link(ui, "Download from the website", WEBSITE_DOWNLOAD);
-                    let label = if available {
-                        "Update now"
-                    } else {
-                        "Check for updates"
-                    };
+                let label = if available {
+                    tr("Update now")
+                } else {
+                    tr("Check for updates")
+                };
+                let website = tr("Download from the website");
+                let width = buttons_width(ui, &[website, label]);
+                widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
+                    widgets::link(ui, website, WEBSITE_DOWNLOAD);
                     if widgets::button(ui, Tone::Primary, None, label).clicked() {
                         action = Some(available);
                     }
@@ -534,7 +577,7 @@ impl AnalyzerApp {
             }
             OlderSide::Ipad => {
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, 60.0, |ui| {
-                    if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
+                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
                         crate::updates::clear_mismatch();
                     }
                 });
@@ -548,9 +591,9 @@ impl AnalyzerApp {
         ui.add_space(GAP - 10.0);
     }
 
-    /// The rows in Settings → General. The Mac host shows only its version:
+    /// The rows in Settings > Advanced. The Mac host shows only its version:
     /// it has no updates yet.
-    pub(super) fn update_settings(&mut self, ui: &mut Ui) {
+    pub(super) fn update_rows(&mut self, ui: &mut Ui) {
         if self.platform == Platform::Mac {
             widgets::setting_row(
                 ui,
@@ -558,32 +601,18 @@ impl AnalyzerApp {
                     "Version {version}",
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 ),
-                "This Mac doesn't update itself yet. Ask for a new build to update it.",
+                tr("This Mac doesn't update itself yet. Ask for a new build to update it."),
                 0.0,
                 |_| {},
             );
             return;
         }
-        let mut automatic = self.settings_check_updates;
-        widgets::setting_row(
-            ui,
-            tr("Check for updates automatically"),
-            "Looks for a new version once a day and tells you when one is ready.",
-            64.0,
-            |ui| {
-                widgets::toggle(ui, &mut automatic, "Automatic update checks");
-            },
-        );
-        if automatic != self.settings_check_updates {
-            self.set_check_updates(automatic);
-        }
-        widgets::divider(ui);
         if crate::updates::is_beta(env!("CARGO_PKG_VERSION")) {
             let mut beta = self.settings_beta_updates;
             widgets::setting_row(
                 ui,
-                "Get Beta updates",
-                "This is a Beta build. Turn this off to be offered only stable releases.",
+                tr("Get Beta updates"),
+                tr("Turn this off to be offered only finished versions."),
                 64.0,
                 |ui| {
                     widgets::toggle(ui, &mut beta, "Get Beta updates");
@@ -592,19 +621,26 @@ impl AnalyzerApp {
             if beta != self.settings_beta_updates {
                 self.set_beta_updates(beta);
             }
-            widgets::divider(ui);
+            widgets::rule(ui);
         }
         let status = self.updates.check_status();
         let available = self.updates.available_version();
         let queued = self.updates.will_queue() && available.is_some();
         let description = match (status, &available) {
-            (CheckStatus::Checking, _) => "Checking for updates…".to_string(),
-            (_, Some(version)) => format!("Windows {version} is available."),
-            (CheckStatus::UpToDate, None) => "You have the latest version.".to_string(),
+            (CheckStatus::Checking, _) => tr("Checking").to_string(),
+            (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
+            (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
             (CheckStatus::Failed, None) => {
-                "Could not check for updates. Check your internet connection.".to_string()
+                tr("Can't check for updates. Is this PC online?").to_string()
             }
-            _ => "Click Check now to look for a new version.".to_string(),
+            _ => String::new(),
+        };
+        let label = if queued {
+            tr("Update after streaming")
+        } else if available.is_some() {
+            tr("Update now")
+        } else {
+            tr("Check now")
         };
         let mut clicked = false;
         widgets::setting_row(
@@ -614,15 +650,8 @@ impl AnalyzerApp {
                 &[("version", env!("CARGO_PKG_VERSION"))],
             ),
             &description,
-            if queued { 200.0 } else { 110.0 },
+            widgets::button_width(ui, None, label),
             |ui| {
-                let label = if queued {
-                    "Update after streaming"
-                } else if available.is_some() {
-                    tr("Update now")
-                } else {
-                    tr("Check now")
-                };
                 clicked = widgets::button_ex(
                     ui,
                     Tone::Secondary,
@@ -648,12 +677,12 @@ impl AnalyzerApp {
 fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
         OlderSide::Pc => (
-            "EternalMonitor on this Mac is out of date",
-            "The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac.",
+            tr("EternalMonitor on this Mac is out of date"),
+            tr("The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac."),
         ),
         OlderSide::Ipad => (
-            "Update the app on your iPhone or iPad to connect",
-            "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.",
+            tr("Update the app on your iPhone or iPad to connect"),
+            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
         ),
     }
 }

@@ -25,6 +25,11 @@ pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str)
                 Role::Label | Role::Button | Role::Link | Role::RadioButton
             )
         })
+        // Advanced's whole row is its button.
+        .filter(|node| {
+            let node = node.accesskit_node();
+            node.role() == Role::Label || node.author_id() != Some("Advanced")
+        })
         .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
         .filter(|(_, rect)| rect.is_positive())
         .collect();

@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::ControlMessage;
+use eternal_wire::v2::control::{CallWish, ControlMessage};
 use eternal_wire::v2::media::{
     media_payload_size, MediaHeader, MAX_FRAG_COUNT, MAX_MEDIA_PAYLOAD, MEDIA_HEADER_SIZE,
 };
@@ -387,14 +387,20 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        let controls = if self.shared.screen_controls.available() {
+            eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
+        } else {
+            0
+        };
         if self.tablet_mode() {
-            return input | usb;
+            return input | usb | controls;
         }
         let caps = numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
             | input
             | usb
+            | controls
             | if crate::audio::codec_available() {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
             } else {
@@ -563,6 +569,7 @@ pub async fn start_sender(
     shared
         .abr_current_bps
         .store(abr.current_bps(), Ordering::SeqCst);
+    shared.picture.lock().stream_started(abr.current_bps());
 
     let probability = |name: &str| {
         std::env::var(name)
@@ -692,6 +699,7 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                send_screen_state(&links, &shared).await;
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
@@ -699,6 +707,11 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            }
+            // The iPad's wish was carried out, or something changed on the PC.
+            _ = shared.screen_controls.changed() => {
+                beat.mark(Phase::Tick);
+                send_screen_state(&links, &shared).await;
             }
             _ = network_check.tick() => {
                 beat.mark(Phase::Tick);
@@ -708,6 +721,7 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 links.update_stats();
                 links.congestion.lock().settle(now());
+                call_ipads(&links, &shared).await;
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
                 } else {
@@ -737,6 +751,7 @@ pub async fn start_sender(
                         match classify(datagram) {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
+                                    Ok((_, ControlMessage::Call(wish))) => heard_call(&links, &shared, src, wish).await,
                                     Ok((header, message)) => {
                                         let actions = shared.session.lock().handle_datagram(
                                             src,
@@ -1381,6 +1396,10 @@ async fn act(
                 .relay(session_id, event, geometry, actions.input_late);
         }
     }
+    if let Some((asker, ask)) = actions.screen_ask.take() {
+        shared.screen_controls.ask(asker, &ask);
+        send_screen_state(links, shared).await;
+    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
         return;
@@ -1412,7 +1431,11 @@ async fn act(
             audio_lost = report.audio_packets_lost,
             "Receiver report"
         );
-        let ceiling = shared.bitrate_bps.load(Ordering::SeqCst);
+        let ceiling = {
+            let mut picture = shared.picture.lock();
+            picture.reported(Instant::now());
+            picture.limit_bps(shared.bitrate_bps.load(Ordering::SeqCst))
+        };
         // A lowered ceiling clamps the rung immediately; that decision must
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
@@ -1455,6 +1478,50 @@ fn pointer_latest(
         ..position
     });
     (shape.filter(|_| !withheld), position)
+}
+
+/// Tells a client with the screen controls how the screen is now. The next
+/// heartbeat repeats it, so a lost one costs a second at most.
+async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
+    let Some(asker) = shared.session.lock().screen_asker() else {
+        return;
+    };
+    let Some(state) = shared.screen_controls.for_device(asker) else {
+        return;
+    };
+    let message = ControlMessage::ScreenState(state);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// An iPad on a cable without a session says that it is disconnected.
+async fn heard_call(links: &TransportLinks, shared: &SharedControl, peer: PeerId, wish: CallWish) {
+    let connected = shared
+        .session
+        .lock()
+        .peer()
+        .is_some_and(|at| at.same_endpoint(peer));
+    if wish == CallWish::Quiet && !connected && matches!(peer.link, LinkId::Usb { .. }) {
+        call(links, peer, shared.cables.quiet(peer)).await;
+    }
+}
+
+async fn call(links: &TransportLinks, peer: PeerId, wish: CallWish) {
+    let message = ControlMessage::Call(wish);
+    let datagram = eternal_wire::v2::control::encode_control(0, 0, &message);
+    if let Err(error) = links.send_to(&datagram, peer).await {
+        debug!(%peer, %error, ?wish, "Could not reach the iPad on the cable");
+    }
+}
+
+/// Tells the iPads on a cable that the user asks for again.
+async fn call_ipads(links: &TransportLinks, shared: &SharedControl) {
+    for peer in shared.cables.to_call() {
+        info!(%peer, "Asking the iPad on the cable to connect again");
+        call(links, peer, CallWish::Connect).await;
+    }
 }
 
 /// Sends what [`pointer::PointerSender`] says is due, to a client that
@@ -1544,6 +1611,11 @@ async fn apply_bitrate(
     config: &impl ConfigSource,
 ) {
     if decision.changed {
+        // First: the encoder may open again for either, and reads both.
+        shared
+            .picture
+            .lock()
+            .adapted(decision.target_bps, Instant::now());
         shared
             .abr_current_bps
             .store(decision.target_bps, Ordering::SeqCst);
@@ -1600,6 +1672,7 @@ async fn execute_actions(
         shared
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
+        shared.picture.lock().ipad_connected(Instant::now());
         *shared.target_addr.lock() = target;
         shared.desk.connected();
         if let Some(info) = info {
@@ -1860,7 +1933,7 @@ mod tests {
             // another iPad, on another cable.
             for (cable, ipad) in [(7, 0), (8, 5)] {
                 shared.cables.plug_in_for_test(cable);
-                shared.cables.leave_alone(PeerId::usb(cable), ipad);
+                shared.cables.leave_alone(PeerId::usb(cable), ipad, false);
             }
             // A move of the screen failed for the iPad before.
             let above = crate::arrangement::Side::Above;
@@ -2367,6 +2440,136 @@ mod tests {
             "the queue refused some at first ({first} of {chunk_count})"
         );
         assert!(rounds > 1);
+    }
+
+    /// Settings > Picture and the stream, over Wi-Fi: the bitrate reaches
+    /// Picture, what Picture says reaches the frame rate and the limit, and a
+    /// new iPad starts over.
+    #[tokio::test]
+    // The slot only keeps other tests out; nothing on this test's runtime
+    // takes it.
+    #[allow(clippy::await_holding_lock)]
+    async fn picture_follows_the_connection_and_starts_over_with_the_next_ipad() {
+        use crate::picture::{Instead, Picture};
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let ago = |seconds| Instant::now() - Duration::from_secs(seconds);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
+        shared.pairing.lock().required = false;
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let links = TransportLinks::new(socket, &shared);
+        let (tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor { tx, generation: 1 };
+        let ipad = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 9)));
+        let hello = |client_nonce| {
+            ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce,
+                listen_port: 9,
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: 0,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "picture test".into(),
+                device_id: 0,
+                preferred_fps: 120,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            })
+        };
+        let report = |frags_received, frags_lost| {
+            ControlMessage::ReceiverReport(ReceiverReport {
+                stream_epoch: 1,
+                highest_seq: frags_received,
+                frames_complete: frags_received,
+                frags_received,
+                frags_lost,
+                ..ReceiverReport::default()
+            })
+        };
+        // A bitrate that climbed to 20 Mbps, as the controller does it.
+        let climbed = || {
+            let mut abr = AbrController::new(30_000_000, true);
+            for half_second in 0..40 {
+                let clean = ReceiverReport {
+                    stream_epoch: 1,
+                    highest_seq: half_second,
+                    frags_received: half_second * 100,
+                    ..ReceiverReport::default()
+                };
+                let at = ago(20) + Duration::from_millis(500) * half_second;
+                abr.on_report(&clean, None, 30, at);
+            }
+            assert_eq!(abr.current_bps(), 20_000_000);
+            abr
+        };
+        let mut state = loop_state();
+        let hears = async |state: &mut LoopState, message| {
+            let id = shared.session.lock().session_id().unwrap_or(0);
+            let id = if matches!(message, ControlMessage::Hello2(_)) {
+                0
+            } else {
+                id
+            };
+            let actions = shared
+                .session
+                .lock()
+                .handle_control(ipad, id, message, &config, now());
+            act(actions, state, &links, &shared, &config, &supervisor).await;
+        };
+
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Smoother));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(1)).await;
+        assert_eq!(config.stream_config().fps, 120);
+        // It dipped a moment ago, and loses pictures again.
+        shared.picture.lock().adapted(12_000_000, ago(20));
+        shared.picture.lock().adapted(15_000_000, ago(5));
+        hears(&mut state, report(100, 50)).await;
+        assert_eq!(state.abr.current_bps(), 10_000_000);
+        assert_eq!(shared.picture.lock().instead(), Some(Instead::Connection));
+        assert_eq!(shared.effective_fps(), 60);
+        assert_eq!(config.stream_config().fps, 60);
+
+        // The connection has been good again for more than a minute.
+        {
+            let mut picture = shared.picture.lock();
+            picture.ipad_connected(ago(120));
+            for (bitrate, seconds) in [(12, 100), (15, 95), (12, 90), (15, 85)] {
+                picture.adapted(bitrate * 1_000_000, ago(seconds));
+            }
+        }
+        assert_eq!(shared.effective_fps(), 60);
+        hears(&mut state, report(200, 50)).await;
+        assert_eq!(shared.effective_fps(), 120);
+
+        // Sharper: the step to 20 Mbps fails.
+        shared.target_fps.store(60, Ordering::SeqCst);
+        shared.bitrate_bps.store(30_000_000, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Sharper));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(2)).await;
+        shared.picture.lock().adapted(20_000_000, ago(5));
+        state.abr = climbed();
+        hears(&mut state, report(4000, 1000)).await;
+        // It isn't tried again while this iPad is connected.
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(shared.abr_current_bps.load(Ordering::SeqCst), 15_000_000);
+        hears(&mut state, hello(3)).await;
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(state.abr.current_bps(), 20_000_000);
     }
 
     /// A cable pulled while a key and a mouse button are down ends the USB

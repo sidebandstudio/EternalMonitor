@@ -337,6 +337,13 @@ pub fn display_geometry(display_id: u32) -> (DisplayBounds, (u32, u32)) {
     (bounds, pixels)
 }
 
+/// How many pictures a second a display shows, 0 if macOS doesn't say.
+/// Smoother doesn't plan for more.
+fn display_rate(display_id: u32) -> u32 {
+    let mode = CGDisplayCopyDisplayMode(display_id);
+    CGDisplayMode::refresh_rate(mode.as_deref()).round() as u32
+}
+
 /// The picture is of `display_id` from now on: where the client's input lands.
 fn publish_geometry(
     publisher: Publisher,
@@ -417,6 +424,8 @@ pub(crate) fn capture_from(
         };
         info!(?settings, ?bounds, "ScreenCaptureKit capture started");
         publish_geometry(publisher, display_id, bounds, pixels);
+        let hz = display_rate(display_id);
+        publisher.publish(|_| shared.picture.lock().screen_shows(hz));
 
         let mut pacing = SparsePacing::new();
         let mut cached: Option<Surface> = None;

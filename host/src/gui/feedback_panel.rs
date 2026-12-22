@@ -1,5 +1,7 @@
 //! Send feedback, the one-time ask, and the GitHub star card.
 //!
+//! The email itself is always in English: the studio reads it.
+//!
 //! Automation names: "Send feedback" in Help opens a dialog
 //! labelled "Send feedback" with "Open in my email app" and "Copy message";
 //! the star card is a button named "Enjoying EternalMonitor?", or
@@ -18,6 +20,7 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
+use crate::i18n::tr;
 use crate::transport::link::LinkId;
 
 pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
@@ -134,10 +137,15 @@ impl AnalyzerApp {
             return;
         }
         let (mut send, mut later) = (false, false);
-        let body = self.platform.says(ASK_BODY, MAC_ASK_BODY);
-        widgets::banner(ui, ACCENT, Icon::Mail, ASK_TITLE, body, 230.0, |ui| {
-            later = widgets::button(ui, Tone::Ghost, None, "Not now").clicked();
-            send = widgets::button(ui, Tone::Primary, None, "Send feedback").clicked();
+        let labels = [tr("Not now"), tr("Send feedback")];
+        let width: f32 = labels
+            .iter()
+            .map(|label| widgets::button_width(ui, None, label) + 8.0)
+            .sum();
+        let body = self.platform.says(tr(ASK_BODY), tr(MAC_ASK_BODY));
+        widgets::banner(ui, ACCENT, Icon::Mail, tr(ASK_TITLE), body, width, |ui| {
+            later = widgets::button(ui, Tone::Ghost, None, labels[0]).clicked();
+            send = widgets::button(ui, Tone::Primary, None, labels[1]).clicked();
         });
         ui.add_space(widgets::GAP - 10.0);
         if send || later {
@@ -153,8 +161,10 @@ impl AnalyzerApp {
             return;
         };
         let platform = self.platform;
-        let details_label =
-            platform.says("Include app and PC details", "Include app and Mac details");
+        let details_label = platform.says(
+            tr("Include app and PC details"),
+            tr("Include app and Mac details"),
+        );
         let details = details(self.platform, self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
@@ -174,18 +184,20 @@ impl AnalyzerApp {
                     }),
             )
             .show(ctx, |ui| {
+                widgets::dialog(ui, tr("Send feedback"));
                 ui.set_width(460.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(overline("Send feedback"));
-                ui.label(
-                    egui::RichText::new("Tell us how it's going")
+                widgets::wrapped(ui, tr("Send feedback"), |text| overline(&text));
+                widgets::wrapped(ui, tr("Tell us how it's going"), |text| {
+                    egui::RichText::new(text)
                         .family(semibold())
                         .size(20.0)
-                        .color(TEXT),
-                );
-                widgets::paragraph(
+                        .color(TEXT)
+                });
+                widgets::wrapped(
                     ui,
-                    muted("We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help."),
+                    tr("We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help."),
+                    muted,
                 );
                 ui.add_space(8.0);
 
@@ -206,23 +218,28 @@ impl AnalyzerApp {
                             "feedback-kind",
                             &mut draft.kind,
                             &[
-                                (Kind::Problem, Kind::Problem.label()),
-                                (Kind::Idea, Kind::Idea.label()),
-                                (Kind::Praise, Kind::Praise.label()),
+                                (Kind::Problem, tr(Kind::Problem.label())),
+                                (Kind::Idea, tr(Kind::Idea.label())),
+                                (Kind::Praise, tr(Kind::Praise.label())),
                             ],
                         );
                         ui.add_space(4.0);
                         if message_box(ui, &mut draft) || draft.kind != before {
                             draft.note = None;
                         }
-                        widgets::paragraph(ui, faint(kind_reply(draft.kind)));
+                        widgets::wrapped(ui, kind_reply(draft.kind), faint);
                         ui.add_space(6.0);
 
                         let mut include = !draft.exclude_details;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            widgets::toggle(ui, &mut include, details_label);
-                            ui.label(egui::RichText::new(details_label).color(TEXT));
+                            let label = tr(details_label);
+                            widgets::named_by(ui, label, |ui| {
+                                widgets::toggle(ui, &mut include, details_label)
+                            });
+                            widgets::wrapped(ui, label, |text| {
+                                egui::RichText::new(text).color(TEXT)
+                            });
                         });
                         if include == draft.exclude_details {
                             draft.exclude_details = !include;
@@ -231,12 +248,13 @@ impl AnalyzerApp {
                         if include {
                             widgets::paragraph(ui, faint(details.summary()));
                         }
-                        widgets::paragraph(
+                        widgets::wrapped(
                             ui,
-                            faint(platform.says(
-                                "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.",
-                                "To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses.",
-                            )),
+                            platform.says(
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses."),
+                            ),
+                            faint,
                         );
                     });
                 ui.add_space(10.0);
@@ -246,7 +264,7 @@ impl AnalyzerApp {
                     ui,
                     Tone::Primary,
                     Some(Icon::Mail),
-                    "Open in my email app",
+                    tr("Open in my email app"),
                     true,
                     width,
                 )
@@ -255,55 +273,60 @@ impl AnalyzerApp {
                     action = Some(Action::Email);
                 }
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if widgets::button(ui, Tone::Secondary, Some(Icon::Copy), "Copy message")
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    if widgets::button(ui, Tone::Secondary, Some(Icon::Copy), tr("Copy message"))
                         .clicked()
                     {
                         action = Some(Action::CopyMessage);
                     }
-                    if widgets::button(ui, Tone::Secondary, Some(Icon::Logs), "Copy with logs")
+                    if widgets::button(ui, Tone::Secondary, Some(Icon::Logs), tr("Copy with logs"))
                         .clicked()
                     {
                         action = Some(Action::CopyWithLogs);
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::button(ui, Tone::Ghost, None, "Close").clicked() {
-                            action = Some(Action::Close);
-                        }
-                    });
+                    // At the end of the row, or of the next where a language
+                    // needs both.
+                    let close = tr("Close");
+                    let room = ui.available_size_before_wrap().x;
+                    let gap = room - widgets::button_width(ui, None, close);
+                    if gap > 0.0 {
+                        ui.add_space(gap);
+                    }
+                    if widgets::button(ui, Tone::Ghost, None, close).clicked() {
+                        action = Some(Action::Close);
+                    }
                 });
                 if let Some(note) = draft.note {
                     let text = match note {
-                        Note::Copied => "Copied. Paste it into an email to hello@sideband.studio",
-                        Note::CopiedLogs => "Copied with logs. Paste it into an email to hello@sideband.studio",
-                        Note::NoLogs => "Copied, but there were no logs to add. Paste it into an email to hello@sideband.studio",
-                        Note::Opened => "Your email app should open with the message ready. If nothing opens, click Copy message instead.",
-                        Note::Shortened => "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.",
+                        Note::Copied => tr("Copied. Paste it into an email to hello@sideband.studio"),
+                        Note::CopiedLogs => tr("Copied with logs. Paste it into an email to hello@sideband.studio"),
+                        Note::NoLogs => tr("Copied, but there were no logs to add. Paste it into an email to hello@sideband.studio"),
+                        Note::Opened => tr("Your email app should open with the message ready. If nothing opens, click Copy message instead."),
+                        Note::Shortened => tr("Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in."),
                     };
                     ui.add_space(2.0);
-                    widgets::paragraph(
-                        ui,
-                        egui::RichText::new(text)
-                            .size(SMALL)
-                            .color(if matches!(note, Note::Copied | Note::CopiedLogs) {
-                                ACCENT
-                            } else {
-                                TEXT_MUTED
-                            }),
-                    );
+                    let color = if matches!(note, Note::Copied | Note::CopiedLogs) {
+                        ACCENT
+                    } else {
+                        TEXT_MUTED
+                    };
+                    widgets::wrapped(ui, text, |text| {
+                        egui::RichText::new(text).size(SMALL).color(color)
+                    });
                 }
                 ui.add_space(8.0);
                 widgets::divider(ui);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(muted("No email app? Write to"));
+                    let write = tr("No email app? Write to");
+                    widgets::automation_id(&ui.label(muted(write)), write);
                     ui.label(mono(EMAIL, 12.5));
                     let (icon, tip) = if address_copied {
-                        (Icon::Check, "Copied")
+                        (Icon::Check, tr("Copied"))
                     } else {
-                        (Icon::Copy, "Copy email address")
+                        (Icon::Copy, tr("Copy email address"))
                     };
                     if widgets::icon_button(ui, icon, tip).clicked() {
                         action = Some(Action::CopyAddress);
@@ -381,9 +404,9 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
     let id = ui.make_persistent_id("feedback-message");
     let focused = ui.memory(|m| m.has_focus(id));
     let hint = match draft.kind {
-        Kind::Problem => "What happened, and what were you doing when it did?",
-        Kind::Idea => "What would make EternalMonitor better for you?",
-        Kind::Praise => "What do you like about EternalMonitor?",
+        Kind::Problem => tr("What happened, and what were you doing when it did?"),
+        Kind::Idea => tr("What would make EternalMonitor better for you?"),
+        Kind::Praise => tr("What do you like about EternalMonitor?"),
     };
     let mut changed = false;
     Frame::new()
@@ -420,9 +443,9 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
 /// A line under the message box that answers the kind chosen.
 fn kind_reply(kind: Kind) -> &'static str {
     match kind {
-        Kind::Problem => "Sorry it's giving you trouble. Say what you were doing when it happened, and we'll look into it.",
-        Kind::Idea => "Ideas from people using EternalMonitor decide what we build next.",
-        Kind::Praise => "Thank you! Hearing what works keeps a small studio going.",
+        Kind::Problem => tr("Sorry it's giving you trouble. Say what you were doing when it happened, and we'll look into it."),
+        Kind::Idea => tr("Ideas from people using EternalMonitor decide what we build next."),
+        Kind::Praise => tr("Thank you! Hearing what works keeps a small studio going."),
     }
 }
 
@@ -448,13 +471,13 @@ impl AnalyzerApp {
     pub(super) fn star_card(&mut self, ui: &mut Ui) {
         let thanked = self.star_clicked;
         let (title, subtitle) = if thanked {
-            ("Thank you!", "It helps others find us")
+            (tr("Thank you!"), tr("It helps others find us"))
         } else {
             (
-                "Enjoying EternalMonitor?",
+                tr("Enjoying EternalMonitor?"),
                 self.platform.says(
-                    "A GitHub star helps others put a spare iPad to work",
-                    "A GitHub star helps others put a spare iPhone or iPad to work",
+                    tr("A GitHub star helps others put a spare iPad to work"),
+                    tr("A GitHub star helps others put a spare iPhone or iPad to work"),
                 ),
             )
         };
@@ -463,22 +486,20 @@ impl AnalyzerApp {
         let tile = 26.0;
         let text_left = pad + tile + 9.0;
         let text_width = width - text_left - pad;
-        let title_galley = ui.painter().layout(
-            title.to_string(),
-            FontId::new(12.0, medium()),
-            TEXT,
-            text_width,
-        );
-        let subtitle_galley = ui.painter().layout(
-            subtitle.to_string(),
-            FontId::new(CAPTION, FontFamily::Proportional),
-            TEXT_MUTED,
-            text_width,
-        );
+        let title_galley = widgets::wrapped_galley(ui, title, text_width, |text| {
+            egui::RichText::new(text)
+                .family(medium())
+                .size(12.0)
+                .color(TEXT)
+        });
+        let subtitle_galley = widgets::wrapped_galley(ui, subtitle, text_width, |text| {
+            egui::RichText::new(text).size(CAPTION).color(TEXT_MUTED)
+        });
         let text_height = title_galley.size().y + 2.0 + subtitle_galley.size().y;
         let height = text_height.max(tile) + pad * 2.0;
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
+        widgets::automation_id(&response, title);
         if response.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
             if !self.star_clicked {

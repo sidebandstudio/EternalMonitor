@@ -90,6 +90,61 @@ final class KeyboardCollapseTests: XCTestCase {
         wait(for: [settled], timeout: 5)
     }
 
+    /// The panel opens over a held key, a held modifier and the on-screen
+    /// keyboard: the PC hears that they are up, and the keyboard is still
+    /// wanted when the panel closes.
+    func testThePanelReleasesEveryKeyAndKeepsTheKeyboardWanted() {
+        relay.toggleRemoteModifier(0xE0)
+        relay.pressesBegan([HardwarePress(.keyboardA)], with: nil)
+        relay.pressesBegan([HardwarePress(.keyboardLeftShift)], with: nil)
+        func held() -> Set<UInt16> {
+            events.filter { $0.kind == 4 }.reduce(into: []) { held, event in
+                if event.phase == 0 { held.insert(event.keycode) } else { held.remove(event.keycode) }
+            }
+        }
+        XCTAssertTrue(held().isSuperset(of: [0x04, 0xE1]), "\(held())")
+        relay.active = false
+        XCTAssertEqual(held(), [])
+        settle()
+        XCTAssertEqual(dismissals, 0, "it waits for the panel")
+        XCTAssertFalse(input.isFirstResponder)
+        // Nothing reaches the PC while the panel has the keys.
+        let before = events.count
+        relay.pressesBegan([HardwarePress(.keyboardB)], with: nil)
+        relay.insertRemoteText("b")
+        XCTAssertEqual(events.count, before)
+        relay.active = true
+        relay.keyboardVisible = true
+        relay.updateKeyboardPresentation()
+        XCTAssertTrue(input.isFirstResponder)
+        relay.pressesBegan([HardwarePress(.keyboardB)], with: nil)
+        XCTAssertEqual(held(), [0x05])
+    }
+
+    /// The panel takes the keys in the same update in which the picture gives
+    /// them up, whichever comes first, and gives them back when it closes.
+    func testTheOpenPanelHasTheHardwareKeyboard() {
+        let keys = PanelKeys.Catcher()
+        window.addSubview(keys)
+        var pressed: [PanelKey] = []
+        keys.pressed = { pressed.append($0) }
+        keys.active = true
+        relay.active = false
+        settle()
+        XCTAssertTrue(keys.isFirstResponder)
+        for key: UIKeyboardHIDUsage in [.keyboardDownArrow, .keyboardTab, .keyboardReturnOrEnter, .keyboardSpacebar, .keyboardA, .keyboardEscape] {
+            keys.pressesBegan([HardwarePress(key)], with: nil)
+        }
+        XCTAssertEqual(pressed, [.down, .next, .press, .press, .close])
+        keys.active = false
+        relay.active = true
+        relay.keyboardVisible = true
+        relay.updateKeyboardPresentation()
+        settle()
+        XCTAssertFalse(keys.isFirstResponder)
+        XCTAssertTrue(input.isFirstResponder)
+    }
+
     func testHideKeyboardKeyStillCloses() {
         keyboardFrame(height: 400)
         keyboardFrame(height: barHeight)

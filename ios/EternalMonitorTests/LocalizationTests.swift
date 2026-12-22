@@ -63,21 +63,18 @@ final class LocalizationTests: XCTestCase {
         let store = LanguageStore.shared
         store.choice = .de
         XCTAssertEqual(L("Settings"), "Einstellungen")
-        XCTAssertEqual(L("Reaching \("192.168.1.20")"), "Verbinde mit 192.168.1.20")
+        XCTAssertTrue(L("Looking for \("Studio")").contains("Studio"))
+        XCTAssertNotEqual(L("Looking for \("Studio")"), "Looking for Studio")
         XCTAssertEqual(store.layoutDirection, .leftToRight)
-        store.choice = .ja
-        XCTAssertEqual(L("Step \(1) of \(3)"), "ステップ 1/3")
-        store.choice = .ko
-        XCTAssertEqual(L("Step \(1) of \(3)"), "3단계 중 1단계")
         store.choice = .ar
         XCTAssertEqual(L("Settings"), "الإعدادات")
         XCTAssertEqual(store.layoutDirection, .rightToLeft)
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "ar")
-        // Kept English: not in the catalog, so every language shows the key.
-        XCTAssertEqual(L("Connection details"), "Connection details")
+        // Not in the catalog: every language shows the key.
+        XCTAssertEqual(L("Kept in English"), "Kept in English")
         store.choice = .en
         XCTAssertEqual(L("Settings"), "Settings")
-        XCTAssertEqual(L("Found \(2) PCs"), "Found 2 PCs")
+        XCTAssertEqual(L("Looking for \("Studio")"), "Looking for Studio")
         store.choice = nil
         XCTAssertEqual(store.current, AppLanguage.matching(Locale.preferredLanguages))
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "")
@@ -96,10 +93,10 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), before)
     }
 
-    /// Only a fresh install sees setup. What the app saves by itself at
+    /// Only a fresh install starts with the welcome screen. What the app saves by itself at
     /// launch doesn't count; anything a person's use saved does, a single
     /// changed setting included.
-    func testSetupIsForFreshInstallsOnly() {
+    func testTheWelcomeScreenIsForFreshInstallsOnly() {
         let launchWrites: [String: Any] = [
             "diagnosticsInstallationID": "A1B2", ForegroundMarker.key: ["version": "0.3.3"],
             "remoteConfigFetchedAt": Date(), "updateCheckedAt": Date(), "updateAvailableBuild": 40,
@@ -119,14 +116,11 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
-    /// The cable card's usual statuses follow the language; its problem
-    /// stays English.
+    /// The cable's status follows the language, with the PC's name in it.
     func testUSBStatusesFollowTheLanguage() {
         LanguageStore.shared.choice = .de
-        XCTAssertEqual(USBStatusText.describe("USB: connecting"), "Verbinden per Kabel…")
         XCTAssertEqual(USBStatusText.describe("USB: connected to Studio PC"), "Per Kabel mit Studio PC verbunden.")
-        XCTAssertEqual(USBStatusText.describe("USB: off"), "Aus. Schalte es ein, um per Kabel zu verbinden.")
-        XCTAssertEqual(USBStatusText.describe("USB: unavailable"), "The cable can't be used right now. Wi-Fi still works.")
+        XCTAssertNotEqual(USBStatusText.describe("USB: unavailable"), "The cable can't be used right now. Wi-Fi still works.")
         LanguageStore.shared.choice = .ja
         XCTAssertEqual(USBStatusText.describe("USB: connected to Studio PC"), "ケーブルで Studio PC に接続済み。")
     }
@@ -207,7 +201,7 @@ final class KeyboardBarLanguageTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         defer { window.isHidden = true }
         window.rootViewController = UIHostingController(rootView:
-            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleHUD: {})
+            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleControls: {}, onTouching: { _ in })
                 .environmentObject(ConnectionManager())
                 .environmentObject(AppSettings()))
         window.makeKeyAndVisible()

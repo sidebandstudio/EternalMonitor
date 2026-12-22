@@ -9,6 +9,7 @@ use eframe::egui::{
     self, vec2, Align, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui,
 };
+use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
 use qrcode::QrCode;
 use tracing::warn;
 
@@ -161,12 +162,23 @@ fn link(address: &str, pairing: &mut Pairing) -> Result<String, getrandom::Error
     Ok(link)
 }
 
-/// Why Mirror leaves bars, from the shapes of both screens.
-fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16)) -> &'static str {
+/// Why Mirror leaves bars, or what Fill trims, from the shapes of both
+/// screens.
+fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
     let long = f32::from(ipad.0.max(ipad.1)).max(1.0);
     let short = f32::from(ipad.0.min(ipad.1)).max(1.0);
     let wider = pc.0.max(1) as f32 / pc.1.max(1) as f32 / (long / short);
-    if wider > 1.02 {
+    if fills && wider > 1.02 {
+        platform.says(
+            tr("It fills the iPad, so the left and right edges are trimmed."),
+            tr("It fills your device, so the left and right edges are trimmed."),
+        )
+    } else if fills && wider < 0.98 {
+        platform.says(
+            tr("It fills the iPad, so the top and bottom edges are trimmed."),
+            tr("It fills your device, so the top and bottom edges are trimmed."),
+        )
+    } else if wider > 1.02 {
         platform.says(
             tr("Your PC screen is wider than the iPad, so there are bars above and below."),
             tr("Your Mac's screen is wider than your device, so there are bars above and below."),
@@ -434,13 +446,7 @@ impl AnalyzerApp {
             scale,
         );
         if let Some(side) = put {
-            match platform {
-                Platform::Windows => crate::capture::second_screen::put_ipad(&shared, side),
-                Platform::Mac => {
-                    #[cfg(target_os = "macos")]
-                    crate::capture::put_device(&shared, side);
-                }
-            }
+            self.put_ipad(side);
         }
     }
 
@@ -726,7 +732,12 @@ impl AnalyzerApp {
                 ),
                 ScreenMode::Mirror => (
                     trf("{device} shows this screen", &device),
-                    mirror_text(self.platform, snap.capture_resolution, info.screen_px),
+                    mirror_text(
+                        self.platform,
+                        snap.capture_resolution,
+                        info.screen_px,
+                        self.fills(info.device_id) == Some(true),
+                    ),
                 ),
                 ScreenMode::Tablet => (
                     trf("{device} is your drawing tablet", &device),
@@ -760,7 +771,7 @@ impl AnalyzerApp {
                 .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
         }
         let silent = silence(snap, self.stream_audio(mode)).is_some();
-        self.everyday_controls(ui, mode, silent);
+        self.everyday_controls(ui, mode, info, silent);
         self.live_foot(ui, snap, client, mode, now);
     }
 
@@ -813,7 +824,13 @@ impl AnalyzerApp {
 
     /// Sound, turning and text size, on as many rows as they need in this
     /// language, and Disconnect across from them.
-    fn everyday_controls(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
+    fn everyday_controls(
+        &mut self,
+        ui: &mut Ui,
+        mode: ScreenMode,
+        info: &ClientInfo,
+        silent: bool,
+    ) {
         let disconnect = tr("Disconnect");
         let width = widgets::button_width(ui, None, disconnect);
         let mut leave = false;
@@ -822,11 +839,7 @@ impl AnalyzerApp {
             let room = ui.available_width() - width - 14.0;
             ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(room);
-                // The Mac host sends no sound yet, and its display keeps the
-                // size and shape it was made in.
-                if self.platform == Platform::Windows {
-                    self.picture_and_sound(ui, mode, silent);
-                }
+                self.picture_and_sound(ui, mode, info, silent);
             });
             leave = widgets::button(ui, Tone::Danger, None, disconnect).clicked();
         });
@@ -840,14 +853,18 @@ impl AnalyzerApp {
         mode != ScreenMode::Tablet && self.control.shared.audio_enabled.load(Ordering::SeqCst)
     }
 
-    fn picture_and_sound(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
+    fn picture_and_sound(
+        &mut self,
+        ui: &mut Ui,
+        mode: ScreenMode,
+        info: &ClientInfo,
+        silent: bool,
+    ) {
         let shared = self.control.shared.clone();
         let sound = shared.audio_enabled.load(Ordering::SeqCst);
         let upright = self.settings_vdd_orientation == Orientation::Portrait;
         // Both belong to a second screen in the iPad's own shape.
-        let shapes = mode == ScreenMode::Second
-            && self.settings_vdd_match
-            && self.second_screen_problem().is_none();
+        let shapes = self.second_screen_shapes();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             let (icon, label) = match (sound, silent) {
@@ -856,8 +873,19 @@ impl AnalyzerApp {
                 (false, _) => (Icon::Speaker, tr("Sound on PC")),
             };
             let hears = mode != ScreenMode::Tablet;
-            if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
+            // The Mac host sends no sound yet, and its second screen keeps
+            // the size and shape it was made in.
+            let mac = self.platform == Platform::Mac;
+            if !mac
+                && widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked()
+            {
                 self.set_stream_audio(!sound);
+            }
+            if mode == ScreenMode::Mirror {
+                self.fill_button(ui, info);
+            }
+            if mac || mode == ScreenMode::Mirror {
+                return;
             }
             let label = if upright {
                 tr("Turn sideways")
@@ -889,6 +917,24 @@ impl AnalyzerApp {
                 }
             }
         });
+    }
+
+    /// Mirror on a screen of another shape: bars, or the edges cut off. An
+    /// older iPad app has the choice in its own settings.
+    fn fill_button(&mut self, ui: &mut Ui, info: &ClientInfo) {
+        if info.feature_caps & FEATURE_SCREEN_CONTROLS == 0 {
+            return;
+        }
+        let fills = self.fills(info.device_id) == Some(true);
+        let label = if fills {
+            tr("Show everything")
+        } else {
+            self.platform
+                .says(tr("Fill the iPad"), tr("Fill your device"))
+        };
+        if widgets::button(ui, Tone::Secondary, Some(Icon::Fit), label).clicked() {
+            self.set_fills(info.device_id, !fills);
+        }
     }
 
     /// One line about what could be better, when something could.
@@ -1042,12 +1088,12 @@ impl AnalyzerApp {
             ui.scope(|ui| {
                 ui.set_opacity(shown);
                 ui.add_space(8.0);
-                widgets::paragraph(ui, muted(&notice.body));
+                widgets::wrapped(ui, &notice.body, muted);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
                     if notice.installer {
-                        widgets::link(ui, "Download installer", INSTALLER_URL);
+                        widgets::link(ui, tr("Download installer"), INSTALLER_URL);
                     }
                     copy_logs = widgets::quiet_link(ui, "Copy logs").clicked();
                 });
@@ -1446,11 +1492,16 @@ mod tests {
     #[test]
     fn mirror_says_where_the_bars_are() {
         let ipad = (2420, 1668);
-        let text = |pc, ipad| mirror_text(Platform::Windows, pc, ipad);
-        assert!(text((1920, 1080), ipad).contains("above and below"));
-        assert!(text((1280, 1024), ipad).contains("both sides"));
-        assert!(!text((2420, 1668), ipad).contains("bars"));
+        let bars = |pc, ipad| mirror_text(Platform::Windows, pc, ipad, false);
+        assert!(bars((1920, 1080), ipad).contains("above and below"));
+        assert!(bars((1280, 1024), ipad).contains("both sides"));
+        assert!(!bars((2420, 1668), ipad).contains("bars"));
         // The iPad says its size the way it is held.
-        assert!(text((1920, 1080), (1668, 2420)).contains("above and below"));
+        assert!(bars((1920, 1080), (1668, 2420)).contains("above and below"));
+
+        let trims = |pc, ipad| mirror_text(Platform::Windows, pc, ipad, true);
+        assert!(trims((1920, 1080), ipad).contains("left and right"));
+        assert!(trims((1280, 1024), ipad).contains("top and bottom"));
+        assert_eq!(trims((2420, 1668), ipad), bars((2420, 1668), ipad));
     }
 }

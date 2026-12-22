@@ -87,6 +87,15 @@ final class PairingStore: ObservableObject {
         (try? token(address: Self.address(host: host, port: port))) != nil
     }
 
+    /// The names of the paired PCs, and the hosts they were paired at.
+    var pairedNames: [String] {
+        ((try? storage.records()) ?? []).flatMap { record -> [String] in
+            let parts = record.account.split(separator: "|", omittingEmptySubsequences: false)
+            let host = parts.last?.split(separator: ":").dropLast().joined(separator: ":") ?? ""
+            return [parts.dropLast().joined(separator: "|"), host].filter { !$0.isEmpty }
+        }
+    }
+
     /// Any PC paired with this iPad.
     var hasPairings: Bool {
         (try? storage.records())?.contains { Self.valid($0.token) } ?? false

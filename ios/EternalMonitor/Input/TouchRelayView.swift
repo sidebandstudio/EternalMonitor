@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Full-screen touch layer that relays gestures to the host PC. Present only
-/// when input relay is negotiated; SwiftUI controls above it (HUD, disconnect)
+/// when input relay is negotiated; SwiftUI controls above it (the handle, the panel)
 /// still hit-test first.
 struct TouchRelayView: UIViewRepresentable {
     @EnvironmentObject var connectionManager: ConnectionManager
@@ -10,7 +10,9 @@ struct TouchRelayView: UIViewRepresentable {
     @ObservedObject private var language = LanguageStore.shared
     @Binding var keyboardVisible: Bool
     var active: Bool
-    var onToggleHUD: () -> Void
+    var onToggleControls: () -> Void
+    /// Whether anything is held on the picture.
+    var onTouching: (Bool) -> Void
 
     func makeUIView(context: Context) -> RelayTouchUIView {
         let view = RelayTouchUIView()
@@ -18,14 +20,15 @@ struct TouchRelayView: UIViewRepresentable {
             connectionManager?.sendInputs(events)
         }
         view.onKeyboardDismiss = { keyboardVisible = false }
-        view.onToggleHUD = onToggleHUD
+        view.onToggleControls = onToggleControls
+        view.onTouching = onTouching
         return view
     }
 
     func updateUIView(_ view: RelayTouchUIView, context: Context) {
         view.videoSize = connectionManager.videoSize
         view.pictureFit = settings.pictureFit
-        view.onToggleHUD = onToggleHUD
+        view.onToggleControls = onToggleControls
         // On a Mac, Command is Command.
         view.commandAsControl = settings.commandAsControl && !connectionManager.sessionHostIsMac
         view.macKeys = connectionManager.sessionHostIsMac
@@ -57,7 +60,8 @@ final class RelayTouchUIView: UIView {
     var keyboardVisible = false
     var active = true { didSet { if !active && oldValue { cancelInput(); resignFirstResponder(); keyboardInput.resignFirstResponder() } } }
     override var canBecomeFirstResponder: Bool { active }
-    var onToggleHUD: (() -> Void)?
+    var onToggleControls: (() -> Void)?
+    var onTouching: ((Bool) -> Void)?
     var videoSize: CGSize = .zero {
         didSet {
             // A new PC resolution moves the picture or changes what it maps to.
@@ -169,7 +173,7 @@ final class RelayTouchUIView: UIView {
             case .send(let event):
                 // The connection now owns edge duplication and the shared ID sequence.
                 if lastID != event.eventId { events.append(event); lastID = event.eventId }
-            case .toggleHUD: onToggleHUD?()
+            case .toggleHUD: onToggleControls?()
             }
         }
         onEvents?(events)
@@ -257,12 +261,15 @@ final class RelayTouchUIView: UIView {
         softwareKeyboardPresented = false
         onEvents?(keyboard.cancel())
         keyboardInput.updateSticky(keyboard.sticky)
+        // The panel is open: the keyboard comes back when it closes.
+        guard active else { return }
         // UIKit's Hide Keyboard key also dismisses the responder. Keep the
         // SwiftUI toggle in sync without changing it during updateUIView.
         DispatchQueue.main.async { [weak self] in self?.onKeyboardDismiss?() }
     }
 
     @objc private func cancelInput() {
+        onTouching?(false)
         holdTimer?.cancel()
         holdTimer = nil
         onEvents?(keyboard.cancel() + pointer.ended(at: nil) + pencil.cancel())
@@ -373,6 +380,7 @@ final class RelayTouchUIView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard active else { return }
+        onTouching?(true)
         let now = ControlChannel.clientNowUs()
         // Process Pencil first even when UIKit delivers palm and tip together.
         if nativePenSupported, let touch = touches.first(where: { $0.type == .pencil }) {
@@ -486,6 +494,7 @@ final class RelayTouchUIView: UIView {
             holdTimer?.cancel()
             holdTimer = nil
             hudTapFired = false
+            onTouching?(false)
         }
     }
 

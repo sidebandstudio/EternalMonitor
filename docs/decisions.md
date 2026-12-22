@@ -598,45 +598,26 @@ itself and never comes back to `main`. So on a Mac the teardown runs from
 `eframe`'s `on_exit`, which all of them reach. A termination signal closes the
 window first, and runs the teardown without it if it doesn't close in 5 seconds.
 
-### Joining the screen controls (`feat/0.4-controls`)
+### The screen controls on a Mac
 
-Both branches add to the protocol, and nothing is used twice:
+The iPad's panel asks the computer to change the screen, and the computer says what
+is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 
-| | Mac host | Screen controls |
-| --- | --- | --- |
-| HELLO feature bit | 9, `FEATURE_LIVE_HOST_CAPS` | 10, `FEATURE_SCREEN_CONTROLS` |
-| Host capability bit | 10, `HOSTCAP_MAC` | 11, `HOSTCAP_SCREEN_CONTROLS` |
-| Messages | none | 0x1E, 0x1F and 0x21 |
-| Heartbeat | two more bytes at the end: the capabilities now | none |
-| Heartbeat notice | 7 | none |
-| Goodbye reason | none | 7, `HostDisconnected` |
-
-What whoever merges second has to do:
-
-- The heartbeat's two bytes replace the set from the HELLO_ACK, and both come from
-  `session_caps()` in `transport/session.rs`. `HOSTCAP_SCREEN_CONTROLS` is in it by
-  itself, as it comes with `config.host_caps()`. But the controls branch takes the
-  bit away again from a device that can't ask (`screen_asker()`), and does so where
-  the HELLO_ACK is built. That must move into `session_caps()`, or the first
-  heartbeat offers the panel to a device that never asked for it.
-- `gui/screen_asks.rs` moves and switches the screen through Windows' code. On a
-  Mac `put_ipad` is `capture::put_device`, `vdd_status` is `mac_second_screen`, and
-  asking for the second screen again after it failed is
-  `capture::try_second_screen_again`, not `restart_stream`: a restart alone leaves
-  the count of failed tries as it is.
-- The iPad keeps this branch's `ControlChannel.SessionInfo.hostCaps`, a `var` that
-  each heartbeat may change. The controls branch reads it once, after the HELLO_ACK;
-  its panel must follow the changes.
-- These 12 files conflict: `gui/home.rs`, `gui/page_settings.rs`, `main.rs` and
-  `transport/session.rs` in `host/src`; `App/ConnectionManager.swift`,
-  `App/DisplayView.swift`, `App/UIPreview.swift`, `Input/TouchRelayView.swift`,
-  `Network/WireProtocol.swift` and `Resources/Localizable.xcstrings` in
-  `ios/EternalMonitor`; `ios/EternalMonitorTests/WireProtocolGoldenTests.swift`; and
-  `proto/src/v2/control.rs`.
-- A Mac offers second screen and mirror only: no tablet, turning or text size.
-  The state it sends must say so.
-- Stop Sharing, a sign-out and a quit end the session as before. Only Disconnect
-  in the window is reason 7.
+- It offers second screen and mirror, the side of the desk, and Fill in mirror.
+  Its state never names the tablet, turning or text size, so the panel doesn't show
+  them. It has no sound either, and the panel leaves that out while the capabilities
+  don't name it.
+- Every wish goes the same way as this window's own buttons: the mode and Fill as on
+  the home page, the side through `capture::put_device`, and asking for the second
+  screen again after macOS refused it through `capture::try_second_screen_again`. A
+  restart alone would leave the count of failed tries as it is.
+- The second screen is not "on its way" while the Mac is locked or its display is
+  asleep. It only comes after that, and the heartbeat's notice already says why.
+- `session_caps()` in `transport/session.rs` makes the capabilities for the HELLO_ACK
+  and for the heartbeats that replace them. It takes `HOSTCAP_SCREEN_CONTROLS` away
+  for a device that can't ask, so no heartbeat offers it the panel.
+- The iPad follows the capabilities for as long as the session lasts. The panel's
+  words come from `ScreenControls.isMac`, which stays between two sessions.
 
 ## Deferred
 

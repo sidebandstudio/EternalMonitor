@@ -1,10 +1,12 @@
 //! The window's language and its translated basics.
 //!
-//! Only what someone needs to operate the app is translated: page titles,
-//! buttons, setting names and their values, short status words and all of the
-//! home page. Errors, troubleshooting, diagnostics, update and support text
-//! stay in English. Fixed terms are in `i18n/glossary.md` at the repository
-//! root, shared with the iPad app, the installer and the website.
+//! Everything someone meets in normal use is translated: the pages, the small
+//! window next to the clock, Check connection, Send feedback, updates, and
+//! what the app says when something goes wrong. English in every language:
+//! logs, the numbers on Performance, technical states (USB, sound), the notes
+//! that come with a release, and messages from before the window opens. Fixed
+//! terms are in `i18n/glossary.md` at the repository root, shared with the
+//! iPad app, the installer and the website.
 //!
 //! Each language is a JSON file from English text to its translation,
 //! compiled in. The English text is the key, so the source reads as it did
@@ -325,7 +327,7 @@ pub fn begin_pass() {
 
 /// [`tr`] with `{name}` placeholders filled in. In Arabic each value is
 /// isolated, so a device name or a number keeps its own order.
-pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
+pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let lang = active();
     let mut text = match lang {
         Lang::En => key.to_string(),
@@ -355,6 +357,40 @@ pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
     shown
 }
 
+/// Sentences that [`tr`] and [`trf`] gave, one after the other. In Arabic they
+/// can't be joined as drawn: the first would end up on the left.
+pub fn join(sentences: &[&str]) -> String {
+    let lang = active();
+    let (english, written): (Vec<_>, Vec<_>) = sentences
+        .iter()
+        .map(|part| lookup(part).unwrap_or_else(|| (part.to_string(), part.to_string())))
+        .unzip();
+    let gap = match lang {
+        Lang::ZhHans | Lang::Ja => "",
+        _ => " ",
+    };
+    let text = written.join(gap);
+    let shown = if lang.is_rtl() {
+        bidi::visual(&text)
+    } else {
+        text.clone()
+    };
+    remember(&shown, &english.join(" "), &text);
+    shown
+}
+
+/// The English of `shown` and its reading order, when it is a translation.
+fn lookup(shown: &str) -> Option<(String, String)> {
+    DRAWN
+        .with(|drawn| drawn.borrow().get(shown).cloned())
+        .or_else(|| {
+            let table = table(active());
+            let key = *table.keys.get(shown)?;
+            let logical = table.logical.get(key).copied().unwrap_or(key);
+            Some((key.to_string(), logical.to_string()))
+        })
+}
+
 /// What UI Automation reads for a widget showing a translation.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Automation {
@@ -369,17 +405,6 @@ pub struct Automation {
 /// English included. `None` for text that is never translated. Text joined
 /// with " · ", such as a status line, is read part by part.
 pub fn automation(shown: &str) -> Option<Automation> {
-    let lang = active();
-    let lookup = |part: &str| -> Option<(String, String)> {
-        DRAWN
-            .with(|drawn| drawn.borrow().get(part).cloned())
-            .or_else(|| {
-                let table = table(lang);
-                let key = *table.keys.get(part)?;
-                let logical = table.logical.get(key).copied().unwrap_or(key);
-                Some((key.to_string(), logical.to_string()))
-            })
-    };
     if let Some((id, name)) = lookup(shown) {
         return Some(Automation { id, name });
     }

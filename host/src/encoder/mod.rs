@@ -366,6 +366,10 @@ fn run_encode_loop(
 
         let desired_bitrate = shared.abr_current_bps.load(Ordering::SeqCst).max(500_000);
         let target_fps = shared.effective_fps();
+        if !given_again && !raw_frame.cached {
+            let mut picture = shared.picture.lock();
+            picture.picture_came(raw_frame.timestamp, target_fps);
+        }
 
         // HEVC negotiation, re-checked every frame so a settings toggle or a
         // new session takes effect at the next frame boundary: the user's

@@ -22,6 +22,9 @@ pub struct SharedControl {
     /// stutter and an IDR, so ABR steps up less often for it.
     pub encoder_reopens_for_bitrate: Arc<AtomicBool>,
     pub target_fps: Arc<AtomicU32>,
+    /// The picture chosen in Settings, which `target_fps` and `bitrate_bps`
+    /// give way to on a slow connection (see `picture`).
+    pub picture: Arc<Mutex<crate::picture::LivePicture>>,
     pub client_preferred_fps: Arc<AtomicU32>,
     pub encoder_input: Arc<Mutex<crate::encoder::input::EncoderInput>>,
     pub max_dgram: Arc<AtomicU32>,
@@ -111,7 +114,7 @@ pub struct SharedControl {
     /// the moments before this process leaves). Set and read under
     /// `gpu_switch`'s lock (`capture::recovery::save_gpu_switch`).
     pub gpu_changed_here: Arc<std::sync::atomic::AtomicBool>,
-    /// The graphics cards and screens, for Settings > Troubleshooting. The
+    /// The graphics cards and screens, for Settings > Advanced. The
     /// GUI reads them on Windows when the section opens.
     pub gpu_facts: Arc<Mutex<Option<crate::gpu_preference::GpuFacts>>>,
     /// An update or a restart handing over to another copy (one at a time).
@@ -152,6 +155,8 @@ pub struct SharedControl {
     /// Wakes the transport to send a goodbye the PC going down left, and
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
+    /// What the iPad asks of the screen, and what it hears back.
+    pub screen_controls: Arc<crate::screen_controls::ScreenControls>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
@@ -264,6 +269,7 @@ impl SharedControl {
             abr_current_bps: Arc::new(AtomicU32::new(initial_bitrate_bps)),
             encoder_reopens_for_bitrate: Arc::new(AtomicBool::new(false)),
             target_fps: Arc::new(AtomicU32::new(DEFAULT_TARGET_FPS)),
+            picture: Arc::default(),
             client_preferred_fps: Arc::new(AtomicU32::new(0)),
             encoder_input: Arc::new(Mutex::new(Default::default())),
             max_dgram: Arc::new(AtomicU32::new(eternal_wire::v2::MAX_DGRAM_SIZE as u32)),
@@ -320,6 +326,7 @@ impl SharedControl {
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            screen_controls: Default::default(),
             cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
@@ -358,9 +365,15 @@ impl SharedControl {
 
     pub fn effective_fps(&self) -> u32 {
         merge_fps(
-            self.target_fps.load(Ordering::SeqCst),
+            self.host_fps(),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
+    }
+
+    /// The frame rate this PC offers, before the iPad asks for less.
+    pub fn host_fps(&self) -> u32 {
+        let fps = self.target_fps.load(Ordering::SeqCst);
+        self.picture.lock().fps(fps)
     }
 
     /// The host's frame rate as HELLO_ACK and heartbeats carry it (before the
@@ -368,7 +381,7 @@ impl SharedControl {
     /// runs slower than the host's target, which the iPad uses for gap
     /// detection and repair deadlines.
     pub fn advertised_fps(&self) -> u32 {
-        let target = self.target_fps.load(Ordering::SeqCst);
+        let target = self.host_fps();
         match self.active_fps.load(Ordering::SeqCst) {
             0 => target,
             active => active.min(target),
@@ -420,8 +433,9 @@ impl SharedControl {
         session.is_active() && !session.on_hold()
     }
 
-    /// Disconnect on the home page: the iPad's session ends, it is told why,
-    /// and the PC doesn't call it back over its cable. The stream stays ready
+    /// Disconnect on the home page: the iPad's session ends and it is told
+    /// why. Over its cable the PC doesn't call it back, or, with an iPad that
+    /// answers for itself, only keeps the line open. The stream stays ready
     /// for the next one.
     pub fn disconnect_ipad(&self) {
         let connected = {
@@ -429,7 +443,8 @@ impl SharedControl {
             session.peer().zip(session.client_info())
         };
         if let Some((peer, info)) = connected {
-            self.cables.leave_alone(peer, info.device_id);
+            let answers = info.feature_caps & eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+            self.cables.leave_alone(peer, info.device_id, answers != 0);
         }
         if self.session.lock().disconnect(std::time::Instant::now()) {
             tracing::info!("Disconnected from the PC");

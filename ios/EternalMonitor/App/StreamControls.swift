@@ -1,0 +1,410 @@
+import SwiftUI
+
+/// What the handle and the panel share with the picture or the tablet under
+/// them. It outlives a change of mode, which can swap the view.
+@MainActor
+final class StreamControlsModel: ObservableObject {
+    @Published private(set) var isOpen = false
+    @Published var page = ControlPanel.Page.tiles
+    @Published var focus: ControlPanel.Action?
+    /// The on-screen keyboard, wanted. It waits while the panel is open.
+    @Published var keyboard = false
+    @Published var settings = false
+    /// Graphics tablet: a black screen while drawing.
+    @Published var dimmed = false
+    /// Someone draws or drags: the handle is out of the way.
+    @Published private(set) var handleAway = false
+    private var handleTask: Task<Void, Never>?
+
+    /// Nothing else gets the touches and keys.
+    var takesInput: Bool { isOpen || settings }
+
+    func open() {
+        guard !isOpen else { return }
+        page = .tiles
+        focus = nil
+        withAnimation(Motion.screen) { isOpen = true }
+        UserDefaults.standard.set(true, forKey: Self.foundKey)
+    }
+
+    func close() {
+        guard isOpen else { return }
+        withAnimation(Motion.leave) { isOpen = false }
+    }
+
+    func toggle() { isOpen ? close() : open() }
+
+    /// The panel was opened before, so nobody needs to be told where it is.
+    static let foundKey = "controlsFound"
+
+    /// A finger, the Pencil or a mouse button is down on the picture. A tap
+    /// leaves the handle where it is, and it doesn't come back between two
+    /// strokes.
+    func touching(_ down: Bool) {
+        handleTask?.cancel()
+        guard down != handleAway else { return }
+        handleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(down ? 0.15 : 1))
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.fade) { self?.handleAway = down }
+        }
+    }
+
+    /// The session is over.
+    func reset() {
+        handleTask?.cancel()
+        isOpen = false
+        keyboard = false
+        settings = false
+        dimmed = false
+        handleAway = false
+    }
+}
+
+/// Over the picture and over the graphics tablet: the handle at the top edge,
+/// the panel it opens, and what the PC is changing to.
+struct StreamControls: View {
+    /// From the safe area's top, clear of the handle on every iPad.
+    static let belowHandle: CGFloat = 72
+
+    @EnvironmentObject private var connection: ConnectionManager
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var model: StreamControlsModel
+    @ObservedObject private var language = LanguageStore.shared
+    @AppStorage(StreamControlsModel.foundKey) private var found = false
+    @AppStorage("tablet.scale") private var scale = 1.0
+    @AppStorage("tablet.horizontal") private var horizontal = 0.5
+    @AppStorage("tablet.vertical") private var vertical = 0.5
+    @AppStorage("tablet.matchDisplay") private var matchDisplay = true
+    @AppStorage("tablet.tool") private var tool = TabletTool.pencil
+    @AppStorage("tablet.moveOnly") private var moveOnly = false
+    @State private var frames = PanelFrames()
+    /// Where the open panel ends, and how much the words about a change of
+    /// mode need below it.
+    @State private var panelEnd: CGFloat = 0
+    @State private var wordsHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var handleFocused: Bool
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ZStack {
+                if let mode = connection.modeOnItsWay {
+                    ModeOnItsWay(words: mode.coming(mac: connection.screen.isMac), top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
+                }
+            }
+            .animation(Motion.fade, value: connection.modeOnItsWay)
+
+            if model.isOpen {
+                // The next tap closes the panel, and the PC doesn't get it.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.close() }
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                // About the picture, so not while that is covered.
+                if settings.showHUD, connection.state == .connected, !connection.sessionTabletMode, connection.modeOnItsWay == nil {
+                    StreamNumbers()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(16)
+                        .transition(.opacity)
+                }
+            } else {
+                ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
+                               hint: !found && !model.handleAway) { model.open() }
+                    .accessibilityFocused($handleFocused)
+                    .transition(.opacity)
+            }
+
+            GeometryReader { geometry in
+                if model.isOpen {
+                    ControlPanel(facts: facts, page: model.page, focus: model.focus,
+                                 width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
+                        .equatable()
+                        .coordinateSpace(name: PanelFrames.space)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
+                        // It scrolls sooner to leave room for the words.
+                        .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28 - (connection.modeOnItsWay == nil ? 0 : wordsHeight),
+                               alignment: .top)
+                        .padding(.top, 14)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(.escape) { model.close() }
+                        .accessibilityIdentifier("display.panel")
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+            }
+
+            if !model.isOpen, let failure = connection.screenFailure {
+                FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
+            }
+
+            PanelKeys(active: model.isOpen && !model.settings, pressed: key)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+        .animation(Motion.fade, value: connection.screenFailure)
+        .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
+        .onChange(of: connection.screenFailure) { _, failure in
+            if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
+        }
+        .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
+        // The PC's answer counts for the next time as well.
+        .onChange(of: connection.screen.fit, initial: true) { _, fit in
+            if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
+        }
+        .onChange(of: settings.keepScreenAwake) { _, keepAwake in
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        }
+        #if DEBUG
+        .onAppear(perform: openForPreview)
+        #endif
+    }
+
+    #if DEBUG
+    private func openForPreview() {
+        guard let page = UIPreview.panel ?? (UIPreview.opensQuality ? .tiles : nil) else { return }
+        model.open()
+        model.page = page
+    }
+    #endif
+
+    private var facts: ControlPanel.Facts {
+        ControlPanel.Facts(
+            screen: connection.screen,
+            pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
+            isTablet: connection.sessionTabletMode,
+            pc: connection.hostInfo?.hostName,
+            link: connection.state != .connected || connection.signalLost ? .lost
+                : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),
+            hasSound: connection.sessionHasAudio,
+            soundHere: settings.playPCaudio,
+            hasKeyboard: connection.sessionHasKeyboard,
+            keyboardShown: model.keyboard,
+            fills: settings.pictureFit == .fill,
+            staysAwake: settings.keepScreenAwake,
+            failure: connection.screenFailure,
+            tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
+            canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
+            area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
+    }
+
+    private func act(_ action: ControlPanel.Action) {
+        switch action {
+        case .mode(let mode): connection.choose(.mode, mode.rawValue)
+        case .side(let side): connection.choose(.side, side.rawValue)
+        case .text(let size): connection.choose(.text, size.rawValue)
+        case .turn:
+            let turn: ScreenControls.Turn = connection.screen.turn == .upright ? .sideways : .upright
+            connection.choose(.turn, turn.rawValue)
+        case .fit: connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
+        case .sound: settings.playPCaudio.toggle()
+        case .stayAwake: settings.keepScreenAwake.toggle()
+        case .keyboard:
+            model.keyboard.toggle()
+            // It needs the room, and the keys go to the PC now.
+            if model.keyboard { model.close() }
+        case .position: show(.position)
+        case .area: show(.area)
+        case .done: show(.tiles)
+        case .tool: tool = tool == .pencil ? .finger : .pencil
+        case .dim: model.dimmed.toggle()
+        case .moveOnly: moveOnly.toggle()
+        case .matchDisplay: matchDisplay.toggle()
+        case .resetArea: (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
+        case .slider: break
+        case .settings:
+            model.close()
+            model.keyboard = false
+            model.settings = true
+        case .disconnect:
+            model.reset()
+            connection.cancel()
+        }
+    }
+
+    private func show(_ page: ControlPanel.Page) {
+        let back: ControlPanel.Action = model.page == .area ? .area : .position
+        withAnimation(Motion.fade) { model.page = page }
+        guard model.focus != nil else { return }
+        model.focus = page == .tiles ? back : page == .position ? .side(connection.screen.side ?? .right) : .matchDisplay
+    }
+
+    private func slide(_ slider: ControlPanel.Slider, _ value: Double) {
+        switch slider {
+        case .size: scale = value
+        case .horizontal: horizontal = value
+        case .vertical: vertical = value
+        }
+    }
+
+    private func key(_ key: PanelKey) {
+        switch key {
+        case .close: model.close()
+        case .press: if let focus = model.focus { act(focus) } else { fallthrough }
+        default:
+            if case .slider(let slider) = model.focus, key == .left || key == .right {
+                let now = slider == .size ? scale : slider == .horizontal ? horizontal : vertical
+                let to = now + (key == .right ? 0.05 : -0.05)
+                return slide(slider, min(slider.range.upperBound, max(slider.range.lowerBound, to)))
+            }
+            model.focus = PanelFocus.after(model.focus, key == .press ? .next : key, in: frames.of,
+                                           rightToLeft: language.layoutDirection == .rightToLeft)
+        }
+    }
+}
+
+/// A short bar at the top edge. A tap opens the panel; so does pulling it
+/// down. It slides along the edge when something under it is needed, and
+/// stays there. The very edge above it is left to iPadOS.
+private struct ControlsHandle: View {
+    /// A Mac has neither text size nor sound here.
+    let mac: Bool
+    /// Someone draws: nothing to see, and nothing to touch by accident.
+    let away: Bool
+    let faint: Bool
+    let hint: Bool
+    let open: () -> Void
+
+    static let size = CGSize(width: 96, height: 30)
+    /// Where it sits, as a part of the edge's width.
+    @AppStorage("controls.handle") private var place = 0.5
+    @GestureState private var pull: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            let x = Self.x(place, pull, geometry.size.width)
+            let top = Self.top(geometry.safeAreaInsets.top)
+            ZStack(alignment: .top) {
+                Capsule()
+                    .fill(Color.white.opacity(faint ? 0.3 : 0.72))
+                    .frame(width: 64, height: 6)
+                    .shadow(color: .black.opacity(0.65), radius: 2.5, y: 1)
+                    .frame(width: Self.size.width, height: Self.size.height)
+                    .contentShape(Rectangle())
+                    .contentShape(.hoverEffect, Capsule().inset(by: 4))
+                    .hoverEffect(.highlight)
+                    .onTapGesture(perform: open)
+                    .simultaneousGesture(drag(geometry.size.width))
+                    .accessibilityElement()
+                    .accessibilityLabel(L("Controls"))
+                    .accessibilityHint(mac ? L("Second screen, Mirror and more") : L("Text size, sound and more"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(.default, open)
+                    .accessibilityIdentifier("display.handle")
+                    .position(x: x, y: top + Self.size.height / 2)
+                if hint {
+                    HandleHint(mac: mac, open: open)
+                        .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .opacity(away ? 0 : 1)
+        .offset(y: away && !reduceMotion ? -24 : 0)
+        .allowsHitTesting(!away)
+        .ignoresSafeArea(edges: [.horizontal, .bottom])
+    }
+
+    private func drag(_ width: CGFloat) -> some Gesture {
+        // The handle moves along, so not in its own coordinates.
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($pull) { value, pull, _ in
+                if abs(value.translation.width) > abs(value.translation.height) || pull != 0 { pull = value.translation.width }
+            }
+            .onEnded { value in
+                if value.translation.height > max(16, abs(value.translation.width)) {
+                    open()
+                } else {
+                    place = Self.x(place, value.translation.width, width) / max(1, width)
+                }
+            }
+    }
+
+    /// The top 32 points are iPadOS' own, even where it reports no safe area:
+    /// its three dots take the taps, and since iPadOS 26 a drag moves the window.
+    static func top(_ safeArea: CGFloat) -> CGFloat { 5 + max(0, 32 - safeArea) }
+
+    /// Clear of the corners, where iPadOS has its own controls.
+    static func x(_ place: Double, _ pull: CGFloat, _ width: CGFloat) -> CGFloat {
+        let margin = min(width / 2, 120)
+        return min(width - margin, max(margin, width * place + pull))
+    }
+}
+
+/// Until the panel was opened once.
+private struct HandleHint: View {
+    let mac: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            Text(mac ? L("Tap here for Second screen, Mirror and more") : L("Tap here for text size, sound and more"))
+                .font(.app(16, .semibold, relativeTo: .callout))
+                .foregroundStyle(Theme.onAccent)
+                .padding(.horizontal, 17)
+                .padding(.vertical, 11)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.accent))
+                .background(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 3).fill(Theme.accent)
+                        .frame(width: 14, height: 14).rotationEffect(.degrees(45)).offset(y: -6)
+                }
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        // The handle itself says it.
+        .accessibilityHidden(true)
+    }
+}
+
+/// The PC is changing to another mode, because this device asked or someone
+/// did at the PC. The connection may close and open under it.
+private struct ModeOnItsWay: View {
+    let words: String
+    /// Where the room for the words begins, and what they need of it.
+    let top: CGFloat
+    @Binding var height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ProgressView().controlSize(.large).tint(Theme.accent)
+            Text(words)
+                .font(.app(24, .semibold, relativeTo: .title2))
+                .foregroundStyle(Theme.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(24)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("display.modeOnItsWay")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, top)
+        .background(Theme.canvas.opacity(0.94).contentShape(Rectangle()).ignoresSafeArea())
+        .onAppear { AccessibilityNotification.Announcement(words).post() }
+        .onChange(of: words) { _, words in AccessibilityNotification.Announcement(words).post() }
+    }
+}
+
+/// The PC couldn't do what was asked, and the panel is closed.
+private struct FailureNotice: View {
+    let sentence: String
+
+    var body: some View {
+        Label(sentence, systemImage: "exclamationmark.triangle")
+            .font(.app(16, .medium, relativeTo: .callout))
+            .foregroundStyle(Theme.text)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.surfaceRaised))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .padding(.horizontal, 24)
+            .padding(.top, StreamControls.belowHandle)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("display.screenFailure")
+    }
+}

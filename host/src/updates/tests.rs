@@ -990,7 +990,7 @@ fn an_ipad_app_older_than_0_3_2_is_told_to_update() {
         IPAD_OUT_OF_DATE,
         (
             "Your iPad app is out of date",
-            "Update it in TestFlight. It's highly recommended."
+            "Update it on your iPad. It's highly recommended."
         )
     );
 }

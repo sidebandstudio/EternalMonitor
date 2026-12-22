@@ -271,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if persisted.listen_on != eternal_host::network::ListenOn::All {
         info!(
             listen_on = persisted.listen_on.label(),
-            "Stream listens on one network (Settings > Troubleshooting)"
+            "Stream listens on one network (Settings > Advanced)"
         );
     }
     *shared.listen_on.lock() = persisted.listen_on.clone();
@@ -341,6 +341,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
+    if !headless {
+        shared.screen_controls.expect_window();
+    }
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -469,7 +473,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // a window): stream until SIGTERM/SIGINT, then fall through to the same
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
-    if std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+    if headless {
         info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
         #[cfg(windows)]
         unsafe {

@@ -213,46 +213,70 @@ enum MovedPC {
     /// stream on and its home network addresses, one of them `host`.
     static func identify(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
                          interval: Double = 0.25) async -> WireIdentity? {
+        guard case .same(let identity) = await ask(host: host, port: port, token: token, link: link, attempts: attempts,
+                                                   interval: interval) else { return nil }
+        return identity
+    }
+
+    /// What came of asking a PC to show it holds a pairing.
+    enum Answer {
+        /// It does, and signed where it receives the stream.
+        case same(WireIdentity)
+        /// EternalMonitor answered and can't: another PC, or this one after
+        /// its pairings were reset.
+        case other
+        case silent
+    }
+
+    static func ask(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+                    interval: Double = 0.25) async -> Answer {
         var generator = SystemRandomNumberGenerator()
         let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
         let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce)))
         let key = SymmetricKey(data: token)
         let asked = IPv4Address(host)?.rawValue
         let box = LinkBox(link)
-        return await withCheckedContinuation { continuation in
-            let done = OSAllocatedUnfairLock(initialState: false)
-            let finish: @Sendable (WireIdentity?) -> Void = { result in
-                guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
-                box.link.controlQueue.async {
-                    box.link.onControlDatagram = nil
-                    box.link.onListenerReady = nil
-                    box.link.onError = nil
-                    box.link.stop()
+        // The caller no longer needs the answer: nothing more is sent.
+        let stop = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let done = OSAllocatedUnfairLock(initialState: false)
+                let finish: @Sendable (Answer) -> Void = { result in
+                    guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
+                    box.link.controlQueue.async {
+                        box.link.onControlDatagram = nil
+                        box.link.onListenerReady = nil
+                        box.link.onError = nil
+                        box.link.stop()
+                    }
+                    continuation.resume(returning: result)
                 }
-                continuation.resume(returning: result)
-            }
-            link.onControlDatagram = { data in
-                guard case .identity(let identity)? = Wire.parseControl(data)?.message,
-                      identity.version == WireIdentify.version, identity.nonce == nonce else { return }
-                let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
-                guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
-                    return finish(nil)
+                stop.withLock { $0 = { finish(.silent) } }
+                link.onControlDatagram = { data in
+                    guard case .identity(let identity)? = Wire.parseControl(data)?.message,
+                          identity.version == WireIdentify.version, identity.nonce == nonce else { return }
+                    let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
+                    guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
+                        return finish(.other)
+                    }
+                    // The PC signs where it receives the stream. An answer for
+                    // another address isn't the saved PC at this one.
+                    if identity.port == port, let asked, identity.addresses.contains(asked) { finish(.same(identity)) }
                 }
-                // The PC signs where it receives the stream. An answer for
-                // another address isn't the saved PC at this one.
-                if identity.port == port, let asked, identity.addresses.contains(asked) { finish(identity) }
-            }
-            link.onError = { _ in finish(nil) }
-            link.onListenerReady = { _ in
-                for attempt in 0..<attempts {
-                    box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
-                        if !done.withLock({ $0 }) { box.link.send(request) }
+                link.onError = { _ in finish(.silent) }
+                link.onListenerReady = { _ in
+                    for attempt in 0..<attempts {
+                        box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
+                            if !done.withLock({ $0 }) { box.link.send(request) }
+                        }
                     }
                 }
+                // A link that never gets ready ends here too.
+                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(.silent) }
+                if Task.isCancelled || !link.start(host: host) { finish(.silent) }
             }
-            // A link that never gets ready ends here too.
-            DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(nil) }
-            if !link.start(host: host) { finish(nil) }
+        } onCancel: {
+            stop.withLock { $0 }?()
         }
     }
 

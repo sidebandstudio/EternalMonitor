@@ -384,6 +384,10 @@ pub(super) fn run_encode_loop(
         );
         let size = (raw_frame.width, raw_frame.height);
         let configuration = (size, shared.effective_fps());
+        if !raw_frame.cached {
+            let mut picture = shared.picture.lock();
+            picture.picture_came(raw_frame.timestamp, configuration.1);
+        }
         // A fallback holds until the frame size or requested rate changes.
         let fallback = tier_fallback
             .filter(|(for_configuration, _)| *for_configuration == configuration)

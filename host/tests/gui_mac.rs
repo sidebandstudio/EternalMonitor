@@ -24,17 +24,24 @@ use eternal_host::input::InputBlocked;
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
-use eternal_host::supervisor::StreamStatus;
+use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::virtual_display::SecondScreenStatus;
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
+    MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
+    SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TURN_UPRIGHT,
 };
 
 #[path = "support/window.rs"]
 mod support;
 use support::nothing_is_covered;
+
+#[path = "support/tapper.rs"]
+mod tapper;
+use tapper::Tapper;
 
 /// The window as it first opens, and the smallest it gets.
 const OPENS: Vec2 = vec2(820.0, 640.0);
@@ -160,7 +167,8 @@ fn hello(nonce: u32, token: [u8; 16]) -> ControlMessage {
         client_nonce: nonce,
         listen_port: 50000,
         decoder_caps: 3,
-        feature_caps: 3 | FEATURE_CHECKS_UPDATES,
+        // An app of today: it asks for a tablet too, which a Mac isn't.
+        feature_caps: 3 | FEATURE_CHECKS_UPDATES | FEATURE_SCREEN_CONTROLS | FEATURE_TABLET,
         screen_px_w: 2420,
         screen_px_h: 1668,
         screen_pt_w: 1210,
@@ -289,6 +297,15 @@ fn press(window: &mut Harness<'_, AnalyzerApp>, button: &str) {
     window.run_steps(4);
 }
 
+/// The rows nobody needs every day, on the Settings page.
+fn open_advanced(window: &mut Harness<'_, AnalyzerApp>) {
+    window
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
+    window.run_steps(4);
+    press(window, "Advanced");
+}
+
 /// One test: the windows share the settings folder and the pipeline figures.
 #[test]
 fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
@@ -297,6 +314,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
+    the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     what_is_in_the_way_has_one_button(&mac, &mut results);
@@ -452,12 +470,121 @@ fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
     assert!(shows(&home, "Test iPhone shows this screen"));
     assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
     snapshot(&mut home, "mac-mirror");
+    press(&mut home, "Fill your device");
+    snapshot(&mut home, "mac-mirror-fill");
+    press(&mut home, "Show everything");
+    home.get_by_role_and_label(Role::Button, "Fill your device");
 
     home.get_by_label("Second screen").click();
     home.run_steps(4);
     assert!(SettingsFile::load().mac_second_screen);
     assert!(shows(&home, "Adding your second screen"));
     results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+/// The panel on the device: everything it is offered does something, and
+/// what a Mac can't do isn't offered and changes nothing.
+fn the_device_asks_for_what_a_mac_can_do(mac: &Mac) {
+    let shared = shared();
+    live(&shared, wifi());
+    let (supervisor_tx, asked) = std::sync::mpsc::channel();
+    let mut home = window_asking(&shared, OPENS, supervisor_tx, |app| app);
+    let mut device = Tapper::new(&shared, DEVICE_ID);
+    let restarted = || {
+        assert_eq!(asked.try_iter().count(), 1, "the stream restarts once");
+        CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst);
+    };
+    let both = 1 << MODE_SECOND_SCREEN | 1 << MODE_MIRROR;
+    let now = device.hears();
+    assert_eq!(
+        (now.modes, now.mode, now.busy),
+        (both, MODE_SECOND_SCREEN, 0)
+    );
+    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_SIDE);
+    assert_eq!((now.side, now.turn, now.text), (SIDE_RIGHT, 0, 0));
+
+    for (kind, value) in [
+        (SCREEN_MODE, MODE_TABLET),
+        (SCREEN_TURN, TURN_UPRIGHT),
+        (SCREEN_TEXT, TEXT_BIGGER),
+    ] {
+        let before = device.hears();
+        device.tap(kind, value);
+        home.run_steps(4);
+        let mut now = device.hears();
+        now.handled = before.handled;
+        assert_eq!(now, before, "{kind}");
+    }
+    assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+    assert_eq!(asked.try_iter().count(), 0, "the stream goes on");
+
+    // Mirror, once the stream has restarted, and Fill in it.
+    device.tap(SCREEN_MODE, MODE_MIRROR);
+    home.run_steps(4);
+    assert!(!SettingsFile::load().mac_second_screen);
+    let now = device.hears();
+    assert_eq!((now.mode, now.busy), (MODE_MIRROR, 1 << SCREEN_MODE));
+    restarted();
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Off;
+    home.run_steps(4);
+    let now = device.hears();
+    assert_eq!((now.mode, now.busy), (MODE_MIRROR, 0));
+    assert_eq!((now.modes, now.side), (both, 0));
+    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT);
+    device.tap(SCREEN_FIT, FIT_FILL);
+    home.run_steps(4);
+    assert_eq!(device.hears().fit, FIT_FILL);
+    home.get_by_label_contains("It fills your device");
+    device.tap(SCREEN_FIT, FIT_WHOLE_PICTURE);
+    home.run_steps(4);
+    assert_eq!(device.hears().fit, FIT_WHOLE_PICTURE);
+    assert_eq!(asked.try_iter().count(), 0, "Fill leaves the stream alone");
+
+    // Back: on its way until macOS has the second screen.
+    device.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    assert!(SettingsFile::load().mac_second_screen);
+    restarted();
+    home.run_steps(4);
+    let now = device.hears();
+    assert_eq!((now.mode, now.busy), (MODE_SECOND_SCREEN, 1 << SCREEN_MODE));
+    assert_eq!(now.can, 1 << SCREEN_MODE, "nothing to move yet");
+    // While the Mac is locked it doesn't come, and the device hears why.
+    *shared.capture_block.lock() = Some(CaptureBlock::SecureDesktop);
+    home.run_steps(4);
+    assert_eq!(device.hears().busy, 0);
+    *shared.capture_block.lock() = None;
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+    home.run_steps(4);
+    assert_eq!(device.hears().busy, 0);
+
+    // It failed: the device gets the mirror, and asking again tries again.
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Unavailable("refused".into());
+    home.run_steps(4);
+    let now = device.hears();
+    assert_eq!((now.mode, now.busy), (MODE_MIRROR, 0));
+    let tries = || SECOND_SCREEN_TRIED_AGAIN.load(Ordering::SeqCst);
+    let before = tries();
+    device.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    assert_eq!(tries(), before + 1);
+    assert_eq!(
+        asked.try_iter().count(),
+        0,
+        "the main screen's picture goes on"
+    );
+
+    // The side, "Changing" until macOS has moved the screen. No test does.
+    let shared = self::shared();
+    live(&shared, wifi());
+    let mut home = window(&shared, OPENS);
+    let mut device = Tapper::new(&shared, DEVICE_ID);
+    device.tap(SCREEN_SIDE, SIDE_ABOVE);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(DEVICE_ID), Side::Above);
+    let now = device.hears();
+    assert_eq!((now.side, now.busy), (SIDE_ABOVE, 1 << SCREEN_SIDE));
     mac.afresh();
 }
 
@@ -676,21 +803,51 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     live(&shared, cable());
     let mut window = window(&shared, OPENS);
     press(&mut window, "Settings");
+    window.get_by_label("Your devices");
+    snapshot(&mut window, "mac-settings");
+    open_advanced(&mut window);
+    no_windows_wording(&mut window, "Settings, Advanced");
+    // Automatic is the format of the Mac's own encoder, and Reset goes back
+    // to it.
+    let format = |value| {
+        By::new()
+            .role(Role::ComboBox)
+            .label("Video format")
+            .value(value)
+    };
+    window.get(format("Automatic (HEVC)")).scroll_to_me();
+    window.run_steps(30);
+    snapshot(&mut window, "mac-settings-advanced");
+    window.get(format("Automatic (HEVC)")).click();
+    window.run_steps(4);
+    window.get_by_label("H.264").click();
+    window.run_steps(4);
+    window.get(format("H.264"));
+    assert!(!shared.hevc_enabled.load(Ordering::SeqCst));
+    window
+        .get_by_role_and_label(Role::Button, "Reset")
+        .scroll_to_me();
+    window.run_steps(30);
+    press(&mut window, "Reset");
+    assert!(shared.hevc_enabled.load(Ordering::SeqCst));
     // Settings can't turn the test tone on: the switch is disabled, and
     // clicking it changes nothing.
     window.get_by_label("Sound isn't available on Mac yet. Your device gets the picture only.");
+    let audio = window.get_by_role_and_label(Role::CheckBox, "Stream Mac audio");
+    audio.scroll_to_me();
+    window.run_steps(4);
     let audio = window.get_by_role_and_label(Role::CheckBox, "Stream Mac audio");
     assert!(audio.accesskit_node().is_disabled());
     audio.click();
     window.run_steps(4);
     assert!(!shared.audio_enabled.load(Ordering::SeqCst));
-    snapshot(&mut window, "mac-settings");
+    window
+        .get_by_role_and_label(Role::Button, "Performance")
+        .scroll_to_me();
+    window.run_steps(4);
     press(&mut window, "Performance");
     no_windows_wording(&mut window, "Performance");
     press(&mut window, "Back");
-    window.get_by_label("Source code").scroll_to_me();
-    window.run_steps(4);
-    no_windows_wording(&mut window, "Settings, scrolled down");
     press(&mut window, "Back");
     press(&mut window, "Help");
     // It checks Windows Firewall, Apple Devices and the display driver.
@@ -707,28 +864,27 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
 fn every_quit_saves_and_cleans_up(mac: &Mac) {
     let quits = Arc::new(Mutex::new(Vec::new()));
     let seen = quits.clone();
-    let mut window = window_of(&shared(), OPENS, |app| {
-        app.quitting_with(move || seen.lock().unwrap().push(SettingsFile::load().bitrate_mbps))
+    SettingsFile {
+        mac_second_screen: false,
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let shared = shared();
+    live(&shared, wifi());
+    let fills = || SettingsFile::load().ipad_fit.iter().any(|fit| fit.fill);
+    let mut window = window_of(&shared, OPENS, |app| {
+        app.quitting_with(move || seen.lock().unwrap().push(fills()))
     });
-    let saved = SettingsFile::load().bitrate_mbps;
-    press(&mut window, "Settings");
     window
-        .get_by_role_and_label(Role::Slider, "Maximum bitrate")
-        .focus();
+        .get_by_role_and_label(Role::Button, "Fill your device")
+        .click();
     window.run_steps(1);
-    window.key_press(Key::ArrowRight);
-    window.run_steps(1);
-    assert_eq!(
-        SettingsFile::load().bitrate_mbps,
-        saved,
-        "saved a moment later"
-    );
+    assert!(!fills(), "saved a moment later");
     assert!(quits.lock().unwrap().is_empty());
     eframe::App::on_exit(window.state_mut());
     eframe::App::on_exit(window.state_mut());
-    let quits = quits.lock().unwrap();
-    assert_eq!(quits.len(), 1);
-    assert_ne!(quits[0], saved);
+    assert_eq!(*quits.lock().unwrap(), [true]);
     mac.afresh();
 }
 
@@ -839,13 +995,14 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     );
 
     press(&mut window, "Settings");
+    open_advanced(&mut window);
     window
         .get_by_label("This Mac doesn't update itself yet. Ask for a new build to update it.")
         .scroll_to_me();
     window.run_steps(4);
     for control in [
         "Check for updates automatically",
-        "Automatic update checks",
+        "Get Beta updates",
         "Check now",
         "Update now",
     ] {
@@ -912,28 +1069,25 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
         &["Graphics tablet", "Check connection", "Skip setup"],
     );
     press(&mut window, "Settings");
-    window.get_by_label("Show options").scroll_to_me();
-    window.run_steps(4);
-    window.get_by_label("Show options").click();
-    window.run_steps(4);
-    for label in ["Smaller network packets", "Listen on"] {
-        window.get_by_label(label);
+    open_advanced(&mut window);
+    for label in ["Frame rate", "Quality limit", "Video format", "Listen on"] {
+        window.get_by_role_and_label(Role::ComboBox, label);
     }
     absent(
         &window,
         &[
-            "Match the iPad's resolution",
+            "Second screen size",
             "Orientation",
-            "Resolution",
-            "Run setup again",
-            "Graphics card for EternalMonitor",
+            "Monitor",
+            "Graphics card",
             "Window drawing",
             "Video encoder",
             "Encoder input",
-            "Keep running in the system tray",
+            "Open when Windows starts",
+            "Keep running when I close the window",
         ],
     );
-    no_windows_wording(&mut window, "Settings, options open");
+    no_windows_wording(&mut window, "Settings, everything open");
     results.extend_harness(&mut window);
 }
 

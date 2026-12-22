@@ -140,7 +140,11 @@ final class FakeUDPHost: @unchecked Sendable {
     }
 
     private func send(_ datagram: Data) {
-        guard var (to, length) = client else { return }
+        if let client { send(datagram, to: client) }
+    }
+
+    private func send(_ datagram: Data, to client: (address: sockaddr_storage, length: socklen_t)) {
+        var (to, length) = client
         _ = datagram.withUnsafeBytes { bytes in
             withUnsafePointer(to: &to) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -157,17 +161,18 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// Answers the next identify request as the PC holding `token` would,
     /// receiving at this fake's port on `addresses` (loopback unless given),
-    /// or with `proof` instead. False after thirty quiet seconds.
+    /// or with `proof` instead. False after thirty quiet seconds. The question
+    /// has a socket of its own, so a session goes on as it was.
     func answerIdentify(token: Data, proof: Data? = nil, addresses: [Data] = [Data([127, 0, 0, 1])]) -> Bool {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
             if case .hello2? = message { helloBeforeIdentify = true }
             guard case .identify(let request)? = message else { continue }
-            client = (from, length)
             send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
                 nonce: request.nonce, port: port, addresses: addresses,
-                proof: proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))))
+                proof: proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))),
+                to: (from, length))
             return true
         }
         return false
@@ -230,6 +235,22 @@ final class FakeUDPHost: @unchecked Sendable {
             Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent, hostCaps: hostCaps))))
     }
 
+    /// How this PC says its screen is, as message `seq` of the session.
+    func sendScreen(_ state: ScreenState, seq: UInt32) {
+        send(Wire.encodeControl(sessionId: 41, msgSeq: seq, message: .screenState(state)))
+    }
+
+    /// The wishes in the next message that carries any, or none after
+    /// `seconds`.
+    func wishes(within seconds: Double = 5) -> [Wish] {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            guard let (data, _, _) = receive() else { continue }
+            if case .screenAsk(let ask)? = Wire.parseControl(data)?.message { return ask.wishes }
+        }
+        return []
+    }
+
     /// The 64x64 H.264 keyframe fixture.
     static func keyframe() throws -> Data {
         guard let url = Bundle(for: FakeUDPHost.self).url(forResource: "single_idr_64x64", withExtension: "h264",
@@ -244,13 +265,17 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// Streams one access unit as frame `seq` of epoch 1.
     func sendFrame(_ frame: Data, seq: UInt32, isKeyframe: Bool) {
+        Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)
+    }
+
+    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool) -> [Data] {
         let size = MediaHeader.maxPayload
         let count = (frame.count + size - 1) / size
-        for index in 0..<count {
+        return (0..<count).map { index in
             let payload = Data(frame[(frame.startIndex + index * size)..<min(frame.endIndex, frame.startIndex + (index + 1) * size)])
-            send(MediaHeader(sessionId: 41, streamEpoch: 1, frameSeq: seq, fragIndex: UInt16(index),
+            return MediaHeader(sessionId: 41, streamEpoch: 1, frameSeq: seq, fragIndex: UInt16(index),
                 fragCount: UInt16(count), isKeyframe: isKeyframe, captureTimestampUs: UInt64(seq) * 16_667,
-                payloadLen: UInt16(payload.count)).encode(payload: payload))
+                payloadLen: UInt16(payload.count)).encode(payload: payload)
         }
     }
 

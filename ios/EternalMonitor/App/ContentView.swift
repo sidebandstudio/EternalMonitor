@@ -2,12 +2,20 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
+    /// Get help. It stays open, with what was typed, when the PC comes back.
+    @State private var help: HelpRequest?
+    @StateObject private var controls = StreamControlsModel()
+
+    /// Also between two sessions, while the PC changes its mode.
+    private var showsControls: Bool {
+        connectionManager.state == .connected || connectionManager.modeOnItsWay != nil
+    }
 
     var body: some View {
         Group {
             switch connectionManager.state {
             case .disconnected, .connecting:
-                ConnectView()
+                ConnectView(help: $help)
             case .connected:
                 if connectionManager.sessionTabletMode {
                     TabletView()
@@ -16,9 +24,44 @@ struct ContentView: View {
                 }
             }
         }
+        // The panel and a change of mode are all there is to hear.
+        .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
+        .overlay { if showsControls { StreamControls() } }
+        .environmentObject(controls)
+        .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
+        .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
+        .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG
         .overlay(alignment: .topLeading) { UITestProbe.Element() }
         #endif
+    }
+}
+
+/// The cable took over from Wi-Fi. Says so for a moment and takes no taps.
+private struct CableNotice: View {
+    let shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        ZStack {
+            if shown {
+                Label(L("Now using the cable"), systemImage: "cable.connector")
+                    .font(.app(17, .medium, relativeTo: .body))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 50)
+                    .background(Capsule().fill(Theme.surfaceRaised))
+                    .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
+                    // Below the stream's numbers, which reach the middle in very large text.
+                    .padding(.top, textSize.isAccessibilitySize ? 100 : 20)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
+                    .onAppear { AccessibilityNotification.Announcement(L("Now using the cable")).post() }
+                    .accessibilityIdentifier("cable.notice")
+            }
+        }
+        .animation(Motion.screen, value: shown)
+        .allowsHitTesting(false)
     }
 }
