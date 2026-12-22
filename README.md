@@ -90,9 +90,9 @@ If EternalMonitor is useful to you, a star helps other people find it.
   screen, a display change or a stream restart. Both apps say what happened and
   what to do, and **Send feedback** writes an email to the studio with your setup
   filled in.
-- **Windows tray.** Close the window and keep your iPad connected.
-  Right-click the icon near the clock to change display modes, stop or
-  restart the stream, or quit. [See the controls](SETUP.md#windows-tray).
+- **Next to the clock.** Close the window and keep your iPad connected. Click
+  the icon next to the clock to change what the iPad shows, disconnect it or
+  quit. [See the small window](SETUP.md#the-small-window-next-to-the-clock).
 - **Updates.** On Windows, **Update now** verifies and installs the download
   with one Windows prompt. Get iPad updates from the App Store or, if you
   joined the [beta](https://testflight.apple.com/join/ppc9QfXc), from TestFlight.

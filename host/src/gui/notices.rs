@@ -10,7 +10,7 @@ use super::{AnalyzerApp, StatsSnapshot, ENCODER_AUTO_LABEL};
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
 use crate::encoder::{NvidiaDriverUpdate, NVENC_MIN_DRIVER};
-use crate::i18n::tr;
+use crate::i18n::{join, tr, trf};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::VddProblem;
 
@@ -26,8 +26,8 @@ impl AnalyzerApp {
                 ui,
                 WARNING,
                 Icon::Warning,
-                FIREWALL_FIX_FAILED_TITLE,
-                error,
+                tr(FIREWALL_FIX_FAILED_TITLE),
+                tr(error),
                 220.0,
                 |ui| {
                     if let Some(port) = crate::firewall_fix::last_port() {
@@ -63,28 +63,32 @@ impl AnalyzerApp {
             );
             let mut reset = false;
             let mut restart = false;
+            let recommended = tr("Use recommended settings");
+            let width = if notice.offer_recommended_settings {
+                widgets::button_width(ui, None, recommended)
+            } else if notice.offer_restart {
+                widgets::button_width(ui, Some(Icon::Refresh), tr("Restart"))
+            } else {
+                0.0
+            };
             widgets::banner(
                 ui,
                 WARNING,
                 Icon::Warning,
-                SOFTWARE_FALLBACK_TITLE,
+                tr(SOFTWARE_FALLBACK_TITLE),
                 &notice.body,
-                if notice.offer_recommended_settings {
-                    230.0
-                } else if notice.offer_restart {
-                    110.0
-                } else {
-                    0.0
-                },
+                width,
                 |ui| {
                     if notice.offer_recommended_settings {
-                        reset =
-                            widgets::button(ui, Tone::Primary, None, "Use recommended settings")
-                                .clicked();
+                        reset = widgets::button(ui, Tone::Primary, None, recommended).clicked();
                     } else if notice.offer_restart {
-                        restart =
-                            widgets::button(ui, Tone::Secondary, Some(Icon::Refresh), "Restart")
-                                .clicked();
+                        restart = widgets::button(
+                            ui,
+                            Tone::Secondary,
+                            Some(Icon::Refresh),
+                            tr("Restart"),
+                        )
+                        .clicked();
                     }
                 },
             );
@@ -103,18 +107,23 @@ impl AnalyzerApp {
             &snap.active_encoder,
         ) {
             let mut restart = false;
+            let width = widgets::button_width(ui, Some(Icon::Refresh), tr("Restart"));
             widgets::banner(
                 ui,
                 WARNING,
                 Icon::Warning,
-                NVIDIA_DRIVER_TITLE,
+                tr(NVIDIA_DRIVER_TITLE),
                 &notice.body,
-                if notice.offer_restart { 110.0 } else { 0.0 },
+                if notice.offer_restart { width } else { 0.0 },
                 |ui| {
                     if notice.offer_restart {
-                        restart =
-                            widgets::button(ui, Tone::Secondary, Some(Icon::Refresh), "Restart")
-                                .clicked();
+                        restart = widgets::button(
+                            ui,
+                            Tone::Secondary,
+                            Some(Icon::Refresh),
+                            tr("Restart"),
+                        )
+                        .clicked();
                     }
                 },
             );
@@ -196,13 +205,14 @@ impl AnalyzerApp {
             } => {
                 let label = gpu_switch_button(&gpu);
                 let mut clicked = false;
+                let width = widgets::button_width(ui, None, &label);
                 widgets::banner(
                     ui,
                     WARNING,
                     icon,
                     title,
                     &gpu_switch_body(&gpu, &app_gpu),
-                    button_width(&label),
+                    width,
                     |ui| {
                         clicked = widgets::button(ui, Tone::Primary, None, &label).clicked();
                     },
@@ -248,14 +258,9 @@ impl AnalyzerApp {
     /// start, when it wasn't.
     pub(super) fn gpu_error_line(&self, ui: &mut Ui) {
         if let Some(error) = &self.gpu_error {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(gpu_error_text(error))
-                        .size(SMALL)
-                        .color(DANGER),
-                )
-                .wrap(),
-            );
+            widgets::wrapped(ui, &gpu_error_text(error), |text| {
+                RichText::new(text).size(SMALL).color(DANGER)
+            });
         }
         if matches!(
             self.restart_refused,
@@ -268,14 +273,9 @@ impl AnalyzerApp {
     /// Where the user asked for an update or a restart: why it waits for
     /// `refused_by`, which hands over.
     pub(super) fn handoff_line(&self, ui: &mut Ui, refused_by: crate::handoff::Handoff) {
-        ui.add(
-            egui::Label::new(
-                RichText::new(refused_by.refusal())
-                    .size(SMALL)
-                    .color(WARNING),
-            )
-            .wrap(),
-        );
+        widgets::wrapped(ui, refused_by.refusal(), |text| {
+            RichText::new(text).size(SMALL).color(WARNING)
+        });
     }
 
     /// "Restart EternalMonitor" on every page: while the new copy starts,
@@ -286,8 +286,8 @@ impl AnalyzerApp {
                 ui,
                 ACCENT,
                 Icon::Refresh,
-                "Restarting EternalMonitor",
-                "EternalMonitor opens again in a moment.",
+                tr("Restarting EternalMonitor"),
+                tr("EternalMonitor opens again in a moment."),
                 0.0,
                 |_| {},
             );
@@ -297,15 +297,17 @@ impl AnalyzerApp {
             return;
         };
         let mut quit = false;
+        let label = tr("Quit EternalMonitor");
+        let width = widgets::button_width(ui, None, label);
         widgets::banner(
             ui,
             DANGER,
             Icon::Warning,
-            crate::relaunch::RESTART_FAILED_TITLE,
+            tr(crate::relaunch::RESTART_FAILED_TITLE),
             &crate::relaunch::restart_failed_body(reason),
-            button_width("Quit EternalMonitor"),
+            width,
             |ui| {
-                quit = widgets::button(ui, Tone::Primary, None, "Quit EternalMonitor").clicked();
+                quit = widgets::button(ui, Tone::Primary, None, label).clicked();
             },
         );
         if quit {
@@ -318,15 +320,17 @@ impl AnalyzerApp {
             return;
         }
         let mut restart = false;
+        let label = tr("Restart now");
+        let width = widgets::button_width(ui, None, label);
         widgets::banner(
             ui,
             ACCENT,
             Icon::Refresh,
-            "Restart the stream to apply your changes",
-            "These display and video changes apply when the stream restarts. The iPad reconnects by itself.",
-            140.0,
+            tr("Restart the stream to use your changes"),
+            tr("Your iPad reconnects by itself."),
+            width,
             |ui| {
-                restart = widgets::button(ui, Tone::Primary, None, "Restart now").clicked();
+                restart = widgets::button(ui, Tone::Primary, None, label).clicked();
             },
         );
         if restart {
@@ -339,8 +343,9 @@ impl AnalyzerApp {
 pub(super) const SOFTWARE_FALLBACK_TITLE: &str =
     "Video is using the processor instead of the graphics card";
 
-/// Explain the CPU fallback. A driver that stalled at startup or a confirmed
-/// old NVIDIA card takes priority over the custom settings explanation.
+/// Explain the CPU fallback. A driver that stalled at startup, or an NVIDIA
+/// driver found too old, is the reason whatever the settings are: going back
+/// to the recommended ones can't help with either.
 pub(super) fn software_fallback_notice(
     customized: bool,
     nvidia_driver_update: Option<NvidiaDriverUpdate>,
@@ -351,22 +356,21 @@ pub(super) fn software_fallback_notice(
     let amd = driver_vendors.contains(&Amd);
     let intel = driver_vendors.contains(&Intel);
     let body = if detection_stalled {
-        "The graphics driver did not respond when EternalMonitor started, so the processor encodes the video for now. The picture may lag and the PC may run hot. Click Restart to try the graphics card again.".to_string()
-    } else if nvidia_driver_update == Some(NvidiaDriverUpdate::Unsupported) {
-        return outdated_nvidia_driver_notice(NvidiaDriverUpdate::Unsupported, true);
-    } else if customized {
-        "The graphics card could not encode video with the options chosen in Settings, so the picture may lag and the PC may run hot. Go back to the recommended options first.".to_string()
+        tr("The graphics driver did not respond when EternalMonitor started, so the processor encodes the video for now. The picture may lag and the PC may run hot. Click Restart to try the graphics card again.").to_string()
     } else if let Some(update) = nvidia_driver_update {
         return outdated_nvidia_driver_notice(update, true);
+    } else if customized {
+        tr("The graphics card could not encode video with the options chosen in Settings, so the picture may lag and the PC may run hot. Go back to the recommended options first.").to_string()
     } else if amd && intel {
-        "The AMD and Intel graphics drivers on this PC could not start video encoding on the graphics cards, so the picture may lag and the PC may run hot. Update the AMD and Intel graphics drivers, then click Restart.".to_string()
+        tr("The AMD and Intel graphics drivers on this PC could not start video encoding on the graphics cards, so the picture may lag and the PC may run hot. Update the AMD and Intel graphics drivers, then click Restart.").to_string()
     } else if amd || intel {
         let vendor = if amd { "AMD" } else { "Intel" };
-        format!(
-            "The {vendor} graphics driver on this PC could not start video encoding on the graphics card, so the picture may lag and the PC may run hot. Update the {vendor} graphics driver, then click Restart."
+        trf(
+            "The {vendor} graphics driver on this PC could not start video encoding on the graphics card, so the picture may lag and the PC may run hot. Update the {vendor} graphics driver, then click Restart.",
+            &[("vendor", vendor)],
         )
     } else {
-        "The picture may lag and the PC may run hot. Update your graphics driver from NVIDIA, AMD or Intel, then click Restart.".to_string()
+        tr("The picture may lag and the PC may run hot. Update your graphics driver from NVIDIA, AMD or Intel, then click Restart.").to_string()
     };
     EncoderNotice {
         body,
@@ -390,37 +394,44 @@ fn outdated_nvidia_driver_notice(
 ) -> EncoderNotice {
     if update == NvidiaDriverUpdate::Unsupported {
         let effect = if using_software_fallback {
-            "The processor encodes it instead, so the picture may lag and the PC may run hot."
+            tr("The processor encodes it instead, so the picture may lag and the PC may run hot.")
         } else {
-            "Another graphics card encodes it instead, so the picture may lag."
+            tr("Another graphics card encodes it instead, so the picture may lag.")
         };
         return EncoderNotice {
-            body: format!(
-                "The NVIDIA graphics card on this PC is too old to encode video. {effect}"
-            ),
+            body: join(&[
+                tr("The NVIDIA graphics card on this PC is too old to encode video."),
+                effect,
+            ]),
             offer_restart: false,
             offer_recommended_settings: false,
         };
     }
-    let (effect, fallback) = if using_software_fallback {
+    let (effect, older) = if using_software_fallback {
         (
-            "the picture may lag and the PC may run hot",
-            "the processor",
+            tr("The NVIDIA graphics driver on this PC is too old for the graphics card to encode video, so the picture may lag and the PC may run hot."),
+            tr("Older cards keep using the processor."),
         )
     } else {
         (
-            "another graphics card encodes it and the picture may lag",
-            "the other graphics card",
+            tr("The NVIDIA graphics driver on this PC is too old for the graphics card to encode video, so another graphics card encodes it and the picture may lag."),
+            tr("Older cards keep using the other graphics card."),
         )
     };
-    let advice = if update == NvidiaDriverUpdate::Supported {
-        "then click Restart.".to_string()
+    let version = [("version", NVENC_MIN_DRIVER)];
+    let body = if update == NvidiaDriverUpdate::Supported {
+        let advice = trf(
+            "Update the NVIDIA driver to version {version} or newer, then click Restart.",
+            &version,
+        );
+        join(&[effect, &advice])
     } else {
-        format!("if your graphics card supports it, then click Restart. Older cards keep using {fallback}.")
+        let advice = trf(
+            "Update the NVIDIA driver to version {version} or newer if your graphics card supports it, then click Restart.",
+            &version,
+        );
+        join(&[effect, &advice, older])
     };
-    let body = format!(
-        "The NVIDIA graphics driver on this PC is too old for the graphics card to encode video, so {effect}. Update the NVIDIA driver to version {NVENC_MIN_DRIVER} or newer, {advice}"
-    );
     EncoderNotice {
         body,
         offer_restart: true,
@@ -434,22 +445,23 @@ const NVIDIA_DRIVER_TITLE: &str = "Your NVIDIA graphics card isn't encoding vide
 /// while another graphics card (AMD or Intel) encodes instead, so the
 /// software fallback notice does not show. Shown only while the pipeline
 /// has an AMD or Intel encoder open (`active_encoder`, empty before one
-/// opens and after Stop), unless the encoder chosen in Settings that it
-/// applied (`encoder_override`, empty for Automatic) is not NVIDIA's.
-/// `None` while the software fallback notice shows or when the driver is
-/// not outdated.
+/// opens and after Stop). Not when that is the maker chosen in Settings
+/// (`encoder_override`, empty for Automatic): the choice works, and NVIDIA's
+/// failure is from before it.
 pub(super) fn nvidia_driver_notice(
     using_software_fallback: bool,
     nvidia_driver_update: Option<NvidiaDriverUpdate>,
     encoder_override: &str,
     active_encoder: &str,
 ) -> Option<EncoderNotice> {
-    let other_card = active_encoder.ends_with("_qsv") || active_encoder.ends_with("_amf");
-    let nvidia_or_automatic = encoder_override.is_empty() || encoder_override.ends_with("_nvenc");
+    let maker = |encoder: &str| encoder.rsplit('_').next().unwrap_or_default().to_string();
+    let other_card = matches!(maker(active_encoder).as_str(), "qsv" | "amf");
+    let as_chosen = maker(encoder_override) == maker(active_encoder);
     let update = nvidia_driver_update?;
-    (!using_software_fallback && nvidia_or_automatic && other_card)
+    (!using_software_fallback && other_card && !as_chosen)
         .then(|| outdated_nvidia_driver_notice(update, false))
 }
+
 /// Why Second screen mirrors on Windows 10.
 pub(super) const WINDOWS_10_NOTE: &str =
     "Second screen works on some Windows 10 PCs. It didn't start on this one, so the iPad shows your main screen instead.";
@@ -543,7 +555,7 @@ pub(super) fn second_screen_notice(
         // Nothing was tried, and trying again can't help.
         (Failed | TaskFailed, _, _) if failure == Some(crate::capture::second_screen::WINDOWS_10) => {
             notice(
-                &format!("{WINDOWS_10_NOTE} {WINDOWS_10_HELP}"),
+                &join(&[tr(WINDOWS_10_NOTE), tr(WINDOWS_10_HELP)]),
                 false,
                 false,
             )
@@ -555,69 +567,71 @@ pub(super) fn second_screen_notice(
                 && crate::capture::second_screen::no_specific_cause(problem, health) =>
         {
             notice(
-                &format!("{WINDOWS_10_NOTE} {WINDOWS_10_HELP}"),
+                &join(&[tr(WINDOWS_10_NOTE), tr(WINDOWS_10_HELP)]),
                 true,
                 false,
             )
         }
         // Windows left the device as not extended too, but Extend can't help.
         (Failed, _, _) if failure == Some("panel_lost") => notice(
-            "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.",
+            tr("Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again."),
             true,
             false,
         ),
         // The same, after the restart that brought the panel back.
         (Failed, _, _) if failure == Some("panel_lost_before") => notice(
-            "Second screen is paused on this laptop because it turned off the built-in screen last time. Click Try again to use it.",
+            tr("Second screen is paused on this laptop because it turned off the built-in screen last time. Click Try again to use it."),
             true,
             false,
         ),
         (Failed | TaskFailed, VddTaskHealth::NotResponding, _) => notice(
-            "Windows' display driver stopped responding. Restart the PC to use the second screen.",
+            tr("Windows' display driver stopped responding. Restart the PC to use the second screen."),
             false,
             false,
         ),
         (Failed | TaskFailed, VddTaskHealth::TasksMissing, _) => notice(
-            "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Try again.",
+            tr("The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Try again."),
             true,
             true,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NotInstalled)) => notice(
-            "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Try again.",
+            tr("The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Try again."),
             true,
             true,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::SignatureBlocked)) => notice(
-            "Windows couldn't verify the display driver's signature, so it won't start it (Windows code 52). Run EternalMonitor-Setup.exe again while connected to the internet to reinstall the driver, then click Try again. You don't need to turn off Secure Boot or Memory Integrity.",
+            tr("Windows couldn't verify the display driver's signature, so it won't start it (Windows code 52). Run EternalMonitor-Setup.exe again while connected to the internet to reinstall the driver, then click Try again. You don't need to turn off Secure Boot or Memory Integrity."),
             true,
             true,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::DriverError(code))) => {
-            let code = code.map_or(String::new(), |code| format!(" (Windows code {code})"));
-            notice(
-                &format!("The second screen's display driver stopped with an error{code}. Restart the PC, then run EternalMonitor-Setup.exe again to repair it."),
-                true,
-                true,
-            )
+            let body = match code {
+                Some(code) => trf(
+                    "The second screen's display driver stopped with an error (Windows code {code}). Restart the PC, then run EternalMonitor-Setup.exe again to repair it.",
+                    &[("code", &code.to_string())],
+                ),
+                None => tr("The second screen's display driver stopped with an error. Restart the PC, then run EternalMonitor-Setup.exe again to repair it.").to_string(),
+            };
+            notice(&body, true, true)
         }
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NoDisplay)) => notice(
-            "The display driver is running, but Windows didn't add the second screen. Click Try again. If it keeps happening, restart the PC.",
+            tr("The display driver is running, but Windows didn't add the second screen. Click Try again. If it keeps happening, restart the PC."),
             true,
             false,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NotExtended)) => notice(
-            "Windows added the second screen but kept your desktop off it. Click Try again, and while the second screen turns on, press Windows key + P and choose Extend, or choose Extend these displays in Settings > System > Display. EternalMonitor waits 30 seconds, and Windows remembers the choice.",
+            tr("Windows added the second screen but kept your desktop off it. Click Try again, and while the second screen turns on, press Windows key + P and choose Extend, or choose Extend these displays in Settings > System > Display. EternalMonitor waits 30 seconds, and Windows remembers the choice."),
             true,
             false,
         ),
         (TaskFailed, VddTaskHealth::Ok, None) => notice(
-            "Part of the EternalMonitor install is missing or blocked. Download EternalMonitor-Setup.exe and run it again to repair it, then click Try again.",
+            tr("Part of the EternalMonitor install is missing or blocked. Download EternalMonitor-Setup.exe and run it again to repair it, then click Try again."),
             true,
             true,
         ),
         // Nothing was tried: the update manifest names this PC's hardware.
         (Failed, VddTaskHealth::Ok, None) if failure == Some("hardware_rule") => notice(
-            "On PCs like this one the second screen often doesn't start, so the iPad shows your main screen instead. Click Try again to use the second screen.",
+            tr("On PCs like this one the second screen often doesn't start, so the iPad shows your main screen instead. Click Try again to use the second screen."),
             true,
             false,
         ),
@@ -626,13 +640,13 @@ pub(super) fn second_screen_notice(
             if matches!(failure, Some("no_frames" | "duplication_failed")) =>
         {
             notice(
-                "Windows added the second screen, but EternalMonitor couldn't get a picture from it, so the iPad shows your main screen instead. Click Try again. If it keeps happening, restart the PC.",
+                tr("Windows added the second screen, but EternalMonitor couldn't get a picture from it, so the iPad shows your main screen instead. Click Try again. If it keeps happening, restart the PC."),
                 true,
                 false,
             )
         }
         (Failed, VddTaskHealth::Ok, None) => notice(
-            "Windows didn't add the second screen in time. Click Try again. If it keeps happening, run EternalMonitor-Setup.exe again to repair the display driver.",
+            tr("Windows didn't add the second screen in time. Click Try again. If it keeps happening, run EternalMonitor-Setup.exe again to repair the display driver."),
             true,
             false,
         ),
@@ -644,9 +658,10 @@ pub(super) fn second_screen_notice(
 /// failure it remembers for this PC.
 pub(super) fn add_later_retry(notice: &mut SecondScreenNotice, retries_later: bool) {
     if retries_later && notice.retry {
-        notice
-            .body
-            .push_str(" EternalMonitor also tries again by itself later.");
+        notice.body = join(&[
+            &notice.body,
+            tr("EternalMonitor also tries again by itself later."),
+        ]);
     }
 }
 
@@ -701,34 +716,32 @@ pub(super) fn gpu_notice(
 }
 
 pub(super) fn gpu_switch_button(gpu: &str) -> String {
-    format!(
-        "Use the {}",
-        super::page_troubleshooting::short_gpu_name(gpu)
-    )
-}
-
-/// Room for a button with `label` in a banner.
-fn button_width(label: &str) -> f32 {
-    (label.chars().count() as f32 * 7.5 + 40.0).clamp(140.0, 320.0)
+    let card = super::settings_advanced::short_gpu_name(gpu);
+    trf("Use the {card}", &[("card", &card)])
 }
 
 pub(super) fn gpu_switch_body(gpu: &str, app_gpu: &str) -> String {
-    format!(
-        "Your screen is connected to the {gpu}, but EternalMonitor is running on the {app_gpu}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Troubleshooting."
+    trf(
+        "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.",
+        &[("screen_card", gpu), ("app_card", app_gpu)],
     )
 }
 
 /// A graphics card setting that couldn't be saved: nothing else changed.
 pub(super) fn gpu_error_text(error: &str) -> String {
     if error == crate::gpu_preference::SETTINGS_NOT_SAVED {
-        return error.into();
+        return tr(crate::gpu_preference::SETTINGS_NOT_SAVED).into();
     }
-    format!("Couldn't save the graphics card setting ({error}). Nothing was changed.")
+    trf(
+        "Couldn't save the graphics card setting ({error}). Nothing was changed.",
+        &[("error", error)],
+    )
 }
 
 pub(super) fn gpu_choice_body(gpu: &str) -> String {
-    format!(
-        "Your screen is connected to the {gpu}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {gpu}. Then quit EternalMonitor and open it again."
+    trf(
+        "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.",
+        &[("card", gpu)],
     )
 }
 
@@ -768,38 +781,38 @@ pub(super) fn capture_block_notice(
     Some(match block? {
         CaptureBlock::SecureDesktop => (
             Icon::Lock,
-            "Your PC is showing the lock screen or a permission prompt",
-            "The iPad keeps the last picture. Your desktop comes back on the iPad when you unlock the PC or answer the prompt.",
+            tr("Your PC is showing the lock screen or a permission prompt"),
+            tr("The iPad keeps the last picture. Your desktop comes back on the iPad when you unlock the PC or answer the prompt."),
         ),
         CaptureBlock::DisplayChanging => (
             Icon::Display,
-            "Windows is changing the display",
-            "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.",
+            tr("Windows is changing the display"),
+            tr("This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done."),
         ),
         CaptureBlock::NoDisplay => (
             Icon::Display,
-            "No display is on",
-            "Open the laptop lid or turn a display on, and the picture comes back by itself. To keep streaming with the lid closed, choose Second screen.",
+            tr("No display is on"),
+            tr("Open the laptop lid or turn a display on, and the picture comes back by itself. To keep streaming with the lid closed, choose Second screen."),
         ),
         CaptureBlock::UnsupportedOnThisGpu => (
             Icon::Display,
-            "Windows won't share this screen from the graphics card EternalMonitor uses",
-            "Open Settings > System > Display > Graphics, choose EternalMonitor, and pick the graphics card your screen is connected to (on a laptop, usually Power saving). Then quit EternalMonitor and open it again. Windows applies this choice only when the app opens.",
+            tr("Windows won't share this screen from the graphics card EternalMonitor uses"),
+            tr("Open Settings > System > Display > Graphics, choose EternalMonitor, and pick the graphics card your screen is connected to (on a laptop, usually Power saving). Then quit EternalMonitor and open it again. Windows applies this choice only when the app opens."),
         ),
         CaptureBlock::TooManyCaptureApps => (
             Icon::Warning,
-            "Another app is recording or sharing your screen",
-            "Windows lets only a few apps do this at once. Close the screen recorder or meeting app, and the picture comes back by itself.",
+            tr("Another app is recording or sharing your screen"),
+            tr("Windows lets only a few apps do this at once. Close the screen recorder or meeting app, and the picture comes back by itself."),
         ),
         CaptureBlock::SessionDisconnected => (
             Icon::Lock,
-            "This Windows session is disconnected",
-            "This happens when Remote Desktop disconnects. Sign in at the PC itself to stream again.",
+            tr("This Windows session is disconnected"),
+            tr("This happens when Remote Desktop disconnects. Sign in at the PC itself to stream again."),
         ),
         CaptureBlock::DriverNotResponding => (
             Icon::Warning,
-            "The graphics driver isn't responding",
-            "The iPad keeps the last picture, and EternalMonitor waits for the driver. The picture comes back by itself when it responds. If it doesn't, restart the PC.",
+            tr("The graphics driver isn't responding"),
+            tr("The iPad keeps the last picture, and EternalMonitor waits for the driver. The picture comes back by itself when it responds. If it doesn't, restart the PC."),
         ),
     })
 }

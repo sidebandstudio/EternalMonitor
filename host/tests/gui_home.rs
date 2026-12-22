@@ -431,10 +431,10 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
 
     // Forgotten, it still has its cable, and there is a way back to it.
     press(&mut home, "Settings");
-    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+    home.get_by_role_and_label(Role::Button, "Forget")
         .scroll_to_me();
     home.run_steps(4);
-    press(&mut home, "Forget all iPads");
+    press(&mut home, "Forget");
     press(&mut home, "Back");
     press(&mut home, "Connect another iPad");
     home.get_by_role_and_label(Role::Image, "QR code");
@@ -680,26 +680,6 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
-    results.extend_harness(&mut home);
-
-    // The same choice in Settings applies at once too: home would say that
-    // it adds the second screen while the stream still mirrors.
-    pc.save(mirror());
-    let shared = self::shared();
-    live(&shared, cable());
-    let (mut home, commands) = window(&shared, OPENS, 1.0);
-    press(&mut home, "Settings");
-    home.get_by_role_and_label(Role::ComboBox, "How the iPad shows your PC")
-        .click();
-    home.run_steps(4);
-    home.get_by_label("Second screen").click();
-    home.run_steps(4);
-    assert_eq!(
-        *shared.capture_target.lock(),
-        CaptureTarget::VirtualExtended
-    );
-    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
-    assert!(!shows(&home, "Restart now"));
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -1084,7 +1064,7 @@ fn a_cable_goes_unused(pc: &Pc, results: &mut SnapshotResults) {
     assert!(shows(&home, unused));
     snapshot(&mut home, "home-cable-unused");
     press(&mut home, "Use the cable");
-    assert!(shows(&home, "Connection check"));
+    assert!(shows(&home, "Check again"));
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -1107,10 +1087,10 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
 
     // Forgotten with the others.
     press(&mut home, "Settings");
-    home.get_by_role_and_label(Role::Button, "Forget all iPads")
+    home.get_by_role_and_label(Role::Button, "Forget")
         .scroll_to_me();
     home.run_steps(4);
-    press(&mut home, "Forget all iPads");
+    press(&mut home, "Forget");
     press(&mut home, "Back");
     assert!(code(&home));
     assert_eq!(pc.saved().last_ipad, None);

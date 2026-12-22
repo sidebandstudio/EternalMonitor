@@ -52,7 +52,7 @@ back to Stable by running the Stable installer over it.
   `--verify-only` checks what is published. A signed Beta older than one an
   install has already seen is refused, so taking a bad Beta back means
   signing a newer build, not re-signing an older one.
-  A new Beta is announced at most once a day, never during a stream. Settings, General, **Get Beta updates** (shown only on a
+  A new Beta is announced at most once a day, never during a stream. Settings, Advanced, **Get Beta updates** (shown only on a
   Beta build) turns this off. Taking a Stable release leaves the Beta channel.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
@@ -266,8 +266,8 @@ together. v0.3 keeps the v2 prefix and negotiates new features.
 ## Second screen vs mirror
 
 By default the iPad mirrors the primary screen. To test the iPad as a real extended desktop:
-on the host's home page, click **Second screen** (also under
-Settings → How the iPad shows your PC). A running stream restarts by itself. Dragging a window past the edge of the main screen should
+on the host's home page, click **Second screen** (also in the small window next
+to the clock). A running stream restarts by itself. Dragging a window past the edge of the main screen should
 land it on the iPad. The virtual monitor is created **on demand and only while the iPad is
 connected** — there is intentionally no second display when idle, so don't expect to see it in
 Windows Display settings before connecting. The iPad shows the mirrored main screen first and
@@ -356,7 +356,7 @@ video is not proof that the requested hardware encoder worked.
 
 1. GPU, active codec/input format, capture display/resolution, both versions,
    iPad model/iPadOS, WiFi/USB and requested/effective FPS.
-2. Copy logs from the host's Performance page, or collect
+2. Copy logs from the host's Performance page (Settings → Advanced), or collect
    `%APPDATA%\EternalMonitor\logs\eternal-host-session.log` and `.1`/`.2`.
 3. App diagnostics and a recording or screenshot of the visible failure.
 4. For an AMF H.264 investigation, explicitly enable `ETERNAL_AMF_DIAG=1` before
