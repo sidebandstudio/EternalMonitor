@@ -60,6 +60,12 @@ final class SettingsTests: UITestCase {
         for id in rows { XCTAssertTrue(app.buttons[id].exists, id) }
         for id in switches { XCTAssertTrue(app.switches[id].exists, id) }
         XCTAssertEqual(app.buttons["settings.targetFPS"].value as? String, "Automatic")
+        let forget = app.buttons["settings.forgetPairings"]
+        XCTAssertTrue(app.swipeUp(toReveal: forget))
+        // A plain tap, so on the middle of what VoiceOver sees.
+        forget.tap()
+        let forgotten = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Forgotten"), object: forget)
+        XCTAssertEqual(XCTWaiter().wait(for: [forgotten], timeout: 5), .completed)
         app.buttons["settings.done"].tap()
         app.buttons["settings.button"].tap()
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))

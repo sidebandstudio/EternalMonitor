@@ -134,6 +134,9 @@ struct SettingsRow<Trailing: View>: View {
             SettingsLabel(title: title, detail: detail).accessibilityHidden(controlSpeaks)
             trailing
         }
+        // Keeps the control its own size for VoiceOver. Alone in the row it
+        // takes the row's, and the middle of that is beside the control.
+        .accessibilityElement(children: .contain)
         .modifier(SettingsRowSpace())
     }
 }
