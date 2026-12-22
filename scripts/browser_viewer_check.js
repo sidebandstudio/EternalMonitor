@@ -119,21 +119,42 @@ const open = page => page.evaluate(() => !document.querySelector('#viewer').hidd
 const viewing = page => until('showed the picture', () => open(page));
 const rate = page => page.textContent('#bitrate');
 
-async function main() {
+/* What the form says once an offer nobody answers is given up. It takes ten
+   seconds, so it runs beside the rest. */
+async function offerUnanswered(browser, host) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.route('**/offer', () => {});
+    await page.goto(host.url);
+    await page.fill('#code', '123456');
+    await page.click('#start');
+    await until('gave up', () => page.isEnabled('#start'), 25000);
+    return await status(page);
+  } catch (error) {
+    return String(error);
+  } finally {
+    await context.close();
+  }
+}
+
+async function run() {
   const host = await startHost();
   const type = playwright[NAME === 'chrome' ? 'chromium' : NAME];
   const browser = await type.launch({
     headless: true,
     ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : NAME === 'chrome' && { channel: 'chrome' }),
   });
+  let main;
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-    const page = await context.newPage();
+    const page = main = await context.newPage();
     const problems = [];
     page.on('console', message => { if (message.type() === 'error') problems.push(message.text()); });
     page.on('pageerror', error => problems.push(String(error)));
     const shot = name => SHOTS && page.screenshot({ caret: 'initial', path: path.join(SHOTS, `${NAME}-${name}.png`) });
 
+    const unanswered = offerUnanswered(browser, host);
     await page.goto(host.url);
     await shot('form');
     await page.fill('#code', '000001');
@@ -192,13 +213,18 @@ async function main() {
       'by an error on the page': () => page.evaluate(() => { setTimeout(() => { throw new Error('on purpose'); }); }),
       'by leaving it': () => page.goto('about:blank'),
     };
+    // Somewhere else each time: the log folds lines that say the same.
+    let across = 500;
     for (const [how, act] of Object.entries(endings)) {
-      if (!(await open(page))) { await page.click('#start'); await viewing(page); }
+      if (await open(page)) await page.click('#disconnect');
+      await page.check('#control');
+      await page.click('#start');
+      await viewing(page);
       await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
       await until('took control', () => page.evaluate(() => document.querySelector('video').classList.contains('controlling')));
       await sleep(300);
       const before = releases(), pressed = recorded().split('LeftDown').length;
-      await page.mouse.move(600, 300);
+      await page.mouse.move(across += 40, 300);
       await page.mouse.down();
       await until('pressed', () => recorded().split('LeftDown').length > pressed);
       const from = Date.now();
@@ -210,27 +236,19 @@ async function main() {
     }
     await page.goto(host.url);
 
-    // A server that never answers the offer, on a clock that can be hurried.
-    const waiting = await (await browser.newContext()).newPage();
-    await waiting.clock.install();
-    await waiting.route('**/offer', () => {});
-    await waiting.goto(host.url);
-    await waiting.fill('#code', '123456');
-    await waiting.click('#start');
-    await sleep(500);
-    await waiting.clock.runFor(11000);
-    check((await status(waiting)).includes('did not answer in time') && await waiting.isEnabled('#start'), 'an offer has a deadline');
-    await waiting.context().close();
+    check((await unanswered).includes('did not answer in time'), 'an offer has a deadline', await unanswered);
     await page.click('#start');
     await viewing(page);
 
     const second = await context.newPage();
     await second.goto(host.url);
-    await second.click('#start');
+    // By keyboard: Firefox gives a new tab no clicks from Playwright once a
+    // page was left with a button held.
+    await second.press('#start', 'Enter');
     await viewing(second);
     await until('told the first tab', async () => (await status(page)).includes('another window'));
     check(!(await open(page)), 'a second tab takes over, and the first says so');
-    await second.click('#disconnect');
+    await second.press('#disconnect', 'Enter');
     check((await status(second)) === 'Disconnected.', 'Disconnect goes back to the form');
     await second.close();
     await until('ended the session', () => {
@@ -284,7 +302,7 @@ async function main() {
     const unexpected = problems.filter(problem => !expected.some(known => known.test(problem)));
     check(unexpected.length === 0, 'no errors on the page', unexpected);
   } catch (error) {
-    check(false, String(error));
+    check(false, String(error), await main?.textContent('#status').catch(() => undefined));
     console.log(host.log().split('\n').slice(-12).join('\n'));
   } finally {
     await browser.close();
@@ -295,4 +313,4 @@ async function main() {
 
 // A browser that stops answering must not leave a host behind.
 setTimeout(() => { check(false, 'done in time'); running?.kill(); process.exit(1); }, 100000).unref();
-main();
+run();
