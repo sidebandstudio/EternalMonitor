@@ -4,9 +4,10 @@
 #
 #   vdd-run.ps1 -Seconds <n> -Script <name.ps1> [the script's own arguments]
 #
-# At the deadline the script and what it started are stopped, and Windows' prompt for this driver is
-# closed, which refuses it. The install and update script then takes its step back (-Undo), as it does
-# after a crash. Returns the script's exit code, or 1 when the deadline passed.
+# At the deadline the script and what it started are stopped, and the install and update script takes
+# its step back (-Undo), as after a crash. Windows' prompt names only its own copy of the package, so it
+# stays open: a later answer adds the package to the driver store, on no device. Returns the script's
+# exit code, or 1 when the deadline passed.
 param([int]$Seconds, [string]$Script, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $ErrorActionPreference = 'Stop'
 $UndoSeconds = 120
@@ -21,10 +22,6 @@ function Invoke-Script([string[]]$Arguments, [int]$Seconds) {
     if ($process.WaitForExit($Seconds * 1000)) { return $process.ExitCode }
     Write-Host "$Script did not finish in $Seconds seconds and was stopped."
     & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /T /F /PID $process.Id | Out-Null
-    # Windows shows the prompt from a process of its own, not the script's, and names the INF there.
-    Get-CimInstance Win32_Process -Filter "Name='rundll32.exe'" |
-        Where-Object { $_.CommandLine -match 'InstallSecurityPrompt' -and $_.CommandLine -match '\\MttVDD\.inf' } |
-        ForEach-Object { Write-Host 'Closed the open Windows prompt for the driver.'; Stop-Process -Id $_.ProcessId -Force }
 }
 
 $code = Invoke-Script $Rest $Seconds

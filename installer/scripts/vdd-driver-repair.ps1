@@ -16,17 +16,17 @@
 #   - When EternalMonitor installed the driver and a device works (bound and off or running), the
 #     device that stays is a running one if any, else the lowest instance id. Devices without a
 #     driver, with a driver error, or no longer present are removed. Working devices that are off
-#     (code 22) and bound to one of this install's own packages are removed too, but only while none
-#     runs: the app turns its devices off when it quits, so a device running during Setup
-#     belongs to someone else. A running device is never removed. Working devices that stay
-#     beside it are a conflict, reported with exit 12, which Setup logs and ignores.
+#     (code 22) go too when they are this install's, but only while none runs: the app turns its
+#     devices off when it quits, so a device running during Setup belongs to someone else. A
+#     running device is never removed. Working devices that stay beside it are a conflict,
+#     reported with exit 12, which Setup logs and ignores.
 #   - When none works, a device without a driver gets one, or a device is added to replace the
 #     broken ones, which are removed once it works.
 #   - A driver another app installed is never changed.
 #
-# -Update changes the driver only when the PC has one device, off, bound to the vendor's package this
-# install registered. The device must start on the new package and show a monitor. Otherwise it goes
-# back to the vendor's, which stays in the driver store.
+# -Update changes the driver only when EternalMonitor installed it and the PC has one device, off,
+# bound to the vendor's package. The device must start on the new package and show a monitor.
+# Otherwise it goes back to the vendor's, which stays in the driver store.
 #
 # Setup's record (Read-Record in vdd-device.ps1) names each change before it is made. A run that was
 # stopped, by a restart, a crash or the deadline in vdd-run.ps1, leaves its step there, and the next
@@ -50,10 +50,10 @@ param([switch]$Update, [switch]$Undo, [switch]$Silent, [string]$KeptPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vdd-device.ps1')
 
-# Bound to one of this install's packages: the vendor's, or the one Setup ships. One it cannot
-# compare is not this install's.
+# This install's: bound to the vendor's 25.05.03 package, which every EternalMonitor up to 0.3.8
+# installed, or a device Setup added. Other apps ship Setup's package too. One it cannot compare is not.
 function Test-OwnPackage($device) {
-    try { (Find-Package $vendor, $bundled) -contains (Get-Inf $device) } catch { $false }
+    try { (Find-Package $formerHash) -contains (Get-Inf $device) -or (Test-Added $device) } catch { $false }
 }
 
 # Present, bound to an installed driver package, and either off (code 22, between streams) or running.
@@ -126,17 +126,20 @@ function Disable-Device([string]$Id) {
     }
 }
 
-# Puts the device back on the vendor's package, which Windows still has, and deletes the new one if
-# Setup added it. The step stays recorded until the device is there, off.
-function Undo-Update([string]$Id) {
-    $package = @(Find-Package $vendor)[0]
-    if (!$package) { throw 'Windows no longer has the previous driver package.' }
-    if ((Get-Inf (Get-Device $Id)) -ne $package) { Set-Package $Id $package }
-    if (!(Test-Healthy (Get-Device $Id))) { throw 'The previous driver does not work.' }
-    Disable-Device $Id
-    $record.Step = ''; $record.Boot = 0
+# Puts the device the update changed back on the vendor's package, which Windows still has, and
+# deletes the new one if Setup added it. The step stays recorded until the device is there, off.
+function Undo-Update {
+    $id = $record.Device
+    if (Get-Device $id) {
+        $package = @(Find-Package $formerHash)[0]
+        if (!$package) { throw 'Windows no longer has the previous driver package.' }
+        if ((Get-Inf (Get-Device $id)) -ne $package) { Set-Package $id $package }
+        if (!(Test-Healthy (Get-Device $id))) { throw 'The previous driver does not work.' }
+        Disable-Device $id
+        Write-Output "The Virtual Display Driver of $id is the previous one."
+    }
+    $record.Step = ''; $record.Boot = 0; $record.Device = ''
     Remove-Packages
-    Write-Output "The Virtual Display Driver of $Id is the previous one."
 }
 
 # A running device stays if there is one, else the lowest instance id.
@@ -151,8 +154,7 @@ function Complete-Repair([string]$Done) {
     foreach ($id in @(Get-VddDevices | Where-Object { $_.InstanceId -ne $keep } | ForEach-Object { $_.InstanceId })) {
         $device = Get-Device $id
         if (!$device) { continue }
-        # A working device goes only when it is off, bound to one of this install's packages, and
-        # no device runs.
+        # A working device goes only when it is off, this install's, and no device runs.
         $healthy = Test-Healthy $device
         if ($healthy -and ([int]$device.Problem -ne 22 -or !(Test-OwnPackage $device))) { continue }
         # The package check reads files, and devices start meanwhile. So whether a device runs,
@@ -195,15 +197,12 @@ try {
     $refused = $false; $fresh = $false
     $record = Read-Record
     $registration = Get-Registration
-    # 0.3.8 over a newer install runs the vendor's setup again. When that is cut short, there is no
-    # registration yet, but its uninstaller is there, and the device can be on its package.
-    $cutShort = !$registration -and (Test-Owned $null) -and (Test-Path "$settingsFolder\unins000.exe")
-    $vendor = if ($registration) { @(Get-InfHash (Join-Path $registration.InstallLocation 'MttVDD.inf'))[0] } elseif ($cutShort) { $formerHash }
     $bundled = @(Get-InfHash $bundledInf)[0]
     if ($record.Boot -and $record.Boot -eq (Get-Boot)) {
         Write-Output 'Windows has not restarted since it asked to for the Virtual Display Driver.'
         exit 14
     }
+    $restarted = $record.Boot
     $record.Boot = 0; $record.Marker = ''
     # An in-app update doesn't try this package again.
     $skip = $Silent -and $record.Refused -eq $bundled
@@ -211,13 +210,13 @@ try {
     $working = @($devices | Where-Object { Test-Healthy $_ })
 
     if ($Undo) {
-        # The deadline passed. Windows may still take the package once this run is over, so it stays
-        # recorded as Setup's.
-        $asked = $record.Packages -contains $bundled
-        $record.Refused = $bundled; Save-Record
+        # The deadline passed. The package is refused when its own step ran out of time: its install,
+        # update or prompt. The prompt stays open, and a late answer still adds it: it stays Setup's.
         $step = $record.Step
+        $asked = $record.Packages -contains $bundled
+        if ($step -or ($asked -and !(Find-Package $bundled))) { $record.Refused = $bundled; Save-Record }
         if ($step -eq 'install') { Undo-Install }
-        if ($step -eq 'update') { Undo-Update $devices[0].InstanceId }
+        if ($step -eq 'update') { Undo-Update }
         if ($asked) { $record.Packages = @($record.Packages | Where-Object { $_ -ne $bundled }) + $bundled; Save-Record }
         exit $(if ($step -eq 'update') { 0 } elseif ($step -eq 'install') { 13 } else { 1 })
     }
@@ -231,33 +230,33 @@ try {
             Write-Output 'The Virtual Display Driver is the one this Setup ships.'
             exit 0
         }
-        if (!$owned -or !($new -or (Find-Package $vendor) -contains $from) -or [int]$working[0].Problem -ne 22) {
+        if (!$owned -or !($new -or (Find-Package $formerHash) -contains $from) -or [int]$working[0].Problem -ne 22) {
             Write-Output "Not updating the Virtual Display Driver: installed by EternalMonitor $owned, devices $($devices.Count), working $($working.Count), package '$from', state $($working.Problem -join ' ')."
             exit 0
         }
         $id = $working[0].InstanceId
         if ($skip) {
             # An earlier run may have failed to take all of it back.
-            if ($unfinished) { Undo-Update $id } elseif (!$new) { Remove-Packages }
+            if ($unfinished) { Undo-Update } elseif (!$new) { Remove-Packages }
             Write-Output 'Not updating the Virtual Display Driver: this package was refused or failed before. Running Setup by hand tries it again.'
             exit 0
         }
-        $record.Step = 'update'; $record.Refused = ''
-        if ($cutShort -and $record.Devices -notcontains $id) { $record.Devices = @($id); $record.Packages = @($record.Packages) + $vendor }
+        # The device is this install's, and Uninstall removes it once it is on Setup's package.
+        $record.Step = 'update'; $record.Device = $id; $record.Refused = ''
+        if ($record.Devices -notcontains $id) { $record.Devices = @($record.Devices) + $id }
         Save-Record
         try {
             $package = Add-BundledPackage
             Repair-Settings
-            Set-Direct3D11
             if ($from -eq $package) { Enable-PnpDevice -InstanceId $id -Confirm:$false } else { Set-Package $id $package }
             if (!(Test-Runs $id -WithMonitor)) { throw 'The device did not start on the new driver package, or showed no monitor.' }
             Disable-Device $id
-            $record.Step = ''; Save-Record
+            $record.Step = ''; $record.Device = ''; Save-Record
             Write-Output "Updated the Virtual Display Driver of $id."
         } catch {
             Write-Output "Virtual Display Driver update failed, going back to the previous driver: $($_.Exception.Message)"
             $record.Refused = $bundled; Save-Record
-            Undo-Update $id
+            Undo-Update
         }
         exit 0
     }
@@ -265,8 +264,9 @@ try {
     # What this PC has besides what an unfinished install or uninstall left.
     $others = @($devices | Where-Object { !(Test-Driverless $_) -and !(Test-Added $_) })
     $unfinished = $record.Step -eq 'install'
-    if ($unfinished -and $owned -and $registration) {
-        # An uninstall that stopped before the vendor's did anything: still this install.
+    # An uninstall that stopped before it removed the vendor's registration, or a new install that
+    # Windows finished at the restart: still this install.
+    if ($unfinished -and (($owned -and $registration) -or ($restarted -and @($working | Where-Object { Test-Added $_ })))) {
         $record.Step = ''; Save-Record
         $unfinished = $false
     } elseif ($unfinished -and ($registration -or $others -or $skip)) {
@@ -298,7 +298,7 @@ try {
     if (!$fresh -and $working.Count -gt 0) { Complete-Repair 'Kept the Virtual Display Driver device' }
 
     # Nothing works. The vendor's package, if Windows still has it, asks nothing.
-    $package = if (!$fresh) { @(Find-Package $vendor)[0] }
+    $package = if (!$fresh) { @(Find-Package $formerHash)[0] }
     if (!$package -and $skip) {
         Write-Output 'Not installing the Virtual Display Driver: its package was refused or failed before. Running Setup by hand tries it again.'
         exit 16

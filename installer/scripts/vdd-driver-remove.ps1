@@ -1,7 +1,7 @@
 # Always invoked by the uninstaller, including upgrades from older uninstall logs.
 # Removes what EternalMonitor's Setup added and nothing else: by its record (Read-Record in
-# vdd-device.ps1), and for an install up to 0.3.8 with the vendor's own uninstaller. What Windows
-# doesn't remove stays recorded, so the next Setup knows it for its own.
+# vdd-device.ps1), and for an install up to 0.3.8 also what the vendor's setup added for it. What
+# Windows doesn't remove stays recorded, so the next Setup knows it for its own.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vdd-device.ps1')
 $record = Read-Record
@@ -20,11 +20,15 @@ if (!$owned -and !$record.Step) {
 }
 # From here on, a stop leaves an unfinished removal.
 if (Test-Path $marker) { $record.Marker = [IO.File]::ReadAllText($marker) }
-$record.Step = 'install'; Save-Record
-if ($owned -and $registration) {
-    $uninstaller = Join-Path $registration.InstallLocation 'unins000.exe'
-    if (!(Test-Path $uninstaller)) { throw 'The owned Virtual Display Driver uninstaller is missing.' }
-    $process = Start-Process -PassThru -Wait -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-    if ($process.ExitCode -notin @(0, 3010)) { throw "Virtual Display Driver uninstall failed with exit $($process.ExitCode)." }
+$record.Step = 'install'
+$vendorInstall = $owned -and $registration
+if ($vendorInstall) {
+    # Up to 0.3.8 the vendor's setup added the device, its 25.05.03 package and the settings file.
+    $vendor = Find-Package $formerHash
+    $record.Devices = @(@($record.Devices) + @(Get-VddDevices | Where-Object { $vendor -contains (Get-Inf $_) } | ForEach-Object { $_.InstanceId }) | Select-Object -Unique)
+    $record.Packages = @($record.Packages | Where-Object { $_ -ne $formerHash }) + $formerHash
+    $record.Settings = $true
 }
+Save-Record
+if ($vendorInstall) { Remove-Vendor $registration }
 Undo-Install

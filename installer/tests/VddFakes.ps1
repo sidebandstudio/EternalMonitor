@@ -25,8 +25,9 @@ function New-Scratch([string]$ScriptsPath) {
 
 $settingsFolder = (Split-Path $PSScriptRoot) + '\settings'
 $settingsKey = (Split-Path $PSScriptRoot) + '\windows'
-function Get-NextDeviceId { 'ROOT\DISPLAY\{0:D4}' -f $global:EMPC.Next }
-function Add-RootDevice([string]$Id) { Invoke-AddFake $Id }
+$shortcuts = (Split-Path $PSScriptRoot) + '\shortcuts'
+function Add-RootDevice { Invoke-AddFake }
+function Remove-Registration { Step 'unregister'; $global:EMPC.Registration = $null }
 $formerHash = $global:EMPC.FormerHash
 function Remove-RootDevice([string]$Id) { Invoke-RemoveFake $Id }
 function Install-RootDevice([string]$Id, [string]$Inf) { Invoke-InstallFake $Id $Inf }
@@ -40,11 +41,17 @@ if (Test-Path function:Save-Record) {
     [IO.File]::WriteAllText("$root\driver\vdd_settings.xml", "<iddcx>`r`n<D3D12SwapChain>true</D3D12SwapChain>")
 }
 
+# The files of the vendor's setup, and its shortcuts.
+$vendorFiles = 'MttVDD.dll', 'mttvdd.cat', 'nefconw.exe', 'install.bat', 'uninstall.bat', 'fixxml.ps1', 'unins000.exe', 'unins000.dat', 'ControlApp\VDDControl.exe'
+$shortcutFiles = 'VDD Control.lnk', 'Visit Homepage.url', 'Uninstall.lnk'
+
 # A PC with the driver EternalMonitor up to 0.3.8 installed: the vendor's setup registered it, and
 # Setup recorded that. Without devices yet.
 function Reset-PC {
+    New-Item -ItemType Directory -Force "$vendorFolder\ControlApp", "$root\shortcuts" | Out-Null
     [IO.File]::WriteAllText($inf, 'MttVDD 25.05.03')
-    [IO.File]::WriteAllText("$vendorFolder\unins000.exe", 'test fixture; never executed')
+    foreach ($file in $vendorFiles) { [IO.File]::WriteAllText("$vendorFolder\$file", 'test fixture; never executed') }
+    foreach ($file in $shortcutFiles) { [IO.File]::WriteAllText("$root\shortcuts\$file", 'test fixture') }
     [IO.File]::WriteAllText("$store\oem33.inf", 'MttVDD 25.05.03')
     [IO.File]::WriteAllText("$store\oem77.inf", 'another package')
     [IO.File]::WriteAllText($markerFile, $vendorMarker)
@@ -71,8 +78,6 @@ function Reset-PC {
         # Device changes made during a removal, and while the script checks a device's package or reads
         # whether any device runs just before a removal; each gets the device's id.
         OnRemove = @{}; OnPackageCheck = $null; OnRunningCheck = $null
-        # The package the vendor's uninstaller deletes besides the device, and what it returns.
-        VendorDeletes = 'oem33.inf'; VendorExit = 0
         Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareID=@('PCI\GPU');Class='Display';Inf='oem1.inf';Problem=0;Present=$true;Status='OK'})
     }
 }
@@ -91,7 +96,7 @@ function Set-Vdd([string]$Id, [string]$Property, $Value) { ($global:EMPC.Devices
 function Show-Vdd { (Get-Vdd | ForEach-Object { "$($_.InstanceId):$($_.Class):$($_.Inf):$($_.Problem)$(if (!$_.Present) { ':gone' })" }) -join ' ' }
 function Working { @(Get-Vdd | Where-Object { $_.Present -and $_.Class -eq 'Display' -and $_.Inf -and $_.Problem -in @(0, 22) }) }
 function Stored { (@('oem33', 'oem50', 'oem77') | Where-Object { Test-Path "$store\$_.inf" }) -join ' ' }
-function Saved { if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) | ConvertFrom-Json } else { [pscustomobject]@{Step='';Refused='';Devices=@();Packages=@();Boot=0} } }
+function Saved { if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) | ConvertFrom-Json } else { [pscustomobject]@{Step='';Refused='';Device='';Devices=@();Packages=@();Boot=0} } }
 
 # Everything that changes the PC passes here first. At StopAt the process ends, with no cleanup.
 function Step([string]$Call) {
@@ -140,7 +145,7 @@ function Get-StoppedPCs([string]$Script, [hashtable]$Arguments, [int]$Most = 24)
 }
 # This PC becomes that copy.
 function Restore-PC([string]$From) {
-    foreach ($folder in 'driver', 'windows', 'settings', 'vendor') {
+    foreach ($folder in 'driver', 'windows', 'settings', 'vendor', 'shortcuts') {
         if (Test-Path "$root\$folder") { Remove-Item "$root\$folder" -Recurse }
         if (Test-Path "$From\$folder") { Copy-Item "$From\$folder" $root -Recurse }
     }
@@ -185,7 +190,8 @@ function Get-ItemProperty {
 }
 function Remove-ItemProperty { [CmdletBinding()] param([string]$Path, [string]$Name) Step; $global:EMPC.VddPath = $null }
 function Set-ItemProperty { [CmdletBinding()] param([string]$Path, [string]$Name, $Value) Step; $global:EMPC.VddPath = $Value }
-function Start-Sleep { param([int]$Seconds, [int]$Milliseconds) }
+# A test can hold a file open until the scripts first wait.
+function Start-Sleep { param([int]$Seconds, [int]$Milliseconds) if ($global:Held) { $global:Held.Dispose(); $global:Held = $null } }
 
 # Puts a device on a package and starts it.
 function Set-Bound($device, [string]$Name) { $device.Inf = $Name; $device.Class = 'Display'; $device.Problem = Get-StartProblem $device }
@@ -210,7 +216,6 @@ function global:pnputil.exe {
             }
         }
         '/delete-driver' {
-            if (!$new -and !$global:EMPC.OldDeletable) { throw "Setup did not add $package" }
             $used = @($global:EMPC.Devices | Where-Object Inf -eq $package)
             $global:LASTEXITCODE = if ($global:EMPC.Delete) { $global:EMPC.Delete } elseif ($used -and $args[2] -ne '/uninstall') { 0xE000023D } else { 0 }
             if ($global:LASTEXITCODE -or $global:EMPC.DeleteLies) { return }
@@ -220,11 +225,9 @@ function global:pnputil.exe {
         default { throw "Unexpected pnputil $verb" }
     }
 }
-function Invoke-AddFake([string]$Id) {
+function Invoke-AddFake {
     Step 'add'
-    $added = Add-Vdd $null 28 'Display'
-    # Before 0.3.9's record the call returned the id. Now it is given one.
-    if (!$Id) { $added } elseif ($Id -ne $added) { throw "The next device is $added, not $Id" }
+    Add-Vdd $null 28 'Display'
 }
 function Invoke-InstallFake([string]$Id, [string]$Inf) {
     $name = Split-Path $Inf -Leaf
@@ -261,19 +264,8 @@ function Disable-PnpDevice {
     if ($global:EMPC.DisableThrows -or $global:EMPC.DisableRefuses-- -gt 0) { throw 'Generic failure' }
     if (!$global:EMPC.DisableIgnored) { Set-Vdd $InstanceId Problem 22 }
 }
-# The vendor's uninstaller: every device with the hardware id, one of the packages, its folder and its
-# registration.
-function Start-Process {
-    [CmdletBinding()] param([string]$FilePath,[string]$ArgumentList,[switch]$PassThru,[switch]$Wait)
-    if ($FilePath -ne "$vendorFolder\unins000.exe" -or $ArgumentList -notmatch '/NORESTART' -or !$Wait) { throw 'Unexpected uninstall invocation' }
-    Step 'vendor uninstall'
-    if (!$global:EMPC.VendorExit) {
-        $global:EMPC.Devices = @($global:EMPC.Devices | Where-Object { $_.HardwareID -notcontains 'Root\MttVDD' })
-        Remove-Item $inf, $FilePath, "$store\$($global:EMPC.VendorDeletes)" -ErrorAction SilentlyContinue
-        $global:EMPC.Registration = $null
-    }
-    [pscustomobject]@{ExitCode=$global:EMPC.VendorExit}
-}
+# The scripts start no program.
+function Start-Process { throw "Setup started a program: $args" }
 
 function Remove-Scratch([string]$Windir) {
     $env:windir = $Windir

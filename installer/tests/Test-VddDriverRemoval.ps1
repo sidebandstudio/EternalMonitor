@@ -37,11 +37,25 @@ function Expect-NextSetup([string]$Case, [string]$Calls = '*') {
 # What Setup leaves on a new PC, and on one it updated.
 function New-OwnInstall { Reset-NewPC; Invoke-Step 'vdd-driver-repair.ps1' | Out-Null; foreach ($device in Working) { $device.Problem = 22 } }
 function New-Updated { Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Invoke-Step 'vdd-driver-repair.ps1' @{Update=$true} | Out-Null }
+# What is left of the vendor's install: its files and shortcuts, and whether it is registered.
+function Vendor {
+    $files = @(Get-ChildItem $vendorFolder, "$root\shortcuts" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object Name)
+    "$($files -join ',') registered=$([bool]$global:EMPC.Registration)"
+}
+# Another folder, which a link in the driver's folders can point to.
+$elsewhere = "$root\elsewhere"
+function New-Link([string]$Path, [string]$Type) {
+    if (Test-Path $Path) { Remove-Item $Path -Recurse -Force }
+    New-Item -ItemType $Type $Path -Target $elsewhere | Out-Null
+}
+function Remove-Link([string]$Path) { if (Test-Path $Path) { (Get-Item $Path).Delete() } }
+function Elsewhere { @(Get-ChildItem $elsewhere -Recurse -File | ForEach-Object Name) -join ',' }
+$skipped = @()
 
 try {
     # Another app's driver: nothing goes but a marker that no longer counts.
-    Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Remove-Item $markerFile
-    Expect 'not ours' "[$d1] oem33 oem77 marker=False settings=False step=" '' { !$global:EMPC.Calls }
+    Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Remove-Item $markerFile; $allVendor = Vendor
+    Expect 'not ours' "[$d1] oem33 oem77 marker=False settings=False step=" '' { !$global:EMPC.Calls -and (Vendor) -eq $allVendor }
     Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; [IO.File]::WriteAllText($markerFile, "$vendorFolder\unins000.exe`r`nolder-version")
     Expect 'changed since' "[$d1] oem33 oem77 marker=False settings=False step="
 
@@ -66,11 +80,37 @@ try {
     New-OwnInstall; Set-Vdd $d1 Inf 'oem33.inf'; Copy-Item $inf "$store\oem33.inf"; $global:EMPC.Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
     Expect 'own install, then another app''s' "[$d1] oem33 oem77 marker=False settings=False step="
 
-    # An install up to 0.3.8, updated: the vendor's uninstaller removes the device, its folder and a
-    # package, whichever, and the one Setup added goes too.
-    foreach ($deleted in 'oem33.inf', 'oem50.inf') {
-        New-Updated; $global:EMPC.VendorDeletes = $deleted
-        Expect "updated install, vendor deletes $deleted" "[] $(if ($deleted -eq 'oem50.inf') { 'oem33 ' })oem77 marker=False settings=False step=" '' { !(Test-Path $recordPath) }
+    # An install up to 0.3.8, updated or not: Uninstall removes its device, both packages, the settings,
+    # the vendor's files by name, its shortcuts and its entry in Windows' list of apps itself, and starts
+    # no program. A file someone else put there stays, and so do another app's devices.
+    foreach ($updated in $false, $true) {
+        if ($updated) { New-Updated } else { Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null }
+        $other = Add-Vdd 'oem77.inf' 22
+        New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText($settings, 'vendor')
+        [IO.File]::WriteAllText("$vendorFolder\notes.txt", 'someone else''s')
+        Expect "install up to 0.3.8, updated $updated" "[$other] oem77 marker=False settings=False step=" '' {
+            (Vendor) -eq 'notes.txt registered=False' -and !(Test-Path "$root\shortcuts") -and !(Test-Path $recordPath) }
+        Remove-Item "$vendorFolder\notes.txt" -ErrorAction SilentlyContinue
+    }
+    # Another app's device on the package Setup ships stays, and so does that package.
+    New-Updated; $other = Add-Vdd 'oem50.inf' 22
+    Expect 'updated install beside another app''s device' "[$other] oem50 oem77 marker=False settings=False step=" '' { (Vendor) -eq ' registered=False' -and (Saved).Packages -contains $bundledHash }
+
+    # Links in the driver's folders: nothing they point to goes.
+    New-Item -ItemType Directory "$elsewhere\Logs" | Out-Null
+    foreach ($file in @('vdd_settings.xml', 'Logs\log_1.txt') + $vendorFiles) { [IO.File]::WriteAllText("$elsewhere\$(if ($file -like 'Logs\*') { $file } else { Split-Path $file -Leaf })", 'x') }
+    $all = Elsewhere
+    New-OwnInstall; New-Link "$root\settings" Junction
+    Expect 'own install, settings folder is a link' '[] oem77 marker=False settings=True step=' '' { (Elsewhere) -eq $all }
+    Remove-Link "$root\settings"
+    New-Updated; New-Link $vendorFolder Junction; New-Link "$root\shortcuts" Junction
+    Expect 'updated install, vendor folders are links' '[] oem77 marker=False settings=False step=' '' { (Elsewhere) -eq $all -and !$global:EMPC.Registration }
+    Remove-Link $vendorFolder; Remove-Link "$root\shortcuts"
+    New-OwnInstall
+    try { New-Item -ItemType SymbolicLink "$root\settings\vdd_settings.xml.bak-1" -Target "$elsewhere\vdd_settings.xml" | Out-Null } catch { $skipped += 'a file that is a link: Windows lets only an administrator make one' }
+    if (Test-Path "$root\settings\vdd_settings.xml.bak-1") {
+        Expect 'own install, a settings file is a link' '[] oem77 marker=False settings=False step=' '' { (Elsewhere) -eq $all -and (Test-Path "$root\settings\vdd_settings.xml.bak-1") }
+        Remove-Item "$root\settings\vdd_settings.xml.bak-1" -ErrorAction SilentlyContinue
     }
 
     # What Windows keeps is known to the next Setup, even when an uninstall log from before 0.3.9
@@ -80,19 +120,15 @@ try {
         Expect "device stays, marker deleted $logged" "[$d1] oem50 oem77 marker=True settings=False step=install"
         if ($logged) { Remove-Item $markerFile }
         $global:EMPC.Sticky = @(); Expect-NextSetup "device stays, marker deleted $logged" "remove $d1, add, install new"
-        New-Updated; $global:EMPC.VendorExit = 1
-        Expect "vendor's uninstaller fails, marker deleted $logged" "[$d1] oem33 oem50 oem77 marker=True settings=False step=install" 'uninstall failed with exit 1'
+        New-Updated; $global:EMPC.Sticky = @($d1)
+        Expect "updated install, device stays, marker deleted $logged" "[$d1] oem50 oem77 marker=True settings=False step=install"
         if ($logged) { Remove-Item $markerFile }
-        Expect-NextSetup "vendor's uninstaller fails, marker deleted $logged" ''
-        New-Updated; Remove-Item "$vendorFolder\unins000.exe"
-        Expect "vendor's uninstaller missing, marker deleted $logged" "[$d1] oem33 oem50 oem77 marker=True settings=False step=install" 'uninstaller is missing'
-        if ($logged) { Remove-Item $markerFile }
-        Expect-NextSetup "vendor's uninstaller missing, marker deleted $logged" ''
+        $global:EMPC.Sticky = @(); Expect-NextSetup "updated install, device stays, marker deleted $logged" "remove $d1, add, install new"
     }
     # Another app's vendor install since then is not ours to uninstall.
     New-OwnInstall; $global:EMPC.Sticky = @($d1); Invoke-Step 'vdd-driver-remove.ps1' | Out-Null; $global:EMPC.Sticky = @()
     Copy-Item $inf "$store\oem33.inf"; Set-Vdd $d1 Inf 'oem33.inf'; $global:EMPC.Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
-    Expect 'device stays, then another app''s vendor install' "[$d1] oem33 oem77 marker=False settings=False step=" '' { $global:EMPC.Calls -notcontains 'vendor uninstall' }
+    Expect 'device stays, then another app''s vendor install' "[$d1] oem33 oem77 marker=False settings=False step=" '' { $global:EMPC.Calls -notcontains 'unregister' -and (Vendor) -eq $allVendor }
     New-OwnInstall; $global:EMPC.Delete = 5
     Expect 'package stays' '[] oem50 oem77 marker=False settings=False step=' '' { (Saved).Packages -contains $bundledHash }
     $global:EMPC.Delete = 0; Expect-NextSetup 'package stays' 'add, install new'
@@ -106,12 +142,13 @@ try {
         foreach ($pc in $stopped) {
             $at = "$kind install, uninstall stopped before step $($pc.Split('-')[-1])"
             Restore-PC $pc; Expect-NextSetup $at
-            Restore-PC $pc; Expect "$at, again" '[] oem77 marker=False settings=False step='
+            Restore-PC $pc; Expect "$at, again" '[] oem77 marker=False settings=False step=' '' { $kind -eq 'own' -or (Vendor) -eq ' registered=False' }
         }
     }
 
     if ($failures) { throw "Removal checks failed:`n  " + ($failures -join "`n  ") }
-    Write-Output 'PASS: another app''s driver, own install, files, settings, VDDPATH, package and device of others kept, another app took over, updated install, device or package or vendor uninstaller that fails known to the next Setup, stopped before every step'
+    foreach ($case in $skipped) { Write-Output "SKIPPED: $case" }
+    Write-Output 'PASS: another app''s driver, own install, files, settings, VDDPATH, package and device of others kept, another app took over, install up to 0.3.8 removed without its uninstaller, links, device or package that stays known to the next Setup, stopped before every step'
 } finally {
     Remove-Scratch $windir
 }

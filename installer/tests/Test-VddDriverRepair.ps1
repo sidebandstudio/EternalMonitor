@@ -187,8 +187,9 @@ try {
     # Windows publishes as an exact copy of the vendor's MttVDD.inf.
     Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem77.inf' 22 | Out-Null
     Expect 'device off, bound to another package' 12 '' $d1 { @(Working).Count -eq 2 }
-    Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem33.inf' 22 | Out-Null; Remove-Item $inf
-    Expect 'package cannot be compared' 12 '' $d1 { @(Working).Count -eq 2 }
+    # The vendor's package is known by its pinned hash: a file in the vendor's folder proves nothing.
+    Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem77.inf' 22 | Out-Null; [IO.File]::WriteAllText($inf, 'another package')
+    Expect 'vendor folder names another package' 12 '' $d1 { @(Working).Count -eq 2 }
     # A broken device goes whatever its package.
     Reset-PC; Add-Vdd 'oem33.inf' 22 | Out-Null; Add-Vdd 'oem77.inf' 43 | Out-Null
     Expect 'broken device bound to another package' 0 (Removes $d2) $d1 { Only $d1 }
@@ -247,7 +248,11 @@ try {
     # A device of Setup's own install, too.
     Reset-NewPC; Expect 'own install' 0 '*' $d1; $global:EMPC.Devices = @($global:EMPC.Devices | Where-Object InstanceId -ne $d1)
     Expect 'own install, device removed' 0 'add, install new' $d2 { (Only $d2) -and (Saved).Devices -contains $d2 }
+    # Another device off on the package Setup ships goes only when Setup added it: other apps ship
+    # that package too.
     Turn-Off; Add-Vdd $new 22 | Out-Null
+    Expect 'own install beside another app''s device on its package, off' 12 '' $d2 { @(Working).Count -eq 2 }
+    $record = Saved; $record.Devices = @($record.Devices) + $d3; [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json))
     Expect 'own install, two devices off' 0 (Removes $d3) $d2 { Only $d2 }
 
     # A PC without the driver: nothing registered, no device bound. Setup adds its own package and
@@ -287,6 +292,15 @@ try {
     }
     Reset-NewPC; $global:EMPC.Install = 'nothing'
     Expect 'new PC, package put on no device' 13 "stage new, add, install new, $(Removes $d1), delete new" '' { (Nothing) -and (Refused) }
+    # The settings folder is a link: Setup writes nothing there, and takes the install back.
+    Reset-NewPC; New-Item -ItemType Directory "$root\elsewhere" | Out-Null; New-Item -ItemType Junction "$root\settings" -Target "$root\elsewhere" | Out-Null
+    Expect 'new PC, settings folder is a link' 1 '' '' { !(Get-ChildItem "$root\elsewhere") -and !(Get-Vdd) -and !(Test-Path $markerFile) }
+    (Get-Item "$root\settings").Delete()
+    # Windows finishes after a restart: a device that works on the package then is kept.
+    Reset-NewPC; $global:EMPC.Install = 'restart'
+    Expect 'new PC waits for a restart' 14 'stage new, add, install new' '' { (Saved).Step -eq 'install' -and (Saved).Devices -contains $d1 }
+    $global:EMPC.Boot++; Set-Vdd $d1 Inf $new; Set-Vdd $d1 Problem 0
+    Expect 'new PC waited, after the restart' 0 '' $d1 { (Only $d1) -and (Finished) }
     Reset-NewPC; $global:EMPC.NewStarts = $false
     Expect 'new PC, driver does not start' 1 "stage new, add, install new, $(Removes $d1), delete new" '' { (Nothing) -and (Refused) }
     # An in-app update does not ask again and does not fail Setup. Running Setup by hand does ask.
@@ -312,15 +326,13 @@ try {
     $there = 'stage new, install new, off'; $backAgain = 'install old, off, delete new'
     Reset-Update; Expect 'update' 0 $there '*' { (On $new) -and (Stored) -eq 'oem33 oem50 oem77' -and (Finished) } $update
     Expect 'update, next Setup' 0 '' '*' { On $new } $update
-    # The app's own settings file, from before it wrote the block, is on Direct3D 11 for the start.
-    $file = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<vdd_settings>`n    <monitors>`n"
-    foreach ($text in $file, $file.Replace('"', "'"), $file.Replace('<monitors>', '<D3D12SwapChain>true</D3D12SwapChain>')) {
-        Reset-Update; New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText($settings, $text)
-        Expect "update, settings $($text.Length)" 0 $there '*' {
-            $now = [IO.File]::ReadAllText($settings)
-            if ($text -eq $file) { $now.Replace("    <iddcx>`n        <D3D12SwapChain>false</D3D12SwapChain>`n    </iddcx>`n", '') -eq $text -and $now -ne $text } else { $now -eq $text }
-        } $update
-    }
+    # The app's own settings file stays as it is.
+    Reset-Update; New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText($settings, '<vdd_settings>')
+    Expect 'update, settings there' 0 $there '*' { [IO.File]::ReadAllText($settings) -eq '<vdd_settings>' } $update
+    # Another program holds the record for a moment.
+    Reset-Update; [IO.File]::WriteAllText($recordPath, '{}'); $global:Held = [IO.File]::Open($recordPath, 'Open', 'Read', 'Read')
+    Expect 'update, record held for a moment' 0 $there '*' { (On $new) -and (Finished) } $update
+    if ($global:Held) { $global:Held.Dispose(); $global:Held = $null }
     # The device goes back, off, and Setup goes on: refused, no way to ask, not put on the device, no
     # start, no monitor on this driver, or none on any.
     foreach ($code in 0xE0000242, 1223, 5) {
@@ -359,6 +371,8 @@ try {
     $global:EMPC.Delete = 0
     Expect 'update failed, package deleted later' 0 'delete new' '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $silentUpdate
     # The previous driver cannot be put back: Setup fails, and the next one tries that again.
+    Reset-Update; $global:EMPC.NewStarts = $false; $global:EMPC.OldStarts = $false
+    Expect 'update fails, previous driver back but does not start' 1 'stage new, install new, install old' '*' { (On $old 43) -and (Saved).Step -eq 'update' } $update
     foreach ($way in 'nothing', 'throws') {
         Reset-Update; $global:EMPC.NewStarts = $false; $global:EMPC.InstallOld = $way
         Expect "update fails, previous driver not back, $way" 1 'stage new, install new, install old' '*' { (On $new 43) -and (Saved).Step -eq 'update' } $update
@@ -376,9 +390,9 @@ try {
     # 0.3.8 over Setup's own install, cut short by a crash: the vendor's setup replaced the device and
     # registered nothing, and its files are zeros. The device is still this install's, moves to
     # Setup's package, and its driver gets settings it can read.
-    Reset-NewPC; $global:EMPC.OldDeletable = $true
-    [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, "{`"Devices`":[`"$d2`"],`"Settings`":true}")
-    New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText("$root\settings\unins000.exe", 'x'); [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
+    Reset-NewPC
+    [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, (@{Devices=@($d2); Settings=$true} | ConvertTo-Json))
+    New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
     [IO.File]::WriteAllText("$store\$old", 'MttVDD 25.05.03'); Add-Vdd $old 0 | Out-Null
     Expect '0.3.8 cut short, next Setup' 0 '' $d1 { Only $d1 }
     Turn-Off; Expect '0.3.8 cut short, then the update' 0 $there '*' { (On $new) -and (Finished) -and (Saved).Devices -contains $d1 -and [IO.File]::ReadAllText($settings).Contains('<D3D12SwapChain>false<') } $update
@@ -404,7 +418,9 @@ try {
         Restore-PC $pc; Expect "$at, next Setup" 0 '*' '*' { @(Get-Vdd).Count -eq 1 -and @(Working).Count -eq 1 -and (Finished) -and (OwnInstall) -and (Test-Path $settings) -and !$global:EMPC.VddPath }
         Turn-Off; Expect "$at, then the update" 0 '' '*' { On $new } $update
         Restore-PC $pc
-        if ((Saved).Step) { Expect "$at, taken back" 13 '*' '*' { (Show-Vdd) -eq '' -and !(Test-Path $markerFile) -and !(Test-Path "$root\settings") -and (Stored) -eq 'oem77' -and (Refused) -and $global:EMPC.VddPath -eq 'D:\Gone' } $undo }
+        # A stop between adding the device and recording it leaves one without a driver, which the
+        # next Setup removes.
+        if ((Saved).Step) { Expect "$at, taken back" 13 '*' '*' { (Show-Vdd) -in '', "$d1`:Display::28" -and !(Test-Path $markerFile) -and !(Test-Path "$root\settings") -and (Stored) -eq 'oem77' -and (Refused) -and $global:EMPC.VddPath -eq 'D:\Gone' } $undo }
     }
     Reset-Update
     $stopped = @(Get-StoppedPCs 'vdd-driver-repair.ps1' $update 16)
@@ -418,6 +434,20 @@ try {
         Restore-PC $pc
         if ((Saved).Step) { Expect "$at, taken back" 0 '*' '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $undo }
     }
+
+    # The deadline passed. Only a step of the package Setup ships, or Windows' open prompt for it, makes
+    # it refused.
+    Reset-PC; Add-Vdd $old 22 | Out-Null
+    Expect 'deadline passed in a repair' 1 '' '*' { (On $old) -and !(Saved).Refused } $undo
+    # The prompt stays open, and a late answer adds the package, which stays Setup's.
+    Reset-NewPC; [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, (@{Step='install'; Packages=@($bundledHash)} | ConvertTo-Json))
+    Expect 'deadline passed at the prompt' 13 '' '*' { (Refused) -and (Saved).Packages -contains $bundledHash -and !(Test-Path $markerFile) } $undo
+    Copy-Item $bundledFile "$store\$new"
+    Expect 'deadline passed at the prompt, answered later' 0 'add, install new' $d1 { (Only $d1) -and (Saved).Packages -contains $bundledHash }
+    # An update is taken back on its own device only.
+    Reset-PC; Add-Vdd $old 22 | Out-Null; Copy-Item $bundledFile "$store\$new"; Add-Vdd $new 43 | Out-Null
+    [IO.File]::WriteAllText($recordPath, (@{Step='update'; Device=$d2; Devices=@($d2)} | ConvertTo-Json))
+    Expect 'deadline passed in an update' 0 '*' '*' { (Show-Vdd) -eq "$d1`:Display:$old`:22 $d2`:Display:$old`:22" -and (Refused) } $undo
 
     # The deadline, with real processes: the exit code and arguments pass through, and a script that
     # doesn't end is stopped with what it started, then taken back.

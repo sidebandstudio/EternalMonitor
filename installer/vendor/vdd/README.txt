@@ -31,6 +31,9 @@ itself (installer\scripts\vdd-driver-repair.ps1):
    package, or the device doesn't start or shows no monitor, the 25.05.03
    driver is put back.
  - A driver another app installed is never changed.
+ - Uninstalling an install up to 0.3.8 removes its device, the 25.05.03
+   package, the vendor's files by name, its shortcuts and its entry in Windows'
+   list of apps itself. It runs no program from the vendor's folder.
 Windows asks the user to approve the publisher (SignPath Foundation) for each
 package it doesn't have yet. Running the vendor's old setup first would ask
 twice, so Setup never does.

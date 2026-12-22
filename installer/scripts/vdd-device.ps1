@@ -4,7 +4,8 @@ $hardwareId = 'Root\MttVDD'
 # The driver package Setup ships, and the marker that says Setup installed the driver.
 $driver = Join-Path (Split-Path $PSScriptRoot) 'driver'
 $bundledInf = Join-Path $driver 'MttVDD.inf'
-# The INF of the vendor's 25.05.03 setup, which EternalMonitor up to 0.3.8 ran.
+# The INF of the vendor's 25.05.03 setup, which EternalMonitor up to 0.3.8 ran. 0.3.8 over a newer
+# install runs it again, so an own install's device can be on that package too.
 $formerHash = 'BA6EC9A6900811305A8F7649F4541E6C7076FD0E0E0CF209942B830472C303DF'
 $marker = Join-Path $driver 'installed-by-eternalmonitor.txt'
 # The marker's text when Setup installed that package itself (host/src/vdd_settings.rs compares it).
@@ -12,6 +13,10 @@ $ownInstall = 'EternalMonitor'
 # Where the driver reads its settings unless VDDPATH names another folder. The app writes them here.
 $settingsFolder = 'C:\VirtualDisplayDriver'
 $settingsKey = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
+# What the vendor's setup added besides its folder: its entry in Windows' list of apps and its shortcuts.
+$registrationKeys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1'
+$shortcuts = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'VDDbyMTT'
 # What Setup did and is doing to the driver: see Read-Record.
 $recordFile = Join-Path $driver 'setup-record.json'
 
@@ -85,27 +90,17 @@ namespace EternalMonitor {
             finally { SetupDiDestroyDeviceInfoList(set); }
         }
 
-        // The instance id of the next device, to save before it exists. Nothing is left of the one this
-        // makes to learn it.
-        public static string NextId() {
+        // Adds a Display device with this hardware id and no driver yet, and returns its instance id.
+        public static string Add(string hardwareId) {
             return With((set, info) => {
                 Guid display = Display;
                 Check(SetupDiCreateDeviceInfoW(set, "DISPLAY", ref display, null, IntPtr.Zero, DICD_GENERATE_ID, ref info));
-                var id = new StringBuilder(256);
-                Check(SetupDiGetDeviceInstanceIdW(set, ref info, id, id.Capacity, IntPtr.Zero));
-                return id.ToString();
-            });
-        }
-
-        // A Display device with this instance id and hardware id, and no driver yet.
-        public static void Add(string id, string hardwareId) {
-            With((set, info) => {
-                Guid display = Display;
-                Check(SetupDiCreateDeviceInfoW(set, id, ref display, null, IntPtr.Zero, 0, ref info));
                 byte[] ids = Encoding.Unicode.GetBytes(hardwareId + "\0\0");
                 Check(SetupDiSetDeviceRegistryPropertyW(set, ref info, SPDRP_HARDWAREID, ids, ids.Length));
                 Check(SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, ref info));
-                return true;
+                var id = new StringBuilder(256);
+                Check(SetupDiGetDeviceInstanceIdW(set, ref info, id, id.Capacity, IntPtr.Zero));
+                return id.ToString();
             });
         }
 
@@ -146,8 +141,7 @@ function Use-Native {
 }
 
 # The Windows calls. The tests replace these.
-function Get-NextDeviceId { Use-Native; [EternalMonitor.RootDevice]::NextId() }
-function Add-RootDevice([string]$Id) { Use-Native; [EternalMonitor.RootDevice]::Add($Id, $hardwareId) }
+function Add-RootDevice { Use-Native; [EternalMonitor.RootDevice]::Add($hardwareId) }
 function Remove-RootDevice([string]$Id) { Use-Native; [EternalMonitor.RootDevice]::Remove($Id) }
 function Install-RootDevice([string]$Id, [string]$Inf) { Use-Native; [EternalMonitor.RootDevice]::Install($Id, $Inf) }
 
@@ -163,18 +157,23 @@ function Get-Inf($device) { (Get-PnpDeviceProperty -InstanceId $device.InstanceI
 
 function Test-Driverless($device) { $device.Class -ne 'Display' -or (Get-Inf $device) -notmatch '^oem[0-9]+\.inf$' }
 
-# The new contents replace the old in one step: a stop leaves one or the other whole.
+# The new contents replace the old in one step: a stop leaves one or the other whole. Another program,
+# such as a virus scanner, can hold the file for a moment.
 function Write-File([string]$Path, [string]$Text) {
     $new = "$Path.new"
     $stream = [IO.File]::Create($new)
     try { $bytes = [Text.Encoding]::UTF8.GetBytes($Text); $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    if (Test-Path $Path) { [IO.File]::Replace($new, $Path, [NullString]::Value) } else { [IO.File]::Move($new, $Path) }
+    for ($try = 1; ; $try++) {
+        try { if (Test-Path $Path) { [IO.File]::Replace($new, $Path, [NullString]::Value) } else { [IO.File]::Move($new, $Path) }; return } catch { if ($try -eq 10) { throw } }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 # What Setup did to this PC, so that it undoes that and nothing else, and what it was doing when it
 # stopped. It is saved before each change it names.
 #   Step      'install' (nothing or not all of a new install is there, or an uninstall left something)
-#             or 'update' (the device may be on a package that never passed its start check)
+#             or 'update' (Device may be on a package that never passed its start check)
+#   Device    the device the update changes
 #   Boot      Windows' count of boots when the step began to wait for a restart
 #   Devices   the devices Setup added
 #   Packages  the driver packages Setup added to Windows, by their INF's SHA-256
@@ -183,7 +182,7 @@ function Write-File([string]$Path, [string]$Text) {
 #   Refused   the package, by its INF's SHA-256, that was refused, ran out of time or did not start
 #   Marker    the marker's text while an uninstall runs: uninstall logs from before 0.3.9 delete the file
 function Read-Record {
-    $record = @{Step=''; Boot=0; Devices=@(); Packages=@(); Settings=$false; VddPath=''; Refused=''; Marker=''}
+    $record = @{Step=''; Boot=0; Device=''; Devices=@(); Packages=@(); Settings=$false; VddPath=''; Refused=''; Marker=''}
     if (Test-Path $recordFile) {
         $saved = try { [IO.File]::ReadAllText($recordFile) | ConvertFrom-Json } catch { Write-Host "Setup's record can't be read: $($_.Exception.Message)" }
         foreach ($name in @($record.Keys)) { if ($null -ne $saved.$name) { $record[$name] = $saved.$name } }
@@ -220,11 +219,11 @@ function Remove-Device([string]$Id) {
     if ($record.Devices -contains $Id) { $record.Devices = @($record.Devices | Where-Object { $_ -ne $Id }); Save-Record }
 }
 
-# Adds the device Setup needs, recorded first, and returns its id.
+# Adds the device Setup needs, records it at once, and returns its id. A stop in between leaves a
+# device without a driver, which the next run removes.
 function Add-Device {
-    $id = Get-NextDeviceId
+    $id = Add-RootDevice
     $record.Devices = @($record.Devices) + $id; Save-Record
-    Add-RootDevice $id
     $id
 }
 
@@ -271,9 +270,24 @@ function Undo-Install {
 
 # The vendor's own setup registers the driver, for whichever app ran it.
 function Get-Registration {
-    Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\VirtualDisplayDriver_is1' -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstallLocation -and $_.DisplayVersion } | Select-Object -First 1
+    Get-ItemProperty $registrationKeys -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and $_.DisplayVersion } | Select-Object -First 1
+}
+
+# Removes the vendor's registry keys, its entry in Windows' list of apps last. The tests replace this.
+function Remove-Registration {
+    foreach ($key in @($settingsKey) + $registrationKeys) { if (Test-Path $key) { Remove-Item $key } }
+    $vendorKey = Split-Path $settingsKey
+    if ((Test-Path $vendorKey) -and !(Get-ChildItem $vendorKey) -and !(Get-Item $vendorKey).Property) { Remove-Item $vendorKey }
+}
+
+# What the vendor's setup put on the PC for an install up to 0.3.8, which Uninstall removes itself:
+# its files by name, its shortcuts and its registry keys. Files someone else added there stay.
+function Remove-Vendor($Registration) {
+    $folder = $Registration.InstallLocation.TrimEnd('\')
+    Remove-Files "$folder\ControlApp" 'VDDControl.exe'
+    Remove-Files $folder 'MttVDD.dll', 'MttVDD.inf', 'MttVDD.cat', 'nefconw.exe', 'install.bat', 'uninstall.bat', 'fixxml.ps1', 'unins000.*'
+    Remove-Files $shortcuts 'VDD Control.*', 'Visit Homepage.url', 'Uninstall.*'
+    Remove-Registration
 }
 
 # Whether EternalMonitor installed the driver. Up to 0.3.8 it ran the vendor's setup and recorded that
@@ -301,26 +315,42 @@ function Add-Settings {
 
 function Write-DefaultSettings {
     $record.Settings = $true; Save-Record
-    New-Item -ItemType Directory -Force $settingsFolder | Out-Null
-    Write-File "$settingsFolder\vdd_settings.xml" ([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
+    $file = "$settingsFolder\vdd_settings.xml"
+    if (!(Test-Path $settingsFolder)) { New-Item -ItemType Directory $settingsFolder | Out-Null }
+    if ((Test-Link $settingsFolder) -or (Test-Link $file)) { throw "$file is a link: Setup does not write it." }
+    if (Test-Path $file) { Remove-Item $file }
+    # A new file, which fails if anything has that name by now.
+    $bytes = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
+    $stream = [IO.File]::Open($file, 'CreateNew', 'Write', 'None')
+    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
 }
 
-# A PC that crashes while a file is written can leave it full of zeros. The driver then has no modes
-# and shows no monitor, so such a settings file is replaced.
+# A PC that crashes while a file is written can leave it empty or full of zeros. The driver then has no
+# modes and shows no monitor, so such a settings file is replaced.
 function Repair-Settings {
     $file = "$settingsFolder\vdd_settings.xml"
-    if ((Test-Path $file) -and !@([IO.File]::ReadAllBytes($file) | Select-Object -First 64 | Where-Object { $_ })) { Write-DefaultSettings }
+    if ((Test-Path $file) -and !(Test-Link $file) -and !@([IO.File]::ReadAllBytes($file) | Select-Object -First 64 | Where-Object { $_ })) { Write-DefaultSettings }
+}
+
+# Whether this file or folder is a link of any kind (a reparse point).
+function Test-Link([string]$Path) { try { [bool]([IO.File]::GetAttributes($Path) -band 'ReparsePoint') } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $false } }
+
+# Deletes the files in this folder that have these names, wildcards allowed, then the folder once it is
+# empty. Links stay, and so does everything in a folder that is one or is in one.
+function Remove-Files([string]$Folder, [string[]]$Names) {
+    if (!(Test-Path -LiteralPath $Folder -PathType Container) -or (Test-Link $Folder) -or (Test-Link (Split-Path $Folder))) { return }
+    foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Force -File)) {
+        if (!(Test-Link $file.FullName) -and @($Names | Where-Object { $file.Name -like $_ })) { Remove-Item -LiteralPath $file.FullName -Force }
+    }
+    if (!(Get-ChildItem -LiteralPath $Folder -Force)) { Remove-Item -LiteralPath $Folder -Force }
 }
 
 # Undoes Add-Settings: the files Setup, the app and the driver wrote there, then the folders once
 # nothing else is in them, and VDDPATH.
 function Restore-Settings {
     if ($record.Settings) {
-        $file = "$settingsFolder\vdd_settings.xml"
-        Remove-Item $file, "$file.new", "$file.tmp", "$file.bak-*", "$settingsFolder\Logs\log_*.txt" -ErrorAction SilentlyContinue
-        foreach ($folder in "$settingsFolder\Logs", $settingsFolder) {
-            if ((Test-Path $folder) -and !(Get-ChildItem $folder -Force)) { Remove-Item $folder }
-        }
+        Remove-Files "$settingsFolder\Logs" 'log_*.txt'
+        Remove-Files $settingsFolder 'vdd_settings.xml', 'vdd_settings.xml.tmp', 'vdd_settings.xml.bak-*'
         $record.Settings = $false
     }
     if ($record.VddPath) {
@@ -329,16 +359,4 @@ function Restore-Settings {
         $record.VddPath = ''
     }
     Save-Record
-}
-
-# The settings file the app wrote before it knew this block gets it, as the app's next write gives it,
-# so a start check runs the driver as the app will. A file the app didn't write stays as it is.
-function Set-Direct3D11 {
-    $file = "$settingsFolder\vdd_settings.xml"
-    $head = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<vdd_settings>`n"
-    if (!(Test-Path $file)) { return }
-    $text = [IO.File]::ReadAllText($file)
-    if ($text.StartsWith($head, [StringComparison]::Ordinal) -and !$text.Contains('D3D12SwapChain')) {
-        Write-File $file $text.Insert($head.Length, "    <iddcx>`n        <D3D12SwapChain>false</D3D12SwapChain>`n    </iddcx>`n")
-    }
 }
