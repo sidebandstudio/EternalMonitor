@@ -615,6 +615,30 @@ impl PreferenceStore for OwnValue {
     }
 }
 
+/// Debug builds: a file that stands in for Windows' value, for a test that
+/// starts the whole program.
+#[cfg(all(windows, debug_assertions))]
+struct ValueFile(std::path::PathBuf);
+
+#[cfg(all(windows, debug_assertions))]
+impl ValueFile {
+    fn requested() -> Option<Self> {
+        Some(Self(std::env::var_os("ETERNAL_GPU_VALUE_FILE")?.into()))
+    }
+
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(&self.0).ok()
+    }
+
+    fn write(&self, value: Option<&str>) -> Result<(), String> {
+        match value {
+            Some(value) => std::fs::write(&self.0, value),
+            None => std::fs::remove_file(&self.0),
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
 /// EternalMonitor's own value now.
 pub fn read_value() -> Result<Option<String>, String> {
     OwnValue::new()?.read()
@@ -875,6 +899,10 @@ mod windows_impl {
 
     impl PreferenceStore for OwnValue {
         fn read(&self) -> Result<Option<String>, String> {
+            #[cfg(debug_assertions)]
+            if let Some(file) = super::ValueFile::requested() {
+                return Ok(file.read());
+            }
             let Some(key) = self.open()? else {
                 return Ok(None);
             };
@@ -906,6 +934,10 @@ mod windows_impl {
         }
 
         fn write(&mut self, value: Option<&str>) -> Result<(), String> {
+            #[cfg(debug_assertions)]
+            if let Some(file) = super::ValueFile::requested() {
+                return file.write(value);
+            }
             let key = self.create()?;
             let name = PCWSTR(self.name.as_ptr());
             let status = match value {
