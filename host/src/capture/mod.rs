@@ -1276,7 +1276,7 @@ pub(crate) fn reconcile_virtual_display(
             // managed monitor, and the stream moves onto it this way once it
             // attaches. Reuse that output rather than turning it on again.
             let attached = second_screen::reusable_output(shared).and_then(|name| {
-                listing::outputs(shared)
+                listing::outputs_for(publisher)
                     .into_iter()
                     .find(|output| !output.is_primary && output.device_name == name)
             });

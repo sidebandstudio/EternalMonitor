@@ -7,6 +7,8 @@
 
 use super::OutputInfo;
 use crate::control::SharedControl;
+#[cfg(any(windows, test, debug_assertions))]
+use crate::supervisor::Publisher;
 
 /// Made only here: the DXGI enumerator and the debug-build fake display take
 /// one, so every listing either makes passes through this module.
@@ -21,21 +23,31 @@ pub fn outputs(shared: &SharedControl) -> Vec<OutputInfo> {
     outputs
 }
 
+/// [`outputs`] for a capture pipeline. A listing that comes back once the
+/// pipeline is over is not judged: it says nothing about the next one's
+/// second screen.
+#[cfg(any(windows, test, debug_assertions))]
+pub(super) fn outputs_for(publisher: Publisher) -> Vec<OutputInfo> {
+    let outputs = unjudged(publisher.shared);
+    super::second_screen::observe_capture_listing(publisher, &outputs);
+    outputs
+}
+
 /// Whether any output is attached to the desktop, judged as [`outputs`].
 pub fn any_attached(shared: &SharedControl) -> bool {
     !outputs(shared).is_empty()
 }
 
-/// [`outputs`] with the adapter and output objects DXGI listed them from,
+/// [`outputs_for`] with the adapter and output objects DXGI listed them from,
 /// for capture to open, and how many adapters were listed.
 #[cfg(windows)]
 pub(super) fn listed(
-    shared: &SharedControl,
+    publisher: Publisher,
     factory: &windows::Win32::Graphics::Dxgi::IDXGIFactory1,
 ) -> (Vec<super::dxgi::Listed>, u32) {
     let (listed, adapters) = super::dxgi::list_outputs(factory, Judged(()));
     let outputs: Vec<OutputInfo> = listed.iter().map(|listed| listed.info.clone()).collect();
-    super::second_screen::observe_listing(shared, &outputs);
+    super::second_screen::observe_capture_listing(publisher, &outputs);
     (listed, adapters)
 }
 

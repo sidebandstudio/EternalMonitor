@@ -1314,12 +1314,22 @@ pub(crate) fn note_detached(publisher: Publisher) {
 /// adapter) proves itself again when it is back, as after
 /// [`note_detached`].
 pub(crate) fn observe_listing(shared: &SharedControl, outputs: &[super::OutputInfo]) {
+    judge_listing(&mut shared.second_screen.lock(), outputs);
+}
+
+/// [`observe_listing`] for one a capture pipeline made, while it runs.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn observe_capture_listing(publisher: Publisher, outputs: &[super::OutputInfo]) {
+    let mut state = publisher.shared.second_screen.lock();
+    publisher.publish(|_| judge_listing(&mut state, outputs));
+}
+
+fn judge_listing(state: &mut State, outputs: &[super::OutputInfo]) {
     let shows = |(adapter, name): &ProofOutput| {
         outputs
             .iter()
             .any(|output| output.adapter_id == *adapter && &output.device_name == name)
     };
-    let mut state = shared.second_screen.lock();
     if state
         .proven
         .as_ref()
@@ -4681,6 +4691,21 @@ mod tests {
         );
         assert!(!shared.running.load(Ordering::SeqCst), "never listed");
         assert!(!proving(&shared));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The driver answered a listing only after its pipeline was replaced.
+    /// It says nothing about the second screen the next one streams.
+    #[test]
+    fn a_late_listing_leaves_the_next_streams_proof() {
+        let shared = second_screen_selected();
+        let (display, dir, _) = proven_fake_second_screen(&shared, "late-listing");
+        display.move_virtual_display(true);
+        let live = Publisher::live(&shared);
+        super::super::listing::outputs_for(live.replaced());
+        assert!(shared.second_screen.lock().proven.is_some());
+        super::super::listing::outputs_for(live);
+        assert!(shared.second_screen.lock().proven.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

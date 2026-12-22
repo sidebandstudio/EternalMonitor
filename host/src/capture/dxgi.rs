@@ -220,7 +220,7 @@ fn run_active_capture_loop(
     // DXGI factories snapshot adapters at creation. Enable the driver first,
     // then enumerate and open the chosen output from the same fresh factory.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
-    let (listed, adapters) = super::listing::listed(&shared, &factory);
+    let (listed, adapters) = super::listing::listed(publisher, &factory);
     let outputs: Vec<OutputInfo> = listed.iter().map(|listed| listed.info.clone()).collect();
     for o in &outputs {
         info!(
@@ -1322,12 +1322,16 @@ fn target_moved(
         }
         super::second_screen::note_detached(publisher);
     }
-    let shared = publisher.shared;
-    let (shared, target, chosen) = (shared.clone(), target.clone(), chosen.clone());
+    let (shared, generation) = (publisher.shared.clone(), publisher.generation);
+    let (target, chosen) = (target.clone(), chosen.clone());
     let started = Instant::now();
     let moved = crate::stall::run(
         Call::ListOutputs,
-        move || super::target_moved(&super::listing::outputs(&shared), &target, &chosen),
+        move || {
+            let publisher = Publisher::new(&shared, generation);
+            let outputs = super::listing::outputs_for(publisher);
+            super::target_moved(&outputs, &target, &chosen)
+        },
         progress,
     )
     .unwrap_or(false);
@@ -1795,7 +1799,7 @@ mod tests {
     fn the_screen_is_read_through_gdi_only_at_its_own_size() {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.expect("DXGI factory");
         let shared = SharedControl::new(0, 8_000_000);
-        let (listed, _) = super::super::listing::listed(&shared, &factory);
+        let (listed, _) = super::super::listing::listed(Publisher::live(&shared), &factory);
         let Some(primary) = listed.into_iter().find(|listed| listed.info.is_primary) else {
             eprintln!("skipping: no display output is listed in this session");
             return;
@@ -1895,7 +1899,7 @@ mod tests {
         let only = std::env::var("ETERNAL_ROTATION_ONLY").ok();
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.expect("DXGI factory");
         let shared = SharedControl::new(0, 8_000_000);
-        let (listed, _) = super::super::listing::listed(&shared, &factory);
+        let (listed, _) = super::super::listing::listed(Publisher::live(&shared), &factory);
         if listed.is_empty() && only.is_none() {
             eprintln!("skipping: no display output is listed in this session");
             return;
