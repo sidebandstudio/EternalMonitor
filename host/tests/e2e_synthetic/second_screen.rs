@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use eternal_host::capture::second_screen::{self, fake::FakeDisplay};
 use eternal_host::control::{CaptureTarget, VddStatus};
+use eternal_host::network::ListenOn;
 use eternal_host::supervisor::CURRENT_GENERATION;
 
 use super::*;
@@ -40,6 +41,8 @@ impl Host {
         let port = free_udp_port();
         let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
         shared.pairing.lock().required = false;
+        // No such network, so only this machine reaches it.
+        *shared.listen_on.lock() = ListenOn::Adapter("only this machine".into());
         *shared.encoder_override.lock() = Some("libx264".into());
         *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
         *shared.vdd_status.lock() = VddStatus::WaitingForClient;

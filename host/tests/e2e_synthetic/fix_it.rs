@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use eternal_host::capture::second_screen::fake::FakeDisplay;
 use eternal_host::control::{GuiControl, VddStatus};
 use eternal_host::fix::{
-    Act, Answer, Card, Facts, Firewall, Pc, Phase, Problem, Refused, Session, Setting, Step,
+    Act, Answer, Card, Facts, Firewall, Mark, Pc, Phase, Problem, Refused, Session, Setting, Step,
     ThisPc, View,
 };
 use eternal_host::stats::PIPELINE_STATS;
@@ -216,7 +216,50 @@ struct Repair {
     saved: mpsc::Receiver<Setting>,
 }
 
+/// The app beside a repair: its locks are free, and the picture goes on.
+struct Beside<'a> {
+    host: &'a Host,
+    ipad: Option<&'a Ipad>,
+    pictures: Option<u64>,
+    new: Instant,
+    end: Instant,
+}
+
+impl<'a> Beside<'a> {
+    fn new(host: &'a Host, ipad: Option<&'a Ipad>) -> Self {
+        Self {
+            host,
+            ipad,
+            pictures: None,
+            new: Instant::now(),
+            end: Instant::now() + REPAIR,
+        }
+    }
+
+    fn goes_on(&mut self, view: &View) {
+        assert!(Instant::now() < self.end, "it takes too long: {view:?}");
+        locks_are_free(&self.host.shared);
+        let pictures = self.ipad.map(Ipad::pictures);
+        if pictures != self.pictures {
+            (self.pictures, self.new) = (pictures, Instant::now());
+        }
+        assert!(
+            pictures.is_none() || self.new.elapsed() < PICTURE_GAP,
+            "the picture stopped: {view:?}"
+        );
+    }
+}
+
 fn repair(host: &Host, problem: Problem, quick: u32) -> Repair {
+    start(host, problem, quick, || {})
+}
+
+fn start(
+    host: &Host,
+    problem: Problem,
+    quick: u32,
+    changed: impl Fn() + Send + Sync + 'static,
+) -> Repair {
     let (keep, saved) = mpsc::channel();
     let control = GuiControl {
         shared: host.shared.clone(),
@@ -227,82 +270,125 @@ fn repair(host: &Host, problem: Problem, quick: u32) -> Repair {
         quick,
     };
     Repair {
-        session: Session::start(problem, true, false, Box::new(pc), None, || {}),
+        session: Session::start(problem, true, false, Box::new(pc), None, changed),
         saved,
     }
 }
 
 impl Repair {
-    /// The view once `there`, with the locks and the picture watched
-    /// meanwhile.
-    fn until(
-        &self,
-        host: &Host,
-        ipad: Option<&Ipad>,
-        what: &str,
-        there: impl Fn(&View) -> bool,
-    ) -> View {
-        let end = Instant::now() + REPAIR;
-        let mut last = (ipad.map(Ipad::pictures), Instant::now());
+    /// The view once `there`.
+    fn until(&self, host: &Host, ipad: Option<&Ipad>, there: impl Fn(&View) -> bool) -> View {
+        let mut beside = Beside::new(host, ipad);
         loop {
             let ended = self.session.ended();
             let view = self.session.view();
             if ended || there(&view) {
                 return view;
             }
-            assert!(Instant::now() < end, "{what} never came: {view:?}");
-            locks_are_free(&host.shared);
-            let pictures = ipad.map(Ipad::pictures);
-            if pictures != last.0 {
-                last = (pictures, Instant::now());
-            }
-            assert!(
-                pictures.is_none() || last.1.elapsed() < PICTURE_GAP,
-                "the picture stopped: {view:?}"
-            );
+            beside.goes_on(&view);
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     fn finish(&self, host: &Host, ipad: Option<&Ipad>) -> View {
-        self.until(host, ipad, "the end", |view| {
-            !matches!(view.phase, Phase::Checking)
-        })
-    }
-
-    /// Goes on with "It's still not right" until `step` runs. False when
-    /// this PC has nothing to try there.
-    fn reach(&self, host: &Host, ipad: Option<&Ipad>, step: Step) -> bool {
-        let runs = |view: &View| {
-            let line = view.lines.last();
-            line.is_some_and(|line| line.step == step && line.result.is_none())
-        };
-        loop {
-            let view = self.until(host, ipad, "the step", |view| {
-                runs(view) || !matches!(view.phase, Phase::Checking)
-            });
-            if runs(&view) {
-                return true;
-            }
-            if !matches!(view.phase, Phase::Done { .. }) {
-                return false;
-            }
-            self.session.answer(Answer::StillWrong);
-            let lines = view.lines.len();
-            self.until(host, ipad, "the next step", |view| {
-                view.lines.len() > lines || !matches!(view.phase, Phase::Done { .. })
-            });
-        }
+        self.until(host, ipad, |view| !matches!(view.phase, Phase::Checking))
     }
 
     fn stop(mut self) {
         self.session.stop();
+        self.ends();
+        assert_eq!(self.saved.try_iter().collect::<Vec<_>>(), []);
+    }
+
+    fn ends(&self) {
         let end = Instant::now() + Duration::from_secs(20);
         while !self.session.ended() {
             assert!(Instant::now() < end, "Stop isn't heard");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(self.saved.try_iter().collect::<Vec<_>>(), []);
+    }
+}
+
+/// A repair that waits at every change of its view until the test has seen
+/// it, so nothing is over before a test looks.
+struct Held {
+    repair: Repair,
+    changes: mpsc::Receiver<()>,
+    go: mpsc::Sender<()>,
+}
+
+impl Held {
+    fn start(host: &Host, problem: Problem, quick: u32) -> Self {
+        let (change, changes) = mpsc::channel();
+        let (go, goes) = mpsc::channel();
+        let goes = parking_lot::Mutex::new(goes);
+        let repair = start(host, problem, quick, move || {
+            if change.send(()).is_ok() {
+                // Nobody holds it any more: it goes on by itself.
+                let _ = goes.lock().recv();
+            }
+        });
+        Self {
+            repair,
+            changes,
+            go,
+        }
+    }
+
+    /// Lets it go on, with "It's still not right" to everything it says,
+    /// until it is in the middle of `step`, where it stays: one that changes
+    /// something has changed it. The view there, or none when this PC has
+    /// nothing to do there.
+    fn halfway(&self, host: &Host, ipad: Option<&Ipad>, step: Step) -> Option<View> {
+        let changes = matches!(
+            step,
+            Step::Restart | Step::LowerQuality | Step::OtherFormat | Step::OtherEncoder
+        );
+        let mut beside = Beside::new(host, ipad);
+        loop {
+            let changed = self.changes.recv_timeout(Duration::from_millis(10)).is_ok();
+            let view = self.repair.session.view();
+            beside.goes_on(&view);
+            if !changed {
+                if self.repair.session.ended() {
+                    return None;
+                }
+                continue;
+            }
+            let line = view.lines.last();
+            let runs = line.is_some_and(|line| line.step == step && line.result.is_none());
+            if runs && (!changes || line.is_some_and(|line| line.note.is_some())) {
+                return Some(view);
+            }
+            match view.phase {
+                Phase::Checking => {}
+                Phase::Done { .. } => {
+                    let good = line.and_then(|line| line.result.as_ref());
+                    if good.is_some_and(|(mark, _)| *mark == Mark::Good) {
+                        self.repair.session.answer(Answer::StillWrong);
+                    }
+                }
+                _ => return None,
+            }
+            let _ = self.go.send(());
+        }
+    }
+
+    /// Nothing holds it any more.
+    fn release(self) -> Repair {
+        self.repair
+    }
+
+    /// Stop is pressed where it is held.
+    fn stop(self) {
+        let Self {
+            mut repair,
+            changes,
+            go,
+        } = self;
+        repair.session.stop();
+        drop((changes, go));
+        repair.stop();
     }
 }
 
@@ -422,7 +508,7 @@ fn a_stream_that_is_off_starts_and_goes_off_again() {
         running(true);
         assert!(view.kept.is_some(), "{problem:?}: {view:?}");
         repair.session.answer(Answer::Undo);
-        let view = repair.until(&host, None, "Undo", |view| view.kept.is_none());
+        let view = repair.until(&host, None, |view| view.kept.is_none());
         assert!(!view.stuck, "{view:?}");
         running(false);
         assert_eq!(settings(&host.shared), before, "{problem:?}");
@@ -443,12 +529,12 @@ fn an_ipad_that_leaves_in_the_middle_leaves_everything_as_it_was() {
     let host = mirrors(&display, &memory);
     let mut ipad = Ipad::connect(&host, 0xF1C5_0003);
     let before = settings(&host.shared);
-    let repair = repair(&host, Problem::Picture, 6);
-    assert!(repair.reach(&host, Some(&ipad), Step::LowerQuality));
-    repair.until(&host, Some(&ipad), "the lower quality", |_| {
-        settings(&host.shared) != before
-    });
+    let repair = Held::start(&host, Problem::Picture, 6);
+    let lower = repair.halfway(&host, Some(&ipad), Step::LowerQuality);
+    assert!(lower.is_some());
+    assert_ne!(settings(&host.shared), before, "it is lower now");
     ipad.leave();
+    let repair = repair.release();
     let view = repair.finish(&host, None);
     assert_eq!(title(&view), "Your iPad isn't connected", "{view:?}");
     assert_eq!(settings(&host.shared), before);
@@ -470,9 +556,12 @@ fn stop_at_any_step_leaves_everything_as_it_was() {
     let host = mirrors(&display, &memory);
     let stop_at = |ipad: Option<&Ipad>, problem: Problem, step: Step| {
         let before = settings(&host.shared);
-        let repair = repair(&host, problem, 10);
-        let runs = repair.reach(&host, ipad, step);
-        println!("{problem:?} {step:?}: {runs}");
+        let repair = Held::start(&host, problem, 10);
+        let runs = repair.halfway(&host, ipad, step).is_some();
+        let different = settings(&host.shared) != before;
+        println!("{problem:?} {step:?}: {runs}, different: {different}");
+        let changes = matches!(step, Step::LowerQuality | Step::OtherEncoder);
+        assert_eq!(different, changes, "{problem:?} {step:?}");
         repair.stop();
         if let Some(ipad) = ipad {
             ipad.shows_more(&format!("Stop at {step:?}"));
