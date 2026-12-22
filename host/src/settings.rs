@@ -127,6 +127,10 @@ pub struct SettingsFile {
     /// after the relaunch and for Undo.
     #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
+    /// A repair that restarts the app on the other graphics card, for the
+    /// next start.
+    #[serde(default, deserialize_with = "read_fix_resume")]
+    pub fix_resume: Option<crate::fix::Resume>,
     /// The window's language: a code such as `de`, `system` for the
     /// Windows display language, or none until one is picked in the app,
     /// when the installer's choice applies (see `i18n::resolve`).
@@ -176,6 +180,12 @@ fn read_window_drawing<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<crate::troubleshooting::WindowDrawing, D::Error> {
     enum_or_default(d, "window_drawing")
+}
+
+fn read_fix_resume<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::fix::Resume>, D::Error> {
+    enum_or_default(d, "fix_resume")
 }
 
 /// An unrecognized switch still has valid Undo data. Only a choice we
@@ -318,6 +328,7 @@ impl Default for SettingsFile {
             star_clicked: false,
             window_drawing: Default::default(),
             gpu_switch: None,
+            fix_resume: None,
             language: None,
         }
     }
@@ -580,6 +591,7 @@ mod tests {
     #[test]
     fn an_unknown_option_defaults_only_that_setting_and_keeps_pairing() {
         use crate::encoder::input::EncoderInput;
+        use crate::fix::{Problem, Resume, ResumeStage};
         use crate::gpu_preference::{Preference, SwitchRecord};
         use crate::network::ListenOn;
         use crate::troubleshooting::WindowDrawing;
@@ -601,8 +613,20 @@ mod tests {
                 Preference::HighPerformance,
                 "GPU",
             )),
+            fix_resume: Some(Resume {
+                problem: Problem::Picture,
+                lines: Vec::new(),
+                card: "GPU".into(),
+                froze: true,
+                before: Default::default(),
+                stage: ResumeStage::Prove,
+            }),
             ..Default::default()
         };
+        // It comes back as it was saved.
+        let text = serde_json::to_string(&saved).unwrap();
+        let read: SettingsFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.fix_resume, saved.fix_resume);
         let check = |field: &str, set_default: fn(&mut SettingsFile)| {
             let mut file = serde_json::to_value(&saved).unwrap();
             *file.pointer_mut(field).unwrap() = "future_option".into();
@@ -632,6 +656,7 @@ mod tests {
             record.preference = Preference::Automatic;
             record.checking = false;
         });
+        check("/fix_resume/stage", |s| s.fix_resume = None);
     }
 
     #[test]

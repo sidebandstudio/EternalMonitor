@@ -450,6 +450,12 @@ impl GuiControl {
     pub(crate) fn request_pipeline_start(&self, command: SupervisorCommand) {
         crate::vdd::recheck_tasks();
         self.shared.retry_second_screen();
+        self.send_pipeline_start(command);
+    }
+
+    /// Leaves a second screen that failed alone: the picture starts afresh,
+    /// and nobody asked to try that again.
+    pub(crate) fn send_pipeline_start(&self, command: SupervisorCommand) {
         if let Err(error) = self.supervisor_tx.send(command) {
             warn!(error = %error, "Failed to send pipeline start command");
         }

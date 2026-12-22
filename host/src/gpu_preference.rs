@@ -577,9 +577,31 @@ pub fn facts() -> Option<GpuFacts> {
     None
 }
 
-/// Outside Windows there is no value: reads find none and writes fail.
+/// Outside Windows there is no value: reads find none and writes fail,
+/// unless a test gives it one.
 #[cfg(not(windows))]
 pub struct OwnValue;
+
+#[cfg(not(windows))]
+static TEST_VALUE: parking_lot::Mutex<Option<Option<String>>> = parking_lot::Mutex::new(None);
+
+/// For tests: what Windows has for EternalMonitor, kept in memory. `None`
+/// for a Windows that refuses every change.
+#[cfg(not(windows))]
+#[doc(hidden)]
+pub fn set_test_value(value: Option<Option<String>>) {
+    *TEST_VALUE.lock() = value;
+}
+
+/// For tests: from now on Windows refuses every change of the value it has.
+#[cfg(not(windows))]
+#[doc(hidden)]
+pub fn refuse_test_changes(refuse: bool) {
+    TEST_REFUSES.store(refuse, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+static TEST_REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(not(windows))]
 impl OwnValue {
@@ -591,11 +613,40 @@ impl OwnValue {
 #[cfg(not(windows))]
 impl PreferenceStore for OwnValue {
     fn read(&self) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(TEST_VALUE.lock().clone().flatten())
     }
 
-    fn write(&mut self, _value: Option<&str>) -> Result<(), String> {
-        Err("switching graphics cards needs Windows".into())
+    fn write(&mut self, value: Option<&str>) -> Result<(), String> {
+        let refuses = TEST_REFUSES.load(std::sync::atomic::Ordering::SeqCst);
+        match TEST_VALUE.lock().as_mut().filter(|_| !refuses) {
+            Some(held) => *held = value.map(str::to_string),
+            None => return Err("switching graphics cards needs Windows".into()),
+        }
+        Ok(())
+    }
+}
+
+/// Debug builds: a file that stands in for Windows' value, for a test that
+/// starts the whole program.
+#[cfg(all(windows, debug_assertions))]
+struct ValueFile(std::path::PathBuf);
+
+#[cfg(all(windows, debug_assertions))]
+impl ValueFile {
+    fn requested() -> Option<Self> {
+        Some(Self(std::env::var_os("ETERNAL_GPU_VALUE_FILE")?.into()))
+    }
+
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(&self.0).ok()
+    }
+
+    fn write(&self, value: Option<&str>) -> Result<(), String> {
+        match value {
+            Some(value) => std::fs::write(&self.0, value),
+            None => std::fs::remove_file(&self.0),
+        }
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -859,6 +910,10 @@ mod windows_impl {
 
     impl PreferenceStore for OwnValue {
         fn read(&self) -> Result<Option<String>, String> {
+            #[cfg(debug_assertions)]
+            if let Some(file) = super::ValueFile::requested() {
+                return Ok(file.read());
+            }
             let Some(key) = self.open()? else {
                 return Ok(None);
             };
@@ -890,6 +945,10 @@ mod windows_impl {
         }
 
         fn write(&mut self, value: Option<&str>) -> Result<(), String> {
+            #[cfg(debug_assertions)]
+            if let Some(file) = super::ValueFile::requested() {
+                return file.write(value);
+            }
             let key = self.create()?;
             let name = PCWSTR(self.name.as_ptr());
             let status = match value {
