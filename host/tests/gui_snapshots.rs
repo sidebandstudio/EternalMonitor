@@ -195,6 +195,8 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
 
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, [0x11; 16]);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key([0x11; 16]);
     *PIPELINE_STATS.lock() = pipeline_stats();
     (dir, shared)
 }
@@ -2112,6 +2114,8 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
         .is_none());
     let idle = SharedControl::new(9876, 15_000_000);
     idle.pairing.lock().configure(true, [0x11; 16]);
+    // The same QR code in every picture.
+    idle.pairing.lock().set_test_qr_key([0x11; 16]);
     let mut ask = harness(&idle, size, 1.0);
     ask.get_by_label("How's EternalMonitor working for you? :)");
     snapshot(&mut ask, &idle, "feedback-ask");

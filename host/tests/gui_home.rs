@@ -113,6 +113,8 @@ fn mirror() -> SettingsFile {
 fn shared() -> SharedControl {
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, TOKEN);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key(TOKEN);
     let saved = SettingsFile::load();
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;

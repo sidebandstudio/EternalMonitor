@@ -31,6 +31,8 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     std::env::set_var("ETERNAL_UPDATE_BASE", "http://127.0.0.1:9");
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, [0x11; 16]);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key([0x11; 16]);
     let mut stats = PipelineStats::new();
     stats.listen_addr = "192.0.2.10:9876".into();
     stats.pipeline_running = true;

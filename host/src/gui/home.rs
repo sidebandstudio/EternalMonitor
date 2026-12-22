@@ -384,18 +384,31 @@ impl AnalyzerApp {
         snap.usb_service_reachable && now - since < CABLE_SETTLES
     }
 
-    /// The code an iPad scans: this PC's address and pairing key. Encoded
-    /// again only when they change.
+    /// The code an iPad scans: this PC's address and, while pairing is on,
+    /// a key that runs out. Encoded again only when they change.
     fn encode_qr(&mut self, snap: &StatsSnapshot) {
         let address = if snap.listen_addr.is_empty() {
             self.control.shared.target_addr.lock().to_string()
         } else {
             snap.listen_addr.clone()
         };
-        let url = format!(
-            "eternaldisplay://{address}?t={}",
-            crate::pairing::token_hex(&self.control.shared.pairing.lock().token())
-        );
+        let mut url = format!("eternaldisplay://{address}");
+        {
+            let mut pairing = self.control.shared.pairing.lock();
+            if pairing.required {
+                match pairing.qr_key(Instant::now()) {
+                    Ok(key) => {
+                        url.push_str("?t=");
+                        url.push_str(&crate::pairing::token_hex(&key));
+                    }
+                    Err(error) => {
+                        warn!(%error, "No key for the QR code");
+                        self.home.qr = None;
+                        return;
+                    }
+                }
+            }
+        }
         if self
             .home
             .qr

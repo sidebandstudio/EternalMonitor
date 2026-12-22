@@ -1308,11 +1308,13 @@ impl Session {
             None => crate::pairing::Grant {
                 token: [0; 16],
                 used_code: false,
+                used_qr: false,
                 new_pairing: false,
             },
         };
         // Only an iPad that may connect learns why the PC isn't streaming.
-        // A right pairing code isn't spent: it still works after Start.
+        // A right pairing code or QR code isn't spent: it still works after
+        // Start.
         if let Some(Closed::NotStreaming(state)) = closed {
             drop(pairing);
             return self.answer_not_streaming(source, state, &hello, hello_len, config, now);
@@ -1362,12 +1364,14 @@ impl Session {
             self.asking = None;
         }
 
-        if grant.used_code {
-            if let Err(error) = pairing
-                .as_mut()
-                .expect("code grant has pairing state")
-                .rotate_code()
-            {
+        if grant.used_code || grant.used_qr {
+            let pairing = pairing.as_mut().expect("the grant has pairing state");
+            let renewed = if grant.used_code {
+                pairing.rotate_code()
+            } else {
+                pairing.renew_qr(now)
+            };
+            if let Err(error) = renewed {
                 warn!(%error, "Pairing code rotation failed");
                 return self.refuse(source, HelloStatus::Error, &hello, hello_len, config, now);
             }
@@ -4737,6 +4741,50 @@ mod tests {
             .status,
             HelloStatus::Ok
         );
+    }
+
+    /// The key in the QR code pairs once, as the code does, and brings the
+    /// token the iPad connects with from then on.
+    #[test]
+    fn the_qr_code_pairs_an_ipad_and_then_shows_another_key() {
+        let config = pair_config(true);
+        let now = Instant::now();
+        let peer = addr([192, 0, 2, 1], 50000);
+        let mut session = Session::new(10);
+        let qr = |now| config.0.lock().qr_key(now).unwrap();
+        let mut send = |nonce, token, device: u64, now| {
+            let mut hello = pair_hello(nonce);
+            hello.auth_token = token;
+            hello.device_id = device;
+            pair_send(&mut session, &config, peer, hello, now)
+        };
+
+        let first = qr(now);
+        let code = config.0.lock().code();
+        let paired = send(1, first, 7, now);
+        assert_eq!(pair_ack(&paired).status, HelloStatus::Ok);
+        assert_eq!(pair_ack(&paired).auth_token, [7; 16]);
+        assert_eq!(config.0.lock().code(), code, "the digits stay");
+        let second = qr(now);
+        assert_ne!(second, first);
+
+        // The answer was lost: the same HELLO, and a new one a while later.
+        assert_eq!(send(1, first, 7, now).replies, paired.replies);
+        let later = now + Duration::from_secs(60);
+        let again = pair_ack(&send(2, first, 7, later));
+        assert_eq!((again.status, again.auth_token), (HelloStatus::Ok, [7; 16]));
+        assert_eq!(qr(later), second, "the code on screen wasn't used");
+
+        // The lasting token goes on as ever.
+        let saved = pair_ack(&send(3, [7; 16], 7, later));
+        assert_eq!((saved.status, saved.auth_token), (HelloStatus::Ok, [0; 16]));
+        assert_eq!(qr(later), second);
+
+        // One that can't connect now doesn't use the code up.
+        let busy = pair_ack(&send(4, second, 8, later));
+        assert_eq!(busy.status, HelloStatus::Busy);
+        assert_eq!(busy.auth_token, [0; 16]);
+        assert_eq!(qr(later), second);
     }
 
     #[test]
