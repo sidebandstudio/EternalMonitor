@@ -118,7 +118,8 @@ struct SettingsLabel: View {
     }
 }
 
-/// A row with something beside its label, or under it when the text is very large.
+/// A row with something beside its label, or under it when the text is very
+/// large or the two don't fit.
 struct SettingsRow<Trailing: View>: View {
     let title: String
     var detail: String?
@@ -128,9 +129,7 @@ struct SettingsRow<Trailing: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let layout = textSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
-        layout {
+        BesideOrBelow(below: textSize.isAccessibilitySize) {
             SettingsLabel(title: title, detail: detail).accessibilityHidden(controlSpeaks)
             trailing
         }
@@ -138,6 +137,61 @@ struct SettingsRow<Trailing: View>: View {
         // takes the row's, and the middle of that is beside the control.
         .accessibilityElement(children: .contain)
         .modifier(SettingsRowSpace())
+    }
+}
+
+/// A label and its control. The control keeps the width its words need: when
+/// that would leave the label less than half of a narrow row, it goes below.
+struct BesideOrBelow: Layout {
+    let below: Bool
+
+    private struct Arrangement {
+        var isBelow = false
+        var label = CGSize.zero, control = CGSize.zero
+        var gap: CGFloat = 0
+    }
+
+    private func arrange(_ width: CGFloat?, _ subviews: Subviews) -> Arrangement {
+        var result = Arrangement()
+        guard let label = subviews.first else { return result }
+        let full = ProposedViewSize(width: width, height: nil)
+        guard subviews.count > 1 else {
+            result.label = label.sizeThatFits(full)
+            return result
+        }
+        let own = subviews[1].sizeThatFits(.unspecified)
+        result.isBelow = below
+        if !below, let width {
+            result.isBelow = label.sizeThatFits(.unspecified).width + 16 + own.width > width && own.width > (width - 16) / 2
+        }
+        result.gap = result.isBelow ? 8 : 16
+        if result.isBelow {
+            result.label = label.sizeThatFits(full)
+            result.control = width.map { own.width > $0 } == true ? subviews[1].sizeThatFits(full) : own
+        } else {
+            result.label = label.sizeThatFits(ProposedViewSize(width: width.map { max(0, $0 - 16 - own.width) }, height: nil))
+            result.control = own
+        }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let it = arrange(width, subviews)
+        return it.isBelow
+            ? CGSize(width: width ?? max(it.label.width, it.control.width), height: it.label.height + it.gap + it.control.height)
+            : CGSize(width: width ?? it.label.width + it.gap + it.control.width, height: max(it.label.height, it.control.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let it = arrange(bounds.width, subviews)
+        guard let label = subviews.first else { return }
+        label.place(at: CGPoint(x: bounds.minX, y: it.isBelow ? bounds.minY : bounds.midY - it.label.height / 2),
+                    proposal: ProposedViewSize(it.label))
+        guard subviews.count > 1 else { return }
+        subviews[1].place(at: it.isBelow ? CGPoint(x: bounds.minX, y: bounds.minY + it.label.height + it.gap)
+                              : CGPoint(x: bounds.maxX - it.control.width, y: bounds.midY - it.control.height / 2),
+                          proposal: ProposedViewSize(it.control))
     }
 }
 
@@ -190,6 +244,9 @@ private struct SettingsButtonLook: ViewModifier {
         content
             .font(.app(16, .medium, relativeTo: .body))
             .foregroundStyle(Theme.text)
+            // Only when a whole row is too narrow for it.
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .padding(.horizontal, 15)
             .padding(.vertical, 6)
             .frame(minHeight: 44)
