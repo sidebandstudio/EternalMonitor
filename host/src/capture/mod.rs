@@ -23,7 +23,9 @@ use crate::vdd_device::DeviceState;
 #[cfg(windows)]
 pub mod dxgi;
 #[cfg(target_os = "macos")]
-mod mac_screen;
+mod mac_message;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_screen;
 #[cfg(target_os = "macos")]
 pub use mac_screen::{
     release_at_quit as release_second_screen_at_quit, second_screen_switched,
@@ -1683,9 +1685,9 @@ pub fn frame_slot() -> (FrameSlot, FrameSlot) {
 }
 
 /// `ETERNAL_CAPTURE=synthetic`: the test pattern instead of the desktop, and
-/// no virtual display driver.
-#[cfg(windows)]
-pub(crate) fn synthetic_requested() -> bool {
+/// no virtual display. On a Mac it also keeps the input recorder.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
 }
 
@@ -1710,13 +1712,10 @@ fn run_platform_loop(
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let synthetic_requested =
-        std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"));
-    if synthetic_requested || !mac_screen::second_screen_wanted() {
-        mac_screen::second_screen_off();
-        synthetic::run_capture_loop(slot, shared, generation, frame_number)
-    } else {
+    if shared.this_mac {
         mac_screen::run_capture_loop(slot, shared, generation, frame_number)
+    } else {
+        synthetic::run_capture_loop(slot, shared, generation, frame_number)
     }
 }
 

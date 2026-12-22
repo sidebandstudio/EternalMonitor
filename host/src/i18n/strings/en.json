@@ -155,7 +155,19 @@
   "Stream Mac audio": "Stream Mac audio",
   "Mac audio": "Mac audio",
   "Forget all devices": "Forget all devices",
-  "Test picture": "Test picture",
   "Starting": "Starting",
-  "Open System Settings": "Open System Settings"
+  "Open System Settings": "Open System Settings",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "Turn on Accessibility for EternalMonitor so your device can control this Mac.",
+  "Your Mac can't share its screen yet": "Your Mac can't share its screen yet",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.",
+  "Off. Your device shows this Mac's main display.": "Off. Your device shows this Mac's main display.",
+  "On. It starts when you start streaming.": "On. It starts when you start streaming.",
+  "Second screen: on the {device} ({size})": "Second screen: on the {device} ({size})",
+  "Second screen: on the {device}": "Second screen: on the {device}",
+  "Second screen: kept for your device until it reconnects": "Second screen: kept for your device until it reconnects",
+  "Mirroring your main display (no device connected)": "Mirroring your main display (no device connected)",
+  "Mirroring: macOS didn't list the new display yet": "Mirroring: macOS didn't list the new display yet",
+  "Mirroring: macOS couldn't add the second screen": "Mirroring: macOS couldn't add the second screen",
+  "Starting the second screen": "Starting the second screen"
 }

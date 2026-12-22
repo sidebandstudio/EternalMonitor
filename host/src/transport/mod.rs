@@ -316,6 +316,12 @@ impl ConfigSource for SharedConfigSource<'_> {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
         let block = *self.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        if block.is_none()
+            && *self.shared.input_blocked.lock() == Some(crate::input::InputBlocked::ScreenLocked)
+        {
+            return eternal_wire::v2::control::NOTICE_PC_LOCKED;
+        }
         let second_screen_failed = self.shared.second_screen_chosen()
             && matches!(
                 *self.shared.vdd_status.lock(),
@@ -349,7 +355,7 @@ impl ConfigSource for SharedConfigSource<'_> {
         if self.tablet_mode() {
             return input | usb;
         }
-        numbering
+        let caps = numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
             | input
@@ -358,7 +364,17 @@ impl ConfigSource for SharedConfigSource<'_> {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
             } else {
                 0
-            }
+            };
+        #[cfg(target_os = "macos")]
+        if self.shared.this_mac {
+            return this_mac_caps(
+                caps,
+                *self.shared.input_blocked.lock(),
+                *self.shared.capture_block.lock(),
+                crate::audio::source_requested(),
+            );
+        }
+        caps
     }
 
     fn host_name(&self) -> String {
@@ -366,6 +382,34 @@ impl ConfigSource for SharedConfigSource<'_> {
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "EternalMonitor".to_string())
     }
+}
+
+/// What the app on a Mac can do right now, of the `caps` a host has. Touch,
+/// Pencil and keyboard need Accessibility and a picture of a display; there
+/// is no sound yet, unless automation names a source; and the pointer is in
+/// the video. A locked Mac keeps its controls: it says it is locked
+/// ([`ConfigSource::notice`]), and an older iPad would lose them for the
+/// whole session.
+#[cfg(target_os = "macos")]
+fn this_mac_caps(
+    caps: u16,
+    blocked: Option<crate::input::InputBlocked>,
+    capture: Option<crate::capture::recovery::CaptureBlock>,
+    sound: bool,
+) -> u16 {
+    use eternal_wire::v2::control::{
+        HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+    };
+    let mut missing = HOSTCAP_POINTER;
+    if blocked == Some(crate::input::InputBlocked::NoPermission)
+        || capture == Some(crate::capture::recovery::CaptureBlock::ScreenRecordingDenied)
+    {
+        missing |= HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+    }
+    if !sound {
+        missing |= HOSTCAP_AUDIO;
+    }
+    caps & !missing | HOSTCAP_MAC
 }
 
 /// How often a stream looks at its chosen network while nobody streams.
@@ -2551,6 +2595,76 @@ mod tests {
             shared.force_next_idr.load(Ordering::SeqCst),
             "the resume IDR never reached the encoder"
         );
+    }
+
+    /// A Mac names only what works at that moment, and says it is locked
+    /// rather than dropping its controls.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_names_only_what_works_now() {
+        use crate::capture::recovery::CaptureBlock;
+        use crate::input::InputBlocked;
+        use eternal_wire::v2::control::{
+            HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+            HOSTCAP_USB, NOTICE_NONE, NOTICE_NO_DISPLAY, NOTICE_PC_LOCKED,
+            NOTICE_SCREEN_RECORDING_OFF,
+        };
+        let all = HOSTCAP_AUDIO | HOSTCAP_KEYBOARD | HOSTCAP_PEN | HOSTCAP_POINTER | HOSTCAP_USB;
+        let control = HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+        let base = HOSTCAP_USB | HOSTCAP_MAC;
+        for (blocked, capture, caps, notice) in [
+            (None, None, base | control, NOTICE_NONE),
+            (Some(InputBlocked::NoPermission), None, base, NOTICE_NONE),
+            (
+                Some(InputBlocked::ScreenLocked),
+                None,
+                base | control,
+                NOTICE_PC_LOCKED,
+            ),
+            (
+                None,
+                Some(CaptureBlock::ScreenRecordingDenied),
+                base,
+                NOTICE_SCREEN_RECORDING_OFF,
+            ),
+            (
+                None,
+                Some(CaptureBlock::NoDisplay),
+                base | control,
+                NOTICE_NO_DISPLAY,
+            ),
+        ] {
+            assert_eq!(this_mac_caps(all, blocked, capture, false), caps);
+            assert_eq!(
+                this_mac_caps(all, blocked, capture, true),
+                caps | HOSTCAP_AUDIO
+            );
+            let mut shared = SharedControl::new(9876, 15_000_000);
+            shared.this_mac = true;
+            *shared.input_blocked.lock() = blocked;
+            *shared.capture_block.lock() = capture;
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.notice(), notice);
+            let live = config.host_caps();
+            assert_eq!(live & HOSTCAP_MAC, HOSTCAP_MAC);
+            assert_eq!(live & control, caps & control);
+            assert_eq!(live & HOSTCAP_POINTER, 0);
+        }
+        // Automation, which controls nothing, answers as it always did.
+        let shared = SharedControl::new(9876, 15_000_000);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        assert_eq!(config.host_caps() & HOSTCAP_MAC, 0);
+        assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
     }
 
     /// While the lock screen or a permission prompt keeps Windows from

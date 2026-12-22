@@ -141,12 +141,13 @@ pub fn installer_language() -> Option<Lang> {
     })
 }
 
-/// The Windows display language, when it is one of the eleven.
+/// The Windows display language, or a Mac's first language, when it is one
+/// of the eleven.
 pub fn system_language() -> Lang {
     system_tag().map_or(Lang::En, |tag| from_system_tag(&tag))
 }
 
-/// A BCP 47 tag as Windows gives it, e.g. `pt-PT` or `zh-Hant-TW`. Spanish
+/// A BCP 47 tag as the system gives it, e.g. `pt-PT` or `zh-Hant-TW`. Spanish
 /// and Portuguese of any region map to the one variant there is, Traditional
 /// Chinese to English.
 pub fn from_system_tag(tag: &str) -> Lang {
@@ -197,7 +198,16 @@ fn system_tag() -> Option<String> {
     }
 }
 
-#[cfg(not(windows))]
+/// The first of the languages chosen in System Settings, as an app without
+/// its own list gets it.
+#[cfg(target_os = "macos")]
+fn system_tag() -> Option<String> {
+    objc2_foundation::NSLocale::preferredLanguages()
+        .firstObject()
+        .map(|tag| tag.to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_tag() -> Option<String> {
     None
 }
@@ -285,6 +295,16 @@ pub fn tr(key: &'static str) -> &'static str {
             }
             shown
         }
+    }
+}
+
+/// `key` in `lang` and in reading order, for text drawn outside the window.
+/// English when untranslated.
+#[cfg(target_os = "macos")]
+pub(crate) fn text(lang: Lang, key: &'static str) -> &'static str {
+    match lang {
+        Lang::En => key,
+        lang => table(lang).logical.get(key).copied().unwrap_or(key),
     }
 }
 

@@ -304,7 +304,8 @@ impl Default for SettingsFile {
             feedback_sessions: 0,
             feedback_ask_done: false,
             star_clicked: false,
-            mac_second_screen: false,
+            // On a new Mac install. A saved file without the key means off.
+            mac_second_screen: cfg!(target_os = "macos"),
             mac_second_screen_grace_secs: default_second_screen_grace_secs(),
             window_drawing: Default::default(),
             gpu_switch: None,
@@ -911,10 +912,21 @@ mod tests {
     }
 
     #[test]
-    fn second_screen_is_off_by_default_with_a_minute_of_grace() {
+    fn second_screen_is_on_for_a_new_mac_and_off_for_a_file_that_says_nothing() {
+        let new = SettingsFile::default();
+        assert_eq!(new.mac_second_screen, cfg!(target_os = "macos"));
+        // Saved and read back it stays what it was, and a Windows file says
+        // nothing about it.
+        let saved = serde_json::to_string(&new).unwrap();
+        assert_eq!(
+            saved.contains("\"mac_second_screen\""),
+            cfg!(target_os = "macos")
+        );
+        let parsed: SettingsFile = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed.mac_second_screen, new.mac_second_screen);
         let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
         let parsed: SettingsFile = serde_json::from_str(old).unwrap();
-        assert!(!parsed.mac_second_screen, "off unless asked for");
+        assert!(!parsed.mac_second_screen, "switched off before");
         assert_eq!(parsed.mac_second_screen_grace_secs, 60);
     }
 
@@ -980,7 +992,10 @@ mod tests {
             SettingsFile::last_good(&path).map(|s| s.mac_second_screen),
             None
         );
-        assert!(!SettingsFile::current_or_last_good(&path).mac_second_screen);
+        assert_eq!(
+            SettingsFile::current_or_last_good(&path).mac_second_screen,
+            SettingsFile::default().mac_second_screen
+        );
         let (other_dir, other) = temp_settings("other");
         SettingsFile {
             mac_second_screen: true,

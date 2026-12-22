@@ -1,21 +1,22 @@
 //! CoreGraphics side of the macOS input backend: builds a CGEvent for each
-//! [`MacEvent`] the way spike b verified field by field, and posts it.
+//! [`MacEvent`] (`docs/decisions.md` says what CGEvent needs), and posts it.
 //!
 //! Building an event needs no permission and changes nothing, so the tests
 //! build every kind and read it back. Only [`CgPoster::post`] posts, and
-//! only when Accessibility is granted and the Mac is not locked; tests never
+//! only while Accessibility is granted and the Mac is not locked; tests never
 //! create a `CgPoster`.
 
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventMouseSubtype, CGEventSource,
-    CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton,
-    CGPreflightPostEventAccess, CGScrollEventUnit, CGSessionCopyCurrentDictionary,
+    CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit,
+    CGSessionCopyCurrentDictionary,
 };
 
 use super::display::DisplayBounds;
-use super::{InputBlocked, MacEvent, MacInjector, MacTarget, PenStroke, Point};
+use super::{MacEvent, MacInjector, PenStroke, Point};
 use crate::input::neutral::Button;
+use crate::input::InputBlocked;
 
 impl From<CGRect> for DisplayBounds {
     fn from(rect: CGRect) -> Self {
@@ -28,14 +29,16 @@ impl From<CGRect> for DisplayBounds {
     }
 }
 
-impl MacTarget {
-    /// The live bounds of `display_id`.
-    pub fn of_display(display_id: u32) -> Self {
-        Self {
-            display_id,
-            bounds: CGDisplayBounds(display_id).into(),
-        }
-    }
+/// The bounds of `display_id` now, or `None` once it is gone.
+pub fn live_bounds(display_id: u32) -> Option<DisplayBounds> {
+    let bounds: DisplayBounds = CGDisplayBounds(display_id).into();
+    // An unknown display has an empty or infinite rect.
+    (bounds.width >= 1.0
+        && bounds.height >= 1.0
+        && bounds.width.is_finite()
+        && bounds.x.is_finite()
+        && bounds.y.is_finite())
+    .then_some(bounds)
 }
 
 /// One 16-bit device ID ties a pen's proximity and point events together:
@@ -205,12 +208,13 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
             at,
             pressure,
             tilt,
+            clicks,
         } => {
-            let (kind, buttons, clicks) = match stroke {
-                PenStroke::Hover => (CGEventType::MouseMoved, 0, 0),
-                PenStroke::Down => (CGEventType::LeftMouseDown, 1, 1),
-                PenStroke::Drag => (CGEventType::LeftMouseDragged, 1, 0),
-                PenStroke::Up => (CGEventType::LeftMouseUp, 0, 1),
+            let (kind, buttons) = match stroke {
+                PenStroke::Hover => (CGEventType::MouseMoved, 0),
+                PenStroke::Down => (CGEventType::LeftMouseDown, 1),
+                PenStroke::Drag => (CGEventType::LeftMouseDragged, 1),
+                PenStroke::Up => (CGEventType::LeftMouseUp, 0),
             };
             let built = mouse(source, kind, *at, CGMouseButton::Left)?;
             // The subtype goes first: setting it later wipes the tablet
@@ -220,8 +224,8 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
                 CGEventField::MouseEventSubtype,
                 CGEventMouseSubtype::TabletPoint.0 as i64,
             );
-            if clicks != 0 {
-                set_int(&built, CGEventField::MouseEventClickState, clicks);
+            if *clicks != 0 {
+                set_int(&built, CGEventField::MouseEventClickState, *clicks);
             }
             set_int(&built, CGEventField::TabletEventPointX, at.x.round() as i64);
             set_int(&built, CGEventField::TabletEventPointY, at.y.round() as i64);
@@ -255,37 +259,78 @@ pub fn screen_locked() -> bool {
     let session: CFDictionary<CFString, CFType> = unsafe {
         CFDictionary::wrap_under_create_rule(CFRetained::into_raw(session).as_ptr().cast())
     };
-    session
-        .find(CFString::from_static_string("CGSSessionScreenIsLocked"))
-        .and_then(|value| value.downcast::<CFBoolean>())
-        .is_some_and(bool::from)
+    let says = |key: &'static str| {
+        session
+            .find(CFString::from_static_string(key))
+            .and_then(|value| value.downcast::<CFBoolean>())
+            .map(bool::from)
+    };
+    // Another user's session is on the screen after fast user switching.
+    says("CGSSessionScreenIsLocked") == Some(true) || says("kCGSSessionOnConsoleKey") == Some(false)
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> u8;
+}
+
+/// Why nothing can be posted right now, if so. Reads two states and never
+/// shows a prompt.
+pub fn blocked() -> Option<InputBlocked> {
+    // SAFETY: takes nothing and only reads this process's permission.
+    if unsafe { AXIsProcessTrusted() } == 0 {
+        Some(InputBlocked::NoPermission)
+    } else if screen_locked() {
+        Some(InputBlocked::ScreenLocked)
+    } else {
+        None
+    }
+}
+
+/// Puts EternalMonitor in System Settings' Accessibility list, so the user
+/// only switches it on. macOS shows its own prompt the first time: only a
+/// click in the window may call this.
+pub fn ask_for_accessibility() {
+    use core_foundation::base::TCFType;
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::string::CFString;
+
+    let prompt = CFDictionary::from_CFType_pairs(&[(
+        CFString::from_static_string("AXTrustedCheckOptionPrompt"),
+        CFBoolean::true_value(),
+    )]);
+    // SAFETY: a valid dictionary that outlives the call.
+    unsafe { AXIsProcessTrustedWithOptions(prompt.as_concrete_TypeRef().cast()) };
 }
 
 /// Posts at the HID tap from a private event source, so the host's events
 /// never inherit the state of a real keyboard attached to the Mac.
 pub struct CgPoster {
-    source: CFRetained<CGEventSource>,
+    source: Option<CFRetained<CGEventSource>>,
 }
 
 impl CgPoster {
-    pub fn new() -> Option<Self> {
-        CGEventSource::new(CGEventSourceStateID::Private).map(|source| Self { source })
+    #[allow(clippy::new_without_default)] // Never made by accident.
+    pub fn new() -> Self {
+        Self {
+            source: CGEventSource::new(CGEventSourceStateID::Private),
+        }
     }
 }
 
 impl MacInjector for CgPoster {
     fn blocked(&self) -> Option<InputBlocked> {
-        if !CGPreflightPostEventAccess() {
-            Some(InputBlocked::NoPermission)
-        } else if screen_locked() {
-            Some(InputBlocked::ScreenLocked)
-        } else {
-            None
-        }
+        blocked()
     }
 
     fn post(&mut self, event: &MacEvent) {
-        match build(event, &self.source) {
+        match self
+            .source
+            .as_deref()
+            .and_then(|source| build(event, source))
+        {
             Some(events) => {
                 for built in events {
                     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&built));
@@ -482,19 +527,23 @@ mod tests {
 
     #[test]
     fn pen_points_keep_pressure_tilt_and_device() {
-        for (stroke, kind, buttons) in [
-            (PenStroke::Hover, CGEventType::MouseMoved, 0),
-            (PenStroke::Down, CGEventType::LeftMouseDown, 1),
-            (PenStroke::Drag, CGEventType::LeftMouseDragged, 1),
-            (PenStroke::Up, CGEventType::LeftMouseUp, 0),
+        for (stroke, kind, buttons, clicks) in [
+            (PenStroke::Hover, CGEventType::MouseMoved, 0, 0),
+            (PenStroke::Down, CGEventType::LeftMouseDown, 1, 2),
+            (PenStroke::Drag, CGEventType::LeftMouseDragged, 1, 0),
+            (PenStroke::Up, CGEventType::LeftMouseUp, 0, 2),
         ] {
             let event = only(MacEvent::Pen {
                 stroke,
                 at: AT,
                 pressure: 0.734,
                 tilt: (0.5, -1.0),
+                clicks,
             });
             assert_eq!(CGEvent::r#type(Some(&event)), kind);
+            if clicks != 0 {
+                assert_eq!(int(&event, CGEventField::MouseEventClickState), clicks);
+            }
             assert_eq!(
                 int(&event, CGEventField::MouseEventSubtype),
                 CGEventMouseSubtype::TabletPoint.0 as i64
@@ -537,5 +586,10 @@ mod tests {
                 height: 699.0
             }
         );
+    }
+
+    #[test]
+    fn a_display_that_is_not_there_has_no_bounds() {
+        assert_eq!(live_bounds(0x7fff_fff0), None);
     }
 }

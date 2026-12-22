@@ -27,4 +27,11 @@ The designated requirement pins the bundle ID and this certificate, so the Scree
 
 The Mac host has no updates yet: it never checks for, downloads or installs one, and Settings shows only its version. Rebuild to update it.
 
-Second screen is off by default. While it's off, the host streams a test picture and creates no display. The switch at the top of Stream writes `mac_second_screen` in `settings.json` and restarts the stream.
+Second screen is on by default: a connected device gets a display of its own. The switch at the top of Stream writes `mac_second_screen` in `settings.json`; while it's off, the device shows the main display. A settings file saved by an earlier build that never named it stays off.
+
+The app needs two permissions, both in System Settings > Privacy & Security. The window says which one is missing in one sentence, with a button that opens its page, and the sentence goes away by itself once the permission is there. Nothing else ever asks macOS for them.
+
+- **Screen Recording**, to see the screen. Until it is on, the device shows a sentence that says what to do on the Mac. macOS may ask to quit and reopen EternalMonitor.
+- **Accessibility**, so touch, Pencil and keyboard control the Mac. Streaming works without it, and the device then hides those controls.
+
+Automation streams a test picture instead: `ETERNAL_CAPTURE=synthetic` captures nothing, controls nothing and creates no display.

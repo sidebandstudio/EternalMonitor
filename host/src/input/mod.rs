@@ -51,6 +51,16 @@ pub struct VirtualScreen {
     pub height: u32,
 }
 
+/// Why input can't be posted right now. Only a Mac says so; Windows has no
+/// permission to give, and its secure desktop takes no input by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBlocked {
+    /// Accessibility isn't allowed, or was taken away.
+    NoPermission,
+    /// The Mac is locked: input must never reach the lock screen.
+    ScreenLocked,
+}
+
 /// Input kinds on the wire (`InputEvent.kind`).
 pub const KIND_TOUCH: u8 = 0;
 pub const KIND_PENCIL: u8 = 1;

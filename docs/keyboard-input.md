@@ -12,4 +12,14 @@ Opening stream settings, backgrounding the app, hiding the keyboard or losing th
 
 The host advertises `HOSTCAP_KEYBOARD`. The iPad sends KEY, TEXT and HOVER only when that capability is present. Host scan codes follow [Microsoft's keyboard input table](https://learn.microsoft.com/windows/win32/inputdev/about-keyboard-input#scan-codes), and injection uses [KEYBDINPUT scan-code and Unicode flags](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-keybdinput).
 
+## On a Mac
+
+The same gestures and keys control a Mac, on the second screen or on the main display when that is what the device shows. The keyboard bar says Option and Cmd, and ⌘ is sent as Command whatever **⌘ key acts as** says. An older iPad app doesn't know it is talking to a Mac: it says Alt and Win, and sends ⌘ as Control until that setting is changed to Win.
+
+macOS allows this only with Accessibility turned on for EternalMonitor. The Mac's window asks for it in one sentence and notices by itself when it is given. Without it the stream works and the device hides the keyboard and the touch layer; a current iPad app follows a change during a session, an older one at its next connection.
+
+Everything held goes up when the session ends, the connection is lost, the Mac locks or goes to sleep, or the permission is taken away. macOS takes no event while the permission is missing, so what was held then goes up as soon as it is back. A held key doesn't repeat, as on a PC. A shortcut from the on-screen keyboard uses the key's position on a US keyboard.
+
+`host/src/input/mac/` turns the wire events into Mac events and records them in tests. Only the app itself, never a test, posts them.
+
 `scripts/e2e_keyboard.sh` types `Hi!` and Enter through the actual iPad UI, presses Ctrl+Left, and checks the complete deduplicated host injection sequence. It also checks both dismissal controls and retains screenshots. Rust tests cover the HID table, injection resolution, held-key cleanup and the transport path. Swift tests cover modifier state, text splitting, event IDs and pointer behavior. `R-input` remains the Windows check for actual application focus, coordinates and SendInput delivery.

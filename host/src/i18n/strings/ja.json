@@ -155,7 +155,19 @@
   "Stream Mac audio": "Macの音声を再生",
   "Mac audio": "Macの音声",
   "Forget all devices": "すべてのデバイスを削除",
-  "Test picture": "テスト画像",
   "Starting": "開始中",
-  "Open System Settings": "システム設定を開く"
+  "Open System Settings": "システム設定を開く",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "デバイスにこのMacの画面を表示するには、EternalMonitorの画面収録をオンにしてください。",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "デバイスからこのMacを操作するには、EternalMonitorのアクセシビリティをオンにしてください。",
+  "Your Mac can't share its screen yet": "Macはまだ画面を共有できません",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "MacでEternalMonitorを開き、「システム設定を開く」をクリックしてください。画面収録がオンになると、ここに画面が表示されます。",
+  "Off. Your device shows this Mac's main display.": "オフです。デバイスにはこのMacのメインディスプレイが表示されます。",
+  "On. It starts when you start streaming.": "オンです。ストリーミングを開始すると始まります。",
+  "Second screen: on the {device} ({size})": "セカンドスクリーン：{device}に表示中（{size}）",
+  "Second screen: on the {device}": "セカンドスクリーン：{device}に表示中",
+  "Second screen: kept for your device until it reconnects": "セカンドスクリーン：デバイスが再接続するまで保持しています",
+  "Mirroring your main display (no device connected)": "メインディスプレイをミラーリング中（デバイス未接続）",
+  "Mirroring: macOS didn't list the new display yet": "ミラーリング中：macOSに新しいディスプレイがまだ表示されていません",
+  "Mirroring: macOS couldn't add the second screen": "ミラーリング中：macOSがセカンドスクリーンを追加できませんでした",
+  "Starting the second screen": "セカンドスクリーンを開始中"
 }

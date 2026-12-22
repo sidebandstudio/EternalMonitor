@@ -517,6 +517,10 @@ pub fn heartbeat_notice(
     match block {
         Some(CaptureBlock::SecureDesktop) => NOTICE_PC_LOCKED,
         Some(CaptureBlock::NoDisplay) => NOTICE_NO_DISPLAY,
+        #[cfg(target_os = "macos")]
+        Some(CaptureBlock::ScreenRecordingDenied) => {
+            eternal_wire::v2::control::NOTICE_SCREEN_RECORDING_OFF
+        }
         Some(CaptureBlock::UnsupportedOnThisGpu)
             if now.saturating_duration_since(*gpu_since.get_or_insert(now)) >= GPU_NOTICE_AFTER =>
         {

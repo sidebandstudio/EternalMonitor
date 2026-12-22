@@ -155,7 +155,19 @@
   "Stream Mac audio": "Воспроизводить звук Mac",
   "Mac audio": "Звук Mac",
   "Forget all devices": "Забыть все устройства",
-  "Test picture": "Тестовое изображение",
   "Starting": "Запускается",
-  "Open System Settings": "Открыть Системные настройки"
+  "Open System Settings": "Открыть Системные настройки",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "Включите «Запись экрана» для EternalMonitor, чтобы ваше устройство могло показывать экран этого Mac.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "Включите «Универсальный доступ» для EternalMonitor, чтобы ваше устройство могло управлять этим Mac.",
+  "Your Mac can't share its screen yet": "Ваш Mac пока не может показать свой экран",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "На Mac откройте EternalMonitor и нажмите «Открыть Системные настройки». Изображение появится здесь, когда «Запись экрана» будет включена.",
+  "Off. Your device shows this Mac's main display.": "Выключено. Ваше устройство показывает основной экран этого Mac.",
+  "On. It starts when you start streaming.": "Включено. Экран появится, когда вы начнёте трансляцию.",
+  "Second screen: on the {device} ({size})": "Второй экран: на {device} ({size})",
+  "Second screen: on the {device}": "Второй экран: на {device}",
+  "Second screen: kept for your device until it reconnects": "Второй экран: сохраняется для вашего устройства до повторного подключения",
+  "Mirroring your main display (no device connected)": "Повтор основного экрана (устройство не подключено)",
+  "Mirroring: macOS didn't list the new display yet": "Повтор экрана: macOS ещё не показывает новый дисплей",
+  "Mirroring: macOS couldn't add the second screen": "Повтор экрана: macOS не удалось добавить второй экран",
+  "Starting the second screen": "Запуск второго экрана"
 }

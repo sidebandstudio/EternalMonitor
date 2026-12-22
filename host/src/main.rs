@@ -179,7 +179,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DEFAULT_BITRATE_BPS
     };
 
-    let shared = SharedControl::new(listen_port, initial_bitrate);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut shared = SharedControl::new(listen_port, initial_bitrate);
+    #[cfg(target_os = "macos")]
+    if !eternal_host::capture::synthetic_requested() {
+        shared.use_this_mac();
+    }
     {
         let mut pairing = shared.pairing.lock();
         pairing.configure(persisted.require_pairing, auth_token);

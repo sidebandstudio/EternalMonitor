@@ -155,7 +155,19 @@
   "Stream Mac audio": "تشغيل صوت Mac",
   "Mac audio": "صوت Mac",
   "Forget all devices": "نسيان كل الأجهزة",
-  "Test picture": "صورة اختبار",
   "Starting": "جارٍ البدء",
-  "Open System Settings": "فتح إعدادات النظام"
+  "Open System Settings": "فتح إعدادات النظام",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "فعّل تسجيل الشاشة لتطبيق EternalMonitor حتى يتمكن جهازك من عرض شاشة هذا الـ Mac.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "فعّل إمكانية الوصول لتطبيق EternalMonitor حتى يتمكن جهازك من التحكم في هذا الـ Mac.",
+  "Your Mac can't share its screen yet": "لا يستطيع الـ Mac مشاركة شاشته بعد",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "على الـ Mac، افتح EternalMonitor وانقر على \"فتح إعدادات النظام\". ستظهر الصورة هنا عند تفعيل تسجيل الشاشة.",
+  "Off. Your device shows this Mac's main display.": "متوقفة. يعرض جهازك الشاشة الرئيسية لهذا الـ Mac.",
+  "On. It starts when you start streaming.": "مفعّلة. تبدأ عند بدء البث.",
+  "Second screen: on the {device} ({size})": "الشاشة الثانية: على {device} ({size})",
+  "Second screen: on the {device}": "الشاشة الثانية: على {device}",
+  "Second screen: kept for your device until it reconnects": "الشاشة الثانية: محفوظة لجهازك حتى يتصل من جديد",
+  "Mirroring your main display (no device connected)": "يتم عكس الشاشة الرئيسية (لا يوجد جهاز متصل)",
+  "Mirroring: macOS didn't list the new display yet": "يتم عكس الشاشة: لم يعرض macOS الشاشة الجديدة بعد",
+  "Mirroring: macOS couldn't add the second screen": "يتم عكس الشاشة: تعذّر على macOS إضافة الشاشة الثانية",
+  "Starting the second screen": "جارٍ بدء الشاشة الثانية"
 }

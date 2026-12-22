@@ -155,7 +155,19 @@
   "Stream Mac audio": "Mac का ऑडियो चलाएँ",
   "Mac audio": "Mac ऑडियो",
   "Forget all devices": "सभी डिवाइस भूल जाएँ",
-  "Test picture": "टेस्ट तस्वीर",
   "Starting": "शुरू हो रहा है",
-  "Open System Settings": "सिस्टम सेटिंग्स खोलें"
+  "Open System Settings": "सिस्टम सेटिंग्स खोलें",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "EternalMonitor के लिए स्क्रीन रिकॉर्डिंग चालू करें ताकि आपका डिवाइस इस Mac की स्क्रीन दिखा सके।",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "EternalMonitor के लिए ऐक्सेसिबिलिटी चालू करें ताकि आपका डिवाइस इस Mac को कंट्रोल कर सके।",
+  "Your Mac can't share its screen yet": "आपका Mac अभी अपनी स्क्रीन शेयर नहीं कर सकता",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "अपने Mac पर EternalMonitor खोलें और \"सिस्टम सेटिंग्स खोलें\" पर क्लिक करें। स्क्रीन रिकॉर्डिंग चालू होने पर तस्वीर यहाँ दिखेगी।",
+  "Off. Your device shows this Mac's main display.": "बंद है। आपका डिवाइस इस Mac का मुख्य डिस्प्ले दिखाता है।",
+  "On. It starts when you start streaming.": "चालू है। स्ट्रीमिंग शुरू करने पर यह शुरू होगी।",
+  "Second screen: on the {device} ({size})": "दूसरी स्क्रीन: {device} पर ({size})",
+  "Second screen: on the {device}": "दूसरी स्क्रीन: {device} पर",
+  "Second screen: kept for your device until it reconnects": "दूसरी स्क्रीन: आपके डिवाइस के दोबारा कनेक्ट होने तक रखी गई है",
+  "Mirroring your main display (no device connected)": "मुख्य डिस्प्ले मिरर हो रहा है (कोई डिवाइस कनेक्ट नहीं है)",
+  "Mirroring: macOS didn't list the new display yet": "मिरर हो रहा है: macOS ने नया डिस्प्ले अभी नहीं दिखाया",
+  "Mirroring: macOS couldn't add the second screen": "मिरर हो रहा है: macOS दूसरी स्क्रीन नहीं जोड़ सका",
+  "Starting the second screen": "दूसरी स्क्रीन शुरू हो रही है"
 }

@@ -155,7 +155,19 @@
   "Stream Mac audio": "Reproducir el audio del Mac",
   "Mac audio": "Audio del Mac",
   "Forget all devices": "Olvidar todos los dispositivos",
-  "Test picture": "Imagen de prueba",
   "Starting": "Iniciando",
-  "Open System Settings": "Abrir Ajustes del Sistema"
+  "Open System Settings": "Abrir Ajustes del Sistema",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "Activa Grabación de pantalla para EternalMonitor para que tu dispositivo pueda mostrar la pantalla de esta Mac.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "Activa Accesibilidad para EternalMonitor para que tu dispositivo pueda controlar esta Mac.",
+  "Your Mac can't share its screen yet": "Tu Mac aún no puede compartir su pantalla",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "En tu Mac, abre EternalMonitor y haz clic en Abrir Ajustes del Sistema. La imagen aparecerá aquí cuando Grabación de pantalla esté activada.",
+  "Off. Your device shows this Mac's main display.": "Desactivada. Tu dispositivo muestra la pantalla principal de esta Mac.",
+  "On. It starts when you start streaming.": "Activada. Empieza cuando inicias la transmisión.",
+  "Second screen: on the {device} ({size})": "Segunda pantalla: en {device} ({size})",
+  "Second screen: on the {device}": "Segunda pantalla: en {device}",
+  "Second screen: kept for your device until it reconnects": "Segunda pantalla: se guarda para tu dispositivo hasta que vuelva a conectarse",
+  "Mirroring your main display (no device connected)": "Se duplica la pantalla principal (ningún dispositivo conectado)",
+  "Mirroring: macOS didn't list the new display yet": "Se duplica la pantalla: macOS aún no muestra la nueva pantalla",
+  "Mirroring: macOS couldn't add the second screen": "Se duplica la pantalla: macOS no pudo agregar la segunda pantalla",
+  "Starting the second screen": "Iniciando la segunda pantalla"
 }

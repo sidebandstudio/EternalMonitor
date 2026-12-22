@@ -507,6 +507,16 @@ impl AnalyzerApp {
                     parts.join("  ·  "),
                 )
             }
+            // The sentence and its button are right below, not above.
+            #[cfg(target_os = "macos")]
+            StreamState::Paused
+                if client.capture_block == Some(CaptureBlock::ScreenRecordingDenied) =>
+            {
+                (
+                    trf("Streaming to {device} is paused", &[("device", &device)]),
+                    tr("Your Mac can't share its screen yet").to_string(),
+                )
+            }
             StreamState::Paused => (
                 trf("Streaming to {device} is paused", &[("device", &device)]),
                 platform
@@ -1724,12 +1734,9 @@ pub(super) fn capture_block_notice(
             "The graphics driver isn't responding",
             "The iPad keeps the last picture, and EternalMonitor waits for the driver. The picture comes back by itself when it responds. If it doesn't, restart the PC.",
         ),
+        // Said under the Second screen switch, with its button.
         #[cfg(target_os = "macos")]
-        CaptureBlock::ScreenRecordingDenied => (
-            Icon::Lock,
-            "Screen Recording is off for EternalMonitor",
-            "Open System Settings > Privacy & Security > Screen & System Audio Recording and turn on EternalMonitor. Then quit EternalMonitor and open it again.",
-        ),
+        CaptureBlock::ScreenRecordingDenied => return None,
     })
 }
 

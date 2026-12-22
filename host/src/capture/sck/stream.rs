@@ -338,7 +338,14 @@ pub fn display_geometry(display_id: u32) -> (DisplayBounds, (u32, u32)) {
     (bounds, pixels)
 }
 
-fn publish_geometry(shared: &SharedControl, bounds: DisplayBounds, pixels: (u32, u32)) {
+/// The picture is of `display_id` from now on: where the client's input lands.
+fn publish_geometry(
+    shared: &SharedControl,
+    display_id: u32,
+    bounds: DisplayBounds,
+    pixels: (u32, u32),
+) {
+    shared.input_display.set(display_id);
     *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
         left: bounds.x as i32,
         top: bounds.y as i32,
@@ -381,7 +388,7 @@ pub fn run_capture_loop(
             Err(failure) => return Err(failure.into_error()),
         };
         info!(?settings, ?bounds, "ScreenCaptureKit capture started");
-        publish_geometry(&shared, bounds, pixels);
+        publish_geometry(&shared, display_id, bounds, pixels);
 
         let mut pacing = SparsePacing::new();
         let mut cached: Option<Surface> = None;
@@ -461,7 +468,7 @@ pub fn run_capture_loop(
                                 continue;
                             }
                             bounds = live;
-                            publish_geometry(&shared, bounds, pixels);
+                            publish_geometry(&shared, display_id, bounds, pixels);
                         }
                     }
                     if !resumed && delivered.status == FrameStatus::Complete {

@@ -155,7 +155,19 @@
   "Stream Mac audio": "Lire le son du Mac",
   "Mac audio": "Son du Mac",
   "Forget all devices": "Oublier tous les appareils",
-  "Test picture": "Image de test",
   "Starting": "Démarrage",
-  "Open System Settings": "Ouvrir Réglages Système"
+  "Open System Settings": "Ouvrir Réglages Système",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "Activez Enregistrement de l'écran pour EternalMonitor afin que votre appareil puisse afficher l'écran de ce Mac.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "Activez Accessibilité pour EternalMonitor afin que votre appareil puisse contrôler ce Mac.",
+  "Your Mac can't share its screen yet": "Votre Mac ne peut pas encore partager son écran",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "Sur votre Mac, ouvrez EternalMonitor et cliquez sur Ouvrir Réglages Système. L'image apparaîtra ici quand Enregistrement de l'écran sera activé.",
+  "Off. Your device shows this Mac's main display.": "Désactivé. Votre appareil affiche l’écran principal de ce Mac.",
+  "On. It starts when you start streaming.": "Activé. Il démarre avec la diffusion.",
+  "Second screen: on the {device} ({size})": "Second écran : sur {device} ({size})",
+  "Second screen: on the {device}": "Second écran : sur {device}",
+  "Second screen: kept for your device until it reconnects": "Second écran : conservé pour votre appareil jusqu’à sa reconnexion",
+  "Mirroring your main display (no device connected)": "Recopie de l’écran principal (aucun appareil connecté)",
+  "Mirroring: macOS didn't list the new display yet": "Recopie : macOS ne propose pas encore le nouvel écran",
+  "Mirroring: macOS couldn't add the second screen": "Recopie : macOS n’a pas pu ajouter le second écran",
+  "Starting the second screen": "Démarrage du second écran"
 }

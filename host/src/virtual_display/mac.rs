@@ -30,8 +30,7 @@ use crate::input::mac::display::DisplayBounds;
 /// go away (the probe's limits).
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
-/// About a phone panel's density. Only HiDPI mode selection depends on it;
-/// spike c checks the resulting backing scale.
+/// About a phone panel's density. Only HiDPI mode selection depends on it.
 const PIXELS_PER_INCH: f64 = 413.0;
 
 extern "C" {
@@ -106,28 +105,17 @@ pub fn available() -> Result<(), DisplayError> {
     Classes::load().map(|_| ())
 }
 
-/// How a mode change is made. macOS 26 reportedly cannot remove a display
-/// whose mode was changed, so the default recreates it; spike c decides
-/// whether switching in place is safe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModeChange {
-    Recreate,
-    ApplySettings,
-}
-
 /// Displays owned by this process. They go away when it exits.
 pub struct CgVirtualDisplays {
     classes: Classes,
-    mode_change: ModeChange,
     /// Each display's ID, object and name.
     displays: Vec<(u32, Retained<AnyObject>, String)>,
 }
 
 impl CgVirtualDisplays {
-    pub fn new(mode_change: ModeChange) -> Result<Self, DisplayError> {
+    pub fn new() -> Result<Self, DisplayError> {
         Ok(Self {
             classes: Classes::load()?,
-            mode_change,
             displays: Vec::new(),
         })
     }
@@ -255,24 +243,9 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         display: &VirtualDisplay,
         profile: DisplayProfile,
     ) -> Result<VirtualDisplay, DisplayError> {
-        let fits = profile.width_px <= display.profile.width_px
-            && profile.height_px <= display.profile.height_px;
-        if self.mode_change == ModeChange::ApplySettings && fits {
-            let object = self
-                .displays
-                .iter()
-                .find(|(id, ..)| *id == display.id)
-                .map(|(_, object, _)| object.clone())
-                .ok_or(DisplayError::NotOnline(display.id))?;
-            self.apply(&object, profile)?;
-            return Ok(VirtualDisplay {
-                profile,
-                bounds: CGDisplayBounds(display.id).into(),
-                ..*display
-            });
-        }
-        // `maxPixels` is fixed at creation, so a larger mode needs a new
-        // display anyway. The same identity brings back its arrangement.
+        // macOS 26 reportedly cannot remove a display whose mode was
+        // changed, and `maxPixels` is fixed at creation: a new display. The
+        // same identity brings back its arrangement.
         let name = self
             .displays
             .iter()

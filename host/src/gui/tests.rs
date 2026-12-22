@@ -811,8 +811,6 @@ fn a_blocked_screen_is_explained_only_while_the_stream_runs() {
         CaptureBlock::TooManyCaptureApps,
         CaptureBlock::SessionDisconnected,
         CaptureBlock::DriverNotResponding,
-        #[cfg(target_os = "macos")]
-        CaptureBlock::ScreenRecordingDenied,
     ];
     assert!(capture_block_notice(None, true).is_none());
     let mut titles = Vec::new();
@@ -1953,68 +1951,66 @@ fn choosing_mirror_never_silently_switches_to_the_primary_monitor() {
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_second_screen_status_line_says_what_the_device_shows() {
-    use super::mac_second_screen::{mode_label, status_line};
+    use super::mac_second_screen::{mode_label, status_line as text};
     use crate::virtual_display::SecondScreenStatus as S;
-    let text = |on, status: &S, block, device, size, running| {
-        status_line(on, status, block, device, size, running).text
-    };
+
     let device = Some("iPhone");
     let size = (2670, 1878);
-
     assert_eq!(
-        text(true, &S::Active(7), None, device, size, true),
+        text(true, &S::Active(7), device, size, true),
         "Second screen: on the iPhone (2670×1878)"
     );
     // Before its first frame there is no size to show.
     assert_eq!(
-        text(true, &S::Active(7), None, device, (0, 0), true),
+        text(true, &S::Active(7), device, (0, 0), true),
         "Second screen: on the iPhone"
     );
     // Kept through the grace period after the device left.
-    assert!(text(true, &S::Active(7), None, None, size, true).contains("until it reconnects"));
+    assert!(text(true, &S::Active(7), None, size, true).contains("until it reconnects"));
     assert_eq!(
-        text(true, &S::Mirroring, None, None, size, true),
+        text(true, &S::Mirroring, None, size, true),
         "Mirroring your main display (no device connected)"
     );
     assert_eq!(
-        text(true, &S::NotCapturable(7), None, device, size, true),
+        text(true, &S::NotCapturable(7), device, size, true),
         "Mirroring: macOS didn't list the new display yet"
     );
-    assert!(
-        text(true, &S::Unavailable("x".into()), None, device, size, true).starts_with("Mirroring:")
+    assert!(text(true, &S::Unavailable("x".into()), device, size, true).starts_with("Mirroring:"));
+    assert_eq!(
+        text(false, &S::Off, device, size, true),
+        "Off. Your device shows this Mac's main display."
     );
-    assert!(text(false, &S::Off, None, None, size, true).starts_with("Off."));
-    assert!(text(true, &S::Mirroring, None, None, size, false).starts_with("On."));
-
-    // Without Screen Recording nothing else matters, and only then is
-    // System Settings offered.
-    let denied = status_line(
-        true,
-        &S::Active(7),
-        Some(CaptureBlock::ScreenRecordingDenied),
-        device,
-        size,
-        true,
-    );
-    assert_eq!(denied.text, "Screen Recording is off: open System Settings");
-    assert!(denied.open_settings);
-    assert!(!status_line(true, &S::Mirroring, None, None, size, true).open_settings);
-    // Switched off, the old capture state is not news.
-    assert!(
-        !status_line(
-            false,
-            &S::Off,
-            Some(CaptureBlock::ScreenRecordingDenied),
-            None,
-            size,
-            true
-        )
-        .open_settings
-    );
+    assert!(text(true, &S::Mirroring, None, size, false).starts_with("On."));
 
     assert_eq!(mode_label(true, &S::Active(7)), "Second screen");
     assert_eq!(mode_label(true, &S::NotCapturable(7)), "Mirroring");
-    assert_eq!(mode_label(false, &S::Active(7)), "Test picture");
+    assert_eq!(mode_label(false, &S::Off), "Mirroring");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_asks_for_one_permission_at_a_time() {
+    use super::mac_second_screen::Permission;
+    use crate::input::InputBlocked;
+    let screen = Some(CaptureBlock::ScreenRecordingDenied);
+    let control = Some(InputBlocked::NoPermission);
+    assert_eq!(
+        Permission::missing(screen, control),
+        Some(Permission::ScreenRecording)
+    );
+    assert_eq!(
+        Permission::missing(None, control),
+        Some(Permission::Accessibility)
+    );
+    // Neither a locked Mac nor another capture problem is a permission.
+    assert_eq!(
+        Permission::missing(
+            Some(CaptureBlock::NoDisplay),
+            Some(InputBlocked::ScreenLocked)
+        ),
+        None
+    );
+    assert_eq!(Permission::missing(None, None), None);
 }
 
 #[test]

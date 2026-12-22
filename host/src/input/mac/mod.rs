@@ -5,8 +5,9 @@
 //! tests. [`MacInput`] keeps the per-session state a real keyboard, mouse
 //! and tablet would (held keys and modifiers, buttons, click counts, a
 //! surrogate pair's first half, the pen's proximity and contact) and turns
-//! each intent into [`MacEvent`]s. A [`MacInjector`] posts them: [`cg`]'s
-//! `CgPoster` on a Mac, a recorder in tests. Nothing in this module posts.
+//! each intent into [`MacEvent`]s. [`sink`] puts it on the app's input
+//! thread. A [`MacInjector`] posts the events: [`cg`]'s `CgPoster` in the
+//! running app, a recorder in tests. Nothing in this module posts.
 //!
 //! Points and pixels: every [`MacEvent`] location is a global point
 //! (`CGDisplayBounds` space), never a capture pixel. [`display`] keeps the
@@ -14,6 +15,9 @@
 
 pub mod display;
 pub mod keys;
+pub mod sink;
+#[cfg(target_os = "macos")]
+pub mod watch;
 
 #[cfg(target_os = "macos")]
 pub mod cg;
@@ -21,7 +25,7 @@ pub mod cg;
 use std::time::{Duration, Instant};
 
 use super::neutral::{Button, InputIntent, NormPoint, PenIntent};
-use super::PenPhase;
+use super::{InputBlocked, PenPhase};
 use display::{norm_to_display_point, DisplayBounds};
 use keys::{hid_to_kvk, ModifierState, KVK_CAPS_LOCK};
 
@@ -37,6 +41,9 @@ pub struct Point {
 pub struct MacTarget {
     pub display_id: u32,
     pub bounds: DisplayBounds,
+    /// Points per captured pixel: the client scrolls in pixels of the
+    /// picture, and CGEvent scrolls in points.
+    pub scale: f64,
 }
 
 impl MacTarget {
@@ -104,27 +111,21 @@ pub enum MacEvent {
     },
     /// A mouse event with the tablet-point subtype. `pressure` is 0..=1 and
     /// `tilt` -1..=1 on each axis (±60° at the ends, as Qt reads it).
+    /// `clicks` is a down's or up's click count, as for the mouse, so the
+    /// tip double-clicks too.
     Pen {
         stroke: PenStroke,
         at: Point,
         pressure: f64,
         tilt: (f64, f64),
+        clicks: i64,
     },
-}
-
-/// Why input is not being posted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputBlocked {
-    /// Accessibility (PostEvent) is not granted, or was revoked.
-    NoPermission,
-    /// The Mac is locked: input must never reach the lock screen.
-    ScreenLocked,
 }
 
 /// Posts events. The real one is `cg::CgPoster`; tests record.
 pub trait MacInjector {
-    /// Checked before every batch. While blocked nothing is posted and the
-    /// session's held state is dropped, so nothing replays afterwards.
+    /// Checked before every batch. While blocked nothing new is posted; see
+    /// [`MacInput::check`] for what is held.
     fn blocked(&self) -> Option<InputBlocked>;
     fn post(&mut self, event: &MacEvent);
 }
@@ -132,7 +133,9 @@ pub trait MacInjector {
 /// macOS's default double-click interval (`NSEvent.doubleClickInterval`).
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How far apart, in points, two presses may be and still count together.
-const DOUBLE_CLICK_SLOP: f64 = 4.0;
+/// Wider than a mouse needs: a finger or Pencil never lands twice on one
+/// spot.
+const DOUBLE_CLICK_SLOP: f64 = 10.0;
 
 /// Synthesized events carry no click count of their own: macOS takes the
 /// one the event says. This counts presses of one button close in time and
@@ -168,8 +171,10 @@ impl ClickCounter {
 #[derive(Debug, Default)]
 struct PenState {
     in_range: bool,
-    /// Where the tip is down, and with what pressure and tilt.
-    contact: Option<(Point, f64, (f64, f64))>,
+    /// Where the tip is down, and with what tilt.
+    contact: Option<(Point, (f64, f64))>,
+    /// A stroke's start was dropped, so the rest of it is too.
+    skip_stroke: bool,
 }
 
 /// One client session's input on the Mac.
@@ -183,9 +188,18 @@ pub struct MacInput {
     buttons: std::collections::BTreeSet<Button>,
     pointer: Option<Point>,
     clicks: ClickCounter,
+    /// Caps Lock's own key is down, whatever its toggle says.
+    caps_key: bool,
     high_surrogate: Option<u16>,
     pen: PenState,
+    /// The display the last event went to.
+    display: Option<u32>,
     blocked: Option<InputBlocked>,
+    /// The releases of what was held couldn't be posted: Accessibility was
+    /// taken away first. They go out as soon as it is back.
+    owed: bool,
+    /// Parts of a point scrolled but not yet posted.
+    scroll_rest: (f64, f64),
 }
 
 /// Wire tilt in degrees to CGEvent's -1..=1, which Qt reads as ±60°.
@@ -194,19 +208,14 @@ pub fn tilt_unit(degrees: i16) -> f64 {
 }
 
 impl MacInput {
-    /// Why the last batch was not posted, if it was not.
-    pub fn blocked(&self) -> Option<InputBlocked> {
-        self.blocked
-    }
-
-    /// Convert and post one event's intents onto `target`.
-    pub fn deliver(
-        &mut self,
-        intents: &[InputIntent],
-        target: MacTarget,
-        now: Instant,
-        injector: &mut dyn MacInjector,
-    ) {
+    /// Whether events may be posted now. What is held doesn't outlive a
+    /// lock or a lost permission:
+    ///
+    /// - When the Mac locks, everything held is released, and nothing else
+    ///   is posted until it is unlocked.
+    /// - Without Accessibility macOS drops releases too, so they are owed,
+    ///   and posted first once it is granted again.
+    pub fn check(&mut self, injector: &mut dyn MacInjector) -> bool {
         let blocked = injector.blocked();
         if blocked != self.blocked {
             match blocked {
@@ -215,15 +224,69 @@ impl MacInput {
             }
             self.blocked = blocked;
         }
-        if blocked.is_some() {
-            // Nothing can be posted, releases included. Forget what was
-            // held, so input resumes from a clean state.
-            self.forget();
+        match blocked {
+            Some(InputBlocked::NoPermission) => {
+                self.owed |= self.holds();
+                self.pen.skip_stroke |= self.pen.contact.is_some();
+                false
+            }
+            Some(InputBlocked::ScreenLocked) => {
+                self.pen.skip_stroke |= self.pen.contact.is_some();
+                self.release(injector);
+                false
+            }
+            None => {
+                if self.owed {
+                    self.release(injector);
+                }
+                true
+            }
+        }
+    }
+
+    /// Whether a key, button or the pen is down or in range: something to
+    /// release if the session ends or input is blocked.
+    pub fn holds(&self) -> bool {
+        self.caps_key
+            || self.pen.in_range
+            || !(self.keys.is_empty() && self.held_modifiers.is_empty() && self.buttons.is_empty())
+    }
+
+    /// Convert and post one event's intents onto `target`. Late input, and
+    /// input with no display to land on, only releases what is held, where
+    /// it was last seen.
+    pub fn deliver(
+        &mut self,
+        intents: &[InputIntent],
+        target: Option<MacTarget>,
+        late: bool,
+        now: Instant,
+        injector: &mut dyn MacInjector,
+    ) {
+        if !self.check(injector) {
+            for intent in intents {
+                self.note_dropped(*intent);
+            }
             return;
         }
         let mut events = Vec::new();
-        for intent in intents {
-            self.convert(*intent, target, now, &mut events);
+        match target {
+            Some(target) if !late => {
+                if self.display.replace(target.display_id) != Some(target.display_id) {
+                    // A press on the display shown before must not be
+                    // dragged onto this one.
+                    self.pen.skip_stroke |= self.pen.contact.is_some();
+                    self.release_pointer(&mut events);
+                }
+                for intent in intents {
+                    self.convert(*intent, target, now, &mut events);
+                }
+            }
+            _ => {
+                for intent in intents {
+                    self.release_only(*intent, &mut events);
+                }
+            }
         }
         for event in &events {
             injector.post(event);
@@ -233,35 +296,76 @@ impl MacInput {
     /// Release everything held when the session ends, expires or is
     /// superseded. Caps Lock stays as the user left it.
     pub fn reset(&mut self, injector: &mut dyn MacInjector) {
-        if injector.blocked().is_some() {
-            self.forget();
-            return;
+        if self.check(injector) {
+            self.release(injector);
         }
+        self.pen.skip_stroke = false;
+        self.high_surrogate = None;
+        self.scroll_rest = (0.0, 0.0);
+        self.clicks = ClickCounter::default();
+    }
+
+    /// Post what lifts every key, button and the pen.
+    fn release(&mut self, injector: &mut dyn MacInjector) {
+        self.owed = false;
         for event in self.releases() {
             injector.post(&event);
         }
     }
 
-    fn forget(&mut self) {
-        self.keys.clear();
-        self.held_modifiers.clear();
-        self.modifiers.clear();
-        self.buttons.clear();
+    /// A stroke that started while nothing could be posted stays dropped to
+    /// its end, instead of starting in the middle.
+    fn note_dropped(&mut self, intent: InputIntent) {
         self.high_surrogate = None;
-        self.pen = PenState::default();
+        if let InputIntent::Pen(pen) = intent {
+            self.pen.skip_stroke = matches!(pen.phase, PenPhase::Down | PenPhase::Move);
+        }
     }
 
-    fn releases(&mut self) -> Vec<MacEvent> {
-        let mut events = Vec::new();
-        self.end_pen(&mut events);
-        let at = self.pointer.unwrap_or(Point { x: 0.0, y: 0.0 });
-        for button in std::mem::take(&mut self.buttons) {
-            events.push(MacEvent::MouseUp {
+    /// The part of an intent that lifts something held.
+    fn release_only(&mut self, intent: InputIntent, out: &mut Vec<MacEvent>) {
+        match intent {
+            InputIntent::ButtonUp { button, .. } => {
+                let at = self.pointer.unwrap_or(Point { x: 0.0, y: 0.0 });
+                self.release_button(button, at, out);
+            }
+            InputIntent::Key { usage, down: false } => self.key(usage, false, out),
+            InputIntent::Pen(pen) => match pen.phase {
+                PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
+                    self.pen.skip_stroke = false;
+                    self.end_pen(out);
+                }
+                PenPhase::Down | PenPhase::Move if self.pen.contact.is_none() => {
+                    self.pen.skip_stroke = true;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn release_button(&mut self, button: Button, at: Point, out: &mut Vec<MacEvent>) {
+        if self.buttons.remove(&button) {
+            out.push(MacEvent::MouseUp {
                 button,
                 at,
                 clicks: self.clicks.release(),
             });
         }
+    }
+
+    /// Lift the pen and every button where they last were.
+    fn release_pointer(&mut self, out: &mut Vec<MacEvent>) {
+        self.end_pen(out);
+        let at = self.pointer.unwrap_or(Point { x: 0.0, y: 0.0 });
+        for button in self.buttons.clone() {
+            self.release_button(button, at, out);
+        }
+    }
+
+    fn releases(&mut self) -> Vec<MacEvent> {
+        let mut events = Vec::new();
+        self.release_pointer(&mut events);
         for kvk in std::mem::take(&mut self.keys) {
             events.push(MacEvent::Key {
                 kvk,
@@ -275,6 +379,13 @@ impl MacInput {
                 kvk,
                 down: false,
                 flags: self.modifiers.flags_for(kvk),
+            });
+        }
+        if std::mem::take(&mut self.caps_key) {
+            events.push(MacEvent::FlagsChanged {
+                kvk: KVK_CAPS_LOCK,
+                down: false,
+                flags: self.modifiers.flags_for(KVK_CAPS_LOCK),
             });
         }
         self.modifiers.clear();
@@ -301,59 +412,61 @@ impl MacInput {
             InputIntent::ButtonUp { button, at } => {
                 let at = target.point(at);
                 self.pointer = Some(at);
-                if self.buttons.remove(&button) {
-                    out.push(MacEvent::MouseUp {
-                        button,
-                        at,
-                        clicks: self.clicks.release(),
-                    });
-                }
+                self.release_button(button, at, out);
             }
             InputIntent::Scroll { at, dx, dy } => {
                 self.move_pointer(target.point(at), out);
+                let mut points = |pixels: i16, rest: fn(&mut (f64, f64)) -> &mut f64| {
+                    let rest = rest(&mut self.scroll_rest);
+                    *rest += f64::from(pixels) * target.scale;
+                    let whole = rest.trunc();
+                    *rest -= whole;
+                    whole as i32
+                };
+                let (dx, dy) = (
+                    points(dx, |rest| &mut rest.0),
+                    points(dy, |rest| &mut rest.1),
+                );
                 if dx != 0 || dy != 0 {
                     // The wire follows Windows: positive dy away from the
                     // user (scroll up) and positive dx scrolls right.
                     // CGEvent's wheel 2 is positive to the left.
-                    out.push(MacEvent::ScrollPixels {
-                        dx: -i32::from(dx),
-                        dy: i32::from(dy),
-                    });
+                    out.push(MacEvent::ScrollPixels { dx: -dx, dy });
                 }
             }
-            InputIntent::Key { usage, down } => {
-                let Some(kvk) = hid_to_kvk(usage) else {
-                    return;
-                };
-                if self.modifiers.update(kvk, down) {
-                    if kvk != KVK_CAPS_LOCK {
-                        if down {
-                            self.held_modifiers.insert(kvk);
-                        } else {
-                            self.held_modifiers.remove(&kvk);
-                        }
-                    }
-                    out.push(MacEvent::FlagsChanged {
-                        kvk,
-                        down,
-                        flags: self.modifiers.flags_for(kvk),
-                    });
-                    return;
-                }
-                if down {
-                    self.keys.insert(kvk);
-                } else {
-                    self.keys.remove(&kvk);
-                }
-                out.push(MacEvent::Key {
-                    kvk,
-                    down,
-                    flags: self.modifiers.flags_for(kvk),
-                });
-            }
+            InputIntent::Key { usage, down } => self.key(usage, down, out),
             InputIntent::Text(unit) => self.text(unit, out),
-            InputIntent::Pen(pen) => self.pen(pen, target, out),
+            InputIntent::Pen(pen) => self.pen(pen, target, now, out),
         }
+    }
+
+    /// A key edge. The release of a key that isn't held posts nothing: its
+    /// press was dropped, or a lock released it already.
+    fn key(&mut self, usage: u16, down: bool, out: &mut Vec<MacEvent>) {
+        let Some(kvk) = hid_to_kvk(usage) else {
+            return;
+        };
+        let modifier = kvk == KVK_CAPS_LOCK || keys::modifier_flag(kvk).is_some();
+        let changed = match (kvk, modifier, down) {
+            (KVK_CAPS_LOCK, _, _) => std::mem::replace(&mut self.caps_key, down) != down,
+            (_, true, true) => self.held_modifiers.insert(kvk),
+            (_, true, false) => self.held_modifiers.remove(&kvk),
+            (_, false, true) => {
+                self.keys.insert(kvk);
+                true
+            }
+            (_, false, false) => self.keys.remove(&kvk),
+        };
+        if !changed {
+            return;
+        }
+        self.modifiers.update(kvk, down);
+        let flags = self.modifiers.flags_for(kvk);
+        out.push(if modifier {
+            MacEvent::FlagsChanged { kvk, down, flags }
+        } else {
+            MacEvent::Key { kvk, down, flags }
+        });
     }
 
     fn move_pointer(&mut self, at: Point, out: &mut Vec<MacEvent>) {
@@ -390,7 +503,12 @@ impl MacInput {
     /// a Pencil that never hovers (the Duo, older iPads) does not leave the
     /// Mac thinking a pen is still in range; a hovering one comes straight
     /// back in.
-    fn pen(&mut self, pen: PenIntent, target: MacTarget, out: &mut Vec<MacEvent>) {
+    fn pen(&mut self, pen: PenIntent, target: MacTarget, now: Instant, out: &mut Vec<MacEvent>) {
+        match pen.phase {
+            // The rest of a stroke whose start was dropped.
+            PenPhase::Move if self.pen.skip_stroke => return,
+            _ => self.pen.skip_stroke = false,
+        }
         let at = target.point(pen.at);
         let pressure = f64::from(pen.pressure_x1000) / 1000.0;
         let tilt = (tilt_unit(pen.tilt_x), tilt_unit(pen.tilt_y));
@@ -407,36 +525,39 @@ impl MacInput {
                     at,
                     pressure: 0.0,
                     tilt,
+                    clicks: 0,
                 });
             }
             // A lost down recovers at the first sample of the stroke.
             PenPhase::Down | PenPhase::Move if self.pen.contact.is_none() => {
                 self.enter_range(at, out);
-                self.pen.contact = Some((at, pressure, tilt));
+                self.pen.contact = Some((at, tilt));
                 out.push(MacEvent::Pen {
                     stroke: PenStroke::Down,
                     at,
                     pressure,
                     tilt,
+                    clicks: self.clicks.press(Button::Left, at, now),
                 });
             }
             PenPhase::Down => {
                 // A new stroke while the old one is down: its up was lost.
                 self.end_pen(out);
-                self.pen(pen, target, out);
+                self.pen(pen, target, now, out);
             }
             PenPhase::Move => {
-                self.pen.contact = Some((at, pressure, tilt));
+                self.pen.contact = Some((at, tilt));
                 out.push(MacEvent::Pen {
                     stroke: PenStroke::Drag,
                     at,
                     pressure,
                     tilt,
+                    clicks: 0,
                 });
             }
             PenPhase::Up => {
-                if let Some((_, _, tilt)) = self.pen.contact {
-                    self.pen.contact = Some((at, 0.0, tilt));
+                if let Some((_, tilt)) = self.pen.contact {
+                    self.pen.contact = Some((at, tilt));
                     self.end_pen(out);
                 }
             }
@@ -454,13 +575,14 @@ impl MacInput {
     /// Lift a down tip where it last was, then leave proximity.
     fn end_pen(&mut self, out: &mut Vec<MacEvent>) {
         let mut at = self.pointer;
-        if let Some((last, _, tilt)) = self.pen.contact.take() {
+        if let Some((last, tilt)) = self.pen.contact.take() {
             at = Some(last);
             out.push(MacEvent::Pen {
                 stroke: PenStroke::Up,
                 at: last,
                 pressure: 0.0,
                 tilt,
+                clicks: self.clicks.release(),
             });
         }
         if std::mem::take(&mut self.pen.in_range) {
@@ -513,6 +635,7 @@ mod tests {
             width: 1335.0,
             height: 939.0,
         },
+        scale: 0.5,
     };
 
     fn event(kind: u8, phase: u8, x: u16, y: u16) -> InputEvent {
@@ -561,8 +684,13 @@ mod tests {
         }
 
         fn send(&mut self, e: &InputEvent) -> Vec<MacEvent> {
-            self.input
-                .deliver(&resolve_intents(e), VIRTUAL, self.now, &mut self.out);
+            self.input.deliver(
+                &resolve_intents(e),
+                Some(VIRTUAL),
+                false,
+                self.now,
+                &mut self.out,
+            );
             self.out.take()
         }
 
@@ -680,7 +808,8 @@ mod tests {
         e.scroll_dx = 10;
         let out = s.send(&e);
         assert!(matches!(out[0], MacEvent::MouseMoved { .. }));
-        assert_eq!(out[1], MacEvent::ScrollPixels { dx: -10, dy: -40 });
+        // Points, at two captured pixels each.
+        assert_eq!(out[1], MacEvent::ScrollPixels { dx: -5, dy: -20 });
         e.scroll_dx = 0;
         e.scroll_dy = 0;
         assert_eq!(s.send(&e).len(), 1);
@@ -716,6 +845,9 @@ mod tests {
                 flags: 0
             }]
         );
+        // A release of a key that isn't held posts nothing.
+        assert!(s.key(0x06, false).is_empty());
+        assert!(s.key(0xe3, false).is_empty());
         // Unknown usages post nothing.
         assert!(s.key(0x66, true).is_empty());
         // Caps Lock toggles on its press.
@@ -778,6 +910,7 @@ mod tests {
             at,
             pressure,
             tilt,
+            clicks: 1,
         }] = down[..]
         else {
             panic!("{down:?}")
@@ -919,29 +1052,101 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_posted_while_blocked_and_nothing_replays_after() {
+    fn a_pencil_double_tap_is_a_double_click() {
+        let mut s = Session::new();
+        let mut downs = Vec::new();
+        for x in [200, 300] {
+            downs.extend(s.send(&pen(PHASE_BEGAN, 1, x, 500)));
+            s.send(&pen(PHASE_ENDED, 1, x, 0));
+            s.now += Duration::from_millis(200);
+        }
+        let clicks: Vec<i64> = downs
+            .iter()
+            .filter_map(|event| match event {
+                MacEvent::Pen {
+                    stroke: PenStroke::Down,
+                    clicks,
+                    ..
+                } => Some(*clicks),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clicks, [1, 2]);
+    }
+
+    #[test]
+    fn a_lock_releases_what_is_held_and_nothing_replays_after() {
         let mut s = Session::new();
         s.key(0xe3, true);
+        s.key(0x39, true);
         s.send(&event(KIND_TOUCH, PHASE_BEGAN, 50, 50));
-        for reason in [InputBlocked::ScreenLocked, InputBlocked::NoPermission] {
-            s.out.blocked = Some(reason);
-            assert!(s.key(0x06, true).is_empty());
-            assert_eq!(s.input.blocked(), Some(reason));
-            s.input.reset(&mut s.out);
-            assert!(s.out.take().is_empty());
-        }
+        s.send(&pen(PHASE_BEGAN, 1, 60, 300));
+        s.out.blocked = Some(InputBlocked::ScreenLocked);
+        // The next key only finds the lock: what was held goes up.
+        let released = s.key(0x06, true);
+        assert_eq!(released.len(), 5, "{released:?}");
+        assert!(released.iter().all(|event| !matches!(
+            event,
+            MacEvent::Key { .. } | MacEvent::FlagsChanged { down: true, .. }
+        )));
+        assert!(!s.input.holds());
+        assert!(s.key(0x06, true).is_empty());
+        s.input.reset(&mut s.out);
+        assert!(s.out.take().is_empty());
         s.out.blocked = None;
-        // Held state was forgotten: no Command on the next key, and the
-        // next move is a plain move, not a drag.
+        // No Command on the next key, a plain move instead of a drag.
         assert!(matches!(
             s.key(0x06, true)[..],
-            [MacEvent::Key { flags: 0, .. }]
+            [MacEvent::Key { flags, .. }] if flags & FLAG_COMMAND == 0
         ));
         assert!(matches!(
             s.send(&event(KIND_TOUCH, PHASE_MOVED, 60, 60))[..],
             [MacEvent::MouseMoved { .. }]
         ));
-        assert_eq!(s.input.blocked(), None);
+    }
+
+    #[test]
+    fn a_stroke_cut_by_a_lock_does_not_go_on_after_it() {
+        for dropped_sample in [false, true] {
+            let mut s = Session::new();
+            s.send(&pen(PHASE_BEGAN, 1, 60, 300));
+            s.out.blocked = Some(InputBlocked::ScreenLocked);
+            assert!(!s.input.check(&mut s.out));
+            assert_eq!(s.out.take().len(), 2, "up, and out of range");
+            if dropped_sample {
+                assert!(s.send(&pen(PHASE_MOVED, 1, 61, 300)).is_empty());
+            }
+            s.out.blocked = None;
+            assert!(s.send(&pen(PHASE_MOVED, 1, 62, 300)).is_empty());
+            assert!(s.send(&pen(PHASE_ENDED, 1, 62, 0)).is_empty());
+            assert_eq!(s.send(&pen(PHASE_BEGAN, 1, 70, 300)).len(), 2);
+        }
+    }
+
+    #[test]
+    fn releases_are_owed_while_accessibility_is_off() {
+        let mut s = Session::new();
+        s.key(0xe3, true);
+        s.send(&event(KIND_TOUCH, PHASE_BEGAN, 50, 50));
+        s.out.blocked = Some(InputBlocked::NoPermission);
+        assert!(s.key(0x06, true).is_empty());
+        s.input.reset(&mut s.out);
+        assert!(s.out.take().is_empty(), "macOS would drop them");
+        s.out.blocked = None;
+        // Posted before anything new, and once.
+        let after = s.key(0x06, true);
+        assert!(
+            matches!(
+                after[..],
+                [
+                    MacEvent::MouseUp { .. },
+                    MacEvent::FlagsChanged { down: false, .. },
+                    MacEvent::Key { flags: 0, .. }
+                ]
+            ),
+            "{after:?}"
+        );
+        assert_eq!(s.key(0x07, true).len(), 1);
     }
 
     #[test]

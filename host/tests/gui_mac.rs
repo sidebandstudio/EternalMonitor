@@ -15,6 +15,7 @@ use egui_kittest::{
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::control::{GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
+use eternal_host::input::InputBlocked;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
@@ -221,7 +222,7 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
     window.run_steps(4);
     window.get_by_label("Show options").click();
     window.run_steps(4);
-    for label in ["Video encoder", "Smaller network packets", "Listen on"] {
+    for label in ["Smaller network packets", "Listen on"] {
         window.get_by_label(label);
     }
     absent(
@@ -233,6 +234,8 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
             "Run setup again",
             "Graphics card for EternalMonitor",
             "Window drawing",
+            "Video encoder",
+            "Encoder input",
             "Keep running in the system tray",
         ],
     );
@@ -240,7 +243,7 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
     results.extend_harness(&mut window);
 }
 
-/// A Second screen switch, off by default, replaces
+/// A Second screen switch, on by default, replaces
 /// the mirror / second screen choice, and the line under it says what the
 /// device shows. The switch saves `mac_second_screen`; nothing here creates
 /// a display or opens System Settings.
@@ -261,18 +264,11 @@ fn second_screen_switch(shared: &SharedControl, results: &mut SnapshotResults) {
     let mut window = window(shared, egui::vec2(1040.0, 820.0));
     let second_screen_on = || SettingsFile::load().mac_second_screen;
 
-    assert!(!second_screen_on());
-    window.get_by_label("Off. Your device shows a test picture until you turn this on.");
-    window.get_by_label_contains("Test picture");
+    assert!(second_screen_on(), "a new install starts with it on");
+    window.get_by_label("Starting the second screen");
     assert!(window.query_by_label("Use the iPad as").is_none());
     assert!(window.query_by_label("Stream PC audio").is_none());
     window.get_by_label("Sound isn't available on Mac yet. Your device gets the picture only.");
-
-    window
-        .get_by_role_and_label(Role::CheckBox, "Second screen")
-        .click();
-    window.run_steps(4);
-    assert!(second_screen_on(), "the switch saved the setting");
 
     *shared.mac_second_screen.lock() = SecondScreenStatus::Mirroring;
     window.run_steps(4);
@@ -286,23 +282,48 @@ fn second_screen_switch(shared: &SharedControl, results: &mut SnapshotResults) {
     window.get_by_label_contains("Second screen  ·  2670 × 1878");
     snapshot(&mut window, shared, "mac-second-screen");
 
-    // Without Screen Recording the line says so and offers System
-    // Settings. Not clicked here: it would open System Settings.
+    // Each permission macOS still wants is one sentence with one button,
+    // gone by itself once it is given. Not clicked here: it would open
+    // System Settings.
+    let settings_buttons = |window: &Harness<'_, AnalyzerApp>| {
+        window
+            .query_all_by_role_and_label(Role::Button, "Open System Settings")
+            .count()
+    };
+    const CONTROL: &str =
+        "Turn on Accessibility for EternalMonitor so your device can control this Mac.";
+    const PICTURE: &str =
+        "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.";
+    assert_eq!(settings_buttons(&window), 0);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    window.run_steps(4);
+    window.get_by_label(CONTROL);
+    window.get_by_label("Second screen: on the iPhone (2670×1878)");
+    assert_eq!(settings_buttons(&window), 1);
+    snapshot(&mut window, shared, "mac-accessibility-off");
+
+    // Without the picture too, only the picture is asked for.
     *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
     window.run_steps(4);
-    window.get_by_label("Screen Recording is off: open System Settings");
-    window.get_by_role_and_label(Role::Button, "Open System Settings");
+    window.get_by_label(PICTURE);
+    assert!(window.query_by_label(CONTROL).is_none());
+    assert_eq!(settings_buttons(&window), 1);
     window.get_by_label("Streaming to iPhone is paused");
+    window.get_by_label("Your Mac can't share its screen yet");
+    assert!(window.query_by_label_contains("message above").is_none());
     snapshot(&mut window, shared, "mac-screen-recording-off");
     *shared.capture_block.lock() = None;
+    *shared.input_blocked.lock() = Some(InputBlocked::ScreenLocked);
     window.run_steps(4);
-    assert!(window.query_by_label("Open System Settings").is_none());
+    assert_eq!(settings_buttons(&window), 0, "a locked Mac needs nothing");
+    *shared.input_blocked.lock() = None;
 
     window
         .get_by_role_and_label(Role::CheckBox, "Second screen")
         .click();
     window.run_steps(4);
-    assert!(!second_screen_on(), "the switch turned it off again");
+    assert!(!second_screen_on(), "the switch saved the setting");
+    window.get_by_label("Off. Your device shows this Mac's main display.");
 
     // Settings can't turn the test tone on: the switch is disabled, and
     // clicking it changes nothing.

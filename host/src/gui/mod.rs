@@ -556,7 +556,7 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        // The Mac host doesn't post input yet, so it has no tablet mode.
+        // The Mac host has no tablet mode yet.
         control.shared.tablet_requested.store(
             persisted.tablet_mode && platform == Platform::Windows,
             Ordering::SeqCst,
@@ -902,6 +902,14 @@ impl AnalyzerApp {
     }
 
     fn screen_mode(&self) -> ScreenMode {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            return if self.settings_mac_second_screen {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            };
+        }
         if self.tablet_mode() {
             ScreenMode::Tablet
         } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
@@ -2238,23 +2246,6 @@ fn open_display_settings() {
 /// unless automation named a source.
 fn audio_available(platform: Platform, source_requested: bool) -> bool {
     platform == Platform::Windows || source_requested
-}
-
-/// Opens System Settings at Privacy & Security › Screen & System Audio
-/// Recording. Asking for access first puts EternalMonitor in that list, so
-/// the user only switches it on; macOS shows its own prompt the first time.
-#[cfg(target_os = "macos")]
-fn open_screen_recording_settings() {
-    const PANE: &str =
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
-    let granted = objc2_core_graphics::CGRequestScreenCaptureAccess();
-    info!(granted, "Asked macOS for Screen Recording");
-    if let Err(error) = std::process::Command::new("/usr/bin/open")
-        .arg(PANE)
-        .spawn()
-    {
-        warn!(error = %error, "Could not open the Screen Recording settings");
-    }
 }
 
 fn value_or_unknown(value: &str) -> &str {

@@ -1,6 +1,7 @@
-//! What the macOS host captures, when real capture is on
-//! (`SettingsFile::mac_second_screen`; off by default, so nothing creates a
-//! display by itself and the synthetic source stays the default).
+//! What the macOS app captures: a second screen for the client, or the main
+//! display (`SettingsFile::mac_second_screen`, on by default). Until macOS
+//! lets it, the client sees a sentence that says what to do
+//! (`super::mac_message`), and macOS isn't asked: only the window does that.
 //!
 //! Second screen comes first. The capture loop asks [`Targets`] which
 //! display to capture on every pass, so a client connecting, leaving, or
@@ -12,23 +13,25 @@
 //! cannot be made, the main display is mirrored. Mirror mode is the
 //! fallback, not a mode of its own yet.
 //!
-//! Input is not wired here. Until CGEvents are posted, the relay keeps
-//! recording, as on every non-Windows host.
+//! The display being streamed is where the client's input lands
+//! (`crate::input::mac::sink::InputDisplay`).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
-use objc2_core_graphics::CGMainDisplayID;
+use objc2_core_graphics::{CGMainDisplayID, CGPreflightScreenCaptureAccess};
 use tracing::{info, warn};
 
+use super::recovery::{note_capture_blocked, CaptureBlock, CaptureUnavailable};
 use super::sck::{CaptureFailure, DisplayChoice, Worker, HEARTBEAT_SLICE, LIST_POLL};
 use super::FrameSlot;
 use crate::control::SharedControl;
-use crate::display_profile::{ClientScreen, ProfileIo, ProfileStore, ProfileView};
+use crate::display_profile::{profile_for, ClientScreen, ProfileIo, ProfileStore, ProfileView};
+use crate::input::mac::sink::InputDisplay;
 use crate::settings::SettingsFile;
-use crate::virtual_display::mac::{CgVirtualDisplays, ModeChange};
+use crate::virtual_display::mac::CgVirtualDisplays;
 use crate::virtual_display::owner::DisplayOwner;
 use crate::virtual_display::{LiveClient, SecondScreenStatus, Want};
 
@@ -62,7 +65,7 @@ fn owner(shared: &SharedControl) -> Option<&'static DisplayOwner> {
     OWNER
         .get_or_init(|| {
             spawn_owner(
-                || CgVirtualDisplays::new(ModeChange::Recreate),
+                CgVirtualDisplays::new,
                 shared,
                 ProfileStore::beside_settings(),
             )
@@ -95,16 +98,6 @@ where
         move |device_id, profile| profiles.save_if_absent(device_id, profile),
     )?;
     Ok((owner, view))
-}
-
-/// Second screen is off for a new generation: remove its display now.
-/// Starts nothing if no display was ever made.
-pub fn second_screen_off() {
-    if let Some(Some(owner)) = OWNER.get() {
-        if let Err(error) = owner.want(Want::off()) {
-            warn!(%error, "The second-screen display did not go away");
-        }
-    }
 }
 
 /// Every change of the window's Second screen switch, numbered.
@@ -192,23 +185,6 @@ pub(crate) trait SettingsSource {
     /// The settings, if they changed since the last call (always on the
     /// first).
     fn changed(&mut self) -> Option<SettingsFile>;
-}
-
-/// Whether this generation should capture for real. A settings file that
-/// cannot be read right now (a partial write by another program) keeps the
-/// last good answer rather than reading as "off", which would remove the
-/// display.
-pub(super) fn second_screen_wanted() -> bool {
-    let Some(path) = crate::settings::settings_path() else {
-        return false;
-    };
-    match SettingsFile::read(&path) {
-        Ok(settings) => settings.mac_second_screen,
-        Err(error) => {
-            warn!(%error, "settings.json cannot be read; keeping the last good settings");
-            SettingsFile::last_good(&path).is_some_and(|settings| settings.mac_second_screen)
-        }
-    }
 }
 
 /// `settings.json`, re-read when its modification time moves. Capture only
@@ -395,8 +371,7 @@ impl<'a> Targets<'a> {
             self.settings = settings;
         }
         if !self.settings.mac_second_screen {
-            // Turned off while running: remove the display now and mirror
-            // until the next generation goes back to the synthetic source.
+            // Off: no display of its own, only the main one.
             if let Err(error) = self.owner.want(Want::off()) {
                 warn!(%error, "The second-screen display did not go away");
             }
@@ -455,7 +430,75 @@ impl DisplayChoice for Targets<'_> {
     }
 }
 
+/// How long the sentence stays after macOS refused a capture its own check
+/// allowed: that check can answer for the time the app started.
+const REFUSED_RETRY: Duration = Duration::from_secs(5);
+
+/// Captures this Mac, or says what to do on it for as long as macOS doesn't
+/// let it be captured. Never makes macOS ask: ScreenCaptureKit is only
+/// called once the permission is there.
 pub(super) fn run_capture_loop(
+    slot: &FrameSlot,
+    shared: SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    until_allowed(
+        slot,
+        &shared,
+        generation,
+        frame_number,
+        REFUSED_RETRY,
+        || CGPreflightScreenCaptureAccess(),
+        |frame_number| capture_this_mac(slot, shared.clone(), generation, frame_number),
+    )
+}
+
+fn until_allowed(
+    slot: &FrameSlot,
+    shared: &SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+    refused_retry: Duration,
+    allowed: impl Fn() -> bool,
+    mut capture: impl FnMut(&mut u64) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut refused: Option<Instant> = None;
+    loop {
+        if refused.is_some() || !allowed() {
+            note_capture_blocked(shared, CaptureBlock::ScreenRecordingDenied);
+            shared.input_display.set(InputDisplay::NONE);
+            let size = || {
+                let info = live_info(shared)?;
+                let client = ClientScreen {
+                    device_id: info.device_id,
+                    screen_px: info.screen_px,
+                    refresh_hz: info.refresh_hz,
+                };
+                let profile = profile_for(client, None);
+                (profile.width_px >= 320 && profile.height_px >= 240)
+                    .then_some((profile.width_px, profile.height_px))
+            };
+            let done = || refused.is_none_or(|at| at.elapsed() >= refused_retry) && allowed();
+            if super::mac_message::run(slot, shared, generation, frame_number, size, done) {
+                return Ok(());
+            }
+        }
+        let result = capture(frame_number);
+        shared.input_display.set(InputDisplay::NONE);
+        let denied = result.as_ref().err().is_some_and(|error| {
+            error
+                .downcast_ref::<CaptureUnavailable>()
+                .is_some_and(|refusal| refusal.block == CaptureBlock::ScreenRecordingDenied)
+        });
+        if !denied {
+            return result;
+        }
+        refused = Some(Instant::now());
+    }
+}
+
+fn capture_this_mac(
     slot: &FrameSlot,
     shared: SharedControl,
     generation: u64,
@@ -534,6 +577,13 @@ pub(crate) mod tests {
     pub(crate) fn enabled() -> SettingsFile {
         SettingsFile {
             mac_second_screen: true,
+            ..Default::default()
+        }
+    }
+
+    fn disabled() -> SettingsFile {
+        SettingsFile {
+            mac_second_screen: false,
             ..Default::default()
         }
     }
@@ -953,7 +1003,7 @@ pub(crate) mod tests {
         let (owner, ops, _) = fake_owner_with(
             move || {
                 std::thread::sleep(Duration::from_millis(20));
-                write_settings(&user_path, &SettingsFile::default());
+                write_settings(&user_path, &disabled());
             },
             &shared,
             Some(dir.join("display-profiles.json")),
@@ -1051,13 +1101,71 @@ pub(crate) mod tests {
         // Still broken: nothing new, and nothing marked as seen.
         assert!(reader.changed().is_none());
         std::thread::sleep(Duration::from_millis(10));
-        write_settings(&path, &SettingsFile::default());
+        write_settings(&path, &disabled());
         assert!(!reader.changed().unwrap().mac_second_screen);
         assert!(reader.changed().is_none(), "read once per change");
         // A missing file is the defaults, not an error.
         let mut missing = SettingsOnDisk::at(Some(dir.join("absent.json")));
-        assert!(!missing.changed().unwrap().mac_second_screen);
+        assert!(missing.changed().unwrap().mac_second_screen);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Without the permission the device gets the sentence and nothing is
+    /// captured; once it is there, capture starts in the same stream. A
+    /// refusal after macOS said yes goes back to the sentence for a while.
+    #[test]
+    fn nothing_is_captured_until_macos_allows_it() {
+        let shared = SharedControl::new(0, 1_000_000);
+        shared.running.store(true, Ordering::SeqCst);
+        shared.input_display.set(7);
+        let (slot, frames) = super::super::frame_slot();
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        connect(&shared, 0xd0, (640, 480));
+
+        let looks = AtomicU32::new(0);
+        let mut captures = 0;
+        let mut frame_number = 0;
+        until_allowed(
+            &slot,
+            &shared,
+            generation,
+            &mut frame_number,
+            Duration::from_millis(100),
+            // Granted at the fourth look.
+            || looks.fetch_add(1, Ordering::SeqCst) >= 3,
+            |frame_number| {
+                captures += 1;
+                assert_eq!(
+                    *shared.capture_block.lock(),
+                    Some(CaptureBlock::ScreenRecordingDenied),
+                    "said until a real picture clears it"
+                );
+                assert_eq!(shared.input_display.get(), InputDisplay::NONE);
+                assert_eq!(*frame_number, captures, "one picture before each");
+                let message = frames.blocking_take().expect("the sentence");
+                assert_eq!((message.width, message.height), (640, 480));
+                shared.input_display.set(9);
+                if captures == 1 {
+                    return Err(CaptureFailure::PermissionDenied.into_error());
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(captures, 2);
+        assert_eq!(shared.input_display.get(), InputDisplay::NONE);
+
+        // Any other failure is the stage's to handle, as before.
+        let failed = until_allowed(
+            &slot,
+            &shared,
+            generation,
+            &mut frame_number,
+            Duration::ZERO,
+            || true,
+            |_| Err("the display went away".into()),
+        );
+        assert_eq!(failed.unwrap_err().to_string(), "the display went away");
     }
 
     #[test]
@@ -1075,7 +1183,7 @@ pub(crate) mod tests {
         connect(&shared, 0xd0, (2670, 1878));
         let virtual_id = targets.display(Instant::now());
         targets.settings_source = Box::new(MemorySettings {
-            next: Some(SettingsFile::default()),
+            next: Some(disabled()),
         });
         assert_eq!(targets.display(Instant::now()), MAIN);
         let ops: Vec<_> = ops.try_iter().collect();

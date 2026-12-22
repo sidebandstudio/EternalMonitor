@@ -63,6 +63,16 @@ pub struct SharedControl {
     /// macOS: what the second screen is doing, for the GUI and the logs.
     #[cfg(target_os = "macos")]
     pub mac_second_screen: Arc<Mutex<crate::virtual_display::SecondScreenStatus>>,
+    /// macOS: stream and control this Mac, as the app does. Without it, as
+    /// in every test, there is only the test pattern and the input recorder.
+    #[cfg(target_os = "macos")]
+    pub(crate) this_mac: bool,
+    /// macOS: the display whose picture the client sees, for its input.
+    #[cfg(target_os = "macos")]
+    pub(crate) input_display: crate::input::mac::sink::InputDisplay,
+    /// macOS: why this Mac can't be controlled right now, if it can't.
+    #[cfg(target_os = "macos")]
+    pub input_blocked: Arc<Mutex<Option<crate::input::InputBlocked>>>,
     /// Since when the heartbeats have seen Windows refuse the screen from
     /// this graphics card, for their notice (`recovery::heartbeat_notice`).
     pub gpu_refused_since: Arc<Mutex<Option<std::time::Instant>>>,
@@ -252,6 +262,12 @@ impl SharedControl {
             capture_block: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]
             mac_second_screen: Arc::new(Mutex::new(Default::default())),
+            #[cfg(target_os = "macos")]
+            this_mac: false,
+            #[cfg(target_os = "macos")]
+            input_display: Default::default(),
+            #[cfg(target_os = "macos")]
+            input_blocked: Arc::new(Mutex::new(None)),
             gpu_refused_since: Arc::new(Mutex::new(None)),
             stream_socket: Arc::new(Mutex::new(None)),
             gpu_diagnosis: Arc::new(Mutex::new(None)),
@@ -287,6 +303,20 @@ impl SharedControl {
                     .finish() as u32
             }))),
         }
+    }
+
+    /// The app on a Mac: its screens instead of the test pattern, and its
+    /// pointer and keyboard instead of the recorder. Asks for nothing: both
+    /// wait for the permissions the window asks for. Called once at start,
+    /// before anything streams.
+    #[cfg(target_os = "macos")]
+    pub fn use_this_mac(&mut self) {
+        self.this_mac = true;
+        self.input = Arc::new(crate::input::InputThread::controlling_this_mac(
+            self.input_display.clone(),
+        ));
+        crate::input::mac::watch::start(self, crate::input::mac::cg::blocked);
+        crate::power::watch_this_mac(self.clone());
     }
 
     pub fn stop(&self) {

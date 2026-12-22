@@ -155,7 +155,19 @@
   "Stream Mac audio": "Mac 오디오 재생",
   "Mac audio": "Mac 오디오",
   "Forget all devices": "모든 기기 지우기",
-  "Test picture": "테스트 화면",
   "Starting": "시작 중",
-  "Open System Settings": "시스템 설정 열기"
+  "Open System Settings": "시스템 설정 열기",
+  "Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen.": "기기에서 이 Mac의 화면을 볼 수 있도록 EternalMonitor의 화면 기록을 켜세요.",
+  "Turn on Accessibility for EternalMonitor so your device can control this Mac.": "기기에서 이 Mac을 제어할 수 있도록 EternalMonitor의 손쉬운 사용을 켜세요.",
+  "Your Mac can't share its screen yet": "Mac에서 아직 화면을 공유할 수 없습니다",
+  "On your Mac, open EternalMonitor and click Open System Settings. The picture appears here when Screen Recording is on.": "Mac에서 EternalMonitor를 열고 시스템 설정 열기를 클릭하세요. 화면 기록이 켜지면 여기에 화면이 나타납니다.",
+  "Off. Your device shows this Mac's main display.": "꺼짐. 기기에 이 Mac의 기본 디스플레이가 표시됩니다.",
+  "On. It starts when you start streaming.": "켜짐. 스트리밍을 시작하면 함께 시작됩니다.",
+  "Second screen: on the {device} ({size})": "두 번째 화면: {device}에 표시 중({size})",
+  "Second screen: on the {device}": "두 번째 화면: {device}에 표시 중",
+  "Second screen: kept for your device until it reconnects": "두 번째 화면: 기기가 다시 연결될 때까지 유지합니다",
+  "Mirroring your main display (no device connected)": "기본 디스플레이 미러링 중(연결된 기기 없음)",
+  "Mirroring: macOS didn't list the new display yet": "미러링 중: macOS에 새 디스플레이가 아직 표시되지 않았습니다",
+  "Mirroring: macOS couldn't add the second screen": "미러링 중: macOS가 두 번째 화면을 추가하지 못했습니다",
+  "Starting the second screen": "두 번째 화면 시작 중"
 }
