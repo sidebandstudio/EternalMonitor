@@ -26,17 +26,17 @@ type Pictures = Vec<(u32, Instant)>;
 
 /// One app run of the host in Second screen mode, with `display` as its
 /// virtual display driver. Dropping it quits, as the app does.
-struct Host {
-    shared: SharedControl,
+pub(super) struct Host {
+    pub(super) shared: SharedControl,
     port: u16,
-    supervisor_tx: mpsc::Sender<SupervisorCommand>,
+    pub(super) supervisor_tx: mpsc::Sender<SupervisorCommand>,
     supervisor: Option<std::thread::JoinHandle<()>>,
     /// The pipeline generation running before any iPad connected.
     generation: u64,
 }
 
 impl Host {
-    fn start(display: &FakeDisplay, memory: &Path, wall: SystemTime) -> Self {
+    pub(super) fn start(display: &FakeDisplay, memory: &Path, wall: SystemTime) -> Self {
         let port = free_udp_port();
         let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
         shared.pairing.lock().required = false;
@@ -74,11 +74,11 @@ impl Host {
     /// Unanswered until its first report: an answer runs the second screen's
     /// next step at once, and with an instant attach these tests would see
     /// no mirror before the switch.
-    fn connect(&self, nonce: u32) -> FakeReceiver {
+    pub(super) fn connect(&self, nonce: u32) -> FakeReceiver {
         FakeReceiver::handshake(self.port, CAP_DECODE_H264, 0, 0, nonce)
     }
 
-    fn status(&self) -> VddStatus {
+    pub(super) fn status(&self) -> VddStatus {
         *self.shared.vdd_status.lock()
     }
 }
@@ -102,7 +102,7 @@ impl Drop for Host {
 }
 
 /// Synthetic capture at the harness's size, without injected loss.
-fn synthetic_env() {
+pub(super) fn synthetic_env() {
     init_test_tracing();
     ffmpeg_next::init().unwrap();
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
@@ -113,7 +113,7 @@ fn synthetic_env() {
 }
 
 /// An empty folder standing for the app data folder.
-fn memory_dir(test: &str) -> PathBuf {
+pub(super) fn memory_dir(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("em-e2e-{}-{test}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

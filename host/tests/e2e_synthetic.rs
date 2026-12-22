@@ -34,6 +34,9 @@ use eternal_wire::v2::{classify, Classified};
 
 /// The fake virtual display exists in debug builds only.
 #[cfg(debug_assertions)]
+#[path = "e2e_synthetic/fix_it.rs"]
+mod fix_it;
+#[cfg(debug_assertions)]
 #[path = "e2e_synthetic/second_screen.rs"]
 mod second_screen;
 
