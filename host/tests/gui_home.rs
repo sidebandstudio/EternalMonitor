@@ -27,7 +27,7 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
     FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
     MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, TEXT_BIGGER, TURN_UPRIGHT,
+    SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, TEXT_BIGGER, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 /// The window as it first opens, and the smallest it gets.
@@ -774,6 +774,16 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     // Turned once the screen is, not when it was asked to.
     let turning = |ipad: &Tapper| ipad.hears().busy & 1 << SCREEN_TURN != 0;
     shared.vdd_live.lock().size = Some(menu.saved);
+    // One with Windows' own sizes stays as it is, and says so at once.
+    ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
+    home.run_steps(4);
+    assert_eq!((ipad.hears().turn, ipad.hears().busy), (TURN_SIDEWAYS, 0));
+    let (device, modes) = eternal_host::capture::connected_vdd_modes(&shared).unwrap();
+    *shared.vdd_prepared.lock() = Some(eternal_host::capture::PreparedModes {
+        device,
+        modes,
+        choice: None,
+    });
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
     assert!(turning(&ipad));

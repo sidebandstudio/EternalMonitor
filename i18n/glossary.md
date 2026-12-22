@@ -79,7 +79,7 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
-| Picture (Fit or Fill) | Imagen | الصورة | 画面 | तस्वीर | Изображение | 画面表示 | Imagem | Image | Bild | 화면 |
+| Picture on the iPad (Fit or Fill) | Imagen | الصورة | 画面 | तस्वीर | Изображение | 画面表示 | Imagem | Image | Bild | 화면 |
 | Position | Posición | الموضع | 位置 | स्थिति | Положение | 位置 | Posição | Position | Position | 위치 |
 | Upright | Vertical | رأسي | 竖向 | खड़ा | Вертикально | 縦向き | Na vertical | À la verticale | Hochkant | 세로로 |
 | Sideways | Horizontal | أفقي | 横向 | आड़ा | Горизонтально | 横向き | Na horizontal | À l’horizontale | Quer | 가로로 |
