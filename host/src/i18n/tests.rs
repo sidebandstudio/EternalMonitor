@@ -123,7 +123,10 @@ fn the_source_and_the_english_file_agree() {
                     .collect();
                 // What a repair says is a `fix::Text`, translated where it is
                 // shown. The goals of its report are too.
-                if path.ends_with("fix/run.rs") || path.ends_with("fix/report.rs") {
+                if ["fix/run.rs", "fix/report.rs", "gui/port_notice.rs"]
+                    .iter()
+                    .any(|file| path.ends_with(file))
+                {
                     translated.extend(
                         here.iter()
                             .filter(|text| english.contains_key(*text))

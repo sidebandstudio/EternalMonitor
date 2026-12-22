@@ -3,7 +3,7 @@
 //! as an email from the person's own app or as text to paste, and they can
 //! read it first.
 
-use super::{Line, Mark, Problem};
+use super::{Line, Mark, Problem, Text};
 use crate::feedback::{self, Details, Kind};
 
 /// What the person was trying to do.
@@ -51,6 +51,8 @@ pub struct Report {
     pub goal: Option<Goal>,
     pub problem: Problem,
     pub lines: Vec<Line>,
+    /// What the person was asked to do.
+    pub told: Option<(Text, Text)>,
     pub details: Details,
     /// Names and addresses stay in only when the person says so.
     pub names: bool,
@@ -70,6 +72,13 @@ impl Report {
                 text.push_str(&format!(": {}{failed}", result.english()));
             }
         }
+        if let Some((title, body)) = &self.told {
+            text.push_str(&format!(
+                "\n\nWhat it said: {}. {}",
+                title.english(),
+                body.english()
+            ));
+        }
         self.cleaned(&text)
     }
 
@@ -77,7 +86,12 @@ impl Report {
         if self.names {
             text.to_string()
         } else {
-            without_addresses(&crate::telemetry::leave_out_names(text))
+            // The log's own warning isn't true of this one.
+            let text = text.replace(
+                crate::logging::NAMES_HINT,
+                "Names and addresses are left out.",
+            );
+            without_addresses(&crate::telemetry::leave_out_names(&text))
         }
     }
 
@@ -174,6 +188,10 @@ mod tests {
                     result: Some((Mark::Bad, say("No picture"))),
                 },
             ],
+            told: Some((
+                say("Another program is in the way"),
+                say("Quit {program}.").with("program", "Test program"),
+            )),
             details: Details {
                 app_version: "0.4.0".into(),
                 windows: Some("Windows 11 24H2 (build 26100.2894)".into()),
@@ -193,6 +211,7 @@ mod tests {
             "What happened: The second screen didn't start",
             "- Second screen driver: Installed\n",
             "- Starting it again: No picture (x)",
+            "What it said: Another program is in the way. Quit Test program.",
             "Windows 11 24H2",
         ] {
             assert!(text.contains(said), "{said:?} in {text}");
@@ -204,8 +223,12 @@ mod tests {
 
     #[test]
     fn addresses_stay_out_unless_the_person_wants_them_in() {
-        let log = "12:41:07 INFO peer=192.168.1.23:9876 v6=fe80::1c2a:9ff%12 host=studio.local \
-                   app=0.3.8 build=26100.2894 driver=32.0.15.6094 on 0.0.0.0:9876, done 10.0.0.7.";
+        let log = &format!(
+            "{}\n{}",
+            crate::logging::NAMES_HINT,
+            "12:41:07 INFO peer=192.168.1.23:9876 v6=fe80::1c2a:9ff%12 host=studio.local \
+                   app=0.3.8 build=26100.2894 driver=32.0.15.6094 on 0.0.0.0:9876, done 10.0.0.7."
+        );
         let hidden = report().full(Some(log));
         assert!(
             hidden.contains(
@@ -214,10 +237,11 @@ mod tests {
             ),
             "{hidden}"
         );
+        assert!(!hidden.contains(crate::logging::NAMES_HINT));
         let shown = Report {
             names: true,
             ..report()
         };
-        assert!(shown.full(Some(log)).contains(log));
+        assert!(shown.full(Some(log)).contains(log.as_str()));
     }
 }

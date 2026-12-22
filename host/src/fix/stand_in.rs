@@ -18,12 +18,24 @@ pub struct World {
     pub facts: Facts,
     pub driver: Option<DeviceState>,
     pub card: Option<Card>,
+    /// The graphics card it runs on.
+    pub runs_on: Option<String>,
     /// What Windows says to every change of the firewall.
     pub refuses: Option<Refused>,
     /// A second screen started now shows a picture.
     pub starts: Says,
     /// The iPad's picture stands still now.
     pub freezes: Says,
+    /// The iPad stays black, though every picture reaches it.
+    pub dark: Says,
+    /// Windows is this slow, or unable, to say what its firewall does.
+    pub reads: Option<Duration>,
+    /// The next setting that goes back to a limit of 20 Mbps is refused.
+    pub sticks_once: bool,
+    /// Why a second screen that doesn't start failed.
+    pub fails_with: Option<&'static str>,
+    /// The iPad leaves once this is so.
+    pub leaves: Option<Says>,
     /// Something moves on the PC's screen.
     pub moves: bool,
     /// Apple Devices is installed this long after the Store opened, and
@@ -32,6 +44,12 @@ pub struct World {
     pub opens: Option<Duration>,
     /// Time stands still: whatever waits goes on waiting.
     pub held: bool,
+    /// It does so from the first change on, which is then truly halfway.
+    pub holds: bool,
+    /// A change doesn't come back while this is set.
+    pub busy: bool,
+    /// The size the second screen has, which only a start gives it.
+    pub size_on: Option<(u32, u32)>,
     /// The next look fails as a bug would.
     pub panics: bool,
     pub acts: Vec<Act>,
@@ -61,9 +79,12 @@ pub fn healthy() -> Facts {
         ipad: Some(Ipad {
             usb: false,
             motion: Some(Motion {
+                ipad: 1,
+                reports: 20,
                 stream: 1,
                 sent: 600,
-                shown: 600,
+                arrived: 600,
+                decoding: true,
             }),
             link: Some((10_000, 0, 0, 60)),
             decodes_hevc: true,
@@ -73,7 +94,6 @@ pub fn healthy() -> Facts {
         apple_devices: false,
         cabled: 0,
         reachable: 0,
-        cabled_ipads: 0,
         second: Second {
             status: VddStatus::Active,
             proven: true,
@@ -87,6 +107,7 @@ pub fn healthy() -> Facts {
         block: None,
         target_fps: 60,
         bitrate_bps: 20_000_000,
+        used_bps: 20_000_000,
         encoder: "h264_nvenc".into(),
         encoder_choice: None,
         prefers_hevc: false,
@@ -100,13 +121,22 @@ impl World {
             facts,
             driver: Some(DeviceState::Problem(22)),
             card: None,
+            runs_on: Some("Test graphics".into()),
             refuses: None,
             starts: Box::new(|_| true),
             freezes: Box::new(|_| false),
+            dark: Box::new(|_| false),
+            reads: Some(Duration::from_millis(300)),
+            sticks_once: false,
+            fails_with: None,
+            leaves: None,
             moves: true,
             installs: Some(Duration::from_secs(90)),
             opens: Some(Duration::from_secs(4)),
             held: false,
+            holds: false,
+            busy: false,
+            size_on: None,
             panics: false,
             acts: Vec::new(),
             set: Vec::new(),
@@ -118,7 +148,17 @@ impl World {
 
     fn pass(&mut self, time: Duration) {
         self.now += time;
+        if self
+            .leaves
+            .as_ref()
+            .is_some_and(|leaves| leaves(&self.facts))
+        {
+            self.facts.ipad = None;
+        }
         let frozen = (self.freezes)(&self.facts);
+        let dark = (self.dark)(&self.facts);
+        // The iPad reports twice a second.
+        let reports = (self.now.as_millis() / 500 - (self.now - time).as_millis() / 500) as u32;
         let pictures = if self.moves {
             (time.as_millis() * 60 / 1000) as u32
         } else {
@@ -127,8 +167,12 @@ impl World {
         if let Some(ipad) = &mut self.facts.ipad {
             if let Some(motion) = &mut ipad.motion {
                 motion.sent += u64::from(pictures);
-                if !frozen {
-                    motion.shown += pictures.max(u32::from(motion.shown == 0));
+                motion.reports += reports;
+                if reports > 0 {
+                    motion.decoding = self.moves && !frozen && !dark;
+                    if !frozen {
+                        motion.arrived = motion.arrived.max(1).max(motion.sent as u32);
+                    }
                 }
             }
             if let Some(link) = &mut ipad.link {
@@ -145,6 +189,7 @@ impl World {
                     let starts = (self.starts)(&self.facts);
                     let second = &mut self.facts.second;
                     second.proven = starts;
+                    second.failure = self.fails_with.filter(|_| !starts);
                     second.status = if starts {
                         VddStatus::Active
                     } else {
@@ -165,8 +210,9 @@ impl World {
         self.due.push((self.now + time, due));
     }
 
-    /// The stream begins again, with counts of its own.
-    fn restart(&mut self) {
+    /// The stream begins again, with counts of its own. A second screen that
+    /// failed stays off unless it is tried `again`.
+    fn restart(&mut self, again: bool) {
         if let Some(motion) = self
             .facts
             .ipad
@@ -176,12 +222,25 @@ impl World {
             *motion = Motion {
                 stream: motion.stream + 1,
                 sent: 0,
-                shown: 0,
+                arrived: 0,
+                decoding: false,
+                ..*motion
             };
         }
-        if self.facts.mode == Mode::Second && self.facts.ipad.is_some() {
+        self.facts.encoder = match &self.facts.encoder_choice {
+            Some(name) => name.clone(),
+            None if self.facts.prefers_hevc => "hevc_nvenc".into(),
+            None => "h264_nvenc".into(),
+        };
+        let failed = matches!(
+            self.facts.second.status,
+            VddStatus::Failed | VddStatus::TaskFailed
+        );
+        if self.facts.mode == Mode::Second && self.facts.ipad.is_some() && (again || !failed) {
+            self.facts.second.failure = None;
             self.facts.second.status = VddStatus::Attaching;
             self.facts.second.proven = false;
+            self.size_on = self.facts.second.size;
             self.later(Duration::from_secs(3), Due::SecondScreen);
         }
     }
@@ -240,15 +299,22 @@ impl Pc for StandIn {
         self.0.lock().card.clone()
     }
 
+    fn card(&mut self) -> Option<String> {
+        self.0.lock().runs_on.clone()
+    }
+
     fn act(&mut self, act: Act) {
         let mut world = self.0.lock();
         world.acts.push(act);
         match act {
             Act::ReadFirewall => {
                 let now = std::mem::replace(&mut world.facts.firewall, Firewall::Unknown);
-                world.later(Duration::from_millis(300), Due::Firewall(now));
+                if let Some(time) = world.reads {
+                    world.later(time, Due::Firewall(now));
+                }
             }
-            Act::RestartStream => world.restart(),
+            Act::RestartStream => world.restart(false),
+            Act::StartSecondScreen => world.restart(true),
             Act::OpenStore => {
                 if let Some(time) = world.installs {
                     world.later(time, Due::Installed);
@@ -263,20 +329,32 @@ impl Pc for StandIn {
     }
 
     fn set(&mut self, setting: &Setting) -> Result<(), Refused> {
-        let mut world = self.0.lock();
+        let mut world = loop {
+            let world = self.0.lock();
+            if !world.busy {
+                break world;
+            }
+            drop(world);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        world.held |= world.holds;
         if let (Setting::Firewall { .. }, Some(refused)) = (setting, world.refuses) {
             return Err(refused);
+        }
+        if *setting == Setting::Bitrate(20_000_000) && std::mem::take(&mut world.sticks_once) {
+            return Err(Refused::Failed);
         }
         world.set.push(setting.clone());
         let facts = &mut world.facts;
         match setting {
             Setting::Streaming(on) => facts.stream = if *on { Stream::On } else { Stream::Off },
             Setting::Fps(fps) => facts.target_fps = *fps,
-            Setting::Bitrate(bps) => facts.bitrate_bps = *bps,
-            Setting::Encoder(name) => {
-                facts.encoder_choice.clone_from(name);
-                facts.encoder = name.clone().unwrap_or("h264_nvenc".into());
+            Setting::Bitrate(bps) => {
+                facts.bitrate_bps = *bps;
+                facts.used_bps = facts.used_bps.min(*bps);
             }
+            // Used from the stream's next start on.
+            Setting::Encoder(name) => facts.encoder_choice.clone_from(name),
             Setting::Hevc(on) => {
                 facts.prefers_hevc = *on;
                 facts.encoder = if *on { "hevc_nvenc" } else { "h264_nvenc" }.into();

@@ -605,6 +605,7 @@ mod tests {
                 problem: Problem::Picture,
                 lines: Vec::new(),
                 card: "GPU".into(),
+                froze: true,
                 before: Default::default(),
                 stage: ResumeStage::Prove,
             }),

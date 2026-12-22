@@ -55,6 +55,14 @@ pub const UNDO_ARG: &str = "--undo-firewall-fix";
 pub const MARK: &str = "(turned off by EternalMonitor)";
 pub const ADDED: &str = "Added by EternalMonitor's Fix it";
 
+/// The name of a rule the fix turns off. One that someone turned on again by
+/// hand has it already.
+#[cfg(any(windows, test))]
+fn turned_off(name: &str) -> String {
+    let before = name.strip_suffix(MARK).unwrap_or(name).trim_end();
+    format!("{before} {MARK}")
+}
+
 /// The installer's Allow rule, as its `[Run]` section adds it: this name,
 /// inbound, UDP, every profile, enabled.
 pub const ALLOW_NAME: &str = "EternalMonitor Host UDP";
@@ -542,8 +550,7 @@ mod windows_firewall {
             let rule = self.found.get(id).ok_or("no such rule")?;
             let turn_off = || -> windows::core::Result<()> {
                 unsafe {
-                    let name = rule.Name()?.to_string();
-                    rule.SetName(&BSTR::from(format!("{name} {MARK}")))?;
+                    rule.SetName(&BSTR::from(super::turned_off(&rule.Name()?.to_string())))?;
                     rule.SetEnabled(VARIANT_FALSE)
                 }
             };
@@ -734,6 +741,7 @@ mod tests {
         rules: Vec<(String, Option<Rule>)>,
         add_fails: bool,
         turn_off_fails: bool,
+        take_back_fails: bool,
         read_fails: bool,
         calls: Vec<String>,
     }
@@ -749,6 +757,7 @@ mod tests {
                     .collect(),
                 add_fails: false,
                 turn_off_fails: false,
+                take_back_fails: false,
                 read_fails: false,
                 calls: Vec::new(),
             }
@@ -806,15 +815,18 @@ mod tests {
             if self.turn_off_fails {
                 return Err("turn off".into());
             }
-            name.push_str(MARK);
+            *name = turned_off(name);
             rule.as_mut().unwrap().enabled = false;
             Ok(())
         }
 
         fn take_back(&mut self, id: usize) -> Result<(), String> {
             let (name, rule) = &mut self.rules[id];
+            if self.take_back_fails && name.ends_with(MARK) {
+                return Err("take back".into());
+            }
             if let Some(before) = name.strip_suffix(MARK) {
-                *name = before.to_string();
+                *name = before.trim_end().to_string();
                 rule.as_mut().unwrap().enabled = true;
             } else {
                 self.rules.remove(id);
@@ -981,6 +993,34 @@ mod tests {
         );
         assert_eq!(store.rules, before);
         assert_eq!(store.calls, [format!("add {EXE}")]);
+    }
+
+    /// With a block that stays off, the Allow rule it was replaced by stays
+    /// too: the exe is never left with neither.
+    #[test]
+    fn an_undo_that_fails_keeps_the_allow_rule() {
+        let block = Rule::unscoped(EXE, false, PRIVATE);
+        let mut store = Fake::new(&[on(PRIVATE)], vec![(PROMPT_UDP, block)]);
+        fix_rules(&mut store, exe(), PORT, &machine).unwrap();
+        let fixed = store.names().join("|");
+        assert!(fixed.contains(ADDED), "{fixed}");
+        store.take_back_fails = true;
+        assert_eq!(undo_rules(&mut store, exe(), &machine), Err(Failure::Undo));
+        assert_eq!(store.names().join("|"), fixed);
+    }
+
+    /// Someone turns the block on again by hand, in Windows' own list.
+    #[test]
+    fn a_rule_that_is_fixed_twice_says_so_once() {
+        let block = Rule::unscoped(EXE, false, PRIVATE);
+        let mut store = Fake::new(&[on(PRIVATE)], vec![(PROMPT_UDP, block)]);
+        fix_rules(&mut store, exe(), PORT, &machine).unwrap();
+        store.rules[0].1.as_mut().unwrap().enabled = true;
+        fix_rules(&mut store, exe(), PORT, &machine).unwrap();
+        assert_eq!(store.rules[0].0, format!("{PROMPT_UDP} {MARK}"));
+        assert!(!store.rules[0].1.as_ref().unwrap().enabled);
+        undo_rules(&mut store, exe(), &machine).unwrap();
+        assert_eq!(store.names(), [PROMPT_UDP, "Outbound"]);
     }
 
     /// A Block rule that can't be turned off is a failure, not a success, and

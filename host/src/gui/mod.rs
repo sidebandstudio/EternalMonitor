@@ -1510,7 +1510,7 @@ impl eframe::App for AnalyzerApp {
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
         self.observe_session(&client);
-        self.fix_logic(&client);
+        self.fix_logic();
         #[cfg(windows)]
         {
             self.tray

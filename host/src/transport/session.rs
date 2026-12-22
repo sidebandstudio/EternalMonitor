@@ -378,6 +378,8 @@ struct ActiveSession {
     /// [`ActiveSession::recovered`]).
     keyframe_since_grant: Option<(u32, u32)>,
     last_report: Option<ReceiverReport>,
+    /// Receiver reports so far.
+    reports: u32,
     msg_seq_out: u32,
     /// When the first video went to this session.
     first_video_at: Option<Instant>,
@@ -1054,6 +1056,12 @@ impl Session {
         self.active.as_ref().and_then(|s| s.last_report)
     }
 
+    /// [`Session::last_report`] with its number in this session.
+    pub fn numbered_report(&self) -> Option<(u32, ReceiverReport)> {
+        let session = self.active.as_ref()?;
+        Some((session.reports, session.last_report?))
+    }
+
     fn allocate_session_id(&mut self) -> u32 {
         use std::hash::BuildHasher;
         let taken = [
@@ -1466,6 +1474,7 @@ impl Session {
             last_keyframe_grant: None,
             keyframe_since_grant: None,
             last_report: None,
+            reports: 0,
             msg_seq_out: 0,
             first_video_at: None,
             frames_received: false,
@@ -1587,6 +1596,7 @@ impl Session {
         if let Some(session) = self.active.as_mut() {
             actions.force_idr = session.heard(Heard::Report, now);
             session.last_report = Some(report);
+            session.reports = session.reports.wrapping_add(1);
             session.frames_received |= report.frames_complete > 0;
             session.frags_received |= report.frags_received > 0;
             actions.report = Some(report);

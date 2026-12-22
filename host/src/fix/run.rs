@@ -10,7 +10,7 @@ use tracing::info;
 use super::stops::Stops;
 use super::{
     say, Act, Advice, Answer, Ask, Button, Facts, Firewall, Kept, Line, Link, Mark, Mode, Pc,
-    Phase, Problem, Refused, ResumeStage, Setting, Step, Stream, Text,
+    Phase, Problem, Refused, ResumeStage, Second, Setting, Step, Stream, Text,
 };
 use crate::capture::recovery::CaptureBlock;
 use crate::control::{VddStatus, DEFAULT_TARGET_FPS};
@@ -35,8 +35,16 @@ const APPLE_OPENS: Duration = Duration::from_secs(60);
 const INSTALLS: Duration = Duration::from_secs(30 * 60);
 /// The picture stays without a stop for this long.
 const SMOOTH: Duration = Duration::from_secs(30);
-/// Enough reports to say how good the connection is.
-const LISTEN: Duration = Duration::from_secs(3);
+/// Until then the iPad may still show the stream from before a change.
+const SETTLES: Duration = Duration::from_secs(3);
+/// Enough reports to say how good the connection is, and whether the picture
+/// stops all the time.
+const LISTEN: Duration = Duration::from_secs(5);
+/// A second screen that works is on the iPad by then, if anything moves on
+/// it.
+const ARRIVES: Duration = Duration::from_secs(10);
+/// The iPad's reports are about the second before them.
+const LATE: Duration = Duration::from_millis(1500);
 /// Half of the quality, but never less than this.
 const LOWEST_BPS: u32 = 5_000_000;
 const SOFTWARE: &str = "libx264";
@@ -49,14 +57,21 @@ type Go<T> = Result<T, Stopped>;
 enum Found {
     /// Nothing is wrong here.
     Fine(Text),
-    /// Broken, and not the last word: another step deals with it.
+    /// The stream is on now, and this was in its way. Something else may be
+    /// wrong too.
+    Started(Text),
+    /// The iPad is here, over the cable or not: it reaches this PC.
+    Connected {
+        usb: bool,
+    },
+    /// The connection is weak: said first, before anything is tried.
     Weak(Text),
     /// It couldn't be told.
     Unknown,
     /// There is nothing to check or try here.
     Skip,
     Fixed(Fixed),
-    /// It was tried and didn't help, and is back as it was.
+    /// It was tried and didn't help, and goes back.
     NoHelp(Text),
     You(Advice),
 }
@@ -66,8 +81,9 @@ struct Fixed {
     note: Option<Text>,
     title: Text,
     body: Text,
-    /// What changed, for Undo.
-    change: Option<Text>,
+    /// It was seen to work. Otherwise the person says so before anything is
+    /// saved.
+    sure: bool,
 }
 
 fn fixed(result: Text, title: Text, body: Text) -> Fixed {
@@ -76,7 +92,57 @@ fn fixed(result: Text, title: Text, body: Text) -> Fixed {
         note: None,
         title,
         body,
-        change: None,
+        sure: true,
+    }
+}
+
+/// Nothing speaks against it, and only the person can tell.
+fn ask_the_person(result: Text) -> Fixed {
+    Fixed {
+        sure: false,
+        ..fixed(
+            result,
+            say("Is the picture right now?"),
+            say("Look at your iPad and move something on it."),
+        )
+    }
+}
+
+/// What the iPad was seen to show.
+#[derive(Clone, Copy, PartialEq)]
+enum Seen {
+    /// New pictures, all the time.
+    Yes,
+    /// No stop, but nothing to be sure of either.
+    Unsure,
+    /// It stopped, or never came.
+    No,
+    /// The pictures reach it, and it shows none of them.
+    Dark,
+    /// It isn't connected any more.
+    Gone,
+    /// The PC turned its own screen off.
+    LostPanel,
+}
+
+/// A setting that is different now.
+struct Change {
+    before: Setting,
+    now: Setting,
+    /// For the line with Undo.
+    text: Text,
+    /// So how it was has to be saved again.
+    saved: bool,
+}
+
+impl Change {
+    fn firewall(&self) -> bool {
+        matches!(self.now, Setting::Firewall { .. })
+    }
+
+    /// It did what it was for, though something else is wrong too.
+    fn stays(&self) -> bool {
+        self.firewall() || matches!(self.now, Setting::Streaming(_))
     }
 }
 
@@ -95,10 +161,15 @@ struct Run {
     problem: Problem,
     /// The button that started this said what would come up.
     agreed: bool,
-    /// What is being tried now, and how each was before.
-    trying: Vec<(Setting, Setting)>,
-    /// What the last repair that helped changed, likewise.
-    kept: Vec<(Setting, Setting)>,
+    /// What isn't proven yet. All of it goes back when the repair stops.
+    trying: Vec<Change>,
+    /// What stays, saved, with its Undo.
+    kept: Vec<Change>,
+    /// The stream was off or in another program's way, and is on now.
+    started: bool,
+    weak: bool,
+    /// The iPad was seen to show none of the pictures it gets.
+    dark: bool,
 }
 
 /// A repair from its start.
@@ -110,7 +181,7 @@ pub(super) fn run(pc: Box<dyn Pc>, link: Arc<Link>, answers: mpsc::Receiver<Answ
         run.problem = which(problem, &facts);
         let steps = steps(run.problem, &facts);
         run.link.view.lock().problem = run.problem;
-        run.go(&steps, 0)
+        run.go(steps)
     });
 }
 
@@ -128,41 +199,41 @@ pub(super) fn resume(
         if stage == ResumeStage::Back {
             return run.failed(false);
         }
-        let helped = run.card_helped()?;
-        if !helped {
-            run.end_line(Mark::Bad, say("Didn't help"), None);
-            run.show(|view| view.phase = Phase::PutCardBack);
-            return Ok(());
-        }
-        run.end_line(Mark::Good, say("Works"), None);
-        let title = match run.problem {
-            Problem::SecondScreen => say("Fixed. Your second screen is back"),
-            _ => say("Fixed. The picture is smooth again"),
-        };
-        let change = say("EternalMonitor now uses the {card}").with("card", card);
         run.show(|view| {
-            view.kept = Some(Kept::Card(change));
-            view.phase = Phase::Done {
-                title,
-                body: say("Your PC now uses its other graphics card for EternalMonitor."),
-            };
+            view.phase = Phase::Checking;
+            view.changing = true;
         });
-        match run.answer()? {
-            Answer::StillWrong => {
-                run.end_line(Mark::Bad, say("Didn't help"), None);
-                run.show(|view| {
-                    view.kept = None;
-                    view.phase = Phase::PutCardBack;
-                });
-                Ok(())
-            }
-            _ => Ok(()),
+        // Windows only gets a wish. What follows is about this card.
+        if run.pc.card().as_ref() != Some(&card) {
+            return run.card_back(Mark::Bad, say("Windows didn't change it"));
         }
+        let fixed = match run.on_the_other_card()? {
+            Seen::Yes if run.problem == Problem::SecondScreen => fixed(
+                say("Works"),
+                say("Fixed. Your second screen is back"),
+                say("Your PC now uses its other graphics card for EternalMonitor."),
+            ),
+            Seen::Yes if run.froze() => fixed(
+                say("Works"),
+                say("Fixed. The picture is smooth again"),
+                say("Your PC now uses its other graphics card for EternalMonitor."),
+            ),
+            Seen::Unsure if run.problem == Problem::SecondScreen => ask_the_person(say("It is on")),
+            Seen::Yes | Seen::Unsure => ask_the_person(say("No stops for 30 seconds")),
+            Seen::Gone => return run.card_back(Mark::Open, say("Not checked")),
+            _ => return run.card_back(Mark::Bad, say("Didn't help")),
+        };
+        run.end_line(Mark::Good, fixed.result, None);
+        let change = say("EternalMonitor now uses the {card}").with("card", card);
+        run.show(|view| view.kept = Some(Kept::Card(change)));
+        run.done(fixed.title, fixed.body)?;
+        run.show(|view| view.kept = None);
+        run.card_back(Mark::Bad, say("Didn't help"))
     });
 }
 
 /// Runs `work`. However it ends, also in a panic, nothing stays that was
-/// only being tried.
+/// only being tried, and what does stay is shown.
 fn guarded(
     pc: Box<dyn Pc>,
     link: Arc<Link>,
@@ -179,20 +250,25 @@ fn guarded(
         agreed,
         trying: Vec::new(),
         kept: Vec::new(),
+        started: false,
+        weak: false,
+        dark: false,
     };
     let ended = catch_unwind(AssertUnwindSafe(|| work(&mut run)));
+    let shown = !matches!(run.link.view.lock().phase, Phase::Checking | Phase::Ask(_));
     // Even when what failed fails again here.
-    let _ = catch_unwind(AssertUnwindSafe(|| run.take_back()));
+    let _ = catch_unwind(AssertUnwindSafe(|| run.put_everything_back()));
     match ended {
         Ok(Ok(())) => info!("Fix it ended"),
-        Ok(Err(Stopped)) => info!("Fix it stopped"),
+        Ok(Err(Stopped)) => {
+            info!("Fix it stopped");
+            if !shown && !run.kept.is_empty() {
+                let _ = catch_unwind(AssertUnwindSafe(|| run.say_what_stays()));
+            }
+        }
         Err(_) => {
             tracing::error!("Fix it failed, and put back what it was trying");
-            run.show(|view| {
-                view.phase = Phase::Failed {
-                    found_nothing: false,
-                }
-            });
+            let _ = catch_unwind(AssertUnwindSafe(|| run.failed(false)));
         }
     }
 }
@@ -207,7 +283,7 @@ fn failed(facts: &Facts) -> bool {
 
 /// Which problem it is, from what the person said and what is so.
 fn which(problem: Problem, facts: &Facts) -> Problem {
-    let cable = !facts.apple_service && facts.cabled_ipads > 0;
+    let cable = !facts.apple_service && facts.cabled > 0;
     match problem {
         // An iPad on a cable that doesn't work waits for the cable.
         Problem::Reach if cable && facts.ipad.is_none() => Problem::Cable,
@@ -248,10 +324,21 @@ fn steps(problem: Problem, facts: &Facts) -> Vec<Step> {
     }
 }
 
-fn title(step: Step) -> Text {
+/// An iPad that shows none of its pictures needs them in another format next,
+/// not fewer of them.
+fn other_format_first(steps: &mut Vec<Step>, at: usize) {
+    let ahead = steps.split_off(at);
+    if !steps.contains(&Step::OtherFormat) {
+        steps.push(Step::OtherFormat);
+    }
+    let left = |step: &Step| !matches!(step, Step::OtherFormat | Step::LowerQuality);
+    steps.extend(ahead.into_iter().filter(left));
+}
+
+fn title(step: Step, encoder: &str) -> Text {
     say(match step {
         Step::Running => "EternalMonitor is running",
-        Step::Apps => "The two apps fit together",
+        Step::Apps => "The versions of both apps",
         Step::Network => "This PC is on a network",
         Step::Firewall => "Windows Firewall",
         Step::Plugged => "The cable is plugged in",
@@ -266,9 +353,14 @@ fn title(step: Step) -> Text {
         Step::Restart => "Restarting the picture",
         Step::LowerQuality => "Lowering the quality",
         Step::OtherFormat => "Another video format",
-        Step::OtherEncoder => "Another way to make the video",
+        Step::OtherEncoder if on_the_processor(encoder) => "Using the graphics card for the video",
+        Step::OtherEncoder => "Using the processor for the video",
         Step::OtherCard => "The other graphics card",
     })
+}
+
+fn on_the_processor(encoder: &str) -> bool {
+    encoder.starts_with("lib")
 }
 
 impl Run {
@@ -279,12 +371,19 @@ impl Run {
         (self.link.changed)();
     }
 
-    fn begin_line(&self, step: Step) {
+    /// The next line, for `steps[at]`.
+    fn begin_line(&mut self, steps: &[Step], at: usize) {
+        let encoder = self.pc.look().encoder;
+        let step = steps[at];
         self.show(|view| {
             view.phase = Phase::Checking;
+            view.ahead = steps[at + 1..]
+                .iter()
+                .map(|&step| title(step, &encoder))
+                .collect();
             view.lines.push(Line {
                 step,
-                title: title(step),
+                title: title(step, &encoder),
                 note: None,
                 result: None,
             });
@@ -313,6 +412,27 @@ impl Run {
         self.show(|view| {
             view.lines.pop();
         });
+    }
+
+    /// From here on it is trying, not only looking.
+    fn changing(&self) {
+        self.show(|view| view.changing = true);
+    }
+
+    fn froze(&self) -> bool {
+        self.link.view.lock().froze
+    }
+
+    /// The line with Undo.
+    fn show_kept(&self) {
+        let mut texts: Vec<Text> = self
+            .kept
+            .iter()
+            .chain(&self.trying)
+            .map(|change| change.text.clone())
+            .collect();
+        texts.dedup();
+        self.show(|view| view.kept = (!texts.is_empty()).then_some(Kept::Changes(texts)));
     }
 
     // ── Waiting ─────────────────────────────────────────────────────────────
@@ -349,6 +469,20 @@ impl Run {
         }
     }
 
+    /// [`Run::wait`] for what goes back, which Stop doesn't end.
+    fn settles(&mut self, done: impl Fn(&Facts) -> bool) -> bool {
+        let end = self.pc.now() + SOON;
+        loop {
+            if done(&self.pc.look()) {
+                return true;
+            }
+            if self.pc.now() >= end {
+                return false;
+            }
+            self.pc.sleep(LOOK);
+        }
+    }
+
     fn answer(&mut self) -> Go<Answer> {
         // Dropping the session drops the other end.
         let answer = self.answers.recv().map_err(|_| Stopped)?;
@@ -370,159 +504,263 @@ impl Run {
 
     // ── Changing ────────────────────────────────────────────────────────────
 
-    /// Tries `to` in place of `before`.
-    fn try_out(&mut self, before: Setting, to: Setting) -> Result<(), Refused> {
-        self.pc.set(&to)?;
-        self.trying.push((before, to));
+    /// Tries `now` in place of `before`.
+    fn try_out(&mut self, before: Setting, now: Setting, text: Text) -> Result<(), Refused> {
+        self.changing();
+        self.pc.set(&now)?;
+        self.trying.push(Change {
+            before,
+            now,
+            text,
+            saved: false,
+        });
         Ok(())
     }
 
-    /// What was tried didn't help: everything as before, last change first.
-    fn take_back(&mut self) {
-        let trying = std::mem::take(&mut self.trying);
-        for (before, tried) in trying.iter().rev() {
-            info!(?before, ?tried, "Fix it puts a setting back");
-            let _ = self.pc.set(before);
-        }
-        self.apply(&trying);
+    fn restart_stream(&mut self) {
+        self.changing();
+        self.pc.act(Act::RestartStream);
     }
 
-    /// Restarts the stream when a setting that went back needs it.
-    fn apply(&mut self, changes: &[(Setting, Setting)]) {
-        let any = |of: fn(&Setting) -> bool| changes.iter().any(|(before, _)| of(before));
+    /// What was tried since the first `from` changes goes back.
+    fn take_back(&mut self, from: usize) {
+        let changes = self.trying.split_off(from.min(self.trying.len()));
+        self.put_back(changes, false);
+    }
+
+    /// Every one as before, the last first, and read again afterwards. One
+    /// that Windows or the person refuses stays, with its Undo. `undo`: this
+    /// is all of them, also what couldn't go back before.
+    fn put_back(&mut self, changes: Vec<Change>, undo: bool) {
+        if changes.is_empty() {
+            return;
+        }
+        let (mut back, mut stay) = (Vec::new(), Vec::new());
+        let (mut declined, mut stuck) = (false, false);
+        for change in changes.into_iter().rev() {
+            info!(before = ?change.before, now = ?change.now, "Fix it puts a setting back");
+            let set = if declined {
+                Err(Refused::Declined)
+            } else {
+                self.pc.set(&change.before)
+            };
+            match set {
+                Ok(()) => back.push(change),
+                Err(refused) => {
+                    declined |= refused == Refused::Declined;
+                    stuck |= refused == Refused::Failed;
+                    stay.push(change);
+                }
+            }
+        }
+        let any = |of: fn(&Setting) -> bool| back.iter().any(|change| of(&change.before));
         // A second screen that failed to start has no size to change.
         let sized = any(|setting| matches!(setting, Setting::Size(_))) && !failed(&self.pc.look());
         if sized || any(|setting| matches!(setting, Setting::Encoder(_))) {
             self.pc.act(Act::RestartStream);
         }
-    }
-
-    /// What was tried helped, and stays.
-    fn keep(&mut self) {
-        self.kept = std::mem::take(&mut self.trying);
-        for (_, now) in &self.kept {
-            self.pc.save(now);
-        }
-    }
-
-    /// Undo of what [`Run::keep`] kept. False when Windows refused.
-    fn undo(&mut self) -> bool {
-        for (before, _) in self.kept.iter().rev() {
-            if self.pc.set(before).is_err() {
-                return false;
+        for change in back {
+            if !self.is_so(&change.before) {
+                stuck = true;
+                stay.push(change);
+            } else if change.saved {
+                self.pc.save(&change.before);
             }
-            self.pc.save(before);
         }
-        let kept = std::mem::take(&mut self.kept);
-        self.apply(&kept);
-        true
+        if stuck {
+            tracing::warn!("Fix it couldn't put everything back");
+        }
+        stay.reverse();
+        self.kept.extend(stay);
+        self.show(|view| view.stuck = stuck || (view.stuck && !undo));
+        self.show_kept();
+    }
+
+    /// Whether `setting` is how it is now.
+    fn is_so(&mut self, setting: &Setting) -> bool {
+        match setting {
+            // The size of an iPad that has left can't be looked at. What
+            // set it made sure.
+            Setting::Size(_) => true,
+            Setting::Streaming(on) => {
+                let wanted = if *on { Stream::On } else { Stream::Off };
+                self.settles(|facts| facts.stream == wanted)
+            }
+            Setting::Firewall { open, .. } => {
+                self.pc.act(Act::ReadFirewall);
+                self.settles(|facts| facts.firewall != Firewall::Unknown)
+                    && (self.pc.look().firewall == Firewall::Open) == *open
+            }
+            Setting::Fps(fps) => self.pc.look().target_fps == *fps,
+            Setting::Bitrate(bps) => self.pc.look().bitrate_bps == *bps,
+            Setting::Encoder(name) => self.pc.look().encoder_choice == *name,
+            Setting::Hevc(on) => self.pc.look().prefers_hevc == *on,
+        }
+    }
+
+    /// The repair ends. A change of the firewall can't go back without
+    /// asking Windows again, so it stays until the person says so.
+    fn put_everything_back(&mut self) {
+        let (firewall, others) = std::mem::take(&mut self.trying)
+            .into_iter()
+            .partition(Change::firewall);
+        if !Vec::is_empty(&firewall) {
+            self.kept.extend(firewall);
+            self.show_kept();
+        }
+        self.put_back(others, false);
+    }
+
+    /// What was tried stays, as if the person had chosen it.
+    fn keep(&mut self) {
+        if self.trying.is_empty() {
+            return;
+        }
+        for change in &mut self.trying {
+            self.pc.save(&change.now);
+            change.saved = true;
+        }
+        self.kept.append(&mut self.trying);
+        self.show_kept();
     }
 
     // ── The run ─────────────────────────────────────────────────────────────
 
-    fn go(&mut self, steps: &[Step], from: usize) -> Go<()> {
-        let mut weak = false;
-        for (at, &step) in steps.iter().enumerate().skip(from) {
+    fn go(&mut self, mut steps: Vec<Step>) -> Go<()> {
+        let mut at = 0;
+        while at < steps.len() {
             self.check_stop()?;
-            self.show(|view| {
-                view.ahead = steps[at + 1..].iter().map(|&step| title(step)).collect()
-            });
-            self.begin_line(step);
+            self.begin_line(&steps, at);
             let readable = self.pc.now() + READABLE;
-            let found = self.step(step)?;
+            let tried = self.trying.len();
+            let dark = self.dark;
+            let found = self.step(steps[at])?;
+            at += 1;
             let left = readable.saturating_sub(self.pc.now());
             if !left.is_zero() && !matches!(found, Found::Skip) {
                 self.pause(left)?;
             }
             match found {
                 Found::Fine(result) => self.end_line(Mark::Good, result, None),
+                Found::Started(note) => {
+                    self.started = true;
+                    self.end_line(Mark::Good, say("Now on"), Some(note));
+                }
                 Found::Weak(result) => {
-                    weak = true;
+                    self.weak = true;
                     self.end_line(Mark::Bad, result, None);
+                    self.told(&weak());
+                    self.ask(Ask::Connection(weak()))?;
                 }
                 Found::Unknown => self.end_line(Mark::Open, say("Not checked"), None),
-                Found::Skip => self.drop_line(),
+                Found::Skip => {
+                    self.take_back(tried);
+                    self.drop_line();
+                }
                 Found::NoHelp(result) => {
-                    self.take_back();
+                    self.take_back(tried);
                     self.end_line(Mark::Bad, result, None);
                 }
                 Found::You(advice) => {
-                    self.take_back();
+                    self.take_back(tried);
                     self.end_line(Mark::Bad, say("Needs you"), None);
                     return self.needs_you(advice);
                 }
-                Found::Fixed(fixed) => {
+                Found::Connected { usb } => {
+                    self.end_line(Mark::Good, say("Yes"), None);
                     self.keep();
-                    let last = at + 1 == steps.len();
-                    if self.done(fixed, last)? {
-                        return Ok(());
+                    let how = if usb {
+                        "It uses the cable."
+                    } else {
+                        "It uses your Wi-Fi."
+                    };
+                    self.done(say("Your iPad is connected"), say(how))?;
+                    return self.failed(false);
+                }
+                Found::Fixed(fixed) => {
+                    self.end_line(Mark::Good, fixed.result, fixed.note);
+                    if fixed.sure {
+                        self.keep();
                     }
+                    self.done(fixed.title, fixed.body)?;
+                    self.end_line(Mark::Bad, say("Didn't help"), None);
+                    self.still_wrong();
                 }
             }
+            if self.dark && !dark {
+                other_format_first(&mut steps, at);
+            }
         }
-        if weak {
-            return self.needs_you(Advice {
-                title: say("The connection to your iPad is weak"),
-                body: say("Move closer to your Wi-Fi router, or plug the iPad in with a cable."),
-                button: Button::Again,
-            });
-        }
-        let helpless = matches!(self.problem, Problem::Reach | Problem::Cable);
-        self.failed(helpless)
+        self.nothing_left()
     }
 
-    /// Shows that it works. True when that is the end, false when the person
-    /// says it doesn't and there is more to try.
-    fn done(&mut self, fixed: Fixed, last: bool) -> Go<bool> {
-        let Fixed {
-            result,
-            note,
-            title,
-            body,
-            change,
-        } = fixed;
-        self.end_line(Mark::Good, result, note);
-        let can_undo = !self.kept.is_empty();
+    /// Every step is done, and none of them was the end of it.
+    fn nothing_left(&mut self) -> Go<()> {
+        if self.weak {
+            return self.needs_you(weak());
+        }
+        let lines = self.link.view.lock().lines.clone();
+        let ended = |mark| {
+            lines
+                .iter()
+                .filter(move |line| line.result.as_ref().is_some_and(|(is, _)| *is == mark))
+        };
+        if self.problem == Problem::Reach && ended(Mark::Bad).count() == 0 {
+            if ended(Mark::Open).any(|line| line.step == Step::Firewall) {
+                return self.needs_you(firewall_unclear());
+            }
+            if ended(Mark::Open).count() == 0 {
+                if !self.started {
+                    return self.failed(true);
+                }
+                self.keep();
+                self.done(
+                    say("Fixed. Your iPad can reach this PC"),
+                    say("Tap this PC on your iPad to carry on."),
+                )?;
+            }
+        }
+        self.failed(false)
+    }
+
+    /// Shows how it is now. Returns when the person says that it's still not
+    /// right.
+    fn done(&mut self, title: Text, body: Text) -> Go<()> {
+        if !self.trying.is_empty() {
+            self.show_kept();
+        }
         self.show(|view| {
             view.ahead.clear();
-            view.kept = change.filter(|_| can_undo).map(Kept::Change);
             view.phase = Phase::Done { title, body };
         });
         loop {
-            match self.answer()? {
-                Answer::Undo => self.undo_kept()?,
-                Answer::StillWrong => break,
+            let answer = self.answers.recv().map_err(|_| Stopped)?;
+            // It is right: whoever says so may leave with it.
+            if answer == Answer::Yes {
+                self.keep();
+            }
+            self.check_stop()?;
+            match answer {
+                Answer::Undo => self.undo()?,
+                Answer::StillWrong => return Ok(()),
                 Answer::Yes | Answer::No => {}
             }
         }
-        self.end_line(Mark::Bad, say("Didn't help"), None);
-        // These did what they were for, though something else is wrong too:
-        // they stay, with their Undo.
-        let stays = self
-            .kept
-            .iter()
-            .any(|(_, now)| matches!(now, Setting::Firewall { .. } | Setting::Streaming(_)));
-        if !stays {
-            self.undo();
-            self.show(|view| view.kept = None);
-        }
-        if last {
-            self.failed(false)?;
-        }
-        Ok(last)
+    }
+
+    /// What only looked like the repair goes back.
+    fn still_wrong(&mut self) {
+        let mut changes = std::mem::take(&mut self.kept);
+        changes.append(&mut self.trying);
+        let (stay, back) = changes.into_iter().partition(Change::stays);
+        self.kept = stay;
+        self.put_back(back, true);
     }
 
     /// Undo was clicked. The firewall needs Windows' permission again.
-    fn undo_kept(&mut self) -> Go<()> {
-        let firewall = self
-            .kept
-            .iter()
-            .any(|(before, _)| matches!(before, Setting::Firewall { .. }));
-        let (phase, kept) = {
-            let view = self.link.view.lock();
-            (view.phase.clone(), view.kept.clone())
-        };
-        if firewall {
+    fn undo(&mut self) -> Go<()> {
+        let phase = self.link.view.lock().phase.clone();
+        if self.kept.iter().any(Change::firewall) {
             self.show(|view| view.phase = Phase::Ask(Ask::Permission));
             if self.answer()? != Answer::Yes {
                 self.show(|view| view.phase = phase);
@@ -530,39 +768,73 @@ impl Run {
             }
             self.show(|view| view.finishing = true);
         }
-        let undone = self.undo();
+        let mut changes = std::mem::take(&mut self.kept);
+        changes.append(&mut self.trying);
+        self.put_back(changes, true);
+        let undone = self.kept.is_empty();
         self.show(|view| {
             view.finishing = false;
-            view.phase = phase;
-            view.kept = if undone { None } else { kept };
-            if undone {
-                view.phase = Phase::Done {
+            view.phase = if undone {
+                Phase::Done {
                     title: say("Everything is back how it was"),
                     body: say("You can start this again any time."),
-                };
-            }
+                }
+            } else {
+                phase
+            };
         });
         Ok(())
     }
 
+    /// It was stopped, and this can't go back by itself.
+    fn say_what_stays(&mut self) -> Go<()> {
+        self.link.stop.store(false, Ordering::SeqCst);
+        while self.answers.try_recv().is_ok() {}
+        self.show(|view| {
+            view.stays = true;
+            // Nothing runs any more.
+            if let Some(line) = view.lines.last_mut().filter(|line| line.result.is_none()) {
+                line.note = None;
+                line.result = Some((Mark::Open, say("Not checked")));
+            }
+        });
+        self.done(
+            say("You stopped, but one change stays"),
+            say("Undo takes it back."),
+        )?;
+        self.failed(false)
+    }
+
+    fn told(&self, advice: &Advice) {
+        let told = (advice.title.clone(), advice.body.clone());
+        self.show(|view| view.told = Some(told));
+    }
+
+    /// The rest is for the person. What was started for it stays.
     fn needs_you(&mut self, advice: Advice) -> Go<()> {
+        self.keep();
+        self.told(&advice);
         self.show(|view| {
             view.ahead.clear();
             view.phase = Phase::You(advice);
         });
-        match self.answer()? {
-            Answer::StillWrong => self.failed(false),
-            _ => Ok(()),
+        loop {
+            match self.answer()? {
+                Answer::Undo => self.undo()?,
+                Answer::StillWrong => return self.failed(false),
+                Answer::Yes | Answer::No => return Ok(()),
+            }
         }
     }
 
     fn failed(&mut self, found_nothing: bool) -> Go<()> {
+        self.keep();
         self.show(|view| {
             view.ahead.clear();
             view.phase = Phase::Failed { found_nothing };
         });
         while self.answer()? == Answer::Undo {
-            self.undo_kept()?;
+            self.undo()?;
             self.show(|view| view.phase = Phase::Failed { found_nothing });
         }
         Ok(())
@@ -570,16 +842,8 @@ impl Run {
 
     fn step(&mut self, step: Step) -> Go<Found> {
         if self.problem == Problem::Reach {
-            if let Some(usb) = self.pc.look().ipad.map(|ipad| ipad.usb) {
-                return Ok(Found::Fixed(fixed(
-                    say("Yes"),
-                    say("Your iPad is connected"),
-                    say(if usb {
-                        "It uses the cable."
-                    } else {
-                        "It uses your Wi-Fi."
-                    }),
-                )));
+            if let Some(ipad) = self.pc.look().ipad {
+                return Ok(Found::Connected { usb: ipad.usb });
             }
         }
         match step {
@@ -594,7 +858,7 @@ impl Run {
             Step::Driver => Ok(self.driver()),
             Step::StartAgain => self.start_again(),
             Step::SmallerSize => self.smaller_size(),
-            Step::Sharing => Ok(sharing(&self.pc.look())),
+            Step::Sharing => Ok(self.sharing()),
             Step::Connection => self.connection(),
             Step::Restart => self.restart(),
             Step::LowerQuality => self.lower_quality(),
@@ -606,61 +870,54 @@ impl Run {
 
     // ── The iPad doesn't reach this PC ──────────────────────────────────────
 
+    /// A stream that is off starts. For whoever can't reach this PC that is
+    /// one reason of several.
     fn running(&mut self) -> Go<Found> {
         // A stream that starts or changes settles by itself.
         self.wait(SOON, |facts| facts.stream != Stream::Changing)?;
-        let facts = self.pc.look();
-        match facts.stream {
-            Stream::On | Stream::Changing => Ok(Found::Fine(say("Yes"))),
+        let note = match self.pc.look().stream {
+            Stream::On => return Ok(Found::Fine(say("Yes"))),
+            Stream::Changing => return Ok(Found::Unknown),
             Stream::Off => {
-                let started = self
-                    .try_out(Setting::Streaming(false), Setting::Streaming(true))
-                    .is_ok()
-                    && self.wait(SOON, |facts| facts.stream == Stream::On)?;
-                if !started {
-                    return Ok(self.no_port().unwrap_or(Found::NoHelp(say("Didn't start"))));
+                let started = self.try_out(
+                    Setting::Streaming(false),
+                    Setting::Streaming(true),
+                    say("Streaming is on"),
+                );
+                if started.is_err() {
+                    return Ok(Found::NoHelp(say("Didn't start")));
                 }
-                if self.problem != Problem::Reach {
-                    self.keep();
-                    self.note(say("It was turned off"));
-                    return Ok(Found::Fine(say("Now on")));
-                }
-                Ok(Found::Fixed(Fixed {
-                    note: Some(say("It was turned off")),
-                    change: Some(say("Streaming is on")),
-                    ..fixed(
-                        say("Now on"),
-                        say("Fixed. Your iPad can reach this PC"),
-                        say("Tap this PC on your iPad to carry on."),
-                    )
-                }))
+                say("It was turned off")
             }
             Stream::NoPort => {
-                self.pc.act(Act::RestartStream);
-                if self.wait(SOON, |facts| facts.stream == Stream::On)? {
-                    return Ok(Found::Fixed(Fixed {
-                        note: Some(say("Another program was in the way")),
-                        ..fixed(
-                            say("Now on"),
-                            say("Fixed. Your iPad can reach this PC"),
-                            say("Tap this PC on your iPad to carry on."),
-                        )
-                    }));
-                }
-                Ok(self.no_port().unwrap_or(Found::NoHelp(say("Didn't start"))))
+                self.restart_stream();
+                say("Another program was in the way")
             }
+        };
+        if self.wait(SOON, |facts| facts.stream == Stream::On)? {
+            return Ok(Found::Started(note));
         }
+        Ok(self.no_port().unwrap_or(Found::NoHelp(say("Didn't start"))))
     }
 
     /// Another program has the stream's port: only the person can quit it.
     fn no_port(&mut self) -> Option<Found> {
         let facts = self.pc.look();
         let (title, body) = facts.port.filter(|_| facts.stream == Stream::NoPort)?;
-        Some(you(&title, &body, Button::Again))
+        Some(Found::You(Advice {
+            title,
+            body,
+            button: Button::Again,
+        }))
     }
 
     fn network(&mut self) -> Found {
-        if self.pc.look().online {
+        let facts = self.pc.look();
+        if facts.stream != Stream::On {
+            // Its address is the stream's.
+            return Found::Unknown;
+        }
+        if facts.online {
             return Found::Fine(say("Yes"));
         }
         you(
@@ -672,7 +929,7 @@ impl Run {
 
     fn firewall(&mut self) -> Go<Found> {
         let port = match self.read_firewall()? {
-            Firewall::Unknown => return Ok(Found::Unknown),
+            Firewall::Unknown | Firewall::Unsure => return Ok(Found::Unknown),
             Firewall::Open => return Ok(Found::Fine(say("Lets your iPad in"))),
             Firewall::BlocksAll => {
                 return Ok(you(
@@ -688,26 +945,34 @@ impl Run {
             self.ask(Ask::Permission)?;
         }
         self.show(|view| view.finishing = true);
+        let blocked = Setting::Firewall { port, open: false };
         let open = Setting::Firewall { port, open: true };
-        let answer = self.pc.set(&open);
+        let changed = self.try_out(
+            blocked,
+            open,
+            say("Windows Firewall now allows EternalMonitor"),
+        );
         self.show(|view| view.finishing = false);
-        if answer == Err(Refused::Declined) {
-            return Err(Stopped);
-        }
-        // A change that failed took itself back, and one that worked is
-        // whole: Stop never leaves half of it, nor asks Windows again.
-        if answer.is_ok() && self.read_firewall()? == Firewall::Open {
-            let blocked = Setting::Firewall { port, open: false };
-            self.trying.push((blocked, open));
+        let now = match changed {
+            Err(Refused::Declined) => return Err(Stopped),
+            // It took itself back.
+            Err(Refused::Failed) => Firewall::BlocksApp(port),
+            Ok(()) => self.read_firewall()?,
+        };
+        if now == Firewall::Open {
             return Ok(Found::Fixed(Fixed {
                 note: Some(say("It was blocking your iPad")),
-                change: Some(say("Windows Firewall now allows EternalMonitor")),
                 ..fixed(
                     say("Now allowed"),
                     say("Fixed. Your iPad can reach this PC"),
                     say("Tap this PC on your iPad to carry on."),
                 )
             }));
+        }
+        // What Windows did take stays, whatever is read now.
+        self.keep();
+        if matches!(now, Firewall::Unknown | Firewall::Unsure) {
+            return Ok(Found::You(firewall_unclear()));
         }
         Ok(you(
             "Windows Firewall didn't take the change",
@@ -744,6 +1009,7 @@ impl Run {
         if !std::mem::take(&mut self.agreed) {
             self.ask(Ask::Store)?;
         }
+        self.changing();
         self.pc.act(Act::OpenStore);
         self.note(say(
             "Install it from the page that opened. This goes on by itself.",
@@ -762,6 +1028,7 @@ impl Run {
         if self.pc.look().apple_service {
             return Ok(Found::Fine(say("Yes")));
         }
+        self.changing();
         self.pc.act(Act::OpenAppleDevices);
         if self.wait(APPLE_OPENS, |facts| facts.apple_service)? {
             return Ok(Found::Fine(say("Now open")));
@@ -815,12 +1082,8 @@ impl Run {
             );
         }
         let second = facts.second;
-        if matches!(second.failure, Some("panel_lost" | "panel_lost_before")) {
-            return you(
-                "This PC turns its own screen off for a second one",
-                "Restart the PC if its screen is still dark. Until this is solved, use Mirror.",
-                Button::Mirror,
-            );
+        if lost_panel(&second) {
+            return no_second_screen();
         }
         let reinstall = |title| {
             you(
@@ -858,30 +1121,45 @@ impl Run {
             Some(DeviceState::Problem(code)) if code != 22 => {
                 reinstall("The second screen's driver has a problem")
             }
+            None if !second.proven => Found::Unknown,
             _ => Found::Fine(say("Installed")),
         }
     }
 
     fn start_again(&mut self) -> Go<Found> {
-        let facts = self.pc.look();
-        if facts.second.proven {
+        let starting = |facts: &Facts| {
+            matches!(
+                facts.second.status,
+                VddStatus::Attaching | VddStatus::Active
+            ) && !facts.second.proven
+        };
+        self.wait(SECOND_SCREEN, |facts| !starting(facts))?;
+        let second = self.pc.look().second;
+        if lost_panel(&second) {
+            return Ok(no_second_screen());
+        }
+        if second.proven {
+            if self.on_the_ipad()? == Seen::Dark {
+                return Ok(Found::NoHelp(say("No picture on your iPad")));
+            }
             return Ok(Found::Fixed(fixed(
                 say("It is on"),
                 say("Your second screen is on"),
                 say("Move the pointer past the edge of this screen to get to it."),
             )));
         }
-        if facts.second.problem == Some(VddProblem::NotExtended) {
+        if second.problem == Some(VddProblem::NotExtended) {
             self.note(say("Press Windows key + P now and choose Extend."));
         }
-        if self.second_screen_starts()? {
-            return Ok(Found::Fixed(fixed(
+        let seen = self.second_screen_starts()?;
+        Ok(screen_seen(
+            seen,
+            fixed(
                 say("Works"),
                 say("Fixed. Your second screen is back"),
                 say("Move windows across the edge of this screen."),
-            )));
-        }
-        Ok(Found::NoHelp(say("No picture")))
+            ),
+        ))
     }
 
     fn smaller_size(&mut self) -> Go<Found> {
@@ -889,45 +1167,91 @@ impl Run {
         let (Some(before), Some(&size)) = (second.size, second.smaller.first()) else {
             return Ok(Found::Skip);
         };
+        let shown = format!("{} × {}", size.0, size.1);
+        let text = say("Second screen size is now {size}").with("size", shown.clone());
         if self
-            .try_out(Setting::Size(before), Setting::Size(size))
+            .try_out(Setting::Size(before), Setting::Size(size), text)
             .is_err()
         {
             return Ok(Found::Skip);
         }
-        if !self.second_screen_starts()? {
-            return Ok(Found::NoHelp(say("No picture")));
-        }
-        let shown = format!("{} × {}", size.0, size.1);
-        Ok(Found::Fixed(Fixed {
-            note: Some(say("The larger one didn't start")),
-            change: Some(say("Second screen size is now {size}").with("size", shown.clone())),
-            ..fixed(
-                say("{size}").with("size", shown),
-                say("Fixed. Your second screen is back"),
-                say("Text is a little larger than before."),
-            )
-        }))
+        let seen = self.second_screen_starts()?;
+        Ok(screen_seen(
+            seen,
+            Fixed {
+                note: Some(say("The larger one didn't start")),
+                ..fixed(
+                    say("{size}").with("size", shown),
+                    say("Fixed. Your second screen is back"),
+                    say("Text is a little larger, so there is less room than before."),
+                )
+            },
+        ))
     }
 
-    /// Starts it, and waits for its first picture.
-    fn second_screen_starts(&mut self) -> Go<bool> {
-        self.pc.act(Act::RestartStream);
+    /// Starts it, and waits until the iPad shows it.
+    fn second_screen_starts(&mut self) -> Go<Seen> {
+        self.changing();
+        self.pc.act(Act::StartSecondScreen);
         // The last failure still stands until the restart is on its way.
         if !self.wait(SOON, |facts| !failed(facts))? {
-            return Ok(false);
+            return Ok(Seen::No);
         }
+        self.second_screen_comes()
+    }
+
+    fn second_screen_comes(&mut self) -> Go<Seen> {
         self.wait(SECOND_SCREEN, |facts| facts.second.proven || failed(facts))?;
-        Ok(self.pc.look().second.proven)
+        let facts = self.pc.look();
+        if lost_panel(&facts.second) {
+            Ok(Seen::LostPanel)
+        } else if facts.second.proven {
+            self.on_the_ipad()
+        } else if facts.ipad.is_none() {
+            Ok(Seen::Gone)
+        } else {
+            Ok(Seen::No)
+        }
+    }
+
+    /// The PC has a picture of the second screen: whether the iPad shows it.
+    fn on_the_ipad(&mut self) -> Go<Seen> {
+        self.pause(LATE)?;
+        let mut stops = Stops::default();
+        let end = self.pc.now() + ARRIVES;
+        while self.pc.now() < end {
+            self.check_stop()?;
+            let motion = self.pc.look().ipad.and_then(|ipad| ipad.motion);
+            stops.note(self.pc.now(), motion);
+            if motion.is_some_and(|motion| motion.decoding) {
+                return Ok(Seen::Yes);
+            }
+            if stops.dark() {
+                self.is_dark();
+                return Ok(Seen::Dark);
+            }
+            self.pc.sleep(LOOK);
+        }
+        Ok(if self.pc.look().ipad.is_none() {
+            Seen::Gone
+        } else {
+            Seen::Unsure
+        })
     }
 
     // ── The picture ─────────────────────────────────────────────────────────
 
+    /// How good the connection is, and whether the picture stops or is black
+    /// before anything is changed.
     fn connection(&mut self) -> Go<Found> {
         // The counts go up while a stream lasts: the change says how it is now.
         let link = |facts: Facts| facts.ipad.and_then(|ipad| ipad.link);
+        let end = self.pc.now() + LISTEN;
         let before = link(self.pc.look());
-        self.pause(LISTEN)?;
+        if self.watch(LISTEN)? == Seen::Gone {
+            return Ok(Found::You(not_connected()));
+        }
+        self.pause(end.saturating_sub(self.pc.now()))?;
         let (Some(before), Some(now)) = (before, link(self.pc.look())) else {
             return Ok(Found::Unknown);
         };
@@ -944,38 +1268,42 @@ impl Run {
     }
 
     fn restart(&mut self) -> Go<Found> {
-        self.pc.act(Act::RestartStream);
-        self.smooth_with(None, say("It started over, nothing else changed."))
+        self.restart_stream();
+        self.proves(say("It started over, nothing else changed."))
     }
 
     fn lower_quality(&mut self) -> Go<Found> {
         let facts = self.pc.look();
-        let now = facts.bitrate_bps;
-        let lower = (now / 2).max(LOWEST_BPS);
-        if lower >= now {
+        // On a weak connection the stream is far below its limit.
+        let used = facts.used_bps.min(facts.bitrate_bps);
+        let lower = (used / 2).max(LOWEST_BPS);
+        if lower >= used {
             return Ok(Found::Skip);
         }
+        let text = || say("The picture quality is lower now");
         // Twice the pictures in half the data would be the worse repair.
         if facts.target_fps > DEFAULT_TARGET_FPS
             && self
                 .try_out(
                     Setting::Fps(facts.target_fps),
                     Setting::Fps(DEFAULT_TARGET_FPS),
+                    text(),
                 )
                 .is_err()
         {
             return Ok(Found::Skip);
         }
         if self
-            .try_out(Setting::Bitrate(now), Setting::Bitrate(lower))
+            .try_out(
+                Setting::Bitrate(facts.bitrate_bps),
+                Setting::Bitrate(lower),
+                text(),
+            )
             .is_err()
         {
             return Ok(Found::Skip);
         }
-        self.smooth_with(
-            Some(say("The picture quality is lower now")),
-            say("It is a little less sharp than before."),
-        )
+        self.proves(say("It is a little less sharp than before."))
     }
 
     fn other_format(&mut self) -> Go<Found> {
@@ -986,100 +1314,129 @@ impl Run {
             return Ok(Found::Skip);
         }
         if self
-            .try_out(Setting::Hevc(hevc), Setting::Hevc(!hevc))
+            .try_out(
+                Setting::Hevc(hevc),
+                Setting::Hevc(!hevc),
+                say("EternalMonitor uses another video format now"),
+            )
             .is_err()
         {
             return Ok(Found::Skip);
         }
-        self.smooth_with(
-            Some(say("EternalMonitor uses another video format now")),
-            say("It looks the same as before."),
-        )
+        self.proves(say("It looks the same as before."))
     }
 
     /// The processor in place of the graphics card, or the automatic choice
     /// in place of the processor the person chose.
     fn other_encoder(&mut self) -> Go<Found> {
         let facts = self.pc.look();
-        let software = facts.encoder.starts_with("lib");
+        let software = on_the_processor(&facts.encoder);
         let to = match (&facts.encoder_choice, software) {
             _ if facts.encoder.is_empty() => return Ok(Found::Skip),
             (None, true) => return Ok(Found::Skip),
             (Some(_), true) => None,
             (_, false) => Some(SOFTWARE.to_string()),
         };
-        let body = match &to {
-            Some(_) => say("Your PC works a little harder for it now."),
-            None => say("Your graphics card makes the video again."),
+        let (text, body) = match &to {
+            Some(_) => (
+                say("Your processor makes the video now"),
+                say("Your PC works a little harder for it now."),
+            ),
+            None => (
+                say("Your graphics card makes the video now"),
+                say("It looks the same as before."),
+            ),
         };
         if self
-            .try_out(Setting::Encoder(facts.encoder_choice), Setting::Encoder(to))
+            .try_out(
+                Setting::Encoder(facts.encoder_choice),
+                Setting::Encoder(to),
+                text,
+            )
             .is_err()
         {
             return Ok(Found::Skip);
         }
-        self.pc.act(Act::RestartStream);
-        self.smooth_with(
-            Some(say("EternalMonitor makes the video another way now")),
-            body,
-        )
+        self.restart_stream();
+        self.proves(body)
     }
 
-    /// Whether the picture is right for a while, as what a step changed
-    /// (`change`) left it.
-    fn smooth_with(&mut self, change: Option<Text>, body: Text) -> Go<Found> {
+    /// Whether the picture is right for a while, as what a step changed left
+    /// it.
+    fn proves(&mut self, body: Text) -> Go<Found> {
         self.note(say("Watching the picture for 30 seconds"));
-        let seen = self.smooth()?;
-        Ok(match seen {
-            Smooth::Yes => Found::Fixed(Fixed {
-                change,
-                ..fixed(
-                    say("Smooth for 30 seconds"),
-                    say("Fixed. The picture is smooth again"),
-                    body,
-                )
-            }),
-            // Nothing moved on the screen the iPad shows.
-            Smooth::Still => Found::Fixed(Fixed {
-                change,
-                ..fixed(
-                    say("No stops for 30 seconds"),
-                    say("Is the picture right now?"),
-                    say("Look at your iPad and move something on it."),
-                )
-            }),
-            Smooth::No => Found::NoHelp(say("Froze again")),
+        let (froze, dark) = (self.froze(), self.dark);
+        Ok(match self.smooth()? {
+            Seen::Yes if dark => Found::Fixed(fixed(
+                say("Smooth for 30 seconds"),
+                say("Fixed. Your iPad shows the picture again"),
+                body,
+            )),
+            Seen::Yes if froze => Found::Fixed(fixed(
+                say("Smooth for 30 seconds"),
+                say("Fixed. The picture is smooth again"),
+                body,
+            )),
+            Seen::Yes | Seen::Unsure => {
+                Found::Fixed(ask_the_person(say("No stops for 30 seconds")))
+            }
+            Seen::Dark => Found::NoHelp(say("No picture on your iPad")),
+            Seen::Gone => Found::You(not_connected()),
+            Seen::No | Seen::LostPanel => Found::NoHelp(say("Froze again")),
         })
     }
 
-    fn smooth(&mut self) -> Go<Smooth> {
+    fn smooth(&mut self) -> Go<Seen> {
+        self.pause(SETTLES)?;
         let there = |facts: &Facts| {
-            facts.block.is_none()
-                && facts
-                    .ipad
-                    .as_ref()
-                    .is_some_and(|ipad| ipad.motion.is_some_and(|motion| motion.shown > 0))
+            let motion = facts.ipad.as_ref().and_then(|ipad| ipad.motion);
+            facts.block.is_none() && motion.is_some_and(|motion| motion.arrived > 0)
         };
         if !self.wait(COMES_BACK, there)? {
-            return Ok(Smooth::No);
+            return Ok(if self.pc.look().ipad.is_none() {
+                Seen::Gone
+            } else {
+                self.show(|view| view.froze = true);
+                Seen::No
+            });
         }
+        self.watch(SMOOTH)
+    }
+
+    /// Watches the iPad's picture for `time`, or until it stops.
+    fn watch(&mut self, time: Duration) -> Go<Seen> {
         let mut stops = Stops::default();
-        let end = self.pc.now() + SMOOTH;
+        let mut away = false;
+        let end = self.pc.now() + time;
         while self.pc.now() < end {
             self.check_stop()?;
             let facts = self.pc.look();
             let now = self.pc.now();
-            stops.note(now, facts.ipad.as_ref().and_then(|ipad| ipad.motion));
+            let motion = facts.ipad.and_then(|ipad| ipad.motion);
+            away |= motion.is_none();
+            stops.note(now, motion);
+            if stops.dark() {
+                self.is_dark();
+                return Ok(Seen::Dark);
+            }
             if stops.last_minute(now) > 0 || facts.block.is_some() {
-                return Ok(Smooth::No);
+                self.show(|view| view.froze = true);
+                return Ok(Seen::No);
             }
             self.pc.sleep(LOOK);
         }
-        Ok(match (self.pc.look().ipad.is_some(), stops.moved()) {
-            (false, _) => Smooth::No,
-            (true, true) => Smooth::Yes,
-            (true, false) => Smooth::Still,
+        Ok(if self.pc.look().ipad.is_none() {
+            Seen::Gone
+        } else if stops.moved() && !away {
+            Seen::Yes
+        } else {
+            Seen::Unsure
         })
+    }
+
+    fn is_dark(&mut self) {
+        self.dark = true;
+        self.show(|view| view.froze = true);
     }
 
     // ── The other graphics card ─────────────────────────────────────────────
@@ -1098,7 +1455,11 @@ impl Run {
             return Ok(Found::Skip);
         };
         self.note(say("This PC has two"));
-        self.show(|view| view.phase = Phase::Ask(Ask::Card(card)));
+        let blocked = self.pc.look().block.is_some();
+        self.show(|view| {
+            view.froze |= blocked;
+            view.phase = Phase::Ask(Ask::Card(card));
+        });
         match self.answer()? {
             // The window restarts the app. If that fails, it says No.
             Answer::Yes => match self.answer()? {
@@ -1112,29 +1473,90 @@ impl Run {
         }
     }
 
-    fn card_helped(&mut self) -> Go<bool> {
-        self.show(|view| view.phase = Phase::Checking);
+    fn on_the_other_card(&mut self) -> Go<Seen> {
         if !self.wait(COMES_BACK, |facts| facts.ipad.is_some())? {
-            return Ok(false);
+            return Ok(Seen::Gone);
         }
         if self.problem == Problem::SecondScreen {
-            self.wait(SECOND_SCREEN, |facts| facts.second.proven || failed(facts))?;
-            return Ok(self.pc.look().second.proven);
+            self.second_screen_comes()
+        } else {
+            self.smooth()
         }
-        Ok(!matches!(self.smooth()?, Smooth::No))
+    }
+
+    /// The window puts it back, which restarts the app.
+    fn card_back(&mut self, mark: Mark, result: Text) -> Go<()> {
+        self.end_line(mark, result, None);
+        self.show(|view| view.phase = Phase::PutCardBack);
+        Ok(())
+    }
+
+    /// Whether Windows lets the app see the screen, and what the person does
+    /// when it doesn't.
+    fn sharing(&mut self) -> Found {
+        let facts = self.pc.look();
+        if facts.ipad.is_none() {
+            return Found::You(not_connected());
+        }
+        facts.block.map_or(Found::Fine(say("Yes")), blocked)
     }
 }
 
-enum Smooth {
-    Yes,
-    /// No stop, but nothing moved either.
-    Still,
-    No,
+fn lost_panel(second: &Second) -> bool {
+    matches!(second.failure, Some("panel_lost" | "panel_lost_before"))
+}
+
+fn no_second_screen() -> Found {
+    you(
+        "A second screen turns this PC's own screen off",
+        "Restart the PC if its screen is still dark. Until this is solved, use Mirror.",
+        Button::Mirror,
+    )
+}
+
+/// How a start of the second screen ended. It works when the iPad shows it.
+fn screen_seen(seen: Seen, works: Fixed) -> Found {
+    match seen {
+        Seen::Yes => Found::Fixed(works),
+        Seen::Unsure => Found::Fixed(Fixed {
+            note: works.note,
+            ..ask_the_person(say("It is on"))
+        }),
+        Seen::Dark => Found::NoHelp(say("No picture on your iPad")),
+        Seen::Gone => Found::You(not_connected()),
+        // It would only turn the PC's screen off again.
+        Seen::LostPanel => no_second_screen(),
+        Seen::No => Found::NoHelp(say("No picture")),
+    }
+}
+
+fn not_connected() -> Advice {
+    Advice {
+        title: say("Your iPad isn't connected"),
+        body: say("Connect your iPad first, then try again."),
+        button: Button::Again,
+    }
+}
+
+fn weak() -> Advice {
+    Advice {
+        title: say("The connection to your iPad is weak"),
+        body: say("Move closer to your Wi-Fi router, or plug the iPad in with a cable."),
+        button: Button::Again,
+    }
+}
+
+fn firewall_unclear() -> Advice {
+    Advice {
+        title: say("We couldn't check Windows Firewall"),
+        body: say("Look under Firewall & network protection whether EternalMonitor is allowed."),
+        button: Button::Security,
+    }
 }
 
 fn apps(mismatch: Option<OlderSide>) -> Found {
     match mismatch {
-        None => Found::Fine(say("Yes")),
+        None => Found::Fine(say("No problem seen")),
         Some(OlderSide::Pc) => you(
             "EternalMonitor on this PC is too old for your iPad",
             "Update it here, then connect again.",
@@ -1148,19 +1570,8 @@ fn apps(mismatch: Option<OlderSide>) -> Found {
     }
 }
 
-/// Whether Windows lets the app see the screen, and what the person does
-/// when it doesn't.
-fn sharing(facts: &Facts) -> Found {
-    if facts.ipad.is_none() {
-        return you(
-            "Your iPad isn't connected",
-            "Connect your iPad first, then try again.",
-            Button::Again,
-        );
-    }
-    let Some(block) = facts.block else {
-        return Found::Fine(say("Yes"));
-    };
+/// Windows keeps the screen from the app.
+fn blocked(block: CaptureBlock) -> Found {
     let (title, body) = match block {
         CaptureBlock::SecureDesktop => (
             "Your PC is locked or asks you something",

@@ -28,8 +28,8 @@ use super::{
 use crate::fix::report::{Goal, Report};
 use crate::fix::stops::Stops;
 use crate::fix::{
-    Advice, Answer, Ask, Before, Button, Card, Kept, Line, Mark, Motion, Pc, Phase, Problem,
-    Resume, ResumeStage, Session, Setting, ThisPc, View,
+    Advice, Answer, Ask, Before, Button, Card, Kept, Line, Mark, Pc, Phase, Problem, Resume,
+    ResumeStage, Session, Setting, Text, ThisPc, View,
 };
 use crate::gpu_preference::Change;
 use crate::i18n::{tr, trf};
@@ -40,6 +40,8 @@ use crate::stats::PIPELINE_STATS;
 const FREEZES: usize = 3;
 /// The mark in front of a title or a step.
 const MARK: f32 = 20.0;
+/// So many lines fit under a question in the window as it first opens.
+const IN_SIGHT: usize = 4;
 
 /// The page's side of a repair, kept while another page is open.
 pub(super) struct FixIt {
@@ -61,6 +63,8 @@ pub(super) struct FixIt {
     drawn: Drawn,
     stops: Stops,
     started: Instant,
+    /// [`View::stays`] brought the page back.
+    said_what_stays: bool,
 }
 
 /// How far the change to the other graphics card is.
@@ -112,6 +116,8 @@ struct Head {
     state: State,
     title: String,
     body: String,
+    /// The body only counts. Any other says what to do, or what happens.
+    counts: bool,
     /// The main one first.
     buttons: Vec<(Press, Tone, &'static str)>,
 }
@@ -119,6 +125,8 @@ struct Head {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
     Leave,
+    /// It is right now.
+    Done,
     Answer(Answer),
     Card,
     Advice(Button),
@@ -149,6 +157,7 @@ impl FixIt {
             drawn: Drawn::default(),
             stops: Stops::default(),
             started: Instant::now(),
+            said_what_stays: false,
         }
     }
 
@@ -205,7 +214,10 @@ impl AnalyzerApp {
             // The app is about to restart.
             return;
         }
+        // Before a repair starts over, which stops the picture itself.
+        let froze = self.fix.stops.last_minute(self.fix.started.elapsed()) > 0;
         self.fix.form = Form::default();
+        self.fix.said_what_stays = false;
         self.fix.asking = problem.is_none();
         self.fix.drawn = Drawn {
             // Whoever pressed a button with the keyboard goes on from it.
@@ -221,9 +233,14 @@ impl AnalyzerApp {
             let pc = self.fix_pc();
             let ctx = self.fix.ctx.clone();
             let before = self.fix.session.take();
-            self.fix.session = Some(Session::start(problem, agreed, pc, before, move || {
-                ctx.request_repaint()
-            }));
+            self.fix.session = Some(Session::start(
+                problem,
+                agreed,
+                froze,
+                pc,
+                before,
+                move || ctx.request_repaint(),
+            ));
         }
     }
 
@@ -239,7 +256,7 @@ impl AnalyzerApp {
             || {
                 crate::startup::port::held()
                     .as_ref()
-                    .and_then(super::port_notice::port_notice_text)
+                    .and_then(super::port_notice::port_notice)
             },
         ))
     }
@@ -269,6 +286,11 @@ impl AnalyzerApp {
         };
         self.page = Page::Fix;
         match resume.stage {
+            // Noted before anything else ran on the card.
+            ResumeStage::Proving if crate::fix::tries_the_card() => {
+                self.fix.card = CardChange::Proving;
+                self.go_on(resume);
+            }
             ResumeStage::Prove => {
                 // Saved before anything else runs on it: an app that ends now
                 // goes back to its own card at the next start.
@@ -308,21 +330,24 @@ impl AnalyzerApp {
 
 impl AnalyzerApp {
     /// What goes on whether or not the page is open.
-    pub(super) fn fix_logic(&mut self, client: &ClientSnapshot) {
+    pub(super) fn fix_logic(&mut self) {
         while let Ok(setting) = self.fix.kept.try_recv() {
             self.keep_repair(setting);
         }
 
-        // An iPad that is silent for a moment shows nothing now.
-        let held = self.control.shared.session.lock().on_hold();
-        let motion = client.report.filter(|_| !held).map(|report| Motion {
-            stream: report.stream_epoch,
-            sent: PIPELINE_STATS.lock().encode_frame_count,
-            shown: report.frames_complete,
-        });
+        let motion = crate::fix::motion(&self.control.shared);
         self.fix.stops.note(self.fix.started.elapsed(), motion);
 
         let view = self.fix.view();
+        if view.as_ref().is_some_and(|view| view.stays) && !self.fix.said_what_stays {
+            // Stop led away, and something is different all the same.
+            self.fix.said_what_stays = true;
+            self.fix.asking = false;
+            if self.page != Page::Fix {
+                self.fix.from = self.page;
+                self.page = Page::Fix;
+            }
+        }
         let phase = view.as_ref().map(|view| &view.phase);
         if matches!(phase, Some(Phase::Done { .. })) {
             // What stopped it is repaired.
@@ -351,6 +376,7 @@ impl AnalyzerApp {
                     problem: view.problem,
                     lines: view.lines,
                     card: String::new(),
+                    froze: view.froze,
                     before: self.fix.before.clone(),
                     stage: ResumeStage::Back,
                 }));
@@ -397,6 +423,7 @@ impl AnalyzerApp {
             problem: view.problem,
             lines: view.lines.clone(),
             card: card.name.clone(),
+            froze: view.froze,
             before: self.fix.before.clone(),
             stage: ResumeStage::Prove,
         });
@@ -587,37 +614,42 @@ impl AnalyzerApp {
             state,
             title,
             body,
+            counts: false,
             buttons,
         };
         let no = |to| (Press::Answer(Answer::No), Tone::Ghost, to);
         match &view.phase {
             Phase::Checking => {
                 let at = view.lines.len();
+                let counts = !view.finishing && self.fix.card != CardChange::Proving;
+                let number = at.max(1).to_string();
+                let total = (at + view.ahead.len()).max(1).to_string();
+                let numbers = [("number", &*number), ("total", &*total)];
                 let body = if view.finishing {
                     tr("Click Yes when Windows asks.").to_string()
                 } else if self.fix.card == CardChange::Proving {
                     tr("Stop puts your graphics card back, and EternalMonitor restarts.")
                         .to_string()
+                } else if view.changing {
+                    trf("Step {number} of {total}.", &numbers)
                 } else {
-                    trf(
-                        "Check {number} of {total}. You can keep working.",
-                        &[
-                            ("number", &at.max(1).to_string()),
-                            ("total", &(at + view.ahead.len()).max(1).to_string()),
-                        ],
-                    )
+                    trf("Check {number} of {total}. You can keep working.", &numbers)
                 };
-                head(
-                    State::Looking,
-                    tr("Looking for the problem").into(),
-                    body,
-                    // Nothing interrupts Windows.
-                    if view.finishing {
-                        Vec::new()
-                    } else {
-                        vec![(Press::Leave, Tone::Secondary, tr("Stop"))]
-                    },
-                )
+                let title = if view.changing {
+                    tr("Trying to fix it")
+                } else {
+                    tr("Looking for the problem")
+                };
+                // Nothing interrupts Windows.
+                let buttons = if view.finishing {
+                    Vec::new()
+                } else {
+                    vec![(Press::Leave, Tone::Secondary, tr("Stop"))]
+                };
+                Head {
+                    counts,
+                    ..head(State::Looking, title.into(), body, buttons)
+                }
             }
             // Answered with Yes, and the restart is on its way.
             Phase::Ask(Ask::Card(_)) if self.fix.card == CardChange::Switching => head(
@@ -648,6 +680,25 @@ impl AnalyzerApp {
                     no(tr("Not now")),
                 ],
             ),
+            Phase::Ask(Ask::Connection(advice)) => {
+                head(
+                    State::NeedsYou,
+                    advice.title.shown(),
+                    advice.body.shown(),
+                    vec![
+                        (
+                            Press::Advice(Button::Again),
+                            Tone::Primary,
+                            tr("Check again"),
+                        ),
+                        (
+                            Press::Answer(Answer::Yes),
+                            Tone::Ghost,
+                            tr("Try to fix it anyway"),
+                        ),
+                    ],
+                )
+            }
             Phase::Ask(Ask::Card(card)) => head(
                 State::Asking,
                 tr("Try the other graphics card?").into(),
@@ -661,10 +712,14 @@ impl AnalyzerApp {
                 ],
             ),
             Phase::Done { title, body } => head(
-                State::Works,
+                if view.stays && view.kept.is_some() {
+                    State::NeedsYou
+                } else {
+                    State::Works
+                },
                 title.shown(),
                 body.shown(),
-                vec![(Press::Leave, Tone::Primary, tr("Done"))],
+                vec![(Press::Done, Tone::Primary, tr("Done"))],
             ),
             Phase::You(advice) => head(
                 State::NeedsYou,
@@ -707,6 +762,7 @@ impl AnalyzerApp {
             state: State::PuttingBack,
             title: tr("Putting your graphics card back").into(),
             body: tr("EternalMonitor restarts once more.").into(),
+            counts: false,
             buttons: Vec::new(),
         }
     }
@@ -745,12 +801,12 @@ impl AnalyzerApp {
                 |ui| {
                     ui.push_id("fix-title", |ui| {
                         let said = widgets::wrapped(ui, &head.title, title);
-                        // Read out when it changes.
-                        ui.ctx().accesskit_node_builder(said.id, |node| {
-                            node.set_live(accesskit::Live::Polite)
-                        });
+                        read_out(ui, &said);
                     });
-                    widgets::wrapped(ui, &head.body, muted);
+                    let said = widgets::wrapped(ui, &head.body, muted);
+                    if !head.counts {
+                        read_out(ui, &said);
+                    }
                 },
                 |ui| {
                     for (what, tone, label) in &head.buttons {
@@ -776,18 +832,25 @@ impl AnalyzerApp {
         }
         let stuck = (self.fix.card == CardChange::Stuck).then_some(());
         let kept = match (&view.kept, stuck) {
-            (Some(Kept::Change(change)), _) => {
-                Some((change.shown(), Press::Answer(Answer::Undo), false))
+            (Some(Kept::Changes(changes)), _) => {
+                let note = view.stuck.then(|| tr("This couldn't be put back."));
+                let changes = changes.iter().map(Text::shown).collect();
+                Some((changes, Press::Answer(Answer::Undo), note))
             }
-            (Some(Kept::Card(change)), _) => Some((change.shown(), Press::UndoCard, true)),
-            (None, Some(())) => Some((
-                tr("EternalMonitor uses the other graphics card").into(),
+            (Some(Kept::Card(change)), _) => Some((
+                vec![change.shown()],
                 Press::UndoCard,
-                true,
+                Some(tr("Undo restarts EternalMonitor.")),
+            )),
+            (None, Some(())) => Some((
+                vec![tr("EternalMonitor uses the other graphics card").to_string()],
+                Press::UndoCard,
+                Some(tr("Undo restarts EternalMonitor.")),
             )),
             (None, None) => None,
         };
-        let still = matches!(state, State::Works | State::NeedsYou);
+        let asks = matches!(view.phase, Phase::Ask(_));
+        let still = matches!(state, State::Works | State::NeedsYou) && !asks && !view.stays;
         if kept.is_none() && !still {
             return;
         }
@@ -802,18 +865,22 @@ impl AnalyzerApp {
             ui,
             room,
             |ui| {
-                if let Some((change, undo, restarts)) = kept {
+                if let Some((mut changes, undo, note)) = kept {
+                    let last = changes.pop().unwrap_or_default();
+                    for change in &changes {
+                        let said = widgets::wrapped(ui, change, muted);
+                        widgets::automation_id(&said, change);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
                         let (rect, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
                         icons::paint(ui.painter(), rect.shrink(1.0), Icon::Undo, TEXT_MUTED);
-                        let said = ui.label(muted(&change));
-                        widgets::automation_id(&said, &change);
+                        let said = ui.label(muted(&last));
+                        widgets::automation_id(&said, &last);
                         if widgets::quiet_link(ui, tr("Undo")).clicked() {
                             undone = Some(undo);
                         }
-                        if restarts {
-                            let note = tr("Undo restarts EternalMonitor.");
+                        if let Some(note) = note {
                             let said = ui.label(faint(note));
                             widgets::automation_id(&said, note);
                         }
@@ -834,6 +901,12 @@ impl AnalyzerApp {
     fn pressed(&mut self, ui: &Ui, press: Press, view: &View, client: &ClientSnapshot) {
         match press {
             Press::Leave => self.leave_fix(),
+            Press::Done => {
+                if let Some(session) = &self.fix.session {
+                    session.answer(Answer::Yes);
+                }
+                self.leave_fix();
+            }
             Press::Answer(answer) => {
                 if let Some(session) = &self.fix.session {
                     session.answer(answer);
@@ -867,7 +940,9 @@ impl AnalyzerApp {
             Press::Send => {
                 let report = self.report(view, client);
                 info!("Fix it: the report is handed to the email app");
-                ui.ctx().copy_text(full(&report));
+                // What was read is what goes.
+                let read = self.fix.form.text.as_ref().map(|lines| lines.join("\n"));
+                ui.ctx().copy_text(read.unwrap_or_else(|| full(&report)));
                 feedback_panel::open_email(ui.ctx(), &report.email());
                 self.fix.form.sent = true;
                 self.finish_feedback_ask();
@@ -936,19 +1011,25 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
     }
     // It waits for an answer: nothing goes on meanwhile.
     let asks = matches!(view.phase, Phase::Ask(_));
+    // The question is about the last one, which has to be in sight.
+    let from = if asks {
+        view.lines.len().saturating_sub(IN_SIGHT)
+    } else {
+        0
+    };
     widgets::list_card()
         .inner_margin(Margin::symmetric(16, 0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (at, line) in view.lines.iter().enumerate() {
-                if at > 0 {
+            for (at, line) in view.lines.iter().enumerate().skip(from) {
+                if at > from {
                     widgets::divider(ui);
                 }
                 let shown = widgets::appear(ui, ui.id().with(("line", at)), 0.24);
                 let row = ui
                     .scope(|ui| {
                         ui.set_opacity(shown);
-                        list_line(ui, line, asks);
+                        list_line(ui, line, asks, at + 1 == view.lines.len());
                     })
                     .response;
                 if new && at + 1 == view.lines.len() {
@@ -976,7 +1057,8 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
         });
 }
 
-fn list_line(ui: &mut Ui, line: &Line, asks: bool) {
+/// `newest`: its note may say what to do now.
+fn list_line(ui: &mut Ui, line: &Line, asks: bool, newest: bool) {
     let small = |text: String| RichText::new(text).size(SMALL).color(TEXT_MUTED);
     let result = match &line.result {
         Some((_, result)) => result.shown(),
@@ -1010,13 +1092,22 @@ fn list_line(ui: &mut Ui, line: &Line, asks: bool) {
                 RichText::new(text).size(BODY).color(TEXT)
             });
             if let Some(note) = &line.note {
-                widgets::wrapped(ui, &note.shown(), small);
+                let said = widgets::wrapped(ui, &note.shown(), small);
+                if newest {
+                    read_out(ui, &said);
+                }
             }
         },
         |ui| {
             widgets::wrapped(ui, &result, small);
         },
     );
+}
+
+/// A screen reader says `said` when it comes or changes.
+fn read_out(ui: &Ui, said: &Response) {
+    ui.ctx()
+        .accesskit_node_builder(said.id, |node| node.set_live(accesskit::Live::Polite));
 }
 
 /// A mark, what it is about, and `end`, `width` wide, at the right.
@@ -1128,6 +1219,7 @@ impl AnalyzerApp {
             goal: Some(self.goal(view.problem)),
             problem: view.problem,
             lines: view.lines.clone(),
+            told: view.told.clone(),
             details: feedback_panel::details(self.screen_mode(), client),
             names: self.fix.form.names,
         }

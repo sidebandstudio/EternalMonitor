@@ -4,7 +4,8 @@
 //!
 //! One repair runs at a time, on a thread of its own ([`Session`]). Each
 //! check reads evidence first. A repair says what it changes, makes the
-//! change, proves that it helped, and otherwise takes it back.
+//! change, proves that it helped, and otherwise takes it back. What can't be
+//! taken back, or only with Windows' permission, is shown with its Undo.
 //!
 //! A setting that is only being tried is never saved: it lives in the running
 //! stream alone, and is saved once it helped. An app that ends in the middle
@@ -16,6 +17,7 @@ mod run;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub mod stand_in;
+mod start;
 pub mod stops;
 mod this_pc;
 
@@ -35,6 +37,8 @@ use crate::updates::OlderSide;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::{DeviceState, VddProblem};
 
+pub use start::{before_any_graphics, tries_the_card};
+pub(crate) use this_pc::motion;
 pub use this_pc::ThisPc;
 
 /// What doesn't work.
@@ -91,7 +95,7 @@ pub(crate) fn say(key: &str) -> Text {
 
 impl Text {
     /// The value for `{name}`.
-    fn with(mut self, name: &str, value: impl Into<String>) -> Self {
+    pub(crate) fn with(mut self, name: &str, value: impl Into<String>) -> Self {
         self.values.push((name.into(), value.into()));
         self
     }
@@ -168,6 +172,8 @@ pub enum Ask {
     Permission,
     /// The Microsoft Store opens next.
     Store,
+    /// The connection is weak: whether to try the rest all the same.
+    Connection(Advice),
     /// The app restarts on the other graphics card.
     Card(Card),
 }
@@ -179,11 +185,11 @@ pub struct Card {
     pub name: String,
 }
 
-/// A repair that stays, for the line with Undo.
+/// What is different and stays, for the line with Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kept {
-    /// Put back by the engine.
-    Change(Text),
+    /// Put back by the engine, all of it.
+    Changes(Vec<Text>),
     /// Put back by the window, which restarts the app.
     Card(Text),
 }
@@ -217,6 +223,35 @@ pub struct View {
     pub kept: Option<Kept>,
     /// Windows is changing the firewall, which nothing can interrupt.
     pub finishing: bool,
+    /// It has begun to change something, if only to restart the picture.
+    pub changing: bool,
+    /// The picture was seen to stop, or wasn't there. Only then can a repair
+    /// say that it repaired it.
+    pub froze: bool,
+    /// Something in `kept` couldn't be put back.
+    pub stuck: bool,
+    /// It was stopped, and something stays: the page has to say so.
+    pub stays: bool,
+    /// The last thing it asked the person to do, for the report.
+    pub told: Option<(Text, Text)>,
+}
+
+impl View {
+    fn new(problem: Problem, lines: Vec<Line>, froze: bool) -> Self {
+        Self {
+            problem,
+            phase: Phase::Checking,
+            lines,
+            ahead: Vec::new(),
+            kept: None,
+            finishing: false,
+            changing: false,
+            froze,
+            stuck: false,
+            stays: false,
+            told: None,
+        }
+    }
 }
 
 /// What the person says to the engine.
@@ -236,6 +271,9 @@ pub struct Resume {
     pub problem: Problem,
     pub lines: Vec<Line>,
     pub card: String,
+    /// [`View::froze`].
+    #[serde(default)]
+    pub froze: bool,
     #[serde(default)]
     pub before: Before,
     pub stage: ResumeStage,
@@ -275,8 +313,10 @@ pub enum Stream {
 pub enum Firewall {
     /// Being read, or it can't be.
     Unknown,
+    /// Read, and it isn't certain whether it lets an iPad in.
+    Unsure,
     Open,
-    /// A rule for this app, on the stream's port.
+    /// A rule for this app, or none that lets it in, on the stream's port.
     BlocksApp(u16),
     /// The person's own switch in Windows Security.
     BlocksAll,
@@ -289,13 +329,20 @@ pub enum Mode {
     Tablet,
 }
 
-/// How far the connected iPad got with the stream's pictures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How far the connected iPad got with the stream's pictures, as of its last
+/// report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Motion {
+    /// Which iPad it is.
+    pub ipad: u64,
+    /// The report's number.
+    pub reports: u32,
     /// The stream these counts are for.
     pub stream: u32,
     pub sent: u64,
-    pub shown: u32,
+    pub arrived: u32,
+    /// It decoded at least two of them in the second before.
+    pub decoding: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -329,7 +376,7 @@ pub struct Second {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub stream: Stream,
-    pub port: Option<(String, String)>,
+    pub port: Option<(Text, Text)>,
     pub online: bool,
     pub firewall: Firewall,
     pub mismatch: Option<OlderSide>,
@@ -338,15 +385,16 @@ pub struct Facts {
     /// Apple's service answers.
     pub apple_service: bool,
     pub apple_devices: bool,
-    /// iPads and iPhones on a cable, whether or not the service sees them,
-    /// and those the service sees.
+    /// iPads on a cable, whether or not the service sees them, and those the
+    /// service sees.
     pub cabled: usize,
     pub reachable: usize,
-    pub cabled_ipads: usize,
     pub second: Second,
     pub block: Option<CaptureBlock>,
     pub target_fps: u32,
+    /// The most the stream may use, and what it uses on this connection.
     pub bitrate_bps: u32,
+    pub used_bps: u32,
     /// FFmpeg's name for the encoder in use, empty for none.
     pub encoder: String,
     pub encoder_choice: Option<String>,
@@ -376,8 +424,10 @@ pub enum Setting {
 pub enum Act {
     /// Read the firewall again; [`Facts::firewall`] is unknown until then.
     ReadFirewall,
-    /// The stream once more, and the second screen if it failed.
+    /// The stream once more. A second screen that failed isn't tried again.
     RestartStream,
+    /// The stream once more, and the second screen if it failed.
+    StartSecondScreen,
     OpenStore,
     OpenAppleDevices,
 }
@@ -399,8 +449,10 @@ pub trait Pc: Send {
     fn driver(&mut self) -> Option<DeviceState>;
     /// Another graphics card the stream could run on.
     fn other_card(&mut self) -> Option<Card>;
+    /// The name of the one it runs on.
+    fn card(&mut self) -> Option<String>;
     fn act(&mut self, act: Act);
-    /// Changes the running app, not what is saved.
+    /// Changes the running app, not what is saved. Ok once it is so.
     fn set(&mut self, setting: &Setting) -> Result<(), Refused>;
     /// Saves a setting that stays.
     fn save(&mut self, setting: &Setting);
@@ -425,17 +477,20 @@ pub struct Session {
 
 impl Session {
     /// `agreed`: the button that started this said that Windows will ask, or
-    /// that the Store opens. `after`: the repair before this one, which may
-    /// still be putting something back. `changed` is called after every
-    /// change of the view.
+    /// that the Store opens. `froze`: the iPad's picture stopped in the last
+    /// minute. `after`: the repair before this one, which may still be
+    /// putting something back. `changed` is called after every change of the
+    /// view.
     pub fn start(
         problem: Problem,
         agreed: bool,
+        froze: bool,
         pc: Box<dyn Pc>,
         after: Option<Session>,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        Self::spawn(problem, Vec::new(), after, changed, move |link, answers| {
+        let view = View::new(problem, Vec::new(), froze);
+        Self::spawn(view, after, changed, move |link, answers| {
             run::run(pc, link, answers, agreed)
         })
     }
@@ -450,30 +505,24 @@ impl Session {
             problem,
             lines,
             card,
+            froze,
             stage,
             ..
         } = resume;
-        Self::spawn(problem, lines, None, changed, move |link, answers| {
+        let view = View::new(problem, lines, froze);
+        Self::spawn(view, None, changed, move |link, answers| {
             run::resume(pc, link, answers, card, stage)
         })
     }
 
     fn spawn(
-        problem: Problem,
-        lines: Vec<Line>,
+        view: View,
         after: Option<Session>,
         changed: impl Fn() + Send + Sync + 'static,
         work: impl FnOnce(Arc<Link>, mpsc::Receiver<Answer>) + Send + 'static,
     ) -> Self {
         let link = Arc::new(Link {
-            view: Mutex::new(View {
-                problem,
-                phase: Phase::Checking,
-                lines,
-                ahead: Vec::new(),
-                kept: None,
-                finishing: false,
-            }),
+            view: Mutex::new(view),
             stop: AtomicBool::new(false),
             changed: Box::new(changed),
         });
@@ -482,7 +531,7 @@ impl Session {
             let link = link.clone();
             move || {
                 if let Some(mut before) = after {
-                    before.stop();
+                    before.end();
                     if let Some(thread) = before.thread.take() {
                         let _ = thread.join();
                     }
@@ -511,10 +560,17 @@ impl Session {
         let _ = self.answers.send(answer);
     }
 
-    /// Ends the repair. What it was trying is put back on its thread.
+    /// Ends the repair. What it was trying is put back on its thread. It goes
+    /// on only to say what stays: [`View::stays`].
     pub fn stop(&mut self) {
         self.link.stop.store(true, Ordering::SeqCst);
-        // A repair waiting for an answer hears that none will come.
+        // Wakes one that waits for an answer.
+        self.answer(Answer::No);
+    }
+
+    /// [`Session::stop`], and nobody is there to be told anything.
+    fn end(&mut self) {
+        self.stop();
         self.answers = mpsc::channel().0;
     }
 
@@ -528,7 +584,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.stop();
+        self.end();
     }
 }
 

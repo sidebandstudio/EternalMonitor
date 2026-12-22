@@ -39,7 +39,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 fn start(pc: &StandIn, problem: Problem) -> Session {
-    Session::start(problem, false, pc.boxed(), None, || {})
+    Session::start(problem, false, false, pc.boxed(), None, || {})
 }
 
 /// The steps with how each ended.
@@ -70,6 +70,24 @@ fn no_second_screen() -> Facts {
     facts.second.proven = false;
     facts.second.failure = Some("attach_timeout");
     facts
+}
+
+/// What it says at the end.
+fn title(view: &View) -> String {
+    match &view.phase {
+        Phase::Done { title, .. } => title.english(),
+        Phase::You(advice) => advice.title.english(),
+        phase => format!("{phase:?}"),
+    }
+}
+
+/// What stays, as the line with Undo says it.
+fn kept(view: &View) -> Vec<String> {
+    match &view.kept {
+        Some(Kept::Changes(changes)) => changes.iter().map(Text::english).collect(),
+        Some(Kept::Card(change)) => vec![change.english()],
+        None => Vec::new(),
+    }
 }
 
 fn advice(view: &View) -> &Advice {
@@ -105,7 +123,7 @@ fn a_firewall_block_is_found_announced_fixed_and_undone() {
         ]
     );
     assert_eq!(pc.0.lock().facts.firewall, Firewall::Open);
-    assert!(matches!(view.kept, Some(Kept::Change(_))));
+    assert!(matches!(view.kept, Some(Kept::Changes(_))));
 
     // Undo asks Windows too, so it is announced as well.
     session.answer(Answer::Undo);
@@ -120,7 +138,7 @@ fn a_firewall_block_is_found_announced_fixed_and_undone() {
 #[test]
 fn a_button_that_said_so_leads_straight_to_windows_question() {
     let pc = StandIn::new(blocked());
-    let session = Session::start(Problem::Reach, true, pc.boxed(), None, || {});
+    let session = Session::start(Problem::Reach, true, false, pc.boxed(), None, || {});
     assert!(done(&settled(&session)));
 }
 
@@ -130,7 +148,7 @@ fn when_windows_says_no_nothing_changes() {
     for refused in [Refused::Declined, Refused::Failed] {
         let pc = StandIn::new(blocked());
         pc.0.lock().refuses = Some(refused);
-        let session = Session::start(Problem::Reach, true, pc.boxed(), None, || {});
+        let session = Session::start(Problem::Reach, true, false, pc.boxed(), None, || {});
         let view = settled(&session);
         match refused {
             Refused::Declined => assert!(session.ended()),
@@ -162,6 +180,120 @@ fn a_stream_that_is_off_starts_and_undo_stops_it() {
     assert_eq!(pc.0.lock().facts.stream, Stream::Off);
 }
 
+/// A stream that was off isn't the whole answer: the firewall is looked at
+/// too, and both stay with one Undo.
+#[test]
+fn a_stream_that_starts_is_one_step_not_the_end() {
+    let off = || Facts {
+        stream: Stream::Off,
+        ..blocked()
+    };
+    let pc = StandIn::new(off());
+    let session = Session::start(Problem::Reach, true, false, pc.boxed(), None, || {});
+    let view = settled(&session);
+    assert!(title(&view).contains("Fixed"), "{view:?}");
+    assert_eq!(pc.0.lock().facts.firewall, Firewall::Open);
+    assert_eq!(kept(&view).len(), 2, "{view:?}");
+
+    // No to Windows: the stream is off again.
+    let pc = StandIn::new(off());
+    let session = start(&pc, Problem::Reach);
+    settled(&session);
+    session.answer(Answer::No);
+    wait_until("it goes on", || session.ended());
+    assert_eq!(pc.0.lock().facts.stream, Stream::Off);
+
+    // The person is needed: what was started for it stays, with its Undo.
+    let pc = StandIn::new(Facts {
+        firewall: Firewall::BlocksAll,
+        ..off()
+    });
+    let view = settled(&start(&pc, Problem::Reach));
+    assert_eq!(advice(&view).button, Button::Security);
+    assert_eq!(kept(&view), ["Streaming is on"]);
+}
+
+/// A firewall that can't be read, or judged, is never "nothing is wrong".
+#[test]
+fn what_could_not_be_checked_is_said() {
+    let unsure = Facts {
+        ipad: None,
+        firewall: Firewall::Unsure,
+        ..healthy()
+    };
+    let silent = Facts {
+        firewall: Firewall::Open,
+        ..unsure.clone()
+    };
+    for (facts, reads) in [(unsure, true), (silent, false)] {
+        let pc = StandIn::new(facts);
+        if !reads {
+            pc.0.lock().reads = None;
+        }
+        let view = settled(&start(&pc, Problem::Reach));
+        assert_eq!(advice(&view).button, Button::Security);
+        assert!(title(&view).contains("couldn't check"), "{view:?}");
+        assert_eq!(trail(&view).last(), Some(&(Step::Firewall, Mark::Open)));
+    }
+}
+
+/// The change worked, whatever can be read afterwards: its Undo is there.
+#[test]
+fn a_change_of_the_firewall_keeps_its_undo_when_it_cannot_be_read_again() {
+    let pc = StandIn::new(blocked());
+    let session = start(&pc, Problem::Reach);
+    let asked = settled(&session);
+    pc.0.lock().reads = None;
+    session.answer(Answer::Yes);
+    let view = after(&session, &asked);
+    assert!(matches!(
+        pc.0.lock().set.last(),
+        Some(Setting::Firewall { open: true, .. })
+    ));
+    assert!(title(&view).contains("couldn't check"), "{view:?}");
+    assert_eq!(kept(&view), ["Windows Firewall now allows EternalMonitor"]);
+
+    // Undo isn't called done while that can't be read either.
+    session.answer(Answer::Undo);
+    let asked = after(&session, &view);
+    session.answer(Answer::Yes);
+    let undone = after(&session, &asked);
+    assert!(undone.stuck && undone.kept.is_some(), "{undone:?}");
+    pc.0.lock().reads = Some(Duration::from_millis(300));
+    session.answer(Answer::Undo);
+    let asked = after(&session, &undone);
+    session.answer(Answer::Yes);
+    let undone = after(&session, &asked);
+    assert!(!undone.stuck && undone.kept.is_none(), "{undone:?}");
+    assert!(title(&undone).contains("back how it was"));
+}
+
+/// Stop, right after Yes to Windows: the change can't go back without asking
+/// again, so it is shown.
+#[test]
+fn stop_after_yes_to_windows_says_what_stays() {
+    let pc = StandIn::new(blocked());
+    pc.0.lock().holds = true;
+    let mut session = Session::start(Problem::Reach, true, false, pc.boxed(), None, || {});
+    wait_until("nothing is changed", || {
+        !pc.0.lock().set.is_empty() && !session.view().finishing
+    });
+    session.stop();
+    wait_until("nobody says so", || {
+        session.view().stays && done(&session.view())
+    });
+    let view = session.view();
+    assert_eq!(kept(&view), ["Windows Firewall now allows EternalMonitor"]);
+    pc.0.lock().held = false;
+    pc.0.lock().holds = false;
+    session.answer(Answer::Undo);
+    let asked = after(&session, &view);
+    assert_eq!(asked.phase, Phase::Ask(Ask::Permission));
+    session.answer(Answer::Yes);
+    after(&session, &asked);
+    assert!(matches!(pc.0.lock().facts.firewall, Firewall::BlocksApp(_)));
+}
+
 /// What the person has to do comes as one sentence with the button for it,
 /// and what is certain comes before what is only likely.
 #[test]
@@ -174,7 +306,7 @@ fn what_cannot_be_fixed_from_here_says_what_to_do() {
         (
             Facts {
                 stream: Stream::NoPort,
-                port: Some(("Another program is in the way".into(), "Quit it.".into())),
+                port: Some((say("Another program is in the way"), say("Quit it."))),
                 ..gone()
             },
             Step::Running,
@@ -254,7 +386,6 @@ fn cabled() -> Facts {
     Facts {
         ipad: None,
         cabled: 1,
-        cabled_ipads: 1,
         ..healthy()
     }
 }
@@ -322,6 +453,63 @@ fn a_second_screen_that_starts_the_second_time_changes_no_setting() {
     assert!(world.set.is_empty() && world.saved.is_empty());
 }
 
+/// It works when the iPad shows it, not when the PC has a picture of it.
+#[test]
+fn a_second_screen_that_stays_black_leads_to_the_other_format() {
+    for start_facts in [healthy(), no_second_screen()] {
+        let pc = StandIn::new(start_facts);
+        pc.0.lock().dark = Box::new(|facts| !facts.prefers_hevc);
+        let view = settled(&start(&pc, Problem::SecondScreen));
+        use Mark::{Bad, Good};
+        assert_eq!(
+            trail(&view)[2..],
+            [(Step::StartAgain, Bad), (Step::OtherFormat, Good)]
+        );
+        assert!(title(&view).contains("shows the picture"), "{view:?}");
+    }
+}
+
+/// Nothing moves on it, so only the person can tell.
+#[test]
+fn a_second_screen_nobody_can_judge_is_asked_about() {
+    let pc = StandIn::new(no_second_screen());
+    pc.0.lock().moves = false;
+    let view = settled(&start(&pc, Problem::SecondScreen));
+    assert!(title(&view).contains("right now?"), "{view:?}");
+}
+
+/// The one failure nobody may repeat: the PC's own screen went dark.
+#[test]
+fn a_second_screen_that_turns_the_pcs_own_screen_off_is_never_started_again() {
+    let mut facts = no_second_screen();
+    facts.second.failure = Some("panel_lost_before");
+    for problem in [Problem::Picture, Problem::SecondScreen, Problem::Unsure] {
+        let pc = StandIn::new(facts.clone());
+        {
+            let mut world = pc.0.lock();
+            world.freezes = Box::new(|_| true);
+            world.facts.encoder_choice = Some("libx264".into());
+            world.facts.encoder = "libx264".into();
+        }
+        let view = settled(&start(&pc, problem));
+        assert!(!done(&view), "{view:?}");
+        let world = pc.0.lock();
+        assert!(!world.acts.contains(&Act::StartSecondScreen), "{problem:?}");
+        assert_eq!(world.facts.second.status, VddStatus::Failed);
+    }
+    // It happens in the middle of a repair: no smaller size after that.
+    let pc = StandIn::new(no_second_screen());
+    {
+        let mut world = pc.0.lock();
+        world.starts = Box::new(|_| false);
+        world.fails_with = Some("panel_lost");
+    }
+    let view = settled(&start(&pc, Problem::SecondScreen));
+    assert_eq!(advice(&view).button, Button::Mirror);
+    let world = pc.0.lock();
+    assert!(world.set.is_empty() && world.acts.len() == 1, "{view:?}");
+}
+
 /// The size is saved only once the second screen shows a picture with it.
 #[test]
 fn a_smaller_size_is_kept_when_it_works_and_undone_with_one_click() {
@@ -336,7 +524,9 @@ fn a_smaller_size_is_kept_when_it_works_and_undone_with_one_click() {
     session.answer(Answer::Undo);
     after(&session, &view);
     let own = Setting::Size((2732, 2048));
-    assert_eq!(pc.0.lock().saved, [smaller, own]);
+    let world = pc.0.lock();
+    assert_eq!(world.saved, [smaller, own]);
+    assert_eq!(world.size_on, Some((2732, 2048)), "it starts again with it");
 }
 
 /// Nothing helps: every setting is as it was, and nothing was saved.
@@ -429,13 +619,71 @@ fn a_driver_only_setup_can_repair_is_not_started_again() {
 
 // ── The picture ─────────────────────────────────────────────────────────────
 
+/// The iPad's picture stands still until the stream started again.
+fn until_restarted(facts: &Facts) -> bool {
+    let motion = facts.ipad.as_ref().and_then(|ipad| ipad.motion);
+    motion.is_some_and(|motion| motion.stream == 1)
+}
+
 #[test]
-fn a_picture_that_is_smooth_after_a_restart_needs_nothing_else() {
+fn a_picture_that_stopped_and_goes_on_after_a_restart_is_fixed() {
     let pc = StandIn::new(healthy());
+    pc.0.lock().freezes = Box::new(until_restarted);
     let view = settled(&start(&pc, Problem::Picture));
-    assert!(done(&view), "{view:?}");
+    assert!(title(&view).contains("smooth again"), "{view:?}");
     assert_eq!(trail(&view).last(), Some(&(Step::Restart, Mark::Good)));
     assert!(pc.0.lock().saved.is_empty());
+
+    // Home had seen it stop, though it doesn't at this moment.
+    let pc = StandIn::new(healthy());
+    let session = Session::start(Problem::Picture, false, true, pc.boxed(), None, || {});
+    assert!(title(&settled(&session)).contains("smooth again"));
+}
+
+/// A picture that never stopped wasn't repaired. Lag and wrong colors aren't
+/// measured, so the person says how it is.
+#[test]
+fn a_picture_that_never_stopped_is_not_called_fixed() {
+    let pc = StandIn::new(healthy());
+    let view = settled(&start(&pc, Problem::Picture));
+    assert_eq!(title(&view), "Is the picture right now?");
+}
+
+/// Every picture reaches the iPad and it stays black: neither a restart nor
+/// a lower quality is what helps.
+#[test]
+fn a_black_ipad_leads_to_the_other_format_first() {
+    let pc = StandIn::new(healthy());
+    pc.0.lock().dark = Box::new(|facts| !facts.prefers_hevc);
+    let view = settled(&start(&pc, Problem::Picture));
+    use Mark::Good;
+    assert_eq!(
+        trail(&view)[2..],
+        [(Step::Connection, Good), (Step::OtherFormat, Good)]
+    );
+    assert!(title(&view).contains("shows the picture"), "{view:?}");
+
+    let pc = StandIn::new(healthy());
+    pc.0.lock().dark = Box::new(|_| true);
+    let view = settled(&start(&pc, Problem::Picture));
+    assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
+    let steps: Vec<Step> = trail(&view).into_iter().map(|(step, _)| step).collect();
+    assert!(!steps.contains(&Step::LowerQuality), "{steps:?}");
+    assert!(steps.contains(&Step::Restart), "{steps:?}");
+}
+
+/// An iPad that is gone shows nothing, which says nothing about the repair.
+#[test]
+fn an_ipad_that_leaves_in_the_middle_is_said_and_what_was_tried_goes_back() {
+    let pc = StandIn::new(healthy());
+    pc.0.lock().freezes = Box::new(|_| true);
+    pc.0.lock().leaves = Some(Box::new(|facts| facts.bitrate_bps < 20_000_000));
+    let view = settled(&start(&pc, Problem::Picture));
+    assert!(title(&view).contains("isn't connected"), "{view:?}");
+    assert_eq!(view.lines.last().unwrap().step, Step::LowerQuality);
+    let world = pc.0.lock();
+    assert_eq!(world.facts.bitrate_bps, 20_000_000);
+    assert!(world.saved.is_empty());
 }
 
 /// Lower quality doesn't help and goes back before the next thing is tried;
@@ -467,7 +715,12 @@ fn only_what_helped_stays() {
     session.answer(Answer::StillWrong);
     let view = after(&session, &view);
     assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
-    assert_eq!(pc.0.lock().facts.encoder_choice, None);
+    let world = pc.0.lock();
+    assert_eq!(world.facts.encoder_choice, None);
+    assert_eq!(
+        world.facts.encoder, "h264_nvenc",
+        "the stream started again"
+    );
 }
 
 /// Twice the pictures would share the smaller limit, so both go down, and both
@@ -498,6 +751,55 @@ fn a_lower_quality_takes_twice_the_pictures_with_it() {
     let view = settled(&session);
     assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
     assert_eq!(numbers(&pc), (120, 20_000_000));
+}
+
+/// The connection already holds the stream far below its limit.
+#[test]
+fn a_lower_quality_starts_from_the_number_in_use() {
+    for (used, lower) in [(12_000_000, Some(6_000_000)), (5_000_000, None)] {
+        let pc = StandIn::new(Facts {
+            used_bps: used,
+            ..healthy()
+        });
+        pc.0.lock().freezes = Box::new(|_| true);
+        settled(&start(&pc, Problem::Picture));
+        let world = pc.0.lock();
+        let tried = world.set.iter().find_map(|setting| match setting {
+            Setting::Bitrate(bps) => Some(*bps),
+            _ => None,
+        });
+        assert_eq!(tried, lower);
+        assert_eq!(world.facts.bitrate_bps, 20_000_000);
+    }
+}
+
+/// Only the person can tell whether it helped: nothing is saved before.
+#[test]
+fn what_nobody_saw_help_is_saved_once_the_person_says_so() {
+    let lower = |pc: &StandIn| {
+        let session = start(pc, Problem::Picture);
+        let first = settled(&session);
+        session.answer(Answer::StillWrong);
+        let view = after(&session, &first);
+        assert_eq!(view.lines.last().unwrap().step, Step::LowerQuality);
+        assert_eq!(kept(&view), ["The picture quality is lower now"]);
+        assert!(pc.0.lock().saved.is_empty());
+        session
+    };
+    let pc = StandIn::new(healthy());
+    let mut session = lower(&pc);
+    session.answer(Answer::Yes);
+    session.stop();
+    wait_until("it goes on", || session.ended());
+    assert_eq!(pc.0.lock().saved, [Setting::Bitrate(10_000_000)]);
+    assert_eq!(pc.0.lock().facts.bitrate_bps, 10_000_000);
+
+    let pc = StandIn::new(healthy());
+    let mut session = lower(&pc);
+    session.stop();
+    wait_until("it goes on", || session.ended());
+    assert!(pc.0.lock().saved.is_empty());
+    assert_eq!(pc.0.lock().facts.bitrate_bps, 20_000_000);
 }
 
 /// "It's still not right" goes on with the next thing, not back to the
@@ -541,14 +843,23 @@ fn a_locked_pc_is_not_repaired() {
     assert!(pc.0.lock().acts.is_empty());
 }
 
-/// A weak connection is the answer when nothing on the PC helped.
+/// A weak connection is said before anything is tried, and again when nothing
+/// on the PC helped.
 #[test]
-fn a_weak_connection_is_named_when_nothing_helped() {
+fn a_weak_connection_is_said_first() {
     let mut facts = healthy();
     facts.ipad.as_mut().unwrap().link = Some((10_000, 0, 0, 2_000));
     let pc = StandIn::new(facts);
     pc.0.lock().freezes = Box::new(|_| true);
-    let view = settled(&start(&pc, Problem::Picture));
+    let session = start(&pc, Problem::Picture);
+    let asked = settled(&session);
+    assert!(
+        matches!(&asked.phase, Phase::Ask(Ask::Connection(advice)) if advice.title.english().contains("weak"))
+    );
+    assert!(pc.0.lock().acts.is_empty() && !asked.changing);
+    session.answer(Answer::Yes);
+    let view = after(&session, &asked);
+    assert!(view.changing && view.lines.len() > asked.lines.len());
     assert!(advice(&view).title.english().contains("weak"));
 }
 
@@ -605,6 +916,7 @@ fn restarted(stage: ResumeStage) -> Resume {
             result: None,
         }],
         card: "Test graphics".into(),
+        froze: false,
         before: Default::default(),
         stage,
     }
@@ -631,6 +943,13 @@ fn after_the_restart_it_says_whether_the_card_helped() {
             assert_eq!(view.phase, Phase::PutCardBack);
         }
     }
+    // Windows kept the other card: whatever is seen now says nothing about it.
+    let pc = StandIn::new(healthy());
+    pc.0.lock().runs_on = Some("Other graphics".into());
+    let session = Session::resume(restarted(ResumeStage::Prove), pc.boxed(), || {});
+    let view = settled(&session);
+    assert_eq!(view.phase, Phase::PutCardBack);
+    assert_eq!(trail(&view), [(Step::OtherCard, Mark::Bad)]);
     let session = Session::resume(
         restarted(ResumeStage::Back),
         StandIn::new(healthy()).boxed(),
@@ -641,17 +960,18 @@ fn after_the_restart_it_says_whether_the_card_helped() {
 
 // ── Stopping, and ending in the middle ──────────────────────────────────────
 
-/// Holds the engine while it tries the smaller size.
+/// The engine while it tries the smaller size: time stands still from the
+/// moment it is set.
 fn trying_a_size() -> (StandIn, Session) {
     let pc = StandIn::new(no_second_screen());
-    pc.0.lock().starts = Box::new(|_| false);
-    let session = start(&pc, Problem::SecondScreen);
-    // Time stands still from the moment the size is set.
-    wait_until("the size is never tried", || {
+    {
         let mut world = pc.0.lock();
-        world.held = !world.set.is_empty();
-        world.held || session.ended()
-    });
+        world.starts = Box::new(|_| false);
+        world.holds = true;
+    }
+    let session = start(&pc, Problem::SecondScreen);
+    wait_until("the size is never tried", || !pc.0.lock().set.is_empty());
+    assert_eq!(pc.0.lock().facts.second.size, Some((2048, 1536)));
     (pc, session)
 }
 
@@ -692,20 +1012,43 @@ fn a_repair_that_fails_by_a_bug_puts_everything_back() {
 #[test]
 fn repairs_run_one_after_the_other() {
     let (pc, session) = trying_a_size();
-    {
-        let mut world = pc.0.lock();
-        world.starts = Box::new(|facts| facts.second.size == Some((2732, 2048)));
-        world.held = false;
-    }
+    // Putting the size back takes a while.
+    pc.0.lock().busy = true;
     let next = Session::start(
         Problem::SecondScreen,
+        false,
         false,
         pc.boxed(),
         Some(session),
         || {},
     );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(next.view().lines.is_empty(), "it began: {:?}", next.view());
+    {
+        let mut world = pc.0.lock();
+        world.starts = Box::new(|_| true);
+        (world.held, world.holds, world.busy) = (false, false, false);
+    }
     let view = settled(&next);
     assert_eq!(trail(&view).last(), Some(&(Step::StartAgain, Mark::Good)));
+    assert_eq!(pc.0.lock().size_on, Some((2732, 2048)));
+}
+
+/// Windows doesn't take a setting back: that is named, never passed over.
+#[test]
+fn what_cannot_go_back_is_said() {
+    let pc = StandIn::new(healthy());
+    pc.0.lock().freezes = Box::new(|_| true);
+    pc.0.lock().sticks_once = true;
+    let session = start(&pc, Problem::Picture);
+    let view = settled(&session);
+    assert!(view.stuck, "{view:?}");
+    assert_eq!(kept(&view), ["The picture quality is lower now"]);
+    // It works the next time.
+    session.answer(Answer::Undo);
+    let undone = after(&session, &view);
+    assert!(!undone.stuck && undone.kept.is_none(), "{undone:?}");
+    assert_eq!(pc.0.lock().facts.bitrate_bps, 20_000_000);
 }
 
 // ── Words ───────────────────────────────────────────────────────────────────
