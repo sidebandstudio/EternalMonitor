@@ -40,7 +40,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Connect | Conectar | اتصال | 连接 | कनेक्ट करें | Подключить | 接続 | Conectar | Connecter | Verbinden | 연결 |
 | Disconnect | Desconectar | قطع الاتصال | 断开连接 | डिस्कनेक्ट करें | Отключить | 切断 | Desconectar | Déconnecter | Trennen | 연결 해제 |
 | Pairing code | Código de vinculación | رمز الاقتران | 配对码 | पेयरिंग कोड | Код сопряжения | ペアリングコード | Código de pareamento | Code de jumelage | Kopplungscode | 페어링 코드 |
-| Scan QR code | Escanear código QR | مسح رمز QR | 扫描二维码 | QR कोड स्कैन करें | Сканировать QR-код | QRコードをスキャン | Escanear código QR | Scanner le code QR | QR-Code scannen | QR 코드 스캔 |
+| Scan the code | Escanear el código | مسح الرمز | 扫描二维码 | कोड स्कैन करें | Сканировать код | コードをスキャン | Escanear o código | Scanner le code | Code scannen | 코드 스캔 |
+| Use a cable | Usar un cable | استخدام كابل | 使用线缆 | केबल इस्तेमाल करें | Подключить кабель | ケーブルを使う | Usar um cabo | Utiliser un câble | Kabel verwenden | 케이블 사용 |
 | Find PCs | Buscar PC | البحث عن أجهزة الكمبيوتر | 查找电脑 | PC खोजें | Найти ПК | PCを検索 | Procurar PCs | Rechercher des PC | PCs suchen | PC 찾기 |
 | Settings | Ajustes | الإعدادات | 设置 | सेटिंग्स | Настройки | 設定 | Configurações | Paramètres | Einstellungen | 설정 |
 | Language | Idioma | اللغة | 语言 | भाषा | Язык | 言語 | Idioma | Langue | Sprache | 언어 |
@@ -56,6 +57,28 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Skip | Omitir | تخطٍّ | 跳过 | छोड़ें | Пропустить | スキップ | Pular | Passer | Überspringen | 건너뛰기 |
 | Done | Listo | تم | 完成 | हो गया | Готово | 完了 | Concluído | Terminé | Fertig | 완료 |
 | Download | Descargar | تنزيل | 下载 | डाउनलोड करें | Скачать | ダウンロード | Baixar | Télécharger | Herunterladen | 다운로드 |
+| Cable | cable | كابل | 线缆 | केबल | кабель | ケーブル | cabo | câble | Kabel | 케이블 |
+| Code (the six digits) | código | رمز | 配对码 | कोड | код | コード | código | code | Code | 코드 |
+| Show a new code | Mostrar un código nuevo | عرض رمز جديد | 显示新配对码 | नया कोड दिखाएँ | Показать новый код | 新しいコードを表示 | Mostrar um novo código | Afficher un nouveau code | Neuen Code anzeigen | 새 코드 표시 |
+| Connection | Conexión | الاتصال | 连接 | कनेक्शन | Подключение | 接続 | Conexão | Connexion | Verbindung | 연결 |
+| Cancel | Cancelar | إلغاء | 取消 | रद्द करें | Отменить | キャンセル | Cancelar | Annuler | Abbrechen | 취소 |
+| Try again | Intentar de nuevo | إعادة المحاولة | 重试 | फिर से कोशिश करें | Повторить | 再試行 | Tentar novamente | Réessayer | Erneut versuchen | 다시 시도 |
+| Graphics tablet (mode) | Tableta gráfica | لوح رسم | 数位板 | ग्राफ़िक्स टैबलेट | Планшет | ペンタブレット | Mesa digitalizadora | Tablette graphique | Grafiktablett | 그래픽 태블릿 |
+| Text size | Tamaño del texto | حجم النص | 文字大小 | टेक्स्ट का आकार | Размер текста | 文字サイズ | Tamanho do texto | Taille du texte | Textgröße | 텍스트 크기 |
+| More room | Más espacio | مساحة أكبر | 更多空间 | ज़्यादा जगह | Больше места | 広く使う | Mais espaço | Plus d’espace | Mehr Platz | 더 넓게 |
+| Normal | Normal | عادي | 标准 | मध्यम | Обычный | 標準 | Normal | Normal | Normal | 중간 |
+| Bigger text | Texto más grande | نص أكبر | 更大的文字 | बड़ा टेक्स्ट | Крупнее текст | 大きな文字 | Texto maior | Texte plus grand | Größerer Text | 더 큰 텍스트 |
+| Turn upright | Poner vertical | تدوير رأسيًا | 竖向放置 | खड़ा करें | Вертикально | 縦向きにする | Deixar na vertical | Mettre à la verticale | Hochkant drehen | 세로로 돌리기 |
+| Turn sideways | Poner horizontal | تدوير أفقيًا | 横向放置 | आड़ा करें | Горизонтально | 横向きにする | Deixar na horizontal | Mettre à l’horizontale | Quer drehen | 가로로 돌리기 |
+| Sound on iPad | Sonido en el iPad | الصوت على iPad | 声音在 iPad | आवाज़ iPad पर | Звук на iPad | 音はiPadから | Som no iPad | Son sur l’iPad | Ton am iPad | 소리: iPad |
+| Sound on PC | Sonido en el PC | الصوت على الكمبيوتر | 声音在电脑 | आवाज़ PC पर | Звук на ПК | 音はPCから | Som no PC | Son sur le PC | Ton am PC | 소리: PC |
+| Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
+| Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
+| Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |
+| Mirror my PC (in Get help) | Duplicar mi PC | عكس شاشة الكمبيوتر | 镜像我的电脑 | मेरे PC को मिरर करना | Повторить экран ПК | PC をミラーリング | Espelhar meu PC | Recopier l'écran de mon PC | Meinen PC spiegeln | 내 PC 미러링 |
+| Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
+| Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
+| Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.
