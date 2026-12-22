@@ -696,20 +696,18 @@ impl Run {
         }
         // A change that failed took itself back, and one that worked is
         // whole: Stop never leaves half of it, nor asks Windows again.
-        if answer.is_ok() {
-            if self.read_firewall()? == Firewall::Open {
-                let blocked = Setting::Firewall { port, open: false };
-                self.trying.push((blocked, open));
-                return Ok(Found::Fixed(Fixed {
-                    note: Some(say("It was blocking your iPad")),
-                    change: Some(say("Windows Firewall now allows EternalMonitor")),
-                    ..fixed(
-                        say("Now allowed"),
-                        say("Fixed. Your iPad can reach this PC"),
-                        say("Tap this PC on your iPad to carry on."),
-                    )
-                }));
-            }
+        if answer.is_ok() && self.read_firewall()? == Firewall::Open {
+            let blocked = Setting::Firewall { port, open: false };
+            self.trying.push((blocked, open));
+            return Ok(Found::Fixed(Fixed {
+                note: Some(say("It was blocking your iPad")),
+                change: Some(say("Windows Firewall now allows EternalMonitor")),
+                ..fixed(
+                    say("Now allowed"),
+                    say("Fixed. Your iPad can reach this PC"),
+                    say("Tap this PC on your iPad to carry on."),
+                )
+            }));
         }
         Ok(you(
             "Windows Firewall didn't take the change",

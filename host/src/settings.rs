@@ -562,6 +562,7 @@ mod tests {
     #[test]
     fn an_unknown_option_defaults_only_that_setting_and_keeps_pairing() {
         use crate::encoder::input::EncoderInput;
+        use crate::fix::{Problem, Resume, ResumeStage};
         use crate::gpu_preference::{Preference, SwitchRecord};
         use crate::network::ListenOn;
         use crate::troubleshooting::WindowDrawing;
@@ -582,8 +583,19 @@ mod tests {
                 Preference::HighPerformance,
                 "GPU",
             )),
+            fix_resume: Some(Resume {
+                problem: Problem::Picture,
+                lines: Vec::new(),
+                card: "GPU".into(),
+                before: Default::default(),
+                stage: ResumeStage::Prove,
+            }),
             ..Default::default()
         };
+        // It comes back as it was saved.
+        let text = serde_json::to_string(&saved).unwrap();
+        let read: SettingsFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.fix_resume, saved.fix_resume);
         let check = |field: &str, set_default: fn(&mut SettingsFile)| {
             let mut file = serde_json::to_value(&saved).unwrap();
             *file.pointer_mut(field).unwrap() = "future_option".into();
@@ -612,6 +624,7 @@ mod tests {
             record.preference = Preference::Automatic;
             record.checking = false;
         });
+        check("/fix_resume/stage", |s| s.fix_resume = None);
     }
 
     #[test]

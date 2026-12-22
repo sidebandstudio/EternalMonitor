@@ -331,7 +331,7 @@ fn a_smaller_size_is_kept_when_it_works_and_undone_with_one_click() {
     let view = settled(&session);
     assert!(done(&view), "{view:?}");
     let smaller = Setting::Size((2048, 1536));
-    assert_eq!(pc.0.lock().saved, [smaller.clone()]);
+    assert_eq!(pc.0.lock().saved, std::slice::from_ref(&smaller));
     assert_eq!(trail(&view).last(), Some(&(Step::SmallerSize, Mark::Good)));
     session.answer(Answer::Undo);
     after(&session, &view);
