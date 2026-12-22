@@ -219,27 +219,17 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
 }
 
 #[test]
-fn audio_row_reports_rate_and_keeps_failure_separate_from_video() {
+fn audio_row_names_the_speakers_and_says_when_the_sound_stopped() {
     let mut audio = crate::audio::AudioStats::started("USB Audio Device");
-    audio.kbps = 128.0;
-    audio.packets_per_sec = 50.0;
-
     let (text, color) = audio_summary(&audio, true);
     assert!(text.contains("USB Audio Device"), "{text}");
-    assert!(
-        text.contains("128 kbps") && text.contains("50 packets/s"),
-        "{text}"
-    );
     assert_eq!(color, ACCENT);
 
     audio.stopped("Unavailable");
     audio.error = Some("Output was removed".into());
     let (text, color) = audio_summary(&audio, true);
-    assert!(
-        text.contains("Output was removed") && text.contains("Video continues"),
-        "{text}"
-    );
-    assert!(!text.contains("128 kbps"), "{text}");
+    assert!(!text.contains("USB Audio Device"), "{text}");
+    assert!(!text.contains("Output was removed"), "for the log: {text}");
     assert_eq!(color, WARNING);
 
     audio.error = None;
@@ -260,10 +250,9 @@ fn audio_row_says_why_while_another_app_has_the_output() {
     assert_eq!(color, WARNING);
 
     // Gone once audio is back.
-    let mut audio = crate::audio::AudioStats::started("Speakers");
-    audio.kbps = 128.0;
+    let audio = crate::audio::AudioStats::started("Speakers");
     let (text, color) = audio_summary(&audio, true);
-    assert!(text.starts_with("Speakers"), "{text}");
+    assert!(text.contains("Speakers"), "{text}");
     assert_eq!(color, ACCENT);
 }
 

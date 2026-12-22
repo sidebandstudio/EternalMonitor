@@ -1100,7 +1100,7 @@ impl AnalyzerApp {
 
     fn code_made(&mut self, result: Result<(), getrandom::Error>) -> bool {
         if let Err(error) = &result {
-            self.pairing_error = Some(format!("Could not create a pairing code: {error}"));
+            self.pairing_failed("Could not create a pairing code", error);
         }
         result.is_ok()
     }
@@ -1112,8 +1112,13 @@ impl AnalyzerApp {
                 self.last_ipad = None;
                 self.persist_settings();
             }
-            Err(error) => self.pairing_error = Some(format!("Could not reset pairing: {error}")),
+            Err(error) => self.pairing_failed("Could not reset pairing", &error),
         }
+    }
+
+    fn pairing_failed(&mut self, what: &str, error: &getrandom::Error) {
+        tracing::warn!(%error, "{what}");
+        self.pairing_error = Some(tr("That didn't work. Try again.").to_owned());
     }
 
     fn restart_stream(&mut self) {

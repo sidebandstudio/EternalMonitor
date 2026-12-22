@@ -1096,11 +1096,9 @@ pub(super) fn audio_summary(
     audio: &crate::audio::AudioStats,
     enabled: bool,
 ) -> (String, egui::Color32) {
-    if let Some(error) = &audio.error {
+    if audio.error.is_some() {
         return (
-            format!(
-                "Audio unavailable: {error}. Video continues. Turn PC audio off and on to retry."
-            ),
+            tr("The sound stopped working. Turn PC audio off and on to try again.").into(),
             WARNING,
         );
     }
@@ -1108,18 +1106,13 @@ pub(super) fn audio_summary(
         return (tr("Off. Sound plays on this PC.").to_string(), TEXT_MUTED);
     }
     if audio.status == "Streaming" {
-        let device = if audio.device.is_empty() {
-            "PC audio"
+        let playing = tr("Playing on your iPad");
+        let text = if audio.device.is_empty() {
+            playing.to_owned()
         } else {
-            audio.device.as_str()
+            format!("{playing} · {}", audio.device)
         };
-        return (
-            format!(
-                "{device} · Opus {:.0} kbps · {:.0} packets/s",
-                audio.kbps, audio.packets_per_sec
-            ),
-            ACCENT,
-        );
+        return (text, ACCENT);
     }
     if audio.status == crate::audio::DEVICE_IN_USE_STATUS {
         return (
