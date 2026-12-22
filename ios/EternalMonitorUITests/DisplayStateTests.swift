@@ -5,10 +5,10 @@ final class DisplayStateTests: UITestCase {
     func testTabletAreaBlankAndReturn() {
         let device = XCUIDevice.shared
         let original = device.orientation
-        device.orientation = .portrait
+        rotate(.portrait)
         // XCTest can report .unknown on first launch. Leaving that value
         // set keeps the simulator sideways for the rest of the suite.
-        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        defer { rotate(original.isValidInterfaceOrientation ? original : .portrait) }
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-uiTestProbe", "YES"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
@@ -79,7 +79,7 @@ final class DisplayStateTests: UITestCase {
         wake.tap()
         XCTAssertTrue(area.waitForExistence(timeout: 5))
         capture("tablet-finger")
-        device.orientation = .landscapeLeft
+        rotate(.landscapeLeft)
         let landscape = NSPredicate { view, _ in
             guard let window = view as? XCUIApplication else { return false }
             return window.frame.width > window.frame.height

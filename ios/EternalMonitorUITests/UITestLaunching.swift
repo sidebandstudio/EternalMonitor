@@ -9,6 +9,17 @@ class UITestCase: XCTestCase {
         stopIfRunning(XCUIApplication())
         super.tearDown()
     }
+
+    /// XCUIDevice rotates every simulator but the iPhone Duo, which follows
+    /// only Device Hub's orientation picker.
+    func rotate(_ orientation: UIDeviceOrientation, file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        if EMHingeAvailable() {
+            var error: NSString?
+            XCTAssertTrue(EMSetDeviceOrientation(orientation == .portrait ? "portrait" : "landscape-left", &error),
+                          "Device Hub's orientation event failed: \(error as String? ?? "")", file: file, line: line)
+        }
+    }
 }
 
 extension XCTestCase {

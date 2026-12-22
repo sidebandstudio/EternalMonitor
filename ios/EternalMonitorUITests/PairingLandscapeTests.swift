@@ -8,17 +8,6 @@ final class PairingLandscapeTests: UITestCase {
         super.tearDown()
     }
 
-    /// XCUIDevice rotates every simulator but the iPhone Duo, which follows
-    /// only Device Hub's orientation picker.
-    private func rotate(_ orientation: UIDeviceOrientation, file: StaticString = #filePath, line: UInt = #line) {
-        XCUIDevice.shared.orientation = orientation
-        if EMHingeAvailable() {
-            var error: NSString?
-            XCTAssertTrue(EMSetDeviceOrientation(orientation == .portrait ? "portrait" : "landscape-left", &error),
-                          "Device Hub's orientation event failed: \(error as String? ?? "")", file: file, line: line)
-        }
-    }
-
     /// A rotation that did nothing would test the other orientation's
     /// layout, so the app's window must have turned before any check.
     private func assertTurned(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
