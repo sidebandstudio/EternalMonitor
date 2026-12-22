@@ -338,8 +338,8 @@ fn running_window(show: bool, answers: bool) -> bool {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-        SW_RESTORE, SW_SHOW, WM_NULL,
+        IsWindow, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SMTO_ABORTIFHUNG,
+        SMTO_BLOCK, SW_RESTORE, SW_SHOW, WM_NULL,
     };
 
     struct Search {
@@ -377,10 +377,12 @@ fn running_window(show: bool, answers: bool) -> bool {
                 &String::from_utf16_lossy(&path[..size as usize]),
                 &search.exe,
             );
+        // Windows calls it an answer too when the window goes meanwhile.
         let answers = || {
             let flags = SMTO_BLOCK | SMTO_ABORTIFHUNG;
             let wait = EXIT_STEP.as_millis() as u32;
             SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), flags, wait, None).0 != 0
+                && IsWindow(hwnd).as_bool()
         };
         if !same || (search.answers && !answers()) {
             let _ = CloseHandle(process);

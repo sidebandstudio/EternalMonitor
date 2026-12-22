@@ -111,8 +111,8 @@ fn a_launch_just_before_the_host_is_gone_takes_its_place() {
 }
 
 /// The running host of the next test, in a process of its own: its window
-/// answers for 2 s, then stands still for 2 s, as one does while Windows
-/// reports a crash.
+/// answers until it is told to stand still, as one does while Windows
+/// reports a crash. The test ends it.
 #[test]
 #[ignore = "started by a_launch_shows_a_window_that_answers_and_outwaits_one_that_does_not"]
 fn a_host_that_stops_answering() {
@@ -130,46 +130,57 @@ fn a_host_that_stops_answering() {
         )
     }
     .unwrap();
-    std::fs::write(std::env::var("EM_TEST_READY").unwrap(), "").unwrap();
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(2) {
+    let dir = PathBuf::from(std::env::var("EM_TEST_DIR").unwrap());
+    std::fs::write(dir.join("answers"), "").unwrap();
+    while !dir.join("stop").exists() {
         let mut message = MSG::default();
         while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
             unsafe { DispatchMessageW(&message) };
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(dir.join("stands still"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
 }
 
 #[test]
 fn a_launch_shows_a_window_that_answers_and_outwaits_one_that_does_not() {
     let dir: PathBuf = std::env::temp_dir().join(format!("em-window-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ready = dir.join("ready");
+    let wait_for = |file: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !dir.join(file).exists() {
+            assert!(Instant::now() < deadline, "the first host never {file}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
     // This program is the only one of its kind: the other tests start the
     // real host.
     std::env::set_var("APPDATA", &dir);
     let mut running = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "a_host_that_stops_answering"])
-        .env("EM_TEST_READY", &ready)
+        .env("EM_TEST_DIR", &dir)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready.exists() {
-        assert!(Instant::now() < deadline, "the first host never got ready");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-
+    wait_for("answers");
     let started = Instant::now();
-    assert!(eternal_host::single_instance::acquire(false).is_none());
+    let beside = eternal_host::single_instance::acquire(false);
     let shown_after = started.elapsed();
-    std::thread::sleep(Duration::from_millis(2500).saturating_sub(started.elapsed()));
+
+    std::fs::write(dir.join("stop"), "").unwrap();
+    wait_for("stands still");
+    // Gone soon after this launch first looked at it.
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = running.kill();
+        let _ = running.wait();
+    });
     let next = eternal_host::single_instance::acquire(false);
-    let _ = running.kill();
-    let _ = running.wait();
+    ends.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(shown_after < Duration::from_secs(1), "{shown_after:?}");
+    assert!(beside.is_none(), "the first host was running");
+    // It waits 3 s for one that doesn't answer.
+    assert!(shown_after < Duration::from_secs(3), "{shown_after:?}");
     assert!(next.is_some(), "the first host is gone");
 }
