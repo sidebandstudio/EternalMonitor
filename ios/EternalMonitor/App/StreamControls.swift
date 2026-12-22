@@ -231,7 +231,8 @@ struct StreamControls: View {
         let back: ControlPanel.Action = model.page == .area ? .area : .position
         withAnimation(Motion.fade) { model.page = page }
         guard model.focus != nil else { return }
-        model.focus = page == .tiles ? back : page == .position ? .side(connection.screen.side ?? .right) : .matchDisplay
+        let side = connection.screen.side.flatMap { $0 == .between ? nil : $0 } ?? .right
+        model.focus = page == .tiles ? back : page == .position ? .side(side) : .matchDisplay
     }
 
     private func slide(_ slider: ControlPanel.Slider, _ value: Double) {

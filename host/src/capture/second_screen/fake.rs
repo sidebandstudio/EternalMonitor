@@ -237,7 +237,7 @@ impl Driver for FakeDisplay {
         true
     }
 
-    fn settle(&self, mut display: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool) {
+    fn settle(&self, mut display: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
         let mut undone = false;
         if let Some((settle, mode)) = self.0.settle.lock().as_mut().zip(wanted) {
             let size;
@@ -245,7 +245,7 @@ impl Driver for FakeDisplay {
             *self.0.size.lock() = size;
             (display.width, display.height) = size;
         }
-        (display, undone)
+        (display, undone, false)
     }
 
     fn now(&self) -> Instant {

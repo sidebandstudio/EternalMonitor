@@ -166,6 +166,16 @@ impl ScreenControls {
         })
     }
 
+    /// What `asker` hears when its session ends for a change to `mode`,
+    /// before the window has said so itself.
+    pub(crate) fn changing_to(&self, asker: Asker, mode: u8) -> Option<ScreenState> {
+        self.for_device(asker).map(|now| ScreenState {
+            mode,
+            busy: now.busy | 1 << SCREEN_MODE,
+            ..now
+        })
+    }
+
     /// Waits until [`Self::for_device`] may have changed.
     pub(crate) async fn changed(&self) {
         self.changed.notified().await;

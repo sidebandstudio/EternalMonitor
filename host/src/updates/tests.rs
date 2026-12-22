@@ -1568,7 +1568,8 @@ fn stop_and_update_ends_the_stream_and_hands_over() {
     let sent = session.tick(&StreamSource, false, Instant::now());
     assert!(sent.client_lost);
     assert!(sent.replies.is_empty());
-    let (to, datagram) = sent.goodbye.expect("a goodbye");
+    let goodbye = sent.goodbye.expect("a goodbye");
+    let (to, datagram) = (goodbye.peer, goodbye.bye);
     assert_eq!(to, peer);
     assert!(matches!(
         parse_control(&datagram),

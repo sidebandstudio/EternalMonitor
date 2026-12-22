@@ -61,6 +61,40 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
     }
 
+    /// A screen reader hears that a choice is on its way from the choice.
+    func testAChoiceOnItsWaySaysSo() {
+        let app = launch("second", ["EM_UI_PC_SLOW": "4000"])
+        app.openControls()
+        let bigger = app.buttons["display.text.3"]
+        bigger.tap()
+        wait(bigger, "isSelected == true AND value == %@", "Changing…", timeout: 3)
+        XCTAssertEqual(app.buttons["display.text.1"].value as? String, "More room for windows")
+        wait(bigger, "value == %@", "Bigger and easier to tap", timeout: 10)
+        app.buttons["display.position"].tap()
+        let left = app.buttons["display.side.1"]
+        left.tap()
+        wait(left, "isSelected == true AND value == %@", "Changing…", timeout: 3)
+        wait(left, "isSelected == true AND value == %@", "", timeout: 10)
+    }
+
+    /// Between two monitors it is on no side, says so, and goes to each.
+    func testAnIPadBetweenTwoMonitors() {
+        let app = launch("second", ["EM_UI_PC_SIDE": "5"])
+        app.openControls()
+        wait(app.buttons["display.position"], "value == %@", "Between your monitors")
+        capture("between-tiles", app: app)
+        app.buttons["display.position"].tap()
+        let place = app.staticTexts["display.side"]
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        XCTAssertEqual(place.label, "Between your monitors")
+        for side in 1...4 { XCTAssertFalse(app.buttons["display.side.\(side)"].isSelected) }
+        capture("between-position", app: app)
+        app.buttons["display.side.3"].tap()
+        XCTAssertTrue(app.buttons["display.side.3"].isSelected)
+        app.buttons["display.done"].tap()
+        wait(app.buttons["display.position"], "value == %@", "Above PC")
+    }
+
     /// With the panel closed there is only the picture, until the PC is done.
     func testAChangeOfModeShowsUntilThePCIsDone() {
         let app = launch("mirror", ["EM_UI_PC_SLOW": "4000"])

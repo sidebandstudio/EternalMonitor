@@ -15998,73 +15998,73 @@
         }
       }
     },
-    "Windows is taking its time. Your PC is still working on it." : {
+    "Your PC is still working on it." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستغرق Windows بعض الوقت. ما زال الكمبيوتر يعمل على ذلك."
+            "value" : "ما زال الكمبيوتر يعمل على ذلك."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows braucht etwas Zeit. Dein PC arbeitet noch daran."
+            "value" : "Dein PC arbeitet noch daran."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows is taking its time. Your PC is still working on it."
+            "value" : "Your PC is still working on it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows se está tomando su tiempo. Tu PC sigue trabajando en ello."
+            "value" : "Tu PC sigue trabajando en ello."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows prend son temps. Votre PC y travaille encore."
+            "value" : "Votre PC y travaille encore."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows को थोड़ा समय लग रहा है। आपका PC अब भी इस पर काम कर रहा है।"
+            "value" : "आपका PC अब भी इस पर काम कर रहा है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows の準備に時間がかかっています。PC は作業を続けています。"
+            "value" : "PC は作業を続けています。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows에서 시간이 좀 걸리고 있습니다. PC가 계속 작업 중입니다."
+            "value" : "PC가 계속 작업 중입니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Windows está demorando um pouco. Seu PC ainda está trabalhando nisso."
+            "value" : "Seu PC ainda está trabalhando nisso."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows нужно немного времени. ПК всё ещё работает над этим."
+            "value" : "ПК всё ещё работает над этим."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Windows 需要一点时间。你的电脑仍在处理。"
+            "value" : "你的电脑仍在处理。"
           }
         }
       }
@@ -20041,6 +20041,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的电脑"
+          }
+        }
+      }
+    },
+    "Between your monitors" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بين شاشتَي الكمبيوتر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwischen deinen Monitoren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Between your monitors"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre tus monitores"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre vos écrans"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके मॉनिटरों के बीच"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モニターの間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모니터 사이"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre seus monitores"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Между вашими мониторами"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在显示器之间"
           }
         }
       }

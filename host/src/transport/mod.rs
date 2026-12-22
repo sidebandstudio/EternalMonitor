@@ -45,7 +45,7 @@ use fault::FaultInjector;
 use link::{LinkId, PeerId};
 use pacer::{Deadline, FramePacer, PacingClock};
 use retransmit::RetransmitRing;
-use session::{Actions, ConfigSource, HEARTBEAT_INTERVAL};
+use session::{Actions, ConfigSource, Goodbye, HEARTBEAT_INTERVAL};
 use usb::{LinkEvent, TransportLinks};
 
 /// Monotonic per-process counter stamped into each media header's `stream_epoch`. Every
@@ -1131,22 +1131,27 @@ const GOODBYE_GAP: Duration = Duration::from_millis(5);
 /// returns and the socket closes; the iPad acts on the first. Over USB one
 /// copy is queued for the link's writer, which dropping the link would abort,
 /// so wait for it to be written.
-async fn say_goodbye(links: &TransportLinks, (peer, datagram): (PeerId, Vec<u8>)) {
-    let sent = if peer.link == LinkId::Udp {
-        let mut sent = Ok(());
-        for copy in 0..GOODBYE_COPIES {
-            if copy > 0 {
-                tokio::time::sleep(GOODBYE_GAP).await;
-            }
-            sent = links.send_to(&datagram, peer).await;
-        }
-        sent
+async fn say_goodbye(links: &TransportLinks, Goodbye { peer, state, bye }: Goodbye) {
+    let copies = if peer.link == LinkId::Udp {
+        GOODBYE_COPIES
     } else {
-        match links.send_to(&datagram, peer).await {
-            Ok(()) => links.flush(peer, GOODBYE_FLUSH).await,
-            Err(error) => Err(error),
-        }
+        1
     };
+    let mut sent = Ok(());
+    // Every copy of the state goes before the iPad can hear the first bye.
+    let messages = state.iter().chain([&bye]);
+    for (at, message) in messages
+        .flat_map(|message| std::iter::repeat_n(message, copies))
+        .enumerate()
+    {
+        if at > 0 && peer.link == LinkId::Udp {
+            tokio::time::sleep(GOODBYE_GAP).await;
+        }
+        sent = links.send_to(message, peer).await;
+    }
+    if sent.is_ok() && peer.link != LinkId::Udp {
+        sent = links.flush(peer, GOODBYE_FLUSH).await;
+    }
     match sent {
         Ok(()) => info!(%peer, "Told the iPad its stream ended"),
         Err(error) => warn!(%peer, %error, "Could not tell the iPad its stream ended"),
