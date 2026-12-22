@@ -252,6 +252,7 @@ streaming system test on every pull request.
 | `ETERNAL_INPUT` | Encoder input: `automatic` (default: BGRA for NVIDIA, YUV420 for others), `yuv420`, `auto` or `bgra` |
 | `ETERNAL_MAX_DGRAM` | Media datagram size, 576 to 1400 bytes |
 | `ETERNAL_CAPTURE` | `synthetic` swaps DXGI for a generated test pattern |
+| `ETERNAL_SYNTH_SIZE` | Synthetic capture size as `WxH`, 16x16 to 7680x4320 (default 1280x720) |
 | `ETERNAL_AUDIO` | `synthetic` selects the deterministic audio test source |
 | `ETERNAL_HEADLESS` | `1` runs without the window; Ctrl+C shuts down cleanly |
 | `ETERNAL_ABR` | `0` disables adaptive bitrate |
@@ -259,6 +260,7 @@ streaming system test on every pull request.
 | `ETERNAL_AMF_DIAG` | `1` writes AMF bitstream diagnostics |
 | `ETERNAL_LEGACY_PTS` | `1` restores the old frame-counter timestamps |
 | `ETERNAL_DROP`, `ETERNAL_REORDER`, `ETERNAL_JITTER_MS` | Test only: inject loss, reordering or jitter |
+| `ETERNAL_FORCE_IDR_PERIOD` | Test only: send a keyframe every N frames, to test keyframe bursts |
 | `ETERNAL_USB_DIRECT` | Test only: a TCP endpoint in place of the USB tunnel. Read only by debug builds and builds with the `usb-direct` feature |
 
 </details>
