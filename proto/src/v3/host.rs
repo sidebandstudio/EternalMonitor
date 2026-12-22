@@ -220,6 +220,8 @@ pub enum CloseReason {
     PeerBye,
     /// The host is shutting down.
     Shutdown,
+    /// The host ended it, and tells the iPad why with this BYE.
+    Host(ByeReason),
 }
 
 /// `Debug` shows a delivered body's length, not its bytes.
@@ -1643,8 +1645,9 @@ impl<A: PeerAddr> HostSessions<A> {
 
     /// Ends every session for `dev_id` on the host's own decision (the
     /// caller's liveness rule, or the end of the stream), with the sealed
-    /// BYE `reason` sends: `HostShuttingDown` for [`CloseReason::Shutdown`],
-    /// `Error` for `Revoked`, `Liveness` and `Expired`, none otherwise.
+    /// BYE `reason` sends: its own for [`CloseReason::Host`],
+    /// `HostShuttingDown` for `Shutdown`, `Error` for `Revoked`, `Liveness`
+    /// and `Expired`, none otherwise.
     pub fn end(&mut self, now: Duration, dev_id: &Id16, reason: CloseReason) -> Vec<HostOutput<A>> {
         let mut out = Vec::new();
         self.close(now, dev_id, reason, &mut out);
@@ -1675,6 +1678,7 @@ impl<A: PeerAddr> HostSessions<A> {
         if let Some(mut live) = device.live.take() {
             self.sessions.remove(&live.session_id);
             let bye = match reason {
+                CloseReason::Host(bye) => Some(bye),
                 CloseReason::Shutdown => Some(ByeReason::HostShuttingDown),
                 CloseReason::Revoked | CloseReason::Liveness | CloseReason::Expired => {
                     Some(ByeReason::Error)

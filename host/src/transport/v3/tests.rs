@@ -250,9 +250,13 @@ struct Pad {
 
 impl Pad {
     fn new(port: u16) -> Self {
+        Self::with_features(port, FEATURE_WANTS_INPUT)
+    }
+
+    fn with_features(port: u16, feature_caps: u16) -> Self {
         let hello = HelloPayload {
             listen_port: port,
-            feature_caps: FEATURE_WANTS_INPUT,
+            feature_caps,
             screen_px_w: 2732,
             screen_px_h: 2048,
             device_id: 77,
@@ -1931,4 +1935,126 @@ fn a_store_that_closes_ends_pairing() {
         assert!(rig.receive(pad.addr, fresh.msg1()).is_empty());
         assert!(fresh.read_msg2(&[]).is_err());
     }
+}
+
+/// Any other v2 message the host has for the iPad goes sealed, too.
+#[test]
+fn a_screen_state_reaches_the_ipad_sealed() {
+    let world = world(&[(0x21, 2, None, true, 0)]);
+    let (store, _, _live) = world.open();
+    let start = Instant::now();
+    let (writer, snapshot, _go, _thread) = panicking_writer(&world, 0);
+    drop(store);
+    let shared = runtime_with(writer, snapshot, start);
+    let mut pad = Pad::new(50_000);
+    let from = PeerId::udp(pad.addr);
+    let state = ControlMessage::ScreenState(Default::default());
+    assert!(encode_for_client(&shared, &state, start).is_none());
+
+    let clock = WALL_S * 1_000_000;
+    let key = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let mut to_host: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
+    while let Some(output) = to_host.pop_front() {
+        let ClientOutput::Send(datagram) = output else {
+            continue;
+        };
+        let actions = on_datagram(&shared, from, &datagram, &TestConfig, start).unwrap();
+        for (_, reply) in actions.replies {
+            to_host.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
+        }
+    }
+
+    let (to, datagram) = encode_for_client(&shared, &state, start).expect("connected");
+    assert_eq!(to, from);
+    assert_eq!(datagram[3], eternal_wire::v3::SEALED_TYPE);
+    let body = encode_control(0, 0, &state)[CONTROL_HEADER_SIZE..].to_vec();
+    let delivered = pad.client.handle_datagram(Duration::ZERO, &datagram, clock);
+    assert!(delivered.iter().any(
+        |o| matches!(o, ClientOutput::Deliver { inner_type, body: b, .. }
+            if *inner_type == PacketType::ScreenState as u8 && *b == body)
+    ));
+}
+
+#[test]
+fn a_goodbye_tells_the_ipad_the_hosts_own_reason() {
+    use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
+    connect(&mut rig, &mut pad, 0x21);
+    let at = rig.at();
+    assert!(rig.session.disconnect(at));
+    let sends = rig.tick(false);
+    to_pad(&mut rig, &mut pad, sends);
+    assert!(pad.saw(
+        |o| matches!(o, ClientOutput::Closed { reason: ClientClose::HostBye(reason), .. }
+        if *reason == ByeReason::HostDisconnected as u8)
+    ));
+    assert!(rig.host.table().live_session(&id(0x21)).is_none());
+}
+
+/// While the PC can't serve a client, a v3 one isn't let in either.
+#[test]
+fn no_session_starts_while_the_stream_is_closed_to_clients() {
+    use super::super::session::NotStreaming;
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::new(50_000);
+    rig.session.set_not_streaming(Some(NotStreaming::Stopped));
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(!rig.session.is_active());
+    assert!(pad.saw(|o| matches!(o, ClientOutput::Busy { .. })));
+
+    rig.session.set_not_streaming(None);
+    rig.session.begin_update(false);
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(!rig.session.is_active());
+
+    rig.session.end_update();
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(rig.session.v3_session_id().is_some());
+}
+
+/// The browser viewer encrypts its own links: a browser keeps its v2
+/// session, and hears it as it is.
+#[test]
+fn a_browser_connects_beside_v3_and_an_ipad_waits_its_turn() {
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let browser = PeerId::browser(3);
+    let (header, hello) = eternal_wire::v2::control::parse_control(&v2_hello()).unwrap();
+    let at = rig.at();
+    let actions = rig
+        .session
+        .handle_datagram(browser, &header, hello, 71, &TestConfig, at);
+    assert_eq!(actions.new_target, Some(browser));
+
+    let sends = rig.tick(true);
+    assert!(matches!(
+        eternal_wire::v2::control::parse_control(&sends[0].1),
+        Ok((_, ControlMessage::Heartbeat(_)))
+    ));
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(pad.saw(|o| matches!(o, ClientOutput::Busy { .. })));
+
+    let at = rig.at();
+    assert!(rig.session.disconnect(at));
+    let sends = rig.tick(false);
+    assert!(matches!(
+        eternal_wire::v2::control::parse_control(&sends[0].1),
+        Ok((_, ControlMessage::Bye(ByeReason::UserDisconnect)))
+    ));
+}
+
+/// Sealed, a pointer image chunk is larger than a datagram may be.
+#[test]
+fn the_pointer_stays_in_the_video() {
+    use eternal_wire::v2::control::{FEATURE_DRAWS_POINTER, HOSTCAP_POINTER};
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_DRAWS_POINTER);
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(rig.session.v3_session_id().is_some());
+    assert_eq!(rig.session.pointer_session_id(), None);
+    assert_eq!(rig.host.creds.accept.host_caps & HOSTCAP_POINTER, 0);
 }

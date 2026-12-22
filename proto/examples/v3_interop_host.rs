@@ -111,6 +111,7 @@ fn close_name(reason: CloseReason) -> &'static str {
         CloseReason::Exhausted => "exhausted",
         CloseReason::PeerBye => "peer_bye",
         CloseReason::Shutdown => "shutdown",
+        CloseReason::Host(_) => "host",
     }
 }
 

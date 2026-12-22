@@ -744,7 +744,7 @@ impl V3Host {
                             CloseReason::Superseded => EndReason::Superseded,
                             CloseReason::Revoked => EndReason::Revoked,
                             CloseReason::Liveness => EndReason::Liveness,
-                            CloseReason::Shutdown => EndReason::Shutdown,
+                            CloseReason::Shutdown | CloseReason::Host(_) => EndReason::Shutdown,
                             CloseReason::PeerBye => EndReason::Goodbye(ByeReason::UserDisconnect),
                             CloseReason::Expired | CloseReason::Exhausted => EndReason::Liveness,
                         };
@@ -1080,17 +1080,16 @@ impl V3Host {
             |(to, _): &mut (PeerId, Vec<u8>)| matches!(to.link, LinkId::Browser { .. });
         let browsers = actions.goodbye.take_if(to_browser);
         if let Some((_, goodbye)) = actions.goodbye.take() {
-            if let (Some(streaming), Some((packet_type, session_id, body))) =
-                (self.streaming, split_control(&goodbye))
-            {
-                if packet_type == PacketType::Bye as u8 && session_id == streaming.session_id {
-                    let reason = if body.first() == Some(&(ByeReason::HostShuttingDown as u8)) {
-                        CloseReason::Shutdown
-                    } else {
-                        CloseReason::Liveness
-                    };
+            if let (Some(streaming), Ok((header, ControlMessage::Bye(bye)))) = (
+                self.streaming,
+                eternal_wire::v2::control::parse_control(&goodbye),
+            ) {
+                if header.session_id == streaming.session_id {
                     self.streaming = None;
-                    for output in self.sessions.end(at, &streaming.dev_id, reason) {
+                    let ended = self
+                        .sessions
+                        .end(at, &streaming.dev_id, CloseReason::Host(bye));
+                    for output in ended {
                         if let HostOutput::Send { to, datagram } = output {
                             // Sent like v2's goodbye, a few copies apart.
                             actions.goodbye = Some((to, datagram));
