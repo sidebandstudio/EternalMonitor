@@ -19,6 +19,8 @@ const LONG_END: usize = 16;
 // How old a frame whose end is still arriving can be. The iPad asks for the
 // end one frame period after the first fragment, 33 ms at 30 fps.
 const ARRIVES_WITHIN: Duration = Duration::from_millis(50);
+// How long after a loss the network counts as one that loses fragments.
+const LOSES_FOR: Duration = Duration::from_secs(1);
 
 struct StoredFrame {
     epoch: u32,
@@ -49,12 +51,23 @@ impl StoredFrame {
             && missing.windows(2).all(|pair| pair[0] + 1 == pair[1])
             && (missing.len() >= REQUEST_LIMIT || ends || goes_on)
     }
+
+    /// Whether `missing` has a hole: fragments after it have arrived.
+    fn has_hole(&self, missing: &[u16]) -> bool {
+        missing.windows(2).any(|pair| pair[0] + 1 != pair[1])
+            || missing.len() < REQUEST_LIMIT
+                && missing
+                    .last()
+                    .is_some_and(|last| usize::from(*last) + 1 < self.datagrams.len())
+    }
 }
 
 pub struct RetransmitRing {
     frames: VecDeque<StoredFrame>,
     /// The frame being sent now and its first fragment not sent yet.
     sending: Option<(u32, u32, usize)>,
+    /// When a request last named fragments that later ones had overtaken.
+    lost_at: Option<Instant>,
     bytes: usize,
     frame_limit: usize,
     byte_limit: usize,
@@ -65,6 +78,7 @@ impl Default for RetransmitRing {
         Self {
             frames: VecDeque::new(),
             sending: None,
+            lost_at: None,
             bytes: 0,
             frame_limit: FRAME_LIMIT,
             byte_limit: BYTE_LIMIT,
@@ -122,8 +136,10 @@ impl RetransmitRing {
 
     /// Ignores expired frames, conflicting fragment counts, rate-limited
     /// indices, fragments not sent yet and the first request for those
-    /// [still arriving](StoredFrame::still_arriving). Only byte 4 changes; the
-    /// saved originals are never modified.
+    /// [still arriving](StoredFrame::still_arriving). On a network that loses
+    /// fragments the first request counts too: the iPad may ask only twice,
+    /// and a request or its answer can be lost as well. Only byte 4 changes;
+    /// the saved originals are never modified.
     pub fn resend(
         &mut self,
         epoch: u32,
@@ -150,7 +166,13 @@ impl RetransmitRing {
             }
             _ => frame.datagrams.len(),
         };
-        let still_arriving = frame.still_arriving(missing, now);
+        if frame.has_hole(missing) {
+            self.lost_at = Some(now);
+        }
+        let loses = self
+            .lost_at
+            .is_some_and(|at| now.saturating_duration_since(at) < LOSES_FOR);
+        let still_arriving = !loses && frame.still_arriving(missing, now);
         let mut result = Vec::with_capacity(missing.len().min(REQUEST_LIMIT));
         for &index in missing.iter().take(REQUEST_LIMIT) {
             let index = usize::from(index);
@@ -304,14 +326,17 @@ mod tests {
             "a short end"
         );
         // The rest of a frame, in the requests the iPad makes of it.
-        for (from, to) in [(110, 174), (174, 189)] {
+        let rest = [(110, 174), (174, 200)];
+        let mut ring = RetransmitRing::default();
+        ring.insert(1, 7, frame(1, 7, 200));
+        for (from, to) in rest {
             assert!(
                 ring.resend(1, 7, 200, &row(from, to), now).is_empty(),
                 "{from}"
             );
         }
         let again = now + Duration::from_millis(10);
-        for (from, to) in [(110, 174), (174, 189)] {
+        for (from, to) in rest {
             assert_eq!(
                 ring.resend(1, 7, 200, &row(from, to), again).len(),
                 usize::from(to - from),
@@ -322,6 +347,21 @@ mod tests {
         ring.insert(1, 8, frame(1, 8, 200));
         let late = now + 2 * ARRIVES_WITHIN;
         assert_eq!(ring.resend(1, 8, 200, &row(100, 164), late).len(), 64);
+    }
+
+    #[test]
+    fn on_a_network_that_loses_fragments_the_end_is_repaired_at_once() {
+        let mut ring = RetransmitRing::default();
+        let end: Vec<u16> = (110..174).collect();
+        let now = Instant::now();
+        ring.insert(1, 7, frame(1, 7, 200));
+        assert_eq!(ring.resend(1, 7, 200, &[20], now).len(), 1);
+        assert_eq!(ring.resend(1, 7, 200, &end, now).len(), end.len());
+        // Nothing was lost for a while.
+        let later = now + LOSES_FOR;
+        ring.insert(1, 8, frame(1, 8, 200));
+        ring.frames.back_mut().unwrap().stored_at = later;
+        assert!(ring.resend(1, 8, 200, &end, later).is_empty());
     }
 
     /// Sends one keyframe over Wi-Fi that takes `per_ms` fragments a
