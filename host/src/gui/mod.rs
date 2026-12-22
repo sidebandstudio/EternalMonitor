@@ -668,8 +668,10 @@ impl AnalyzerApp {
                     Some((*ffmpeg).to_string())
                 }
             });
+        let new_ipads_normal_text = self.control.shared.vdd_resolutions.lock().normal_text;
         let pairing = self.control.shared.pairing.lock();
         SettingsFile {
+            new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
             target_fps: self.settings_fps_target,
             max_dgram: self.settings_packet_size as u16,

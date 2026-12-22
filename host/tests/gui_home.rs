@@ -97,6 +97,7 @@ fn second_screen() -> SettingsFile {
     SettingsFile {
         check_for_updates: false,
         capture_display: Some(CAPTURE_VIRTUAL_SENTINEL.into()),
+        new_ipads_normal_text: true,
         ..Default::default()
     }
 }
@@ -112,8 +113,9 @@ fn mirror() -> SettingsFile {
 fn shared() -> SharedControl {
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, TOKEN);
-    let chosen = SettingsFile::load().capture_display;
-    *shared.capture_target.lock() = CaptureTarget::from_setting(chosen.as_deref());
+    let saved = SettingsFile::load();
+    *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
+    shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
     shared.desk.seen(0, vec![pc_screen(0, 1920, 1080)], None);
     shared
 }
@@ -429,9 +431,9 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     );
     eternal_host::capture::second_screen::set_test_second_screen(&shared);
     home.run_steps(4);
-    // Bigger text is the same screen with less on it.
+    // It starts at Normal. Bigger text is the same screen with less on it.
     let size = || eternal_host::capture::vdd_resolution_menu(&shared).unwrap();
-    assert_eq!(size().current, size().sizes[0]);
+    assert_eq!(size().current, size().text_sizes().unwrap()[1]);
     home.get_by_label("Bigger text").click();
     home.run_steps(4);
     assert!(size().saved.0 * 10 < size().sizes[0].0 * 6, "{:?}", size());

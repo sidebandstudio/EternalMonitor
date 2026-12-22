@@ -660,7 +660,7 @@ fn prepare_vdd_settings(
                     if driver_log {
                         logged = "on";
                     }
-                    let choice = shared.vdd_resolutions.lock().choices.chosen(device);
+                    let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
                     *shared.vdd_prepared.lock() = Some(PreparedModes {
                         device,
                         modes: modes.clone(),
@@ -785,18 +785,20 @@ fn turned_modes(
 }
 
 /// The mode the second screen should have now: the connected iPad's latest
-/// choice among the modes written for the driver, or the first of them.
-/// None when this host left the modes to the driver.
-/// Also the connected iPad's saved choice it comes from (none: the panel's
-/// own), which a settle records.
+/// choice, or the size it starts at, among the modes written for the driver,
+/// or the first of them. None when this host left the modes to the driver.
+/// Also the connected iPad's size it comes from (none: the panel's own),
+/// which a settle records.
 pub(crate) fn wanted_vdd(
     shared: &SharedControl,
 ) -> (Option<crate::vdd_settings::VddMode>, Option<(u32, u32)>) {
     // The connected iPad's modes; the written ones when none is connected.
     let prepared = shared.vdd_prepared.lock().as_ref().map(|p| p.modes.clone());
     let connected = connected_vdd_modes(shared);
-    let device = connected.as_ref().map(|(device, _)| *device);
-    let chosen = device.and_then(|device| shared.vdd_resolutions.lock().choices.chosen(device));
+    let chosen = connected.as_ref().and_then(|(device, modes)| {
+        let memory = shared.vdd_resolutions.lock();
+        memory.size_for(*device, modes)
+    });
     let modes = prepared.map(|written| connected.map_or(written, |(_, modes)| modes));
     let wanted = modes.and_then(|modes| crate::vdd_settings::requested_mode(&modes, chosen));
     (wanted, chosen)
@@ -836,6 +838,12 @@ impl ResolutionMenu {
             Click::Choose(clicked)
         }
     }
+
+    /// [`crate::vdd_settings::text_sizes`] among the sizes offered.
+    pub fn text_sizes(&self) -> Option<[(u32, u32); 3]> {
+        let offered = self.sizes.len() - usize::from(self.odd.is_some());
+        crate::vdd_settings::text_sizes(&self.sizes[..offered])
+    }
 }
 
 /// [`ResolutionMenu`] while an iPad is connected. It shows the size the
@@ -845,7 +853,7 @@ impl ResolutionMenu {
 pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
     let (device, modes) = connected_vdd_modes(shared)?;
     let mut sizes = crate::vdd_settings::sizes(&modes);
-    let chosen = shared.vdd_resolutions.lock().choices.chosen(device);
+    let chosen = shared.vdd_resolutions.lock().size_for(device, &modes);
     let requested = crate::vdd_settings::requested_mode(&modes, chosen)?;
     let on = shared.vdd_output.lock().is_some();
     let live = on.then(|| shared.vdd_live.lock().size).flatten();
@@ -943,7 +951,7 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
     };
     {
         let mut memory = shared.vdd_resolutions.lock();
-        if memory.choices.choose(device, &modes, size) {
+        if memory.choose(device, &modes, size) {
             memory.save();
             info!(
                 size = %format!("{}x{}", size.0, size.1),
@@ -2193,7 +2201,7 @@ mod tests {
     /// What `prepare_vdd_settings` writes for the connected iPad.
     pub(super) fn prepare_for_connected(shared: &SharedControl) {
         let (device, modes) = super::connected_vdd_modes(shared).expect("an iPad");
-        let choice = shared.vdd_resolutions.lock().choices.chosen(device);
+        let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
         *shared.vdd_prepared.lock() = Some(super::PreparedModes {
             device,
             modes,
@@ -2300,11 +2308,7 @@ mod tests {
         let start = |saved: Option<(u32, u32)>, at_size| {
             let shared = streaming_second_screen();
             if let Some(saved) = saved {
-                assert!(shared
-                    .vdd_resolutions
-                    .lock()
-                    .choices
-                    .choose(7, &base, saved));
+                assert!(shared.vdd_resolutions.lock().choose(7, &base, saved));
             }
             shared.vdd_live.lock().size = Some(at_size);
             shared
@@ -2371,7 +2375,6 @@ mod tests {
         assert!(shared
             .vdd_resolutions
             .lock()
-            .choices
             .choose(7, &modes, (1700, 1116)));
         let menu = || {
             let menu = super::vdd_resolution_menu(&shared).unwrap();

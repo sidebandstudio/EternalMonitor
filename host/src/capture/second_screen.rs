@@ -5992,11 +5992,7 @@ mod tests {
         // Another iPad with the same panel, and its own choice.
         let (shared, driver) = left_on(None);
         let modes = crate::vdd_settings::modes_for_client(1488, 2266, 60);
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(2, &modes, (1132, 744)));
+        assert!(shared.vdd_resolutions.lock().choose(2, &modes, (1132, 744)));
         connect_ipad(&shared, 2, (1488, 2266));
         attach(&shared, &driver, ATTACH_TIMEOUT);
         assert_eq!(driver.calls(), [Call::Settle]);
@@ -6053,11 +6049,7 @@ mod tests {
         let modes = crate::vdd_settings::modes_for_client(1488, 2266, 60);
         let shared = second_screen_selected();
         for (device, size) in [(1, (1510, 992)), (2, (1132, 744))] {
-            assert!(shared
-                .vdd_resolutions
-                .lock()
-                .choices
-                .choose(device, &modes, size));
+            assert!(shared.vdd_resolutions.lock().choose(device, &modes, size));
         }
         connect_ipad(&shared, 1, (1488, 2266));
         prepare_for_connected(&shared);
@@ -6091,11 +6083,7 @@ mod tests {
         ] {
             let shared = second_screen_selected();
             if let Some(saved) = saved {
-                assert!(shared
-                    .vdd_resolutions
-                    .lock()
-                    .choices
-                    .choose(1, &modes, saved));
+                assert!(shared.vdd_resolutions.lock().choose(1, &modes, saved));
             }
             connect_ipad_at(&shared, 1, (1488, 2266), before);
             prepare_for_connected(&shared);
@@ -6220,11 +6208,7 @@ mod tests {
         let on_sleep = |_| {};
         let (shared, driver) = streaming_for_ipad_1(&on_sleep);
         let modes = crate::vdd_settings::modes_for_client(1488, 2266, 60);
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(2, &modes, (1132, 744)));
+        assert!(shared.vdd_resolutions.lock().choose(2, &modes, (1132, 744)));
         crate::capture::click_vdd_resolution(&shared, (1510, 992));
         disconnect(&shared);
         connect_ipad(&shared, 2, (1488, 2266));
@@ -6248,11 +6232,7 @@ mod tests {
             let shared = second_screen_selected();
             connect_ipad(&shared, 1, (1488, 2266));
             if let Some(saved) = saved {
-                assert!(shared
-                    .vdd_resolutions
-                    .lock()
-                    .choices
-                    .choose(1, &modes, saved));
+                assert!(shared.vdd_resolutions.lock().choose(1, &modes, saved));
             }
             prepare_for_connected(&shared);
             let mut driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
@@ -6760,11 +6740,7 @@ mod tests {
         // iPad 2 with the same panel and its own choice: its mode is set,
         // nothing turned off.
         let (shared, driver) = at_1510();
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(2, &modes, (1132, 744)));
+        assert!(shared.vdd_resolutions.lock().choose(2, &modes, (1132, 744)));
         let calls = driver.calls().len();
         assert_eq!(
             reconnect(&shared, &driver, 2, (1488, 2266)),
@@ -6794,11 +6770,7 @@ mod tests {
             Some((1510, 992)),
             "no click without the iPad"
         );
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(1, &modes, (914, 600)));
+        assert!(shared.vdd_resolutions.lock().choose(1, &modes, (914, 600)));
         connect_ipad(&shared, 1, (1488, 2266));
         note_connected(&shared, driver.now());
         assert_eq!(tick(&shared, &driver), Step::CheckKept);
@@ -7152,11 +7124,7 @@ mod tests {
         shared.second_screen.lock().attaching = false;
         moved_on(&shared);
         let modes = crate::vdd_settings::modes_for_client(1488, 2266, 60);
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(2, &modes, (1132, 744)));
+        assert!(shared.vdd_resolutions.lock().choose(2, &modes, (1132, 744)));
         disconnect(&shared);
         connect_ipad(&shared, 2, (1488, 2266));
         note_connected(&shared, driver.now());
@@ -7259,11 +7227,7 @@ mod tests {
         shared.second_screen.lock().attaching = false;
         moved_on(&shared);
         let modes = crate::vdd_settings::modes_for_client(1488, 2266, 60);
-        assert!(shared
-            .vdd_resolutions
-            .lock()
-            .choices
-            .choose(2, &modes, (1132, 744)));
+        assert!(shared.vdd_resolutions.lock().choose(2, &modes, (1132, 744)));
         disconnect(&shared);
         connect_ipad(&shared, 2, (1488, 2266));
         note_connected(&shared, driver.now());
@@ -7346,7 +7310,6 @@ mod tests {
         assert!(shared
             .vdd_resolutions
             .lock()
-            .choices
             .choose(1, &modes, (1700, 1116)));
         let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         assert_eq!(
@@ -7372,7 +7335,6 @@ mod tests {
         assert!(shared
             .vdd_resolutions
             .lock()
-            .choices
             .choose(1, &modes, (1700, 1116)));
         note_kept_met(&shared);
         assert_eq!(tick(&shared, &driver), Step::CheckKept);

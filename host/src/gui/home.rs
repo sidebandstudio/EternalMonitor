@@ -20,7 +20,6 @@ use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
-use crate::capture::ResolutionMenu;
 use crate::i18n::{tr, trf};
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
@@ -111,26 +110,6 @@ impl Home {
     fn live_for(&self, now: f64) -> f64 {
         self.live.as_ref().map_or(0.0, |live| now - live.since)
     }
-}
-
-/// The three text sizes among the iPad's second screen sizes: its own, with
-/// the most room, then about three quarters and half as wide, the same
-/// shape. None when it offers fewer.
-fn text_sizes(menu: &ResolutionMenu) -> Option<[(u32, u32); 3]> {
-    let own = *menu.sizes.first()?;
-    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
-    let same_shape = || {
-        menu.sizes
-            .iter()
-            .copied()
-            .filter(|&size| Some(size) != menu.odd && (shape(size) / shape(own) - 1.0).abs() < 0.01)
-    };
-    let nearest = |part: f64| {
-        let off = |size: (u32, u32)| (f64::from(size.0) / f64::from(own.0) - part).abs();
-        same_shape().min_by(|a, b| off(*a).total_cmp(&off(*b)))
-    };
-    let sizes = [own, nearest(0.75)?, nearest(0.5)?];
-    (sizes[0] != sizes[1] && sizes[1] != sizes[2] && sizes[0] != sizes[2]).then_some(sizes)
 }
 
 /// Why Mirror leaves bars, from the shapes of both screens.
@@ -692,7 +671,7 @@ impl AnalyzerApp {
                 .then(|| crate::capture::vdd_resolution_menu(&shared))
                 .flatten();
             if let Some((current, sizes)) =
-                menu.and_then(|menu| Some((menu.current, text_sizes(&menu)?)))
+                menu.and_then(|menu| Some((menu.current, menu.text_sizes()?)))
             {
                 let label = tr("Text size");
                 let response = ui.label(RichText::new(label).size(13.0).color(TEXT_MUTED));
@@ -1132,34 +1111,6 @@ mod tests {
         assert!(home.another);
         home.stage(Some((&ipad(8), false)), None, 1.0);
         assert!(!home.another);
-    }
-
-    #[test]
-    fn text_sizes_are_the_ipad_s_own_shape_from_most_room_to_biggest_text() {
-        for (w, h) in [(2420, 1668), (2752, 2064), (2360, 1640), (2266, 1488)] {
-            let sizes = crate::vdd_settings::client_sizes(w, h);
-            let menu = ResolutionMenu {
-                current: sizes[0],
-                saved: sizes[0],
-                odd: None,
-                sizes,
-            };
-            let [own, normal, bigger] = text_sizes(&menu).unwrap();
-            assert_eq!(own, menu.sizes[0]);
-            assert!(own.0 > normal.0 && normal.0 > bigger.0, "{w}x{h}");
-            for size in [normal, bigger] {
-                let same =
-                    f64::from(size.0) * f64::from(own.1) / (f64::from(size.1) * f64::from(own.0));
-                assert!((same - 1.0).abs() < 0.01, "{size:?} of {own:?}");
-            }
-        }
-        let one = ResolutionMenu {
-            sizes: vec![(1024, 768)],
-            current: (1024, 768),
-            saved: (1024, 768),
-            odd: None,
-        };
-        assert_eq!(text_sizes(&one), None);
     }
 
     #[test]
