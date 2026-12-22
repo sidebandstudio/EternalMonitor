@@ -166,11 +166,15 @@ impl StatsSnapshot {
 }
 
 impl StatsSnapshot {
-    /// This PC has an address iPads can reach: `detect_local_ip` says
-    /// "unknown:<port>" when no network adapter is up.
     fn online(&self) -> bool {
-        !self.listen_addr.is_empty() && !self.listen_addr.starts_with("unknown")
+        has_address(&self.listen_addr)
     }
+}
+
+/// This PC has an address iPads can reach: `detect_local_ip` says
+/// "unknown:<port>" when no network adapter is up.
+pub(crate) fn has_address(listen_addr: &str) -> bool {
+    !listen_addr.is_empty() && !listen_addr.starts_with("unknown")
 }
 
 /// The connected iPad, if any, read once per frame.
@@ -1831,7 +1835,12 @@ fn friendly_codec(name: &str) -> String {
 /// One word for how well the stream is getting through, from one interval
 /// of the iPad's reports: fragments received, repaired and lost, and the
 /// round-trip time.
-fn connection_quality(received: u32, repaired: u32, lost: u32, rtt_ms_x10: u16) -> &'static str {
+pub(crate) fn connection_quality(
+    received: u32,
+    repaired: u32,
+    lost: u32,
+    rtt_ms_x10: u16,
+) -> &'static str {
     let total = f64::from(received) + f64::from(repaired) + f64::from(lost);
     if total == 0.0 {
         return "Measuring";
@@ -1898,7 +1907,7 @@ impl QualityMeter {
 }
 
 /// Opens a page of Windows' own settings, by its address.
-fn open_windows_page(page: &str) {
+pub(crate) fn open_windows_page(page: &str) {
     #[cfg(windows)]
     if let Err(error) = std::process::Command::new("explorer.exe").arg(page).spawn() {
         warn!(%error, page, "Could not open Windows settings");

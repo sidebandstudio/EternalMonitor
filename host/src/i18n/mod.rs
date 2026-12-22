@@ -305,7 +305,7 @@ pub fn begin_pass() {
 
 /// [`tr`] with `{name}` placeholders filled in. In Arabic each value is
 /// isolated, so a device name or a number keeps its own order.
-pub fn trf(key: &'static str, args: &[(&str, &str)]) -> String {
+pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let lang = active();
     let mut text = match lang {
         Lang::En => key.to_string(),
