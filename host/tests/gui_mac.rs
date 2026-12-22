@@ -615,7 +615,7 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         let shared = shared();
         *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
         let mut home = window(&shared, SMALLEST);
-        let mut fits = |home: &mut Harness<'_, AnalyzerApp>, state: &str| {
+        let fits = |home: &mut Harness<'_, AnalyzerApp>, state: &str| {
             home.run_steps(6);
             nothing_is_covered(home, SMALLEST.x, &format!("{code}, {state}"));
             if [Lang::De, Lang::Ar].contains(&lang) {
