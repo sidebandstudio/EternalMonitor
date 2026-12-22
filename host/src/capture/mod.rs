@@ -652,11 +652,7 @@ fn prepare_vdd_settings(
                     if driver_log {
                         logged = "on";
                     }
-                    info!(
-                        modes = ?shared.vdd_prepared.lock().as_ref().map(|written| &written.modes),
-                        requested = ?wanted_vdd(shared),
-                        "Wrote virtual display mode list for the connected client"
-                    );
+                    log_written_modes(shared);
                 }
                 Err(error) => warn!(
                     %error,
@@ -713,6 +709,21 @@ fn prepare_vdd_settings(
         settings,
         cursor,
     }
+}
+
+/// The modes just written, for the log. The lock is let go first:
+/// [`wanted_vdd`] takes it too, and a thread that holds it would wait for
+/// itself.
+#[cfg(any(windows, test))]
+fn log_written_modes(shared: &SharedControl) {
+    let prepared = shared.vdd_prepared.lock().clone();
+    let modes = prepared.map(|written| written.modes);
+    let requested = wanted_vdd(shared);
+    info!(
+        ?modes,
+        ?requested,
+        "Wrote virtual display mode list for the connected client"
+    );
 }
 
 /// Write the connected iPad's modes for the driver, every size both ways up,
@@ -2269,6 +2280,8 @@ mod tests {
                 connect_ipad(&shared, 7, (1488, 2266));
             }
             super::write_modes(&shared, &path, &record, true, None, false).unwrap();
+            super::log_written_modes(&shared);
+            assert!(shared.vdd_prepared.try_lock().is_some());
             let file = std::fs::read_to_string(&path).unwrap();
             let numbers = |tag: &str| {
                 let tag = format!("<{tag}>");
