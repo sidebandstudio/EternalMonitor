@@ -28,9 +28,6 @@ mod mac_message;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_screen;
 #[cfg(target_os = "macos")]
-#[cfg(feature = "test-hooks")]
-pub use mac_screen::SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF;
-#[cfg(target_os = "macos")]
 pub(crate) use mac_screen::{
     device_on_second_screen, placing_second_screen, put_device, try_second_screen_again,
 };
@@ -38,6 +35,11 @@ pub(crate) use mac_screen::{
 pub use mac_screen::{
     release_at_quit as release_second_screen_at_quit, second_screen_switched,
     second_screen_switched_off, stream_stopped,
+};
+#[cfg(target_os = "macos")]
+#[cfg(feature = "test-hooks")]
+pub use mac_screen::{
+    SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF, TRIED_AGAIN as SECOND_SCREEN_TRIED_AGAIN,
 };
 pub mod listing;
 pub mod pointer;

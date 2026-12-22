@@ -370,15 +370,16 @@ pub(crate) fn find_bounded<T: Send + 'static>(
 }
 
 /// The display a stream starts on, and ScreenCaptureKit's description of
-/// it, once there is someone to capture for; `None` if `stopping` says so
-/// first. A display that is not found in time is handed back to `choice`,
-/// which picks another (the main display) or gives up; giving up fails
-/// the stage, after heartbeats all the way.
+/// it, once there is someone to capture for (`nobody` runs until then);
+/// `None` if `stopping` says so first. A display that is not found in time
+/// is handed back to `choice`, which picks another (the main display) or
+/// gives up; giving up fails the stage, after heartbeats all the way.
 pub(crate) fn resolve_start<T: Send + 'static>(
     choice: &mut dyn DisplayChoice,
     worker: &mut Worker<Snapshot<T>>,
     limit: Duration,
     heartbeat: &mut dyn FnMut(),
+    nobody: &mut dyn FnMut(),
     stopping: &dyn Fn() -> bool,
 ) -> Result<Option<(u32, T)>, CaptureFailure> {
     loop {
@@ -387,6 +388,7 @@ pub(crate) fn resolve_start<T: Send + 'static>(
         }
         let Some(display_id) = choice.display(Instant::now()) else {
             heartbeat();
+            nobody();
             std::thread::sleep(HEARTBEAT_SLICE);
             continue;
         };
@@ -1103,6 +1105,7 @@ mod tests {
                 last = now;
                 crate::capture::idle_heartbeat(shared, crate::clock::host_now_us() / 1000);
             },
+            &mut || {},
             &|| false,
         )
         .map(|started| started.expect("it never stops"));
@@ -1189,6 +1192,7 @@ mod tests {
                 &mut worker,
                 STARTUP_WAIT,
                 &mut || beats += 1,
+                &mut || {},
                 stopping,
             )
         };

@@ -146,6 +146,9 @@ const BACKOFF_BASE: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const STORM_WINDOW: Duration = Duration::from_secs(60);
 const STORM_LIMIT: usize = 6;
+/// The pause between tries on a Mac once the storm brake gave up on a stream
+/// a device was watching.
+const SLOW_RETRY: Duration = Duration::from_secs(60);
 
 /// The supervisor looks at the stage heartbeats every 250 ms. A longer gap
 /// between two looks means this process did not run in between: the PC
@@ -250,6 +253,12 @@ pub struct Machine {
     watched_ms: Option<u64>,
     /// When the watchdog last found such a gap, during [`WAKE_GRACE_MS`].
     woke_ms: Option<u64>,
+    /// On a Mac: a device was there since the stream last ran well. A video
+    /// encoder that is stuck for a minute comes back by itself there, so the
+    /// storm brake then slows the tries down instead of ending them.
+    device_waits: bool,
+    /// The storm brake has slowed them down.
+    slow: bool,
 }
 
 impl Machine {
@@ -262,7 +271,21 @@ impl Machine {
             attempt: 0,
             watched_ms: None,
             woke_ms: None,
+            device_waits: false,
+            slow: false,
         }
+    }
+
+    /// A device is connected to this Mac.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn a_device_waits(&mut self) {
+        self.device_waits = true;
+    }
+
+    /// Between two of the slow tries.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn waits_a_minute(&self) -> bool {
+        self.slow && matches!(self.state, SupervisorState::BackingOff { .. })
     }
 
     pub fn on_command(&mut self, command: &SupervisorCommand) -> Effect {
@@ -278,8 +301,7 @@ impl Machine {
                 SupervisorState::Running { .. }
                 | SupervisorState::BackingOff { .. }
                 | SupervisorState::WaitingForPort { .. } => {
-                    self.attempt = 0;
-                    self.restarts.clear();
+                    self.reset_restart_budget();
                     Effect::Restart
                 }
                 _ => Effect::None,
@@ -361,6 +383,8 @@ impl Machine {
     fn reset_restart_budget(&mut self) {
         self.attempt = 0;
         self.restarts.clear();
+        self.device_waits = false;
+        self.slow = false;
     }
 
     /// A stage from the LIVE generation ended.
@@ -418,6 +442,18 @@ impl Machine {
     fn auto_restart(&mut self, stage: Stage, reason: &str, now: Instant) -> Effect {
         self.restarts
             .retain(|at| now.duration_since(*at) < STORM_WINDOW);
+        self.slow |= self.device_waits && self.restarts.len() >= STORM_LIMIT;
+        if self.slow {
+            warn!(
+                ?stage,
+                reason, "Still failing with a device connected; trying again in a minute"
+            );
+            self.state = SupervisorState::BackingOff {
+                until: now + SLOW_RETRY,
+                attempt: self.attempt,
+            };
+            return Effect::StopPipeline;
+        }
         if self.restarts.len() >= STORM_LIMIT {
             let message = format!(
                 "{stage:?} failed repeatedly ({} restarts in {}s): {reason}",
@@ -474,6 +510,8 @@ impl Machine {
     /// A successful stretch of running clears the failure budget.
     pub fn note_healthy(&mut self) {
         self.attempt = 0;
+        self.device_waits = false;
+        self.slow = false;
     }
 }
 
@@ -556,7 +594,13 @@ pub fn run(
         transport_watch.check_and_log(&shared.transport_beat, crate::clock::host_now_us() / 1000);
 
         #[cfg(target_os = "macos")]
-        speed.follow(shared.client_connected());
+        {
+            let connected = shared.client_connected();
+            speed.follow(connected);
+            if shared.this_mac && connected {
+                machine.a_device_waits();
+            }
+        }
 
         // A minute of health clears the storm budget.
         if matches!(machine.state, SupervisorState::Running { .. })
@@ -706,6 +750,10 @@ fn settle(
     if !matches!(machine.state, SupervisorState::Running { .. }) {
         PIPELINE_STATS.lock().stream_status = Some(StreamStatus::from(&machine.state));
     }
+    #[cfg(target_os = "macos")]
+    shared
+        .waits_a_minute
+        .store(machine.waits_a_minute(), Ordering::SeqCst);
     if !standby_answers(&machine.state) {
         if let Some(standby) = standby.take() {
             standby.stop();
@@ -1984,6 +2032,80 @@ mod tests {
             assert_eq!(machine.on_command(&SupervisorCommand::Start), Effect::Start);
             machine.note_started(generation + 1);
         }
+    }
+
+    /// An encoder that is silent for the first `stuck` seconds, with a
+    /// watchdog that notices after 3.25 s: when each try began.
+    fn tries_with_a_stuck_encoder(machine: &mut Machine, stuck: f64, until: f64) -> Vec<f64> {
+        let t0 = Instant::now();
+        let (mut at, mut generation, mut tries) = (0.0, 1, Vec::new());
+        while at < until && at < stuck {
+            at += 3.25;
+            machine.on_wedged("encoder silent", t0 + Duration::from_secs_f64(at));
+            let SupervisorState::BackingOff { until, .. } = machine.state else {
+                break;
+            };
+            assert_eq!(
+                machine.on_tick(until - Duration::from_millis(1)),
+                Effect::None
+            );
+            assert_eq!(machine.on_tick(until), Effect::Start);
+            at = (until - t0).as_secs_f64();
+            tries.push(at);
+            generation += 1;
+            machine.note_started(generation);
+        }
+        tries
+    }
+
+    /// A Mac's encoder can be stuck for longer than the storm brake waits.
+    #[test]
+    fn a_mac_with_a_device_connected_tries_again_every_minute() {
+        let mut machine = Machine::new(1);
+        machine.a_device_waits();
+        let tries = tries_with_a_stuck_encoder(&mut machine, 600.0, 600.0);
+        let pauses: Vec<_> = tries.windows(2).map(|w| (w[1] - w[0]).round()).collect();
+        let (quick, slow) = pauses.split_at(STORM_LIMIT - 1);
+        assert!(quick.iter().all(|pause| *pause < 35.0), "{pauses:?}");
+        assert!(
+            slow.len() > 6 && slow.iter().all(|p| *p == 63.0),
+            "{pauses:?}"
+        );
+
+        // The next failure is as slow, until it ran well for a minute.
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(machine.waits_a_minute());
+        machine.note_started(90);
+        assert!(!machine.waits_a_minute(), "it is trying");
+        machine.note_healthy();
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(!machine.waits_a_minute());
+
+        // Try again in the window starts over, and Stop ends it.
+        let mut machine = Machine::new(1);
+        machine.a_device_waits();
+        tries_with_a_stuck_encoder(&mut machine, 200.0, 200.0);
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(machine.waits_a_minute());
+        assert_eq!(
+            machine.on_command(&SupervisorCommand::Restart),
+            Effect::Restart
+        );
+        machine.note_started(91);
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(!machine.waits_a_minute());
+        machine.on_command(&SupervisorCommand::Stop);
+        assert_eq!(machine.state, SupervisorState::Stopped);
+    }
+
+    /// A PC, and a Mac nobody is connected to, give up as before.
+    #[test]
+    fn without_a_waiting_device_the_storm_brake_gives_up() {
+        let mut machine = Machine::new(1);
+        let tries = tries_with_a_stuck_encoder(&mut machine, 600.0, 600.0);
+        assert_eq!(tries.len(), STORM_LIMIT);
+        assert!(matches!(machine.state, SupervisorState::Failed { .. }));
+        assert!(!machine.waits_a_minute());
     }
 
     #[test]

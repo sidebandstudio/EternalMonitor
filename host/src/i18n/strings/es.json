@@ -280,5 +280,8 @@
   "You stopped sharing this Mac's screen": "Dejaste de compartir la pantalla de esta Mac",
   "Your device can't find this Mac on the network": "Tu dispositivo no encuentra esta Mac en la red",
   "macOS is changing the display": "macOS está cambiando la pantalla",
-  "macOS shares the screen once the app has been opened again.": "macOS comparte la pantalla cuando la app se vuelve a abrir."
+  "macOS shares the screen once the app has been opened again.": "macOS comparte la pantalla cuando la app se vuelve a abrir.",
+  "The picture keeps stopping": "La imagen se detiene una y otra vez",
+  "EternalMonitor tries again every minute. If that doesn't help, restart this Mac.": "EternalMonitor lo intenta de nuevo cada minuto. Si no funciona, reinicia este Mac.",
+  "This is taking longer than usual. If the picture doesn't come back, open EternalMonitor again.": "Está tardando más de lo normal. Si la imagen no vuelve, abre EternalMonitor de nuevo."
 }

@@ -280,5 +280,8 @@
   "You stopped sharing this Mac's screen": "Вы остановили показ экрана этого Mac",
   "Your device can't find this Mac on the network": "Ваше устройство не находит этот Mac в сети",
   "macOS is changing the display": "macOS меняет настройки дисплея",
-  "macOS shares the screen once the app has been opened again.": "macOS даст доступ к экрану, когда приложение откроется снова."
+  "macOS shares the screen once the app has been opened again.": "macOS даст доступ к экрану, когда приложение откроется снова.",
+  "The picture keeps stopping": "Изображение постоянно останавливается",
+  "EternalMonitor tries again every minute. If that doesn't help, restart this Mac.": "EternalMonitor пробует снова каждую минуту. Если это не поможет, перезагрузите этот Mac.",
+  "This is taking longer than usual. If the picture doesn't come back, open EternalMonitor again.": "Это занимает больше времени, чем обычно. Если изображение не вернётся, откройте EternalMonitor снова."
 }

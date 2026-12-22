@@ -368,15 +368,28 @@ pub fn run_capture_loop(
     frame_number: &mut u64,
     choice: &mut dyn DisplayChoice,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let publisher = Publisher::new(&shared, generation);
-    let empty = Arc::new(Vec::new());
     // ScreenCaptureKit's display list is fetched off this thread; one
     // answer describes every display, the main one included.
-    let mut content = Worker::spawn("display-lookup", |_| shareable_displays());
+    let content = Worker::spawn("display-lookup", |_| shareable_displays());
+    let publisher = Publisher::new(&shared, generation);
+    capture_from(content, slot, publisher, frame_number, choice)
+}
+
+/// [`run_capture_loop`] on the displays `content` lists.
+pub(crate) fn capture_from(
+    mut content: Worker<Snapshot<Sendable<Retained<SCDisplay>>>>,
+    slot: &FrameSlot,
+    publisher: Publisher,
+    frame_number: &mut u64,
+    choice: &mut dyn DisplayChoice,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (shared, generation) = (publisher.shared, publisher.generation);
+    let empty = Arc::new(Vec::new());
     let keep_alive_shared = shared.clone();
     let mut keep_alive =
         move || idle_heartbeat(&keep_alive_shared, crate::clock::host_now_us() / 1000);
-    let stopping = || crate::capture::stopping(&shared, generation);
+    let mut nobody = || crate::capture::mac_screen::nobody_to_capture_for(publisher);
+    let stopping = || crate::capture::stopping(shared, generation);
     let error = |failure: CaptureFailure| failure.into_error(crate::capture::mac_screen::away());
     'stream: loop {
         let started = resolve_start(
@@ -384,6 +397,7 @@ pub fn run_capture_loop(
             &mut content,
             STARTUP_WAIT,
             &mut keep_alive,
+            &mut nobody,
             &stopping,
         );
         let Some((display_id, display)) = started.map_err(error)? else {
@@ -450,7 +464,7 @@ pub fn run_capture_loop(
             }
             was_watching = watching;
             if !watching {
-                idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+                idle_heartbeat(shared, crate::clock::host_now_us() / 1000);
             }
             let now = Instant::now();
             let wait = pacing

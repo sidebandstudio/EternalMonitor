@@ -280,5 +280,8 @@
   "You stopped sharing this Mac's screen": "이 Mac의 화면 공유를 중지했습니다",
   "Your device can't find this Mac on the network": "기기가 네트워크에서 이 Mac을 찾을 수 없습니다",
   "macOS is changing the display": "macOS가 디스플레이를 변경하는 중입니다",
-  "macOS shares the screen once the app has been opened again.": "앱을 다시 열면 macOS가 화면을 공유합니다."
+  "macOS shares the screen once the app has been opened again.": "앱을 다시 열면 macOS가 화면을 공유합니다.",
+  "The picture keeps stopping": "화면이 계속 멈춥니다",
+  "EternalMonitor tries again every minute. If that doesn't help, restart this Mac.": "EternalMonitor가 1분마다 다시 시도합니다. 그래도 안 되면 이 Mac을 재시동하세요.",
+  "This is taking longer than usual. If the picture doesn't come back, open EternalMonitor again.": "평소보다 오래 걸리고 있습니다. 화면이 돌아오지 않으면 EternalMonitor를 다시 여세요."
 }

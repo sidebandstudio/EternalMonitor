@@ -24,7 +24,9 @@ use std::time::{Duration, Instant, SystemTime};
 use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID, CGPreflightScreenCaptureAccess};
 use tracing::{info, warn};
 
-use super::recovery::{note_capture_blocked, CaptureBlock, CaptureUnavailable};
+use super::recovery::{
+    note_capture_blocked, note_capture_resumed, CaptureBlock, CaptureUnavailable,
+};
 use super::sck::{
     CaptureFailure, DisplayChoice, StoppedByUser, Worker, HEARTBEAT_SLICE, LIST_POLL,
 };
@@ -204,8 +206,14 @@ pub(crate) fn put_device(shared: &SharedControl, side: crate::arrangement::Side)
     }
 }
 
+/// How often the window asked for that.
+#[cfg(feature = "test-hooks")]
+pub static TRIED_AGAIN: AtomicU64 = AtomicU64::new(0);
+
 /// The user wants a second screen that couldn't be made tried again.
 pub(crate) fn try_second_screen_again(shared: &SharedControl) {
+    #[cfg(feature = "test-hooks")]
+    TRIED_AGAIN.fetch_add(1, Ordering::SeqCst);
     if let Some(Some(owner)) = OWNER.get() {
         let mut status = shared.mac_second_screen.lock();
         if let SecondScreenStatus::Unavailable(why) = &*status {
@@ -630,11 +638,24 @@ fn until_allowed(
 /// Why this Mac's screen can't be captured just now, when macOS says so: the
 /// screen is locked or shows another user, or no display is on.
 pub(super) fn away() -> Option<CaptureBlock> {
+    #[cfg(test)]
+    if let Some(told) = tests::AWAY.get() {
+        return told;
+    }
     if crate::input::mac::cg::screen_locked() {
         return Some(CaptureBlock::SecureDesktop);
     }
     let main = CGMainDisplayID();
     (main == 0 || CGDisplayIsAsleep(main)).then_some(CaptureBlock::NoDisplay)
+}
+
+/// With nobody connected, no new picture shows that a pause is over: what
+/// macOS says does.
+pub(super) fn nobody_to_capture_for(publisher: Publisher) {
+    let paused = publisher.shared.capture_block.lock().is_some();
+    if paused && away().is_none() {
+        note_capture_resumed(publisher);
+    }
 }
 
 fn capture_this_mac(
@@ -688,6 +709,12 @@ pub(crate) mod tests {
     use std::sync::{mpsc, Arc};
 
     pub(crate) const MAIN: u32 = 1;
+
+    thread_local! {
+        /// What macOS says of the screen in this test ([`away`]).
+        pub(super) static AWAY: std::cell::Cell<Option<Option<CaptureBlock>>> =
+            const { std::cell::Cell::new(None) };
+    }
 
     impl Targets<'_> {
         /// Waits for every answer, however busy the machine is.
@@ -1925,5 +1952,77 @@ pub(crate) mod tests {
         );
         // The main display missing is a real failure.
         assert!(!targets.not_listed(MAIN, now));
+    }
+
+    /// Capture asks macOS about the screen whenever it fails: while the Mac
+    /// is locked that is a pause, not a fault.
+    #[test]
+    fn a_failure_while_the_mac_is_locked_is_a_pause() {
+        let shared = SharedControl::new(0, 15_000_000);
+        connect(&shared, 0xd0, (2670, 1878));
+        let run = |away| {
+            AWAY.set(Some(away));
+            crate::capture::sck::stream::capture_from(
+                Worker::spawn("test-lookup", |_| {
+                    Err(CaptureFailure::Failed("it broke".into()))
+                }),
+                &crate::capture::frame_slot().0,
+                Publisher::live(&shared),
+                &mut 0,
+                &mut MainOnly(Watched::new(shared.clone())),
+            )
+            .unwrap_err()
+        };
+        let paused = run(Some(CaptureBlock::SecureDesktop));
+        assert_eq!(
+            paused.downcast_ref::<CaptureUnavailable>().map(|p| p.block),
+            Some(CaptureBlock::SecureDesktop)
+        );
+        assert!(!run(None).is::<CaptureUnavailable>(), "a fault restarts it");
+    }
+
+    /// The device left during a pause: the window's sentence goes away once
+    /// macOS says the pause is over, though nothing is captured.
+    #[test]
+    fn a_pause_ends_without_a_device() {
+        let shared = SharedControl::new(0, 15_000_000);
+        let block = || *shared.capture_block.lock();
+        for pause in [
+            CaptureBlock::SecureDesktop,
+            CaptureBlock::NoDisplay,
+            CaptureBlock::DisplayChanging,
+            CaptureBlock::ScreenRecordingDenied,
+        ] {
+            note_capture_blocked(Publisher::live(&shared), pause);
+            AWAY.set(Some(Some(CaptureBlock::SecureDesktop)));
+            /// Unlocked at the fifth look, and stopped at the tenth.
+            struct Nobody(SharedControl, u32, CaptureBlock);
+            impl DisplayChoice for Nobody {
+                fn display(&mut self, _: Instant) -> Option<u32> {
+                    self.1 += 1;
+                    match self.1 {
+                        5 => {
+                            assert_eq!(*self.0.capture_block.lock(), Some(self.2));
+                            AWAY.set(Some(None));
+                        }
+                        10 => self.0.running.store(false, Ordering::SeqCst),
+                        _ => {}
+                    }
+                    None
+                }
+                fn not_listed(&mut self, _: u32, _: Instant) -> bool {
+                    false
+                }
+            }
+            crate::capture::sck::stream::capture_from(
+                Worker::spawn("test-lookup", |_| panic!("nothing is looked up")),
+                &crate::capture::frame_slot().0,
+                Publisher::live(&shared),
+                &mut 0,
+                &mut Nobody(shared.clone(), 0, pause),
+            )
+            .unwrap();
+            assert_eq!(block(), None, "{pause:?}");
+        }
     }
 }

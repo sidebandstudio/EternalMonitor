@@ -1,7 +1,6 @@
 use super::notices::{
     capture_block_notice, firewall_fix_failure, firewall_fix_offered, firewall_notice,
-    mac_capture_block_notice, nvidia_driver_notice, second_screen_notice, software_fallback_notice,
-    usb_cable_notice,
+    nvidia_driver_notice, second_screen_notice, software_fallback_notice, usb_cable_notice,
 };
 use super::page_settings::{audio_summary, usb_summary};
 use super::*;
@@ -741,8 +740,11 @@ fn a_driver_that_did_not_answer_at_startup_is_named_with_a_restart() {
 
 /// What macOS does to the picture is said in a Mac's words, and only while
 /// the stream runs.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_mac_says_why_its_picture_waits() {
+    use super::connection_check::Action;
+    use super::notices::mac_capture_block_notice;
     use crate::capture::recovery::CaptureBlock;
     let mut titles = Vec::new();
     for block in [
@@ -750,8 +752,15 @@ fn a_mac_says_why_its_picture_waits() {
         CaptureBlock::NoDisplay,
         CaptureBlock::DisplayChanging,
     ] {
-        assert!(mac_capture_block_notice(Some(block), false).is_none());
-        let (_, title, body) = mac_capture_block_notice(Some(block), true).unwrap();
+        assert!(mac_capture_block_notice(Some(block), false, false).is_none());
+        let (_, title, body, action) = mac_capture_block_notice(Some(block), false, true).unwrap();
+        assert_eq!(action, Action::None);
+        // Only a change of the display is known to end soon.
+        let long = mac_capture_block_notice(Some(block), true, true).unwrap();
+        assert_eq!(
+            long.3 == Action::Reopen,
+            block == CaptureBlock::DisplayChanging
+        );
         for windows in ["PC", "Windows", "iPad", "lid"] {
             assert!(
                 !title.contains(windows) && !body.contains(windows),
@@ -763,7 +772,7 @@ fn a_mac_says_why_its_picture_waits() {
     }
     titles.dedup();
     assert_eq!(titles.len(), 3);
-    assert!(mac_capture_block_notice(None, true).is_none());
+    assert!(mac_capture_block_notice(None, false, true).is_none());
 }
 
 #[test]

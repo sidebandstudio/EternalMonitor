@@ -3,6 +3,8 @@
 
 use eframe::egui::{self, RichText, Ui};
 
+#[cfg(target_os = "macos")]
+use super::connection_check::Action;
 use super::icons::Icon;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
@@ -129,10 +131,13 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         let capture_block = self.problems().0;
-        let notice = match self.platform {
-            Platform::Windows => capture_block_notice(capture_block, snap.pipeline_running),
-            Platform::Mac => mac_capture_block_notice(capture_block, snap.pipeline_running),
-        };
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            self.mac_pause_notice(ui, capture_block, snap);
+            self.restart_notice(ui);
+            return;
+        }
+        let notice = capture_block_notice(capture_block, snap.pipeline_running);
         if let Some((icon, title, body)) = notice {
             if capture_block == Some(CaptureBlock::UnsupportedOnThisGpu) {
                 self.graphics_card_notice(ui, icon, title, body);
@@ -142,6 +147,38 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         self.restart_notice(ui);
+    }
+
+    /// Why this Mac sends no picture just now, and a way on where waiting may
+    /// not be enough.
+    #[cfg(target_os = "macos")]
+    fn mac_pause_notice(&mut self, ui: &mut Ui, block: Option<CaptureBlock>, snap: &StatsSnapshot) {
+        let shared = &self.control.shared;
+        let since = *shared.capture_blocked_since.lock();
+        let long = since.is_some_and(|at| at.elapsed() >= LONG_CHANGE);
+        let slow = shared
+            .waits_a_minute
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let notice = if slow {
+            Some((
+                Icon::Warning,
+                tr("The picture keeps stopping"),
+                tr("EternalMonitor tries again every minute. If that doesn't help, restart this Mac."),
+                Action::Retry,
+            ))
+        } else {
+            mac_capture_block_notice(block, long, snap.pipeline_running)
+        };
+        if let Some((icon, title, body, action)) = notice {
+            let width = match action {
+                Action::None => 0.0,
+                _ => 230.0,
+            };
+            widgets::banner(ui, WARNING, icon, title, body, width, |ui| {
+                self.action_button(ui, action, snap)
+            });
+            ui.add_space(GAP - 10.0);
+        }
     }
 
     /// What stops the picture, and the second screen's state with what the
@@ -861,11 +898,18 @@ pub(super) fn capture_block_notice(
     })
 }
 
-/// The same on a Mac, for what macOS does. Each goes away by itself.
+/// How long macOS may change the display before the window offers a way on.
+#[cfg(target_os = "macos")]
+const LONG_CHANGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The same on a Mac, for what macOS does. Each goes away by itself, except
+/// that a change of the display that takes `long` may not.
+#[cfg(target_os = "macos")]
 pub(super) fn mac_capture_block_notice(
     block: Option<CaptureBlock>,
+    long: bool,
     running: bool,
-) -> Option<(Icon, &'static str, &'static str)> {
+) -> Option<(Icon, &'static str, &'static str, Action)> {
     if !running {
         return None;
     }
@@ -874,16 +918,25 @@ pub(super) fn mac_capture_block_notice(
             Icon::Lock,
             tr("This Mac is locked"),
             tr("The picture comes back by itself when you unlock it or switch back to your account."),
+            Action::None,
         ),
         CaptureBlock::NoDisplay => (
             Icon::Display,
             tr("The display is asleep"),
             tr("The picture comes back by itself when you wake this Mac or turn a display on."),
+            Action::None,
+        ),
+        CaptureBlock::DisplayChanging if long => (
+            Icon::Display,
+            tr("macOS is changing the display"),
+            tr("This is taking longer than usual. If the picture doesn't come back, open EternalMonitor again."),
+            Action::Reopen,
         ),
         CaptureBlock::DisplayChanging => (
             Icon::Display,
             tr("macOS is changing the display"),
             tr("The picture comes back by itself when it's done."),
+            Action::None,
         ),
         // The home page asks for a missing permission, and the rest is
         // Windows' own.

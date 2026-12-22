@@ -16,13 +16,14 @@ use egui_kittest::{
 };
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
-use eternal_host::capture::SECOND_SCREEN_SWITCHED_OFF;
+use eternal_host::capture::{SECOND_SCREEN_SWITCHED_OFF, SECOND_SCREEN_TRIED_AGAIN};
 use eternal_host::control::{GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::supervisor::StreamStatus;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::virtual_display::SecondScreenStatus;
@@ -532,6 +533,10 @@ fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut Snap
     snapshot(&mut home, "mac-second-failed");
     press(&mut home, "What happened");
     snapshot(&mut home, "mac-second-failed-explained");
+    let asked = || SECOND_SCREEN_TRIED_AGAIN.load(Ordering::SeqCst);
+    let before = asked();
+    press(&mut home, "Try again");
+    assert_eq!(asked(), before + 1, "the button asks for the second screen");
     results.extend_harness(&mut home);
     mac.afresh();
 }
@@ -590,6 +595,34 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     home.run_steps(4);
     assert!(shows(&home, "This Mac is locked"));
     snapshot(&mut home, "mac-locked");
+
+    // A change of the display that goes on for more than a minute.
+    let ago = |seconds| {
+        *shared.capture_block.lock() = Some(CaptureBlock::DisplayChanging);
+        *shared.capture_blocked_since.lock() =
+            Instant::now().checked_sub(Duration::from_secs(seconds));
+    };
+    let reopen = "Reopen EternalMonitor";
+    ago(50);
+    home.run_steps(4);
+    assert!(shows(&home, "macOS is changing the display"));
+    assert_eq!(buttons(&home, reopen), 0);
+    ago(61);
+    home.run_steps(4);
+    assert!(shows(&home, "macOS is changing the display"));
+    assert_eq!(buttons(&home, reopen), 1);
+    snapshot(&mut home, "mac-display-changing-long");
+
+    // The stream keeps failing: the next try is up to a minute away.
+    *shared.capture_block.lock() = None;
+    shared.waits_a_minute.store(true, Ordering::SeqCst);
+    PIPELINE_STATS.lock().stream_status = Some(StreamStatus::Recovering);
+    PIPELINE_STATS.lock().pipeline_running = false;
+    home.run_steps(4);
+    assert!(shows(&home, "The picture keeps stopping"));
+    assert_eq!(buttons(&home, "Try again"), 1);
+    snapshot(&mut home, "mac-keeps-stopping");
+    shared.waits_a_minute.store(false, Ordering::SeqCst);
     results.extend_harness(&mut home);
     mac.afresh();
 }

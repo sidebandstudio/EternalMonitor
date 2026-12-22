@@ -67,6 +67,13 @@ pub struct SharedControl {
     /// streaming is off until they start it again.
     #[cfg(target_os = "macos")]
     pub sharing_stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: the stream keeps failing, and the next try is up to a minute
+    /// away (`supervisor::Machine`).
+    #[cfg(target_os = "macos")]
+    pub waits_a_minute: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: since when `capture_block` is what it is.
+    #[cfg(target_os = "macos")]
+    pub capture_blocked_since: Arc<Mutex<Option<std::time::Instant>>>,
     /// macOS: the user doesn't let the app onto the local network
     /// (`crate::local_network`).
     #[cfg(target_os = "macos")]
@@ -279,6 +286,10 @@ impl SharedControl {
             mac_second_screen: Arc::new(Mutex::new(Default::default())),
             #[cfg(target_os = "macos")]
             sharing_stopped: Default::default(),
+            #[cfg(target_os = "macos")]
+            waits_a_minute: Default::default(),
+            #[cfg(target_os = "macos")]
+            capture_blocked_since: Default::default(),
             #[cfg(target_os = "macos")]
             local_network_refused: Default::default(),
             #[cfg(target_os = "macos")]
