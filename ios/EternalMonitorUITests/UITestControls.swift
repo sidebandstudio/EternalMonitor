@@ -4,7 +4,7 @@ extension XCUIApplication {
     /// The bar at the top edge that opens the panel. It shows exactly while
     /// there is a session and the panel is closed.
     var controlsHandle: XCUIElement { buttons["display.handle"] }
-    var controlPanel: XCUIElement { otherElements["display.panel"] }
+    var controlPanel: XCUIElement { scrollViews["display.panel"] }
 
     /// Opens the panel, unless it is open.
     func openControls(file: StaticString = #filePath, line: UInt = #line) {
