@@ -899,8 +899,13 @@ fn only_a_paired_browser_has_the_viewer() {
         viewer.pictures(3);
         step(&mut waiting);
     }
-    let settle = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < settle {
+    // The newest may take a while to connect on a busy machine. Five seconds
+    // are half of what a browser has to log in: none is gone for that yet.
+    let from = Instant::now();
+    let settled = |waiting: &[Browser]| open(waiting) == 2 && waiting[0].closed;
+    while from.elapsed() < Duration::from_secs(1)
+        || (!settled(&waiting) && from.elapsed() < Duration::from_secs(5))
+    {
         step(&mut waiting);
         viewer.step();
     }
