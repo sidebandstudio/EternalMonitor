@@ -6317,6 +6317,12 @@ mod tests {
     /// as a hardware encoder would be.
     fn real_yuv_encoder() -> Result<ffmpeg_next::codec::encoder::video::Encoder, ffmpeg_next::Error>
     {
+        yuv_encoder(encoder_options("libx264"))
+    }
+
+    fn yuv_encoder(
+        options: ffmpeg_next::Dictionary,
+    ) -> Result<ffmpeg_next::codec::encoder::video::Encoder, ffmpeg_next::Error> {
         let codec = ffmpeg_next::encoder::find_by_name("libx264").expect("libx264");
         let mut video = ffmpeg_next::codec::Context::new_with_codec(codec)
             .encoder()
@@ -6325,7 +6331,7 @@ mod tests {
         video.set_height(64);
         video.set_format(ffmpeg_next::format::Pixel::YUV420P);
         video.set_time_base(ffmpeg_next::Rational(1, 60));
-        video.open_with(encoder_options("libx264"))
+        video.open_with(options)
     }
 
     #[test]
@@ -7250,6 +7256,8 @@ mod tests {
     ) -> Vec<(String, bool)> {
         use std::time::Duration;
         let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        // Restoring the stats at the end restores the audio's too.
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
         let shared = SharedControl::new(0, 8_000_000);
         shared.running.store(true, Ordering::SeqCst);
         shared.hevc_enabled.store(client_hevc, Ordering::SeqCst);
@@ -7407,6 +7415,53 @@ mod tests {
             |encoder| encoder == "libx264",
         );
         assert_eq!(named, [("libx264".to_string(), true)]);
+    }
+
+    /// Stop came while the driver took its time to refuse a reopen, and the
+    /// encoder still open holds its frames, as NVENC does, so nothing it
+    /// gives back ends the loop.
+    #[test]
+    fn an_encode_loop_stopped_during_a_refused_reopen_ends() {
+        ffmpeg_next::init().unwrap();
+        let mut opens = 0;
+        let mut frames_since_stop = 0;
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        stream_until(
+            GpuInfo::software_fallback(),
+            false,
+            |name| {
+                opens += 1;
+                if opens > 1 {
+                    PIPELINE_STATS.lock().mark_pipeline_stopped();
+                    stopped.store(true, Ordering::SeqCst);
+                    return Some(Err(format!("{name} open failed").into()));
+                }
+                let mut state = EncoderState::new(
+                    a_publisher(),
+                    name,
+                    64,
+                    64,
+                    8_000_000,
+                    60,
+                    &mut EncoderInput::Yuv420,
+                    Opening::First,
+                    &mut || {},
+                )
+                .unwrap();
+                let mut options = ffmpeg_next::Dictionary::new();
+                options.set("x264-params", "rc-lookahead=250:keyint=500");
+                state.encoder = yuv_encoder(options).unwrap();
+                // So that the next frame reopens it.
+                state.opened_fps = 1;
+                Some(Ok(state))
+            },
+            |_| {
+                frames_since_stop += u32::from(stopped.load(Ordering::SeqCst));
+                frames_since_stop > 200
+            },
+        );
+        assert!(stopped.load(Ordering::SeqCst), "never reopened");
+        assert!(frames_since_stop <= 200, "still encoding");
     }
 
     /// An override FFmpeg lacks (VideoToolbox on Windows) starts the
