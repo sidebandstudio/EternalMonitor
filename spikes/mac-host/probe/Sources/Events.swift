@@ -626,7 +626,7 @@ struct EventSpike {
         let cursor = CGEvent(source: nil)?.location ?? .zero
         Cleanup.saveCursor(cursor)
         defer {
-            CGWarpMouseCursorPosition(cursor) // back where Ali left it, however the run ends
+            CGWarpMouseCursorPosition(cursor) // back where it was, however the run ends
             Cleanup.saveCursor(nil)
             Log.line("cursor restored to (\(cursor.x), \(cursor.y))")
         }

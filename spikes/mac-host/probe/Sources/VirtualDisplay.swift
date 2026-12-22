@@ -15,7 +15,7 @@
 //      exits without releasing it.
 // Mode and placement changes are kCGConfigureForSession unless
 // --persist-arrangement asks for a permanent placement (which writes
-// devbox1's saved arrangement for this virtual display).
+// the Mac's saved arrangement for this virtual display).
 import AppKit
 import CoreGraphics
 

@@ -228,7 +228,7 @@ func paced(_ times: [Double], fps: Int) -> [Double] {
     return times.filter { pacer.take($0) }
 }
 let steady120 = (0..<960).map { Double($0) / 120 }
-// Sol's case: alternate gaps of 6.33 and 10.33 ms (±2 ms of callback jitter).
+// Alternate gaps of 6.33 and 10.33 ms (±2 ms of callback jitter).
 let jittered120: [Double] = (0..<960).map { (n: Int) -> Double in
     let delay: Double = n % 2 == 1 ? -0.002 : 0
     return Double(n) / 120 + delay

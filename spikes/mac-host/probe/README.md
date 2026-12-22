@@ -29,14 +29,14 @@ After every run, `probe.sh` lists the online displays (`--mode displays`, which 
 
 ## Modes
 
-Second screen comes first; mirror is the fallback (Ali, 2026-10-24). **Spike c is the gate.** Capture and input are measured on the virtual display there. `d` and `e` on their own are main-display baselines.
+Second screen comes first; mirror is the fallback. **Spike c is the gate.** Capture and input are measured on the virtual display there. `d` and `e` on their own are main-display baselines.
 
 | mode | permissions | what it does |
 |---|---|---|
 | `grant` | asks for both | Requests Screen Recording, then Accessibility. This lists the app in Privacy & Security. It waits, showing the state, until both are on. |
 | `status` | none | Logs the three preflight states. |
 | `selftest` | none | 420v IOSurface buffers go through `VtSession::encode_pixel_buffer` (via `ffi/`) and are decoded with VideoToolbox. Runs at 2670×1878@60, 2034×1398@120 and 3440×1440@60. |
-| `c` | both | **The second-screen gate.** It adds displays to the Mac, so it's only for when Ali is connected and says go. |
+| `c` | both | **The second-screen gate.** It adds displays to the Mac, so it's only for when the Mac's owner is connected and says go. |
 | `d` | Screen Recording | Baseline: the main display at 60 and 120 fps, then idle. Frames are encoded and decoded, and audio is captured. |
 | `e` | Accessibility | Baseline: the event sequence posted to the probe's own process on the main display. Nothing goes through the system path there. |
 | `all` | both | `c`, then `d`, then `e`. |
@@ -45,7 +45,7 @@ Second screen comes first; mirror is the fallback (Ali, 2026-10-24). **Spike c i
 
 1. **HiDPI mode.** A `CGVirtualDisplay` at 2670×1878 pixels: modes at 1335×939 pt @60/@120, `maxPixels` at full size, vendor `0x454d`, serial `0x26701878`. Logical size, backing pixels, `backingScaleFactor` 2 and refresh are checked when the display is created and at each rate.
 2. **Placement.**
-   - Logs where macOS puts the display, then places it right of the main display for the session. `--persist-arrangement` places it permanently instead, which writes devbox1's saved arrangement for this display, so it needs Ali's OK.
+   - Logs where macOS puts the display, then places it right of the main display for the session. `--persist-arrangement` places it permanently instead, which writes the Mac's saved arrangement for this display, so it needs the owner's OK.
    - Every recreation logs where the display came back.
 3. **Capture.** The probe window covers the virtual display at shielding level, and its animation runs at that display's refresh. ScreenCaptureKit captures at 60 and at 120 Hz at 2670×1878, then idle. Frames are encoded zero-copy through the host's direct encoder and decoded. A run passes only if:
    - over a fixed 5 s window (from 1 s in), capture delivered at least 0.9× the rate (108 fps at 120) and the content changed every frame;
@@ -62,7 +62,7 @@ Second screen comes first; mirror is the fallback (Ali, 2026-10-24). **Spike c i
    - The sequence: mouse move, left/right click, drag, pixel and line scroll, keys with and without Shift, Unicode (é, and 😀 as one event), then a pen with proximity, pressure and tilt.
    - **pid path:** the whole sequence, keys included, is posted with `CGEventPostToPid` to the probe itself. **Keyboard delivery is proven only here.**
    - **System (HID) path:** mouse, scroll and pen only, and only on the covered virtual display. **No key is ever posted on the system path**: any key can type, trigger a shortcut or change state in whatever is focused, and no virtual keycode is provably unmapped.
-     - Safety comes from where events are delivered. The window server hit-tests these events when they arrive, so before the batch and again right before each event, `CGWindowListCopyWindowInfo` must show the probe's shielding-level window exactly covering the whole virtual display with no other process's window above it there. Points are at least 8 pt inside the display. The check and the delivery are still two steps: a window from another process (an overlay, Mission Control, Spotlight, Notification Center, the lock screen) that became topmost in between could receive that one event. That residual risk is accepted for a supervised run, and `grant-steps.md` tells Ali.
+     - Safety comes from where events are delivered. The window server hit-tests these events when they arrive, so before the batch and again right before each event, `CGWindowListCopyWindowInfo` must show the probe's shielding-level window exactly covering the whole virtual display with no other process's window above it there. Points are at least 8 pt inside the display. The check and the delivery are still two steps: a window from another process (an overlay, Mission Control, Spotlight, Notification Center, the lock screen) that became topmost in between could receive that one event. That residual risk is accepted for a supervised run.
      - The probe's own event tap stays as an observer and filter: it drops and counts anything it catches, and real input stops the run before its next event. Safety never depends on it.
      - A button still down when the run stops is released under the same window check. The pointer is put back however the run ends (completion, a stop, the deadline, SIGTERM), unless the probe is killed with SIGKILL.
      - The edge and corner mapping checks only warp the cursor; they post nothing.
@@ -84,6 +84,6 @@ Second screen comes first; mirror is the fallback (Ali, 2026-10-24). **Spike c i
 
 ## Why the runner
 
-T3's shells run in a launchd Background session. There, the keychain search list falls back to the System domain, and `launchctl asuser` needs root. See `~/Services/fleet/tasks/mac-host/signing.md`.
+Shells started in the background run in a launchd Background session. There, the keychain search list falls back to the System domain, and `launchctl asuser` needs root.
 
 `sign.sh` unlocks the dev keychain with `build/tools/em-keychain-unlock` (built from `scripts/keychain-unlock.c`), which reads the password from its file and calls `SecKeychainUnlock`, so it never appears in a process's arguments or environment. The keychain is locked again on every path.

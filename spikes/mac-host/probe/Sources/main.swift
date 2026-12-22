@@ -220,7 +220,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
     }
 
     /// Back to a normal titled window on the main display. The level drops
-    /// first, so a shielding window never sits on Ali's screen.
+    /// first, so a shielding window never sits on the person's screen.
     func uncover() {
         window.level = .normal
         window.styleMask = Self.titled
@@ -274,7 +274,7 @@ final class ProbeApp: NSObject, NSApplicationDelegate {
 
     @MainActor private func runDisplaySpike() async {
         guard options.confirmDisplay else {
-            Log.check(false, "spike c needs --confirm-display: it adds a display to the Mac Ali is viewing")
+            Log.check(false, "spike c needs --confirm-display: it adds a display to the Mac being viewed")
             return
         }
         await VirtualDisplaySpike(app: self).run()

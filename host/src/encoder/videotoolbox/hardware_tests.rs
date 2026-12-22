@@ -398,7 +398,7 @@ fn assert_stream(run: &Run, summary: &Summary) {
         "{:.1} fps out for {fps}",
         summary.out_fps
     );
-    // Loose: the shared devbox runs at load 100-800. The numbers are printed.
+    // Loose: a shared build Mac can be under heavy load. The numbers are printed.
     assert!(summary.latency.0 < 100.0, "p50 {:.1} ms", summary.latency.0);
     assert!(summary.keyframe_latency.2 < 250.0);
     if run.change_frame.is_some() {

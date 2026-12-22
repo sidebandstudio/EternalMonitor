@@ -1,6 +1,6 @@
 # Mac host phase 0: spikes a and b
 
-Run on devbox1 (MacBook Pro M1 Max, macOS 15.7.9 24G830) over SSH, headless, on
+Run on a development Mac (MacBook Pro M1 Max, macOS 15.7.9 24G830) over SSH, headless, on
 2026-10-24, while other builders shared the machine. Load averages are recorded
 with each run; they ran from about 130 to 330.
 
@@ -32,7 +32,7 @@ cargo test -p eternal-mac-spikes
   libavcodec 61.19.101
   configuration: --prefix='/opt/homebrew/Cellar/ffmpeg@7/7.1.5_3' --enable-shared --enable-pthreads --enable-version3 --cc=clang --host-cflags= --host-ldflags= --enable-ffplay --enable-gnutls --enable-gpl --enable-libaom --enable-libaribb24 --enable-libbluray --enable-libdav1d --enable-libharfbuzz --enable-libjxl --enable-libmp3lame --enable-libopus --enable-librav1e --enable-librist --enable-librubberband --enable-libsnappy --enable-libsrt --enable-libssh --enable-libsvtav1 --enable-libtesseract --enable-libtheora --enable-libvidstab --enable-libvmaf --enable-libvorbis --enable-libvpx --enable-libwebp --enable-libx264 --enable-libx265 --enable-libxml2 --enable-libxvid --enable-lzma --enable-libfontconfig --enable-libfreetype --enable-frei0r --enable-libass --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenjpeg --enable-libspeex --enable-libsoxr --enable-libzmq --enable-libzimg --disable-libjack --disable-indev=jack --enable-videotoolbox --enable-audiotoolbox --enable-neon
   ```
-- **Hardware VideoToolbox works over SSH on devbox1.**
+- **Hardware VideoToolbox works over SSH.**
   - Every session read back `UsingHardwareAcceleratedVideoEncoder = true`. The read goes through FFmpeg's own session, via `VTEncContext.session`, with a type-ID check.
   - FFmpeg's default `allow_sw=0` makes VT *require* hardware, so the open would fail rather than fall back.
   - Forcing software (`require_sw=1`) gives 4.7 fps at 2670×1878.
@@ -245,7 +245,7 @@ Surprises:
 
 ### Displays and coordinate mapping
 
-Over SSH, `CGGetActiveDisplayList` works and returns devbox1's one display: id 5, bounds (0, 0, 3440×1440), mode 3440×1440 points and 3440×1440 pixels, rotation 0°. The wire's corners and centre all map inside it.
+Over SSH, `CGGetActiveDisplayList` works and returns the Mac's one display: id 5, bounds (0, 0, 3440×1440), mode 3440×1440 points and 3440×1440 pixels, rotation 0°. The wire's corners and centre all map inside it.
 
 `display_map` keeps the two spaces apart:
 - `norm_to_display_point`: wire value → global point. This is for CGEvent locations.

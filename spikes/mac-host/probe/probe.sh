@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Starts the Mac probe in the logged-in GUI session (Ali's, which Parsec
-# shows) from any shell, waits for it, and prints its log.
+# Starts the Mac probe in the logged-in GUI session from any
+# shell, waits for it, and prints its log.
 #
 #   probe.sh grant            first run: asks for Screen Recording and Accessibility, stays open
 #   probe.sh status           prints the three permission states
 #   probe.sh selftest         encoder + decoder without capture (no permissions needed)
 #   probe.sh d|e              capture / events
-#   probe.sh c                virtual display: only once Ali is connected and says go
+#   probe.sh c                virtual display: only once the owner is connected and says go
 #   probe.sh all              c, d, then e
 # Extra flags pass through: --seconds N, --experimental, --h264, --no-tone,
 # --persist-arrangement, --deadline S. ETERNAL_VT_EXPERIMENTAL_HEVC_HIGH_TIER=1
@@ -89,7 +89,7 @@ trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
 if [[ $mode == grant ]]; then
-  # Stays open until Ali has switched both permissions on (its own deadline
+  # Stays open until the owner has switched both permissions on (its own deadline
   # is 30 min); don't wait for it.
   "$here/scripts/gui-run.sh" -- /usr/bin/open -n "$app" --args --mode grant --run-dir "$run" --deadline "$deadline"
   sleep 3
