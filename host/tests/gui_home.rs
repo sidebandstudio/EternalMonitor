@@ -812,7 +812,7 @@ fn a_cable_goes_unused(pc: &Pc, results: &mut SnapshotResults) {
     assert!(shows(&home, unused));
     snapshot(&mut home, "home-cable-unused");
     press(&mut home, "Use the cable");
-    assert!(shows(&home, "Connection check"));
+    assert!(shows(&home, "Check again"));
     results.extend_harness(&mut home);
     pc.afresh();
 }

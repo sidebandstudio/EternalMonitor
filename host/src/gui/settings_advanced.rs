@@ -776,7 +776,7 @@ impl AnalyzerApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(heading("EternalMonitor"));
-                ui.label(muted("Built by Sideband Studio"));
+                widgets::wrapped(ui, tr("Built by Sideband Studio"), muted);
             });
         });
         ui.add_space(10.0);

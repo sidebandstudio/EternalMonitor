@@ -48,7 +48,6 @@ pub(super) mod imp {
     /// `NIN_SELECT | NINF_KEY`: Enter or Space on the icon.
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const ICON_ID: u32 = 1;
-    const UPDATE_BODY: &str = "Click to open EternalMonitor and update.";
     static CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
     // Take or publish window handles here, then call the shell outside the lock.
     static ICONS: Mutex<Icons> = parking_lot::const_mutex(Icons {
@@ -79,9 +78,13 @@ pub(super) mod imp {
             (icons.tray, icons.update.take())
         };
         close_update_window(update);
-        let title = format!("EternalMonitor {version} for Windows is available");
+        // As written: Windows puts right-to-left text in order itself. Made
+        // here, where the window's language is known.
+        let written = |shown: String| crate::i18n::reading_order(&shown).unwrap_or(shown);
+        let title = written(crate::gui::update_banner::available_title(version));
+        let body = written(crate::i18n::tr("Click to open EternalMonitor and update.").into());
         if let Some(hwnd) = tray {
-            match unsafe { balloon(HWND(hwnd as _), &title, UPDATE_BODY, NIF_INFO) } {
+            match unsafe { balloon(HWND(hwnd as _), &title, &body, NIF_INFO) } {
                 Ok(shown) => {
                     ICONS.lock().update_balloon |= shown;
                     tracing::info!(shown, "Update notification");
@@ -95,7 +98,7 @@ pub(super) mod imp {
         let spawned = std::thread::Builder::new()
             .name("update-notice".into())
             .spawn(move || {
-                if let Err(error) = unsafe { run(&title) } {
+                if let Err(error) = unsafe { run(&title, &body) } {
                     tracing::warn!(%error, "Could not show the update notification");
                 }
             });
@@ -302,7 +305,7 @@ pub(super) mod imp {
         Ok(Shell_NotifyIconW(NIM_MODIFY, &data).as_bool())
     }
 
-    unsafe fn run(title: &str) -> windows::core::Result<()> {
+    unsafe fn run(title: &str, body: &str) -> windows::core::Result<()> {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("EternalMonitorUpdateNotice");
         let window_class = WNDCLASSW {
@@ -346,7 +349,7 @@ pub(super) mod imp {
         drop(icons);
         close_update_window(previous);
         let _ = set_icon_version(hwnd);
-        let shown = match balloon(hwnd, title, UPDATE_BODY, NIF_INFO) {
+        let shown = match balloon(hwnd, title, body, NIF_INFO) {
             Ok(shown) => shown,
             Err(error) => {
                 let _ = DestroyWindow(hwnd);

@@ -17,7 +17,7 @@ use super::widgets::{self, Tone};
 use super::{open_windows_page, AnalyzerApp, ClientSnapshot, StatsSnapshot, StreamState};
 use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::network::ListenOn;
 use crate::updates::{self, OlderSide};
 use crate::vdd::VddTaskHealth;
@@ -228,6 +228,21 @@ impl State {
     }
 }
 
+/// The label [`AnalyzerApp::action_button`] gives `action`, in English.
+fn action_label(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::None => return None,
+        Action::Firewall(_) => "Fix it",
+        Action::Security => "Open Windows Security",
+        Action::Apple(true) => "Open Apple Devices",
+        Action::Apple(false) => "Get Apple Devices",
+        Action::Installer => "Download installer",
+        Action::Start => "Start streaming",
+        Action::Retry => "Try again",
+        Action::Network => "Open network settings",
+    })
+}
+
 /// The one button that helps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
@@ -247,6 +262,7 @@ pub(super) enum Action {
 #[derive(Clone, Copy, Debug)]
 struct Row {
     icon: Icon,
+    /// In English, as in [`summary`].
     title: &'static str,
     state: State,
     detail: &'static str,
@@ -287,37 +303,34 @@ fn network(
     match stream {
         StreamState::Off => row(
             Attention,
-            "Streaming is off. Start it so your iPad can connect.",
+            tr("Streaming is off. Start it so your iPad can connect."),
         )
         .action(Action::Start),
         StreamState::WaitingForPort => row(
             Attention,
-            "Windows couldn't open the stream port. Click Done to see why.",
+            tr("Something uses the connection your iPad needs. Click Done to see what."),
         )
         .action(Action::Retry),
         StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => row(
             Waiting,
-            "The stream is changing. Check again once it settles.",
+            tr("The stream is changing. Check again in a moment."),
         ),
-        _ if active_wifi => row(Good, "Your iPad connected over the network."),
-        _ if checking => row(Checking, "Looking for the PC address on an active adapter…"),
+        _ if active_wifi => row(Good, tr("Your iPad is connected over the network.")),
+        _ if checking => row(Checking, tr("Looking for your network…")),
         _ if present == Some(false) => row(
             Attention,
-            "The PC address is unavailable. Reconnect the PC to your network, then check again.",
+            tr("This PC isn't on a network. Connect it to Wi-Fi or Ethernet, then check again."),
         )
         .action(Action::Network),
         _ if present.is_none() => row(
             Unknown,
-            "Could not confirm a local address. Check the PC's network connection.",
+            tr("Couldn't check the network. Make sure this PC is connected."),
         ),
         _ if !listed => row(
             Attention,
-            "Discovery is unavailable. Scan the QR code instead.",
+            tr("Your iPad may not find this PC by itself. Scan the QR code instead."),
         ),
-        _ => row(
-            Good,
-            "This PC has a local address and is advertising on the network.",
-        ),
+        _ => row(Good, tr("This PC is on a network and ready for your iPad.")),
     }
 }
 
@@ -326,38 +339,38 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
     let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
     match link {
         // Whatever the rules say, this iPad got through. No repair needed.
-        Link::Wifi => return row(Good, "Your iPad is connected through it."),
+        Link::Wifi => return row(Good, tr("It lets your iPad through.")),
         Link::Usb => {
             return row(
                 Unknown,
-                "Not needed over USB. Unplug the cable to check Wi-Fi.",
+                tr("A cable doesn't need it. Unplug the cable to check Wi-Fi."),
             )
         }
         Link::None => {}
     }
     if waiting {
-        return row(Checking, "Reading the active Windows Firewall rules…");
+        return row(Checking, tr("Checking the firewall…"));
     }
     match report {
         Some(r) if firewall_fix_offered(Some(r)) => row(
             Attention,
-            "A rule blocks EternalMonitor. Fix it asks Windows for permission.",
+            tr("It's blocking EternalMonitor. Click Fix it, and Windows asks for permission."),
         )
         .action(Action::Firewall(r.port))
         .issue("firewall"),
         Some(r) if r.certain_block().is_some() => row(
             Attention,
-            "Windows blocks incoming connections. Check your network policy or use USB.",
+            tr("Windows blocks all incoming connections. Allow them in Windows Security, or use a cable."),
         )
         .action(Action::Security)
         .issue("firewall"),
         Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => row(
             Good,
-            "No Windows Firewall block detected. Other security apps aren't checked.",
+            tr("It isn't blocking EternalMonitor. Other security apps aren't checked."),
         ),
         _ => row(
             Unknown,
-            "Could not confirm the firewall rules for this network.",
+            tr("Couldn't check the firewall for this network."),
         ),
     }
 }
@@ -366,16 +379,16 @@ fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Plug, "USB cable", status, detail);
     if on_usb {
-        row(Good, "Your iPad connected over USB.")
+        row(Good, tr("Your iPad is connected with the cable."))
     } else if cables.devices == 0 {
-        row(Waiting, "No cable detected. USB is optional on Wi-Fi.")
+        row(Waiting, tr("No cable found. You don't need one on Wi-Fi."))
     } else if !cables.reachable {
         row(
             Attention,
             if on_wifi {
-                "Cable detected, still using Wi-Fi. Keep Apple Devices open on this PC."
+                tr("The cable is in, but your iPad still uses Wi-Fi. Keep Apple Devices open on this PC.")
             } else {
-                "Keep Apple Devices open on the PC and unlock your iPad."
+                tr("Keep Apple Devices open on this PC, and unlock your iPad.")
             },
         )
         .action(Action::Apple(cables.apple_devices_installed))
@@ -384,9 +397,9 @@ fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
         row(
             Waiting,
             if on_wifi {
-                "Cable detected, still using Wi-Fi. Check Trust on the iPad and tap Use a cable if paused."
+                tr("The cable is in, but your iPad still uses Wi-Fi. On the iPad, tap Trust if it asks.")
             } else {
-                "Unlock your iPad and open EternalMonitor. Tap Use a cable if paused."
+                tr("Unlock your iPad and open EternalMonitor on it.")
             },
         )
     }
@@ -403,54 +416,54 @@ fn display(
     use VddStatus::*;
     let row = |status, detail| Row::new(Icon::Display, "Second screen", status, detail);
     if status == Active {
-        return row(Good, "Windows is using the virtual display.");
+        return row(Good, tr("Windows is using it."));
     }
     if unsupported {
         return row(
             Waiting,
-            "Second screen works on some Windows 10 PCs, but not on this one. Use Mirror.",
+            tr("It works on some Windows 10 PCs, but not on this one. Use Mirror."),
         );
     }
     if status == Attaching {
-        return row(Checking, "Windows is starting the display…");
+        return row(Checking, tr("Windows is starting it…"));
     }
     if tasks == VddTaskHealth::NotResponding {
         return row(
             Attention,
-            "A driver task is not responding. Restart the PC before trying again.",
+            tr("Windows' display driver stopped responding. Restart the PC."),
         );
     }
     if tasks == VddTaskHealth::TasksMissing {
         return row(
             Attention,
-            "Windows could not find the display tasks. Run Setup again to repair them.",
+            tr("Part of it is missing. Run Setup again to add it."),
         )
         .action(Action::Installer)
         .issue("second_screen_tasks");
     }
     if checking {
-        return row(Checking, "Checking for the virtual display driver…");
+        return row(Checking, tr("Checking the display driver…"));
     }
     match device {
         Some(DeviceState::Missing | DeviceState::NoDriver | DeviceState::Problem(1 | 18 | 28)) => {
             row(
                 Attention,
-                "Windows could not find the display driver. Run Setup to install it.",
+                tr("Its display driver isn't installed. Run Setup to add it."),
             )
             .action(Action::Installer)
         }
         Some(DeviceState::Problem(52)) => row(
             Attention,
-            "Windows blocked the driver's signature. Use Mirror for now.",
+            tr("Windows blocked its display driver. Use Mirror for now."),
         ),
         _ if status == TaskFailed => row(
             Attention,
-            "A display task failed. Click Done to see the repair steps.",
+            tr("It didn't start. Click Done to see what to do."),
         )
         .issue("second_screen_tasks"),
         _ if status == Failed => row(
             Attention,
-            "The display didn't start. Click Done to see the warning.",
+            tr("It didn't start. Click Done to see what to do."),
         )
         .issue("second_screen"),
         // The driver is deliberately disabled while there is no receiver.
@@ -461,37 +474,39 @@ fn display(
             | DeviceState::Ready,
         ) => row(
             Waiting,
-            "Driver installed. Connect an iPad and select Second screen to test it.",
+            tr("It's installed. Connect your iPad and choose Second screen to use it."),
         ),
         Some(DeviceState::Problem(_)) => row(
             Attention,
-            "Windows reported a display driver problem. Check Device Manager.",
+            tr("Windows reports a problem with its display driver. Restart the PC."),
         ),
         None => row(
             Unknown,
-            "Couldn't verify the display driver. Mirroring doesn't require it.",
+            tr("Couldn't check its display driver. Mirror works without it."),
         ),
     }
 }
 
 fn versions(connected: bool, mismatch: Option<OlderSide>) -> Row {
     use State::*;
-    let row = |status, detail| Row::new(Icon::Tablet, "App compatibility", status, detail);
+    let row = |status, detail| Row::new(Icon::Tablet, "App versions", status, detail);
     if connected {
-        return row(Good, "The PC and iPad apps connected successfully.");
+        return row(Good, tr("The apps on your PC and iPad work together."));
     }
     match mismatch {
-        Some(OlderSide::Pc) => {
-            row(Attention, "Update the Windows app, then reconnect.").issue("version")
-        }
+        Some(OlderSide::Pc) => row(
+            Attention,
+            tr("Update EternalMonitor on this PC, then connect again."),
+        )
+        .issue("version"),
         Some(_) => row(
             Attention,
-            "Update EternalMonitor on your iPad, then reconnect.",
+            tr("Update EternalMonitor on your iPad, then connect again."),
         )
         .issue("version"),
         None => row(
             Waiting,
-            "Try connecting to check whether the two apps work together.",
+            tr("Connect your iPad to check that both apps work together."),
         ),
     }
 }
@@ -656,7 +671,7 @@ impl AnalyzerApp {
             }
             Action::Apple(installed) => apple_devices_action(ui, installed),
             Action::Installer => {
-                widgets::link(ui, "Download installer", INSTALLER_URL);
+                widgets::link(ui, tr("Download installer"), INSTALLER_URL);
             }
             Action::Start => {
                 if button(ui, tr("Start streaming")) {
@@ -749,8 +764,8 @@ impl AnalyzerApp {
             )
             .show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 80.0).clamp(300.0, 570.0));
-                widgets::card_header(ui, "Connection check", |ui| {
-                    done = widgets::button(ui, Tone::Secondary, None, "Done").clicked();
+                widgets::card_header(ui, tr("Check connection"), |ui| {
+                    done = widgets::button(ui, Tone::Secondary, None, tr("Done")).clicked();
                 });
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical()
@@ -766,21 +781,19 @@ impl AnalyzerApp {
                                 State::Checking => (Icon::Activity, TEXT_MUTED),
                                 _ => (row.icon, TEXT_MUTED),
                             };
-                            let width = match row.action {
-                                Action::Apple(_) | Action::Security | Action::Network => 174.0,
-                                Action::Start | Action::Installer => 148.0,
-                                _ => 114.0,
-                            };
+                            // A badge's text is smaller than a button's.
+                            let label = action_label(row.action).unwrap_or(row.state.label());
+                            let width = widgets::button_width(ui, None, tr(label));
                             widgets::icon_row(
                                 ui,
                                 icon,
                                 color,
-                                row.title,
+                                tr(row.title),
                                 row.detail,
                                 width,
                                 |ui| match row.action {
                                     Action::None => {
-                                        widgets::badge(ui, row.state.label(), color);
+                                        widgets::badge(ui, tr(row.state.label()), color);
                                     }
                                     action => self.action_button(ui, action, snap),
                                 },
@@ -804,13 +817,13 @@ impl AnalyzerApp {
                         ui,
                         Tone::Secondary,
                         Some(Icon::Refresh),
-                        "Check again",
+                        tr("Check again"),
                         !(waiting || reading),
                         0.0,
                     )
                     .clicked();
-                    feedback =
-                        widgets::button(ui, Tone::Ghost, Some(Icon::Mail), "Get help").clicked();
+                    feedback = widgets::button(ui, Tone::Ghost, Some(Icon::Mail), tr("Get help"))
+                        .clicked();
                 });
             });
         if feedback {
@@ -834,38 +847,39 @@ impl Check {
         }
         let status = self.beta.as_ref().map(|(_, status)| status);
         let mut lookup = false;
+        let beta_fixes = tr("Beta fixes");
         match status {
-            None => widgets::setting_row(
-                ui,
-                "Beta fixes",
-                "Check for a test build for this problem. Nothing installs automatically.",
-                138.0,
-                |ui| {
-                    lookup =
-                        widgets::button(ui, Tone::Secondary, None, "Check for a fix").clicked();
-                },
-            ),
             Some(Beta::Looking { .. }) => {
-                ui.label(muted("Checking for a matching Beta…"));
+                widgets::wrapped(ui, tr("Looking for a Beta fix…"), muted);
             }
             Some(Beta::NoMatch) => {
-                ui.label(muted("No matching Beta fix is listed for this version."));
-            }
-            Some(Beta::Failed) => {
-                widgets::setting_row(
-                    ui,
-                    "Beta fixes",
-                    "Couldn't check for a Beta fix. Check your internet connection.",
-                    112.0,
-                    |ui| {
-                        lookup = widgets::button(ui, Tone::Secondary, None, "Try again").clicked();
-                    },
-                );
+                widgets::wrapped(ui, tr("No Beta fix for this version yet."), muted);
             }
             Some(Beta::Available(version)) => {
-                let message = format!("Beta {version} may help. Check the version before installing. Beta builds can have bugs.");
-                widgets::setting_row(ui, "Optional Beta", &message, 110.0, |ui| {
-                    widgets::link(ui, "View Beta", BETA_PAGE);
+                let text = trf(
+                    "Beta {version} may help. Betas can have bugs.",
+                    &[("version", version)],
+                );
+                let view = tr("View Beta");
+                let width = widgets::button_width(ui, None, view);
+                widgets::setting_row(ui, beta_fixes, &text, width, |ui| {
+                    widgets::link(ui, view, BETA_PAGE);
+                });
+            }
+            None | Some(Beta::Failed) => {
+                let (text, label) = match status {
+                    None => (
+                        tr("Check for a test version that fixes this. Nothing installs by itself."),
+                        tr("Check for a fix"),
+                    ),
+                    _ => (
+                        tr("Couldn't check for a Beta fix. Is this PC online?"),
+                        tr("Try again"),
+                    ),
+                };
+                let width = widgets::button_width(ui, None, label);
+                widgets::setting_row(ui, beta_fixes, text, width, |ui| {
+                    lookup = widgets::button(ui, Tone::Secondary, None, label).clicked();
                 });
             }
         }
@@ -1129,14 +1143,14 @@ mod tests {
         ]);
         assert_eq!(
             text,
-            "Connection check\nWindows Firewall: Not checked\nApp compatibility: Needs attention [version]\nUSB cable: Needs attention [usb_service]"
+            "Connection check\nWindows Firewall: Not checked\nApp versions: Needs attention [version]\nUSB cable: Needs attention [usb_service]"
         );
     }
 
     #[test]
     fn cable_presence_is_not_evidence_of_a_usb_session() {
         let row = cable(false, true, cables(true, 1, 1));
-        assert!(row.detail.contains("still using Wi-Fi"));
+        assert!(row.detail.contains("still uses Wi-Fi"));
         assert_eq!(row.state, State::Waiting);
         assert_eq!(
             cable(false, false, cables(false, 0, 0)).action,

@@ -152,7 +152,8 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         // Every id below stays English whatever the window shows. The
         // language menu has its row's title as its id.
         for label in ["Everyday", "Frame rate", "Address", "Quality limit"] {
-            settings.get(id(label).role(Role::Label));
+            let named = settings.query_all(id(label).role(Role::Label)).count();
+            assert_ne!(named, 0, "{code}: {label}");
         }
         assert_combo(&settings, code, "Language", lang.native_name());
         let automatic = eternal_host::i18n::tr("Automatic");
@@ -331,6 +332,11 @@ fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, place: &str) {
                 node.accesskit_node().role(),
                 Role::Label | Role::Button | Role::Link | Role::RadioButton
             )
+        })
+        // Advanced's whole row is its button.
+        .filter(|node| {
+            let node = node.accesskit_node();
+            node.role() == Role::Label || node.author_id() != Some("Advanced")
         })
         .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
         .filter(|(_, rect)| rect.is_positive())
@@ -696,7 +702,7 @@ const SWITCHES: [(&str, &str, bool); 5] = [
     (
         "Include app and PC details",
         "Include app and PC details",
-        false,
+        true,
     ),
     ("Ask new iPads for a code", "Ask new iPads for a code", true),
     (

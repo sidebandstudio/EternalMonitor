@@ -334,7 +334,7 @@ pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f
 }
 
 /// [`wrapped`] text laid out `width` wide, to paint.
-fn wrapped_galley(
+pub fn wrapped_galley(
     ui: &Ui,
     shown: &str,
     width: f32,
@@ -868,6 +868,11 @@ fn row_with_leading(
             .allocate_ui_with_layout(vec2(text_width, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(text_width);
                 ui.spacing_mut().item_spacing.y = 3.0;
+                if description.is_empty() {
+                    // A title alone is level with its control.
+                    let title = wrapped_galley(ui, title, text_width, strong);
+                    ui.add_space(((32.0 - title.size().y) / 2.0).max(0.0));
+                }
                 wrapped(ui, title, strong);
                 if !description.is_empty() {
                     wrapped(ui, description, muted);
@@ -898,16 +903,21 @@ fn row_with_leading(
             );
         }
         ui.add_space(gap);
-        // The control's [`toggle`] is named by the title.
-        ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), height),
             Layout::right_to_left(Align::Center),
-            control,
+            |ui| named_by(ui, title, control),
         );
-        ui.data_mut(|d| d.remove::<String>(row_title_id()));
     });
     ui.add_space(11.0);
+}
+
+/// Draws `control`, whose [`toggle`] or combo box is named by `title`.
+pub fn named_by<R>(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
+    let result = control(ui);
+    ui.data_mut(|d| d.remove::<String>(row_title_id()));
+    result
 }
 
 /// Where a row keeps its title while its control draws.

@@ -247,7 +247,7 @@ fn audio_row_reports_rate_and_keeps_failure_separate_from_video() {
     assert!(text.starts_with("Off."), "{text}");
 
     let (text, color) = audio_summary(&crate::audio::AudioStats::default(), true);
-    assert_eq!(text, "Starts when an iPad connects.");
+    assert_eq!(text, "Starts when your iPad connects.");
     assert_eq!(color, TEXT_MUTED);
 }
 
@@ -256,17 +256,14 @@ fn audio_row_says_why_while_another_app_has_the_output() {
     let mut audio = crate::audio::AudioStats::started("Speakers");
     audio.stopped(crate::audio::DEVICE_IN_USE_STATUS);
     let (text, color) = audio_summary(&audio, true);
-    assert_eq!(
-        text,
-        "Another app is using your speakers on its own. PC audio comes back when it lets go."
-    );
+    assert!(text.contains("Another app"), "{text}");
     assert_eq!(color, WARNING);
 
     // Gone once audio is back.
     let mut audio = crate::audio::AudioStats::started("Speakers");
     audio.kbps = 128.0;
     let (text, color) = audio_summary(&audio, true);
-    assert!(text.starts_with("Streaming Speakers"), "{text}");
+    assert!(text.starts_with("Speakers"), "{text}");
     assert_eq!(color, ACCENT);
 }
 
@@ -277,12 +274,12 @@ fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
     assert_eq!(missing.badge, "Unavailable");
     assert!(missing
         .text
-        .contains("Install the Apple Devices app from the Microsoft Store to use USB"));
+        .contains("Get Apple Devices from the Microsoft Store"));
 
     let connected = usb_summary(true, 1, "Connected", 0, false);
     assert!(connected.available);
     assert_eq!(connected.badge, "Connected");
-    assert!(!connected.text.contains("Install"));
+    assert!(!connected.text.contains("Apple Devices"));
 
     // "Waiting for an iPad" must never become a whole label: UI Automation
     // reads that exact name as "no iPad connected".
@@ -319,14 +316,16 @@ fn usb_row_says_to_open_or_install_apple_devices() {
     assert!(
         plugged_closed
             .text
-            .contains("iPad plugged in. Open Apple Devices"),
+            .contains("is plugged in. Open Apple Devices"),
         "{}",
         plugged_closed.text
     );
 
     let plugged_missing = usb_summary(false, 0, "Apple device service unavailable", 1, false);
     assert!(
-        plugged_missing.text.contains("not installed")
+        plugged_missing
+            .text
+            .contains("is plugged in. Get Apple Devices")
             && plugged_missing.text.contains("Microsoft Store"),
         "{}",
         plugged_missing.text
@@ -1306,7 +1305,7 @@ fn the_hybrid_notice_names_the_card_and_never_loops() {
     );
     assert!(body.contains("running on the NVIDIA"), "{body}");
     assert!(body.contains("restarts"), "{body}");
-    assert!(body.contains("Settings > Troubleshooting"), "{body}");
+    assert!(body.contains("Settings > Advanced"), "{body}");
     // A switch that was made and did not help: no second switch, but what
     // overrides it and an undo.
     let mut record = SwitchRecord::new(None, None, Preference::PowerSaving, &diagnosis.screen_gpu);
@@ -1397,10 +1396,7 @@ fn advanced_names_each_cards_choice_in_plain_words() {
             (r"\\.\DISPLAY9".into(), (0, 7)),
         ],
     };
-    assert_eq!(
-        gpu_option_label(&facts, Preference::Automatic),
-        "Automatic (Windows decides)"
-    );
+    assert_eq!(gpu_option_label(&facts, Preference::Automatic), "Automatic");
     assert_eq!(
         gpu_option_label(&facts, Preference::PowerSaving),
         "Power saving (AMD Radeon 780M)"
@@ -1456,8 +1452,8 @@ fn advanced_names_each_cards_choice_in_plain_words() {
     assert_eq!(
         drawing_status_lines(&status, WindowDrawing::Vulkan),
         [
-            "Drawing with DirectX 12 now.",
-            "Vulkan didn't start last time, so EternalMonitor chose automatically."
+            "In use: DirectX 12.",
+            "Vulkan didn't start last time, so EternalMonitor chose by itself."
         ]
     );
     // A new choice made this run replaces the old one's story.

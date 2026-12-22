@@ -247,7 +247,12 @@ mod tests {
                 assert_eq!(bitrate, same, "{mbps} Mbps");
                 assert!(*fps == 60 || *bitrate == AUTOMATIC_BPS, "{mbps} Mbps");
             }
-            let changes = smoother.windows(2).filter(|w| w[0].1 != w[1].1).count();
+            // From 120 fps, which the slowest leave at the first report.
+            let rates: Vec<u32> = [120]
+                .into_iter()
+                .chain(smoother.iter().map(|&(_, fps)| fps))
+                .collect();
+            let changes = rates.windows(2).filter(|w| w[0] != w[1]).count();
             assert_eq!(changes, 1, "{mbps} Mbps");
         }
         assert!(stream(Picture::Smoother, 40_000_000)

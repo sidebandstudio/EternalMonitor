@@ -59,7 +59,7 @@ pub(super) enum Now {
     /// An iPad is connected; `true` over a cable.
     Connected(bool),
     /// It mirrors, because its second screen didn't start.
-    MirroringForNow,
+    Fallback,
     Paused,
     /// An iPad waits for its code.
     Code,
@@ -96,7 +96,7 @@ impl TraySnapshot {
     pub fn live(&self) -> bool {
         matches!(
             self.now,
-            Now::Connected(_) | Now::MirroringForNow | Now::Paused
+            Now::Connected(_) | Now::Fallback | Now::Paused
         )
     }
 
@@ -115,7 +115,7 @@ impl TraySnapshot {
     pub fn title(&self) -> &str {
         label(match self.now {
             _ if self.live() && !self.device.trim().is_empty() => return &self.device,
-            Now::Connected(_) | Now::MirroringForNow | Now::Paused => tr("Your iPad"),
+            Now::Connected(_) | Now::Fallback | Now::Paused => tr("Your iPad"),
             Now::Code => tr("Waiting for the code"),
             Now::InTheWay(status) => status,
             Now::Disconnected => tr("Disconnected"),
@@ -130,7 +130,7 @@ impl TraySnapshot {
             Now::Connected(true) => label(tr("Cable")),
             // The same word in every language.
             Now::Connected(false) => "Wi-Fi",
-            Now::MirroringForNow => label(tr("Mirroring for now")),
+            Now::Fallback => label(tr("Mirroring for now")),
             Now::Paused => label(tr("Paused")),
             _ => "",
         }
@@ -139,7 +139,7 @@ impl TraySnapshot {
     /// In place of the modes while no iPad is connected.
     pub fn note(&self) -> &'static str {
         label(match self.now {
-            Now::Connected(_) | Now::MirroringForNow | Now::Paused => return "",
+            Now::Connected(_) | Now::Fallback | Now::Paused => return "",
             Now::Code => tr("Click Open to see the code."),
             Now::InTheWay(_) => tr("Click Open to see what to do."),
             Now::Disconnected => tr("Click Open to connect it again."),
@@ -151,7 +151,7 @@ impl TraySnapshot {
     pub fn dot(&self) -> Dot {
         match self.now {
             Now::Connected(_) | Now::Code | Now::Ready => Dot::Good,
-            Now::MirroringForNow | Now::Paused | Now::InTheWay(_) | Now::Starting => Dot::Problem,
+            Now::Fallback | Now::Paused | Now::InTheWay(_) | Now::Starting => Dot::Problem,
             Now::Disconnected => Dot::Quiet,
         }
     }
@@ -225,7 +225,7 @@ mod tests {
     const ALL: [Now; 9] = [
         Now::Connected(true),
         Now::Connected(false),
-        Now::MirroringForNow,
+        Now::Fallback,
         Now::Paused,
         Now::Code,
         Now::InTheWay("No network"),
@@ -246,7 +246,7 @@ mod tests {
     fn a_connected_ipad_has_its_modes_and_disconnect() {
         for now in ALL {
             let view = snapshot(now);
-            let live = matches!(now, Now::Connected(_) | Now::MirroringForNow | Now::Paused);
+            let live = matches!(now, Now::Connected(_) | Now::Fallback | Now::Paused);
             let offered: Vec<_> = Button::ALL
                 .into_iter()
                 .filter_map(|button| view.action(button))
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(line(Now::Connected(false)), (sam(), "Wi-Fi", Dot::Good));
         assert_eq!(line(Now::Paused), (sam(), "Paused", Dot::Problem));
         assert_eq!(
-            line(Now::MirroringForNow),
+            line(Now::Fallback),
             (sam(), "Mirroring for now", Dot::Problem)
         );
         assert_eq!(

@@ -266,7 +266,7 @@ fn picture_text(
                 tr("The screen of this iPad can't show it, so it looks like Automatic.")
             }
             Some(ipad) if ipad.preferred_fps != 0 && ipad.preferred_fps < 120 => {
-                tr("In EternalMonitor on your iPad, open Settings and set Frame rate to 120.")
+                tr("In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.")
             }
             _ => tr("Steadier movement for video and games."),
         },

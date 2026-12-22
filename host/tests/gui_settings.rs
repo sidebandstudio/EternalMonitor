@@ -131,10 +131,10 @@ fn connect(shared: &SharedControl, refresh_hz: u8, preferred_fps: u8) {
         screen_px_h: 1668,
         screen_pt_w: 1210,
         screen_pt_h: 834,
-        refresh_hz: refresh_hz.into(),
+        refresh_hz,
         device_name: "Test iPad".into(),
         device_id: 7,
-        preferred_fps: preferred_fps.into(),
+        preferred_fps,
         auth_token: TOKEN,
         pairing_code: 0,
     });
@@ -164,7 +164,9 @@ fn press(window: &mut Harness<'_, AnalyzerApp>, button: &str) {
 }
 
 fn fold(window: &mut Harness<'_, AnalyzerApp>) {
-    window.get_by_label("Advanced").click();
+    window
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .click();
     window.run_steps(20);
 }
 
@@ -294,12 +296,14 @@ fn a_picture_sets_its_two_numbers() {
         assert_eq!(chosen(&window), [name]);
         assert_eq!(shared.target_fps.load(Ordering::SeqCst), fps, "{name}");
         assert_eq!(
-            shared.target_bitrate_bps.load(Ordering::SeqCst),
+            shared.bitrate_bps.load(Ordering::SeqCst),
             limit * 1_000_000,
             "{name}"
         );
         let saved = SettingsFile::load();
-        assert_eq!(saved.picture, Some(picture));
+        // Automatic is what no choice means.
+        let choice = Some(picture).filter(|&picture| picture != Picture::Automatic);
+        assert_eq!(saved.picture, choice);
         assert_eq!((saved.target_fps, saved.bitrate_mbps), (fps, limit as f32));
     }
     // It is still there at the next start.
@@ -360,7 +364,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
         (
             120,
             60,
-            "In EternalMonitor on your iPad, open Settings and set Frame rate to 120.",
+            "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.",
         ),
     ] {
         let (shared, mut window) = settings(smoother.clone(), OPENS);
@@ -405,6 +409,7 @@ fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
         OPENS,
     );
     connect(&shared, 120, 60);
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
     press(&mut window, "Back");
     window.run_steps(8);
     window.get_by_label("Mirror").click();
@@ -425,14 +430,18 @@ fn advanced_opens_without_moving_the_rows_above() {
         "Share technical details",
         "Advanced",
     ];
-    window.get_by_label("Advanced").scroll_to_me();
+    window
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
     window.run_steps(30);
     let places =
-        |window: &Harness<'_, AnalyzerApp>| above.map(|row| window.get_by_label(row).rect().min);
+        |window: &Harness<'_, AnalyzerApp>| above.map(|row| window.get_all_by_label(row).next().unwrap().rect().min);
     let before = places(&window);
     // Opened, closed on its way, and opened again.
     for frames in [8, 4, 40] {
-        window.get_by_label("Advanced").click();
+        window
+            .get_by_role_and_label(Role::Button, "Advanced")
+            .click();
         for frame in 0..frames {
             window.step();
             assert_eq!(places(&window), before, "frame {frame} of {frames}");
@@ -443,7 +452,9 @@ fn advanced_opens_without_moving_the_rows_above() {
 
 fn a_stream_restart_is_offered_at_the_foot_of_the_window() {
     let (_, mut window) = settings(quiet(), OPENS);
-    window.get_by_label("Advanced").scroll_to_me();
+    window
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
     window.run_steps(4);
     fold(&mut window);
     window.get(menu("Video format")).scroll_to_me();
@@ -486,7 +497,9 @@ fn review_settings() {
         connect(&shared, 120, 60);
         window.run_steps(4);
         save(&mut window, &out.join("1-top.png"));
-        window.get_by_label("Advanced").scroll_to_me();
+        window
+            .get_by_role_and_label(Role::Button, "Advanced")
+            .scroll_to_me();
         window.run_steps(8);
         save(&mut window, &out.join("2-foot.png"));
         fold(&mut window);
@@ -497,7 +510,12 @@ fn review_settings() {
             "PC audio",
             "Set everything to Automatic",
         ]) {
-            window.get_by_label(row).scroll_to_me();
+            // The title, not the menu or button of the same name.
+            window
+                .get_all_by_label(row)
+                .next()
+                .unwrap()
+                .scroll_to_me();
             window.run_steps(8);
             save(&mut window, &out.join(format!("{n}-advanced.png")));
         }
@@ -524,7 +542,9 @@ fn review_settings() {
         let folder = out.join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let (_, mut window) = settings_at(quiet(), OPENS, 1.0, 1.0 / 60.0);
-        window.get_by_label("Advanced").scroll_to_me();
+        window
+            .get_by_role_and_label(Role::Button, "Advanced")
+            .scroll_to_me();
         window.run_steps(30);
         let mut shot = 0;
         // Open, close, then open and turn around twice on the way.
@@ -537,7 +557,9 @@ fn review_settings() {
             (true, 60),
         ] {
             if click {
-                window.get_by_label("Advanced").click();
+                window
+                    .get_by_role_and_label(Role::Button, "Advanced")
+                    .click();
             }
             for _ in 0..frames {
                 window.step();

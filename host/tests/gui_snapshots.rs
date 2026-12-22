@@ -154,7 +154,10 @@ fn advanced(harness: &mut Harness<'_, AnalyzerApp>) {
 
 /// Opens or closes Advanced and waits until it has.
 fn fold(harness: &mut Harness<'_, AnalyzerApp>) {
-    show(harness, "Advanced");
+    harness
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
+    harness.run_steps(4);
     press(harness, "Advanced");
     harness.run_steps(20);
 }
@@ -443,9 +446,9 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
 
     help(&mut harness, "Check connection");
     for label in [
-        "Connection check",
+        "Check again",
         "Windows Firewall",
-        "App compatibility",
+        "App versions",
         "Check again",
         "Get help",
     ] {
@@ -456,7 +459,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     harness.get_by_label("Open in my email app");
     harness.get_by_label("Close").click();
     harness.run_steps(4);
-    assert!(harness.query_by_label("Connection check").is_none());
+    assert!(harness.query_by_label("Check again").is_none());
     results.extend_harness(&mut harness);
 
     // The figures, away from the home page. The names below are also what
@@ -499,8 +502,9 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     ] {
         harness.get_by_label(label);
     }
-    harness.get_by_label_contains("Streaming PC headphones");
+    harness.get_by_label_contains("PC headphones");
     let old_code = shared.pairing.lock().code();
+    show(&mut harness, "Pairing code");
     press(&mut harness, "New code");
     assert_ne!(shared.pairing.lock().code(), old_code);
     press(&mut harness, "Back");
@@ -536,7 +540,10 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     );
     // Encoder input applies on restart, so the page asks for one.
     harness.get_by_label("Restart the stream to use your changes");
-    show(&mut harness, "Advanced");
+    harness
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
+    harness.run_steps(4);
     snapshot(&mut harness, &shared, "settings-advanced");
 
     // The second screen's size, remembered for this iPad, then its own again.
@@ -1550,7 +1557,7 @@ fn advanced_and_hybrid_notice(
     for button in ["Restart EternalMonitor", "Undo the change"] {
         window.get_by_role_and_label(Role::Button, button).click();
         window.run_steps(4);
-        window.get_by_label("An update is installing; try again in a minute.");
+        window.get_by_label("An update is installing. Try again in a minute.");
         assert!(window.query_by_label("Restarting EternalMonitor").is_none());
         assert!(window
             .query_by_label_contains("Couldn't save the graphics card setting")
@@ -1563,7 +1570,7 @@ fn advanced_and_hybrid_notice(
         .release(eternal_host::handoff::Handoff::Update);
     window.run_steps(4);
     assert!(window
-        .query_by_label("An update is installing; try again in a minute.")
+        .query_by_label("An update is installing. Try again in a minute.")
         .is_none());
     // The user changed the card in the NVIDIA app and restarts. Off Windows
     // no copy starts: the window stays and says how to restart by hand.

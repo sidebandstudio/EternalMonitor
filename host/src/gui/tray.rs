@@ -100,7 +100,7 @@ impl super::AnalyzerApp {
         };
         let now = if client.info.is_some() {
             if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
-                Now::MirroringForNow
+                Now::Fallback
             } else if StreamState::of(&stats, client) == StreamState::Paused {
                 Now::Paused
             } else {
