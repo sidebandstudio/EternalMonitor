@@ -201,7 +201,8 @@ struct ControlPanel: View, Equatable {
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("Text size")).font(.app(15, .medium, relativeTo: .subheadline))
-                Text(screen.isChanging(.text) ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
+                // While the second screen comes, its size isn't known yet.
+                Text(screen.isChanging(.text) || (comes && screen.text == nil) ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
