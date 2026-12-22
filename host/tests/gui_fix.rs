@@ -168,11 +168,25 @@ fn other_card() -> Option<Card> {
     })
 }
 
+/// What the app leaves for its next start when it changes the graphics card.
 fn resumed(stage: ResumeStage) -> SettingsFile {
+    let text = |key: &str| serde_json::json!({ "key": key, "values": [] });
+    let lines = serde_json::json!([
+        {
+            "step": "Restart",
+            "title": text("Restarting the picture"),
+            "result": ["Bad", text("Froze again")],
+        },
+        {
+            "step": "OtherCard",
+            "title": text("The other graphics card"),
+            "note": text("This PC has two"),
+        },
+    ]);
     SettingsFile {
         fix_resume: Some(Resume {
             problem: Problem::Picture,
-            lines: Vec::new(),
+            lines: serde_json::from_value(lines).unwrap(),
             card: "AMD Radeon Graphics".into(),
             before: Default::default(),
             stage,
@@ -695,6 +709,8 @@ fn a_start_on_the_other_card_goes_on(results: &mut SnapshotResults) {
     assert_eq!(stage(), Some(ResumeStage::Proving));
     pc.0.lock().held = false;
     until(&mut h, SMOOTH);
+    assert!(shows(&h, "Froze again"), "what was tried before");
+    assert!(shows(&h, "Works"));
     let uses = "EternalMonitor now uses the AMD Radeon Graphics";
     assert!(shows(&h, uses));
     assert!(shows(&h, "Undo restarts EternalMonitor."));
@@ -975,7 +991,7 @@ fn film_a_repair() {
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
     std::env::set_var("APPDATA", &dir);
     std::env::set_var("COMPUTERNAME", "DESK-PC");
-    for (name, stops_at) in [("repair", None), ("stop", Some(80))] {
+    for (name, stops_at) in [("repair", None), ("stop", Some(180))] {
         let folder = out.join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let shared = afresh();
