@@ -151,7 +151,7 @@ def main(args):
         ps("if (Test-Path " + quote(path) + ") { Get-Content " + quote(path) + " -Encoding UTF8 }")
     elif action == "stderr" and not args:
         ps("Get-Content " + quote(ROOT + r"\host.stderr.log") + " -Encoding UTF8")
-    elif action == "gui" and len(args) in (2, 3) and args[0] in ("Stream", "Settings", "QR"):
+    elif action == "gui" and len(args) in (2, 3) and args[0] in ("Home", "Settings", "Performance"):
         if len(args) == 3 and args[2] != '--connected':
             raise ValueError('The optional GUI flag is --connected')
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args[1]):

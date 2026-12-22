@@ -2223,7 +2223,7 @@ fn open_session(
 }
 
 /// Remembers a hardware encoder's own failure to open at `size`, and shows
-/// its driver note on the Stream page. Not once the pipeline is over, nor
+/// its driver note on the home page. Not once the pipeline is over, nor
 /// when the failures were forgotten since it started (`resets`): the next
 /// pipeline tries every encoder for itself.
 fn note_open_failure(

@@ -117,6 +117,8 @@ pub struct SharedControl {
     pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
     /// The second screen's size as last seen: the size the app shows.
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
+    /// The PC's screens and the side the iPad stands on, for the home page.
+    pub desk: Arc<crate::arrangement::Desk>,
     /// Second screen timing across pipeline restarts: the pending switch onto
     /// it, the grace period after its viewer left, the last driver change.
     pub(crate) second_screen: Arc<Mutex<crate::capture::second_screen::State>>,
@@ -132,6 +134,8 @@ pub struct SharedControl {
     /// Wakes the transport to send a goodbye the PC going down left, and
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
+    /// The USB cables that are in, and whether the PC dials the iPads there.
+    pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
     #[cfg(feature = "browser-viewer")]
     pub browsers: Arc<crate::transport::browser::BrowserLinks>,
@@ -282,12 +286,14 @@ impl SharedControl {
             vdd_orientation: Arc::new(Mutex::new(Default::default())),
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
+            desk: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
             hb_capture_loop_ms: Arc::new(AtomicU64::new(0)),
             hb_capture_frame_ms: Arc::new(AtomicU64::new(0)),
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
@@ -385,6 +391,23 @@ impl SharedControl {
     pub(crate) fn client_heard(&self) -> bool {
         let session = self.session.lock();
         session.is_active() && !session.on_hold()
+    }
+
+    /// Disconnect on the home page: the iPad's session ends, it is told why,
+    /// and the PC doesn't call it back over its cable. The stream stays ready
+    /// for the next one.
+    pub fn disconnect_ipad(&self) {
+        let connected = {
+            let session = self.session.lock();
+            session.peer().zip(session.client_info())
+        };
+        if let Some((peer, info)) = connected {
+            self.cables.leave_alone(peer, info.device_id);
+        }
+        if self.session.lock().disconnect(std::time::Instant::now()) {
+            tracing::info!("Disconnected from the PC");
+            self.power.wake();
+        }
     }
 
     /// The user asked to try again: a second screen that failed to start is

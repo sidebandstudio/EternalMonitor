@@ -16,6 +16,12 @@ const MAX_IPS: usize = 64;
 pub const CODE_BUDGET: usize = 10;
 pub const BUDGET_WINDOW: Duration = Duration::from_secs(600);
 
+/// How long the QR code shows the same key.
+pub const QR_LIFE: Duration = Duration::from_secs(600);
+/// How long a key still works once the QR code shows another: for an iPad
+/// that scanned it just before, or lost the answer and asks again.
+pub const QR_GRACE: Duration = Duration::from_secs(120);
+
 pub fn new_token() -> Result<[u8; 16], getrandom::Error> {
     loop {
         let mut token = [0; 16];
@@ -65,10 +71,33 @@ fn random_code(previous: u32) -> Result<u32, getrandom::Error> {
     }
 }
 
+/// The key in the QR code. It pairs an iPad as the six digits do, and is
+/// only ever kept in memory.
+struct QrKey {
+    key: [u8; 16],
+    until: Instant,
+}
+
+impl QrKey {
+    fn new(now: Instant) -> Result<Self, getrandom::Error> {
+        Ok(Self {
+            key: new_token()?,
+            until: now + QR_LIFE,
+        })
+    }
+
+    fn opens(&self, key: &[u8; 16], now: Instant) -> bool {
+        bool::from(key.ct_eq(&self.key)) && now < self.until + QR_GRACE
+    }
+}
+
 pub struct Pairing {
     pub required: bool,
     token: [u8; 16],
     code: u32,
+    qr: QrKey,
+    /// The key the QR code showed before this one.
+    qr_before: Option<QrKey>,
     limiter: RateLimiter,
     budget: CodeBudget,
     /// Browsers' own, so theirs never pauses the iPads' codes.
@@ -78,8 +107,11 @@ pub struct Pairing {
 pub struct Grant {
     pub token: [u8; 16],
     pub used_code: bool,
-    /// The iPad paired just now, with the code or over USB, and gets the
-    /// token in the ACK. An iPad that presented the token already has it.
+    /// With the key the QR code shows now.
+    pub used_qr: bool,
+    /// The iPad paired just now, with the code, the QR code or over USB, and
+    /// gets the token in the ACK. An iPad that presented the token already
+    /// has it.
     pub new_pairing: bool,
 }
 
@@ -90,6 +122,8 @@ impl Pairing {
             required,
             token,
             code: random_code(0)?,
+            qr: QrKey::new(Instant::now())?,
+            qr_before: None,
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
             browser_budget: CodeBudget::default(),
@@ -108,6 +142,29 @@ impl Pairing {
     pub fn code(&self) -> u32 {
         self.code
     }
+    /// The key for the QR code now, a new one when the last has run out.
+    pub fn qr_key(&mut self, now: Instant) -> Result<[u8; 16], getrandom::Error> {
+        if now >= self.qr.until {
+            self.renew_qr(now)?;
+        }
+        Ok(self.qr.key)
+    }
+
+    /// The QR code shows another key from now on.
+    pub fn renew_qr(&mut self, now: Instant) -> Result<(), getrandom::Error> {
+        let mut before = std::mem::replace(&mut self.qr, QrKey::new(now)?);
+        before.until = before.until.min(now);
+        self.qr_before = Some(before);
+        Ok(())
+    }
+
+    /// Debug builds only: the key the QR code shows in a test's pictures.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_test_qr_key(&mut self, key: [u8; 16]) {
+        self.qr.key = key;
+    }
+
     pub fn ack_token(&self) -> [u8; 16] {
         if self.required {
             self.token
@@ -168,8 +225,11 @@ impl Pairing {
 
     pub fn regenerate_token(&mut self) -> Result<(), getrandom::Error> {
         let token = new_token()?;
+        let qr = QrKey::new(Instant::now())?;
         self.rotate_code()?;
         self.token = token;
+        self.qr = qr;
+        self.qr_before = None;
         Ok(())
     }
 
@@ -188,6 +248,7 @@ impl Pairing {
             return Ok(Grant {
                 token: [0; 16],
                 used_code: false,
+                used_qr: false,
                 new_pairing: false,
             });
         }
@@ -195,7 +256,19 @@ impl Pairing {
             return Ok(Grant {
                 token: self.token,
                 used_code: false,
+                used_qr: false,
                 new_pairing: false,
+            });
+        }
+        // An iPad with the QR code goes on while typed codes are paused.
+        let shown = self.qr.opens(&hello.auth_token, now);
+        let before = self.qr_before.as_ref();
+        if !browser && (shown || before.is_some_and(|qr| qr.opens(&hello.auth_token, now))) {
+            return Ok(Grant {
+                token: self.token,
+                used_code: false,
+                used_qr: shown,
+                new_pairing: true,
             });
         }
         let usb = peer.link.is_usb();
@@ -215,6 +288,7 @@ impl Pairing {
             return Ok(Grant {
                 token: self.token,
                 used_code: true,
+                used_qr: false,
                 new_pairing: true,
             });
         }
@@ -222,6 +296,7 @@ impl Pairing {
             return Ok(Grant {
                 token: self.token,
                 used_code: false,
+                used_qr: false,
                 new_pairing: true,
             });
         }
@@ -528,6 +603,67 @@ mod tests {
 
     fn wrong_code(pairing: &Pairing) -> u32 {
         pairing.code() % 999_999 + 1
+    }
+
+    #[test]
+    fn the_key_in_the_qr_code_runs_out() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        let start = Instant::now();
+        let first = pairing.qr_key(start).unwrap();
+        assert_ne!(first, [7; 16], "never the lasting key");
+        let takes = |pairing: &mut Pairing, key, now| {
+            let grant = pairing.authorize(wifi(1), &hello(1, key, 0), now).ok();
+            grant.map(|grant| (grant.token, grant.new_pairing, grant.used_qr))
+        };
+        let shown = Some(([7; 16], true, true));
+        let before = Some(([7; 16], true, false));
+
+        // The same one for a while, and then another. The first goes on
+        // working for a moment, whether or not anything showed the new one.
+        let over = start + QR_LIFE + Duration::from_secs(1);
+        assert_eq!(pairing.qr_key(start + QR_LIFE / 2), Ok(first));
+        assert_eq!(takes(&mut pairing, first, over), shown);
+        let second = pairing.qr_key(over).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(takes(&mut pairing, first, over), before);
+        assert_eq!(takes(&mut pairing, second, over), shown);
+        let gone = over + QR_GRACE;
+        assert_eq!(takes(&mut pairing, first, gone), None);
+        assert_eq!(takes(&mut pairing, second, gone), shown);
+
+        // Used: the next one is shown, and the used one ends soon.
+        pairing.renew_qr(gone).unwrap();
+        assert_ne!(pairing.qr_key(gone), Ok(second));
+        assert_eq!(takes(&mut pairing, second, gone), before);
+        assert_eq!(takes(&mut pairing, second, gone + QR_GRACE), None);
+
+        // Forgetting every iPad ends both at once.
+        let third = pairing.qr_key(gone).unwrap();
+        pairing.regenerate_token().unwrap();
+        for key in [second, third] {
+            assert_eq!(takes(&mut pairing, key, gone), None);
+        }
+    }
+
+    /// As with the lasting key: neither the limits nor the pause for typed
+    /// codes hold it up. Browsers pair with the code alone.
+    #[test]
+    fn the_qr_code_works_while_typed_codes_are_paused() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        let now = Instant::now();
+        for n in 0..CODE_BUDGET as u32 {
+            let wrong = wrong_code(&pairing);
+            let _ = pairing.authorize(wifi(1), &hello(n, [0; 16], wrong), now);
+            let _ = pairing.authorize(wifi(n + 2), &hello(n, [0; 16], wrong), now);
+        }
+        assert!(pairing.code_pairing_paused(now).is_some());
+        let key = pairing.qr_key(now).unwrap();
+        assert!(pairing.authorize(wifi(1), &hello(99, key, 0), now).is_ok());
+        let browser = pairing.authorize(PeerId::browser(1), &hello(99, key, 0), now);
+        assert!(browser.is_err());
+        // Another key is a failed request, as it always was.
+        let other = pairing.authorize(wifi(90), &hello(99, [9; 16], 0), now);
+        assert_eq!(other.err(), Some(HelloStatus::Unauthorized));
     }
 
     #[test]

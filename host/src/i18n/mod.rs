@@ -1,8 +1,8 @@
 //! The window's language and its translated basics.
 //!
 //! Only what someone needs to operate the app is translated: page titles,
-//! buttons, setting names and their values, short status words and every
-//! setup step. Errors, troubleshooting, diagnostics, update and support text
+//! buttons, setting names and their values, short status words and all of the
+//! home page. Errors, troubleshooting, diagnostics, update and support text
 //! stay in English. Fixed terms are in `i18n/glossary.md` at the repository
 //! root, shared with the iPad app, the installer and the website.
 //!

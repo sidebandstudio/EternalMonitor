@@ -69,17 +69,12 @@ fn every_language_has_exactly_the_english_keys_and_placeholders() {
 }
 
 /// Automation names come from mapping shown text back to its key, so no two
-/// keys may share a translation. Settings' "Stream PC audio" and setup's
-/// "Play PC audio" are one toggle, translated with the glossary's term.
+/// keys may share a translation.
 #[test]
 fn translations_are_unique_within_a_language() {
     for lang in Lang::ALL {
         let mut seen = BTreeMap::new();
         for (key, value) in strings(lang) {
-            if key == "Stream PC audio" && lang != Lang::En {
-                assert_eq!(value, strings(lang)["Play PC audio"], "{}", lang.code());
-                continue;
-            }
             if let Some(other) = seen.insert(value.clone(), key.clone()) {
                 panic!("{}: {other:?} and {key:?} both read {value:?}", lang.code());
             }
@@ -144,13 +139,8 @@ fn glossary_terms_are_used_exactly() {
         if header.is_empty() || cells.len() != header.len() || cells[0].starts_with("---") {
             continue;
         }
-        // "Mirror (mode)" names the "Mirror my screen" choice; the others
-        // are the keys themselves.
-        let term = cells[0].split(" (").next().unwrap_or_default();
-        let key = match term {
-            "Mirror" => "Mirror my screen",
-            other => other,
-        };
+        // "Mirror (mode)" is the key "Mirror".
+        let key = cells[0].split(" (").next().unwrap_or_default();
         if !strings(Lang::En).contains_key(key) {
             continue;
         }
@@ -304,12 +294,12 @@ fn arabic_translations_are_drawn_in_visual_order_and_read_as_written() {
     assert_eq!(ids(settings), Some(("Settings".into(), settings.into())));
     assert!(logical(settings).is_some());
     // A sentence is drawn reordered and read in its own order.
-    let written = &strings(Lang::Ar)["Open EternalMonitor on your iPad"];
-    let shown = tr("Open EternalMonitor on your iPad");
+    let written = &strings(Lang::Ar)["This PC isn't on a network"];
+    let shown = tr("This PC isn't on a network");
     assert_ne!(shown, written);
     assert_eq!(
         ids(shown),
-        Some(("Open EternalMonitor on your iPad".into(), written.clone()))
+        Some(("This PC isn't on a network".into(), written.clone()))
     );
     let streaming = trf("Streaming to {device}", &[("device", "Test iPad Pro")]);
     let read = strings(Lang::Ar)["Streaming to {device}"].replace(

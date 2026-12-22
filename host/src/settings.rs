@@ -8,6 +8,13 @@ use tracing::{info, warn};
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
+/// An iPad as it calls itself, with the id it sends when it connects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownIpad {
+    pub id: u64,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsFile {
     pub bitrate_mbps: f32,
@@ -63,6 +70,20 @@ pub struct SettingsFile {
     #[serde(default, deserialize_with = "read_orientation")]
     pub vdd_orientation: crate::vdd_settings::Orientation,
     pub start_on_boot: bool,
+    /// A new install that hasn't answered "Open EternalMonitor when Windows
+    /// starts?" yet, asked once after the first picture.
+    #[serde(default)]
+    pub ask_start_on_boot: bool,
+    /// An iPad without a size of its own chosen gets Normal text on the
+    /// second screen, not the size with the most room. Only on a PC that
+    /// started with it: older versions kept no list of the iPads they had
+    /// seen, and an update changes nobody's picture.
+    #[serde(default)]
+    pub new_ipads_normal_text: bool,
+    /// The iPad that showed a picture last, so the home page can wait for it
+    /// by name.
+    #[serde(default)]
+    pub last_ipad: Option<KnownIpad>,
     /// Closing the window leaves the host in the system tray. On unless
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
@@ -79,7 +100,7 @@ pub struct SettingsFile {
     /// sent another way. It never shows again.
     #[serde(default)]
     pub feedback_ask_done: bool,
-    /// The sidebar's GitHub star card was clicked; it says thank you since.
+    /// The GitHub star card in Settings was clicked; it says thank you since.
     #[serde(default)]
     pub star_clicked: bool,
     /// macOS: capture the real screen, on a second-screen virtual display
@@ -101,7 +122,7 @@ pub struct SettingsFile {
     /// Troubleshooting: how the window is drawn, from the next start.
     #[serde(default, deserialize_with = "read_window_drawing")]
     pub window_drawing: crate::troubleshooting::WindowDrawing,
-    /// A graphics card switch made from the Stream page, for its outcome
+    /// A graphics card switch made from the home page, for its outcome
     /// after the relaunch and for Undo.
     #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
@@ -299,6 +320,9 @@ impl Default for SettingsFile {
             vdd_match_resolution: true,
             vdd_orientation: Default::default(),
             start_on_boot: false,
+            ask_start_on_boot: false,
+            new_ipads_normal_text: false,
+            last_ipad: None,
             keep_running_in_tray: true,
             tray_icon_used: false,
             feedback_sessions: 0,
@@ -315,6 +339,17 @@ impl Default for SettingsFile {
 }
 
 impl SettingsFile {
+    /// What a new install starts with, besides the defaults: a second screen
+    /// where Windows can add one (`windows_11`), else a mirror, Normal text,
+    /// and the one question. Settings saved by any earlier run stay as they are.
+    pub fn start_new_install(&mut self, windows_11: bool) {
+        if windows_11 {
+            self.capture_display = Some(crate::control::CAPTURE_VIRTUAL_SENTINEL.into());
+        }
+        self.ask_start_on_boot = true;
+        self.new_ipads_normal_text = true;
+    }
+
     /// Upgrade old settings once, before networking starts. An invalid or
     /// missing secret is replaced; entropy failures never disable pairing.
     pub fn ensure_auth_token(&mut self) -> Result<[u8; 16], getrandom::Error> {
@@ -510,8 +545,8 @@ pub fn settings_path() -> Option<PathBuf> {
 
 static FRESH_INSTALL: AtomicBool = AtomicBool::new(false);
 
-/// Notes whether this is a fresh install, when the window opens first-run
-/// setup. Call first thing at launch: the single-instance check, the
+/// Notes whether this is a fresh install, which starts with
+/// [`SettingsFile::start_new_install`]. Call first thing at launch: the single-instance check, the
 /// session log and diagnostics create the settings folder and files in it.
 pub fn note_launch() {
     let fresh = app_data_dir().is_some_and(|dir| holds_nothing(&dir));
@@ -538,6 +573,30 @@ fn holds_nothing(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_install_starts_with_a_second_screen_only_on_windows_11() {
+        for (windows_11, target) in [
+            (true, crate::control::CaptureTarget::VirtualExtended),
+            (false, crate::control::CaptureTarget::PrimaryAuto),
+        ] {
+            let mut settings = SettingsFile::default();
+            settings.start_new_install(windows_11);
+            let text = serde_json::to_string(&settings).unwrap();
+            let saved: SettingsFile = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                crate::control::CaptureTarget::from_setting(saved.capture_display.as_deref()),
+                target
+            );
+            assert!(saved.ask_start_on_boot && saved.new_ipads_normal_text);
+        }
+        // Saved before the question existed: a mirror stays a mirror, and
+        // nothing is asked.
+        let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
+        let old: SettingsFile = serde_json::from_str(old).unwrap();
+        assert_eq!(old.capture_display, None);
+        assert!(!old.ask_start_on_boot && !old.new_ipads_normal_text);
+    }
 
     #[test]
     fn old_settings_default_packet_size_and_new_settings_round_trip() {

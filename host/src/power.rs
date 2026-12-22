@@ -56,6 +56,11 @@ pub struct Signal {
 }
 
 impl Signal {
+    /// A goodbye waits: the transport sends it now, not at its next tick.
+    pub(crate) fn wake(&self) {
+        self.wake.notify_one();
+    }
+
     /// The transport sent a goodbye.
     pub(crate) fn said(&self) {
         self.said.fetch_add(1, Ordering::SeqCst);
@@ -270,7 +275,7 @@ fn finish(
     // Only a running transport can send it.
     let sending = told && shared.transport_beat.read().is_some();
     if sending {
-        shared.power.wake.notify_one();
+        shared.power.wake();
     }
     let written = match write {
         Write::Log => {

@@ -266,7 +266,7 @@ together. v0.3 keeps the v2 prefix and negotiates new features.
 ## Second screen vs mirror
 
 By default the iPad mirrors the primary screen. To test the iPad as a real extended desktop:
-at the top of the host's Stream page, next to **Use the iPad as**, click **Second screen** (also under
+on the host's home page, click **Second screen** (also under
 Settings → How the iPad shows your PC). A running stream restarts by itself. Dragging a window past the edge of the main screen should
 land it on the iPad. The virtual monitor is created **on demand and only while the iPad is
 connected** — there is intentionally no second display when idle, so don't expect to see it in

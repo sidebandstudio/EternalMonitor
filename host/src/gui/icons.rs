@@ -10,8 +10,6 @@ use eframe::egui::{
 pub enum Icon {
     Display,
     Activity,
-    Sliders,
-    Qr,
     Copy,
     Check,
     Refresh,
@@ -27,6 +25,11 @@ pub enum Icon {
     Download,
     Chevron,
     Mail,
+    Help,
+    Gear,
+    Back,
+    Scan,
+    Turn,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -65,25 +68,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 p(11.5, 8.5),
                 p(14.5, 8.5),
             ]);
-        }
-        Icon::Sliders => {
-            for (y, knob) in [(4.0, 10.5), (8.0, 5.5), (12.0, 9.5)] {
-                line(vec![p(2.0, y), p(14.0, y)]);
-                painter.circle_filled(p(knob, y), 2.1 * unit, color);
-            }
-        }
-        Icon::Qr => {
-            for (x, y) in [(1.8, 1.8), (9.7, 1.8), (1.8, 9.7)] {
-                outline(r(x, y, x + 4.5, y + 4.5), 1.0);
-                painter.rect_filled(
-                    r(x + 1.6, y + 1.6, x + 2.9, y + 2.9),
-                    CornerRadius::ZERO,
-                    color,
-                );
-            }
-            for (x, y) in [(9.7, 9.7), (12.6, 9.7), (12.6, 12.6)] {
-                painter.rect_filled(r(x, y, x + 1.7, y + 1.7), CornerRadius::ZERO, color);
-            }
         }
         Icon::Copy => {
             outline(r(5.5, 5.5, 14.0, 14.0), 1.8);
@@ -186,6 +170,42 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(vec![p(8.0, 2.0), p(8.0, 10.5)]);
             line(vec![p(4.5, 7.0), p(8.0, 10.5), p(11.5, 7.0)]);
             line(vec![p(2.5, 13.5), p(13.5, 13.5)]);
+        }
+        Icon::Help => {
+            painter.circle_stroke(p(8.0, 8.0), 6.0 * unit, stroke);
+            let mut hook = arc(8.0, 6.6, 1.75, 180.0, 400.0);
+            hook.push(p(8.0, 9.4));
+            line(hook);
+            painter.circle_filled(p(8.0, 11.3), 0.85 * unit, color);
+        }
+        Icon::Gear => {
+            // Eight teeth: the edge steps out and in around the middle.
+            let edge = (0..32)
+                .map(|i| {
+                    let radius = if i % 4 < 2 { 6.6 } else { 5.0 };
+                    let a = (i as f32 + 0.5) * PI / 16.0;
+                    p(8.0 + radius * a.cos(), 8.0 + radius * a.sin())
+                })
+                .collect();
+            painter.add(Shape::closed_line(edge, stroke));
+            painter.circle_stroke(p(8.0, 8.0), 2.1 * unit, stroke);
+        }
+        Icon::Back => {
+            line(vec![p(9.7, 3.7), p(5.4, 8.0), p(9.7, 12.3)]);
+        }
+        Icon::Scan => {
+            for (x, y) in [(2.6_f32, 2.6_f32), (13.4, 2.6), (2.6, 13.4), (13.4, 13.4)] {
+                let (dx, dy) = (2.9 * (8.0 - x).signum(), 2.9 * (8.0 - y).signum());
+                line(vec![p(x + dx, y), p(x, y), p(x, y + dy)]);
+            }
+            line(vec![p(5.6, 8.0), p(10.4, 8.0)]);
+        }
+        Icon::Turn => {
+            outline(r(5.4, 1.8, 10.8, 9.8), 1.3);
+            let mut sweep = arc(7.6, 8.8, 4.9, 180.0, 90.0);
+            sweep.push(p(10.2, 13.7));
+            line(sweep);
+            line(vec![p(8.5, 11.9), p(10.4, 13.7), p(8.5, 15.5)]);
         }
     }
 }

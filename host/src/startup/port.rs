@@ -3,7 +3,7 @@
 //! supervisor gave up and waited for a manual Start (os error 10048). Now the
 //! supervisor checks the port before each start with a bind like the
 //! stream's, released at once ([`check`]). While the port is held, the
-//! Stream page names the program holding it and the supervisor checks again
+//! home page names the program holding it and the supervisor checks again
 //! every [`RECHECK`]; the stream starts as soon as the port is free.
 //!
 //! Windows also refuses a bind with 10013 when nothing holds the port: a
@@ -12,7 +12,7 @@
 //! instead, and the error code is logged once. The checks go on.
 //!
 //! Logs and uploads say only what kind of program holds the port (see
-//! [`category`]); the program's own name is shown on the Stream page alone.
+//! [`category`]); the program's own name is shown on the home page alone.
 
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -31,8 +31,8 @@ pub const RECHECK: Duration = Duration::from_secs(2);
 /// the program then goes by its file name.
 const LOOKUP: Duration = Duration::from_millis(500);
 
-/// Refused binds in a row, with no program on the port, before the Stream
-/// page says Windows is blocking it (about 6 s).
+/// Refused binds in a row, with no program on the port, before the
+/// home page says Windows is blocking it (about 6 s).
 pub const REFUSALS: u32 = 3;
 
 /// The stream port, while another program holds it.
@@ -51,7 +51,7 @@ pub enum HeldBy {
     Windows,
     /// A service in a Windows service host.
     WindowsService,
-    /// What Task Manager calls the program. Shown on the Stream page only,
+    /// What Task Manager calls the program. Shown on the home page only,
     /// never logged.
     Program(String),
     /// Windows doesn't say which program.
@@ -97,7 +97,7 @@ pub fn is_held(error: &io::Error) -> bool {
 }
 
 /// Whether the stream may start: binds `port` as the stream does and lets go
-/// at once. A held port is recorded with its holder for the Stream page; a
+/// at once. A held port is recorded with its holder for the home page; a
 /// free port clears that. Any other failure is left for the stream's own bind
 /// to report.
 pub fn check(port: u16) -> bool {
@@ -141,7 +141,7 @@ impl Bind {
 /// the port in Windows' IPv4 and IPv6 tables, None when it lists none. Only
 /// `v4` decides the holder, since the stream binds IPv4 and an IPv6 socket is
 /// IPv6-only unless it says otherwise; `v6` is asked only for the blocked
-/// notice. They run without [`HELD`], which the Stream page reads every frame.
+/// notice. They run without [`HELD`], which the home page reads every frame.
 fn check_with(
     port: u16,
     bind: Bind,
@@ -277,7 +277,7 @@ static LOOKING: AtomicBool = AtomicBool::new(false);
 
 /// The description of the file `process` runs, as `describe` reads it within
 /// [`LOOKUP`]. The description read for a process is kept, so a later slow
-/// read doesn't change what the Stream page calls it. Another process, even
+/// read doesn't change what the home page calls it. Another process, even
 /// one running the same file, is read again.
 fn described(
     process: Process,
@@ -506,7 +506,7 @@ mod tests {
 
         // As another process sees it.
         assert!(!check_as(port, 0), "held");
-        let recorded = super::held().expect("named on the Stream page");
+        let recorded = super::held().expect("named on the home page");
         assert_eq!(recorded.port, port);
         if cfg!(windows) {
             // This test binary holds it; it has no description.
@@ -616,7 +616,7 @@ mod tests {
     }
 
     /// Windows refused the bind (10013) and a program is on the port: the
-    /// Stream page names it, as for 10048, however long it stays. The log
+    /// home page names it, as for 10048, however long it stays. The log
     /// says only "another program".
     #[test]
     fn a_refused_bind_with_a_holder_names_it() {
@@ -1003,7 +1003,7 @@ mod tests {
         assert!(log.contains("read on the lookup thread"), "{log}");
     }
 
-    /// The Stream page reads the holder every frame; a check whose lookup is
+    /// The home page reads the holder every frame; a check whose lookup is
     /// slow doesn't make it wait.
     #[test]
     fn the_stream_page_reads_the_holder_while_a_lookup_is_slow() {
@@ -1034,7 +1034,7 @@ mod tests {
         drop(release_tx);
         assert!(!checker.join().unwrap());
         assert_eq!(
-            read.expect("the Stream page's read waited for the holder lookup")
+            read.expect("the home page's read waited for the holder lookup")
                 .unwrap()
                 .by,
             HeldBy::Unknown

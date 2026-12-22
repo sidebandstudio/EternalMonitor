@@ -359,6 +359,7 @@ fn run_active_capture_loop(
     // (not ModeDesc) is authoritative — under DPI virtualization the two can
     // differ, and injected coordinates live in desktop space. On a turned
     // screen both are the upright desktop's size (measured on an RTX 5080).
+    let mut desk_changes = crate::arrangement::changes();
     publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
@@ -442,6 +443,12 @@ fn run_active_capture_loop(
             break;
         }
         heartbeat(&shared.hb_capture_loop_ms);
+        // Windows doesn't interrupt capture for every move of a screen.
+        let changes = crate::arrangement::changes();
+        if changes != desk_changes {
+            desk_changes = changes;
+            publish_capture_geometry(&output1, publisher);
+        }
         if picture.held_too_long(Instant::now(), second_screen) {
             info!(
                 device = %chosen.device_name,
@@ -1398,8 +1405,19 @@ fn unavailable_or_error(
 /// Push the captured output's desktop-space rect into shared state so the
 /// input relay maps the client's normalized touches onto the right monitor.
 fn publish_capture_geometry(output: &IDXGIOutput1, publisher: Publisher) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     if let Ok(desc) = unsafe { output.GetDesc() } {
-        let r = desc.DesktopCoordinates;
+        // The output keeps the place it had when DXGI listed it. Windows
+        // knows where the monitor stands now.
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let r = if unsafe { GetMonitorInfoW(desc.Monitor, &mut info) }.as_bool() {
+            info.rcMonitor
+        } else {
+            desc.DesktopCoordinates
+        };
         let geometry = crate::input::CaptureGeometry {
             left: r.left,
             top: r.top,
@@ -1516,7 +1534,8 @@ fn copy_staging(
         device_context.Map(staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
     }
     let src_pitch = mapped.RowPitch as usize;
-    let src_ptr = mapped.pData as *const u8;
+    // An address, so that the threads that turn a large image can share it.
+    let src = mapped.pData as usize;
     let (width, height) = (size.0 as usize, size.1 as usize);
     // One row at a time: the padding the pitch may leave after a row's
     // pixels need not be initialized, so no slice spans it.
@@ -1524,7 +1543,7 @@ fn copy_staging(
         assert!(row < height);
         // SAFETY: a mapped staging texture of `size` holds `height` rows of
         // `width` BGRA pixels, `RowPitch` apart, until the Unmap.
-        unsafe { std::slice::from_raw_parts(src_ptr.add(row * src_pitch), width * 4) }
+        unsafe { std::slice::from_raw_parts((src + row * src_pitch) as *const u8, width * 4) }
     };
     super::rotation::copy_upright(rotation, source_row, size, buf, row_bytes);
     unsafe {
