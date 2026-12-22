@@ -201,12 +201,7 @@ try {
         Write-Output 'Windows has not restarted since it asked to for the Virtual Display Driver.'
         exit 14
     }
-    $record.Boot = 0
-    if ($record.Marker) {
-        # An uninstall stopped after this install's marker was read, and may have deleted it.
-        if (!(Test-Path $marker)) { Write-File $marker $record.Marker }
-        $record.Marker = ''
-    }
+    $record.Boot = 0; $record.Marker = ''
     # An in-app update doesn't try this package again.
     $skip = $Silent -and $record.Refused -eq $bundled
     $devices = @(Get-VddDevices)

@@ -182,6 +182,7 @@ function Read-Record {
         $saved = try { [IO.File]::ReadAllText($recordFile) | ConvertFrom-Json } catch { Write-Host "Setup's record can't be read: $($_.Exception.Message)" }
         foreach ($name in @($record.Keys)) { if ($null -ne $saved.$name) { $record[$name] = $saved.$name } }
     }
+    if ($record.Marker -and !(Test-Path $marker)) { Write-File $marker $record.Marker }
     $record
 }
 

@@ -89,6 +89,10 @@ try {
         if ($logged) { Remove-Item $markerFile }
         Expect-NextSetup "vendor's uninstaller missing, marker deleted $logged" ''
     }
+    # Another app's vendor install since then is not ours to uninstall.
+    New-OwnInstall; $global:EMPC.Sticky = @($d1); Invoke-Step 'vdd-driver-remove.ps1' | Out-Null; $global:EMPC.Sticky = @()
+    Copy-Item $inf "$store\oem33.inf"; Set-Vdd $d1 Inf 'oem33.inf'; $global:EMPC.Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
+    Expect 'device stays, then another app''s vendor install' "[$d1] oem33 oem77 marker=False settings=False step=" '' { $global:EMPC.Calls -notcontains 'vendor uninstall' }
     New-OwnInstall; $global:EMPC.Delete = 5
     Expect 'package stays' '[] oem50 oem77 marker=False settings=False step=' '' { (Saved).Packages -contains $bundledHash }
     $global:EMPC.Delete = 0; Expect-NextSetup 'package stays' 'add, install new'

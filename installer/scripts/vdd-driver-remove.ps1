@@ -7,7 +7,8 @@ $ErrorActionPreference = 'Stop'
 $record = Read-Record
 $record.Refused = ''; $record.Boot = 0
 $registration = Get-Registration
-if (!(Test-Owned $registration) -and !$record.Step) {
+$owned = Test-Owned $registration
+if (!$owned -and !$record.Step) {
     Write-Output 'Preserving a Virtual Display Driver EternalMonitor did not install, or that changed since.'
     # Another app's setup may have taken over from ours. The device is its own now, and Windows keeps
     # a package it uses.
@@ -20,7 +21,7 @@ if (!(Test-Owned $registration) -and !$record.Step) {
 # From here on, a stop leaves an unfinished removal.
 if (Test-Path $marker) { $record.Marker = [IO.File]::ReadAllText($marker) }
 $record.Step = 'install'; Save-Record
-if ($registration) {
+if ($owned -and $registration) {
     $uninstaller = Join-Path $registration.InstallLocation 'unins000.exe'
     if (!(Test-Path $uninstaller)) { throw 'The owned Virtual Display Driver uninstaller is missing.' }
     $process = Start-Process -PassThru -Wait -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
