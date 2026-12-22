@@ -12,11 +12,14 @@ use std::time::{Duration, Instant};
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
-    KeyframeRequest, Nack, ReceiverReport, StreamConfig, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE,
-    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, StreamConfig, FEATURE_MEDIA_SIZE,
+    FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK,
+    FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
+    HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
 };
 use tracing::{info, warn};
+
+use crate::screen_controls::Asker;
 
 /// Host-dictated timing, advertised to the client in HELLO_ACK.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(1000);
@@ -187,6 +190,8 @@ pub struct Actions {
     /// That input arrived over [`INPUT_LATE`] late: the relay drops it,
     /// except a release of what the PC still holds.
     pub input_late: bool,
+    /// The connected client wants the screen changed, and who it is.
+    pub(crate) screen_ask: Option<(Asker, ScreenAsk)>,
     /// Negotiated and session-gated request; the transport checks frag_count
     /// against its stored datagrams before sending anything.
     pub retransmit: Option<Nack>,
@@ -421,6 +426,7 @@ enum Heard {
     Ping,
     Input,
     Keyframe,
+    ScreenAsk,
 }
 
 impl Heard {
@@ -432,6 +438,7 @@ impl Heard {
             Self::Ping => "ping",
             Self::Input => "input",
             Self::Keyframe => "keyframe",
+            Self::ScreenAsk => "screen_ask",
         }
     }
 }
@@ -781,7 +788,12 @@ impl Session {
     /// and stays away until its user connects again. The stream runs on,
     /// ready for the next client. Whether there was one.
     pub fn disconnect(&mut self, now: Instant) -> bool {
-        let ended = self.end_saying(ByeReason::UserDisconnect, EndReason::Stopped, now);
+        let bye = if self.screen_asker().is_some() {
+            ByeReason::HostDisconnected
+        } else {
+            ByeReason::UserDisconnect
+        };
+        let ended = self.end_saying(bye, EndReason::Stopped, now);
         let was_connected = ended.is_some();
         self.stopped = ended.or(self.stopped.take());
         was_connected
@@ -1144,6 +1156,7 @@ impl Session {
             | ControlMessage::ReceiverReport(_)
             | ControlMessage::Ping(_)
             | ControlMessage::InputEvent(_)
+            | ControlMessage::ScreenAsk(_)
             | ControlMessage::Nack(_)) => message,
             // Host-outbound types arriving inbound: ignore.
             _ => return Actions::default(),
@@ -1178,6 +1191,7 @@ impl Session {
                 self.handle_input(event, datagram.map(|(seq, _)| seq), now)
             }
             ControlMessage::Nack(nack) => self.handle_nack(nack, now),
+            ControlMessage::ScreenAsk(ask) => self.handle_screen_ask(ask, now),
             _ => Actions::default(),
         };
         if !actions.client_lost {
@@ -1221,6 +1235,27 @@ impl Session {
             .is_some_and(|late| session.late_input.note(late, now));
         actions.input = Some((session.session_id, event));
         actions
+    }
+
+    fn handle_screen_ask(&mut self, ask: ScreenAsk, now: Instant) -> Actions {
+        let mut actions = Actions::default();
+        let asker = self.screen_asker();
+        if let Some(session) = self.active.as_mut().filter(|_| asker.is_some()) {
+            actions.force_idr = session.heard(Heard::ScreenAsk, now);
+            actions.screen_ask = asker.map(|asker| (asker, ask));
+        }
+        actions
+    }
+
+    /// The connected client, if it can ask for changes to the screen.
+    pub(crate) fn screen_asker(&self) -> Option<Asker> {
+        self.active
+            .as_ref()
+            .filter(|session| session.info.feature_caps & FEATURE_SCREEN_CONTROLS != 0)
+            .map(|session| Asker {
+                session: session.session_id,
+                device: session.info.device_id,
+            })
     }
 
     fn handle_nack(&mut self, nack: Nack, now: Instant) -> Actions {
@@ -1445,6 +1480,7 @@ impl Session {
                             | FEATURE_WANTS_INPUT
                             | FEATURE_POWER_BYE
                             | FEATURE_STANDBY_STATUS
+                            | FEATURE_SCREEN_CONTROLS
                             | eternal_wire::v2::control::FEATURE_CHECKS_UPDATES)
                 } else {
                     hello.feature_caps
@@ -2142,6 +2178,12 @@ impl Session {
                 session.session_id == session_id
                     && session.info.feature_caps & FEATURE_MEDIA_SIZE != 0
             });
+        let host_caps = config.host_caps()
+            & if self.screen_asker().is_some() {
+                u16::MAX
+            } else {
+                !HOSTCAP_SCREEN_CONTROLS
+            };
         HelloAck {
             status,
             accepted_version: 2,
@@ -2155,14 +2197,14 @@ impl Session {
             auth_token,
             host_caps: if config.tablet_mode() {
                 if status == HelloStatus::Ok {
-                    config.host_caps() | HOSTCAP_TABLET
+                    host_caps | HOSTCAP_TABLET
                 } else {
                     0
                 }
             } else {
                 HOSTCAP_NACK
                     | HOSTCAP_KEYFRAME_PER_LOSS
-                    | config.host_caps()
+                    | host_caps
                     | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
             },
             reason: reason.to_string(),
@@ -7262,5 +7304,103 @@ mod tests {
             notices(&session.tick(&alone, true, at)),
             [NOTICE_SECOND_SCREEN_NEEDS_WINDOWS_11]
         );
+    }
+
+    fn screen_hello(nonce: u32, feature_caps: u16) -> ControlMessage {
+        let ControlMessage::Hello2(hello) = hello(nonce, 50000) else {
+            unreachable!()
+        };
+        ControlMessage::Hello2(eternal_wire::v2::control::Hello2 {
+            feature_caps,
+            device_id: 7,
+            ..hello
+        })
+    }
+
+    fn screen_ask() -> ControlMessage {
+        ControlMessage::ScreenAsk(ScreenAsk {
+            wishes: vec![eternal_wire::v2::control::Wish {
+                number: 1,
+                kind: eternal_wire::v2::control::SCREEN_MODE,
+                value: eternal_wire::v2::control::MODE_MIRROR,
+            }],
+        })
+    }
+
+    /// Only the connected iPad changes the screen, from its own address and
+    /// in its own session, and only one that said it can.
+    #[test]
+    fn only_the_connected_ipad_changes_the_screen() {
+        let now = Instant::now();
+        let ipad = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        let other = PeerId::udp("192.0.2.8:50000".parse().unwrap());
+        let mut session = Session::new(1);
+        let mut ask = |session: &mut Session, peer, id| {
+            session
+                .handle_control(peer, id, screen_ask(), &TestConfig, now)
+                .screen_ask
+        };
+        assert_eq!(ask(&mut session, ipad, 0), None, "nobody is connected");
+
+        let hello = screen_hello(1, FEATURE_SCREEN_CONTROLS);
+        session.handle_control(ipad, 0, hello, &TestConfig, now);
+        let id = session.session_id().unwrap();
+        let asker = Asker {
+            session: id,
+            device: 7,
+        };
+        assert_eq!(ask(&mut session, ipad, id).unwrap().0, asker);
+        assert_eq!(ask(&mut session, other, id), None, "another address");
+        assert_eq!(ask(&mut session, ipad, id ^ 1), None, "another session");
+        assert_eq!(ask(&mut session, ipad, 0), None, "no session");
+
+        // An older iPad app never said it can ask.
+        session.handle_control(ipad, 0, screen_hello(2, 0), &TestConfig, now);
+        let id = session.session_id().unwrap();
+        assert_eq!(ask(&mut session, ipad, id), None);
+        assert_eq!(session.screen_asker(), None);
+
+        session.disconnect(now);
+        assert_eq!(ask(&mut session, ipad, id), None, "disconnected");
+    }
+
+    /// An older iPad gets the reply it always got. A tablet session keeps
+    /// the controls: they are its way back to the other modes.
+    #[test]
+    fn the_screen_controls_are_offered_only_to_an_ipad_with_them() {
+        struct Config {
+            tablet: bool,
+        }
+        impl ConfigSource for Config {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn tablet_mode(&self) -> bool {
+                self.tablet
+            }
+            fn host_caps(&self) -> u16 {
+                HOSTCAP_SCREEN_CONTROLS
+            }
+        }
+        let peer = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        for tablet in [false, true] {
+            for controls in [FEATURE_SCREEN_CONTROLS, 0] {
+                let mut session = Session::new(1);
+                let hello = screen_hello(1, FEATURE_TABLET | FEATURE_WANTS_INPUT | controls);
+                let actions =
+                    session.handle_control(peer, 0, hello, &Config { tablet }, Instant::now());
+                let ack = parse_ack(&actions.replies[0].1);
+                assert_eq!(ack.status, HelloStatus::Ok);
+                assert_eq!(
+                    ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0,
+                    controls != 0,
+                    "tablet {tablet}"
+                );
+                assert_eq!(session.screen_asker().is_some(), controls != 0);
+            }
+        }
     }
 }

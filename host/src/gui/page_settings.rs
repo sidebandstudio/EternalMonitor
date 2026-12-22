@@ -17,6 +17,7 @@ use super::{
     StreamState, CAPTURE_AUTO_LABEL, CAPTURE_VIRTUAL_LABEL, CAPTURE_VIRTUAL_SENTINEL,
 };
 use crate::i18n::{self, tr, trf, Lang};
+use crate::transport::usb::{LINK_QUIET, LINK_USED, LINK_WAITS};
 use crate::vdd_settings::Orientation;
 
 impl AnalyzerApp {
@@ -412,7 +413,7 @@ impl AnalyzerApp {
                 snap.apple_devices_installed,
             );
             let color = if usb.available { ACCENT } else { TEXT_MUTED };
-            let text = if self.tablet_mode() && snap.usb_link_state == "Connected" && usb.available
+            let text = if self.tablet_mode() && snap.usb_link_state == LINK_USED && usb.available
             {
                 tr("Your iPad is connected by cable.")
             } else {
@@ -724,11 +725,15 @@ pub(super) fn usb_summary(
         };
     }
     let (text, badge) = match link_state {
-        "Connected" => (
+        LINK_QUIET => (
+            "The iPad on the cable is disconnected. Tap Use a cable on it.".to_string(),
+            "Ready",
+        ),
+        LINK_USED => (
             "An iPad is streaming over the cable.".to_string(),
             "Connected",
         ),
-        "Waiting for the iPad app" => (
+        LINK_WAITS => (
             "iPad plugged in. Open EternalMonitor on it. If USB is paused, tap Use a cable."
                 .to_string(),
             "Ready",

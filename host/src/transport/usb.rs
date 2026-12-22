@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 
+use eternal_wire::v2::control::CallWish;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
@@ -17,7 +18,7 @@ use super::apple_usb::{self, AppleUsbState};
 #[cfg(feature = "browser-viewer")]
 use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
-use super::link::{CloseReport, FramedLink, Link, LinkId, PeerId, UdpLink};
+use super::link::{CloseReport, FramedLink, Line, Link, LinkId, PeerId, UdpLink};
 use super::usbmuxd::{self, BoxedTunnel, Client};
 use crate::control::SharedControl;
 use crate::stats::{PipelineStats, PIPELINE_STATS};
@@ -73,6 +74,12 @@ enum HubEvent {
     },
 }
 
+/// `PipelineStats::usb_link_state` while an iPad is on its cable: it uses the
+/// cable, it is disconnected and holds the line, or its app is yet to answer.
+pub const LINK_USED: &str = "Connected";
+pub const LINK_QUIET: &str = "Disconnected on the iPad";
+pub const LINK_WAITS: &str = "Waiting for the iPad app";
+
 /// How long an iPad has to hear why it was disconnected and close its end of
 /// the tunnel, before the PC does.
 const LAST_WORD: Duration = Duration::from_secs(1);
@@ -88,6 +95,11 @@ const LIST_SETTLES: Duration = Duration::from_secs(10);
 /// out and in again, the user asks for the iPad on the PC, or that iPad
 /// connects over Wi-Fi.
 ///
+/// An iPad that answers for itself (`FEATURE_SCREEN_CONTROLS`) keeps being
+/// called instead: it holds the line without a session, says it is
+/// disconnected ([`CallWish::Quiet`]) and comes back with a tap. The user can
+/// ask for it on the PC too ([`CallWish::Connect`]).
+///
 /// By the device's own serial number, because Apple's service gives a new
 /// number when it restarts. No `Debug`: the serial number stays in here.
 #[derive(Default)]
@@ -99,6 +111,13 @@ struct Cable {
     /// The iPad that has connected over it, by the id it gives itself.
     ipad: Option<u64>,
     alone: watch::Sender<bool>,
+    /// The iPad on it is disconnected and answers for itself.
+    quiet: bool,
+    /// The user asks for that iPad, or put its cable back in, until it
+    /// connects.
+    wanted: bool,
+    /// It has yet to be told so.
+    call: bool,
 }
 
 impl Cables {
@@ -109,6 +128,9 @@ impl Cables {
             number: None,
             ipad: None,
             alone: watch::channel(false).0,
+            quiet: false,
+            wanted: false,
+            call: false,
         });
         cable.number = Some(number);
         cable.alone.subscribe()
@@ -118,8 +140,12 @@ impl Cables {
     fn keep(&self, serials: &HashSet<&str>) {
         for (serial, cable) in self.0.lock().iter_mut() {
             if !serials.contains(serial.as_str()) {
+                // The user takes a cable out and puts it back in for the
+                // iPad to connect, also one that is disconnected.
+                let again = cable.quiet || cable.wanted;
                 cable.number = None;
-                cable.alone.send_replace(false);
+                cable.free();
+                cable.wanted = again;
             }
         }
     }
@@ -131,14 +157,15 @@ impl Cables {
                 cable.ipad = Some(ipad);
             }
             if cable.ipad == Some(ipad) {
-                cable.alone.send_replace(false);
+                cable.free();
             }
         }
     }
 
     /// The user disconnected `ipad`. Its own cable, also when it was on
-    /// Wi-Fi and has used that cable before; nobody else's.
-    pub fn leave_alone(&self, peer: PeerId, ipad: u64) {
+    /// Wi-Fi and has used that cable before; nobody else's. One that
+    /// `answers` for itself stays on the line.
+    pub fn leave_alone(&self, peer: PeerId, ipad: u64, answers: bool) {
         let on_cable = matches!(peer.link, LinkId::Usb { .. });
         for cable in self.0.lock().values_mut() {
             if cable.is_at(peer) {
@@ -146,24 +173,55 @@ impl Cables {
             } else if on_cable || cable.number.is_none() || cable.ipad != Some(ipad) {
                 continue;
             }
-            cable.alone.send_replace(true);
+            cable.quiet = answers;
+            cable.wanted = false;
+            cable.alone.send_replace(!answers);
+        }
+    }
+
+    /// The iPad at `peer` holds the line and is disconnected. What it hears
+    /// back: on a new line it doesn't know yet that it is asked for.
+    pub(super) fn quiet(&self, peer: PeerId) -> CallWish {
+        let mut cables = self.0.lock();
+        let Some(cable) = cables.values_mut().find(|cable| cable.is_at(peer)) else {
+            return CallWish::Waiting;
+        };
+        cable.call = false;
+        cable.quiet = !cable.wanted;
+        if cable.wanted {
+            CallWish::Connect
+        } else {
+            CallWish::Waiting
         }
     }
 
     /// The user asks for `ipad` again, or for whichever is left alone.
     pub fn connect(&self, ipad: Option<u64>) {
-        for cable in self.0.lock().values() {
+        for cable in self.0.lock().values_mut() {
             if cable.is_for(ipad) {
                 cable.alone.send_replace(false);
+                if std::mem::take(&mut cable.quiet) {
+                    cable.wanted = true;
+                    cable.call = true;
+                }
             }
         }
+    }
+
+    /// The iPads to tell that the user asks for them. Each once.
+    pub(super) fn to_call(&self) -> Vec<PeerId> {
+        let mut cables = self.0.lock();
+        let told = cables
+            .values_mut()
+            .filter_map(|cable| std::mem::take(&mut cable.call).then_some(cable.number?));
+        told.map(PeerId::usb).collect()
     }
 
     /// The cable of `ipad` is in and left alone, or any cable is.
     pub fn left_alone(&self, ipad: Option<u64>) -> bool {
         let cables = self.0.lock();
         let mut cables = cables.values();
-        cables.any(|cable| cable.is_for(ipad) && *cable.alone.borrow())
+        cables.any(|cable| cable.is_for(ipad) && (cable.quiet || *cable.alone.borrow()))
     }
 
     /// Tests: a cable is in.
@@ -175,6 +233,14 @@ impl Cables {
 }
 
 impl Cable {
+    /// Nothing the user did before holds for it any more.
+    fn free(&mut self) {
+        self.alone.send_replace(false);
+        self.quiet = false;
+        self.wanted = false;
+        self.call = false;
+    }
+
     fn is_at(&self, peer: PeerId) -> bool {
         self.number
             .is_some_and(|number| peer.link == PeerId::usb(number).link)
@@ -333,6 +399,7 @@ async fn run_hub(mut events: mpsc::Receiver<UsbEvent>, state: Arc<Mutex<HubState
         let state = Arc::clone(&state);
         tokio::spawn(async move {
             while let Some((peer, bytes)) = inbound.recv().await {
+                closing.heard(&bytes);
                 if let Some(tx) = subscriber(&state) {
                     let _ = tx
                         .send(HubEvent::Datagram {
@@ -519,9 +586,17 @@ impl TransportLinks {
         for active in self.usb.values_mut() {
             active.report_drops();
         }
-        if !self.usb.is_empty() {
-            PIPELINE_STATS.lock().usb_link_state = "Connected".into();
-        }
+        let lines = || self.usb.values().map(|active| active.link.line());
+        let state = if lines().any(|line| line == Line::Used) {
+            LINK_USED
+        } else if lines().any(|line| line == Line::Quiet) {
+            LINK_QUIET
+        } else if !self.usb.is_empty() {
+            LINK_WAITS
+        } else {
+            return;
+        };
+        PIPELINE_STATS.lock().usb_link_state = state.into();
     }
 
     pub async fn receive(&mut self) -> io::Result<LinkEvent> {
@@ -580,8 +655,7 @@ impl TransportLinks {
                     {
                         self.usb.remove(&id);
                         if self.usb.is_empty() {
-                            PIPELINE_STATS.lock().usb_link_state =
-                                "Waiting for the iPad app".into();
+                            PIPELINE_STATS.lock().usb_link_state = LINK_WAITS.into();
                         }
                         return Ok(LinkEvent::Closed(id));
                     }
@@ -916,7 +990,9 @@ async fn supervise_devices(
                     stats.apple_devices_installed = cabled.apple_devices_installed;
                     if !available { stats.usb_link_state = "Apple device service unavailable".into(); }
                     else if devices.is_empty() { stats.usb_link_state = "Waiting for an iPad".into(); }
-                    else if stats.usb_link_state != "Connected" { stats.usb_link_state = "Waiting for the iPad app".into(); }
+                    else if ![LINK_USED, LINK_QUIET].contains(&stats.usb_link_state.as_str()) {
+                        stats.usb_link_state = LINK_WAITS.into();
+                    }
                 }
                 handles.retain(|id, (_, task)| {
                     if ids.contains_key(id) {
@@ -1469,20 +1545,62 @@ mod tests {
         let cables = Cables::default();
         let mut alone = cables.plugged_in("one", 3);
         let other = cables.plugged_in("two", 4);
-        cables.leave_alone(wifi, 7);
+        cables.leave_alone(wifi, 7, false);
         assert!(!cables.left_alone(None), "it has used none yet");
         cables.connected(PeerId::usb(3), 7);
         cables.keep(&HashSet::from(["two"]));
-        cables.leave_alone(wifi, 7);
+        cables.leave_alone(wifi, 7, false);
         assert!(!cables.left_alone(None), "its cable is out");
 
         cables.plugged_in("one", 5);
-        cables.leave_alone(wifi, 7);
+        cables.leave_alone(wifi, 7, false);
         assert!(*alone.borrow_and_update() && !*other.borrow());
         cables.connected(wifi, 8);
         assert!(cables.left_alone(Some(7)), "another iPad came");
         cables.connected(wifi, 7);
         assert!(!*alone.borrow());
+    }
+
+    /// An iPad that answers for itself is never left alone: its line stays,
+    /// it is told once when the user asks for it on the PC, again on a new
+    /// line, and no more once it has connected.
+    #[test]
+    fn an_ipad_that_answers_for_itself_is_told_when_the_user_asks_for_it() {
+        let cable = PeerId::usb(3);
+        let cables = Cables::default();
+        let alone = cables.plugged_in("one", 3);
+        cables.connected(cable, 7);
+        cables.leave_alone(cable, 7, true);
+        assert!(!*alone.borrow(), "the PC keeps calling");
+        assert!(cables.left_alone(Some(7)), "the home page offers it again");
+        assert_eq!(cables.quiet(cable), CallWish::Waiting);
+        assert_eq!(cables.to_call(), []);
+
+        cables.connect(Some(7));
+        assert!(!cables.left_alone(None));
+        assert_eq!(cables.to_call(), [cable]);
+        assert_eq!(cables.to_call(), [], "told once");
+        // The line had closed: the iPad is still quiet on the next one.
+        assert_eq!(cables.quiet(cable), CallWish::Connect);
+        assert!(!cables.left_alone(None));
+
+        cables.connected(cable, 7);
+        assert_eq!(
+            cables.quiet(cable),
+            CallWish::Waiting,
+            "it came, then its user disconnected"
+        );
+        assert!(cables.left_alone(Some(7)));
+
+        // The cable out and in again is the user's too.
+        cables.keep(&HashSet::new());
+        assert!(!cables.left_alone(None), "its cable is out");
+        cables.plugged_in("one", 5);
+        assert_eq!(cables.quiet(PeerId::usb(5)), CallWish::Connect);
+        cables.connected(PeerId::usb(5), 7);
+        cables.keep(&HashSet::new());
+        cables.plugged_in("one", 6);
+        assert_eq!(cables.quiet(PeerId::usb(6)), CallWish::Waiting);
     }
 
     /// Disconnect on the PC lasts on a cable: an iPad of any version takes
@@ -1526,7 +1644,7 @@ mod tests {
         assert!(!cables.left_alone(None));
 
         // This one never closes its end, so the PC does.
-        cables.leave_alone(PeerId::usb(3), IPAD);
+        cables.leave_alone(PeerId::usb(3), IPAD, false);
         let mut rest = Vec::new();
         let closed = tokio::io::AsyncReadExt::read_to_end(&mut ipad, &mut rest);
         let _ = tokio::time::timeout(Duration::from_secs(20), closed)
@@ -1546,9 +1664,9 @@ mod tests {
 
         // Disconnected on Wi-Fi, by an iPad the PC knows from this cable.
         let wifi = PeerId::udp("192.0.2.7:50000".parse().unwrap());
-        cables.leave_alone(wifi, IPAD + 1);
+        cables.leave_alone(wifi, IPAD + 1, false);
         assert!(!cables.left_alone(None), "another iPad's cable");
-        cables.leave_alone(wifi, IPAD);
+        cables.leave_alone(wifi, IPAD, false);
         drop(ipad);
 
         // Apple's service starts anew: for a moment without the iPad, and

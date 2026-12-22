@@ -30,6 +30,7 @@ pub enum Icon {
     Back,
     Scan,
     Turn,
+    Fit,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -206,6 +207,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             sweep.push(p(10.2, 13.7));
             line(sweep);
             line(vec![p(8.5, 11.9), p(10.4, 13.7), p(8.5, 15.5)]);
+        }
+        Icon::Fit => {
+            for (x, dx) in [(2.7, 3.3), (13.3, -3.3)] {
+                for (y, dy) in [(2.7, 3.3), (13.3, -3.3)] {
+                    line(vec![p(x + dx, y), p(x, y), p(x, y + dy)]);
+                }
+            }
         }
     }
 }

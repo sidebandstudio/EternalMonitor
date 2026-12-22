@@ -17,12 +17,17 @@ use eternal_host::control::{
 };
 use eternal_host::gui::AnalyzerApp;
 use eternal_host::pairing::Pairing;
+use eternal_host::screen_controls::Asker;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{
-    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+    ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
+    FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
+    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
+    SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, TEXT_BIGGER, TURN_UPRIGHT,
 };
 
 /// The window as it first opens, and the smallest it gets.
@@ -176,13 +181,21 @@ fn wifi() -> PeerId {
 }
 
 fn hello(nonce: u32, token: [u8; 16]) -> ControlMessage {
+    hello_with(
+        nonce,
+        token,
+        FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS,
+    )
+}
+
+fn hello_with(nonce: u32, token: [u8; 16], features: u16) -> ControlMessage {
     ControlMessage::Hello2(Hello2 {
         proto_min: 2,
         proto_max: 2,
         client_nonce: nonce,
         listen_port: 50000,
         decoder_caps: 3,
-        feature_caps: 3 | FEATURE_CHECKS_UPDATES,
+        feature_caps: 3 | features,
         screen_px_w: 2420,
         screen_px_h: 1668,
         screen_pt_w: 1210,
@@ -266,6 +279,9 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    the_ipad_changes_what_this_page_shows(&pc, &mut results);
+    quick_taps_on_the_ipad_restart_the_stream_once(&pc);
+    what_the_pc_cannot_do_stays_as_it_was(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
@@ -647,6 +663,198 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad's side of the screen controls, over a connection as the stream
+/// has it.
+struct Tapper<'a> {
+    shared: &'a SharedControl,
+    number: u32,
+}
+
+impl<'a> Tapper<'a> {
+    fn new(shared: &'a SharedControl) -> Self {
+        Self { shared, number: 0 }
+    }
+
+    fn asker(&self) -> Asker {
+        Asker {
+            session: self.shared.session.lock().session_id().unwrap(),
+            device: IPAD_ID,
+        }
+    }
+
+    fn tap(&mut self, kind: u8, value: u8) {
+        self.number += 1;
+        let wish = Wish {
+            number: self.number,
+            kind,
+            value,
+        };
+        let ask = ScreenAsk { wishes: vec![wish] };
+        self.shared.screen_controls.ask(self.asker(), &ask);
+    }
+
+    /// What the iPad hears. Every tap has been read by then.
+    fn hears(&self) -> ScreenState {
+        let state = self.shared.screen_controls.for_device(self.asker());
+        let state = state.unwrap();
+        assert_eq!(state.handled, self.number);
+        state
+    }
+}
+
+/// The stream that was asked to restart has.
+fn restarted() {
+    CURRENT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(mirror());
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let mut ipad = Tapper::new(&shared);
+    let now = ipad.hears();
+    assert_eq!((now.mode, now.busy, now.fit), (MODE_MIRROR, 0, 0));
+    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT);
+
+    // Fill, there and here.
+    ipad.tap(SCREEN_FIT, FIT_FILL);
+    assert_eq!(ipad.hears().busy, 1 << SCREEN_FIT);
+    home.run_steps(4);
+    assert_eq!((ipad.hears().busy, ipad.hears().fit), (0, FIT_FILL));
+    home.get_by_label_contains("left and right edges are trimmed");
+    snapshot(&mut home, "home-mirror-fill");
+    press(&mut home, "Show everything");
+    assert_eq!(ipad.hears().fit, FIT_WHOLE_PICTURE);
+    home.get_by_label_contains("bars above and below");
+    assert!(commands.try_recv().is_err(), "the stream goes on");
+
+    // Second screen: on its way until Windows has it.
+    ipad.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert_ne!(ipad.hears().busy & 1 << SCREEN_MODE, 0);
+    restarted();
+    home.run_steps(4);
+    assert_ne!(ipad.hears().busy & 1 << SCREEN_MODE, 0, "no screen yet");
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    let now = ipad.hears();
+    assert_eq!((now.mode, now.busy), (MODE_SECOND_SCREEN, 0));
+    assert!(shows(&home, "Test iPad is your second screen"));
+
+    ipad.tap(SCREEN_TEXT, TEXT_BIGGER);
+    home.run_steps(4);
+    let menu = eternal_host::capture::vdd_resolution_menu(&shared).unwrap();
+    assert_eq!(menu.saved, menu.text_sizes().unwrap()[2]);
+    assert_eq!(ipad.hears().text, TEXT_BIGGER);
+
+    ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
+    home.run_steps(4);
+    assert_eq!(ipad.hears().turn, TURN_UPRIGHT);
+    assert!(shows(&home, "Turn sideways"));
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    restarted();
+
+    ipad.tap(SCREEN_SIDE, SIDE_ABOVE);
+    home.run_steps(4);
+    let now = ipad.hears();
+    assert_eq!((now.side, now.busy), (SIDE_ABOVE, 1 << SCREEN_SIDE));
+    assert_eq!(shared.desk.side(IPAD_ID), Side::Above);
+
+    // The tablet, from the iPad, and back on this page.
+    ipad.tap(SCREEN_MODE, MODE_TABLET);
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPad is your drawing tablet"));
+    assert_eq!(ipad.hears().mode, MODE_TABLET);
+    restarted();
+    press(&mut home, "Mirror");
+    assert_eq!(ipad.hears().mode, MODE_MIRROR);
+    restarted();
+    results.extend_harness(&mut home);
+    assert_eq!(pc.saved().capture_display, None);
+    pc.afresh();
+}
+
+fn quick_taps_on_the_ipad_restart_the_stream_once(pc: &Pc) {
+    pc.save(mirror());
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let mut ipad = Tapper::new(&shared);
+    ipad.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    for mode in [MODE_TABLET, MODE_MIRROR, MODE_TABLET, MODE_SECOND_SCREEN] {
+        ipad.tap(SCREEN_MODE, mode);
+        home.run_steps(2);
+    }
+    ipad.tap(SCREEN_MODE, MODE_TABLET);
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 1, "one restart at a time");
+    assert_ne!(ipad.hears().busy & 1 << SCREEN_MODE, 0);
+    restarted();
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 1, "the last tap");
+    assert_eq!(ipad.hears().mode, MODE_TABLET);
+    restarted();
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 0);
+    assert_eq!(ipad.hears().busy, 0);
+    pc.afresh();
+}
+
+fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
+    pc.save(mirror());
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let mut ipad = Tapper::new(&shared);
+    // They belong to a second screen.
+    ipad.tap(SCREEN_SIDE, SIDE_ABOVE);
+    ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
+    ipad.tap(SCREEN_TEXT, TEXT_BIGGER);
+    home.run_steps(4);
+    let now = ipad.hears();
+    assert_eq!((now.mode, now.busy, now.turn), (MODE_MIRROR, 0, 0));
+    assert_eq!(commands.try_iter().count(), 0);
+    assert_eq!(pc.saved().vdd_orientation, Default::default());
+
+    // The second screen doesn't come up: the iPad gets the mirror, and hears
+    // so. Asking once more tries again.
+    ipad.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    restarted();
+    *shared.vdd_status.lock() = VddStatus::Failed;
+    home.run_steps(4);
+    assert_eq!((ipad.hears().mode, ipad.hears().busy), (MODE_MIRROR, 0));
+    assert_eq!(commands.try_iter().count(), 1);
+    ipad.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 1);
+    assert_ne!(ipad.hears().busy, 0);
+    restarted();
+
+    // An iPad that may only watch isn't offered the tablet.
+    let hello = hello_with(13, TOKEN, FEATURE_SCREEN_CONTROLS);
+    let ControlMessage::Hello2(mut watches) = hello else {
+        unreachable!()
+    };
+    watches.feature_caps = FEATURE_SCREEN_CONTROLS | FEATURE_TABLET;
+    let hello = ControlMessage::Hello2(watches);
+    let config = Fixture(&shared);
+    let now = Instant::now();
+    shared
+        .session
+        .lock()
+        .handle_control(wifi(), 0, hello, &config, now);
+    let mut ipad = Tapper::new(&shared);
+    ipad.tap(SCREEN_MODE, MODE_TABLET);
+    home.run_steps(4);
+    assert_eq!(ipad.hears().modes & 1 << MODE_TABLET, 0);
+    assert!(!pc.saved().tablet_mode);
     pc.afresh();
 }
 

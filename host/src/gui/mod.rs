@@ -34,6 +34,7 @@ mod page_settings;
 mod page_troubleshooting;
 mod port_notice;
 pub(crate) mod renderer;
+mod screen_asks;
 mod sign_in;
 mod streaming;
 mod theme;
@@ -402,6 +403,8 @@ pub struct AnalyzerApp {
     home: home::Home,
     /// The iPad that showed a picture last.
     last_ipad: Option<crate::settings::KnownIpad>,
+    ipad_fit: Vec<crate::settings::IpadFit>,
+    asks: screen_asks::ScreenAsks,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
@@ -569,6 +572,11 @@ impl AnalyzerApp {
             )
         };
         *control.shared.encoder_input.lock() = overrides.encoder_input.value;
+        let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .screen_controls
+            .attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         Self {
@@ -612,6 +620,8 @@ impl AnalyzerApp {
             restart_pending: false,
             home: Default::default(),
             last_ipad: persisted.last_ipad,
+            ipad_fit: persisted.ipad_fit,
+            asks: Default::default(),
             address_hint: Default::default(),
             copied: None,
             feedback: None,
@@ -705,6 +715,7 @@ impl AnalyzerApp {
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
             last_ipad: self.last_ipad.clone(),
+            ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
@@ -884,6 +895,7 @@ impl AnalyzerApp {
         } else {
             self.persist_settings();
         }
+        self.asks.restarts();
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
@@ -944,6 +956,7 @@ impl AnalyzerApp {
             // Not `restart_stream`, which forgets the encoders that failed
             // this launch (a turn says nothing about their drivers) and
             // starts a stream that is off.
+            self.asks.restarts();
             self.restart_pending = false;
             self.control.request_restart_if_on();
         }
@@ -1437,6 +1450,7 @@ impl eframe::App for AnalyzerApp {
         self.observe_session(&client);
         #[cfg(windows)]
         self.tray_controls(&client);
+        self.screen_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
