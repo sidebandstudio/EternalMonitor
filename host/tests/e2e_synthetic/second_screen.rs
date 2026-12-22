@@ -78,7 +78,13 @@ impl Host {
     /// next step at once, and with an instant attach these tests would see
     /// no mirror before the switch.
     pub(super) fn connect(&self, nonce: u32) -> FakeReceiver {
-        FakeReceiver::handshake(self.port, CAP_DECODE_H264, 0, 0, nonce)
+        self.connect_as(nonce, CAP_DECODE_H264, 0)
+    }
+
+    /// [`Host::connect`] for an iPad with a number of its own, which the
+    /// size of its second screen is kept for.
+    pub(super) fn connect_as(&self, nonce: u32, decodes: u16, device: u64) -> FakeReceiver {
+        FakeReceiver::handshake(self.port, decodes, 0, 0, nonce, device)
     }
 
     pub(super) fn status(&self) -> VddStatus {

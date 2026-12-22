@@ -1436,6 +1436,7 @@ impl FakeReceiver {
             feature_caps,
             preferred_fps,
             client_nonce,
+            0,
         );
         receiver.send(&ControlMessage::Ping(Ping { t1_us: 1 }));
         receiver
@@ -1449,6 +1450,7 @@ impl FakeReceiver {
         feature_caps: u16,
         preferred_fps: u8,
         client_nonce: u32,
+        device_id: u64,
     ) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("receiver socket");
         socket
@@ -1471,7 +1473,7 @@ impl FakeReceiver {
             screen_pt_h: 834,
             refresh_hz: 120,
             device_name: "E2E fake iPad".to_string(),
-            device_id: 0,
+            device_id,
             preferred_fps,
             auth_token: [0; 16],
             pairing_code: 0,
@@ -4708,6 +4710,7 @@ fn pointer_messages_start_once_the_ipad_has_answered() {
         FEATURE_DRAWS_POINTER,
         60,
         0xE2E0_0185,
+        0,
     );
     let mut datagram = [0u8; 2048];
     let count = |receiver: &mut FakeReceiver, datagram: &mut [u8; 2048], for_: Duration| {

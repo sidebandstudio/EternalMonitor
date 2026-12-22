@@ -14,11 +14,13 @@ use std::time::SystemTime;
 use eternal_host::capture::second_screen::fake::FakeDisplay;
 use eternal_host::control::{GuiControl, VddStatus};
 use eternal_host::fix::{
-    Act, Answer, Card, Facts, Firewall, Mark, Pc, Phase, Problem, Refused, Session, Setting, Step,
-    ThisPc, View,
+    Act, Answer, Ask, Button, Card, Facts, Firewall, Mark, Pc, Phase, Problem, Refused, Sees,
+    Session, Setting, Step, ThisPc, View,
 };
 use eternal_host::stats::PIPELINE_STATS;
 use eternal_host::vdd_device::DeviceState;
+use eternal_host::vdd_settings::ResolutionMemory;
+use eternal_wire::v2::control::CAP_DECODE_HEVC;
 
 use super::second_screen::{memory_dir, synthetic_env, Host};
 use super::*;
@@ -88,15 +90,27 @@ struct Ipad {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// Its number, for what is kept for this iPad.
+const IPAD: u64 = 0xF1C5;
+
 impl Ipad {
     fn connect(host: &Host, nonce: u32) -> Self {
-        let mut receiver = host.connect(nonce);
+        Self::connect_as(host, nonce, false)
+    }
+
+    /// One that gets every picture and shows none of them in H.264.
+    fn black(host: &Host, nonce: u32) -> Self {
+        Self::connect_as(host, nonce, true)
+    }
+
+    fn connect_as(host: &Host, nonce: u32, black: bool) -> Self {
+        let mut receiver = host.connect_as(nonce, CAP_DECODE_H264 | CAP_DECODE_HEVC, IPAD);
         let pictures = Arc::new(AtomicU64::new(0));
         let leaves = Arc::new(AtomicBool::new(false));
         let thread = std::thread::spawn({
             let (pictures, leaves) = (pictures.clone(), leaves.clone());
             move || {
-                show_the_stream(&mut receiver, &pictures, &leaves);
+                show_the_stream(&mut receiver, &pictures, &leaves, black);
                 receiver.send(&ControlMessage::Bye(ByeReason::UserDisconnect));
             }
         });
@@ -142,7 +156,14 @@ impl Drop for Ipad {
 
 /// Puts the pictures together as they come, and reports twice a second, as
 /// the iPad does.
-fn show_the_stream(receiver: &mut FakeReceiver, pictures: &AtomicU64, leaves: &AtomicBool) {
+fn show_the_stream(
+    receiver: &mut FakeReceiver,
+    pictures: &AtomicU64,
+    leaves: &AtomicBool,
+    black: bool,
+) {
+    // An iPad that is black in H.264 sees the other format begin.
+    let decoded = |hevc: bool| if black && !hevc { 0 } else { 600 };
     let origin = Instant::now();
     let mut reassembler = Reassembler::new();
     let mut report = ReceiverReport::default();
@@ -163,14 +184,14 @@ fn show_the_stream(receiver: &mut FakeReceiver, pictures: &AtomicU64, leaves: &A
         if report.stream_epoch != header.stream_epoch {
             report = ReceiverReport {
                 stream_epoch: header.stream_epoch,
-                decode_fps_x10: 600,
+                decode_fps_x10: decoded(false),
                 rtt_ms_x10: 20,
                 ..Default::default()
             };
         }
         report.highest_seq = header.frame_seq;
         report.frags_received += 1;
-        if let AddOutcome::Completed(_) = reassembler.add_fragment(
+        if let AddOutcome::Completed(picture) = reassembler.add_fragment(
             header.frame_seq,
             header.frag_index,
             header.frag_count,
@@ -179,6 +200,11 @@ fn show_the_stream(receiver: &mut FakeReceiver, pictures: &AtomicU64, leaves: &A
             stream_time(origin, &header),
         ) {
             report.frames_complete += 1;
+            if eternal_wire::hevc::contains_parameter_sets(&picture) {
+                report.decode_fps_x10 = decoded(true);
+            } else if eternal_wire::h264::contains_nal_type(&picture, 7) {
+                report.decode_fps_x10 = decoded(false);
+            }
             pictures.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -352,6 +378,7 @@ impl Held {
             step,
             Step::Restart | Step::LowerQuality | Step::OtherFormat | Step::OtherEncoder
         );
+        let before = settings(&host.shared);
         let mut beside = Beside::new(host, ipad);
         loop {
             let changed = self.changes.recv_timeout(Duration::from_millis(10)).is_ok();
@@ -365,7 +392,9 @@ impl Held {
             }
             let line = view.lines.last();
             let runs = line.is_some_and(|line| line.step == step && line.result.is_none());
-            if runs && (!changes || line.is_some_and(|line| line.note.is_some())) {
+            let changed =
+                || line.is_some_and(|line| line.note.is_some()) || settings(&host.shared) != before;
+            if runs && (!changes || changed()) {
                 return Some(view);
             }
             match view.phase {
@@ -479,6 +508,28 @@ fn a_second_screen_that_works_stays_on() {
     }
     let title = changes_nothing(&host, &ipad, Problem::SecondScreen, 1);
     assert_eq!(title, "Your second screen is on");
+
+    // Something is still wrong with it. No other size is tried for that, and
+    // nothing is called repaired.
+    let before = settings(&host.shared);
+    let repair = repair(&host, Problem::SecondScreen, 1);
+    repair.finish(&host, Some(&ipad));
+    repair.session.answer(Answer::StillWrong);
+    let asked = Phase::Ask(Ask::Sees);
+    repair.until(&host, Some(&ipad), |view| view.phase == asked);
+    repair.session.answer(Answer::Sees(Sees::Size));
+    let view = repair.until(&host, Some(&ipad), |view| view.phase != asked);
+    let view = match view.phase {
+        Phase::Checking => repair.finish(&host, Some(&ipad)),
+        _ => view,
+    };
+    let Phase::You(advice) = &view.phase else {
+        panic!("{view:?}");
+    };
+    assert_eq!(advice.button, Button::Home);
+    assert!(view.kept.is_none(), "{view:?}");
+    repair.stop();
+    assert_eq!(settings(&host.shared), before);
     assert_eq!(display.toggles().len(), 1, "it was never turned off");
     drop(ipad);
     drop(host);
@@ -561,7 +612,10 @@ fn stop_at_any_step_leaves_everything_as_it_was() {
         let repair = Held::start(&host, problem, 10);
         let runs = repair.halfway(&host, ipad, step).is_some();
         println!("{problem:?} {step:?}: {runs}");
-        if matches!(step, Step::LowerQuality | Step::OtherEncoder) {
+        if matches!(
+            step,
+            Step::LowerQuality | Step::OtherFormat | Step::OtherEncoder
+        ) {
             assert_ne!(settings(&host.shared), before, "{problem:?} {step:?}");
         } else {
             assert_eq!(settings(&host.shared), before, "{problem:?} {step:?}");
@@ -585,11 +639,224 @@ fn stop_at_any_step_leaves_everything_as_it_was() {
         Step::Connection,
         Step::Restart,
         Step::LowerQuality,
+        Step::OtherFormat,
         Step::OtherEncoder,
     ] {
         assert!(stop_at(Some(&ipad), Problem::Picture, step), "{step:?}");
     }
     drop(ipad);
     drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
+/// Every picture reaches the iPad and it stays black. The other format is
+/// what helps: it is really in use then, and it is what gets saved.
+#[test]
+fn a_black_ipad_gets_the_other_format() {
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("fix-black");
+    let display = no_display();
+    let host = mirrors(&display, &memory);
+    let ipad = Ipad::black(&host, 0xF1C5_0006);
+    let before = settings(&host.shared);
+    let encoder = || PIPELINE_STATS.lock().active_encoder.clone();
+    assert_eq!(encoder(), "libx264");
+    let repair = repair(&host, Problem::Picture, 1);
+    let view = repair.finish(&host, Some(&ipad));
+    let title = title(&view);
+    assert_eq!(
+        title, "Fixed. Your iPad shows the picture again",
+        "{view:?}"
+    );
+    assert_eq!(view.lines.last().unwrap().step, Step::OtherFormat);
+    assert_eq!(encoder(), "libx265");
+    let saved = || repair.saved.try_iter().collect::<Vec<_>>();
+    assert_eq!(saved(), [Setting::Hevc(true)]);
+    ipad.shows_more("in the other format");
+
+    repair.session.answer(Answer::Undo);
+    repair.until(&host, Some(&ipad), |view| view.kept.is_none());
+    assert_eq!(saved(), [Setting::Hevc(false)]);
+    assert_eq!(settings(&host.shared), before);
+    drop(repair);
+    drop(ipad);
+    drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
+/// The second screen only starts at the smaller size, which is then in the
+/// file the next start reads.
+#[test]
+fn a_smaller_size_that_works_is_kept_for_the_next_start() {
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("fix-size");
+    let sizes = memory.join("resolutions.json");
+    let display = FakeDisplay::new(None, Duration::from_secs(2));
+    let host = Host::start(&display, &memory, SystemTime::now());
+    *host.shared.vdd_resolutions.lock() = ResolutionMemory::open(sizes.clone());
+    let ipad = Ipad::connect(&host, 0xF1C5_0007);
+    let end = Instant::now() + Duration::from_secs(30);
+    while host.status() != VddStatus::Failed {
+        assert!(Instant::now() < end, "{:?}", host.status());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let held = Held::start(&host, Problem::SecondScreen, 1);
+    let smaller = held.halfway(&host, Some(&ipad), Step::SmallerSize);
+    assert!(smaller.is_some());
+    display.set_attach_after(Some(Duration::ZERO));
+    let repair = held.release();
+    let view = repair.finish(&host, Some(&ipad));
+    assert_eq!(
+        title(&view),
+        "Fixed. Your second screen is back",
+        "{view:?}"
+    );
+    assert_eq!(host.status(), VddStatus::Active);
+    let chosen = host.shared.vdd_resolutions.lock().choices.clone();
+    assert!(chosen.chosen(IPAD).is_some(), "{chosen:?}");
+    let end = Instant::now() + Duration::from_secs(10);
+    while ResolutionMemory::open(sizes.clone()).choices != chosen {
+        assert!(Instant::now() < end, "it isn't in the file");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(repair);
+    drop(ipad);
+    drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
+/// The person turns streaming off while a repair tries something.
+#[test]
+fn a_stream_the_person_turns_off_stays_off() {
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("fix-turned-off");
+    let display = no_display();
+    let host = mirrors(&display, &memory);
+    let ipad = Ipad::connect(&host, 0xF1C5_0008);
+    let before = settings(&host.shared);
+    let held = Held::start(&host, Problem::Picture, 6);
+    let tries = held.halfway(&host, Some(&ipad), Step::OtherEncoder);
+    assert!(tries.is_some());
+    // It restarts the stream next.
+    host.supervisor_tx.send(SupervisorCommand::Stop).unwrap();
+    streams(false);
+    let starts = || eternal_host::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+    let started = starts();
+    let repair = held.release();
+    let view = repair.finish(&host, None);
+    assert_eq!(title(&view), "Streaming is off", "{view:?}");
+    assert_eq!(settings(&host.shared), before);
+    repair.stop();
+    // Whatever the repair asked for came before this, and nothing started.
+    host.supervisor_tx
+        .send(SupervisorCommand::RestartIfOn)
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    streams(false);
+    assert_eq!(starts(), started, "nobody turned it on");
+    drop(ipad);
+    drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
+/// Mirror is chosen on the iPad while the second screen is started again.
+#[test]
+fn another_mode_ends_a_repair_of_the_second_screen() {
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("fix-mirror");
+    // It never attaches, and nobody gives up on it.
+    let display = FakeDisplay::new(None, Duration::from_secs(600));
+    let host = Host::start(&display, &memory, SystemTime::now());
+    let ipad = Ipad::connect(&host, 0xF1C5_0009);
+    let held = Held::start(&host, Problem::SecondScreen, 1);
+    let starts_again = held.halfway(&host, Some(&ipad), Step::StartAgain);
+    assert!(starts_again.is_some());
+    // As the iPad's tap does it.
+    *host.shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
+    host.supervisor_tx
+        .send(SupervisorCommand::RestartIfOn)
+        .unwrap();
+    let chosen = Instant::now();
+    let repair = held.release();
+    let view = repair.finish(&host, Some(&ipad));
+    assert_eq!(title(&view), "Second screen isn't chosen", "{view:?}");
+    assert!(chosen.elapsed() < Duration::from_secs(10));
+    repair.stop();
+    ipad.shows_more("mirrored");
+    drop(ipad);
+    drop(host);
+    let _ = std::fs::remove_dir_all(memory);
+}
+
+/// The whole way: the window's button, the repair on the real stream, the
+/// settings file, and the next start of the app that reads it.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_helped_is_still_set_after_the_app_starts_again() {
+    use egui_kittest::kittest::Queryable;
+    use eternal_host::settings::SettingsFile;
+
+    let _env = test_env();
+    synthetic_env();
+    let memory = memory_dir("fix-window");
+    std::fs::create_dir_all(memory.join("EternalMonitor")).unwrap();
+    // This test never touches the user's real settings.
+    std::env::set_var("APPDATA", &memory);
+    let own = SettingsFile {
+        check_for_updates: false,
+        capture_display: None,
+        ..Default::default()
+    };
+    own.save().unwrap();
+    let window = |shared: &SharedControl, supervisor_tx| {
+        let control = GuiControl {
+            shared: shared.clone(),
+            supervisor_tx,
+        };
+        let mut window = egui_kittest::Harness::builder()
+            .with_size([820.0, 640.0])
+            .wgpu()
+            .build_eframe(|cc| eternal_host::gui::AnalyzerApp::new(cc, control));
+        window.run_steps(4);
+        window
+    };
+    let display = no_display();
+    let host = mirrors(&display, &memory);
+    let ipad = Ipad::black(&host, 0xF1C5_000A);
+    let mut first = window(&host.shared, host.supervisor_tx.clone());
+    for button in [
+        "Help",
+        "Fix a problem",
+        "The picture freezes, lags or looks wrong",
+    ] {
+        first.get_by_label(button).click();
+        first.run_steps(4);
+    }
+    let end = Instant::now() + REPAIR;
+    while first
+        .query_by_label("Fixed. Your iPad shows the picture again")
+        .is_none()
+    {
+        assert!(Instant::now() < end, "it is never repaired");
+        std::thread::sleep(Duration::from_millis(50));
+        first.run_steps(1);
+    }
+    first.get_by_label("Done").click();
+    first.run_steps(4);
+    drop(first);
+    drop(ipad);
+    drop(host);
+
+    let saved = SettingsFile::load();
+    assert!(saved.hevc_enabled);
+    assert_eq!(saved.bitrate_mbps, own.bitrate_mbps, "only what helped");
+    let next = SharedControl::new(9876, 15_000_000);
+    let _second = window(&next, mpsc::channel().0);
+    assert!(next.hevc_enabled.load(Ordering::SeqCst));
+    std::env::remove_var("APPDATA");
     let _ = std::fs::remove_dir_all(memory);
 }
