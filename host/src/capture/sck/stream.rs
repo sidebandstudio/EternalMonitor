@@ -103,7 +103,7 @@ unsafe fn frame_info(sample: *mut c_void) -> Option<(FrameStatus, Option<Display
     Some((FrameStatus::from_raw(raw), screen_rect))
 }
 
-fn failure_from(error: Option<&NSError>) -> CaptureFailure {
+pub(super) fn failure_from(error: Option<&NSError>) -> CaptureFailure {
     let preflight = CGPreflightScreenCaptureAccess();
     match error {
         Some(error) => classify_error(
@@ -183,7 +183,7 @@ impl CaptureOutput {
 
 /// ScreenCaptureKit objects are immutable descriptions, usable from any
 /// thread; this carries one out of a completion handler.
-pub(crate) struct Sendable<T>(T);
+pub(crate) struct Sendable<T>(pub(super) T);
 // SAFETY: see above.
 unsafe impl<T> Send for Sendable<T> {}
 
@@ -217,6 +217,32 @@ pub(crate) fn shareable_displays() -> Snapshot<Sendable<Retained<SCDisplay>>> {
 /// for a `Worker` thread.
 pub fn display_listed(display_id: u32) -> Result<bool, CaptureFailure> {
     shareable_displays().map(|displays| displays.iter().any(|(id, _)| *id == display_id))
+}
+
+/// Starts a configured stream. Waits for the start in heartbeat slices.
+pub(super) fn begin(stream: &SCStream, heartbeat: &mut dyn FnMut()) -> Result<(), CaptureFailure> {
+    let (done_tx, done) = mpsc::channel();
+    let handler = RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: a valid error or null.
+        let _ = done_tx.send(unsafe { error.as_ref() }.map(|error| failure_from(Some(error))));
+    });
+    // SAFETY: a configured stream and a valid block.
+    unsafe { stream.startCaptureWithCompletionHandler(Some(&handler)) };
+    let deadline = Instant::now() + CALL_TIMEOUT;
+    let outcome = loop {
+        match done.recv_timeout(HEARTBEAT_SLICE) {
+            Ok(outcome) => break Some(outcome),
+            Err(_) if Instant::now() >= deadline => break None,
+            Err(_) => heartbeat(),
+        }
+    };
+    match outcome {
+        Some(None) => Ok(()),
+        Some(Some(failure)) => Err(failure),
+        None => Err(CaptureFailure::Failed(
+            "ScreenCaptureKit did not start in time".into(),
+        )),
+    }
 }
 
 /// A running capture of one display. Stops when dropped.
@@ -287,33 +313,13 @@ impl ScreenStream {
                 .map_err(|error| failure_from(Some(&error)))?;
             stream
         };
-        let (done_tx, done) = mpsc::channel();
-        let handler = RcBlock::new(move |error: *mut NSError| {
-            // SAFETY: a valid error or null.
-            let _ = done_tx.send(unsafe { error.as_ref() }.map(|error| failure_from(Some(error))));
-        });
-        // SAFETY: a configured stream and a valid block.
-        unsafe { stream.startCaptureWithCompletionHandler(Some(&handler)) };
-        let deadline = Instant::now() + CALL_TIMEOUT;
-        let outcome = loop {
-            match done.recv_timeout(HEARTBEAT_SLICE) {
-                Ok(outcome) => break Some(outcome),
-                Err(_) if Instant::now() >= deadline => break None,
-                Err(_) => heartbeat(),
-            }
-        };
-        match outcome {
-            Some(None) => Ok(Self {
-                stream,
-                _output: output,
-                _queue: queue,
-                deliveries,
-            }),
-            Some(Some(failure)) => Err(failure),
-            None => Err(CaptureFailure::Failed(
-                "ScreenCaptureKit did not start in time".into(),
-            )),
-        }
+        begin(&stream, heartbeat)?;
+        Ok(Self {
+            stream,
+            _output: output,
+            _queue: queue,
+            deliveries,
+        })
     }
 
     pub fn deliveries(&self) -> &Inbox<Delivered> {

@@ -1,7 +1,11 @@
-//! PC audio capture, resampling, and low-delay Opus encoding.
+//! Capture of what the PC or Mac plays, resampling, and low-delay Opus encoding.
 
 pub mod encoder;
+#[cfg(target_os = "macos")]
+mod mac;
 pub mod pcm;
+#[cfg(target_os = "macos")]
+pub mod quiet;
 pub mod resample;
 mod stage;
 pub mod synthetic;
@@ -22,13 +26,6 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 960;
 pub const BITRATE: usize = 128_000;
 pub type AudioResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-/// Whether automation named an audio source (`ETERNAL_AUDIO`). The Mac
-/// host captures no audio yet and its only source is a test tone, so it
-/// streams audio only then.
-pub fn source_requested() -> bool {
-    std::env::var_os("ETERNAL_AUDIO").is_some()
-}
 
 #[derive(Debug, Clone)]
 pub struct AudioPacket {

@@ -941,17 +941,17 @@ impl AnalyzerApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             let (icon, label) = match (sound, silent) {
-                (true, true) => (Icon::Warning, tr("No sound on iPad")),
-                (true, false) => (Icon::Speaker, tr("Sound on iPad")),
-                (false, _) => (Icon::Speaker, tr("Sound on PC")),
+                (true, true) => (Icon::Warning, no_sound_on(self.platform, info)),
+                (true, false) => (Icon::Speaker, sound_on(self.platform, info)),
+                (false, _) => (
+                    Icon::Speaker,
+                    self.platform.says(tr("Sound on PC"), tr("Sound on Mac")),
+                ),
             };
             let hears = mode != ScreenMode::Tablet;
-            // The Mac host sends no sound yet, and its second screen always
-            // lies on its side.
+            // The Mac host's second screen always lies on its side.
             let mac = self.platform == Platform::Mac;
-            if !mac
-                && widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked()
-            {
+            if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
                 self.set_stream_audio(!sound);
             }
             if mode == ScreenMode::Mirror {
@@ -1236,6 +1236,34 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
             &minutes,
         )
     }
+}
+
+/// The sound's button names the device: a Mac's is an iPhone as often. A name
+/// the user gave it may say neither.
+fn sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
+    match device_kind(platform, info) {
+        "iPad" => tr("Sound on iPad"),
+        "iPhone" => tr("Sound on iPhone"),
+        _ => tr("Sound on your device"),
+    }
+}
+
+fn no_sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
+    match device_kind(platform, info) {
+        "iPad" => tr("No sound on iPad"),
+        "iPhone" => tr("No sound on iPhone"),
+        _ => tr("No sound on your device"),
+    }
+}
+
+fn device_kind(platform: Platform, info: &ClientInfo) -> &'static str {
+    if platform == Platform::Windows {
+        return "iPad";
+    }
+    ["iPhone", "iPad"]
+        .into_iter()
+        .find(|kind| info.device_name.contains(kind))
+        .unwrap_or("")
 }
 
 /// Why the iPad plays no sound though it should (`wanted`), if something

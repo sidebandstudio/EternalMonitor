@@ -488,7 +488,7 @@ credit for them.
 
 The host names what it can do in the HELLO_ACK (`host_caps`). On a Mac those
 things come and go: Accessibility is needed for touch, Pencil and keyboard,
-Screen Recording for a picture at all, and there is no sound yet. So a Mac names
+Screen Recording for the picture and the sound. So a Mac names
 only what works at that moment, and an iPad that sets `FEATURE_LIVE_HOST_CAPS`
 also gets the current set in every heartbeat, so its controls appear and go away
 during a session. An older iPad reads them when it connects, and learns of a
@@ -501,6 +501,17 @@ sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
 
 A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
 macOS decides what input the lock screen takes, which is none from here.
+
+### Another process silences the Mac
+
+While its sound plays on the device, a Mac is silent. A Core Audio process tap
+could do that, and ends with the app, but needs a second permission, and without
+it delivers silence rather than an error. Muting the output needs none, and
+ScreenCaptureKit takes the sound before the output's volume. A mute outlives the
+app that set it, though. So a second copy of the program sets it, and takes it back
+when its standard input ends: when the device leaves, the app quits, or the app
+crashes. It leaves alone what the user muted before or turned up since, and follows
+the sound to another output.
 
 ### Our own VideoToolbox session, not FFmpeg's
 

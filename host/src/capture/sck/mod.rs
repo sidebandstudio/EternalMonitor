@@ -14,6 +14,7 @@
 //! repeats. Frames arrive as IOSurface-backed `420v` `CVPixelBuffer`s that
 //! go to the VideoToolbox encoder without a copy ([`Surface`]).
 
+pub mod sound;
 pub mod stream;
 
 use std::sync::atomic::Ordering;

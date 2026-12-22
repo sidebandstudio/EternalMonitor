@@ -367,9 +367,16 @@ fn a_new_device_goes_from_the_code_to_the_second_screen(mac: &Mac, results: &mut
     home.run_steps(12);
     assert!(shows(&home, "Test iPhone is your second screen"));
     // What the Mac host can't do yet isn't offered.
-    for label in ["Graphics tablet", "Sound on PC", "Turn upright", "Not now"] {
+    for label in ["Graphics tablet", "Turn upright", "Not now"] {
         assert!(!shows(&home, label), "{label}");
     }
+    // The sound stays on the Mac until the user chooses the device.
+    assert!(!shared.audio_enabled.load(Ordering::SeqCst));
+    press(&mut home, "Sound on Mac");
+    assert!(shared.audio_enabled.load(Ordering::SeqCst));
+    press(&mut home, "Sound on iPhone");
+    assert!(!shared.audio_enabled.load(Ordering::SeqCst));
+    assert!(shows(&home, "Sound on Mac"));
     let size = |name| home.get_by_role_and_label(Role::RadioButton, name);
     assert!(shows(&home, "Text size"));
     let normal = size("Normal").accesskit_node().toggled();
@@ -856,17 +863,15 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     window.run_steps(30);
     press(&mut window, "Reset");
     assert!(shared.hevc_enabled.load(Ordering::SeqCst));
-    // Settings can't turn the test tone on: the switch is disabled, and
-    // clicking it changes nothing.
-    window.get_by_label("Sound isn't available on Mac yet. Your device gets the picture only.");
+    window.get_by_label("Off. Sound plays on this Mac.");
     let audio = window.get_by_role_and_label(Role::CheckBox, "Stream Mac audio");
     audio.scroll_to_me();
     window.run_steps(4);
     let audio = window.get_by_role_and_label(Role::CheckBox, "Stream Mac audio");
-    assert!(audio.accesskit_node().is_disabled());
     audio.click();
     window.run_steps(4);
-    assert!(!shared.audio_enabled.load(Ordering::SeqCst));
+    assert!(shared.audio_enabled.load(Ordering::SeqCst));
+    window.get_by_label("Starts when your device connects.");
     window
         .get_by_role_and_label(Role::Button, "Performance")
         .scroll_to_me();

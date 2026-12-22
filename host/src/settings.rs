@@ -70,6 +70,10 @@ pub struct SettingsFile {
     pub hevc_enabled: bool,
     #[serde(default = "default_true")]
     pub stream_audio: bool,
+    /// The same on a Mac, whose sound stays on the Mac until the user
+    /// chooses the device.
+    #[serde(default)]
+    pub stream_mac_audio: bool,
     #[serde(default = "default_true")]
     pub require_pairing: bool,
     #[serde(default)]
@@ -351,6 +355,7 @@ impl Default for SettingsFile {
             tablet_display: None,
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
+            stream_mac_audio: false,
             require_pairing: true,
             auth_token_hex: String::new(),
             listen_on: Default::default(),
@@ -378,6 +383,15 @@ impl Default for SettingsFile {
 }
 
 impl SettingsFile {
+    /// Whether the sound plays on the device rather than on this computer.
+    pub fn sound_on_device(&self, mac: bool) -> bool {
+        if mac {
+            self.stream_mac_audio
+        } else {
+            self.stream_audio
+        }
+    }
+
     /// What a new install starts with, besides the defaults: a second screen
     /// where Windows can add one (`windows_11`), else a mirror, Normal text,
     /// and the one question. Settings saved by any earlier run stay as they are.
@@ -658,6 +672,7 @@ mod tests {
         let settings = SettingsFile {
             max_dgram: 1200,
             stream_audio: false,
+            stream_mac_audio: true,
             keep_running_in_tray: false,
             tray_icon_used: true,
             require_pairing: false,

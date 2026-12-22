@@ -72,6 +72,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Turn sideways | Poner horizontal | تدوير أفقيًا | 横向放置 | आड़ा करें | Горизонтально | 横向きにする | Deixar na horizontal | Mettre à l’horizontale | Quer drehen | 가로로 돌리기 |
 | Sound on iPad | Sonido en el iPad | الصوت على iPad | 声音在 iPad | आवाज़ iPad पर | Звук на iPad | 音はiPadから | Som no iPad | Son sur l’iPad | Ton am iPad | 소리: iPad |
 | Sound on PC | Sonido en el PC | الصوت على الكمبيوتر | 声音在电脑 | आवाज़ PC पर | Звук на ПК | 音はPCから | Som no PC | Son sur le PC | Ton am PC | 소리: PC |
+| Sound on Mac | Sonido en la Mac | الصوت على الـ Mac | 声音在 Mac | आवाज़ Mac पर | Звук на Mac | 音はMacから | Som no Mac | Son sur le Mac | Ton am Mac | 소리: Mac |
+| Sound on iPhone | Sonido en el iPhone | الصوت على iPhone | 声音在 iPhone | आवाज़ iPhone पर | Звук на iPhone | 音はiPhoneから | Som no iPhone | Son sur l’iPhone | Ton am iPhone | 소리: iPhone |
 | Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
 | Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
 | Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |

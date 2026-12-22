@@ -29,6 +29,8 @@ enum Source {
     },
     #[cfg(windows)]
     Wasapi(Box<super::wasapi::WasapiSource>),
+    #[cfg(target_os = "macos")]
+    Mac(super::mac::MacSource),
     #[cfg(test)]
     Scripted(std::collections::VecDeque<PcmBlock>),
     #[cfg(test)]
@@ -36,7 +38,8 @@ enum Source {
 }
 
 impl Source {
-    fn open() -> AudioResult<Self> {
+    /// `this_mac`: the app on a Mac, not a test on one.
+    fn open(this_mac: bool) -> AudioResult<Self> {
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection
             .as_deref()
@@ -52,6 +55,12 @@ impl Source {
         if selection.as_deref() == Some("wasapi") {
             return Err("WASAPI requires Windows".into());
         }
+        #[cfg(target_os = "macos")]
+        if this_mac && selection.is_none() {
+            return Ok(Self::Mac(super::mac::MacSource::new()));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = this_mac;
         Ok(Self::Synthetic {
             source: SyntheticSource::default(),
             next: Instant::now(),
@@ -65,6 +74,9 @@ impl Source {
             Self::Synthetic { .. } => "Synthetic 1 kHz tone",
             #[cfg(windows)]
             Self::Wasapi(source) => source.name(),
+            // Whatever the Mac plays: no one device.
+            #[cfg(target_os = "macos")]
+            Self::Mac(_) => "",
             #[cfg(test)]
             Self::Scripted(_) => "Scripted test source",
             #[cfg(test)]
@@ -100,6 +112,8 @@ impl Source {
             }
             #[cfg(windows)]
             Self::Wasapi(source) => source.read(),
+            #[cfg(target_os = "macos")]
+            Self::Mac(source) => source.read(),
             #[cfg(test)]
             Self::Scripted(blocks) => Ok(blocks.pop_front()),
             #[cfg(test)]
@@ -383,7 +397,9 @@ pub fn run_audio_stage(
     generation: u64,
     reporter: HealthReporter,
 ) {
-    run_stage(tx, shared, generation, reporter, Source::open, &SystemClock);
+    let this_mac = shared.this_mac;
+    let open = || Source::open(this_mac);
+    run_stage(tx, shared, generation, reporter, open, &SystemClock);
 }
 
 fn run_stage(

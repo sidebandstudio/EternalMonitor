@@ -18,6 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
+    #[cfg(target_os = "macos")]
+    eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
@@ -262,18 +264,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared
         .hevc_enabled
         .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
-    shared
-        .audio_enabled
-        .store(persisted.stream_audio, std::sync::atomic::Ordering::SeqCst);
-    // The Mac host captures no audio yet, and its stand-in source is a test
-    // tone. Video only, unless automation asks for a source by name.
-    #[cfg(target_os = "macos")]
-    if !eternal_host::audio::source_requested() {
-        info!("No audio capture on macOS yet; streaming video only");
-        shared
-            .audio_enabled
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-    }
+    shared.audio_enabled.store(
+        persisted.sound_on_device(cfg!(target_os = "macos")),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     *shared.vdd_orientation.lock() = persisted.vdd_orientation;
 
     if persisted.listen_on != eternal_host::network::ListenOn::All {

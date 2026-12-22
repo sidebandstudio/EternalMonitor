@@ -422,7 +422,6 @@ impl ConfigSource for SharedConfigSource<'_> {
                 caps,
                 *self.shared.input_blocked.lock(),
                 *self.shared.capture_block.lock(),
-                crate::audio::source_requested(),
             );
         }
         caps
@@ -434,9 +433,9 @@ impl ConfigSource for SharedConfigSource<'_> {
 }
 
 /// What the app on a Mac can do right now, of the `caps` a host has. Touch,
-/// Pencil and keyboard need Accessibility and a picture of a display; there
-/// is no sound yet, unless automation names a source; and the pointer is in
-/// the video. A locked Mac keeps its controls: it says it is locked
+/// Pencil and keyboard need Accessibility and a picture of a display; sound
+/// needs the same grant as the picture; and the pointer is in the video. A
+/// locked Mac keeps its controls: it says it is locked
 /// ([`ConfigSource::notice`]), and an older iPad would lose them for the
 /// whole session.
 #[cfg(target_os = "macos")]
@@ -444,18 +443,16 @@ fn this_mac_caps(
     caps: u16,
     blocked: Option<crate::input::InputBlocked>,
     capture: Option<crate::capture::recovery::CaptureBlock>,
-    sound: bool,
 ) -> u16 {
     use eternal_wire::v2::control::{
         HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
     };
     let mut missing = HOSTCAP_POINTER;
-    if blocked == Some(crate::input::InputBlocked::NoPermission)
-        || capture == Some(crate::capture::recovery::CaptureBlock::ScreenRecordingDenied)
-    {
+    let recording = capture != Some(crate::capture::recovery::CaptureBlock::ScreenRecordingDenied);
+    if blocked == Some(crate::input::InputBlocked::NoPermission) || !recording {
         missing |= HOSTCAP_KEYBOARD | HOSTCAP_PEN;
     }
-    if !sound {
+    if !recording {
         missing |= HOSTCAP_AUDIO;
     }
     caps & !missing | HOSTCAP_MAC
@@ -2924,7 +2921,8 @@ mod tests {
         };
         let all = HOSTCAP_AUDIO | HOSTCAP_KEYBOARD | HOSTCAP_PEN | HOSTCAP_POINTER | HOSTCAP_USB;
         let control = HOSTCAP_KEYBOARD | HOSTCAP_PEN;
-        let base = HOSTCAP_USB | HOSTCAP_MAC;
+        let picture = HOSTCAP_USB | HOSTCAP_MAC;
+        let base = picture | HOSTCAP_AUDIO;
         for (blocked, capture, caps, notice) in [
             (None, None, base | control, NOTICE_NONE),
             (Some(InputBlocked::NoPermission), None, base, NOTICE_NONE),
@@ -2937,7 +2935,7 @@ mod tests {
             (
                 None,
                 Some(CaptureBlock::ScreenRecordingDenied),
-                base,
+                picture,
                 NOTICE_SCREEN_RECORDING_OFF,
             ),
             (
@@ -2947,11 +2945,7 @@ mod tests {
                 NOTICE_NO_DISPLAY,
             ),
         ] {
-            assert_eq!(this_mac_caps(all, blocked, capture, false), caps);
-            assert_eq!(
-                this_mac_caps(all, blocked, capture, true),
-                caps | HOSTCAP_AUDIO
-            );
+            assert_eq!(this_mac_caps(all, blocked, capture), caps);
             let mut shared = SharedControl::new(9876, 15_000_000);
             shared.this_mac = true;
             *shared.input_blocked.lock() = blocked;

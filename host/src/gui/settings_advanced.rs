@@ -742,13 +742,7 @@ impl AnalyzerApp {
             .audio_enabled
             .load(std::sync::atomic::Ordering::SeqCst);
         let mut audio = enabled;
-        let available = super::audio_available(self.platform, crate::audio::source_requested());
-        let (text, color) = if available {
-            audio_summary(&snap.audio, enabled)
-        } else {
-            let text = tr("Sound isn't available on Mac yet. Your device gets the picture only.");
-            (text.to_string(), TEXT_MUTED)
-        };
+        let (text, color) = audio_summary(self.platform, &snap.audio, enabled);
         let (text, note) = if color == WARNING {
             (String::new(), Some(text))
         } else {
@@ -759,9 +753,7 @@ impl AnalyzerApp {
             .platform
             .says("Stream PC audio", tr("Stream Mac audio"));
         widgets::setting_row(ui, title, &text, 64.0, |ui| {
-            ui.add_enabled_ui(available, |ui| {
-                widgets::toggle(ui, &mut audio, name);
-            });
+            widgets::toggle(ui, &mut audio, name);
         });
         if let Some(note) = note {
             widgets::row_note(ui, &note, WARNING);
@@ -1213,20 +1205,30 @@ pub(super) fn usb_summary(
 /// What the audio row says, and its tint. An audio failure never claims the
 /// video stopped.
 pub(super) fn audio_summary(
+    platform: Platform,
     audio: &crate::audio::AudioStats,
     enabled: bool,
 ) -> (String, egui::Color32) {
     if audio.error.is_some() {
         return (
-            tr("The sound stopped working. Turn PC audio off and on to try again.").into(),
+            platform
+                .says(
+                    tr("The sound stopped working. Turn PC audio off and on to try again."),
+                    tr("The sound stopped working. Turn Mac audio off and on to try again."),
+                )
+                .into(),
             WARNING,
         );
     }
     if !enabled {
-        return (tr("Off. Sound plays on this PC.").to_string(), TEXT_MUTED);
+        let off = platform.says(
+            tr("Off. Sound plays on this PC."),
+            tr("Off. Sound plays on this Mac."),
+        );
+        return (off.to_string(), TEXT_MUTED);
     }
     if audio.status == "Streaming" {
-        let playing = tr("Playing on your iPad");
+        let playing = platform.says(tr("Playing on your iPad"), tr("Playing on your device"));
         let text = if audio.device.is_empty() {
             playing.to_owned()
         } else {
@@ -1242,7 +1244,11 @@ pub(super) fn audio_summary(
     }
     // The audio stage's idle status names the protocol, not the device.
     if audio.status == "Waiting for client" {
-        return (tr("Starts when your iPad connects.").into(), TEXT_MUTED);
+        let starts = platform.says(
+            tr("Starts when your iPad connects."),
+            tr("Starts when your device connects."),
+        );
+        return (starts.into(), TEXT_MUTED);
     }
     if audio.status == "Stopped" {
         return (tr("Stopped").into(), TEXT_MUTED);

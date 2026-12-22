@@ -26,12 +26,11 @@
 //!
 //! The Mac host's window ([`Platform::Mac`]) names this Mac and the iPhone
 //! or iPad where the Windows window says PC and iPad ([`Platform::says`]).
-//! The home page is the same, without Graphics tablet, sound, turning and
-//! text size, and what is in the way there may be a permission
-//! ([`mac_permission`]). It leaves out what only works on Windows: which
-//! screen to show, the second screen's size and direction, the graphics
-//! card, encoder and window drawing rows, the connection check, starting
-//! with Windows and the tray. It has no updates
+//! The home page is the same, without Graphics tablet and turning, and what
+//! is in the way there may be a permission ([`mac_permission`]). It leaves
+//! out what only works on Windows: which screen to show, the second screen's
+//! size and direction, the graphics card, encoder and window drawing rows,
+//! the connection check, starting with Windows and the tray. It has no updates
 //! (`Updater::off`): no checks, banners or popup, and a version mismatch
 //! only says which side is older.
 
@@ -630,13 +629,11 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(overrides.hevc.value, Ordering::SeqCst);
-        // The Mac host has no audio capture yet; main.rs keeps it off.
-        if platform == Platform::Windows {
-            control
-                .shared
-                .audio_enabled
-                .store(persisted.stream_audio, Ordering::SeqCst);
-        }
+        let sound_on_device = persisted.sound_on_device(platform == Platform::Mac);
+        control
+            .shared
+            .audio_enabled
+            .store(sound_on_device, Ordering::SeqCst);
 
         // The registry is the ground truth; an entry that is on is written
         // again for the current exe, with the sign-in argument.
@@ -817,6 +814,8 @@ impl AnalyzerApp {
             .map(|path| SettingsFile::current_or_last_good(&path))
             .unwrap_or_default();
         let pairing = self.control.shared.pairing.lock();
+        let mac = self.platform == Platform::Mac;
+        let sound_on_device = self.control.shared.audio_enabled.load(Ordering::SeqCst);
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -842,7 +841,16 @@ impl AnalyzerApp {
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
             hevc_enabled: self.settings_hevc_enabled,
-            stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
+            stream_audio: if mac {
+                on_disk.stream_audio
+            } else {
+                sound_on_device
+            },
+            stream_mac_audio: if mac {
+                sound_on_device
+            } else {
+                on_disk.stream_mac_audio
+            },
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
@@ -1199,7 +1207,6 @@ impl AnalyzerApp {
     }
 
     fn set_stream_audio(&mut self, enabled: bool) {
-        let enabled = enabled && audio_available(self.platform, crate::audio::source_requested());
         self.control
             .shared
             .audio_enabled
@@ -2242,13 +2249,6 @@ fn mac_reduces_motion() -> bool {
         let workspace: Retained<AnyObject> = objc2::msg_send![class, sharedWorkspace];
         objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
     }
-}
-
-/// Whether the window may turn audio on. The Mac host has no audio
-/// capture yet (its only source is a test tone), so there it stays off
-/// unless automation named a source.
-fn audio_available(platform: Platform, source_requested: bool) -> bool {
-    platform == Platform::Windows || source_requested
 }
 
 fn value_or_unknown(value: &str) -> &str {

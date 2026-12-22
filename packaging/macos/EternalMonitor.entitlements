@@ -8,8 +8,8 @@
     Local Network access is a privacy prompt (NSLocalNetworkUsageDescription).
   - Screen Recording: a privacy grant (NSScreenCaptureUsageDescription), not
     an entitlement.
-  - Microphone (com.apple.security.device.audio-input): there is no Mac audio
-    capture yet.
+  - Microphone (com.apple.security.device.audio-input): the Mac's own sound
+    comes with Screen Recording, and the app never listens to a microphone.
   - com.apple.security.cs.disable-library-validation: every bundled dylib is
     signed by the same team as the app, so library validation passes.
   - com.apple.security.cs.allow-jit / allow-unsigned-executable-memory: no

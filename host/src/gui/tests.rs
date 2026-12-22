@@ -221,22 +221,26 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
 #[test]
 fn audio_row_names_the_speakers_and_says_when_the_sound_stopped() {
     let mut audio = crate::audio::AudioStats::started("USB Audio Device");
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("USB Audio Device"), "{text}");
     assert_eq!(color, ACCENT);
 
     audio.stopped("Unavailable");
     audio.error = Some("Output was removed".into());
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(!text.contains("USB Audio Device"), "{text}");
     assert!(!text.contains("Output was removed"), "for the log: {text}");
     assert_eq!(color, WARNING);
 
     audio.error = None;
-    let (text, _) = audio_summary(&audio, false);
+    let (text, _) = audio_summary(Platform::Windows, &audio, false);
     assert!(text.starts_with("Off."), "{text}");
 
-    let (text, color) = audio_summary(&crate::audio::AudioStats::default(), true);
+    let (text, color) = audio_summary(
+        Platform::Windows,
+        &crate::audio::AudioStats::default(),
+        true,
+    );
     assert_eq!(text, "Starts when your iPad connects.");
     assert_eq!(color, TEXT_MUTED);
 }
@@ -245,13 +249,13 @@ fn audio_row_names_the_speakers_and_says_when_the_sound_stopped() {
 fn audio_row_says_why_while_another_app_has_the_output() {
     let mut audio = crate::audio::AudioStats::started("Speakers");
     audio.stopped(crate::audio::DEVICE_IN_USE_STATUS);
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("Another app"), "{text}");
     assert_eq!(color, WARNING);
 
     // Gone once audio is back.
     let audio = crate::audio::AudioStats::started("Speakers");
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("Speakers"), "{text}");
     assert_eq!(color, ACCENT);
 }
@@ -1896,13 +1900,12 @@ fn choosing_mirror_never_silently_switches_to_the_primary_monitor() {
     assert_eq!(mode_target(CAPTURE_VIRTUAL_SENTINEL, "", false), Some(""));
 }
 
+/// Each computer has its own switch in the file, and only a Mac's starts off.
 #[test]
-fn only_the_windows_host_may_turn_audio_on_by_itself() {
-    assert!(audio_available(Platform::Windows, false));
-    assert!(audio_available(Platform::Windows, true));
-    // The Mac's only source is a test tone: off unless automation asks.
-    assert!(!audio_available(Platform::Mac, false));
-    assert!(audio_available(Platform::Mac, true));
+fn the_sound_starts_on_the_mac_but_on_the_ipad_of_a_pc() {
+    let settings = SettingsFile::default();
+    assert!(!settings.sound_on_device(true));
+    assert!(settings.sound_on_device(false));
 }
 
 /// Where the row under a [`widgets::fold`] of 300 points is, after each of
