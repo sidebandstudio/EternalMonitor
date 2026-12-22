@@ -1,34 +1,29 @@
 # Always invoked by the uninstaller, including upgrades from older uninstall logs.
-# Remove only the exact driver this application installed: its devices, its packages in the
-# Windows driver store, and its settings.
+# Removes what EternalMonitor's Setup added and nothing else: by its record (Read-Record in
+# vdd-device.ps1), and for an install up to 0.3.8 with the vendor's own uninstaller. What Windows
+# doesn't remove stays recorded, so the next Setup knows it for its own.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vdd-device.ps1')
-if (!(Test-Path $marker)) {
-    Write-Output 'Preserving preexisting Virtual Display Driver.'
-    return
-}
+$record = Read-Record
+$record.Refused = ''; $record.Boot = 0
 $registration = Get-Registration
-if (!(Test-Owned $registration)) {
-    Write-Output 'Preserving Virtual Display Driver changed outside EternalMonitor.'
+if (!(Test-Owned $registration) -and !$record.Step) {
+    Write-Output 'Preserving a Virtual Display Driver EternalMonitor did not install, or that changed since.'
+    # Another app's setup may have taken over from ours. The device is its own now, and Windows keeps
+    # a package it uses.
+    $record.Devices = @()
+    Remove-Packages
+    Restore-Settings
+    if (Test-Path $marker) { Remove-Item $marker }
     return
 }
-# Found first: the vendor's uninstaller deletes its folder. It removes the device, whichever
-# package it runs on, and can delete one of the packages.
-$vendorInf = if ($registration) { Join-Path $registration.InstallLocation 'MttVDD.inf' }
-$packages = @(Find-Package $vendorInf, $bundledInf)
+# From here on, a stop leaves an unfinished removal.
+if (Test-Path $marker) { $record.Marker = [IO.File]::ReadAllText($marker) }
+$record.Step = 'install'; Save-Record
 if ($registration) {
     $uninstaller = Join-Path $registration.InstallLocation 'unins000.exe'
     if (!(Test-Path $uninstaller)) { throw 'The owned Virtual Display Driver uninstaller is missing.' }
     $process = Start-Process -PassThru -Wait -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
     if ($process.ExitCode -notin @(0, 3010)) { throw "Virtual Display Driver uninstall failed with exit $($process.ExitCode)." }
-} else {
-    Remove-Settings
 }
-foreach ($device in Get-VddDevices) {
-    if ((Test-Driverless $device) -or $packages -contains (Get-Inf $device)) { Remove-Device $device.InstanceId }
-}
-# Without /uninstall Windows keeps a package that a device still uses. One that stays must not
-# keep the next.
-foreach ($package in $packages | Where-Object { Test-Path (Join-Path $env:windir "INF\$_") }) {
-    try { Invoke-PnpUtil @('/delete-driver', $package) } catch { Write-Output "$package stays: $($_.Exception.Message)" }
-}
+Undo-Install

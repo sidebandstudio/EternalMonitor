@@ -68,7 +68,7 @@ pub enum Monitor {
     /// The driver never got to it.
     None,
     /// It began, and no failure was logged: `Creating Monitor:`, or for
-    /// 26.12.3, which doesn't say, the adapter step right before it.
+    /// 26.12.3, which doesn't say, the adapter step that ends after it.
     Attempted,
     /// The driver's own success line after `IddCxMonitorCreate`, a debug
     /// line.
@@ -447,6 +447,10 @@ pub fn parse(text: &str) -> DriverLog {
         } else if line.contains("Finished Setting up adapter.") {
             if matches!(adapter, Step::Pending | Step::Unknown) {
                 adapter = Step::Ok;
+                // Both drivers set the monitor up before they say this.
+                if monitor == Monitor::None {
+                    monitor = Monitor::Attempted;
+                }
             }
         } else if let Some(status) = status_after(line, "Failed to create monitor. Status:") {
             monitor = Monitor::CreateFailed(status);
@@ -462,7 +466,7 @@ pub fn parse(text: &str) -> DriverLog {
             if monitor == Monitor::Attempted {
                 monitor = Monitor::Created;
             }
-        } else if line.contains("Creating Monitor:") || line.contains("Applied Adapter configs.") {
+        } else if line.contains("Creating Monitor:") {
             monitor = Monitor::Attempted;
         }
     }
