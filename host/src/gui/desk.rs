@@ -88,18 +88,17 @@ struct Places {
 }
 
 /// The PC's screens, with the primary one of a usual PC until Windows has
-/// been read.
+/// been read. Screens that show the same picture have the same place, and
+/// are one here.
 fn monitors(screens: &[Screen]) -> Vec<Rect> {
-    let own: Vec<Rect> = screens
-        .iter()
-        .filter(|screen| !screen.ipad && screen.width > 0 && screen.height > 0)
-        .map(|s| {
-            Rect::from_min_size(
-                pos2(s.left as f32, s.top as f32),
-                vec2(s.width as f32, s.height as f32),
-            )
-        })
-        .collect();
+    let mut own: Vec<Rect> = Vec::new();
+    for s in screens {
+        let corner = pos2(s.left as f32, s.top as f32);
+        if !s.ipad && s.width > 0 && s.height > 0 && own.iter().all(|rect| rect.min != corner) {
+            let size = vec2(s.width as f32, s.height as f32);
+            own.push(Rect::from_min_size(corner, size));
+        }
+    }
     if own.is_empty() {
         vec![Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))]
     } else {
@@ -1112,6 +1111,14 @@ mod tests {
             assert!((from.x - screen.left as f32 * scale).abs() < 0.01);
             assert!((from.y - screen.top as f32 * scale).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn duplicated_screens_are_drawn_as_one() {
+        let one = screen(false, 0, 0, 1920, 1080);
+        let next = screen(false, 1920, 0, 2560, 1440);
+        assert_eq!(monitors(&[one, one]), monitors(&[one]));
+        assert_eq!(monitors(&[one, one, next]), monitors(&[one, next]));
     }
 
     /// Next to the lower of two stacked screens, it is drawn there.
