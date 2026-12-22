@@ -303,7 +303,12 @@ about you or your devices.
 
 ## If something goes wrong
 
-On the PC, click **Help**, then **Check connection**. Check the network,
+On the PC, click **Help**, then **Fix a problem**, and pick what's going
+wrong. EternalMonitor looks for the cause, fixes what it can and tells you
+what it changed. **Undo** takes that back. If it can't fix it, you can read
+the report and send it to us.
+
+To look yourself, click **Help**, then **Check connection**. Check the network,
 Windows Firewall, USB, Second screen and app compatibility in one place.
 USB is optional when you're using Wi-Fi. A check that couldn't finish
 doesn't prove anything is broken. Use **Check again** after making a change.
@@ -375,7 +380,8 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Open Apple Devices to use the cable** | Windows can only reach the iPad over the cable while Apple Devices is open. | Click **Open Apple Devices** and leave it open. It can stay minimized. |
 | **Your cable needs one free app** | Apple's free Apple Devices app is missing. | Click **Get Apple Devices**, install it from the Microsoft Store, open it and leave it open. |
 | **Video is using the processor instead of the graphics card** | The graphics card couldn't encode the video, so the picture may lag and the PC may run hot. | If the message has **Use recommended settings**, click it. Otherwise update the graphics driver from NVIDIA, AMD or Intel, then click **Restart**. Some graphics cards can't encode video at all. |
-| **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run EternalMonitor-Setup.exe, then click **Try again**. **Windows didn't add the second screen in time…** Click **Try again**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Try again** to try now. |
+| **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run EternalMonitor-Setup.exe, then click **Fix it**. **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Fix it** to try now. |
+| **The picture keeps freezing** | The picture stopped several times within a minute. | Click **Fix it**. EternalMonitor tries what usually helps, one thing at a time, and tells you what it changed. |
 | **Paused** | Your iPad is connected, but Windows stopped sharing the screen. The message at the top of the window says why. The iPad keeps the last picture. | Follow that message. The picture comes back by itself once Windows allows it. |
 | **Your PC is showing the lock screen or a permission prompt** | Windows hides the screen from apps while it's locked or asking for permission. The iPad keeps the last picture. | Unlock the PC or answer the prompt. The picture comes back by itself. |
 | **Windows is changing the display** | The resolution changed, or a full-screen game or app started. | Wait. The picture comes back by itself. |
