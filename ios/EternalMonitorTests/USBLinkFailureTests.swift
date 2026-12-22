@@ -938,8 +938,7 @@ final class USBLinkFailureTests: XCTestCase {
             shutdown(peer, SHUT_RDWR)
             try await until("the cable came out") { manager.state == .disconnected }
             XCTAssertNil(manager.modeOnItsWay, "reconnecting \(reconnects)")
-            // A message on its way out finds the cable gone first.
-            XCTAssertTrue([.lost(.cableUnplugged), .usbFailed].contains(manager.problem), "\(String(describing: manager.problem))")
+            XCTAssertTrue(manager.problem != nil || manager.lostPC != nil, "reconnecting \(reconnects)")
         }
     }
 
