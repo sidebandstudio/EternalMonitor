@@ -19,65 +19,65 @@ final class DisplayStateTests: UITestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        let area = app.buttons["tablet.area"]
-        XCTAssertTrue(area.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["display.settings"].exists)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
         func checkPresses(_ count: Int) {
             let expected = NSPredicate(format: "value CONTAINS %@", "tabletPresses=\(count)")
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: probe)], timeout: 5), .completed)
         }
-        area.tap()
-        app.buttons["tablet.reset"].tap()
-        app.buttons["Apple Pencil"].tap()
-        app.buttons["tablet.done"].tap()
-        let fingerHint = NSPredicate(format: "label CONTAINS %@", "For touch, choose Finger in Active area.")
+        /// A run that stopped halfway leaves its choices saved.
+        func set(_ tile: String, to value: String) {
+            app.openControls()
+            let tile = app.buttons[tile]
+            if tile.value as? String != value { tile.tap() }
+            let expected = NSPredicate(format: "value == %@", value)
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: tile)], timeout: 5), .completed)
+        }
+        func resetArea() {
+            app.openControls()
+            app.buttons["tablet.area"].tap()
+            app.buttons["tablet.reset"].tap()
+        }
+        resetArea()
+        app.buttons["display.done"].tap()
+        set("tablet.moveOnly", to: "Off")
+        set("tablet.tool", to: "Apple Pencil")
+        app.closeControls()
+        let fingerHint = NSPredicate(format: "label CONTAINS %@", "To draw with a finger, tap the bar at the top.")
         XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
         capture("graphics-tablet")
         center.tap()
         checkPresses(0)
-        area.tap()
+        set("tablet.tool", to: "Finger")
+        app.buttons["tablet.area"].tap()
         let slider = app.sliders["Size"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0.5)
-        app.buttons["Finger"].tap()
-        // A run that stopped halfway leaves it on, and Reset area keeps it.
-        let moveOnly = app.switches["tablet.moveOnly"]
-        func flipMoveOnly(to on: Bool) {
-            XCTAssertTrue(moveOnly.waitForExistence(timeout: 5))
-            if (moveOnly.value as? String == "1") != on {
-                moveOnly.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-            }
-            XCTAssertEqual(moveOnly.value as? String, on ? "1" : "0")
-        }
-        flipMoveOnly(to: false)
         capture("tablet-area")
-        app.buttons["tablet.done"].tap()
+        app.buttons["display.done"].tap()
+        app.closeControls()
+        // The tap that closed the panel pressed nothing, nor does one beside
+        // the smaller area.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
         checkPresses(0)
         center.tap()
         checkPresses(1)
         // Move without clicking: the same tap no longer presses.
-        area.tap()
-        flipMoveOnly(to: true)
+        set("tablet.moveOnly", to: "On")
         capture("tablet-move-only")
-        app.buttons["tablet.done"].tap()
+        app.closeControls()
         center.tap()
-        area.tap()
-        flipMoveOnly(to: false)
-        app.buttons["tablet.done"].tap()
+        set("tablet.moveOnly", to: "Off")
         // Counted once more below: the tap in between added nothing.
         checkPresses(1)
-        app.buttons["tablet.blank"].tap()
-        let wake = app.buttons["tablet.wake"]
-        XCTAssertTrue(wake.waitForExistence(timeout: 5))
-        XCTAssertFalse(area.exists)
+        set("tablet.blank", to: "On")
+        app.closeControls()
         capture("tablet-blank")
         center.tap()
         checkPresses(2)
-        wake.tap()
-        XCTAssertTrue(area.waitForExistence(timeout: 5))
+        set("tablet.blank", to: "Off")
+        app.closeControls()
         capture("tablet-finger")
         rotate(.landscapeLeft)
         let landscape = NSPredicate { view, _ in
@@ -89,16 +89,11 @@ final class DisplayStateTests: UITestCase {
         // then switch back to the default Pencil surface before leaving.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         checkPresses(3)
-        area.tap()
-        app.buttons["tablet.reset"].tap()
-        app.buttons["Apple Pencil"].tap()
-        // On a phone's short side, reaching Reset area scrolled Done away.
-        let done = app.buttons["tablet.done"]
-        if done.frame.minY < app.frame.minY { app.scrollViews.firstMatch.swipeDown() }
-        done.tap()
+        resetArea()
+        app.buttons["display.done"].tap()
+        set("tablet.tool", to: "Apple Pencil")
         capture("tablet-landscape")
-        app.buttons["tablet.disconnect"].tap()
-        XCTAssertTrue(area.waitForNonExistence(timeout: 5))
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
     }
 
     func testMissingTabletDisplayCanStillDisconnect() {
@@ -107,8 +102,9 @@ final class DisplayStateTests: UITestCase {
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet-missing"
         launchCleanly(app)
         XCTAssertTrue(app.staticTexts["Waiting for a display"].waitForExistence(timeout: 10))
+        app.openControls()
         XCTAssertFalse(app.buttons["tablet.blank"].isEnabled)
-        XCTAssertTrue(app.buttons["tablet.disconnect"].isHittable)
+        XCTAssertTrue(app.buttons["display.disconnect"].isHittable)
     }
 
     func testHeldPictureSaysItIsBeingRestored() {
@@ -120,16 +116,8 @@ final class DisplayStateTests: UITestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 10), "a held picture must not look like a live one")
         XCTAssertEqual(note.label, "Restoring the picture")
         // The note is not a card over the controls: Disconnect still works.
-        // The HUD hides five seconds after it appears, which a starved
-        // runner can spend launching; a tap on the picture brings it back.
-        let disconnect = app.buttons["display.disconnect"]
-        var hittable = false
-        for _ in 0..<3 where !hittable {
-            if !disconnect.exists { app.revealHUD(.tap) }
-            let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: disconnect)
-            hittable = XCTWaiter().wait(for: [check], timeout: 5) == .completed
-        }
-        XCTAssertTrue(hittable)
+        app.openControls()
+        XCTAssertTrue(app.buttons["display.disconnect"].isHittable)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "restoring-picture"
         screenshot.lifetime = .keepAlways

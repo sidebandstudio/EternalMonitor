@@ -46,29 +46,61 @@ final class KeyboardRelayTests: UITestCase {
         XCTFail("The signal was lost, and no clean run followed")
     }
 
+    /// Get help over the live picture: what is typed, on the screen or on a
+    /// hardware keyboard, is in its field, and the PC gets none of it.
+    func testGetHelpKeepsItsKeys() throws {
+        continueAfterFailure = false
+        let environment = ProcessInfo.processInfo.environment
+        let path = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO"]
+        app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
+        app.launchEnvironment["EM_E2E_LOG"] = "1"
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
+        app.buttons["settings.help"].tap()
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 10))
+        comment.tap()
+        comment.typeText("It went ")
+        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
+        XCTAssertFalse(log.contains("Input injection"), log)
+        // The picture has them again after that.
+        app.buttons["help.cancel"].tap()
+        XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: [])
+        let relayed = NSPredicate { _, _ in
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+            return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 30, extended: false }")
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: relayed, object: nil)], timeout: 10), .completed)
+    }
+
     /// One run in a fresh app. Returns the host log's size when the run's
     /// commands began if every check passed with no lost signal, or nil if
     /// the signal was lost. Adds the run's screenshots to `shots`.
     private func relayKeys(app: XCUIApplication, hostLog path: String,
                            shots: inout [(name: String, screenshot: XCUIScreenshot)]) -> Int? {
         launchCleanly(app)
-        let keyboard = app.buttons["display.keyboard"]
         // The app is fresh, so any lost signal it counts is this run's.
         // A failed check only fails the test if the signal was not lost.
         func check(_ passed: Bool, _ message: @autoclosure () -> String, line: UInt = #line) -> Bool {
             if passed { return true }
-            if signalLosses(app) > 0 { return false }
+            if app.signalLosses > 0 { return false }
             XCTFail(message(), line: line)
             return false
         }
-        // The HUD can come and go while a starved runner waits for the app
-        // to idle; the probe still shows that it appeared.
-        let hud = app.displayAndHUDProblem()
-        guard check(hud == nil, hud ?? "") else { return nil }
+        guard check(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start") else { return nil }
         // The PC's commands count from here. The host has taken this app's
         // session, so a lost run's late key releases came before.
         let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
-        guard check(app.triedHUDControl("display.keyboard", until: app.keyboards.firstMatch, reveal: .threeFingersTogether),
+        guard check(app.triedControl("display.keyboard", until: app.keyboards.firstMatch),
                     "The Keyboard button did not open the keyboard") else { return nil }
         app.typeText("Hi!\n")
         let commands = ["Unicode(72)", "Unicode(105)", "Unicode(33)", "KeyDown { scan: 28, extended: false }", "KeyUp { scan: 28, extended: false }"]
@@ -95,53 +127,31 @@ final class KeyboardRelayTests: UITestCase {
         // An iPhone keyboard has no hide key; there the bar's Done hides it.
         let hide = UIDevice.current.userInterfaceIdiom == .pad
             ? app.keyboards.buttons["Hide keyboard"] : app.buttons["keyboard.done"]
-        guard check(tap(hide, app: app) && closes(app.keyboards.firstMatch),
+        guard check(app.touch(hide) && closes(app.keyboards.firstMatch),
                     "Hide keyboard did not close the keyboard") else { return nil }
-        guard verifyDismissalAndRestoreHUD(app: app, keyboard: keyboard, check: check) else { return nil }
+        guard panelShowsItClosed(app: app, check: check) else { return nil }
         shots.append(("keyboard-dismissed", app.screenshot()))
-        // A slow screenshot can use up the HUD's 5 s timer (CI took 2.3 s
-        // here while the simulator's decoder stalled), and on a starved runner
-        // XCTest's own idle wait and hit test outlasted it (5 s on #75), so the
-        // button vanished mid-tap. Let the HUD hide, then reveal and tap in
-        // one step, again if it hides first.
-        guard check(closes(keyboard, within: 6), "The controls did not hide") else { return nil }
         let done = app.buttons["keyboard.done"]
-        guard check(app.triedHUDControl("display.keyboard", until: done, reveal: .threeFingersTogether),
+        guard check(app.triedControl("display.keyboard", until: done),
                     "The Keyboard button did not open the keyboard again") else { return nil }
-        guard check(tap(done, app: app) && closes(app.keyboards.firstMatch),
+        guard check(app.touch(done) && closes(app.keyboards.firstMatch),
                     "Done did not close the keyboard") else { return nil }
-        guard verifyDismissalAndRestoreHUD(app: app, keyboard: keyboard, check: check) else { return nil }
+        guard panelShowsItClosed(app: app, check: check) else { return nil }
         // A lost signal can close the keyboard too, so a run with one proves
         // nothing even if every check passed.
-        guard signalLosses(app) == 0 else { return nil }
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingersTogether)
+        guard app.signalLosses == 0 else { return nil }
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
         stopIfRunning(app)
         return before
     }
 
-    private func verifyDismissalAndRestoreHUD(app: XCUIApplication, keyboard: XCUIElement,
-                                              check: (Bool, @autoclosure () -> String, UInt) -> Bool) -> Bool {
-        guard check(closes(app.keyboards.firstMatch), "The keyboard did not close", #line) else { return false }
-        // Accessibility queries may outlast the normal HUD timer. Prove the
-        // timeout first, then bring the controls back before checking state.
-        guard check(closes(keyboard, within: 6), "The controls did not hide", #line) else { return false }
-        revealHUD(app: app)
-        guard check(keyboard.waitForExistence(timeout: 5), "The controls did not come back", #line) else { return false }
-        let controls = app.triedHUDControls(["display.keyboard", "display.disconnect"], reveal: .threeFingersTogether)
-        return check(controls["display.keyboard"]?.label == "Keyboard" && controls["display.disconnect"] != nil,
-                     "The controls came back as \(controls.mapValues(\.label))", #line)
-    }
-
-    /// The signal losses the app counted, Connect screen or not.
-    private func signalLosses(_ app: XCUIApplication) -> Int {
-        app.probe()?.signalLosses ?? 0
-    }
-
-    /// Touches `key` where a snapshot found it. False if it was gone: an
-    /// element tap would fail the test outright.
-    private func tap(_ key: XCUIElement, app: XCUIApplication) -> Bool {
-        guard let frame = try? key.snapshot().frame else { return false }
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    /// The keyboard is gone, and the panel says so. Closes the panel again.
+    private func panelShowsItClosed(app: XCUIApplication, check: (Bool, @autoclosure () -> String, UInt) -> Bool) -> Bool {
+        guard check(closes(app.keyboards.firstMatch), "The keyboard did not close", #line),
+              check(app.triedOpeningControls(), "The panel did not open", #line) else { return false }
+        let tile = value(of: app.buttons["display.keyboard"])
+        guard check(tile == "Hidden", "The Keyboard tile says \(tile)", #line) else { return false }
+        app.closeControls()
         return true
     }
 
@@ -154,13 +164,5 @@ final class KeyboardRelayTests: UITestCase {
     private func closes(_ element: XCUIElement, within timeout: TimeInterval = 5) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed || !element.exists
-    }
-
-    /// XCTest spreads a three-finger tap from the top edge to the bottom
-    /// edge. Its bottom finger lands where the sliding bar's Keyboard button
-    /// is near the end of the hide animation, which opened the keyboard
-    /// again in CI. Tap with three fingers together in the middle instead.
-    private func revealHUD(app: XCUIApplication) {
-        app.revealHUD(.threeFingersTogether)
     }
 }

@@ -23,6 +23,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::handoff::{Gate, Handoff};
+use crate::i18n::{tr, trf};
 use crate::remote_config::Rollout;
 
 /// Where people can always get the installer by hand.
@@ -1268,14 +1269,17 @@ pub struct Popup {
 
 impl Popup {
     pub fn title(&self) -> String {
-        format!("EternalMonitor {} is ready", self.version)
+        trf(
+            "EternalMonitor {version} is ready",
+            &[("version", &self.version)],
+        )
     }
 
     pub fn message(&self) -> &'static str {
         if self.recommended {
-            "Updating is highly recommended."
+            tr("Updating is highly recommended.")
         } else {
-            "An update is available."
+            tr("An update is available.")
         }
     }
 }
@@ -1377,33 +1381,30 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
 /// The banner's message for an update that did not finish. Setup's exit
 /// codes are Inno Setup's: 2 when the user cancels before it installs, which
 /// includes saying No to the Windows permission prompt, and 5 when they
-/// cancel while it installs, or when a file it must replace is in use.
+/// cancel while it installs, or when a file it must replace is in use. The
+/// banner translates it (`gui::update_banner`).
 fn failure_message(current: &str, result: Option<&UpdateResult>) -> String {
     use eternal_updater::reason;
-    let kept = format!("so you still have version {current}");
     match result {
         Some(UpdateResult::Setup {
             files_in_use: true, ..
-        }) => format!(
-            "Another program was using EternalMonitor's files, {kept}. Restart the PC, then click Try again."
-        ),
-        Some(UpdateResult::Setup { exit: 2 | 5, .. }) => format!(
-            "The update was cancelled, {kept}. Click Try again, then click Yes when Windows asks for permission."
-        ),
+        }) => "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.",
+        Some(UpdateResult::Setup { exit: 2 | 5, .. }) => {
+            "The update was cancelled, so you still have version {version}. Click Try again, then click Yes when Windows asks for permission."
+        }
         Some(UpdateResult::Skipped(why)) if why == reason::HOST_OPEN || why == reason::OTHER_COPY => {
-            format!(
-                "Another copy of EternalMonitor was still open, {kept}. Close it or restart the PC, then click Try again."
-            )
+            "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again."
         }
         // An older helper leaves no result; Setup's 0 with the old version
         // still running says nothing either.
-        Some(UpdateResult::Setup { exit: 0, .. }) | None => format!(
-            "The update did not finish, {kept}. If Windows asks for permission, click Yes."
-        ),
-        Some(_) => format!(
-            "The installer could not finish, {kept}. Click Try again, or download it from the website."
-        ),
+        Some(UpdateResult::Setup { exit: 0, .. }) | None => {
+            "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes."
+        }
+        Some(_) => {
+            "The installer could not finish, so you still have version {version}. Click Try again, or download it from the website."
+        }
     }
+    .replace("{version}", current)
 }
 
 /// The installer's exit code when the virtual display driver could not be
@@ -1943,7 +1944,7 @@ pub fn ipad_app_out_of_date(feature_caps: u16) -> bool {
 /// Title and body of the PC's notice for [`ipad_app_out_of_date`].
 pub const IPAD_OUT_OF_DATE: (&str, &str) = (
     "Your iPad app is out of date",
-    "Update it in TestFlight. It's highly recommended.",
+    "Update it on your iPad. It's highly recommended.",
 );
 
 // ── Version mismatch ────────────────────────────────────────────────────────
@@ -2023,12 +2024,12 @@ pub fn clear_mismatch() {
 pub fn mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
         OlderSide::Pc => (
-            "Update this PC to connect your iPad",
-            "The iPad app is newer than EternalMonitor on this PC, so they can't connect. Click Update now.",
+            tr("Update this PC to connect your iPad"),
+            tr("The iPad app is newer than EternalMonitor on this PC, so they can't connect. Click Update now."),
         ),
         OlderSide::Ipad => (
-            "Update the iPad app to connect",
-            "The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.",
+            tr("Update the iPad app to connect"),
+            tr("The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
         ),
     }
 }

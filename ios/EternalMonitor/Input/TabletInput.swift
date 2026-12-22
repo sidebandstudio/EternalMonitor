@@ -66,6 +66,7 @@ struct TabletInput: UIViewRepresentable {
     let moveOnly: Bool
     let active: Bool
     let rect: CGRect
+    let onTouching: (Bool) -> Void
 
     func makeUIView(context: Context) -> TabletPad {
         let view = TabletPad()
@@ -77,6 +78,7 @@ struct TabletInput: UIViewRepresentable {
             #endif
             connection?.sendInputs(events)
         }
+        view.onTouching = onTouching
         return view
     }
 
@@ -102,6 +104,7 @@ final class TabletPad: UIView {
     private static var contacts: UInt8 = 0
 
     var send: (([WireInputEvent]) -> Void)?
+    var onTouching: ((Bool) -> Void)?
     private var tool = TabletTool.pencil
     private var nativePen = false
     private var moveOnly = false
@@ -109,7 +112,7 @@ final class TabletPad: UIView {
     private var restTimer: Timer?
     private var lastSent = -Double.infinity
     private var rect = CGRect.zero
-    private var contact: UITouch?
+    private var contact: UITouch? { didSet { if (contact == nil) != (oldValue == nil) { onTouching?(contact != nil) } } }
     private var relay = PencilRelayMachine()
     var pressure = PencilPressure.shared
 
@@ -133,7 +136,7 @@ final class TabletPad: UIView {
         let timer = Timer(timeInterval: Self.restInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest() }
         }
-        // Also while a slider in Active area is dragged.
+        // Also while a slider in the panel is dragged.
         RunLoop.main.add(timer, forMode: .common)
         restTimer = timer
     }

@@ -512,24 +512,45 @@ fn registry_property(devinst: u32, which: u32) -> Result<Option<Vec<u16>>, ()> {
 
 /// Set the mode of the virtual display `device` (a GDI name like
 /// `\\.\DISPLAY5`), and save it for this set of displays. Only that
-/// display changes. Tried with the refresh rate first, then without it.
+/// display changes. With `corner`, its corner goes there in the same change;
+/// where Windows won't have that, it finds the place. Tried with the refresh
+/// rate first, then without it.
 #[cfg(windows)]
-pub fn set_display_mode(device: &str, mode: crate::vdd_settings::VddMode) -> bool {
+pub fn set_display_mode(
+    device: &str,
+    mode: crate::vdd_settings::VddMode,
+    corner: Option<(i32, i32)>,
+) -> bool {
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::POINTL;
     use windows::Win32::Graphics::Gdi::{
-        ChangeDisplaySettingsExW, CDS_UPDATEREGISTRY, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
-        DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
+        ChangeDisplaySettingsExW, CDS_UPDATEREGISTRY, DEVMODEW, DEVMODEW_0, DEVMODEW_0_1,
+        DEVMODE_FIELD_FLAGS, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT,
+        DM_PELSWIDTH, DM_POSITION,
     };
+    let size = DM_PELSWIDTH | DM_PELSHEIGHT;
+    let place = corner.map_or(DEVMODE_FIELD_FLAGS(0), |_| DM_POSITION);
+    let (x, y) = corner.unwrap_or_default();
     let name: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
-    [
-        DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY,
-        DM_PELSWIDTH | DM_PELSHEIGHT,
-    ]
-    .into_iter()
-    .any(|fields| {
+    let mut tries = vec![
+        size | DM_DISPLAYFREQUENCY | place,
+        size | place,
+        size | DM_DISPLAYFREQUENCY,
+        size,
+    ];
+    if corner.is_none() {
+        tries.truncate(2);
+    }
+    tries.into_iter().any(|fields| {
         let devmode = DEVMODEW {
             dmSize: std::mem::size_of::<DEVMODEW>() as u16,
             dmFields: fields,
+            Anonymous1: DEVMODEW_0 {
+                Anonymous2: DEVMODEW_0_1 {
+                    dmPosition: POINTL { x, y },
+                    ..Default::default()
+                },
+            },
             dmPelsWidth: mode.width,
             dmPelsHeight: mode.height,
             dmDisplayFrequency: mode.refresh_hz,

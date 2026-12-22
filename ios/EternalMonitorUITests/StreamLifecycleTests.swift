@@ -13,7 +13,7 @@ final class StreamLifecycleTests: UITestCase {
         app.launchEnvironment["EM_AUTOCONNECT"] = ProcessInfo.processInfo.environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
-        waitForSignal("On air", app: app, timeout: 15)
+        waitUntilOnAir(app, timeout: 15)
         return app
     }
 
@@ -28,11 +28,10 @@ final class StreamLifecycleTests: UITestCase {
         waitForExpectations(timeout: 5)
         let started = ProcessInfo.processInfo.systemUptime
         try Data().write(to: directory.appendingPathComponent("stop.request"))
-        // The app shows the HUD itself; a tap at that moment would hide it.
-        waitForSignal("Signal lost, reconnecting", app: app, timeout: 7, revealing: false)
+        XCTAssertTrue(lostCard(app).waitForExistence(timeout: 7), "The display never said that the signal is lost")
         capture("signal-lost", app: app)
         try Data().write(to: directory.appendingPathComponent("start.request"))
-        waitForSignal("On air", app: app, timeout: 15)
+        waitUntilOnAir(app, timeout: 15)
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         XCTAssertLessThan(elapsed, 15, "Host restart must recover within fifteen seconds")
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("restarted.json").path))
@@ -60,7 +59,7 @@ final class StreamLifecycleTests: UITestCase {
             print("E2E_LIFECYCLE_BACKGROUND bye=AppBackground cycle=\(cycle)")
             let started = ProcessInfo.processInfo.systemUptime
             app.activate()
-            waitForSignal("On air", app: app, timeout: 15)
+            waitUntilOnAir(app, timeout: 15)
             print("E2E_LIFECYCLE_FOREGROUND elapsed=\(ProcessInfo.processInfo.systemUptime - started) cycle=\(cycle)")
         }
         capture("background-resumed", app: app)
@@ -73,61 +72,42 @@ final class StreamLifecycleTests: UITestCase {
         let app = launch()
         app.launchEnvironment["EM_AUTOCONNECT"] = nil
         launchCleanly(app, returning: true)
-        waitForSignal("On air", app: app, timeout: 20)
+        waitUntilOnAir(app, timeout: 20)
         capture("returned", app: app)
         disconnect(app)
         launchCleanly(app, returning: true)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["display.disconnect"].waitForExistence(timeout: 3), "Disconnect stays disconnected")
+        XCTAssertFalse(app.controlsHandle.waitForExistence(timeout: 3), "Disconnect stays disconnected")
     }
 
     private func readHostLog() -> String { (try? String(contentsOf: hostLog, encoding: .utf8)) ?? "" }
 
-    /// The signal pill is part of the HUD, which hides itself after five
-    /// seconds, so the stream can be on air with the pill gone. Read one
-    /// accessibility snapshot per check, and once the display is up (the
-    /// connect screens' title is gone) with the pill off screen,
-    /// reveal the HUD, at most every two seconds so a reveal that is still
-    /// animating in isn't toggled off again.
-    private func waitForSignal(_ label: String, app: XCUIApplication, timeout: TimeInterval, revealing: Bool = true,
-                               file: StaticString = #filePath, line: UInt = #line) {
+    private func lostCard(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["Reconnecting to your PC"] }
+
+    /// The handle shows while there is a session, and the card over the held
+    /// picture while its signal is lost. One accessibility snapshot answers
+    /// both.
+    private func waitUntilOnAir(_ app: XCUIApplication, timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
-        var revealed = Date.distantPast
         while Date() < deadline {
-            if let tree = try? app.snapshot() {
-                if let signal = Self.find("display.signal", in: tree), Self.onScreen(signal) {
-                    if signal.label == label { return }
-                } else if revealing, Self.find("connect.title", in: tree) == nil, Date().timeIntervalSince(revealed) > 2 {
-                    app.revealHUD(.tap)
-                    revealed = Date()
-                }
-            }
+            if let tree = try? app.snapshot(), Self.contains(tree, { $0.identifier == "display.handle" }),
+               !Self.contains(tree, { $0.label == "Reconnecting to your PC" }) { return }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        XCTFail("The display never showed \"\(label)\"", file: file, line: line)
+        XCTFail("The picture never showed", file: file, line: line)
     }
 
-    private static func find(_ identifier: String, in element: XCUIElementSnapshot) -> XCUIElementSnapshot? {
-        if element.identifier == identifier { return element }
-        for child in element.children {
-            if let found = find(identifier, in: child) { return found }
-        }
-        return nil
-    }
-
-    private static func onScreen(_ element: XCUIElementSnapshot) -> Bool {
-        element.frame.minX.isFinite && element.frame.minY.isFinite && !element.frame.isEmpty
+    private static func contains(_ element: XCUIElementSnapshot, _ matches: (XCUIElementSnapshot) -> Bool) -> Bool {
+        matches(element) || element.children.contains { contains($0, matches) }
     }
 
     private func disconnect(_ app: XCUIApplication) {
-        // The HUD can hide between a check and the tap (CI: checked at
-        // 25.03 s, gone by the tap at 25.09 s).
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
         app.terminate()
     }
 
     private func capture(_ name: String, app: XCUIApplication) {
-        // "On air" marks the first decoded frame. Its display view can still
+        // The handle comes with the first decoded frame. Its view can still
         // be fading in, which darkens the pattern in an immediate screenshot.
         Thread.sleep(forTimeInterval: 1)
         let attachment = XCTAttachment(screenshot: app.screenshot())

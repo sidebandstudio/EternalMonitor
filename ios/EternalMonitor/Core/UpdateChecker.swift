@@ -154,10 +154,10 @@ struct UpdateBannerModel: Equatable {
     let build: Int
     var note: String? = nil
 
-    var title: String { "A new version is ready in TestFlight" }
+    var title: String { L("A new version is ready in TestFlight") }
     var detail: String {
-        let change = note ?? "In TestFlight, turn on Automatic Updates to get new versions without asking."
-        return "Version \(version), build \(build) for \(DeviceNoun.current). \(change)"
+        let change = note ?? L("In TestFlight, turn on Automatic Updates to get new versions without asking.")
+        return "\(L("Version \(version), build \(String(build)) for iPad.")) \(change)"
     }
 
     static func make(
@@ -188,8 +188,8 @@ struct UpdatePopupModel: Equatable {
     let recommended: Bool
     let note: String?
 
-    var title: String { "A new version of EternalMonitor is ready" }
-    var message: String { recommended ? "Updating is highly recommended." : "An update is available." }
+    var title: String { L("A new version of EternalMonitor is ready") }
+    var message: String { recommended ? L("Updating is highly recommended.") : L("An update is available.") }
 
     static func make(
         available: UpdateManifest.IPad?,

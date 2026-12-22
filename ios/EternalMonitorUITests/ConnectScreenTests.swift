@@ -148,7 +148,7 @@ final class ConnectScreenTests: UITestCase {
 
     /// The PC comes back while someone writes to us: what they typed stays.
     func testHelpStaysWhenThePCComesBack() {
-        let app = launch("help-back")
+        let app = launch("help-back", ["-uiTestProbe", "YES"])
         let comment = app.descendants(matching: .any)["help.comment"].firstMatch
         XCTAssertTrue(comment.waitForExistence(timeout: 12), app.debugDescription)
         comment.tap()
@@ -156,11 +156,29 @@ final class ConnectScreenTests: UITestCase {
         // It is back 8 seconds after the launch.
         Thread.sleep(forTimeInterval: 9)
         XCTAssertEqual(comment.value as? String, "It went dark")
+        // The picture is under it now, and doesn't take the keys.
+        comment.typeText(" again")
+        XCTAssertEqual(comment.value as? String, "It went dark again")
+        XCTAssertEqual(app.inputs, 0)
         capture("help-pc-back", app)
         app.buttons["help.cancel"].tap()
         XCTAssertFalse(comment.waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["connect.help"].exists, "the picture is up")
         XCTAssertFalse(app.buttons["connect.retry"].exists, "the picture is up")
+    }
+
+    /// So does Send feedback.
+    func testSendFeedbackStaysWhenThePCComesBack() {
+        let app = launch("feedback-back")
+        let message = app.descendants(matching: .any)["feedback.message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 12), app.debugDescription)
+        // The PC is back 8 seconds after the launch.
+        let gear = app.buttons["settings.button"]
+        XCTAssertTrue(gear.waitForNonExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(message.exists)
+        app.buttons["feedback.done"].tap()
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
     }
 
     /// A cable that is in and paused is one tap away on every first screen.
@@ -245,7 +263,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.done"].exists)
         let allowUSB = app.switches["settings.allowUSB"]
-        XCTAssertTrue(allowUSB.exists)
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         // Start from USB on. The setting is saved, so a run that failed
         // between the two presses below left it off for every later run. A
         // launch argument can't set it: it would shadow the toggle.
@@ -261,7 +279,7 @@ final class ConnectScreenTests: UITestCase {
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.navigationBars["Settings"])
         waitForExpectations(timeout: 30)
         settings.tap()
-        XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         XCTAssertEqual(allowUSB.value as? String, "0", "the setting is kept")
         app.buttons["settings.done"].tap()
         // Asking for the cable turns it on again.
@@ -274,52 +292,48 @@ final class ConnectScreenTests: UITestCase {
         app.buttons["connect.cableBack"].tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
-        XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: allowUSB))
         XCTAssertEqual(allowUSB.value as? String, "1")
         app.buttons["settings.done"].tap()
     }
 
-    /// A flick or drag that starts on the Picture row scrolls Settings and
+    /// A flick or drag that starts on a row with a menu scrolls Settings and
     /// leaves the choice alone; only choosing from its menu changes it.
-    func testScrollingFromThePictureRowKeepsTheChoice() {
+    func testScrollingFromARowWithAMenuKeepsTheChoice() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-pictureFit", "fit"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        let picture = app.buttons["settings.pictureFit"]
+        let rate = app.buttons["settings.targetFPS"]
         for gesture in ["drag", "swipe"] {
             settings.tap()
-            XCTAssertTrue(picture.waitForExistence(timeout: 5), gesture)
-            XCTAssertEqual(picture.value as? String, "Fit", gesture)
-            let top = picture.frame.minY
-            // Start over the value, where the old segmented control's Fill sat.
-            let start = picture.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            XCTAssertTrue(app.openAdvanced(), gesture)
+            XCTAssertEqual(rate.value as? String, "Automatic", gesture)
+            let top = rate.frame.minY
+            // Start over the value, down: opening Advanced moved it to the top.
+            let start = rate.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
             if gesture == "drag" {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
             } else {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
                             withVelocity: .fast, thenHoldForDuration: 0)
             }
-            XCTAssertTrue(!picture.exists || picture.frame.minY < top - 100, "the \(gesture) did not scroll Settings")
-            XCTAssertFalse(app.buttons["Fill"].exists, "the \(gesture) opened the Picture menu")
+            XCTAssertTrue(!rate.exists || rate.frame.minY > top + 100, "the \(gesture) did not scroll Settings")
+            XCTAssertFalse(app.buttons["30 fps"].exists, "the \(gesture) opened the menu")
             app.buttons["settings.done"].tap()
             XCTAssertTrue(settings.waitForExistence(timeout: 5))
-            settings.tap()
-            XCTAssertTrue(picture.waitForExistence(timeout: 5), gesture)
-            XCTAssertEqual(picture.value as? String, "Fit", "a \(gesture) that started on the Picture row changed it")
-            app.buttons["settings.done"].tap()
         }
-        // The menu itself still works.
         settings.tap()
-        XCTAssertTrue(picture.waitForExistence(timeout: 5))
-        picture.tap()
-        app.buttons["Fill"].tap()
-        XCTAssertEqual(picture.value as? String, "Fill")
-        picture.tap()
-        app.buttons["Fit"].tap()
-        XCTAssertEqual(picture.value as? String, "Fit")
+        XCTAssertTrue(app.openAdvanced())
+        XCTAssertEqual(rate.value as? String, "Automatic", "a gesture that started on the row changed it")
+        // The menu itself still works.
+        rate.tap()
+        XCTAssertTrue(app.chooseMenuItem("30 fps"))
+        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "30 fps"), object: rate)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 5), .completed)
         app.buttons["settings.done"].tap()
     }
 
@@ -376,7 +390,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
         let diagnostics = app.buttons["settings.diagnostics"]
-        XCTAssertTrue(app.swipeUp(toReveal: diagnostics))
+        XCTAssertTrue(app.openAdvanced(toReveal: diagnostics))
         diagnostics.tap()
         let copy = app.buttons["diagnostics.copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
@@ -425,7 +439,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
         let rate = app.buttons["settings.targetFPS"]
-        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: rate))
         XCTAssertEqual(app.switches["settings.allowUSB"].value as? String, "0")
         XCTAssertEqual(rate.value as? String, "60 fps")
         rate.tap()
@@ -438,10 +452,11 @@ final class ConnectScreenTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
-        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openAdvanced(toReveal: rate))
         XCTAssertEqual(rate.value as? String, "120 fps")
         rate.tap()
-        app.buttons["60 fps"].tap()
+        app.buttons["Automatic"].tap()
+        XCTAssertEqual(rate.value as? String, "Automatic")
         app.buttons["settings.done"].tap()
     }
 

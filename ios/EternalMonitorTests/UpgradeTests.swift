@@ -1,0 +1,124 @@
+import SwiftUI
+import XCTest
+@testable import EternalMonitor
+
+/// An iPad with 0.3.6 or 0.3.9 on it, where every setting was changed, gets
+/// this version. Both wrote the same values. What 0.3.9 keeps for the
+/// graphics tablet is in ControlPanelTests.
+@MainActor
+final class UpgradeTests: XCTestCase {
+    private static let stored: [String: Any] = [
+        "targetFPS": 30, "playPCaudio": false, "showHUD": false, "keepScreenAwake": false, "pictureFit": "fill",
+        "allowUSB": false, "autoReconnect": false, "autoResumeOnForeground": false, "controlPC": false,
+        "commandAsControl": false, "drawingMode": true, "appLanguage": "de", "checkForUpdates": false,
+        "automaticallyShareDiagnostics": false, "lastHost": "127.0.0.1", "lastPort": 9955,
+    ]
+
+    override func setUp() async throws {
+        // This version adds two, which aren't there yet.
+        for key in Array(Self.stored.keys) + ["returnToLastPC", "returnByCable"] {
+            let before = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.set(Self.stored[key], forKey: key)
+            addTeardownBlock { UserDefaults.standard.set(before, forKey: key) }
+        }
+        let recents = RecentConnectionStore.shared, before = recents.connections
+        addTeardownBlock { @MainActor in recents.connections = before }
+    }
+
+    private func until(_ description: String, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(20)
+        while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(condition(), description)
+    }
+
+    private func stream(_ host: FakeUDPHost) async throws -> ConnectionManager {
+        let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 }))
+        manager.findPCs = { _ in [] }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached {
+            host.acceptSession(hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard, authToken: Data(repeating: 0, count: 16))
+        }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("handshake") { manager.hostInfo != nil }
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming") { manager.state == .connected }
+        return manager
+    }
+
+    func testEveryChoiceIsKept() throws {
+        let settings = AppSettings()
+        XCTAssertEqual(settings.targetFPS, 30)
+        XCTAssertEqual(settings.pictureFit, .fill)
+        for (name, value) in ["sound": settings.playPCaudio, "numbers": settings.showHUD, "screen on": settings.keepScreenAwake,
+                              "cable": settings.allowUSB, "connect": settings.autoReconnect, "resume": settings.autoResumeOnForeground,
+                              "touch": settings.controlPC, "command key": settings.commandAsControl] {
+            XCTAssertFalse(value, name)
+        }
+        XCTAssertTrue(settings.drawingMode)
+        XCTAssertEqual(settings.lastHost, "127.0.0.1")
+        XCTAssertEqual(settings.lastPort, 9955)
+        XCTAssertEqual(LanguageStore().current, .de)
+        XCTAssertFalse(UpdateChecker().automatic)
+        XCTAssertFalse(DiagnosticsUpload(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                         configuration: nil, automaticallyFlush: false).enabled)
+        XCTAssertFalse(FirstRun.isFreshInstall(saved: Self.stored, hasPairings: false))
+    }
+
+    /// The PCs listed before, as those versions saved them. 0.3.4 and older
+    /// had no names.
+    func testTheListOfPCsIsKept() throws {
+        let saved = #"[{"host":"192.168.1.20","port":9955,"lastUsed":788000000.5,"isUSB":false,"name":"Desk PC","found":true},"#
+            + #"{"host":"192.168.1.30","port":9876,"lastUsed":770000000,"isUSB":false},"#
+            + #"{"host":"Desk PC","port":9877,"lastUsed":760000000,"isUSB":true}]"#
+        let list = try JSONDecoder().decode([RecentConnection].self, from: Data(saved.utf8))
+        XCTAssertEqual(list.map(\.host), ["192.168.1.20", "192.168.1.30", "Desk PC"])
+        XCTAssertEqual(list.map(\.port), [9955, 9876, 9877])
+        XCTAssertEqual(list.map(\.name), ["Desk PC", nil, nil])
+        XCTAssertEqual(list.map(\.isUSB), [false, false, true])
+    }
+
+    /// With the PC: what it hears, and what happens when the session ends.
+    func testEveryChoiceStillDoesWhatItDid() async throws {
+        UserDefaults.standard.set(false, forKey: "drawingMode")
+        UIApplication.shared.isIdleTimerDisabled = true
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        let hello = try XCTUnwrap(host.lastHello)
+        XCTAssertEqual(hello.preferredFPS, 30)
+        XCTAssertEqual(hello.featureCaps & Hello2.featureWantsInput, 0, "touch is off")
+        XCTAssertEqual(hello.featureCaps & Hello2.featureWantsAudio, 0, "the sound stays on the PC")
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "the screen may turn off")
+        host.sendScreen(ScreenState(handled: 0, can: 0x3E, busy: 0, modes: 0x0E, mode: 2, side: 2, turn: 1, text: 2, fit: 0), seq: 10)
+        let wishes = await Task.detached { host.wishes() }.value
+        XCTAssertEqual(wishes, [Wish(number: 1, kind: 5, value: 2)], "the PC hears of the filled screen")
+
+        manager.handleAppBackgrounded()
+        manager.handleAppForegrounded()
+        XCTAssertEqual(manager.state, .disconnected, "it doesn't resume")
+        manager.returnToLastPC()
+        XCTAssertEqual(manager.state, .disconnected, "nor connect when the app opens")
+    }
+
+    func testALostPCIsLeftAlone() async throws {
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        host.sendBye(.hostShuttingDown)
+        try await until("ended") { manager.state == .disconnected }
+        let attempts = await Task.detached { host.helloAttempts(within: 1.5) }.value
+        XCTAssertEqual(attempts, 0)
+    }
+
+    /// Drawing needs input, and has no sound.
+    func testDrawingModeStillDraws() async throws {
+        UserDefaults.standard.set(true, forKey: "playPCaudio")
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        XCTAssertTrue(manager.sessionDrawingMode)
+        let features = try XCTUnwrap(host.lastHello).featureCaps
+        XCTAssertNotEqual(features & Hello2.featureWantsInput, 0)
+        XCTAssertEqual(features & Hello2.featureWantsAudio, 0)
+    }
+}

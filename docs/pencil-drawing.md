@@ -38,7 +38,7 @@ waiting for a first frame and keeps its media receiver closed.
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
-2. Enable **Drawing mode** in the iPad settings, then reconnect. Connect the
+2. Enable **Drawing mode** in the iPad settings, under **Apple Pencil**, then reconnect. Connect the
    iPad to the PC with a data-capable USB cable and confirm the stream says USB.
 3. Set the PC's frame-rate limit to 60 or 120 fps as supported by the display,
    encoder and iPad. Drawing mode requests the iPad's highest refresh rate over
@@ -51,8 +51,8 @@ waiting for a first frame and keeps its media receiver closed.
    tilt enabled for one of its properties.
 
 Drawing mode enables remote input, ignores fingers on the canvas, and mutes
-stream audio. Keyboard and trackpad controls remain available. The small
-drawing controls button reveals the toolbar without a three-finger gesture.
+stream audio. Keyboard and trackpad controls remain available. The bar at the
+top edge opens the controls, and leaves while you draw.
 The mode applies at the next connection. Outside drawing mode, a Pencil stroke
 also suppresses concurrent finger gestures until those fingers lift.
 

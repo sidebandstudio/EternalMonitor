@@ -33,15 +33,15 @@ https://apps.apple.com/app/id6774838098
 2. Connect over Wi-Fi
 ---------------------
 1. Keep EternalMonitor running. Its window says "Ready for your iPad".
-   Closing the window keeps your iPad connected. Click the tray icon
-   near the clock to reopen it. Right-click to change display modes,
-   stop or restart the stream, or choose Quit to exit EternalMonitor.
+   Closing the window keeps your iPad connected. Click the EternalMonitor
+   icon next to the clock for a small window: change what the iPad shows,
+   or click Open, Disconnect or Quit.
 2. Open EternalMonitor on the iPad and tap "Find my PC". When the iPad asks
    to find devices on your local network, tap Allow.
 3. When the iPad asks "Is this your PC?", tap "Connect". If your PC isn't
    there, tap "My PC isn't here". Then tap "Scan the code" and point the
    iPad at the code in this window. Or tap "Type an address" and type the
-   Address shown in this window's Settings.
+   Address shown in this window's Settings, under Advanced.
 4. The first time, the iPad says "Type the code on your PC". Type the
    six-digit code from this window. You only do this once. Scanning the
    code skips it.
@@ -80,15 +80,20 @@ The iPad reconnects by itself.
 -----------
 - Tap to click. Drag to move something. Two fingers scroll. Touch and hold
   to right-click.
-- Tap with three fingers to show the controls: Keyboard, settings and
-  Disconnect.
-- Sound plays on the iPad when this window says "Sound on iPad" and
-  "Play PC audio" is on in the iPad app's settings.
+- On the iPad, tap the small bar at the top of the picture to open the
+  controls: text size, sound, keyboard, where the iPad sits, Settings and
+  Disconnect. A tap with three fingers opens them too.
+- To change the picture, open Settings in this window. "Automatic" picks the
+  best for your Wi-Fi or cable. "Sharper" makes text crisper, "Smoother"
+  makes video and games move more steadily.
+- Sound plays on the iPad when this window says "Sound on iPad" and "Sound"
+  in the iPad's controls says "On this iPad".
 - To stop, click "Disconnect" in this window. A cable then stays quiet until
   you click "Connect again", or unplug the cable and plug it in again.
-- To only watch, turn off "Control PC" in the iPad app's settings.
-- To draw, turn on "Drawing mode" in the iPad app's settings, then tap
-  "Reconnect now to apply". In Clip Studio Paint, choose Preferences, then
+- To only watch, turn off "Touch controls the PC" in the iPad app's
+  settings.
+- To draw, open "Apple Pencil" in the iPad app's settings, turn on "Drawing
+  mode", then tap "Reconnect now to apply". In Clip Studio Paint, choose Preferences, then
   Tablet, then Tablet PC. Apple Pencil (USB-C) has no pressure sensor.
 
 6. Updates
@@ -119,11 +124,11 @@ What the iPad says, and what to do:
 - "You're on a different Wi-Fi": join the Wi-Fi your PC is on, then come
   back to the app.
 - "Your PC answered, but no picture came": choose Mirror in this
-  window, then tap Try again on the iPad. If it already mirrors, click
-  Restart in Settings first. If it happens again, quit EternalMonitor on
-  the PC and open it again.
+  window, then tap Try again on the iPad. If it already mirrors, open
+  Settings, click Advanced, then Restart next to Streaming first. If it
+  happens again, quit EternalMonitor on the PC and open it again.
 - "That's the code, not the address": type the Address from this
-  window's Settings. The iPad asks for the code after that.
+  window's Settings, under Advanced. The iPad asks for the code after that.
 - "That isn't the code. Try again.": type the six digits shown in this
   window now.
 - "The cable isn't working yet": open EternalMonitor and Apple Devices,
@@ -157,9 +162,10 @@ What this window says, and what to do:
 
 Getting help
 ------------
-In this window, open Performance and click "Copy logs". In the iPad app's
-settings, open Support, then Diagnostics, then "Export diagnostics". Send both
-with what you tried to hello@sideband.studio, or use the form on
+In this window, open Settings, click Advanced, then Performance, and click
+"Copy logs". In the iPad app's settings, open Advanced, then Diagnostics, then
+"Export diagnostics". Send both with what you tried to
+hello@sideband.studio, or use the form on
 https://eternalmonitor.dev/download.html#feedback.
 
 The stream is not encrypted. Pairing keeps other people's devices out, but

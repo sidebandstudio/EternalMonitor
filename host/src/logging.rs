@@ -340,6 +340,9 @@ fn read_log_tail(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes[start..]).into_owned())
 }
 
+/// In front of the log, for whoever passes it on.
+pub(crate) const NAMES_HINT: &str = "Logs may contain this PC's name, the Windows user name and user folder, device names and network addresses.";
+
 pub fn session_log_text() -> Option<String> {
     let dropped = OUTPUT_ERRORS
         .lock()
@@ -350,7 +353,7 @@ pub fn session_log_text() -> Option<String> {
         .lock()
         .clone()
         .unwrap_or_else(|| "none".to_string());
-    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\nLogs may contain this PC's name, the Windows user name and user folder, device names and network addresses.\n\n--- Startup evidence ---\n{}\n",
+    let mut report = format!("EternalMonitor support report, schema 1\n{}\nOutput queue dropped lines: {dropped}\nStorage failures: {storage_failures}, last error: {storage_error}\n{NAMES_HINT}\n\n--- Startup evidence ---\n{}\n",
         crate::diagnostics::system_report(), STARTUP_LOG.lock().join("\n"));
     let path = session_log_path();
     for suffix in [".2", ".1", ""] {

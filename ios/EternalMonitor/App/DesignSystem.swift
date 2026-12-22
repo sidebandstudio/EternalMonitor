@@ -237,6 +237,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(16, .semibold, relativeTo: .headline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(isEnabled ? Theme.onAccent : Theme.textFaint)
             .background(
@@ -261,6 +262,7 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(15, .medium, relativeTo: .subheadline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(foreground)
             .background(
@@ -283,10 +285,11 @@ struct PillButtonStyle: ButtonStyle {
     var fill: Color = Color.white.opacity(0.08)
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(14, .medium, relativeTo: .subheadline))
             .foregroundStyle(foreground)
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 40)
             .background(Capsule().fill(fill))
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -319,6 +322,8 @@ enum Motion {
     static let fade = Animation.easeInOut(duration: 0.22)
     /// One connect screen giving way to the next.
     static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
+    /// The panel leaving, faster than it came.
+    static let leave = Animation.easeIn(duration: 0.18)
 }
 
 /// Rings that expand and fade from a dot while the app waits for the PC.

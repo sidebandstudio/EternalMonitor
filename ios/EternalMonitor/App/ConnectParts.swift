@@ -115,10 +115,10 @@ struct ConnectButtonStyle: ButtonStyle {
     }
 }
 
-/// A button's text, offered half a point more than its button leaves it. iOS 27
-/// takes a hair off the width a text asked for, which would then be cut off or
-/// wrap out of its button.
-private struct ButtonText: Layout {
+/// A button's text, offered half a point more than its button leaves it. On a
+/// screen of three pixels to a point, a hair is lost off the width the text asked
+/// for, and it would be cut off or wrap out of its button.
+struct ButtonText: Layout {
     private func roomy(_ proposal: ProposedViewSize) -> ProposedViewSize {
         ProposedViewSize(width: proposal.width.map { $0 + 0.5 }, height: proposal.height)
     }
@@ -211,7 +211,8 @@ struct PCCard: View {
                 Text(name)
                     .font(.app(22, .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
                 if let note {
                     Text(note)
                         .font(.app(15, relativeTo: .callout))
@@ -223,6 +224,7 @@ struct PCCard: View {
                 }
                 .font(.app(18, prominent ? .semibold : .medium, relativeTo: .headline))
                 .foregroundStyle(prominent && ready ? Theme.onAccent : Theme.text)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)

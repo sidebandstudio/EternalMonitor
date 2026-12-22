@@ -1,16 +1,287 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Open Get help and Send feedback. They aren't part of Settings: they
+    /// stay when the picture comes back or goes away.
+    @Entry var openHelp: @MainActor () -> Void = {}
+    @Entry var openFeedback: @MainActor () async -> Void = {}
+}
+
+/// Settings: what people change now and then, help, and the rest under
+/// Advanced.
 struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var connectionManager: ConnectionManager
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openHelp) private var openHelp
     @ObservedObject private var language = LanguageStore.shared
-    @State private var feedbackRequest: FeedbackRequest?
-    /// Closes Settings and opens first-run setup. Only the connect screen
-    /// offers it; setup ends by connecting.
+    @ObservedObject private var updates = UpdateChecker.shared
+    @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
+    @State private var showsAdvanced = false
+    /// Where the sheet ends on the page, and how long the page stays at
+    /// least, so that closing Advanced moves nothing.
+    @State private var sheetEnd = SheetEnd()
+    @State private var length: CGFloat = 0
+    @State private var asksToForget = false
+    @State private var forgot = false
+    @State private var couldNotForget = false
+    /// Close Settings and open the first screen, or the one for an address.
+    /// Only the screens before the picture offer them.
     var runSetup: (() -> Void)? = nil
+    var typeAddress: (() -> Void)? = nil
 
-    private var appVersion: String {
+    var body: some View {
+        NavigationStack {
+            SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
+                VStack(spacing: 14) {
+                    everyday
+                    SettingsCard {
+                        NavigationLink { PencilSettings(done: { dismiss() }) } label: {
+                            SettingsAction(title: "Apple Pencil", detail: DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
+                        }
+                        .buttonStyle(RowButtonStyle())
+                        .accessibilityIdentifier("settings.pencil")
+                    }
+                    help
+                    advanced
+                    SettingsCard {
+                        NavigationLink { AboutPage(done: { dismiss() }) } label: {
+                            SettingsAction(title: L("About EternalMonitor"),
+                                           detail: updates.waiting == nil ? L("Version \(AboutPage.version)")
+                                               : L("A new version is ready in TestFlight"))
+                        }
+                        .buttonStyle(RowButtonStyle())
+                        .accessibilityIdentifier("settings.about")
+                    }
+                }
+                .frame(minHeight: length, alignment: .top)
+                .onGeometryChange(for: CGFloat.self) { $0.bounds(of: .scrollView)?.maxY ?? 0 } action: { end in
+                    sheetEnd.y = end
+                    if end < length { length = end }
+                }
+            }
+        }
+        .presentationBackground(Color(hex: 0x0F0F11))
+        .presentationCornerRadius(28)
+    }
+
+    private var everyday: some View {
+        SettingsCard {
+            // Advanced has the part about switching apps on its own.
+            SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
+                           isOn: $settings.connectsByItself,
+                           id: "settings.connectByItself")
+            SettingsLine()
+            // The controls over the picture have it too.
+            SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your PC"),
+                           isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
+            SettingsLine()
+            SettingsSwitch(title: L("Touch controls the PC"),
+                           detail: touchDetail,
+                           isOn: $settings.controlPC, id: "settings.controlPC")
+            SettingsLine()
+            SettingsMenu(title: L("Language"), selection: $language.choice,
+                         value: language.choice?.nativeName ?? L("System language"), id: "settings.language") {
+                Text(L("System language")).tag(AppLanguage?.none)
+                ForEach(AppLanguage.allCases) { language in
+                    Text(verbatim: language.nativeName).tag(AppLanguage?.some(language))
+                }
+            }
+        }
+    }
+
+    private var help: some View {
+        SettingsCard {
+            SettingsRow(title: L("Something not working?")) {
+                Button(L("Get help")) {
+                    openHelp()
+                    dismiss()
+                }
+                .buttonStyle(SettingsButtonStyle())
+                .accessibilityIdentifier("settings.help")
+            }
+            SettingsLine()
+            SettingsSwitch(title: L("Share technical details"), detail: L("Never what is on your screen"),
+                           isOn: $sharesDetails, id: "settings.shareDetails")
+                .onChange(of: sharesDetails) { _, on in DiagnosticsUpload.shared.setEnabled(on) }
+        }
+    }
+
+    // MARK: - Advanced
+
+    private var advanced: some View {
+        SettingsCard {
+            Button {
+                // A second tap in the same place lands on this row again.
+                if showsAdvanced { length = sheetEnd.y }
+                withAnimation(Motion.fade) { showsAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 16) {
+                    SettingsLabel(title: L("Advanced"),
+                                  detail: typeAddress == nil ? L("Frame rate, live numbers") : L("Frame rate, live numbers, address"),
+                                  strong: true)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textMuted)
+                        .rotationEffect(.degrees(showsAdvanced ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .padding(18)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowButtonStyle())
+            .accessibilityValue(showsAdvanced ? L("Open") : L("Closed"))
+            .accessibilityIdentifier("settings.advanced")
+            if showsAdvanced { advancedRows.transition(.opacity) }
+        }
+    }
+
+    private var advancedRows: some View {
+        VStack(spacing: 0) {
+            SettingsLine()
+            SettingsMenu(title: L("Frame rate"), detail: frameRateWaits ? nextConnection : L("Automatic follows your PC"),
+                         selection: $settings.targetFPS,
+                         value: settings.targetFPS == FrameRate.automatic ? L("Automatic") : "\(settings.targetFPS) fps",
+                         id: "settings.targetFPS") {
+                Text(L("Automatic")).tag(FrameRate.automatic)
+                ForEach(FrameRate.choices, id: \.self) { Text(verbatim: "\($0) fps").tag($0) }
+            }
+            SettingsLine()
+            SettingsSwitch(title: L("Show live numbers"), isOn: $settings.showHUD, id: "settings.showHUD")
+            SettingsLine()
+            SettingsMenu(title: L("⌘ key acts as"), selection: $settings.commandAsControl,
+                         value: settings.commandAsControl ? "Ctrl" : "Win", id: "settings.commandMapping") {
+                Text(verbatim: "Ctrl").tag(true)
+                Text(verbatim: "Win").tag(false)
+            }
+            if let typeAddress {
+                SettingsLine()
+                Button(action: typeAddress) { SettingsAction(title: L("Type an address")) }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("settings.typeAddress")
+            }
+            SettingsLine()
+            SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the PC"),
+                           isOn: $settings.allowUSB, id: "settings.allowUSB")
+            SettingsLine()
+            SettingsSwitch(title: L("Resume after switching apps"), isOn: $settings.autoResumeOnForeground, id: "settings.resume")
+            SettingsLine()
+            SettingsRow(title: L("Forget paired PCs"), detail: forgetDetail, controlSpeaks: true) {
+                Button(forgot ? L("Forgotten") : L("Forget")) { asksToForget = true }
+                .buttonStyle(SettingsButtonStyle())
+                .disabled(forgot)
+                .accessibilityLabel(L("Forget paired PCs"))
+                .accessibilityValue(forgot ? L("Forgotten") : "")
+                .accessibilityHint(forgetDetail)
+                .accessibilityIdentifier("settings.forgetPairings")
+                .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $asksToForget) {
+                    Button(L("Forget"), role: .destructive) {
+                        forgot = connectionManager.forgetPairedHosts()
+                        couldNotForget = !forgot
+                    }
+                    Button(L("Cancel"), role: .cancel) {}
+                }
+            }
+            if let runSetup {
+                SettingsLine()
+                Button(action: runSetup) { SettingsAction(title: L("Run setup again")) }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("settings.runSetup")
+            }
+            SettingsLine()
+            NavigationLink { DiagnosticsView(done: { dismiss() }) } label: {
+                SettingsAction(title: L("Diagnostics"), detail: L("Connection details, and a report to export"))
+            }
+            .buttonStyle(RowButtonStyle())
+            .accessibilityIdentifier("settings.diagnostics")
+        }
+    }
+
+    private var forgetDetail: String {
+        couldNotForget ? L("Could not remove saved pairings from this iPad.") : L("Over Wi-Fi, each one asks for its code again")
+    }
+
+    private var touchDetail: String {
+        let connected = connectionManager.state == .connected
+        if connected ? connectionManager.sessionDrawingMode : settings.drawingMode {
+            return L("Drawing mode is on, so your fingers do nothing on the picture")
+        }
+        return touchWaits ? nextConnection : L("Tap to click, drag to move, hold to right-click, two fingers to scroll")
+    }
+
+    // MARK: - What waits for the next connection
+
+    private var nextConnection: String { L("From the next time you connect") }
+
+    /// Touch was switched while connected; the PC hears of it when the
+    /// session starts.
+    private var touchWaits: Bool {
+        connectionManager.state == .connected && !connectionManager.sessionDrawingMode
+            && connectionManager.sessionWantsInput != settings.controlPC
+    }
+
+    /// The same for the frame rate.
+    private var frameRateWaits: Bool {
+        connectionManager.state == .connected && connectionManager.sessionFrameRate != settings.targetFPS
+    }
+}
+
+/// Written while the page scrolls, so it isn't observed.
+private final class SheetEnd { var y: CGFloat = 0 }
+
+// MARK: - Apple Pencil
+
+/// Drawing mode, and whether this session has it.
+struct PencilSettings: View {
+    let done: () -> Void
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var connectionManager: ConnectionManager
+    @ObservedObject private var language = LanguageStore.shared
+
+    var body: some View {
+        SettingsPage(title: "Apple Pencil", done: done) {
+            SettingsCard {
+                SettingsSwitch(title: L("Drawing mode"),
+                               // An iPhone takes only the USB-C Pencil, which has no pressure.
+                               detail: DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
+                                   : L("Draw in Windows apps, with pressure and tilt"),
+                               isOn: $settings.drawingMode, id: "settings.drawingMode")
+                    .onChange(of: settings.drawingMode) { _, enabled in
+                        if enabled { settings.allowUSB = true }
+                    }
+                if connectionManager.state == .connected {
+                    SettingsLine()
+                    SettingsValue(title: "Apple Pencil",
+                                  value: connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC"),
+                                  id: "settings.pencilNow")
+                    SettingsLine()
+                    SettingsValue(title: L("Drawing mode now"), value: connectionManager.sessionDrawingMode ? L("On") : L("Off"),
+                                  id: "settings.drawingNow")
+                    if settings.drawingMode != connectionManager.sessionDrawingMode {
+                        SettingsLine()
+                        Button { connectionManager.reconnectToApply() } label: {
+                            SettingsAction(title: L("Reconnect now to apply"), symbol: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(RowButtonStyle())
+                        .accessibilityIdentifier("settings.reconnectToApply")
+                    }
+                }
+            }
+            SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off."))
+            SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
+        }
+    }
+}
+
+// MARK: - About
+
+/// The version, updates, and where to find the studio.
+struct AboutPage: View {
+    let done: () -> Void
+    @Environment(\.openFeedback) private var openFeedback
+    @ObservedObject private var language = LanguageStore.shared
+
+    static var version: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "–"
         let build = info?["CFBundleVersion"] as? String ?? "–"
@@ -18,347 +289,42 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                Form {
-                    // Keep Frame Rate, Play PC audio and Allow USB within the first
-                    // screen of the sheet; UI tests toggle them without scrolling.
-                    Section {
-                        Picker(selection: $settings.targetFPS) {
-                            Text("30 fps").tag(30)
-                            Text("60 fps").tag(60)
-                            Text("120 fps").tag(120)
-                        } label: {
-                            rowLabel(L("Frame rate"), "speedometer")
-                        }
-                        .accessibilityIdentifier("settings.targetFPS")
-                        .accessibilityValue("\(settings.targetFPS) fps")
-
-                        Toggle(isOn: $settings.playPCaudio) {
-                            rowLabel(L("Play PC audio"), "speaker.wave.2")
-                        }
-                        .accessibilityIdentifier("settings.playPCaudio")
-
-                        Toggle(isOn: $settings.showHUD) {
-                            rowLabel(L("Show stream stats"), "gauge.with.dots.needle.33percent")
-                        }
-
-                        Toggle(isOn: $settings.keepScreenAwake) {
-                            rowLabel(L("Keep screen awake"), "sun.max")
-                        }
-
-                        // A menu, like Frame rate: a segmented control in a
-                        // scrolling list takes a flick that starts on it as a tap.
-                        Picker(selection: $settings.pictureFit) {
-                            Text(L("Fit")).tag(PictureFit.fit)
-                            Text(L("Fill")).tag(PictureFit.fill)
-                        } label: {
-                            rowLabel(L("Picture"), "aspectratio")
-                        }
-                        .accessibilityIdentifier("settings.pictureFit")
-                        .accessibilityValue(settings.pictureFit == .fit ? L("Fit") : L("Fill"))
-                    } header: {
-                        sectionHeader(L("Streaming"))
-                    } footer: {
-                        footnote("Frame rate applies from the next connection. Tap the picture to show or hide the controls. "
-                            + "Fill uses the whole \(DeviceNoun.current) screen and trims the edges of the PC picture that don't fit.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        Toggle(isOn: $settings.allowUSB) {
-                            rowLabel(L("Allow USB connections"), "cable.connector")
-                        }
-                        .accessibilityIdentifier("settings.allowUSB")
-
-                        Toggle(isOn: $settings.autoReconnect) {
-                            rowLabel(L("Reconnect automatically"), "arrow.triangle.2.circlepath")
-                        }
-
-                        Toggle(isOn: $settings.autoResumeOnForeground) {
-                            rowLabel(L("Resume after switching apps"), "arrow.uturn.forward")
-                        }
-                    } header: {
-                        sectionHeader(L("Connection"))
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        Picker(selection: $language.choice) {
-                            Text(L("System language")).tag(AppLanguage?.none)
-                            ForEach(AppLanguage.allCases) { language in
-                                Text(verbatim: language.nativeName).tag(AppLanguage?.some(language))
-                            }
-                        } label: {
-                            rowLabel(L("Language"), "globe")
-                        }
-                        .accessibilityIdentifier("settings.language")
-                        if let runSetup {
-                            Button(action: runSetup) {
-                                rowLabel(L("Run setup again"), "sparkles")
-                            }
-                            .accessibilityIdentifier("settings.runSetup")
-                        }
-                    } header: {
-                        sectionHeader(L("General"))
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        Toggle(isOn: $settings.controlPC) {
-                            rowLabel(L("Control PC"), "hand.point.up.left")
-                        }
-                        Picker(selection: $settings.commandAsControl) {
-                            Text("Ctrl").tag(true)
-                            Text("Win").tag(false)
-                        } label: {
-                            rowLabel(L("⌘ key acts as"), "command")
-                        }
-                        .accessibilityIdentifier("settings.commandMapping")
-                    } header: {
-                        sectionHeader(L("Control"))
-                    } footer: {
-                        footnote(
-                            "Tap to click, drag to move, two fingers to scroll, hold to right-click. "
-                                + "Keyboard, trackpad and Apple Pencil work too. Applies from the next connection. "
-                                + "While Control PC is on, tap with three fingers to show the controls."
-                        )
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        Toggle(isOn: $settings.drawingMode) {
-                            rowLabel(L("Drawing mode"), "pencil.tip")
-                        }
-                        .accessibilityIdentifier("settings.drawingMode")
-                        .onChange(of: settings.drawingMode) { _, enabled in
-                            if enabled { settings.allowUSB = true }
-                        }
-                        if connectionManager.state == .connected {
-                            infoRow("Pencil", connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC"), "pencil")
-                            infoRow(L("Drawing mode"), connectionManager.sessionDrawingMode ? L("On") : L("Off"), "hand.draw")
-                            if settings.drawingMode != connectionManager.sessionDrawingMode {
-                                Button {
-                                    connectionManager.reconnectToApply()
-                                } label: {
-                                    rowLabel(L("Reconnect now to apply"), "arrow.triangle.2.circlepath")
-                                }
-                                .accessibilityIdentifier("settings.reconnectToApply")
-                            }
-                        }
-                    } header: {
-                        sectionHeader("Apple Pencil")
-                    } footer: {
-                        footnote("Draw with Apple Pencil in Windows apps, with \(DeviceNoun.isPhone ? "tilt" : "pressure and tilt"); fingers on the picture are ignored and PC sound is muted while it's on. "
-                            + "In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    // Live values from HELLO_ACK, refreshed by heartbeats.
-                    Section {
-                        if let host = connectionManager.hostInfo,
-                           let config = connectionManager.hostStreamConfig {
-                            infoRow(L("PC"), host.hostName, "desktopcomputer")
-                            infoRow(
-                                L("Resolution"),
-                                L("\(Int(config.width)) × \(Int(config.height)) at \(Int(config.fps)) fps"),
-                                "rectangle.on.rectangle"
-                            )
-                            infoRow(
-                                L("Video format"),
-                                config.codec == StreamConfig.codecHEVC ? "HEVC (H.265)" : "H.264",
-                                "cpu"
-                            )
-                            infoRow(
-                                L("Data rate"),
-                                String(format: "%.1f Mbps", Double(config.bitrateBps) / 1_000_000.0),
-                                "chart.bar"
-                            )
-                            infoRow(L("Audio"), audioDescription, "speaker.wave.2")
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(L("Audio"))
-                                .accessibilityValue(audioDescription)
-                                .accessibilityIdentifier("settings.hostAudio")
-                        } else {
-                            infoRow(L("PC"), L("Not connected"), "desktopcomputer")
-                        }
-                    } header: {
-                        sectionHeader(L("Connected PC"))
-                    } footer: {
-                        footnote("These are set in EternalMonitor on your PC.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    // After Connected PC: the audio status there stays close to the
-                    // Play PC audio switch, and this explains what the PC decides.
-                    Section {
-                        Label {
-                            Text(L("Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself."))
-                                .font(.app(15, relativeTo: .callout))
-                                .foregroundStyle(Theme.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "rectangle.on.rectangle")
-                                .foregroundStyle(Theme.textMuted)
-                        }
-                        .accessibilityIdentifier("settings.screenMode")
-                    } header: {
-                        sectionHeader(L("Second screen or mirror"))
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        Button(role: .destructive) {
-                            connectionManager.forgetPairedHosts()
-                        } label: {
-                            Text(L("Forget paired PCs"))
-                                .font(.app(16, .medium, relativeTo: .body))
-                                .foregroundStyle(Theme.danger)
-                        }
-                        .accessibilityIdentifier("settings.forgetPairings")
-                    } header: {
-                        sectionHeader(L("Pairing"))
-                    } footer: {
-                        footnote("Each PC asks for its six-digit code again on the next Wi-Fi connection.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    Section {
-                        NavigationLink {
-                            DiagnosticsView()
-                        } label: {
-                            rowLabel("Diagnostics", "doc.text.magnifyingglass")
-                        }
-                        .accessibilityIdentifier("settings.diagnostics")
-                        Button {
-                            let context = connectionManager.feedbackContext
-                            Task { feedbackRequest = await FeedbackRequest.make(.general, context: context) }
-                        } label: {
-                            rowLabel("Send feedback", "envelope")
-                        }
-                        .accessibilityIdentifier("settings.sendFeedback")
-                    } header: {
-                        sectionHeader("Support")
-                    } footer: {
-                        footnote("We're a small studio and we read every message. Mail opens with your \(DeviceNoun.current)'s details and a diagnostics report attached, which you can remove.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-
-                    UpdateSettingsSection()
-
-                    Section {
-                        HStack(spacing: 14) {
-                            LogoMark(size: 40)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("EternalMonitor")
-                                    .font(.app(16, .semibold, relativeTo: .headline))
-                                    .foregroundStyle(Theme.text)
-                                Text(L("Version \(appVersion)"))
-                                    .font(.app(13, relativeTo: .footnote))
-                                    .foregroundStyle(Theme.textMuted)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        creditLink(L("Developer"), "Sideband Studio", symbol: "building.2", url: "https://sideband.studio")
-                        creditLink(L("Source code"), "EternalMonitor", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/sidebandstudio/EternalMonitor")
-                        creditLink(L("Star EternalMonitor on GitHub"), "GitHub", symbol: "star", url: Feedback.repoURL)
-                            .accessibilityIdentifier("settings.star")
-                        creditLink(L("Contact"), "hello@sideband.studio", symbol: "envelope", url: "mailto:hello@sideband.studio")
-                    } header: {
-                        sectionHeader(L("About"))
-                    } footer: {
-                        footnote("Built by Sideband Studio.")
-                    }
-                    .listRowBackground(Theme.surfaceRaised)
-                    .id("about")
-                }
-                #if DEBUG
-                .onAppear {
-                    if UIPreview.scrollsToAbout {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { proxy.scrollTo("about", anchor: .center) }
-                    }
-                }
-                #endif
+        SettingsPage(title: L("About"), done: done) {
+            VStack(spacing: 10) {
+                LogoMark(size: 64)
+                Text(verbatim: "EternalMonitor").font(.app(22, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+                Text(L("Version \(Self.version)"))
+                    .font(.app(15, relativeTo: .callout))
+                    .foregroundStyle(Theme.textMuted)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.version")
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.canvas.ignoresSafeArea())
-            .navigationTitle(L("Settings"))
-            .navigationBarTitleDisplayMode(.inline)
-            .keepsNavigationBar()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("Done")) { dismiss() }
-                        .font(.app(16, .semibold, relativeTo: .body))
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityIdentifier("settings.done")
+            .padding(.vertical, 14)
+            UpdateSettings()
+            SettingsCard {
+                SettingsLink(title: L("Website"), detail: "eternalmonitor.dev", url: "https://eternalmonitor.dev", id: "settings.website")
+                SettingsLine()
+                SettingsLink(title: L("Known issues"), url: "https://eternalmonitor.dev/known-issues.html", id: "settings.knownIssues")
+                SettingsLine()
+                Button {
+                    Task {
+                        await openFeedback()
+                        done()
+                    }
+                } label: {
+                    SettingsAction(title: L("Send feedback"), detail: L("We're a small studio and we read every message"))
                 }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityIdentifier("settings.sendFeedback")
             }
-            .toolbarBackground(Theme.canvas, for: .navigationBar)
-            .tint(Theme.accent)
-            .feedbackSheet($feedbackRequest)
-        }
-        .presentationBackground(Theme.canvas)
-    }
-
-    private func rowLabel(_ title: String, _ symbol: String) -> some View {
-        Label {
-            Text(title)
-                .font(.app(16, relativeTo: .body))
-                .foregroundStyle(Theme.text)
-        } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(Theme.textMuted)
-        }
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.app(12, .medium, relativeTo: .caption))
-            .tracking(1.1)
-            .foregroundStyle(Theme.textFaint)
-    }
-
-    private var audioDescription: String {
-        if connectionManager.sessionDrawingMode { return L("Muted for drawing") }
-        if !settings.playPCaudio { return L("Muted") }
-        if let error = connectionManager.audioStats.error { return error }
-        guard connectionManager.audioStats.playing else { return L("Unavailable") }
-        return "Opus 128 kbps, buffer \(connectionManager.audioStats.targetMs) ms"
-    }
-
-    private func footnote(_ text: String) -> some View {
-        Text(text)
-            .font(.app(13, relativeTo: .footnote))
-            .foregroundStyle(Theme.textFaint)
-    }
-
-    private func infoRow(_ title: String, _ value: String, _ symbol: String) -> some View {
-        HStack {
-            rowLabel(title, symbol)
-            Spacer()
-            Text(value)
-                .font(.app(15, relativeTo: .callout))
-                .foregroundStyle(Theme.textMuted)
-                .multilineTextAlignment(.trailing)
-        }
-    }
-
-    @ViewBuilder
-    private func creditLink(_ title: String, _ value: String, symbol: String, url: String) -> some View {
-        if let destination = URL(string: url) {
-            Link(destination: destination) {
-                HStack {
-                    rowLabel(title, symbol)
-                    Spacer()
-                    Text(value)
-                        .font(.app(15, relativeTo: .callout))
-                        .foregroundStyle(Theme.accent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.textFaint)
-                }
+            SettingsCard {
+                SettingsLink(title: L("Star EternalMonitor on GitHub"), url: Feedback.repoURL, id: "settings.star")
+                SettingsLine()
+                SettingsLink(title: L("Source code"), detail: "GitHub", url: Feedback.repoURL, id: "settings.source")
+                SettingsLine()
+                SettingsLink(title: L("Contact"), detail: Feedback.email, url: "mailto:\(Feedback.email)", id: "settings.contact")
+                SettingsLine()
+                SettingsLink(title: L("Developer"), detail: "Sideband Studio", url: "https://sideband.studio", id: "settings.developer")
             }
         }
     }

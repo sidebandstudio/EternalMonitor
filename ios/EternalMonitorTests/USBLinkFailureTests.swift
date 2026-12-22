@@ -22,9 +22,10 @@ final class USBLinkFailureTests: XCTestCase {
         previousAuto = UserDefaults.standard.object(forKey: "autoReconnect")
         previousHost = UserDefaults.standard.object(forKey: "lastHost")
         previousPort = UserDefaults.standard.object(forKey: "lastPort")
-        for key in ["returnToLastPC", "returnByCable"] { previousReturn[key] = UserDefaults.standard.object(forKey: key) }
+        for key in ["returnToLastPC", "returnByCable", "cablePCAnswers"] { previousReturn[key] = UserDefaults.standard.object(forKey: key) }
         previousPCs = RecentConnectionStore.shared.connections
         UserDefaults.standard.set(false, forKey: "autoReconnect")
+        UserDefaults.standard.set(false, forKey: "cablePCAnswers")
     }
 
     override func tearDown() async throws {
@@ -415,8 +416,17 @@ final class USBLinkFailureTests: XCTestCase {
     /// Answers the iPad's HELLO2 on the cable's far end `fd` as the PC
     /// `name` with pairing token `token`, then sends nothing more. False
     /// after five quiet seconds.
-    nonisolated private static func acceptSession(on fd: Int32, name: String = "Test PC",
-                                                  token: Data = Data(17...32)) -> Bool {
+    nonisolated private static func acceptSession(on fd: Int32, name: String = "Test PC", token: Data = Data(17...32),
+                                                  hostCaps: UInt16 = 0) -> Bool {
+        hears(on: fd) { message in
+            guard case .hello2(let hello) = message else { return nil }
+            return FakeUDPHost.ack(nonce: hello.clientNonce, hostName: name, authToken: token, hostCaps: hostCaps)
+        }
+    }
+
+    /// Reads the cable's far end `fd` until `answer` has one for a message,
+    /// and sends that. False after five quiet seconds.
+    nonisolated private static func hears(on fd: Int32, answer: (ControlMessage) -> Data?) -> Bool {
         var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var framer = EMLinkFramer(expectsPreamble: false)
@@ -426,9 +436,8 @@ final class USBLinkFailureTests: XCTestCase {
             let count = recv(fd, &buffer, buffer.count, 0)
             guard count > 0, let datagrams = try? framer.append(Data(buffer.prefix(count))) else { continue }
             for datagram in datagrams {
-                guard case .hello2(let hello) = Wire.parseControl(datagram)?.message,
-                      let framed = try? EMLinkFramer.encode(FakeUDPHost.ack(nonce: hello.clientNonce, hostName: name,
-                                                                           authToken: token)) else { continue }
+                guard let message = Wire.parseControl(datagram)?.message, let reply = answer(message),
+                      let framed = try? EMLinkFramer.encode(reply) else { continue }
                 return framed.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) } == framed.count
             }
         }
@@ -495,9 +504,9 @@ final class USBLinkFailureTests: XCTestCase {
 
     /// The PC `name` with pairing token `token` answers on the newest cable
     /// and sends no picture.
-    private func answer(as name: String = "Test PC", token: Data = Data(17...32)) async {
+    private func answer(as name: String = "Test PC", token: Data = Data(17...32), hostCaps: UInt16 = 0) async {
         let fd = peer
-        let accepted = await Task.detached { Self.acceptSession(on: fd, name: name, token: token) }.value
+        let accepted = await Task.detached { Self.acceptSession(on: fd, name: name, token: token, hostCaps: hostCaps) }.value
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
     }
 
@@ -666,12 +675,13 @@ final class USBLinkFailureTests: XCTestCase {
     // MARK: - Disconnect over the cable, and the way back
 
     /// Streaming over the cable, with automatic reconnecting on.
-    private func streamOverCable(timing: ConnectionManager.Timing, wifi: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) })
+    private func streamOverCable(timing: ConnectionManager.Timing, hostCaps: UInt16 = 0,
+                                 wifi: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) })
         async throws -> (ConnectionManager, FramedLink) {
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         let manager = ConnectionManager(timing: timing, udpReceiver: wifi)
         let cable = try await plugIn(manager)
-        await answer()
+        await answer(hostCaps: hostCaps)
         try await until("the cable's session") { manager.hostInfo != nil }
         try sendKeyframeOverCable()
         try await until("streaming over the cable") { manager.state == .connected }
@@ -705,6 +715,7 @@ final class USBLinkFailureTests: XCTestCase {
     func testTheCableOutAndInAgainConnectsAfterDisconnect() async throws {
         var timing = answering
         timing.cableOutSeconds = 0.5
+        timing.cableAnswerSeconds = 0.3
         let (manager, first) = try await streamOverCable(timing: timing)
         var cables = [first]
         defer { cables.forEach { $0.stop() }; manager.cancel() }
@@ -717,7 +728,7 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("the cable is out") { !manager.cableIsIn }
         try await Task.sleep(for: .seconds(0.7))
         cables.append(try await plugIn(manager))
-        XCTAssertEqual(manager.state, .connecting, "the cable is back")
+        try await until("the cable is back") { manager.state == .connecting }
     }
 
     /// The iPad locks between Disconnect and the cable. A PC whose cable
@@ -733,6 +744,7 @@ final class USBLinkFailureTests: XCTestCase {
         var timing = answering
         timing.cableOutSeconds = 0.5
         timing.cableOutAtOpeningSeconds = 1.5
+        timing.cableAnswerSeconds = 0.3
         for out in ["before the lock", "while it is locked"] {
             let (manager, first) = try await streamOverCable(timing: timing)
             var cables = [first]
@@ -751,7 +763,7 @@ final class USBLinkFailureTests: XCTestCase {
                 try await Task.sleep(for: .seconds(1.7))
             }
             cables.append(try await plugIn(manager))
-            XCTAssertEqual(manager.state, .connecting, "the cable went out \(out)")
+            try await until("the cable went out \(out)") { manager.state == .connecting }
         }
     }
 
@@ -778,9 +790,156 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertTrue(manager.cableIsIn)
     }
 
-    private func sayGoodbye(_ reason: ByeReason) throws {
-        let bye = try EMLinkFramer.encode(Wire.encodeControl(sessionId: 41, msgSeq: 9, message: .bye(reason)))
-        _ = bye.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
+    private func sayGoodbye(_ reason: ByeReason) throws { try say(.bye(reason), session: 41) }
+
+    private func say(_ message: ControlMessage, session: UInt32 = 0) throws {
+        let framed = try EMLinkFramer.encode(Wire.encodeControl(sessionId: session, msgSeq: 9, message: message))
+        _ = framed.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
+    }
+
+    // MARK: - A PC that lets this iPad decide
+
+    /// The PC hears that this iPad is disconnected, and answers with `wish`.
+    private func hearsQuiet(answer wish: CallWish) async {
+        let fd = peer
+        let heard = await Task.detached {
+            Self.hears(on: fd) { $0 == .call(.quiet) ? Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .call(wish)) : nil }
+        }.value
+        XCTAssertTrue(heard, "the iPad never said that it is disconnected")
+    }
+
+    /// Disconnected here, it stays so however long the PC was away. A tap
+    /// brings the picture back over the line that is held.
+    func testAPCThatAnswersLeavesADisconnectedIPadAlone() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        var timing = answering
+        timing.cableOutSeconds = 0.3
+        timing.cableAnswerSeconds = 0.3
+        let (manager, first) = try await streamOverCable(timing: timing, hostCaps: HelloAck.hostCapScreenControls)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        manager.cancel()
+        for away in [0.0, 0.8] {
+            // As when EternalMonitor on the PC opens again.
+            shutdown(peer, SHUT_RDWR)
+            try await until("no line") { !manager.cableIsIn }
+            try await Task.sleep(for: .seconds(away))
+            cables.append(try await plugIn(manager))
+            // The first question can come before the PC is ready to answer.
+            try await Task.sleep(for: .seconds(0.7))
+            await hearsQuiet(answer: .waiting)
+            try await Task.sleep(for: .seconds(0.7))
+            XCTAssertEqual(manager.state, .disconnected, "away for \(away) s")
+            XCTAssertTrue(manager.cableIsIn)
+        }
+        manager.useCable()
+        XCTAssertEqual(manager.state, .connecting)
+        await answer(hostCaps: HelloAck.hostCapScreenControls)
+        try await until("the session") { manager.hostInfo != nil }
+    }
+
+    /// Someone clicks Connect for this iPad on the PC, on a new line or on
+    /// the one that is held.
+    func testAskedForOnThePCItConnects() async throws {
+        for onNewLine in [true, false] {
+            let (manager, first) = try await streamOverCable(timing: answering, hostCaps: HelloAck.hostCapScreenControls)
+            var cables = [first]
+            defer { cables.forEach { $0.stop() }; manager.cancel() }
+            try sayGoodbye(.hostDisconnected)
+            try await until("disconnected on the PC") { manager.state == .disconnected }
+            XCTAssertEqual(manager.problem, .pcEndedSession)
+            cables.append(try await plugIn(manager))
+            if onNewLine {
+                await hearsQuiet(answer: .connect)
+            } else {
+                await hearsQuiet(answer: .waiting)
+                try await Task.sleep(for: .seconds(0.3))
+                XCTAssertEqual(manager.state, .disconnected)
+                try say(.call(.connect))
+            }
+            try await until("asked for, new line: \(onNewLine)") { manager.state == .connecting }
+            await answer(hostCaps: HelloAck.hostCapScreenControls)
+            try await until("the session") { manager.hostInfo != nil }
+        }
+    }
+
+    /// An older PC on the same cable never answers, and gets the old rule
+    /// back.
+    func testAnOlderPCAfterANewerOneIsNoticed() async throws {
+        var timing = answering
+        timing.cableOutSeconds = 0.3
+        timing.cableAnswerSeconds = 0.05
+        let (manager, first) = try await streamOverCable(timing: timing, hostCaps: HelloAck.hostCapScreenControls)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        manager.cancel()
+        try await Task.sleep(for: .seconds(0.5))
+        cables.append(try await plugIn(manager))
+        try await until("answered as the cable that is back") { manager.state == .connecting }
+    }
+
+    /// A change of mode over the cable: the PC ends the session and calls
+    /// again. That is the change, not a cable that came out or took over.
+    func testAChangeOfModeOverTheCableWaitsForThePCsCall() async throws {
+        let caps = HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard
+        let (manager, first) = try await streamOverCable(timing: answering, hostCaps: caps)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        func screen(_ mode: UInt8, handled: UInt32, busy: UInt8) -> ControlMessage {
+            .screenState(ScreenState(handled: handled, can: 2, busy: busy, modes: 0x0E, mode: mode))
+        }
+        try say(screen(2, handled: 0, busy: 0), session: 41)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, ScreenControls.Mode.tablet.rawValue)
+        try sayGoodbye(.error)
+        shutdown(peer, SHUT_RDWR)
+        try await until("the session ended") { manager.state == .disconnected }
+        XCTAssertEqual(manager.modeOnItsWay, .tablet)
+        XCTAssertNil(manager.problem)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(manager.modeOnItsWay, .tablet)
+        cables.append(try await plugIn(manager))
+        await answer(hostCaps: caps | HelloAck.hostCapTablet)
+        try await until("connected") { manager.state == .connected }
+        // It reads the choice again, now that there is a new session.
+        try say(screen(3, handled: 2, busy: 0), session: 41)
+        try await until("tablet") { manager.modeOnItsWay == nil }
+        XCTAssertFalse(manager.nowUsingCable)
+        XCTAssertNil(manager.problem)
+        XCTAssertNil(manager.screenFailure)
+    }
+
+    /// The PC doesn't call again: this app says so instead of waiting on.
+    func testAChangeOfModeThePCNeverComesBackFromEnds() async throws {
+        var timing = answering
+        timing.cableModeSeconds = 0.5
+        let (manager, first) = try await streamOverCable(timing: timing, hostCaps: HelloAck.hostCapScreenControls)
+        defer { first.stop(); manager.cancel() }
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        try say(.screenState(ScreenState(can: 2, modes: 0x0E, mode: 2)), session: 41)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, ScreenControls.Mode.tablet.rawValue)
+        try sayGoodbye(.error)
+        try await until("it says so") { manager.problem == .lost(.pcStoppedResponding) }
+    }
+
+    /// The cable comes out in the middle of a change: that shows, at once.
+    func testACableThatComesOutDuringAChangeIsNotCovered() async throws {
+        for reconnects in [false, true] {
+            let (manager, link) = try await streamOverCable(timing: fast, hostCaps: HelloAck.hostCapScreenControls)
+            defer { link.stop(); manager.cancel() }
+            UserDefaults.standard.set(reconnects, forKey: "autoReconnect")
+            try say(.screenState(ScreenState(can: 2, modes: 0x0E, mode: 2)), session: 41)
+            try await until("the PC's screen") { manager.screen.isSupported }
+            manager.choose(.mode, ScreenControls.Mode.secondScreen.rawValue)
+            XCTAssertEqual(manager.modeOnItsWay, .secondScreen)
+            shutdown(peer, SHUT_RDWR)
+            try await until("the cable came out") { manager.state == .disconnected }
+            XCTAssertNil(manager.modeOnItsWay, "reconnecting \(reconnects)")
+            XCTAssertTrue(manager.problem != nil || manager.lostPC != nil, "reconnecting \(reconnects)")
+        }
     }
 
     /// The cable came out of a session of another PC than the last one on
@@ -957,7 +1116,7 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable at once")
     }
 
-    /// A PC set to Graphics tablet turns this iPad down while Control PC is
+    /// A PC set to Graphics tablet turns this iPad down while touch control is
     /// off. The PC may go back to streaming, so the cable is answered again
     /// after a wait, without a tap on the iPad.
     func testATabletRefusalOnTheCableIsTriedAgain() async throws {
@@ -972,7 +1131,7 @@ final class USBLinkFailureTests: XCTestCase {
         defer { cables.forEach { $0.stop() }; manager.cancel() }
         await refuse(.tabletNeedsInput)
         try await until("the refusal shows") {
-            manager.state == .disconnected && manager.connectionError?.contains("Control PC") == true
+            manager.state == .disconnected && manager.connectionError?.contains("Touch controls the PC") == true
         }
         try await until("the wait starts") { sleeper.requested == [CableHold.tabletSeconds] }
         cables.append(try await plugIn(manager))

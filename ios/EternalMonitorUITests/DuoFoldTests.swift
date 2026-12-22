@@ -79,18 +79,16 @@ final class DuoFoldTests: UITestCase {
         capture("pairing", on: .outer, app: app)
         // The sixth digit pairs.
         for digit in code.dropFirst(3) { app.buttons["pairing.key.\(digit)"].tap() }
-        XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 10), "Pairing on the outer screen did not connect")
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10), "Pairing on the outer screen did not connect")
         XCTAssertFalse(digits.exists)
         capture("paired-stream", on: .outer, app: app)
 
         // Leave no pairing behind for PairingFlowTests.
-        app.tapHUDControl("display.settings", until: app.navigationBars["Settings"])
-        let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.swipeUp(toReveal: forget))
-        forget.tap()
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        app.forgetPairedPCs()
         app.buttons["settings.done"].tap()
         // The preview opens the address screen again.
-        app.tapHUDControl("display.disconnect", until: app.buttons["connect.addressBack"])
+        app.tapControl("display.disconnect", until: app.buttons["connect.addressBack"])
     }
 
     /// Folding in the middle of any connect screen keeps that screen.
@@ -136,19 +134,15 @@ final class DuoFoldTests: UITestCase {
         let log = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
         fold(to: 0)
         let app = XCUIApplication()
-        // Touches go to the PC; a three-finger tap brings the HUD back.
         // -uiTestProbe shows the app's own signal history to the test.
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES",
-                               "-playPCaudio", "NO", "-pictureFit", "fit", "-uiTestProbe", "YES"]
+                               "-playPCaudio", "NO", "-pictureFit", "fit", "-uiTestProbe", "YES", "-controlsFound", "YES"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         let logStart = (try? Data(contentsOf: URL(fileURLWithPath: log)).count) ?? 0
         launchCleanly(app)
-        XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
         let stream = try hostSession(app: app, log: log, after: logStart)
         waitUntil(app, isOn: .outer, stream: stream)
-        // With the Keyboard button in it, the bar has the least room here.
-        let bar = app.hudControls(["display.signal", "display.keyboard"], reveal: .threeFingersTogether)
-        XCTAssertLessThan(try XCTUnwrap(bar["display.signal"]).frame.height, 30, "The signal's text takes two lines")
         check(app, on: .outer, fill: false, log: log, name: "fit")
         assertUnbroken(stream, "fit on the outer screen")
         setFill(true, app: app)
@@ -267,8 +261,9 @@ final class DuoFoldTests: UITestCase {
     private let cleanHistory = "connects=1 lost=0 reconnects=0"
 
     private func history(_ app: XCUIApplication) -> String {
-        guard let probe = app.probe() else { return "no probe; was it launched with -uiTestProbe?" }
-        return "connects=\(probe.connects) lost=\(probe.signalLosses) reconnects=\(probe.reconnects)"
+        guard let connects = app.connects, let reconnects = app.reconnects
+        else { return "no probe; was it launched with -uiTestProbe?" }
+        return "connects=\(connects) lost=\(app.signalLosses) reconnects=\(reconnects)"
     }
 
     private func hostSession(app: XCUIApplication, log: String, after offset: Int,
@@ -325,38 +320,40 @@ final class DuoFoldTests: UITestCase {
 
     // MARK: - Stream checks
 
-    /// Touches go through the stream's own element: on the inner screen,
-    /// touches placed from the application element never reached the app.
     private func setFill(_ fill: Bool, app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let label = fill ? "Show the whole picture" : "Fill the screen"
-        let after = app.buttons.matching(NSPredicate(format: "identifier == 'display.pictureFit' AND label == %@", label)).firstMatch
-        let control = app.buttons["display.pictureFit"]
-        let relay = app.otherElements["display.relay"]
-        for _ in 0..<3 where !after.exists {
-            if !control.exists {
-                // A three-finger tap brings the HUD back. XCUIElement's own
-                // misses on the inner screen, so it goes as touch offsets do.
-                let window = interfaceSize(app)
-                let fingers = [-60.0, 0, 60].map { NSValue(cgPoint: CGPoint(x: window.width / 2 + $0, y: window.height / 2)) }
-                var error: NSString?
-                XCTAssertTrue(EMTapFingersFromElement(relay, fingers, &error), error as String? ?? "", file: file, line: line)
-            }
-            if control.waitForExistence(timeout: 5) && !after.exists { control.tap() }
-            _ = after.waitForExistence(timeout: 5)
+        openPanel(app, file: file, line: line)
+        let tile = app.buttons["display.pictureFit"], value = fill ? "Fill the screen" : "Show everything"
+        XCTAssertNotEqual(tile.value as? String, value, file: file, line: line)
+        tile.tap()
+        let set = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: tile)
+        XCTAssertEqual(XCTWaiter().wait(for: [set], timeout: 5), .completed, "The picture tile did not switch to \(value)", file: file, line: line)
+        closePanel(app, file: file, line: line)
+    }
+
+    // MARK: - The panel
+
+    /// Touches go to elements: on the inner screen, touches placed from the
+    /// application element never reached the app.
+    private func openPanel(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 where !app.controlPanel.exists {
+            XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15), file: file, line: line)
+            app.controlsHandle.tap()
+            _ = app.controlPanel.waitForExistence(timeout: 5)
         }
-        XCTAssertTrue(after.exists, "The picture button did not switch to \(fill ? "Fill" : "Fit")", file: file, line: line)
+        XCTAssertTrue(app.controlPanel.exists, "The handle did not open the panel", file: file, line: line)
+    }
+
+    /// Taps just beside the panel.
+    private func closePanel(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.controlPanel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: -7, dy: 120)).tap()
+        XCTAssertTrue(app.controlPanel.waitForNonExistence(timeout: 5), "A tap beside it did not close the panel", file: file, line: line)
     }
 
     /// The picture fills or fits the screen the app is on, with bars only in
     /// Fit, and a touch on it lands on the matching PC pixel.
     private func check(_ app: XCUIApplication, on screen: Screen, fill: Bool, log: String, name: String,
                        file: StaticString = #filePath, line: UInt = #line) {
-        // The HUD hides five seconds after its last use; its bars cover the picture.
-        let pictureButton = app.buttons["display.pictureFit"]
-        if pictureButton.exists {
-            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: pictureButton)
-            waitForExpectations(timeout: 10)
-        }
+        XCTAssertFalse(app.controlPanel.exists, "The panel covers the picture", file: file, line: line)
         let window = interfaceSize(app)
         let picture = pictureRect(fill: fill, in: window)
         var problems: [String] = []
@@ -385,7 +382,7 @@ final class DuoFoldTests: UITestCase {
         }
         XCTAssertTrue(moved, "\(screen) \(name): the picture stopped moving", file: file, line: line)
 
-        // Two touches inside the picture, away from its edges and the HUD.
+        // Two touches inside the picture, away from its edges and the handle.
         let targets = [CGPoint(x: window.width * 0.3, y: window.height * 0.45),
                        CGPoint(x: window.width * 0.7, y: window.height * 0.55)]
         let before = (try? Data(contentsOf: URL(fileURLWithPath: log)).count) ?? 0

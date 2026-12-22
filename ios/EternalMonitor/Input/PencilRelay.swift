@@ -208,6 +208,7 @@ struct DrawingProfile {
     let isUSB: Bool
 
     func preferredFPS(_ preference: Int, maximum: Int) -> UInt8 {
-        UInt8(clamping: enabled && isUSB ? min(120, maximum) : preference)
+        if enabled && isUSB { return UInt8(clamping: min(120, maximum)) }
+        return UInt8(clamping: preference == FrameRate.automatic ? maximum : preference)
     }
 }

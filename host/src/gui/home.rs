@@ -9,10 +9,11 @@ use eframe::egui::{
     self, vec2, Align, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui,
 };
+use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
 use qrcode::QrCode;
 use tracing::warn;
 
-use super::connection_check::InTheWay;
+use super::connection_check::{Action, InTheWay};
 use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
 use super::notices::{apple_devices_action, INSTALLER_URL};
@@ -21,7 +22,9 @@ use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
+use crate::arrangement::Failed;
 use crate::control::VddStatus;
+use crate::fix::Problem;
 use crate::i18n::{tr, trf};
 use crate::pairing::Pairing;
 use crate::settings::KnownIpad;
@@ -159,12 +162,17 @@ fn link(address: &str, pairing: &mut Pairing) -> Result<String, getrandom::Error
     Ok(link)
 }
 
-/// Why Mirror leaves bars, from the shapes of both screens.
-fn mirror_text(pc: (u32, u32), ipad: (u16, u16)) -> &'static str {
+/// Why Mirror leaves bars, or what Fill trims, from the shapes of both
+/// screens.
+fn mirror_text(pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
     let long = f32::from(ipad.0.max(ipad.1)).max(1.0);
     let short = f32::from(ipad.0.min(ipad.1)).max(1.0);
     let wider = pc.0.max(1) as f32 / pc.1.max(1) as f32 / (long / short);
-    if wider > 1.02 {
+    if fills && wider > 1.02 {
+        tr("It fills the iPad, so the left and right edges are trimmed.")
+    } else if fills && wider < 0.98 {
+        tr("It fills the iPad, so the top and bottom edges are trimmed.")
+    } else if wider > 1.02 {
         tr("Your PC screen is wider than the iPad, so there are bars above and below.")
     } else if wider < 0.98 {
         tr("Your PC screen is taller than the iPad, so there are bars on both sides.")
@@ -189,6 +197,36 @@ impl AnalyzerApp {
         self.feedback_ask_card(ui, client);
 
         let now = ui.input(|input| input.time);
+        let stage = self.stage(client, now);
+
+        // The desk leaves room for what is under it in a low window.
+        let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
+            .min((window.y - 372.0) / desk::CANVAS.y)
+            .clamp(0.8, 1.25);
+        let way = self.in_the_way(snap, client);
+        self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);
+        ui.add_space(6.0);
+        let shown = widgets::appear(ui, ui.id().with(("under-desk", stage_id(&stage))), 0.24);
+        ui.add_space((1.0 - shown) * 8.0);
+        ui.scope(|ui| {
+            ui.set_opacity(shown);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            match &stage {
+                Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
+                Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
+                Stage::Starting(late) => self.starting(ui, *late),
+                Stage::Live => {
+                    if let Some(info) = &client.info {
+                        self.live(ui, snap, client, info, now);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Where the connection stands now, with Windows' arrangement read again
+    /// for the desk.
+    fn stage(&mut self, client: &ClientSnapshot, now: f64) -> Stage {
         if self
             .home
             .desk_read
@@ -224,36 +262,25 @@ impl AnalyzerApp {
         if let Some(info) = &client.info {
             self.remember_ipad(info);
         }
+        stage
+    }
 
-        // The desk leaves room for what is under it in a low window.
-        let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
-            .min((window.y - 372.0) / desk::CANVAS.y)
-            .clamp(0.8, 1.25);
+    /// The desk above a repair: small, and nothing on it can be moved.
+    pub(super) fn small_desk(
+        &mut self,
+        ui: &mut Ui,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) {
+        let now = ui.input(|input| input.time);
+        let stage = self.stage(client, now);
         let way = self.in_the_way(snap, client);
-        self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);
-        ui.add_space(6.0);
-        let shown = widgets::appear(ui, ui.id().with(("under-desk", stage_id(&stage))), 0.24);
-        ui.add_space((1.0 - shown) * 8.0);
-        ui.scope(|ui| {
-            ui.set_opacity(shown);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            match &stage {
-                Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
-                Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
-                Stage::Starting(late) => self.starting(ui, *late),
-                Stage::Live => {
-                    if let Some(info) = &client.info {
-                        self.live(ui, snap, client, info, now);
-                    }
-                }
-            }
-        });
+        self.draw_desk(ui, snap, client, &stage, way.as_ref(), desk::SMALL_DESK);
     }
 
     /// Something on this PC needs the user: more than a stream that is off,
     /// and more than a network that may still be coming up.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
-        use super::connection_check::Action;
         self.in_the_way(snap, client)
             .is_some_and(|way| !matches!(way.action, Action::Start | Action::Network))
             || client.info.is_some()
@@ -294,7 +321,9 @@ impl AnalyzerApp {
         let extended = mode == ScreenMode::Second && !failed;
         let expected = self.expected_ipad().cloned();
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
-        let outline = expected.is_some() || disconnected;
+        let small = scale == desk::SMALL_DESK;
+        // Too small a code to scan.
+        let outline = expected.is_some() || disconnected || small;
         let blocked = way.filter(|way| !way.cable_only);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
@@ -331,7 +360,7 @@ impl AnalyzerApp {
             .unwrap_or(0);
         let upright = mode == ScreenMode::Second
             && self.settings_vdd_match
-            && self.settings_vdd_orientation == Orientation::Portrait;
+            && crate::capture::stands_upright(&shared);
         let shape = connected.map_or(IPAD_SHAPE, |info| {
             let (w, h) = (f32::from(info.screen_px.0), f32::from(info.screen_px.1));
             if w.min(h) > 0.0 {
@@ -342,9 +371,11 @@ impl AnalyzerApp {
         });
 
         let state = StreamState::of(snap, client);
+        let freezing = self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
             Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
+            Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
             Stage::Live if arriving => (tr("Moving to the cable"), ACCENT, Dot::Live),
             Stage::Live => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
@@ -368,14 +399,14 @@ impl AnalyzerApp {
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
                 side: shared.desk.side(id),
-                movable: *stage == Stage::Live && extended,
+                movable: *stage == Stage::Live && extended && !small,
                 live: *stage == Stage::Live,
                 status,
                 status_color,
                 status_dot,
                 mark: match stage {
                     Stage::Waiting if blocked.is_some() => Some(Mark::Between),
-                    Stage::Live if failed => Some(Mark::OnIpad),
+                    Stage::Live if failed || freezing => Some(Mark::OnIpad),
                     _ => None,
                 },
             },
@@ -447,9 +478,37 @@ impl AnalyzerApp {
         let disconnected = self.disconnected(snap);
         if let Some(way) = way {
             ui.add_space(8.0);
+            let mut fix = None;
             problem_card(ui, &way.title, &way.body, |ui| {
-                self.action_button(ui, way.action, snap)
+                let label = match way.action {
+                    Action::Firewall(_) | Action::Apple(true) => tr("Fix it"),
+                    Action::Apple(false) => tr("Get Apple Devices"),
+                    _ => return self.action_button(ui, way.action, snap),
+                };
+                if widgets::button(ui, Tone::Primary, None, label).clicked() {
+                    fix = Some(way.action);
+                }
             });
+            // What comes up is said before the click.
+            let comes = match way.action {
+                Action::Firewall(_) => Some(tr(
+                    "Windows asks for your permission once. You can keep using your PC.",
+                )),
+                Action::Apple(false) => {
+                    Some(tr("The Microsoft Store opens. You can keep using your PC."))
+                }
+                _ => None,
+            };
+            if let Some(comes) = comes {
+                ui.add_space(8.0);
+                widgets::wrapped(ui, comes, faint);
+            }
+            match fix {
+                Some(Action::Firewall(_)) => self.fix_as_announced(Problem::Reach),
+                Some(Action::Apple(false)) => self.fix_as_announced(Problem::Cable),
+                Some(_) => self.fix_a_problem(Some(Problem::Cable)),
+                None => {}
+            }
             ui.add_space(12.0);
         }
         let expected = self.expected_ipad().map(|known| known.name.clone());
@@ -495,7 +554,7 @@ impl AnalyzerApp {
         }
         self.foot(ui, |app, ui| {
             if widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked() {
-                app.check_connection(snap);
+                app.fix_a_problem(Some(Problem::Reach));
             }
             if app.home.another {
                 let back = match &app.last_ipad {
@@ -626,6 +685,22 @@ impl AnalyzerApp {
         let mode = self.screen_mode();
         if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
+        } else if let Some(stops) = self.fix.freezes() {
+            ui.add_space(8.0);
+            let mut fix = false;
+            problem_card(
+                ui,
+                tr("The picture keeps freezing"),
+                &trf(
+                    "It stopped {number} times in the last minute.",
+                    &[("number", &stops.to_string())],
+                ),
+                |ui| fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked(),
+            );
+            ui.add_space(12.0);
+            if fix {
+                self.fix_a_problem(Some(Problem::Picture));
+            }
         } else {
             let device = [("device", info.device_name.as_str())];
             let (title, body) = match mode {
@@ -635,7 +710,11 @@ impl AnalyzerApp {
                 ),
                 ScreenMode::Mirror => (
                     trf("{device} shows this screen", &device),
-                    mirror_text(snap.capture_resolution, info.screen_px),
+                    mirror_text(
+                        snap.capture_resolution,
+                        info.screen_px,
+                        self.fills(info.device_id) == Some(true),
+                    ),
                 ),
                 ScreenMode::Tablet => (
                     trf("{device} is your drawing tablet", &device),
@@ -660,7 +739,7 @@ impl AnalyzerApp {
                 .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
         }
         let silent = silence(snap, self.stream_audio(mode)).is_some();
-        self.everyday_controls(ui, mode, silent);
+        self.everyday_controls(ui, mode, info, silent);
         self.live_foot(ui, snap, client, mode, now);
     }
 
@@ -702,7 +781,13 @@ impl AnalyzerApp {
 
     /// Sound, turning and text size, on as many rows as they need in this
     /// language, and Disconnect across from them.
-    fn everyday_controls(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
+    fn everyday_controls(
+        &mut self,
+        ui: &mut Ui,
+        mode: ScreenMode,
+        info: &ClientInfo,
+        silent: bool,
+    ) {
         let disconnect = tr("Disconnect");
         let width = widgets::button_width(ui, None, disconnect);
         let mut leave = false;
@@ -711,7 +796,7 @@ impl AnalyzerApp {
             let room = ui.available_width() - width - 14.0;
             ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(room);
-                self.picture_and_sound(ui, mode, silent);
+                self.picture_and_sound(ui, mode, info, silent);
             });
             leave = widgets::button(ui, Tone::Danger, None, disconnect).clicked();
         });
@@ -725,14 +810,18 @@ impl AnalyzerApp {
         mode != ScreenMode::Tablet && self.control.shared.audio_enabled.load(Ordering::SeqCst)
     }
 
-    fn picture_and_sound(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
+    fn picture_and_sound(
+        &mut self,
+        ui: &mut Ui,
+        mode: ScreenMode,
+        info: &ClientInfo,
+        silent: bool,
+    ) {
         let shared = self.control.shared.clone();
         let sound = shared.audio_enabled.load(Ordering::SeqCst);
-        let upright = self.settings_vdd_orientation == Orientation::Portrait;
+        let upright = crate::capture::stands_upright(&shared);
         // Both belong to a second screen in the iPad's own shape.
-        let shapes = mode == ScreenMode::Second
-            && self.settings_vdd_match
-            && self.second_screen_problem().is_none();
+        let shapes = self.second_screen_shapes();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             let (icon, label) = match (sound, silent) {
@@ -743,6 +832,10 @@ impl AnalyzerApp {
             let hears = mode != ScreenMode::Tablet;
             if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
                 self.set_stream_audio(!sound);
+            }
+            if mode == ScreenMode::Mirror {
+                self.fill_button(ui, info);
+                return;
             }
             let label = if upright {
                 tr("Turn sideways")
@@ -776,6 +869,23 @@ impl AnalyzerApp {
         });
     }
 
+    /// Mirror on a screen of another shape: bars, or the edges cut off. An
+    /// older iPad app has the choice in its own settings.
+    fn fill_button(&mut self, ui: &mut Ui, info: &ClientInfo) {
+        if info.feature_caps & FEATURE_SCREEN_CONTROLS == 0 {
+            return;
+        }
+        let fills = self.fills(info.device_id) == Some(true);
+        let label = if fills {
+            tr("Show everything")
+        } else {
+            tr("Fill the iPad")
+        };
+        if widgets::button(ui, Tone::Secondary, Some(Icon::Fit), label).clicked() {
+            self.set_fills(info.device_id, !fills);
+        }
+    }
+
     /// One line about what could be better, when something could.
     fn live_foot(
         &mut self,
@@ -788,11 +898,19 @@ impl AnalyzerApp {
         // Reads when the cable went in, whatever is said below.
         let arriving = self.cable_arriving(snap, client, now);
         let unused = self.home.cable_since.is_some() && !arriving;
-        if mode == ScreenMode::Second && self.control.shared.desk.failed() {
+        let failed = self.control.shared.desk.failed();
+        if let Some(failed) = failed.filter(|_| mode == ScreenMode::Second) {
             self.foot(ui, |_, ui| {
                 foot_text(
                     ui,
-                    tr("Windows didn't move the screen, so it stays where it was."),
+                    match failed {
+                        Failed::Move => {
+                            tr("Windows didn't move the screen, so it stays where it was.")
+                        }
+                        Failed::Size => {
+                            tr("Windows didn't change the screen, so it stays as it was.")
+                        }
+                    },
                 );
                 if widgets::quiet_link(ui, tr("Arrange it in Windows")).clicked() {
                     open_windows_page("ms-settings:display");
@@ -888,15 +1006,20 @@ impl AnalyzerApp {
         };
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);
         let explained = self.home.explain || notice.must_read(failure);
-        let (mut retry, mut explain) = (false, false);
+        // One that turns the PC's own screen off is only started again by
+        // whoever has read that.
+        let warned = matches!(failure, Some("panel_lost" | "panel_lost_before"));
+        let (mut fix, mut retry, mut explain) = (false, false, false);
         ui.add_space(8.0);
         problem_card(
             ui,
             tr("The second screen didn't start"),
             tr("Your iPad shows your main screen until this is fixed."),
             |ui| {
-                if notice.retry {
+                if warned {
                     retry = widgets::button(ui, Tone::Primary, None, tr("Try again")).clicked();
+                } else if notice.retry || notice.installer {
+                    fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked();
                 }
                 if !explained {
                     explain = widgets::button(ui, Tone::Ghost, None, tr("What happened")).clicked();
@@ -909,12 +1032,12 @@ impl AnalyzerApp {
             ui.scope(|ui| {
                 ui.set_opacity(shown);
                 ui.add_space(8.0);
-                widgets::paragraph(ui, muted(&notice.body));
+                widgets::wrapped(ui, &notice.body, muted);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
                     if notice.installer {
-                        widgets::link(ui, "Download installer", INSTALLER_URL);
+                        widgets::link(ui, tr("Download installer"), INSTALLER_URL);
                     }
                     copy_logs = widgets::quiet_link(ui, "Copy logs").clicked();
                 });
@@ -928,6 +1051,10 @@ impl AnalyzerApp {
         if retry {
             self.home.explain = false;
             self.restart_stream();
+        }
+        if fix {
+            self.home.explain = false;
+            self.fix_a_problem(Some(Problem::SecondScreen));
         }
     }
 
@@ -991,7 +1118,7 @@ fn warning(text: String) -> RichText {
     RichText::new(text).size(SMALL).color(WARNING)
 }
 
-fn title(text: String) -> RichText {
+pub(super) fn title(text: String) -> RichText {
     RichText::new(text)
         .family(semibold())
         .size(21.0)
@@ -1098,7 +1225,12 @@ fn paint_mode(painter: &Painter, mode: ScreenMode, at: Pos2, color: Color32) {
 
 /// `text` on the left and `controls`, `width` wide, at the right, level with
 /// its middle.
-fn split(ui: &mut Ui, width: f32, text: impl FnOnce(&mut Ui), controls: impl FnOnce(&mut Ui)) {
+pub(super) fn split(
+    ui: &mut Ui,
+    width: f32,
+    text: impl FnOnce(&mut Ui),
+    controls: impl FnOnce(&mut Ui),
+) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let room = (ui.available_width() - width - 14.0).max(140.0);
@@ -1134,7 +1266,7 @@ fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 /// What is wrong, what it means and the one button, in amber.
-fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl FnOnce(&mut Ui)) {
+pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(mix(SURFACE, WARNING, 7))
         .stroke(Stroke::new(1.0, mix(SURFACE, WARNING, 28)))
@@ -1296,10 +1428,16 @@ mod tests {
     #[test]
     fn mirror_says_where_the_bars_are() {
         let ipad = (2420, 1668);
-        assert!(mirror_text((1920, 1080), ipad).contains("above and below"));
-        assert!(mirror_text((1280, 1024), ipad).contains("both sides"));
-        assert!(!mirror_text((2420, 1668), ipad).contains("bars"));
+        let bars = |pc, ipad| mirror_text(pc, ipad, false);
+        assert!(bars((1920, 1080), ipad).contains("above and below"));
+        assert!(bars((1280, 1024), ipad).contains("both sides"));
+        assert!(!bars((2420, 1668), ipad).contains("bars"));
         // The iPad says its size the way it is held.
-        assert!(mirror_text((1920, 1080), (1668, 2420)).contains("above and below"));
+        assert!(bars((1920, 1080), (1668, 2420)).contains("above and below"));
+
+        let trims = |pc, ipad| mirror_text(pc, ipad, true);
+        assert!(trims((1920, 1080), ipad).contains("left and right"));
+        assert!(trims((1280, 1024), ipad).contains("top and bottom"));
+        assert_eq!(trims((2420, 1668), ipad), bars((2420, 1668), ipad));
     }
 }

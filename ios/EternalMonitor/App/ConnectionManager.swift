@@ -145,7 +145,7 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureScreenControls
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -162,6 +162,13 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var stats = StreamStats()
     /// Host heartbeats/frames stopped arriving; the frozen frame is stale.
     @Published private(set) var signalLost = false
+    /// The PC's screen, as this iPad may change it.
+    @Published private(set) var screen = ScreenControls() { didSet { watchTheChange() } }
+    /// The PC couldn't do what was asked, for as long as the iPad says so.
+    @Published private(set) var screenFailure: ScreenControls.Failure?
+    private var screenFailureTask: Task<Void, Never>?
+    private var modeChangeTask: Task<Void, Never>?
+    private var changeWatch: Task<Void, Never>?
     /// Frames still arrive, but the picture has been held for over a second
     /// waiting for the keyframe that replaces a lost frame.
     @Published var pictureRestoring = false
@@ -203,6 +210,8 @@ final class ConnectionManager: ObservableObject {
     /// toggle, latched at HELLO2 time — mid-session flips need a reconnect).
     @Published private(set) var sessionWantsInput = false
     @Published private(set) var sessionDrawingMode = false
+    /// The chosen frame rate the PC heard of when this session started.
+    @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
     @Published private(set) var audioStats = AudioStats()
     /// The host's HELLO_ACK identity (name, negotiated timing) for Settings.
@@ -243,6 +252,7 @@ final class ConnectionManager: ObservableObject {
     /// in, and the PC, whose call was taken, doesn't call again.
     private var usbPaused = false
     private var heldCable: FramedLink?
+    private var heldCableTask: Task<Void, Never>?
     /// A cable is in, paused: the first screen offers it.
     @Published private(set) var cableIsIn = false
     /// From when on, by the uptime clock, a call over the paused cable means
@@ -360,6 +370,16 @@ final class ConnectionManager: ObservableObject {
         /// The same once this app is open again. A PC whose cable stayed in
         /// can take about five seconds to call then.
         var cableOutAtOpeningSeconds = 7.0
+        /// How long the PC has to answer that this iPad is disconnected. An
+        /// older one never does.
+        var cableAnswerSeconds = 1.0
+        /// How long the PC on the cable has to call again after a change of
+        /// mode, before Wi-Fi is tried.
+        var cableModeSeconds = 6.0
+        /// How long the PC has to be back in its new mode, on either link.
+        var modeChangeSeconds = ScreenControls.secondsToChange
+        /// How long the sentence about a change that didn't work shows.
+        var screenFailureSeconds = 6.0
         /// How long "Now using the cable" shows.
         var cableNoticeSeconds = 4.0
     }
@@ -383,6 +403,8 @@ final class ConnectionManager: ObservableObject {
     /// Where the iPad sends to reach a PC address it was given. Tests on
     /// loopback point the addresses a fake signs at other fakes.
     var dialAddress: (String, UInt16) -> (host: String, port: UInt16) = { ($0, $1) }
+    /// How many pictures a second the screen can show. Tests replace it.
+    var maximumFPS: (UIScreen) -> Int = { $0.maximumFramesPerSecond }
     /// "host:port" of each address picked from Bonjour's list in this
     /// launch. Saved entries keep the mark once they show a picture.
     private var foundAddresses = Set<String>()
@@ -515,13 +537,9 @@ final class ConnectionManager: ObservableObject {
     /// automatic reconnect cycle and any attempt that cycle has running.
     func acceptUSBLink(_ link: FramedLink) {
         guard isForeground, mediaLink?.isUSB != true else { link.stop(); return }
-        if usbPaused {
-            guard cableCameBack else { return hold(link) }
-            record(.info, "usb", "The cable is back: answering it again")
-            endCableHold()
-            usbPaused = false
-        }
-        cableTookOver = state != .disconnected || reconnectCycleID != nil
+        if usbPaused { return hold(link) }
+        // The same PC, back after a change of mode, took nothing over.
+        cableTookOver = (state != .disconnected || reconnectCycleID != nil) && screen.changingTo == nil
         let returning = (isReturning && state == .connecting) || cableWait == .returning
         endReconnectCycle()
         if state != .disconnected {
@@ -532,8 +550,8 @@ final class ConnectionManager: ObservableObject {
         connect(target: .usb(link))
     }
 
-    /// Whether the PC's call over the paused cable comes after a pause it
-    /// doesn't make by itself (see `Timing.cableOutSeconds`).
+    /// Whether an older PC's call over the paused cable comes after a pause
+    /// it doesn't make by itself (see `Timing.cableOutSeconds`).
     private var cableCameBack: Bool {
         guard !usbStoppedForNoPicture, let from = cableBackFrom else { return false }
         return ProcessInfo.processInfo.systemUptime >= from
@@ -549,11 +567,47 @@ final class ConnectionManager: ObservableObject {
         usbStatus = "USB: disconnected"
     }
 
-    /// Takes the PC's call and says nothing (see `usbPaused`).
+    /// Whether the PC on the cable answers this iPad's `CallWish.quiet`, as
+    /// far as this iPad knows. It lasts across launches: such a PC decides
+    /// nothing by itself, however long it was away.
+    private static let cablePCAnswersKey = "cablePCAnswers"
+    private var cablePCAnswers: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.cablePCAnswersKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.cablePCAnswersKey) }
+    }
+
+    /// Takes the PC's call without connecting, and tells the PC so (see
+    /// `usbPaused`). The PC answers that it waits, or that someone there asks
+    /// for this iPad. An older PC doesn't answer: a call after a long pause
+    /// means that the cable is back.
     private func hold(_ link: FramedLink) {
+        let cameBack = cableCameBack
         letGoOfCable()
         heldCable = link
         cableIsIn = true
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        link.hold { [weak self, weak link] datagram in
+            guard case .call(let wish)? = Wire.parseControl(datagram)?.message, wish != .quiet else { return }
+            answered.withLock { $0 = true }
+            Task { @MainActor in
+                guard let self, let link, self.heldCable === link else { return }
+                self.cablePCAnswers = true
+                if wish == .connect { self.answerCable(link, "The PC asks for this iPad: connecting over the cable") }
+            }
+        }
+        // Without an answer it is an older PC. One that answered before gets
+        // more time.
+        let (wait, tries) = (timing.cableAnswerSeconds, cablePCAnswers ? 10 : 1)
+        heldCableTask = Task { @MainActor [weak self, weak link] in
+            for _ in 0..<tries {
+                link?.send(Wire.encodeControl(sessionId: 0, msgSeq: 0, message: .call(.quiet)))
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, !answered.withLock({ $0 }) else { return }
+            }
+            guard let self, let link, self.heldCable === link else { return }
+            self.cablePCAnswers = false
+            if cameBack { self.answerCable(link, "The cable is back: answering it again") }
+        }
         link.onClosed = { [weak self, weak link] in
             Task { @MainActor in
                 guard let self, let link, self.heldCable === link else { return }
@@ -568,7 +622,21 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Connects over the cable that was held.
+    private func answerCable(_ link: FramedLink, _ why: String) {
+        record(.info, "usb", why)
+        heldCable = nil
+        link.onClosed = nil
+        letGoOfCable()
+        usbStoppedForNoPicture = false
+        endCableHold()
+        usbPaused = false
+        acceptUSBLink(link)
+    }
+
     private func letGoOfCable() {
+        heldCableTask?.cancel()
+        heldCableTask = nil
         cableBackFrom = nil
         if let link = heldCable {
             heldCable = nil
@@ -661,6 +729,61 @@ final class ConnectionManager: ObservableObject {
         transportMode = "USB"
         state = .connected
     }
+
+    /// A PC that shows its screen in `mode` and does what the panel asks a
+    /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
+    /// `EM_UI_PC_REFUSES` nothing works.
+    func previewScreen(_ mode: ScreenControls.Mode) {
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+            heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
+            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
+                | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
+        hostStreamConfig = StreamConfig(width: 2560, height: 1440)
+        // A second screen has this device's shape, lying on its side.
+        let own = UIScreen.main.nativeBounds.size
+        videoSize = mode == .secondScreen ? CGSize(width: max(own.width, own.height), height: min(own.width, own.height))
+            : CGSize(width: 2560, height: 1440)
+        sessionWantsInput = true
+        transportMode = "WiFi"
+        fps = 60
+        stats.bars = 4
+        stats.e2eMs = 18
+        screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
+        _ = screen.hear(Self.previewState(mode), seq: previewSeq, at: 0)
+        state = .connected
+    }
+
+    private static func previewState(_ mode: ScreenControls.Mode, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
+                                     fit: UInt8 = 1) -> ScreenState {
+        let kinds: [ScreenControls.Kind] = mode == .secondScreen ? [.mode, .side, .turn, .text] : mode == .mirror ? [.mode, .fit] : [.mode]
+        let second = mode == .secondScreen
+        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: 0b1110, mode: mode.rawValue,
+                           side: second ? side : 0, turn: second ? turn : 0, text: second ? text : 0, fit: fit)
+    }
+
+    private func previewAnswer() {
+        guard UIPreview.answers, var now = screen.state, let ask = screen.ask() else { return }
+        let environment = ProcessInfo.processInfo.environment
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(environment["EM_UI_PC_SLOW"] ?? "") ?? 700))
+            for wish in ask.wishes where environment["EM_UI_PC_REFUSES"] == nil {
+                switch ScreenControls.Kind(rawValue: wish.kind) {
+                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, fit: now.fit)
+                case .side: now.side = wish.value
+                case .turn: now.turn = wish.value
+                case .text: now.text = wish.value
+                case .fit: now.fit = wish.value
+                case nil: break
+                }
+            }
+            now.handled = ask.wishes.last?.number ?? 0
+            previewSeq += 1
+            hearScreen(now, seq: previewSeq)
+            if let mode = screen.mode, (mode == .tablet) != sessionTabletMode, screen.changingTo == nil { previewScreen(mode) }
+        }
+    }
+    private var previewSeq: UInt32 { get { Self.previewSeq } set { Self.previewSeq = newValue } }
+    private static var previewSeq: UInt32 = 1
     #endif
 
     var sessionTabletMode: Bool {
@@ -675,8 +798,142 @@ final class ConnectionManager: ObservableObject {
 
     func sendInputs(_ events: [WireInputEvent]) {
         guard sessionWantsInput else { return }
+        #if DEBUG
+        if !events.isEmpty { UITestProbe.shared.sentInput() }
+        #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
+    }
+
+    // MARK: - The PC's screen
+
+    /// The user wants the PC to change something. It shows as on its way
+    /// until the PC says that it is so.
+    func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
+        clearScreenFailure()
+        screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
+        record(.info, "screen", "Asked the PC for \(kind)=\(value)")
+        askForScreen()
+        #if DEBUG
+        previewAnswer()
+        #endif
+    }
+
+    /// The PC on the other end can change its screen from here.
+    var sessionChangesScreen: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapScreenControls != 0
+    }
+
+    /// The mode the PC is changing to, as long as that is all there is to
+    /// say. Someone at the PC chose it: only once the picture is gone.
+    var modeOnItsWay: ScreenControls.Mode? {
+        guard pairingPrompt == nil, problem != .pcNotStreaming(.stopped) else { return nil }
+        return screen.asksFor ?? (state == .connected ? nil : screen.changingTo)
+    }
+
+    /// Fit or Fill. The PC keeps it for this iPad, and in Mirror its home
+    /// page shows it.
+    func showPicture(_ fit: PictureFit, _ settings: AppSettings) {
+        if screen.isSupported {
+            choose(.fit, (fit == .fill ? ScreenControls.Fit.fill : .wholePicture).rawValue)
+        } else {
+            settings.pictureFit = fit
+        }
+    }
+
+    /// Sends what the PC hasn't read yet, four times a second.
+    private func askForScreen() {
+        settleScreen()
+        var now = screen
+        let ask = now.ask()
+        if now != screen { screen = now }
+        if let ask { controlChannel?.sendScreenAsk(ask) }
+    }
+
+    private func settleScreen() {
+        var now = screen
+        let failures = now.settle(at: ProcessInfo.processInfo.systemUptime)
+        if now != screen { screen = now }
+        // Without a session the connect screen says what is wrong.
+        if hostInfo != nil { failures.last.map(note) }
+    }
+
+    /// Ends a change of mode that takes too long, with or without a session:
+    /// nothing else may be seen under it.
+    private func watchTheChange() {
+        guard changeWatch == nil, screen.isChanging(.mode) else { return }
+        changeWatch = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.settleScreen()
+                if !self.screen.isChanging(.mode) {
+                    self.changeWatch = nil
+                    return
+                }
+            }
+        }
+    }
+
+    private func hearScreen(_ state: ScreenState, seq: UInt32) {
+        var now = screen
+        let first = !now.hasHeard
+        let failures = now.hear(state, seq: seq, at: ProcessInfo.processInfo.systemUptime)
+        guard now != screen else { return }
+        if now.state != screen.state {
+            record(.info, "screen", "The PC says mode=\(state.mode) side=\(state.side) turn=\(state.turn) text=\(state.text) fit=\(state.fit) busy=\(state.busy) can=\(state.can) handled=\(state.handled)")
+        }
+        screen = now
+        failures.last.map(note)
+        // While this iPad was away nobody could choose for it on this PC, so
+        // its own setting is the newer choice. It may be from another PC.
+        if first, !now.isChanging(.fit), let own = UserDefaults.standard.string(forKey: "pictureFit").flatMap(PictureFit.init) {
+            let fit: ScreenControls.Fit = own == .fill ? .fill : .wholePicture
+            // Nobody chose for it there at all: that is the whole picture.
+            if max(state.fit, 1) != fit.rawValue { choose(.fit, fit.rawValue) }
+        }
+    }
+
+    private func note(_ failure: ScreenControls.Failure) {
+        record(.warning, "screen", "The PC didn't change \(failure.kind) to \(failure.value)")
+        screenFailure = failure
+        screenFailureTask?.cancel()
+        screenFailureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(self?.timing.screenFailureSeconds ?? 6))
+            guard !Task.isCancelled else { return }
+            self?.screenFailure = nil
+        }
+    }
+
+    private func clearScreenFailure() {
+        screenFailureTask?.cancel()
+        if screenFailure != nil { screenFailure = nil }
+    }
+
+    /// The PC ended the session to start one in the mode it was asked for.
+    /// This iPad goes with it, also when it doesn't reconnect by itself.
+    private func followModeChange() {
+        let isUSB = mediaLink?.isUSB == true
+        let target = isUSB ? wifiForCablePC : lastTarget
+        record(.info, "screen", "The PC changes to \(screen.changingTo.map { "\($0)" } ?? "another mode"): connecting again")
+        disconnect(.pcGoodbye, forTheMode: true)
+        if !isUSB, let target { startReconnectCycle(to: target) }
+        modeChangeTask?.cancel()
+        guard isUSB else { return }
+        let cable = timing.cableModeSeconds
+        modeChangeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(cable))
+            // The user may have disconnected meanwhile.
+            guard let self, !Task.isCancelled, self.screen.changingTo != nil,
+                  self.state == .disconnected, self.reconnectCycleID == nil else { return }
+            // The PC on the cable didn't call again.
+            self.problem = .lost(.pcStoppedResponding)
+            if self.autoReconnectEnabled, let target {
+                self.startReconnectCycle(to: target)
+            } else {
+                self.screen.end()
+            }
+        }
     }
 
     // MARK: - Connect / Disconnect
@@ -928,12 +1185,13 @@ final class ConnectionManager: ObservableObject {
         controlChannel?.retryPairing(code: code)
     }
 
-    func forgetPairedHosts() {
-        do { try pairingStore.forgetAll() }
-        catch { connectionError = "Could not remove saved pairings from this \(DeviceNoun.current)." }
+    /// Whether the pairings are gone. The keychain can refuse.
+    func forgetPairedHosts() -> Bool {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
+        do { try pairingStore.forgetAll() } catch { return false }
+        return true
     }
 
     /// A connection the user or a cable starts. It replaces any automatic
@@ -1117,6 +1375,7 @@ final class ConnectionManager: ObservableObject {
         sessionDrawingMode = drawing.enabled
         let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
+        sessionFrameRate = UserDefaults.standard.frameRatePreference()
         let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
@@ -1365,6 +1624,10 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
+                let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
+                self.screen.sessionStarted(supported: changesScreen, with: .init(
+                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data()))
+                if isUSB { self.cablePCAnswers = changesScreen }
                 self.oldPCPrompt.answered(hostName: info.hostName, pairingToken: info.authToken,
                                           hostCaps: info.hostCaps, address: isUSB ? nil : normalizedHost)
                 if self.waitingForStream {
@@ -1464,7 +1727,7 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
@@ -1544,18 +1807,20 @@ final class ConnectionManager: ObservableObject {
                     } else {
                         self.beginReconnect(.pcStoppedResponding, failure: failure, end: .pcGoodbye)
                     }
-                case .userDisconnect, .superseded, .hostSleeping, .hostPoweringOff:
+                case .error where self.screen.changingTo != nil:
+                    self.followModeChange()
+                case .userDisconnect, .hostDisconnected, .superseded, .hostSleeping, .hostPoweringOff:
                     // Disconnected from the PC, or another device took over:
                     // stay away until the user connects again. A PC that goes
                     // down is only watched for (see `problemChanged`).
                     self.endReconnectCycle()
                     self.endLostCheck()
-                    if reason == .userDisconnect || reason == .superseded {
+                    if ![.hostSleeping, .hostPoweringOff].contains(reason) {
                         UserDefaults.standard.set(false, forKey: Self.returnKey)
-                        // The PC that said this leaves the cable alone, or
-                        // calls and is waited for until it streams again.
-                        // One that has another device now would only be busy.
-                        if isUSB && reason == .superseded { self.pauseCable() }
+                        // The PC keeps calling over the cable, or has another
+                        // device now. After its Stop (`userDisconnect`) its
+                        // next call is waited for: it streams again then.
+                        if isUSB, reason != .userDisconnect { self.pauseCable() }
                     }
                     self.disconnect(.pcGoodbye)
                     self.problem = failure
@@ -1615,6 +1880,12 @@ final class ConnectionManager: ObservableObject {
                 }
             }
         }
+        channel.onScreenState = { [weak self] state, seq in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.hearScreen(state, seq: seq)
+            }
+        }
         channel.onStreamConfig = { [weak self, weak assembler] config in
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, config.fps))
             Task { @MainActor in
@@ -1635,11 +1906,11 @@ final class ConnectionManager: ObservableObject {
             screenPxH: UInt16(clamping: Int(screen.nativeBounds.height)),
             screenPtW: UInt16(clamping: Int(screen.bounds.width)),
             screenPtH: UInt16(clamping: Int(screen.bounds.height)),
-            refreshHz: UInt8(clamping: screen.maximumFramesPerSecond),
+            refreshHz: UInt8(clamping: maximumFPS(screen)),
             decoderCaps: Hello2.capDecodeH264 | Hello2.capDecodeHEVC,
             featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
             deviceId: DeviceIdentity.load(),
-            preferredFPS: drawing.preferredFPS(UserDefaults.standard.frameRatePreference(), maximum: screen.maximumFramesPerSecond),
+            preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
             authToken: pairingToken
         )
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")
@@ -1775,6 +2046,7 @@ final class ConnectionManager: ObservableObject {
                 // neither media nor heartbeats, so skipping this when nothing
                 // arrived is exactly when the liveness watchdog is needed.
                 self.refreshStatsAndWatchdog()
+                self.askForScreen()
                 if E2E.enabled, self.state == .connected {
                     E2E.pointer(self.pointerOverlay.counters, decoded: self.debugState.decodedFrames)
                 }
@@ -1831,7 +2103,10 @@ final class ConnectionManager: ObservableObject {
         guard lastHeartbeat > 0 else { return }
         let sinceUs = ControlChannel.clientNowUs() &- lastHeartbeat
         if sinceUs > livenessTimeoutUs {
-            if !signalLost {
+            if screen.changingTo != nil {
+                // Its goodbye got lost.
+                followModeChange()
+            } else if !signalLost {
                 signalLost = true
                 #if DEBUG
                 UITestProbe.shared.signalLost()
@@ -2052,6 +2327,7 @@ final class ConnectionManager: ObservableObject {
             let kept = self.reconnectFailure
             let elsewhere = self.lostPC?.reason == .otherNetwork
             self.endReconnectCycle()
+            self.screen.end()
             self.endLostCheck()
             self.problem = (kept ?? (elsewhere ? .otherNetwork : .reconnectFailed)).afterTheCycle
         }
@@ -2499,7 +2775,7 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
     }
 
-    /// Settings > Reconnect automatically changed. Off ends everything that
+    /// Settings > Connect by itself changed. Off ends everything that
     /// connects by itself, with a try that is already under way. What the
     /// user started goes on.
     func automaticReconnectChanged() {
@@ -2763,6 +3039,7 @@ final class ConnectionManager: ObservableObject {
         if mediaLink?.isUSB == true { pauseCable() }
         cableWait = nil
         timeoutTask?.cancel()
+        screen.end()
         let reconnecting = reconnectCycleID != nil || lostPC != nil
         endReconnectCycle()
         endLostCheck()
@@ -2795,7 +3072,7 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Settings negotiated at connect (Drawing mode, Control PC) apply after
+    /// Settings negotiated at connect (Drawing mode, touch) apply after
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }
@@ -2855,7 +3132,8 @@ final class ConnectionManager: ObservableObject {
         pausePCReturn()
         // A suspended app can't reconnect. Backgrounding ends an automatic
         // cycle where running out would, and foregrounding resumes it as an
-        // interrupted session.
+        // interrupted session. A change of mode ends with it.
+        screen.end()
         let cycleOutcome = reconnectCycleID == nil ? nil : reconnectFailure ?? .reconnectFailed
         endReconnectCycle()
         endLostCheck()
@@ -2951,8 +3229,9 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Ends the attempt. `end` says why; only the user's own action is
-    /// `.userDisconnect`.
-    func disconnect(_ end: AttemptEnd = .userDisconnect) {
+    /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
+    /// mode, and comes back.
+    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil
@@ -2966,6 +3245,13 @@ final class ConnectionManager: ObservableObject {
             recordStreamSummary(reason: "disconnect=\(end.name)")
             record(.info, "connection", "Disconnect state=\(state) reason=\(end.name)")
             recordSummary(end)
+        }
+        if forTheMode {
+            screen.sessionEndedForTheMode(backBy: ProcessInfo.processInfo.systemUptime + timing.modeChangeSeconds)
+        } else if hostInfo != nil || (reconnectCycleID == nil && end != .superseded) {
+            // An attempt without an answer can be one of several on the way
+            // to the new mode.
+            screen.end()
         }
         awaitingPairing = false
         waitingForStream = false
@@ -3229,6 +3515,14 @@ struct FPSCounter {
 
 // MARK: - Settings
 
+/// How many pictures a second this iPad asks for. The PC sends the lower of
+/// this and its own setting.
+enum FrameRate {
+    /// Up to what the screen can do, so the PC decides.
+    static let automatic = 0
+    static let choices = [30, 60, 120]
+}
+
 final class AppSettings: ObservableObject {
     @Published var playPCaudio: Bool {
         didSet { UserDefaults.standard.set(playPCaudio, forKey: "playPCaudio") }
@@ -3260,6 +3554,20 @@ final class AppSettings: ObservableObject {
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
+    /// Reconnecting and resuming, as one switch. Off keeps which of the two
+    /// were on, and on brings those back.
+    var connectsByItself: Bool {
+        get { autoReconnect || autoResumeOnForeground }
+        set {
+            guard newValue != connectsByItself else { return }
+            let key = "connectedByItself"
+            if !newValue { UserDefaults.standard.set([autoReconnect, autoResumeOnForeground], forKey: key) }
+            let before = UserDefaults.standard.array(forKey: key) as? [Bool] ?? [true, true]
+            autoReconnect = newValue && before[0]
+            autoResumeOnForeground = newValue && before[1]
+        }
+    }
+    /// One of `FrameRate.choices`, or automatic (default).
     @Published var targetFPS: Int {
         didSet { UserDefaults.standard.set(targetFPS, forKey: "targetFPS") }
     }
@@ -3381,6 +3689,6 @@ private extension UserDefaults {
 
     func frameRatePreference() -> Int {
         let fps = integer(forKey: "targetFPS")
-        return [30, 60, 120].contains(fps) ? fps : 60
+        return FrameRate.choices.contains(fps) ? fps : FrameRate.automatic
     }
 }

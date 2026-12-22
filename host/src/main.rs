@@ -53,12 +53,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Some(instance)) => instance,
         Some(None) => return Ok(()),
         None => {
-            let Some(instance) = eternal_host::single_instance::acquire() else {
-                // Only a launch the user started brings the window up.
-                if !at_sign_in {
-                    eprintln!("EternalMonitor is already running; showing its window");
-                    eternal_host::single_instance::show_existing();
-                }
+            // Only a launch the user started brings the window up.
+            let Some(instance) = eternal_host::single_instance::acquire(!at_sign_in) else {
+                eprintln!("EternalMonitor is already running");
                 return Ok(());
             };
             instance
@@ -108,6 +105,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             waited_ms = waited.as_millis() as u64,
             "Started by Restart EternalMonitor once the previous copy had exited"
         );
+    }
+
+    // The other graphics card's driver may be what ends the app, so this comes
+    // before anything asks for one.
+    if eternal_host::fix::before_any_graphics() {
+        return Ok(());
     }
 
     // Never leave a virtual display attached across runs. If a previous run crashed or was
@@ -228,7 +231,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
         shared.vdd_resolutions.lock().normal_text = persisted.new_ipads_normal_text;
+        *shared.vdd_cursor.lock() = eternal_host::vdd_settings::CursorMemory::open(
+            dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
+        );
         shared.desk.open(&dir);
+        shared.refresh_rates.open(&dir);
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
@@ -254,7 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if persisted.listen_on != eternal_host::network::ListenOn::All {
         info!(
             listen_on = persisted.listen_on.label(),
-            "Stream listens on one network (Settings > Troubleshooting)"
+            "Stream listens on one network (Settings > Advanced)"
         );
     }
     *shared.listen_on.lock() = persisted.listen_on.clone();
@@ -322,6 +329,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
+    if !headless {
+        shared.screen_controls.expect_window();
+    }
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -429,7 +440,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
     let mut window_error = None;
-    if std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+    if headless {
         info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
         #[cfg(unix)]
         unsafe {

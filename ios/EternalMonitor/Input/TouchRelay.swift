@@ -39,6 +39,14 @@ struct ContentRectMapper {
         }
     }
 
+    /// Whether more than a sliver of the view is left over around the whole
+    /// video. PCs round their sizes.
+    var hasBars: Bool {
+        let whole = ContentRectMapper(viewSize: viewSize, videoSize: videoSize).contentRect
+        guard whole.width > 0, whole.height > 0 else { return false }
+        return min(whole.width / viewSize.width, whole.height / viewSize.height) < 0.98
+    }
+
     /// The part of the video that is on screen. Fit: all of it. Fill: the
     /// whole view; the trimmed edges can't be reached.
     var visibleRect: CGRect {

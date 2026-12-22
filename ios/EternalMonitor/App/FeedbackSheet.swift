@@ -158,7 +158,7 @@ struct FeedbackCopySheet: View {
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("feedback.copyReport")
                         } else {
-                            Text(L("To add diagnostics, open Settings, then Diagnostics, tap Copy diagnostics and paste them into your email."))
+                            Text(L("To add diagnostics, open Settings, Advanced, Diagnostics, tap Copy diagnostics and paste them into your email."))
                         }
                         if Distribution.current == .testFlight {
                             Text(L("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback."))
@@ -190,6 +190,7 @@ struct FeedbackCopySheet: View {
 
 /// The one-time card on the Connect screen.
 struct FeedbackAskCard: View {
+    @ObservedObject private var language = LanguageStore.shared
     let send: () -> Void
     let notNow: () -> Void
 
@@ -202,21 +203,21 @@ struct FeedbackAskCard: View {
                     .padding(.top, 2)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("How's EternalMonitor working for you? :)")
+                    Text(L("How's EternalMonitor working for you? :)"))
                         .font(.app(16, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
                         .accessibilityIdentifier("feedback.askTitle")
-                    Text("We're a small studio building EternalMonitor so students, and anyone with an \(DeviceNoun.current) sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.")
+                    Text(L("We're a small studio building EternalMonitor so students, and anyone with an iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next."))
                         .font(.app(14, relativeTo: .callout))
                         .foregroundStyle(Theme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack(spacing: 10) {
-                Button("Send feedback", action: send)
+                Button(L("Send feedback"), action: send)
                     .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
                     .accessibilityIdentifier("feedback.askSend")
-                Button("Not now", action: notNow)
+                Button(L("Not now"), action: notNow)
                     .buttonStyle(PillButtonStyle())
                     .accessibilityIdentifier("feedback.askNotNow")
             }

@@ -14,10 +14,15 @@ extension XCUIApplication {
     @discardableResult
     func swipeUp(toReveal element: XCUIElement, maxSwipes: Int = 12) -> Bool {
         for _ in 0..<maxSwipes {
-            if element.exists && Self.settled(element, timeout: 3) { return true }
-            let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
-            let frame = list.frame
-            let back = Self.frame(of: element).map { $0.midY < frame.minY } ?? false
+            let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable })
+                ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
+            let frame = list.frame, row = Self.frame(of: element)
+            // The list goes on under the title.
+            let top = max(frame.minY, navigationBars.allElementsBoundByIndex.last.flatMap(Self.frame(of:))?.maxY ?? 0)
+            // The middle of a row that is half off the sheet can count as
+            // hittable, and a tap there closes the sheet or presses Done.
+            if let row, row.midY - 22 >= top, row.midY + 22 <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            let back = row.map { $0.midY - 22 < top } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: frame.height * (back ? 0.35 : 0.65)))
             start.press(forDuration: 0.05,
@@ -25,6 +30,30 @@ extension XCUIApplication {
                         withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         return element.exists && Self.settled(element)
+    }
+
+    /// Unfolds Advanced in Settings and scrolls to `element` in it.
+    func openAdvanced(toReveal element: XCUIElement? = nil) -> Bool {
+        let advanced = buttons["settings.advanced"], first = buttons["settings.targetFPS"]
+        guard swipeUp(toReveal: advanced) else { return false }
+        // A busy simulator can lose a tap.
+        for _ in 0..<3 where !first.exists {
+            advanced.tap()
+            _ = first.waitForExistence(timeout: 5)
+        }
+        return swipeUp(toReveal: element ?? first)
+    }
+
+    /// With Settings open: forgets every paired PC and says yes to the question.
+    func forgetPairedPCs() {
+        let forget = buttons["settings.forgetPairings"]
+        XCTAssertTrue(openAdvanced(toReveal: forget))
+        forget.tap()
+        let sure = alerts.buttons["Forget"]
+        XCTAssertTrue(sure.waitForExistence(timeout: 5))
+        sure.tap()
+        let forgotten = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Forgotten"), object: forget)
+        XCTAssertEqual(XCTWaiter().wait(for: [forgotten], timeout: 5), .completed)
     }
 
     /// Taps the button `label` in the menu just opened. Until the menu has

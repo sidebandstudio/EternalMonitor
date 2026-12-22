@@ -5,8 +5,13 @@
 //! `C:\VirtualDisplayDriver\vdd_settings.xml` at enable time; options absent
 //! from the file fall back to driver defaults, so this writes a minimal
 //! document: one monitor, a global refresh rate, and a resolution list led by
-//! the client's native landscape mode. NEEDS_WINDOWS_VERIFY: the driver's
-//! acceptance of these exact modes is a hardware-runbook item.
+//! the client's native mode, with every size both ways up. NEEDS_WINDOWS_VERIFY:
+//! the driver's acceptance of these exact modes is a hardware-runbook item.
+//!
+//! The driver reads the resolution list once, when it is turned on (25.5.2
+//! and 26.12.3: `loadSettings`, called only as the device is added), and
+//! answers Windows from memory after that. The host writes the file only just
+//! before it turns the driver on, and replaces it whole.
 //!
 //! It also names the graphics card the driver renders on: the one driving the
 //! main screen. Left unnamed, the driver picks the card with the most video
@@ -25,6 +30,13 @@ pub struct VddMode {
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u32,
+}
+
+impl VddMode {
+    /// Taller than wide.
+    pub fn upright(&self) -> bool {
+        self.height > self.width
+    }
 }
 
 impl std::fmt::Display for VddMode {
@@ -90,6 +102,16 @@ pub fn turned(modes: Vec<VddMode>, orientation: Orientation) -> Vec<VddMode> {
             })
             .collect(),
     }
+}
+
+/// `modes` and then the same sizes the other way up: what the driver is
+/// given. It reads its list only when it starts, so with both in it turning
+/// the second screen is a change of size like any other. The first is still
+/// the one it prefers.
+pub fn both_ways(modes: Vec<VddMode>) -> Vec<VddMode> {
+    // Turned for Portrait, a portrait mode is landscape.
+    let other = turned(modes.clone(), Orientation::Portrait);
+    [modes, other].concat()
 }
 
 /// Smaller sizes at the panel's own shape, as fractions of it. At 100%
@@ -241,10 +263,14 @@ pub fn requested_mode(modes: &[VddMode], chosen: Option<(u32, u32)>) -> Option<V
 }
 
 /// The modes to try in turn when `requested` is to be set on a display
-/// given `modes`: it, then the panel's own when the driver doesn't take it.
+/// given `modes` ([`both_ways`]): it, then the panel's own standing the same
+/// way when the driver doesn't take it.
 pub fn modes_to_try(requested: VddMode, modes: &[VddMode]) -> Vec<VddMode> {
     let mut tries = vec![requested];
-    if let Some(&native) = modes.first() {
+    if let Some(&native) = modes
+        .iter()
+        .find(|mode| mode.upright() == requested.upright())
+    {
         if (native.width, native.height) != (requested.width, requested.height) {
             tries.push(native);
         }
@@ -390,10 +416,11 @@ impl ResolutionMemory {
     }
 }
 
-/// Writes the resolution record on a thread of its own, as the second screen
-/// record is written (#137). The newest content is kept until it is on disk:
-/// a write that fails is tried again after [`RECORD_RETRY`], and at quit.
-/// Newer content replaces older content not written yet.
+/// Writes a small record on a thread of its own, as the second screen
+/// record is written (#137): resolutions, sides, the driver's last start. The
+/// newest content is kept until it is on disk: a write that fails is tried
+/// again after [`RECORD_RETRY`], and at quit. Newer content replaces older
+/// content not written yet.
 pub struct RecordSaver {
     state: parking_lot::Mutex<RecordSaving>,
     /// Wakes the writer: content to write.
@@ -403,7 +430,7 @@ pub struct RecordSaver {
     write: fn(&Path, &str) -> io::Result<()>,
 }
 
-/// The pause before a failed write of the resolution record is tried again.
+/// The pause before a failed write of a record is tried again.
 pub const RECORD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Default)]
@@ -461,11 +488,11 @@ impl RecordSaver {
         if start {
             let saver = std::sync::Arc::clone(self);
             let spawned = std::thread::Builder::new()
-                .name("resolution-save".into())
+                .name("record-save".into())
                 .spawn(move || saver.run());
             if let Err(error) = spawned {
                 self.state.lock().running = false;
-                tracing::warn!(%error, "Could not start saving the second screen resolution");
+                tracing::warn!(%error, "Could not start saving a second screen setting");
             }
         }
     }
@@ -493,7 +520,7 @@ impl RecordSaver {
                     if !state.failed {
                         tracing::warn!(
                             %error,
-                            "Could not save the second screen resolution — trying again"
+                            "Could not save a second screen setting — trying again"
                         );
                     }
                     state.failed = true;
@@ -848,11 +875,39 @@ pub fn load_record(path: &Path) -> Option<CursorRecord> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-pub fn save_record(path: &Path, record: &CursorRecord) -> io::Result<()> {
-    replace(
-        path,
-        &serde_json::to_string(record).map_err(io::Error::other)?,
-    )
+/// The record of the driver's last start: at once for this host, and in its
+/// file, if any, for a relaunched one.
+#[derive(Debug, Default)]
+pub struct CursorMemory {
+    latest: Option<CursorRecord>,
+    path: Option<std::path::PathBuf>,
+    pub saver: std::sync::Arc<RecordSaver>,
+}
+
+impl CursorMemory {
+    pub fn open(path: std::path::PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            ..Default::default()
+        }
+    }
+
+    /// The driver started. The record goes to the writer: the second screen,
+    /// which is coming up, never waits for the disk. A crash before it is
+    /// written leaves the record of an earlier start, which says nothing
+    /// about this one ([`running_cursor`]).
+    pub fn note(&mut self, record: CursorRecord) {
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&record)) {
+            self.saver.queue(path.clone(), text);
+        }
+        self.latest = Some(record);
+    }
+
+    /// The last start this host noted, or the one in the file.
+    pub fn record(&self) -> Option<CursorRecord> {
+        let kept = || load_record(self.path.as_deref()?);
+        self.latest.clone().or_else(kept)
+    }
 }
 
 /// Whether the installed driver reads `<cursor>` at all: releases from
@@ -2145,6 +2200,15 @@ mod tests {
         assert_eq!(modes_to_try(saved, &mini), [saved, mini[0]]);
         assert_eq!(modes_to_try(mini[0], &mini), [mini[0]]);
         assert_eq!(modes_to_try(saved, &[]), [saved]);
+        // Turned, the panel's own the same way up; never the other one.
+        let upright = turned(vec![saved, mini[0]], Orientation::Portrait);
+        for list in [
+            both_ways(mini.clone()),
+            both_ways(turned(mini.clone(), Orientation::Portrait)),
+        ] {
+            assert_eq!(modes_to_try(upright[0], &list), upright);
+            assert_eq!(modes_to_try(saved, &list), [saved, mini[0]]);
+        }
     }
 
     static GATE: (std::sync::Mutex<bool>, std::sync::Condvar) =
@@ -2409,6 +2473,28 @@ mod tests {
                 refresh_hz: 60
             }]
         );
+    }
+
+    /// The driver gets every size both ways up, the way picked first: it
+    /// offers Windows the first one as the one it prefers.
+    #[test]
+    fn the_driver_is_given_every_size_both_ways_up() {
+        for (w, h, hz) in [(1668, 2420, 120), (1488, 2266, 60), (0, 0, 0)] {
+            let landscape = modes_for_client(w, h, hz);
+            let portrait = turned(landscape.clone(), Orientation::Portrait);
+            let list = both_ways(landscape.clone());
+            assert_eq!(list, [landscape.clone(), portrait.clone()].concat());
+            assert_eq!(both_ways(portrait.clone()), [portrait, landscape].concat());
+            let xml = render(&list, None);
+            for mode in &list {
+                let size = format!(
+                    "<width>{}</width>\n            <height>{}</height>\n            \
+                     <refresh_rate>{}</refresh_rate>",
+                    mode.width, mode.height, mode.refresh_hz
+                );
+                assert_eq!(xml.matches(&size).count(), 1, "{mode}");
+            }
+        }
     }
 
     /// Landscape is the default and leaves the mode list exactly as it was.
@@ -2723,6 +2809,11 @@ mod tests {
             arrival,
         };
         let run = |arrival| DriverRun::Running(start(arrival));
+        let save = |path: &Path, record: &CursorRecord| {
+            let mut memory = CursorMemory::open(path.to_path_buf());
+            memory.note(record.clone());
+            assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        };
         let ours = render(&modes_for_client(1668, 2420, 60), None);
         let cursor = starting_cursor(Some(&ours), true, false);
 
@@ -2730,7 +2821,7 @@ mod tests {
         let record = record_after_enable(DriverRun::Off, run(10), Some(&ours), cursor).unwrap();
         assert_eq!(record.cursor, hardware(128, 128));
         assert_eq!(record.settings_sha256.len(), 64);
-        save_record(&path, &record).unwrap();
+        save(&path, &record);
         assert_eq!(
             running_cursor(load_record(&path).as_ref(), run(10)),
             hardware(128, 128)
@@ -2785,7 +2876,7 @@ mod tests {
             let cursor = starting_cursor(Some(&users), true, false);
             let record =
                 record_after_enable(DriverRun::Off, run(arrival), Some(&users), cursor).unwrap();
-            save_record(&path, &record).unwrap();
+            save(&path, &record);
             let running = running_cursor(load_record(&path).as_ref(), run(arrival));
             assert_eq!(running, hardware(max, max));
             let DriverCursor::Hardware(caps) = running else {
@@ -2809,6 +2900,51 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert_eq!(load_record(&path), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second screen comes up while the disk stands still: the start is
+    /// known at once, and on disk by the time the app has quit. A host
+    /// relaunched after a crash before that finds an earlier start's record,
+    /// and takes the pointer for unknown.
+    #[test]
+    fn a_driver_start_is_known_before_it_is_on_disk() {
+        static DISK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        fn waits(path: &Path, text: &str) -> io::Result<()> {
+            let _disk = DISK.lock();
+            write_record(path, text)
+        }
+        let dir = temp_dir("vdd-cursor-background-test");
+        let path = dir.join(CURSOR_RECORD);
+        let started = |arrival| CursorRecord {
+            instance: DriverInstance {
+                boot_id: 205,
+                arrival,
+            },
+            settings_sha256: String::new(),
+            cursor: hardware(128, 128),
+        };
+        let pointer = |memory: &CursorMemory, arrival| {
+            let running = DriverRun::Running(started(arrival).instance);
+            running_cursor(memory.record().as_ref(), running)
+        };
+        let mut memory = CursorMemory {
+            saver: std::sync::Arc::new(RecordSaver::with_writer(waits)),
+            ..CursorMemory::open(path.clone())
+        };
+        memory.note(started(10));
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+
+        let disk = DISK.lock();
+        memory.note(started(11));
+        assert_eq!(pointer(&memory, 11), hardware(128, 128));
+        assert_eq!(load_record(&path), Some(started(10)), "not written yet");
+        let relaunched = CursorMemory::open(path.clone());
+        assert_eq!(pointer(&relaunched, 11), DriverCursor::Unknown);
+
+        drop(disk);
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        assert_eq!(pointer(&relaunched, 11), hardware(128, 128));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review r5: only a driver seen off before the Enable started in it.

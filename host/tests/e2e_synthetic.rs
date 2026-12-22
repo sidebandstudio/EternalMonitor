@@ -34,6 +34,9 @@ use eternal_wire::v2::{classify, Classified};
 
 /// The fake virtual display exists in debug builds only.
 #[cfg(debug_assertions)]
+#[path = "e2e_synthetic/fix_it.rs"]
+mod fix_it;
+#[cfg(debug_assertions)]
 #[path = "e2e_synthetic/second_screen.rs"]
 mod second_screen;
 
@@ -1433,6 +1436,7 @@ impl FakeReceiver {
             feature_caps,
             preferred_fps,
             client_nonce,
+            0,
         );
         receiver.send(&ControlMessage::Ping(Ping { t1_us: 1 }));
         receiver
@@ -1446,6 +1450,7 @@ impl FakeReceiver {
         feature_caps: u16,
         preferred_fps: u8,
         client_nonce: u32,
+        device_id: u64,
     ) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("receiver socket");
         socket
@@ -1468,7 +1473,7 @@ impl FakeReceiver {
             screen_pt_h: 834,
             refresh_hz: 120,
             device_name: "E2E fake iPad".to_string(),
-            device_id: 0,
+            device_id,
             preferred_fps,
             auth_token: [0; 16],
             pairing_code: 0,
@@ -4271,6 +4276,61 @@ fn preferred_fps_caps_the_host() {
     }
 }
 
+/// Smoother with a source that has only 60 pictures a second: the encoder
+/// plans for 60, as with Automatic, and the iPad hears so.
+#[test]
+fn smoother_plans_for_the_pictures_that_come() {
+    use eternal_host::picture::{Instead, Picture};
+    use std::sync::atomic::Ordering;
+    let _env = test_env();
+    init_test_tracing();
+    ffmpeg_next::init().unwrap();
+    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
+    std::env::set_var("ETERNAL_SYNTH_SIZE", "640x360");
+    std::env::set_var("ETERNAL_SYNTH_HZ", "60");
+    let port = free_udp_port();
+    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    shared.pairing.lock().required = false;
+    *shared.encoder_override.lock() = Some("libx264".into());
+    shared.target_fps.store(120, Ordering::SeqCst);
+    shared.picture.lock().choose(Some(Picture::Smoother));
+    let (tx, rx) = mpsc::channel();
+    let host_shared = shared.clone();
+    let host_tx = tx.clone();
+    let supervisor = std::thread::spawn(move || {
+        eternal_host::supervisor::run(port, host_shared, GpuInfo::software_fallback(), host_tx, rx);
+    });
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut receiver = FakeReceiver::connect_preferred(port, CAP_DECODE_H264, 0, 120);
+        assert_eq!(receiver.advertised_fps, 120);
+        let mut buffer = [0; 2048];
+        let mut told = 120;
+        let mut frames = 0;
+        let deadline = Instant::now() + DEADLINE;
+        while told != 60 {
+            assert!(Instant::now() < deadline, "still planned for {told}");
+            receiver.maybe_report(frames, frames);
+            let Ok((len, _)) = receiver.socket.recv_from(&mut buffer) else {
+                continue;
+            };
+            if let Ok((_, ControlMessage::Heartbeat(heartbeat))) = parse_control(&buffer[..len]) {
+                told = heartbeat.stream_config.fps;
+            } else if let Ok((header, _)) = MediaHeader::decode(&buffer[..len]) {
+                frames = header.frame_seq;
+            }
+        }
+        assert_eq!(shared.effective_fps(), 60);
+        let instead = shared.picture.lock().instead();
+        assert_eq!(instead, Some(Instead::FewPictures));
+    }));
+    shared.stop();
+    tx.send(SupervisorCommand::Shutdown).unwrap();
+    supervisor.join().expect("the host stops");
+    if let Err(error) = outcome {
+        std::panic::resume_unwind(error);
+    }
+}
+
 /// A live client that decodes nothing must keep its session for as long as it
 /// sends reports, or (while typing) only keyboard events, and must expire
 /// about LIVENESS_TIMEOUT after it really goes silent. CI's keyboard scenario
@@ -4650,6 +4710,7 @@ fn pointer_messages_start_once_the_ipad_has_answered() {
         FEATURE_DRAWS_POINTER,
         60,
         0xE2E0_0185,
+        0,
     );
     let mut datagram = [0u8; 2048];
     let count = |receiver: &mut FakeReceiver, datagram: &mut [u8; 2048], for_: Duration| {
