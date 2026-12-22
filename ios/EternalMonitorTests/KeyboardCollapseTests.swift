@@ -121,6 +121,30 @@ final class KeyboardCollapseTests: XCTestCase {
         XCTAssertEqual(held(), [0x05])
     }
 
+    /// The panel takes the keys in the same update in which the picture gives
+    /// them up, whichever comes first, and gives them back when it closes.
+    func testTheOpenPanelHasTheHardwareKeyboard() {
+        let keys = PanelKeys.Catcher()
+        window.addSubview(keys)
+        var pressed: [PanelKey] = []
+        keys.pressed = { pressed.append($0) }
+        keys.active = true
+        relay.active = false
+        settle()
+        XCTAssertTrue(keys.isFirstResponder)
+        for key: UIKeyboardHIDUsage in [.keyboardDownArrow, .keyboardTab, .keyboardReturnOrEnter, .keyboardSpacebar, .keyboardA, .keyboardEscape] {
+            keys.pressesBegan([HardwarePress(key)], with: nil)
+        }
+        XCTAssertEqual(pressed, [.down, .next, .press, .press, .close])
+        keys.active = false
+        relay.active = true
+        relay.keyboardVisible = true
+        relay.updateKeyboardPresentation()
+        settle()
+        XCTAssertFalse(keys.isFirstResponder)
+        XCTAssertTrue(input.isFirstResponder)
+    }
+
     func testHideKeyboardKeyStillCloses() {
         keyboardFrame(height: 400)
         keyboardFrame(height: barHeight)
