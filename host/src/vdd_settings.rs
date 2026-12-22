@@ -210,11 +210,14 @@ pub fn sizes(modes: &[VddMode]) -> Vec<(u32, u32)> {
 }
 
 /// The mode to ask the second screen for among a client's `modes`: the
-/// size chosen for that iPad while the list still offers it, at the
-/// panel's refresh rate; otherwise the panel's own mode.
+/// size chosen for that iPad while the list still offers it, either way up,
+/// at the panel's refresh rate; otherwise the panel's own mode.
 pub fn requested_mode(modes: &[VddMode], chosen: Option<(u32, u32)>) -> Option<VddMode> {
     chosen
-        .and_then(|size| modes.iter().find(|m| (m.width, m.height) == size))
+        .and_then(|(width, height)| {
+            let find = |size| modes.iter().find(|m| (m.width, m.height) == size);
+            find((width, height)).or_else(|| find((height, width)))
+        })
         .or(modes.first())
         .copied()
 }
@@ -1791,6 +1794,19 @@ fn replace(path: &Path, contents: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_size_holds_when_the_ipad_is_turned() {
+        let modes = modes_for_client(2420, 1668, 60);
+        let upright = turned(modes.clone(), Orientation::Portrait);
+        let size = sizes(&modes)[3];
+        let on = |modes: &[VddMode]| {
+            let mode = requested_mode(modes, Some(size)).unwrap();
+            (mode.width, mode.height)
+        };
+        assert_eq!(on(&modes), size);
+        assert_eq!(on(&upright), (size.1, size.0));
+    }
 
     #[test]
     fn ipad_portrait_panel_becomes_landscape_lead_mode() {
