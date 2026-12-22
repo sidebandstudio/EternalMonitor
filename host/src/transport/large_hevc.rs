@@ -144,7 +144,6 @@ impl Watch {
                 ..ReceiverReport::default()
             };
             self.settled = self.last;
-            self.run.take_if(|run| !run.shown);
             if let Some(run) = self.run.as_mut() {
                 run.keyframes.clear();
                 run.arrived = None;
@@ -787,6 +786,21 @@ mod tests {
                 assert!(!ipad.half(Half::Undecoded(30)), "it was shown before");
             }
             assert_eq!(ipad.connect(), again);
+        }
+    }
+
+    /// Nothing arrives any more after the restart. The counts from before it
+    /// must not look like frames.
+    #[test]
+    fn a_restarted_stream_that_sends_nothing_did_not_stop() {
+        let mut ipad = new_ipad();
+        for _ in 0..3 {
+            ipad.half(Half::Shown(30));
+            ipad.restart();
+            for _ in 0..9 {
+                ipad.half(Half::Undecoded(0));
+            }
+            assert!(ipad.connect());
         }
     }
 

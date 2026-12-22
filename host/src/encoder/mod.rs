@@ -7465,7 +7465,9 @@ mod tests {
         let missing = ffmpeg_next::encoder::find_by_name("hevc_nvenc").is_none();
         if missing {
             // The app's own FFmpeg has it, with or without such a card.
-            assert!(!cfg!(windows), "no hevc_nvenc in this FFmpeg build");
+            if cfg!(windows) {
+                panic!("no hevc_nvenc in this FFmpeg build");
+            }
             eprintln!("no hevc_nvenc in this FFmpeg build");
         }
         missing
