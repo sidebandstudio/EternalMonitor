@@ -399,6 +399,8 @@ private struct ModeOnItsWay: View {
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                // An iPhone on its side has little room left for the panel.
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
         }
         .padding(24)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
