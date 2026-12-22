@@ -94,7 +94,7 @@ struct ConnectButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(18, kind == .primary ? .semibold : .medium, relativeTo: .headline))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
@@ -112,16 +112,30 @@ struct ConnectButtonStyle: ButtonStyle {
     }
 }
 
+/// A button's text, offered half a point more than its button leaves it. iOS 27
+/// takes a hair off the width a text asked for, which would then be cut off or
+/// wrap out of its button.
+private struct ButtonText: Layout {
+    private func roomy(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width.map { $0 + 0.5 }, height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(roomy(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: roomy(.init(bounds.size)))
+    }
+}
+
 /// Buttons side by side, or one under the other when they don't fit.
 struct ConnectButtons<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            // Without the fixed size, iOS 27 gives a button's text a little less than it needs:
-            // it is cut off, or wraps out of its button.
-            HStack(spacing: 12) { content }.fixedSize(horizontal: true, vertical: false)
-            VStack(spacing: 10) { content }.fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 12) { content }
             VStack(spacing: 10) { content }
         }
     }
