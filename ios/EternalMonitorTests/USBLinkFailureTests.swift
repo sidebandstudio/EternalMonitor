@@ -727,8 +727,9 @@ final class USBLinkFailureTests: XCTestCase {
         defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
         UserDefaults.standard.set(true, forKey: "allowUSB")
         // Foregrounding must not open the app's real USB listener port.
+        let previousPort = ProcessInfo.processInfo.environment["EM_USB_PORT"]
+        defer { if let previousPort { setenv("EM_USB_PORT", previousPort, 1) } else { unsetenv("EM_USB_PORT") } }
         setenv("EM_USB_PORT", "0", 1)
-        defer { unsetenv("EM_USB_PORT") }
         var timing = answering
         timing.cableOutSeconds = 0.5
         timing.cableOutAtOpeningSeconds = 1.5

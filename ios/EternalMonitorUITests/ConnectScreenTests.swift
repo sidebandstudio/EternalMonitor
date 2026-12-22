@@ -10,13 +10,7 @@ final class ConnectScreenTests: UITestCase {
 
     private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        if cable {
-            // The cable is on, and its listener on a free port.
-            app.launchEnvironment["EM_USB_PORT"] = "0"
-            app.launchArguments = arguments.map { $0 == "NO" ? "YES" : $0 } + more
-        } else {
-            app.launchArguments = arguments + more
-        }
+        app.launchArguments = (cable ? arguments.map { $0 == "NO" ? "YES" : $0 } : arguments) + more
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
@@ -116,7 +110,7 @@ final class ConnectScreenTests: UITestCase {
     }
 
     func testNothingFoundOffersTheOtherWays() {
-        let app = launch("none")
+        let app = launch("none", cable: true)
         for id in ["connect.useCable", "connect.qr", "connect.type"] {
             XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 12), id)
         }
@@ -220,7 +214,6 @@ final class ConnectScreenTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "old-pc"
-        app.launchEnvironment["EM_USB_PORT"] = "0"
         launchCleanly(app)
         let card = app.descendants(matching: .any)["connect.oldPC"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), app.debugDescription)
@@ -245,10 +238,6 @@ final class ConnectScreenTests: UITestCase {
         // No PC from an earlier test or on this network, so the cable is offered.
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         app.launchEnvironment["EM_UI_PREVIEW"] = "none"
-        // Any free port for the USB listener: on a Mac running another
-        // simulator's app, 9877 can be taken, and the card then says the
-        // cable can't be used instead of asking for one.
-        app.launchEnvironment["EM_USB_PORT"] = "0"
         launchCleanly(app)
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
