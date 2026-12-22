@@ -207,7 +207,8 @@ struct PCCard: View {
                 Text(name)
                     .font(.app(22, .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
                 if let note {
                     Text(note)
                         .font(.app(15, relativeTo: .callout))
@@ -219,6 +220,7 @@ struct PCCard: View {
                 }
                 .font(.app(18, prominent ? .semibold : .medium, relativeTo: .headline))
                 .foregroundStyle(prominent && ready ? Theme.onAccent : Theme.text)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
