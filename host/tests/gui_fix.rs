@@ -16,8 +16,8 @@ use eternal_host::control::{
     CAPTURE_VIRTUAL_SENTINEL,
 };
 use eternal_host::fix::stand_in::{healthy, StandIn, World};
-use eternal_host::fix::{Card, Facts, Firewall, Problem, Resume, ResumeStage, Setting};
-use eternal_host::gpu_preference::{set_test_value, Preference};
+use eternal_host::fix::{Before, Card, Facts, Firewall, Problem, Resume, ResumeStage, Setting};
+use eternal_host::gpu_preference::{refuse_test_changes, set_test_value, Preference};
 use eternal_host::gui::{set_fix_pc, AnalyzerApp};
 use eternal_host::i18n::Lang;
 use eternal_host::pairing::Pairing;
@@ -90,6 +90,7 @@ fn afresh() -> SharedControl {
     eternal_host::firewall::set_test_report(None);
     set_fix_pc(None);
     set_test_value(None);
+    refuse_test_changes(false);
     let shared = SharedControl::new(9876, 15_000_000);
     shared.pairing.lock().configure(true, TOKEN);
     shared.pairing.lock().set_test_qr_key([0x11; 16]);
@@ -162,7 +163,7 @@ fn stand_in(facts: Facts) -> StandIn {
 /// A second screen that only starts at the smaller size.
 fn too_large(facts: &mut Facts) {
     facts.second.status = VddStatus::Failed;
-    facts.second.proven = false;
+    facts.second.proven = None;
 }
 
 fn other_card() -> Option<Card> {
@@ -193,7 +194,10 @@ fn resumed(stage: ResumeStage) -> SettingsFile {
             lines: serde_json::from_value(lines).unwrap(),
             card: "AMD Radeon Graphics".into(),
             froze: true,
-            before: Default::default(),
+            before: Before {
+                wrote: Some("GpuPreference=1;".into()),
+                ..Default::default()
+            },
             stage,
         }),
         ..settings()
@@ -334,6 +338,7 @@ fn fix_it_from_the_button_to_the_report() {
     std::env::set_var("COMPUTERNAME", "DESK-PC");
     let mut results = SnapshotResults::new();
     a_second_screen_comes_back_smaller_and_undo_takes_that_back(&mut results);
+    a_second_screen_that_is_on_asks_what_the_person_sees(&mut results);
     the_firewall_is_announced_and_stays_open(&mut results);
     a_no_to_windows_leads_back(&mut results);
     the_cable_waits_for_its_app(&mut results);
@@ -407,6 +412,55 @@ fn a_second_screen_comes_back_smaller_and_undo_takes_that_back(results: &mut Sna
     assert_eq!(pc.0.lock().saved.last(), Some(&Setting::Size((2732, 2048))));
     click(&mut h, "Done");
     assert!(shows(&h, "Test iPad is your second screen"), "home again");
+    results.extend_harness(&mut h);
+}
+
+fn a_second_screen_that_is_on_asks_what_the_person_sees(results: &mut SnapshotResults) {
+    let shared = afresh();
+    live(&shared);
+    let pc = stand_in(healthy());
+    let mut h = open(&shared);
+    let ask = |h: &mut Window| {
+        help(h);
+        click(h, "The second screen doesn't appear");
+        until(h, "Your second screen is on");
+        click(h, STILL);
+        until(h, "What do you see on your iPad?");
+    };
+    ask(&mut h);
+    assert!(is_read_out(&h, "What do you see on your iPad?"));
+    snapshot(&mut h, results, "fix-sees");
+    click(&mut h, "It's on the wrong side");
+    until(&mut h, "Put your iPad on the other side");
+    snapshot(&mut h, results, "fix-side");
+    click(&mut h, "Open the home page");
+    assert!(shows(&h, "Test iPad is your second screen"));
+
+    ask(&mut h);
+    click(&mut h, "Everything is too small or too large");
+    until(&mut h, "Pick another text size");
+    click(&mut h, "Open the home page");
+    assert!(shows(&h, "Text size"), "as it says");
+    assert!(pc.0.lock().acts.is_empty(), "nothing was tried for these");
+
+    ask(&mut h);
+    click(&mut h, "The picture is frozen");
+    until(&mut h, RIGHT_NOW);
+    assert!(shows(&h, "Restarting the picture"));
+    click(&mut h, "Back");
+
+    // With the keyboard: the first answer is where it goes on.
+    help(&mut h);
+    click(&mut h, "The second screen doesn't appear");
+    until(&mut h, STILL);
+    tab_to(&mut h, STILL);
+    enter(&mut h);
+    until(&mut h, "What do you see on your iPad?");
+    let black = id("Nothing, it stays black").role(Role::Button);
+    assert!(h.get(black).is_focused());
+    enter(&mut h);
+    until(&mut h, RIGHT_NOW);
+    assert!(shows(&h, "Another video format"));
     results.extend_harness(&mut h);
 }
 
@@ -624,7 +678,9 @@ fn a_setting_is_saved_once_it_helped() {
     until(&mut h, SMOOTH);
     assert!(shows(&h, "The picture quality is lower now"));
     // Smoother stands for its own numbers, so it isn't chosen any more.
-    assert_eq!(saved(), (60, 7.5, None));
+    // Below 10 Mbps it is lower only for now.
+    assert_eq!(pc.0.lock().facts.bitrate_bps, 7_500_000);
+    assert_eq!(saved(), (60, 10.0, None));
     click(&mut h, "Undo");
     until(&mut h, "Everything is back how it was");
     assert_eq!(saved(), (120, 15.0, Some(Picture::Smoother)));
@@ -893,7 +949,11 @@ fn a_start_on_the_other_card_goes_on(results: &mut SnapshotResults) {
     let uses = "EternalMonitor now uses the AMD Radeon Graphics";
     assert!(shows(&h, uses));
     assert!(shows(&h, "Undo restarts EternalMonitor."));
-    assert_eq!(stage(), None, "it stays");
+    assert_eq!(
+        stage(),
+        Some(ResumeStage::Proving),
+        "an app that ends without an answer goes back to its own card"
+    );
     snapshot(&mut h, results, "fix-card-helped");
 
     // Undo puts the setting back, and the app restarts.
@@ -901,6 +961,31 @@ fn a_start_on_the_other_card_goes_on(results: &mut SnapshotResults) {
     until(&mut h, "Putting your graphics card back");
     assert_eq!(eternal_host::gpu_preference::read_value().unwrap(), None);
     assert_eq!(stage(), None, "nothing to report about");
+
+    // Done, or a page that closes after it ran for a while: it stays.
+    for way_out in ["Done", "Back"] {
+        resumed(ResumeStage::Prove).save().unwrap();
+        set_test_value(Some(Some("GpuPreference=1;".into())));
+        let mut h = open(&shared);
+        until(&mut h, SMOOTH);
+        assert_eq!(stage(), Some(ResumeStage::Proving));
+        click(&mut h, way_out);
+        assert_eq!(stage(), None, "{way_out}");
+        let value = eternal_host::gpu_preference::read_value().unwrap();
+        assert_eq!(value.as_deref(), Some("GpuPreference=1;"));
+    }
+
+    // It didn't help after all, but the person picked a card since.
+    resumed(ResumeStage::Prove).save().unwrap();
+    set_test_value(Some(Some("GpuPreference=1;".into())));
+    let mut h = open(&shared);
+    until(&mut h, SMOOTH);
+    set_test_value(Some(Some("GpuPreference=2;".into())));
+    click(&mut h, STILL);
+    until(&mut h, NOT_FIXED);
+    let value = eternal_host::gpu_preference::read_value().unwrap();
+    assert_eq!(value.as_deref(), Some("GpuPreference=2;"));
+    assert_eq!(stage(), None);
 
     // Stop does the same before it is decided.
     resumed(ResumeStage::Prove).save().unwrap();
@@ -932,16 +1017,49 @@ fn a_start_that_never_finished_puts_the_card_back(results: &mut SnapshotResults)
     assert_eq!(stage(), None, "once");
 
     // Windows doesn't take it back: the page says what is still different.
-    let mut file = resumed(ResumeStage::Proving);
-    let resume = file.fix_resume.as_mut().unwrap();
-    resume.before.value = Some("GpuPreference=2;".into());
-    file.save().unwrap();
-    set_test_value(None);
+    resumed(ResumeStage::Proving).save().unwrap();
+    set_test_value(Some(Some("GpuPreference=1;".into())));
+    refuse_test_changes(true);
     let mut h = open(&shared);
     until(&mut h, NOT_FIXED);
     assert!(!shows(&h, ALL_BACK));
     assert!(shows(&h, "EternalMonitor uses the other graphics card"));
     results.extend_harness(&mut h);
+
+    // The settings can't be written, so every start would find the same note:
+    // the card goes back, and the app doesn't restart by itself.
+    refuse_test_changes(false);
+    resumed(ResumeStage::Proving).save().unwrap();
+    set_test_value(Some(Some("GpuPreference=1;".into())));
+    let folder = PathBuf::from(std::env::var("APPDATA").unwrap()).join("EternalMonitor");
+    let writable = |writable: bool| {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if writable { 0o755 } else { 0o555 };
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(false);
+    let mut h = open(&shared);
+    until(&mut h, NOT_FIXED);
+    writable(true);
+    assert_eq!(eternal_host::gpu_preference::read_value().unwrap(), None);
+    assert_eq!(stage(), Some(ResumeStage::Proving), "it wasn't written");
+    results.extend_harness(&mut h);
+}
+
+/// The iPad has shown `pictures`, and stops so many times.
+fn keeps_freezing(h: &mut Window, shared: &SharedControl, pictures: u32, stops: u32) {
+    // It reports twice a second, and shows nothing new for two of them.
+    for stop in 1..=stops {
+        for _ in 0..6 {
+            PIPELINE_STATS.lock().encode_frame_count += 30;
+            shows_pictures(shared, pictures + stop);
+            h.run_steps(1);
+            std::thread::sleep(Duration::from_millis(450));
+        }
+    }
+    // The pictures go on, and the iPad's background says nothing.
+    shows_pictures(shared, pictures + 60);
+    h.run_steps(1);
 }
 
 fn a_picture_that_keeps_freezing_offers_the_repair(results: &mut SnapshotResults) {
@@ -949,26 +1067,20 @@ fn a_picture_that_keeps_freezing_offers_the_repair(results: &mut SnapshotResults
     live(&shared);
     stand_in(healthy());
     let mut h = open(&shared);
-    // It reports twice a second, and shows nothing new for two of them.
-    for stop in 1..=3 {
-        assert!(!shows(&h, "The picture keeps freezing"), "stop {stop}");
-        for _ in 0..6 {
-            PIPELINE_STATS.lock().encode_frame_count += 30;
-            shows_pictures(&shared, 40 + stop);
-            h.run_steps(1);
-            std::thread::sleep(Duration::from_millis(450));
-        }
-    }
-    // The pictures go on, and the iPad's background says nothing.
-    shows_pictures(&shared, 100);
-    h.run_steps(1);
+    assert!(!shows(&h, "The picture keeps freezing"));
+    keeps_freezing(&mut h, &shared, 40, 3);
     until(&mut h, "It stopped 3 times in the last minute.");
     assert!(shows(&h, "Picture keeps freezing"), "on the desk");
     snapshot(&mut h, results, "home-freezes");
     click(&mut h, "Fix it");
     until(&mut h, SMOOTH);
+    // It is repaired, and freezes again all the same: on this page as well.
+    keeps_freezing(&mut h, &shared, 200, 2);
     click(&mut h, "Done");
     assert!(!shows(&h, "The picture keeps freezing"));
+
+    keeps_freezing(&mut h, &shared, 300, 1);
+    until(&mut h, "The picture keeps freezing");
     results.extend_harness(&mut h);
 }
 
@@ -1107,6 +1219,17 @@ fn it_fits_in_every_language(results: &mut SnapshotResults) {
         click(&mut h, "The picture freezes, lags or looks wrong");
         state(&mut h, "done", SMOOTH);
         click(&mut h, "Done");
+
+        // A second screen that is on, and what the person sees on it.
+        pc.0.lock().freezes = Box::new(|_| false);
+        help(&mut h);
+        click(&mut h, "The second screen doesn't appear");
+        until(&mut h, STILL);
+        click(&mut h, STILL);
+        state(&mut h, "sees", "The picture is frozen");
+        click(&mut h, "It's on the wrong side");
+        state(&mut h, "side", "Open the home page");
+        click(&mut h, "Open the home page");
 
         // The longest advice, and the question before Windows' own.
         pc.0.lock().facts = Facts {

@@ -45,23 +45,31 @@ fn start(app_data: &Path, value: &Path) -> ExitStatus {
     }
 }
 
-#[test]
-fn an_app_that_ends_before_its_window_gets_its_card_back() {
-    for (n, before) in [None, Some("SwapEffectUpgradeEnable=1;")]
-        .into_iter()
-        .enumerate()
-    {
-        let dir = std::env::temp_dir().join(format!("em-card-back-{}-{n}", std::process::id()));
+/// What the repair wrote in place of the person's own value.
+const WROTE: &str = "GpuPreference=1;";
+
+/// The app's folders in the middle of a repair, at `stage`.
+struct Left {
+    dir: std::path::PathBuf,
+    settings: std::path::PathBuf,
+    log: std::path::PathBuf,
+    value: std::path::PathBuf,
+}
+
+impl Left {
+    fn new(name: &str, before: Option<&str>, stage: ResumeStage) -> Self {
+        let dir = std::env::temp_dir().join(format!("em-card-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.join("EternalMonitor");
         std::fs::create_dir_all(&data).unwrap();
-        let settings = data.join("settings.json");
-        let log = data.join("logs").join("eternal-host-session.log");
-        let value = dir.join("graphics-card.txt");
-
-        // As "Restart and try it" leaves it.
-        std::fs::write(&value, "GpuPreference=1;").unwrap();
-        let left = SettingsFile {
+        let left = Self {
+            settings: data.join("settings.json"),
+            log: data.join("logs").join("eternal-host-session.log"),
+            value: dir.join("graphics-card.txt"),
+            dir,
+        };
+        std::fs::write(&left.value, WROTE).unwrap();
+        let settings = SettingsFile {
             check_for_updates: false,
             fix_resume: Some(Resume {
                 problem: Problem::Picture,
@@ -71,46 +79,113 @@ fn an_app_that_ends_before_its_window_gets_its_card_back() {
                 before: Before {
                     value: before.map(Into::into),
                     switch: None,
+                    wrote: Some(WROTE.into()),
                 },
-                stage: ResumeStage::Prove,
+                stage,
             }),
             ..Default::default()
         };
-        std::fs::write(&settings, serde_json::to_string(&left).unwrap()).unwrap();
-        let stage = || {
-            let saved: SettingsFile = serde_json::from_str(&read(&settings)).unwrap();
-            saved.fix_resume.map(|resume| resume.stage)
-        };
+        std::fs::write(&left.settings, serde_json::to_string(&settings).unwrap()).unwrap();
+        left
+    }
+
+    fn stage(&self) -> Option<ResumeStage> {
+        let saved: SettingsFile = serde_json::from_str(&read(&self.settings)).unwrap();
+        saved.fix_resume.map(|resume| resume.stage)
+    }
+
+    fn start(&self) -> ExitStatus {
+        start(&self.dir, &self.value)
+    }
+
+    fn log(&self) -> String {
+        read(&self.log)
+    }
+
+    /// The failure reporters outlive their apps, and clear up at the end.
+    fn clear_up(self) {
+        let crash = self.dir.join("EternalMonitor").join("crash");
+        let reporting = || std::fs::read_dir(&crash).is_ok_and(|mut left| left.next().is_some());
+        let end = Instant::now() + LIMIT;
+        while reporting() || std::fs::remove_dir_all(&self.dir).is_err() {
+            assert!(Instant::now() < end, "it still runs: {}", self.log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// The person picked another card in Windows since. That stays, and the app
+/// goes on with it.
+#[test]
+fn a_card_the_person_picked_since_stays() {
+    let left = Left::new("theirs", None, ResumeStage::Proving);
+    std::fs::write(&left.value, "GpuPreference=2;").unwrap();
+    // An ordinary start, which ends early here.
+    assert!(!left.start().success());
+    assert_eq!(read(&left.value), "GpuPreference=2;");
+    assert_eq!(left.stage(), Some(ResumeStage::Back), "only the report");
+    assert!(!left.log().contains("Started by Restart EternalMonitor"));
+    left.clear_up();
+}
+
+/// Nothing can be written to the settings: the card goes back all the same,
+/// and no start hands over to a next one that would do the same again.
+#[test]
+fn settings_that_cannot_be_written_never_restart_the_app() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_READ: u32 = 1;
+    let left = Left::new("locked", None, ResumeStage::Proving);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(&left.settings)
+        .unwrap();
+    for start in 1..=2 {
+        assert!(!left.start().success(), "start {start} goes on by itself");
+        assert_eq!(
+            std::fs::read_to_string(&left.value).ok(),
+            None,
+            "it is back"
+        );
+        assert_eq!(left.stage(), Some(ResumeStage::Proving));
+        assert!(!left.log().contains("Started by Restart EternalMonitor"));
+    }
+    drop(held);
+    left.clear_up();
+}
+
+#[test]
+fn an_app_that_ends_before_its_window_gets_its_card_back() {
+    for (name, before) in [("none", None), ("own", Some("SwapEffectUpgradeEnable=1;"))] {
+        // As "Restart and try it" leaves it.
+        let left = Left::new(name, before, ResumeStage::Prove);
 
         // The first start tries the card, and ends on it.
-        assert!(!start(&dir, &value).success());
-        assert_eq!(stage(), Some(ResumeStage::Proving), "noted before it ended");
-        assert_eq!(read(&value), "GpuPreference=1;", "it had its chance");
+        assert!(!left.start().success());
+        assert_eq!(
+            left.stage(),
+            Some(ResumeStage::Proving),
+            "noted before it ended"
+        );
+        assert_eq!(read(&left.value), WROTE, "it had its chance");
 
         // The next one puts the card back, starts a copy, and leaves.
-        assert!(start(&dir, &value).success(), "{}", read(&log));
-        assert_eq!(std::fs::read_to_string(&value).ok().as_deref(), before);
+        assert!(left.start().success(), "{}", left.log());
+        assert_eq!(std::fs::read_to_string(&left.value).ok().as_deref(), before);
         assert_eq!(
-            stage(),
+            left.stage(),
             Some(ResumeStage::Back),
             "the window tells how it went"
         );
 
         // That copy is an ordinary start, which ends early here too.
         let end = Instant::now() + LIMIT;
-        while !read(&log).contains("Simulated early failure") {
-            assert!(Instant::now() < end, "no copy started: {}", read(&log));
+        while !left.log().contains("Simulated early failure") {
+            assert!(Instant::now() < end, "no copy started: {}", left.log());
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(read(&log).contains("Started by Restart EternalMonitor"));
-        assert_eq!(stage(), Some(ResumeStage::Back));
-        // The failure reporters outlive their apps, and clear up at the end.
-        let crash = data.join("crash");
-        let reporting = || std::fs::read_dir(&crash).is_ok_and(|mut left| left.next().is_some());
-        let end = Instant::now() + LIMIT;
-        while reporting() || std::fs::remove_dir_all(&dir).is_err() {
-            assert!(Instant::now() < end, "it still runs: {}", read(&log));
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        assert!(left.log().contains("Started by Restart EternalMonitor"));
+        assert_eq!(left.stage(), Some(ResumeStage::Back));
+        left.clear_up();
     }
 }
