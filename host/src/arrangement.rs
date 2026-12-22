@@ -540,9 +540,8 @@ pub fn refresh(shared: &crate::control::SharedControl) {
                 let moves = shared.desk.moves();
                 if let Some((screens, _)) = Now.read() {
                     let ipad = ipad_on_it(&shared);
-                    // Until it stands where the user put it, macOS moves it.
                     #[cfg(target_os = "macos")]
-                    let ipad = ipad.filter(|_| !crate::capture::placing_second_screen());
+                    let ipad = settled(ipad, crate::capture::placing_second_screen());
                     shared.desk.seen(moves, screens, ipad);
                 }
                 READING.store(false, Ordering::SeqCst);
@@ -553,6 +552,13 @@ pub fn refresh(shared: &crate::control::SharedControl) {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (shared, Desk::moves);
+}
+
+/// The device whose place on the desk is the user's choice: until its screen
+/// stands where they put it, macOS moves it.
+#[cfg(target_os = "macos")]
+fn settled(device: Option<u64>, placing: bool) -> Option<u64> {
+    device.filter(|_| !placing)
 }
 
 #[cfg(target_os = "macos")]
@@ -631,6 +637,17 @@ mod mac_impl {
             .try_for_each(|&(id, (x, y))| done(unsafe { set(config, id, x, y) }))
     }
 
+    /// How long a new arrangement stays: with `keep` until the user signs
+    /// out, and without it macOS goes back by itself when this process ends.
+    /// Never for good, which would write it to macOS' settings.
+    fn lasts(keep: bool) -> CGConfigureOption {
+        if keep {
+            CGConfigureOption::ForSession
+        } else {
+            CGConfigureOption::ForAppOnly
+        }
+    }
+
     fn corners(screens: &[Screen]) -> Corners {
         screens.iter().map(|s| (s.id.1, (s.left, s.top))).collect()
     }
@@ -654,14 +671,8 @@ mod mac_impl {
         }
 
         /// Every screen is named with its corner, so that none is pushed
-        /// along. With `keep` it stays until the user signs out, and without
-        /// it macOS goes back by itself when this process ends.
+        /// along.
         fn apply(&mut self, layout: &Corners, keep: bool) -> Result<(), i32> {
-            let option = if keep {
-                CGConfigureOption::ForSession
-            } else {
-                CGConfigureOption::ForAppOnly
-            };
             let mut config = std::ptr::null_mut();
             // SAFETY: `config` is what the first call gives, used on this
             // thread only, and not after the call that ends it.
@@ -671,7 +682,7 @@ mod mac_impl {
                     CGCancelDisplayConfiguration(config);
                     return Err(code);
                 }
-                done(CGCompleteDisplayConfiguration(config, option))?;
+                done(CGCompleteDisplayConfiguration(config, lasts(keep)))?;
             }
             let until = Instant::now() + SETTLES;
             while screens().is_none_or(|now| corners(&now) != *layout) && Instant::now() < until {
@@ -703,6 +714,12 @@ mod mac_impl {
             } else {
                 CGError::Success
             }
+        }
+
+        #[test]
+        fn an_arrangement_is_never_saved_for_good() {
+            assert_eq!(lasts(true), CGConfigureOption::ForSession);
+            assert_eq!(lasts(false), CGConfigureOption::ForAppOnly);
         }
 
         #[test]
@@ -1149,6 +1166,25 @@ mod tests {
         desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
         assert_eq!(desk.remembered(7), Some(Side::Below));
         assert_eq!(desk.side(7), Side::Below);
+    }
+
+    /// While a new screen is still being put on its side, where macOS has it
+    /// meanwhile is not the user's choice.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_side_macos_chose_is_not_remembered() {
+        let main = screen(1, 0, 0, 1512, 982);
+        let left = vec![main, ipad(-2420, 0)];
+        let right = vec![main, ipad(1512, 0)];
+        for (placing, remembered) in [(true, Side::Left), (false, Side::Right)] {
+            let desk = Desk::default();
+            desk.ask(Side::Left);
+            desk.done(Some(7), Side::Left, &Ok(left.clone()));
+            for screens in [&left, &right] {
+                desk.seen(desk.moves(), screens.clone(), settled(Some(7), placing));
+            }
+            assert_eq!(desk.remembered(7), Some(remembered));
+        }
     }
 
     #[test]
