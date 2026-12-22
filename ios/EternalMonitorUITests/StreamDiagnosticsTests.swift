@@ -5,7 +5,7 @@ final class StreamDiagnosticsTests: UITestCase {
     func testQualityPopoverShowsRepairsAndJitter() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-pictureFit", "fit"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = "127.0.0.1:19875"
         app.launchEnvironment["EM_UDP_BACKEND"] = "bsd"
         launchCleanly(app)
