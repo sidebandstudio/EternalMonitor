@@ -46,6 +46,8 @@ struct ConnectTitle: View {
     var body: some View {
         Text(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
+            // Larger, the longest words don't fit across an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
