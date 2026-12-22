@@ -267,6 +267,12 @@ struct AddressEntry: Equatable {
 
     var parsed: ManualAddress { ManualAddress(host, port: port) }
 
+    /// A paste is split at once. Typing isn't: the port may still be on its way,
+    /// and fast typing can bring several characters in one change.
+    static func isPaste(_ new: String, over old: String) -> Bool {
+        new.count - old.count > 1 && (old.isEmpty || !new.hasPrefix(old))
+    }
+
     /// The last address that worked, to change rather than type again.
     mutating func fill(from settings: AppSettings) {
         guard host.isEmpty, !settings.lastHost.isEmpty else { return }
@@ -297,9 +303,7 @@ struct AddressScreen: View {
                 fields {
                     field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
                         .onChange(of: entry.host) { old, new in
-                            // Split a paste immediately. A single typed digit might
-                            // still be the first of several in the port.
-                            if new.count - old.count > 1 { split() }
+                            if AddressEntry.isPaste(new, over: old) { split() }
                         }
                     field(.port, L("Port"), "9876", $entry.port, .numberPad)
                         .frame(width: textSize.isAccessibilitySize ? nil : 118)
