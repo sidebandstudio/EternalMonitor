@@ -20905,13 +20905,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "هل هناك شيء لا يعمل؟"
+            "value" : "شيء لا يعمل؟"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Funktioniert etwas nicht?"
+            "value" : "Etwas geht nicht?"
           }
         },
         "en" : {
@@ -20947,13 +20947,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "문제가 있나요?"
+            "value" : "잘 안 되나요?"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Algo não está funcionando?"
+            "value" : "Algo não funciona?"
           }
         },
         "ru" : {
@@ -20965,7 +20965,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遇到问题了吗？"
+            "value" : "有什么不正常吗？"
           }
         }
       }
@@ -21030,13 +21030,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отправлять технические данные"
+            "value" : "Отправлять технические сведения"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "分享技术信息"
+            "value" : "共享技术详情"
           }
         }
       }

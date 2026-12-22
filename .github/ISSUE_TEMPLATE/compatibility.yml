@@ -41,7 +41,7 @@ body:
     id: gpu
     attributes:
       label: Graphics card(s)
-      description: List every graphics card or chip in the PC. The PC window's Performance page names the one EternalMonitor uses.
+      description: List every graphics card or chip in the PC. The Performance page names the one EternalMonitor uses: in the PC window, open Settings, click Advanced, then Performance.
       placeholder: Intel Iris Xe and NVIDIA GeForce RTX 3060 Laptop GPU
     validations:
       required: true
@@ -76,7 +76,7 @@ body:
     id: pc-version
     attributes:
       label: EternalMonitor version on the PC
-      description: Shown at the bottom of the PC window's sidebar.
+      description: In the PC window, open Settings and click Advanced. It is near the end.
       placeholder: 0.3.3
     validations:
       required: true
@@ -102,7 +102,7 @@ body:
     id: mode
     attributes:
       label: Mode
-      description: "The mode chosen at the top of the PC window."
+      description: "What you chose in the PC window while the iPad was connected."
       options:
         - Second screen (extend)
         - Mirror my screen
@@ -113,7 +113,7 @@ body:
     id: fps
     attributes:
       label: Frame rate setting
-      description: "**Frame rate** in the PC window's Settings."
+      description: "**Frame rate** in the PC window's Settings, under Advanced."
       options:
         - "30"
         - "60"
@@ -151,8 +151,8 @@ body:
       label: Numbers from the apps
       description: |
         Copy any numbers you can see while streaming, as they read after a minute or so.
-        - PC window, Performance page: Encode time (avg and peak) and Encoder, and in the Connected iPad card: Round-trip time, End-to-end latency, Decode rate and Unrecovered loss.
-        - iPad: turn on Show stream stats in the app's settings, then tap the stats to open Connection quality: Loss, Round trip, Dropped, Repaired, Jitter and Latency.
+        - PC window, Performance page (Settings, Advanced, Performance): Encode time (avg and peak) and Encoder, and in the Connected iPad card: Round-trip time, End-to-end latency, Decode rate and Unrecovered loss.
+        - iPad: turn on Show live numbers (Settings, Advanced), then tap the numbers to open Connection quality: Loss, Round trip, Dropped, Repaired, Jitter and Latency.
       placeholder: |
         Frame rate 60 fps, Delay 18 ms, Connection Good
         Encode time avg 3.1 ms, peak 6.0 ms, Encoder H.264 · NVENC
