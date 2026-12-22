@@ -1131,6 +1131,9 @@ pub(super) fn audio_summary(
     if audio.status == "Waiting for client" {
         return (tr("Starts when your iPad connects.").into(), TEXT_MUTED);
     }
+    if audio.status == "Stopped" {
+        return (tr("Stopped").into(), TEXT_MUTED);
+    }
     if audio.device.is_empty() {
         (
             super::value_or_unknown(&audio.status).to_string(),

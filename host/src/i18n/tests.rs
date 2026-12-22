@@ -130,6 +130,55 @@ fn the_source_and_the_english_file_agree() {
     assert!(missing.is_empty(), "en.json lacks {missing:?}");
     let unused: Vec<_> = english.keys().filter(|k| !literals.contains(*k)).collect();
     assert!(unused.is_empty(), "no source uses {unused:?}");
+    // A text of no `tr` stays English in every language, but for these, which
+    // reach it another way. One that ends in a space is how a text starts.
+    let handed_on = [
+        // How good the connection is, and the USB connection's badge.
+        "Excellent",
+        "Good",
+        "Fair",
+        "Poor",
+        "Measuring",
+        "Connected",
+        "Unavailable",
+        // Check connection's states and titles.
+        "Ready",
+        "Waiting",
+        "Not checked",
+        "Needs attention",
+        "App versions",
+        "Windows Firewall",
+        // The kinds of feedback.
+        "Problem",
+        "Idea",
+        "Something I like",
+        // Titles and errors that come with an update, the firewall's repair
+        // or an iPad.
+        "Your iPad app is out of date",
+        "Update it on your iPad. It's highly recommended.",
+        "The update ",
+        "The downloaded update ",
+        "The installer could not ",
+        "Another copy of EternalMonitor was still ",
+        "Another program was using EternalMonitor's ",
+        "EternalMonitor updated, but ",
+        "Some parts of the update ",
+        "Windows didn't apply the whole fix. ",
+        "Windows didn't let EternalMonitor add its firewall ",
+    ];
+    let untranslated: Vec<_> = english
+        .keys()
+        .filter(|key| !translated.contains(*key))
+        .filter(|key| {
+            !handed_on
+                .iter()
+                .any(|text| *text == key.as_str() || text.ends_with(' ') && key.starts_with(text))
+        })
+        .collect();
+    assert!(
+        untranslated.is_empty(),
+        "never translated: {untranslated:?}"
+    );
 }
 
 #[test]
