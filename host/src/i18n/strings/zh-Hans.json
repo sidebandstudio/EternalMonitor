@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS 未能添加第二屏幕。如果一直这样，请重启 Mac。",
   "macOS didn't move the screen, so it stays where it was.": "macOS 未能移动屏幕，因此位置保持不变。",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS 还没有共享新屏幕。EternalMonitor 会继续尝试并自动切换过去。",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS 需要多一点时间。目前没有问题，仍在继续尝试。"
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS 需要多一点时间。目前没有问题，仍在继续尝试。",
+  "Local Network is off": "“本地网络”已关闭",
+  "Reopen EternalMonitor": "重新打开 EternalMonitor",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "这是在 macOS 菜单栏中停止的。点击“开始串流”即可再次共享。",
+  "The display is asleep": "显示器正在睡眠",
+  "The picture comes back by itself when it's done.": "完成后画面会自动恢复。",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "解锁或切换回你的账户后，画面会自动恢复。",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "唤醒这台 Mac 或打开显示器后，画面会自动恢复。",
+  "This Mac is locked": "这台 Mac 已锁定",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "请为 EternalMonitor 打开“本地网络”，或用线缆连接你的设备。",
+  "Turned it on? Open EternalMonitor again": "已经打开了？请重新打开 EternalMonitor",
+  "You stopped sharing this Mac's screen": "你已停止共享这台 Mac 的屏幕",
+  "Your device can't find this Mac on the network": "你的设备在网络上找不到这台 Mac",
+  "macOS is changing the display": "macOS 正在更改显示器",
+  "macOS shares the screen once the app has been opened again.": "重新打开 App 后，macOS 就会共享屏幕。"
 }

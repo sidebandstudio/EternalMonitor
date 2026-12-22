@@ -229,10 +229,17 @@ impl ClientSnapshot {
     fn take(control: &GuiControl) -> Self {
         let capture_block = *control.shared.capture_block.lock();
         #[cfg(target_os = "macos")]
-        let permission = Permission::missing(capture_block, *control.shared.input_blocked.lock());
+        #[cfg(target_os = "macos")]
+        let input_blocked = *control.shared.input_blocked.lock();
+        let session = control.shared.session.lock();
+        #[cfg(target_os = "macos")]
+        let permission = {
+            let refused = control.shared.local_network_refused.load(Ordering::SeqCst);
+            let unreachable = refused && session.peer().is_none();
+            Permission::missing(capture_block, unreachable, input_blocked)
+        };
         #[cfg(not(target_os = "macos"))]
         let permission = None;
-        let session = control.shared.session.lock();
         Self {
             info: session.client_info(),
             peer: session.peer(),
@@ -402,6 +409,8 @@ pub struct AnalyzerApp {
     /// `SettingsFile::mac_second_screen`, as the home page shows it.
     #[cfg(target_os = "macos")]
     settings_mac_second_screen: bool,
+    /// The user was sent to System Settings for Screen Recording.
+    sent_for_screen_recording: bool,
     /// The app's quit path: see [`Self::quitting_with`].
     #[cfg(target_os = "macos")]
     quit: Option<Box<dyn FnOnce() + Send>>,
@@ -704,6 +713,7 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            sent_for_screen_recording: false,
             #[cfg(target_os = "macos")]
             quit: None,
             update_refused: false,
@@ -725,6 +735,12 @@ impl AnalyzerApp {
     pub fn quitting_with(mut self, quit: impl FnOnce() + Send + 'static) -> Self {
         self.quit = Some(Box::new(quit));
         self
+    }
+
+    /// The window after the user was sent to System Settings.
+    #[cfg(feature = "test-hooks")]
+    pub fn sent_for_screen_recording(&mut self) {
+        self.sent_for_screen_recording = true;
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the

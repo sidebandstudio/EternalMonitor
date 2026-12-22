@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "لم يتمكن macOS من إضافة الشاشة الثانية. إذا تكرر ذلك، فأعد تشغيل الـ Mac.",
   "macOS didn't move the screen, so it stays where it was.": "لم ينقل macOS الشاشة، لذا بقيت في مكانها.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "لا يشارك macOS الشاشة الجديدة بعد. يواصل EternalMonitor المحاولة ثم ينتقل إليها تلقائيًا.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "يستغرق macOS بعض الوقت. لا توجد مشكلة حتى الآن، والمحاولة مستمرة."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "يستغرق macOS بعض الوقت. لا توجد مشكلة حتى الآن، والمحاولة مستمرة.",
+  "Local Network is off": "الشبكة المحلية متوقفة",
+  "Reopen EternalMonitor": "إعادة فتح EternalMonitor",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "كان ذلك من شريط القوائم في macOS. انقر على «بدء البث» لمشاركتها مرة أخرى.",
+  "The display is asleep": "الشاشة في وضع السكون",
+  "The picture comes back by itself when it's done.": "تعود الصورة تلقائيًا عند الانتهاء.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "تعود الصورة تلقائيًا عندما تفتح قفله أو تعود إلى حسابك.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "تعود الصورة تلقائيًا عندما تنبّه هذا الـ Mac أو تشغّل شاشة.",
+  "This Mac is locked": "هذا الـ Mac مقفل",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "فعّل الشبكة المحلية لتطبيق EternalMonitor، أو وصّل جهازك بكابل.",
+  "Turned it on? Open EternalMonitor again": "هل فعّلته؟ افتح EternalMonitor مرة أخرى",
+  "You stopped sharing this Mac's screen": "أوقفت مشاركة شاشة هذا الـ Mac",
+  "Your device can't find this Mac on the network": "لا يجد جهازك هذا الـ Mac على الشبكة",
+  "macOS is changing the display": "يغيّر macOS إعدادات الشاشة",
+  "macOS shares the screen once the app has been opened again.": "يشارك macOS الشاشة بعد إعادة فتح التطبيق."
 }

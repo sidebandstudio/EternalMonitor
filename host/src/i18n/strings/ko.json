@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS가 두 번째 화면을 추가하지 못했습니다. 계속 그러면 Mac을 다시 시작하세요.",
   "macOS didn't move the screen, so it stays where it was.": "macOS가 화면을 옮기지 못해 원래 위치에 그대로 있습니다.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS가 아직 새 화면을 공유하지 않습니다. EternalMonitor가 계속 시도하고 자동으로 전환합니다.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS가 시간이 좀 걸리고 있습니다. 아직 문제는 없으며 계속 시도합니다."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS가 시간이 좀 걸리고 있습니다. 아직 문제는 없으며 계속 시도합니다.",
+  "Local Network is off": "로컬 네트워크 꺼짐",
+  "Reopen EternalMonitor": "EternalMonitor 다시 열기",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "macOS 메뉴 막대에서 중지되었습니다. 다시 공유하려면 [스트리밍 시작]을 클릭하세요.",
+  "The display is asleep": "디스플레이가 잠자는 중입니다",
+  "The picture comes back by itself when it's done.": "완료되면 화면이 자동으로 돌아옵니다.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "잠금을 해제하거나 내 계정으로 돌아오면 화면이 자동으로 돌아옵니다.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "이 Mac을 깨우거나 디스플레이를 켜면 화면이 자동으로 돌아옵니다.",
+  "This Mac is locked": "이 Mac이 잠겨 있습니다",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "EternalMonitor의 로컬 네트워크를 켜거나 기기를 케이블로 연결하세요.",
+  "Turned it on? Open EternalMonitor again": "켜셨나요? EternalMonitor를 다시 여세요",
+  "You stopped sharing this Mac's screen": "이 Mac의 화면 공유를 중지했습니다",
+  "Your device can't find this Mac on the network": "기기가 네트워크에서 이 Mac을 찾을 수 없습니다",
+  "macOS is changing the display": "macOS가 디스플레이를 변경하는 중입니다",
+  "macOS shares the screen once the app has been opened again.": "앱을 다시 열면 macOS가 화면을 공유합니다."
 }

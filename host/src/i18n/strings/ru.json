@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS не удалось добавить второй экран. Если это повторяется, перезагрузите Mac.",
   "macOS didn't move the screen, so it stays where it was.": "macOS не переместила экран, поэтому он остался на месте.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS пока не показывает новый экран программам. EternalMonitor продолжает попытки и переключится на него сам.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS нужно время. Пока всё в порядке, попытки продолжаются."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS нужно время. Пока всё в порядке, попытки продолжаются.",
+  "Local Network is off": "«Локальная сеть» выключена",
+  "Reopen EternalMonitor": "Открыть EternalMonitor снова",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "Это было в строке меню macOS. Нажмите «Начать трансляцию», чтобы снова показывать экран.",
+  "The display is asleep": "Дисплей спит",
+  "The picture comes back by itself when it's done.": "Изображение вернётся само, когда всё будет готово.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "Изображение вернётся само, когда вы разблокируете Mac или вернётесь в свою учётную запись.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "Изображение вернётся само, когда вы разбудите этот Mac или включите дисплей.",
+  "This Mac is locked": "Этот Mac заблокирован",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "Включите «Локальную сеть» для EternalMonitor или подключите устройство кабелем.",
+  "Turned it on? Open EternalMonitor again": "Включили? Откройте EternalMonitor снова",
+  "You stopped sharing this Mac's screen": "Вы остановили показ экрана этого Mac",
+  "Your device can't find this Mac on the network": "Ваше устройство не находит этот Mac в сети",
+  "macOS is changing the display": "macOS меняет настройки дисплея",
+  "macOS shares the screen once the app has been opened again.": "macOS даст доступ к экрану, когда приложение откроется снова."
 }

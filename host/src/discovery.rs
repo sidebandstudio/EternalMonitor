@@ -282,6 +282,21 @@ fn dns_name(packet: &[u8], mut at: usize) -> Option<(String, usize)> {
     None
 }
 
+/// Announces the service again now, for one whose first announcements macOS
+/// held back.
+#[cfg(target_os = "macos")]
+pub(crate) fn advertise_again(mdns: &ServiceDaemon, port: u16) {
+    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
+    let info = build_service_info(
+        port,
+        &format!("{host}.local."),
+        &format!("{INSTANCE_NAME} ({host})"),
+    );
+    if let Some(Err(error)) = info.map(|info| mdns.register(info)) {
+        warn!(%error, "mDNS re-advertisement register failed");
+    }
+}
+
 /// Send mDNS goodbye packets and stop the daemon. Called on the way out so
 /// iPads drop the host from their scan list promptly instead of waiting for
 /// the TTL to lapse. The short grace period lets the goodbyes hit the wire —

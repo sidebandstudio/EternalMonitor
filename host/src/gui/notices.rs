@@ -129,9 +129,11 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         let capture_block = self.problems().0;
-        if let Some((icon, title, body)) =
-            capture_block_notice(capture_block, snap.pipeline_running)
-        {
+        let notice = match self.platform {
+            Platform::Windows => capture_block_notice(capture_block, snap.pipeline_running),
+            Platform::Mac => mac_capture_block_notice(capture_block, snap.pipeline_running),
+        };
+        if let Some((icon, title, body)) = notice {
             if capture_block == Some(CaptureBlock::UnsupportedOnThisGpu) {
                 self.graphics_card_notice(ui, icon, title, body);
             } else {
@@ -678,7 +680,10 @@ fn mac_second_screen_notice(status: &SecondScreenStatus) -> Option<SecondScreenN
             tr("macOS couldn't add the second screen. If it keeps happening, restart the Mac."),
             true,
         ),
-        SecondScreenStatus::Off | SecondScreenStatus::Mirroring | SecondScreenStatus::Active(_) => {
+        SecondScreenStatus::Off
+        | SecondScreenStatus::Waiting
+        | SecondScreenStatus::Active(_)
+        | SecondScreenStatus::Retrying(_) => {
             return None
         }
     };
@@ -853,6 +858,36 @@ pub(super) fn capture_block_notice(
         // The home page says it, with its button.
         #[cfg(target_os = "macos")]
         CaptureBlock::ScreenRecordingDenied => return None,
+    })
+}
+
+/// The same on a Mac, for what macOS does. Each goes away by itself.
+pub(super) fn mac_capture_block_notice(
+    block: Option<CaptureBlock>,
+    running: bool,
+) -> Option<(Icon, &'static str, &'static str)> {
+    if !running {
+        return None;
+    }
+    Some(match block? {
+        CaptureBlock::SecureDesktop => (
+            Icon::Lock,
+            tr("This Mac is locked"),
+            tr("The picture comes back by itself when you unlock it or switch back to your account."),
+        ),
+        CaptureBlock::NoDisplay => (
+            Icon::Display,
+            tr("The display is asleep"),
+            tr("The picture comes back by itself when you wake this Mac or turn a display on."),
+        ),
+        CaptureBlock::DisplayChanging => (
+            Icon::Display,
+            tr("macOS is changing the display"),
+            tr("The picture comes back by itself when it's done."),
+        ),
+        // The home page asks for a missing permission, and the rest is
+        // Windows' own.
+        _ => return None,
     })
 }
 

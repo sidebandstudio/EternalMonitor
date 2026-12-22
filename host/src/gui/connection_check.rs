@@ -24,6 +24,7 @@ use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
 use crate::i18n::tr;
 use crate::network::ListenOn;
+use crate::relaunch::Reason;
 use crate::updates::{self, OlderSide};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::DeviceState;
@@ -247,6 +248,8 @@ pub(super) enum Action {
     Retry,
     /// The network settings.
     Network,
+    /// Open the app again.
+    Reopen,
     /// macOS' page for this permission.
     Permission(Permission),
 }
@@ -603,18 +606,21 @@ fn in_the_way(
                 usb_cable_notice(cables.reachable, cables.devices, installed, false)?,
             )
         },
-        Action::None | Action::Installer | Action::Permission(_) => return None,
+        Action::None | Action::Installer | Action::Reopen | Action::Permission(_) => return None,
     })
 }
 
 /// [`in_the_way`] on a Mac: no firewall, driver or app of Apple's stands
-/// between, but macOS may still want a permission. `cabled`: an iPhone or
-/// iPad is on a cable, which works without a network.
+/// between, but macOS may still want a permission. `sharing_stopped`: the
+/// user stopped it in macOS' own menu. `cabled`: an iPhone or iPad is on a
+/// cable, which works without a network.
 fn mac_in_the_way(
     stream: StreamState,
+    sharing_stopped: bool,
     online: bool,
     port: Option<(String, String)>,
     permission: Option<Permission>,
+    sent: bool,
     cabled: bool,
 ) -> Option<InTheWay> {
     let way = |status, title: &str, body: &str, action| {
@@ -627,6 +633,14 @@ fn mac_in_the_way(
         })
     };
     match stream {
+        StreamState::Off if sharing_stopped => {
+            return way(
+                tr("Streaming is off"),
+                tr("You stopped sharing this Mac's screen"),
+                tr("That was in the macOS menu bar. Click Start streaming to share it again."),
+                Action::Start,
+            )
+        }
         StreamState::Off => {
             return way(
                 tr("Streaming is off"),
@@ -654,7 +668,7 @@ fn mac_in_the_way(
             Action::Network,
         );
     }
-    permission.map(Permission::in_the_way)
+    permission.map(|permission| permission.in_the_way(sent))
 }
 
 fn summary(rows: &[Row]) -> String {
@@ -691,9 +705,17 @@ impl AnalyzerApp {
             ),
             Platform::Mac => mac_in_the_way(
                 stream,
+                #[cfg(target_os = "macos")]
+                self.control
+                    .shared
+                    .sharing_stopped
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                #[cfg(not(target_os = "macos"))]
+                false,
                 snap.online(),
                 held.as_ref().and_then(mac_port_notice_text),
                 client.permission,
+                self.sent_for_screen_recording,
                 snap.usb_ipads > 0,
             ),
         };
@@ -752,7 +774,13 @@ impl AnalyzerApp {
             }
             Action::Permission(permission) => {
                 if button(ui, tr("Open System Settings")) {
+                    self.sent_for_screen_recording |= permission == Permission::ScreenRecording;
                     permission.open_settings();
+                }
+            }
+            Action::Reopen => {
+                if button(ui, tr("Reopen EternalMonitor")) {
+                    self.restart_now(Reason::Plain);
                 }
             }
         }
@@ -1177,9 +1205,9 @@ mod tests {
     /// code stays while only that is missing.
     #[test]
     fn a_mac_names_one_thing_at_a_time() {
-        use Permission::{Accessibility, ScreenRecording};
+        use Permission::{Accessibility, LocalNetwork, ScreenRecording};
         let way = |stream, online, permission| {
-            mac_in_the_way(stream, online, None, permission, false)
+            mac_in_the_way(stream, false, online, None, permission, false, false)
                 .map(|way| (way.action, way.still_connects))
         };
         let ready = StreamState::Ready;
@@ -1201,11 +1229,42 @@ mod tests {
             way(ready, true, Some(Accessibility)),
             Some((Action::Permission(Accessibility), true))
         );
+        assert_eq!(
+            way(ready, true, Some(LocalNetwork)),
+            Some((Action::Permission(LocalNetwork), false)),
+            "a code would lead nowhere"
+        );
+        // After System Settings the app opens again, which only the picture
+        // needs.
+        let back = |permission| {
+            mac_in_the_way(ready, false, true, None, Some(permission), true, false)
+                .unwrap()
+                .action
+        };
+        assert_eq!(back(ScreenRecording), Action::Reopen);
+        assert_eq!(back(Accessibility), Action::Permission(Accessibility));
         // Nobody is told to plug in a cable that is in and works.
-        let offline = |cabled| mac_in_the_way(ready, false, None, None, cabled).unwrap();
+        let offline =
+            |cabled| mac_in_the_way(ready, false, false, None, None, false, cabled).unwrap();
         assert_ne!(offline(true).body, offline(false).body);
         let held = Some(("Title".into(), "Body".into()));
-        let port = |port| mac_in_the_way(StreamState::WaitingForPort, true, port, None, false);
+        let port = |port| {
+            mac_in_the_way(
+                StreamState::WaitingForPort,
+                false,
+                true,
+                port,
+                None,
+                false,
+                false,
+            )
+        };
+        // Off because of macOS' own menu is said, with the same way back.
+        let off =
+            |stopped| mac_in_the_way(StreamState::Off, stopped, true, None, None, false, false);
+        let (stopped, off) = (off(true).unwrap(), off(false).unwrap());
+        assert_eq!((stopped.action, off.action), (Action::Start, Action::Start));
+        assert_ne!(stopped.title, off.title);
         assert_eq!(port(None), None);
         assert_eq!(port(held).unwrap().action, Action::Retry);
     }

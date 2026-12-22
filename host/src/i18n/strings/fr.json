@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS n’a pas pu ajouter le second écran. Si cela se reproduit, redémarrez le Mac.",
   "macOS didn't move the screen, so it stays where it was.": "macOS n’a pas déplacé l’écran, il reste donc où il était.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS ne partage pas encore le nouvel écran. EternalMonitor continue d’essayer et y passera tout seul.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS prend son temps. Rien d’anormal pour l’instant, les essais continuent."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS prend son temps. Rien d’anormal pour l’instant, les essais continuent.",
+  "Local Network is off": "Réseau local est désactivé",
+  "Reopen EternalMonitor": "Rouvrir EternalMonitor",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "C’était dans la barre des menus de macOS. Cliquez sur « Démarrer la diffusion » pour le partager à nouveau.",
+  "The display is asleep": "L’écran est en veille",
+  "The picture comes back by itself when it's done.": "L’image revient toute seule une fois que c’est terminé.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "L’image revient toute seule quand vous le déverrouillez ou revenez à votre compte.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "L’image revient toute seule quand vous réactivez ce Mac ou allumez un écran.",
+  "This Mac is locked": "Ce Mac est verrouillé",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "Activez Réseau local pour EternalMonitor, ou connectez votre appareil avec un câble.",
+  "Turned it on? Open EternalMonitor again": "C’est activé ? Rouvrez EternalMonitor",
+  "You stopped sharing this Mac's screen": "Vous avez arrêté de partager l’écran de ce Mac",
+  "Your device can't find this Mac on the network": "Votre appareil ne trouve pas ce Mac sur le réseau",
+  "macOS is changing the display": "macOS modifie l’affichage",
+  "macOS shares the screen once the app has been opened again.": "macOS partage l’écran une fois l’app rouverte."
 }

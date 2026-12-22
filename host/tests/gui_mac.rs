@@ -44,6 +44,7 @@ const DEVICE: &str = "Test iPhone";
 const DEVICE_ID: u64 = 7;
 const SIDE: &str = "Where your device sits. Use the arrow keys.";
 const ASK_PICTURE: &str = "Your Mac can't share its screen yet";
+const ASK_NETWORK: &str = "Your device can't find this Mac on the network";
 const ASK_CONTROL: &str = "Your device can't control this Mac yet";
 
 struct Fixture<'a>(&'a SharedControl);
@@ -464,6 +465,15 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert_eq!(buttons(&home, open), 1);
     snapshot(&mut home, "mac-accessibility-off");
 
+    // The network comes before touch. A code would lead nowhere without it.
+    shared.local_network_refused.store(true, Ordering::SeqCst);
+    home.run_steps(4);
+    assert!(shows(&home, ASK_NETWORK) && !shows_code(&home));
+    assert!(!shows(&home, ASK_CONTROL));
+    assert_eq!(buttons(&home, open), 1);
+    snapshot(&mut home, "mac-local-network-off");
+    shared.local_network_refused.store(false, Ordering::SeqCst);
+
     // Without the picture too, only the picture is asked for.
     *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
     home.run_steps(4);
@@ -471,6 +481,15 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert!(!shows(&home, ASK_CONTROL));
     assert_eq!(buttons(&home, open), 1);
     snapshot(&mut home, "mac-screen-recording-off");
+
+    // Back from System Settings, macOS wants the app opened again.
+    home.state_mut().sent_for_screen_recording();
+    home.run_steps(4);
+    assert_eq!(buttons(&home, open), 0);
+    assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
+    snapshot(&mut home, "mac-reopen");
+    results.extend_harness(&mut home);
+    let mut home = window(&shared, OPENS);
 
     // A device that connects meanwhile is named, and shows no screen.
     connect(&shared, wifi(), Duration::ZERO);
@@ -519,8 +538,9 @@ fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut Snap
 
 fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     use eternal_host::startup::port;
+    let shared = shared();
     let mut state = |name: &str, says: &str, button: &str| {
-        let mut home = window(&shared(), OPENS);
+        let mut home = window(&shared, OPENS);
         assert!(shows(&home, says), "{name}: {says}");
         assert_eq!(buttons(&home, button), 1, "{name}");
         assert!(!shows_code(&home), "{name}: a code that leads nowhere");
@@ -531,6 +551,10 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     PIPELINE_STATS.lock().pipeline_running = false;
     let off = "Click Start streaming so your iPhone or iPad can connect.";
     state("mac-off", off, "Start streaming");
+    shared.sharing_stopped.store(true, Ordering::SeqCst);
+    let stopped = "You stopped sharing this Mac's screen";
+    state("mac-sharing-stopped", stopped, "Start streaming");
+    shared.sharing_stopped.store(false, Ordering::SeqCst);
 
     let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
     let held = holder.local_addr().unwrap().port();
@@ -550,7 +574,6 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     mac.afresh();
 
     // A cable that isn't used is named, with nothing to repair on a Mac.
-    let shared = shared();
     live(&shared, wifi());
     PIPELINE_STATS.lock().usb_devices = 1;
     PIPELINE_STATS.lock().usb_ipads = 1;
@@ -562,6 +585,11 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     ));
     assert!(!shows(&home, "Use the cable"));
     snapshot(&mut home, "mac-cable-unused");
+
+    *shared.capture_block.lock() = Some(CaptureBlock::SecureDesktop);
+    home.run_steps(4);
+    assert!(shows(&home, "This Mac is locked"));
+    snapshot(&mut home, "mac-locked");
     results.extend_harness(&mut home);
     mac.afresh();
 }
@@ -674,13 +702,26 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
             }
         };
         fits(&mut home, "waiting");
+        shared.local_network_refused.store(true, Ordering::SeqCst);
+        home.run_steps(4);
+        nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no local network"));
+        shared.local_network_refused.store(false, Ordering::SeqCst);
         *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
         connect(&shared, wifi(), Duration::ZERO);
         fits(&mut home, "screen-recording-off");
+        home.state_mut().sent_for_screen_recording();
+        home.run_steps(4);
+        nothing_is_covered(&home, SMALLEST.x, &format!("{code}, reopen"));
         *shared.capture_block.lock() = None;
         picture(&shared, wifi());
         *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
         fits(&mut home, "second");
+        // The last thing on the page is all there without scrolling.
+        let bottom = home
+            .get_all_by_role(Role::Button)
+            .map(|button| button.rect().bottom())
+            .fold(0.0, f32::max);
+        assert!(bottom <= SMALLEST.y, "{code}: Disconnect ends at {bottom}");
         results.extend_harness(&mut home);
     }
     mac.afresh();

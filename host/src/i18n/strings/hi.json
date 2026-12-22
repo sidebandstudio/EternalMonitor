@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS दूसरी स्क्रीन नहीं जोड़ सका। अगर ऐसा बार-बार हो, तो Mac रीस्टार्ट करें।",
   "macOS didn't move the screen, so it stays where it was.": "macOS ने स्क्रीन नहीं हटाई, इसलिए वह वहीं है जहाँ थी।",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS अभी नई स्क्रीन शेयर नहीं कर रहा। EternalMonitor कोशिश करता रहेगा और अपने आप उस पर चला जाएगा।",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS को थोड़ा समय लग रहा है। अभी कोई गड़बड़ी नहीं है, कोशिश जारी है।"
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS को थोड़ा समय लग रहा है। अभी कोई गड़बड़ी नहीं है, कोशिश जारी है।",
+  "Local Network is off": "लोकल नेटवर्क बंद है",
+  "Reopen EternalMonitor": "EternalMonitor फिर से खोलें",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "यह macOS के मेनू बार में हुआ। इसे फिर से शेयर करने के लिए “स्ट्रीमिंग शुरू करें” पर क्लिक करें।",
+  "The display is asleep": "डिस्प्ले स्लीप में है",
+  "The picture comes back by itself when it's done.": "पूरा होने पर तस्वीर अपने आप वापस आ जाएगी।",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "इसे अनलॉक करने या अपने अकाउंट पर लौटने पर तस्वीर अपने आप वापस आ जाएगी।",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "इस Mac को जगाने या कोई डिस्प्ले चालू करने पर तस्वीर अपने आप वापस आ जाएगी।",
+  "This Mac is locked": "यह Mac लॉक है",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "EternalMonitor के लिए लोकल नेटवर्क चालू करें, या अपना डिवाइस केबल से जोड़ें।",
+  "Turned it on? Open EternalMonitor again": "चालू कर दिया? EternalMonitor फिर से खोलें",
+  "You stopped sharing this Mac's screen": "आपने इस Mac की स्क्रीन शेयर करना बंद कर दिया",
+  "Your device can't find this Mac on the network": "आपका डिवाइस नेटवर्क पर इस Mac को नहीं ढूँढ पा रहा",
+  "macOS is changing the display": "macOS डिस्प्ले बदल रहा है",
+  "macOS shares the screen once the app has been opened again.": "ऐप फिर से खुलने पर macOS स्क्रीन शेयर करेगा।"
 }

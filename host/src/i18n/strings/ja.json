@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOSがセカンドスクリーンを追加できませんでした。繰り返す場合は、Macを再起動してください。",
   "macOS didn't move the screen, so it stays where it was.": "macOSが画面を動かせなかったため、元の位置のままです。",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOSがまだ新しい画面を共有していません。EternalMonitorは試行を続け、自動で切り替えます。",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOSの処理に時間がかかっています。まだ問題はなく、試行を続けています。"
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOSの処理に時間がかかっています。まだ問題はなく、試行を続けています。",
+  "Local Network is off": "ローカルネットワークはオフです",
+  "Reopen EternalMonitor": "EternalMonitorを開き直す",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "macOSのメニューバーで停止されました。「ストリーミングを開始」をクリックすると、もう一度共有できます。",
+  "The display is asleep": "ディスプレイがスリープしています",
+  "The picture comes back by itself when it's done.": "完了すると画面は自動で戻ります。",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "ロックを解除するか自分のアカウントに戻ると、画面は自動で戻ります。",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "このMacのスリープを解除するかディスプレイをオンにすると、画面は自動で戻ります。",
+  "This Mac is locked": "このMacはロックされています",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "EternalMonitorのローカルネットワークをオンにするか、デバイスをケーブルで接続してください。",
+  "Turned it on? Open EternalMonitor again": "オンにしましたか？EternalMonitorを開き直してください",
+  "You stopped sharing this Mac's screen": "このMacの画面の共有を停止しました",
+  "Your device can't find this Mac on the network": "デバイスがネットワーク上でこのMacを見つけられません",
+  "macOS is changing the display": "macOSがディスプレイを変更しています",
+  "macOS shares the screen once the app has been opened again.": "アプリを開き直すと、macOSが画面を共有します。"
 }

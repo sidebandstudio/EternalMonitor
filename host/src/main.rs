@@ -342,7 +342,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
 
+    #[cfg(not(target_os = "macos"))]
     let mdns = discovery::advertise_service(listen_port, on_browse);
+    #[cfg(target_os = "macos")]
+    let mdns =
+        eternal_host::local_network::announce(gui_control.shared.clone(), listen_port, on_browse);
 
     #[cfg(feature = "browser-viewer")]
     let browser_viewer =
@@ -389,6 +393,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Say goodbye on mDNS while the supervisor winds down, so iPads drop the
             // host from their scan list promptly (process::exit skips destructors —
             // without this no goodbye is ever sent).
+            #[cfg(target_os = "macos")]
+            let mdns = mdns.lock().take();
             if let Some(mdns) = mdns {
                 discovery::say_goodbye(mdns);
             }

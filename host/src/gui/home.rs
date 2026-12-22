@@ -241,9 +241,13 @@ impl AnalyzerApp {
         }
 
         // The desk leaves room for what is under it in a low window.
+        // A Mac's permission card takes more of it.
+        let asks =
+            self.platform == Platform::Mac && stage == Stage::Live && client.permission.is_some();
+        let (under, least) = if asks { (392.0, 0.65) } else { (372.0, 0.8) };
         let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
-            .min((window.y - 372.0) / desk::CANVAS.y)
-            .clamp(0.8, 1.25);
+            .min((window.y - under) / desk::CANVAS.y)
+            .clamp(least, 1.25);
         let way = self.in_the_way(snap, client);
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);
         ui.add_space(6.0);
@@ -732,7 +736,7 @@ impl AnalyzerApp {
             headline(ui, &title, body);
         }
         if let Some(permission) = client.permission {
-            let way = permission.in_the_way();
+            let way = permission.in_the_way(self.sent_for_screen_recording);
             problem_card(ui, &way.title, &way.body, |ui| {
                 self.action_button(ui, way.action, snap)
             });
@@ -1056,6 +1060,12 @@ impl AnalyzerApp {
         self.home.explain |= explain;
         if retry {
             self.home.explain = false;
+            #[cfg(target_os = "macos")]
+            if self.platform == Platform::Mac {
+                // The main screen's picture goes on meanwhile.
+                crate::capture::try_second_screen_again(&self.control.shared);
+                return;
+            }
             self.restart_stream();
         }
     }

@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS no pudo agregar la segunda pantalla. Si sigue pasando, reinicia la Mac.",
   "macOS didn't move the screen, so it stays where it was.": "macOS no movió la pantalla, así que sigue donde estaba.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS aún no comparte la pantalla nueva. EternalMonitor sigue intentándolo y cambiará a ella solo.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS se está tomando su tiempo. No pasa nada, se sigue intentando."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS se está tomando su tiempo. No pasa nada, se sigue intentando.",
+  "Local Network is off": "Red local está desactivada",
+  "Reopen EternalMonitor": "Volver a abrir EternalMonitor",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "Fue en la barra de menús de macOS. Haz clic en “Iniciar transmisión” para volver a compartirla.",
+  "The display is asleep": "La pantalla está en reposo",
+  "The picture comes back by itself when it's done.": "La imagen vuelve sola cuando termine.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "La imagen vuelve sola cuando la desbloquees o regreses a tu cuenta.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "La imagen vuelve sola cuando actives esta Mac o enciendas una pantalla.",
+  "This Mac is locked": "Esta Mac está bloqueada",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "Activa Red local para EternalMonitor o conecta tu dispositivo con un cable.",
+  "Turned it on? Open EternalMonitor again": "¿Ya la activaste? Vuelve a abrir EternalMonitor",
+  "You stopped sharing this Mac's screen": "Dejaste de compartir la pantalla de esta Mac",
+  "Your device can't find this Mac on the network": "Tu dispositivo no encuentra esta Mac en la red",
+  "macOS is changing the display": "macOS está cambiando la pantalla",
+  "macOS shares the screen once the app has been opened again.": "macOS comparte la pantalla cuando la app se vuelve a abrir."
 }

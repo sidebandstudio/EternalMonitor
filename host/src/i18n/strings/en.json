@@ -266,5 +266,19 @@
   "macOS couldn't add the second screen. If it keeps happening, restart the Mac.": "macOS couldn't add the second screen. If it keeps happening, restart the Mac.",
   "macOS didn't move the screen, so it stays where it was.": "macOS didn't move the screen, so it stays where it was.",
   "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.": "macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself.",
-  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS is taking its time. Nothing is wrong yet, this keeps trying."
+  "macOS is taking its time. Nothing is wrong yet, this keeps trying.": "macOS is taking its time. Nothing is wrong yet, this keeps trying.",
+  "Local Network is off": "Local Network is off",
+  "Reopen EternalMonitor": "Reopen EternalMonitor",
+  "That was in the macOS menu bar. Click Start streaming to share it again.": "That was in the macOS menu bar. Click Start streaming to share it again.",
+  "The display is asleep": "The display is asleep",
+  "The picture comes back by itself when it's done.": "The picture comes back by itself when it's done.",
+  "The picture comes back by itself when you unlock it or switch back to your account.": "The picture comes back by itself when you unlock it or switch back to your account.",
+  "The picture comes back by itself when you wake this Mac or turn a display on.": "The picture comes back by itself when you wake this Mac or turn a display on.",
+  "This Mac is locked": "This Mac is locked",
+  "Turn on Local Network for EternalMonitor, or connect your device with a cable.": "Turn on Local Network for EternalMonitor, or connect your device with a cable.",
+  "Turned it on? Open EternalMonitor again": "Turned it on? Open EternalMonitor again",
+  "You stopped sharing this Mac's screen": "You stopped sharing this Mac's screen",
+  "Your device can't find this Mac on the network": "Your device can't find this Mac on the network",
+  "macOS is changing the display": "macOS is changing the display",
+  "macOS shares the screen once the app has been opened again.": "macOS shares the screen once the app has been opened again."
 }

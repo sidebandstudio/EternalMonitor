@@ -25,6 +25,8 @@ pub mod gui;
 pub mod handoff;
 pub mod i18n;
 pub mod input;
+#[cfg(target_os = "macos")]
+pub mod local_network;
 pub mod log_repeat;
 pub mod logging;
 pub mod network;
