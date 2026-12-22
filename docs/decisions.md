@@ -557,8 +557,9 @@ that owns them is the way out.
 ### What the second screen leaves behind
 
 Nothing of its arrangement is saved. The app remembers which side of the Mac each
-device stands on (`ipad-sides.json`) and puts the new display there each time. It
-moves only that display, for the login session, never permanently. macOS keeps one
+device stands on (`ipad-sides.json`) and puts the new display there each time, for
+the login session, never permanently. It moves only that display, except where it
+stood between two of the Mac's own screens: those close the gap. macOS keeps one
 arrangement for each set of screens, so the one with only the Mac's own screens
 isn't touched and is back as soon as the second screen is gone. When macOS moves
 the display while the screens settle, the side is asked for again a few times, for
@@ -570,7 +571,17 @@ Settings, and is kept.
 A second screen that macOS doesn't make, or takes away again, is tried four times
 with growing pauses (2, 5 and 15 s), because each try makes every screen blink.
 The device mirrors the main screen meanwhile. Then the window says so and offers
-Try again. A display that stood for a minute counts as good, and starts afresh.
+Try again. A display that stood for a minute counts as good and starts the count
+anew, and so does another device, or one that comes back after a minute or more. A
+connection that only breaks off for a moment doesn't. Whatever happens, eight
+failures in an hour are the end until the user clicks Try again, or turns the second
+screen or streaming off and on.
+
+A stream that keeps failing is restarted six times in a minute at most, as on
+Windows. There it then ends until someone clicks Start. A Mac's video encoder can be
+stuck for a minute and come back by itself, so on a Mac with a device connected the
+tries go on, one a minute, and the window says so. The device is told that the Mac
+restarts, and connects again. A minute of running well ends this.
 
 A pause that macOS makes in capture (locked, asleep, another user) is waited out.
 Stop Sharing in macOS' own menu is the user's wish: streaming stops, and only
@@ -602,12 +613,26 @@ Both branches add to the protocol, and nothing is used twice:
 
 What whoever merges second has to do:
 
-- The heartbeat's two bytes replace the set from the HELLO_ACK. So
-  `session_caps()` in `transport/session.rs` must name `HOSTCAP_SCREEN_CONTROLS`
-  too, or the first heartbeat takes the panel away.
-- `gui/screen_asks.rs` moves and switches the screen through Windows' code
-  (`put_ipad`, `vdd_status`). On a Mac it needs `capture::put_device`,
-  `mac_second_screen` and the window's own `set_screen_mode`.
+- The heartbeat's two bytes replace the set from the HELLO_ACK, and both come from
+  `session_caps()` in `transport/session.rs`. `HOSTCAP_SCREEN_CONTROLS` is in it by
+  itself, as it comes with `config.host_caps()`. But the controls branch takes the
+  bit away again from a device that can't ask (`screen_asker()`), and does so where
+  the HELLO_ACK is built. That must move into `session_caps()`, or the first
+  heartbeat offers the panel to a device that never asked for it.
+- `gui/screen_asks.rs` moves and switches the screen through Windows' code. On a
+  Mac `put_ipad` is `capture::put_device`, `vdd_status` is `mac_second_screen`, and
+  asking for the second screen again after it failed is
+  `capture::try_second_screen_again`, not `restart_stream`: a restart alone leaves
+  the count of failed tries as it is.
+- The iPad keeps this branch's `ControlChannel.SessionInfo.hostCaps`, a `var` that
+  each heartbeat may change. The controls branch reads it once, after the HELLO_ACK;
+  its panel must follow the changes.
+- These 12 files conflict: `gui/home.rs`, `gui/page_settings.rs`, `main.rs` and
+  `transport/session.rs` in `host/src`; `App/ConnectionManager.swift`,
+  `App/DisplayView.swift`, `App/UIPreview.swift`, `Input/TouchRelayView.swift`,
+  `Network/WireProtocol.swift` and `Resources/Localizable.xcstrings` in
+  `ios/EternalMonitor`; `ios/EternalMonitorTests/WireProtocolGoldenTests.swift`; and
+  `proto/src/v2/control.rs`.
 - A Mac offers second screen and mirror only: no tablet, turning or text size.
   The state it sends must say so.
 - Stop Sharing, a sign-out and a quit end the session as before. Only Disconnect
