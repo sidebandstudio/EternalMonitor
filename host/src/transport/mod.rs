@@ -2654,6 +2654,43 @@ mod tests {
         );
     }
 
+    /// An iPad knows this computer by the name it announces and by the one it
+    /// says when a device connects. A name too long to announce is cut in
+    /// both, between characters; a PC's is never longer than 15.
+    #[test]
+    fn a_long_computer_name_is_announced_and_said_alike() {
+        use crate::discovery::{announced_names, full_hostname, TEST_HOSTNAME};
+        let long = "Studio-MacBook-Pro-in-the-back-office-upstairs";
+        // 3 bytes each: a cut by bytes alone falls inside one.
+        let wide = format!("a{}", "机".repeat(20));
+        for (name, says) in [
+            ("DESKTOP-HI9IO5N", "DESKTOP-HI9IO5N"),
+            (long, &long[..42]),
+            (&wide, &wide[..40]),
+        ] {
+            TEST_HOSTNAME.set(Some(name.into()));
+            let shared = SharedControl::new(9876, 15_000_000);
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: false,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.host_name(), says);
+            let (_, address, instance) = announced_names();
+            assert_eq!(address, format!("{says}.local."));
+            assert_eq!(instance, format!("EternalMonitor ({says})"));
+            // What a name in DNS holds, with a second computer's " (2)".
+            assert!(instance.len() + " (2)".len() <= 63);
+            assert_eq!(
+                full_hostname().as_deref(),
+                Some(name),
+                "for the log clean-up"
+            );
+            TEST_HOSTNAME.set(None);
+        }
+    }
+
     /// A Mac names only what works at that moment, and says it is locked
     /// rather than dropping its controls.
     #[cfg(target_os = "macos")]

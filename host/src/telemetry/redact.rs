@@ -482,7 +482,7 @@ impl Names {
         return Self::new(
             var("HOME").as_deref(),
             var("USER").as_deref(),
-            crate::discovery::hostname().as_deref(),
+            crate::discovery::full_hostname().as_deref(),
         );
         #[cfg(not(target_os = "macos"))]
         Self::new(

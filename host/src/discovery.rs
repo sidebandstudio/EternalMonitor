@@ -63,9 +63,7 @@ pub fn advertise_service(
         }
     };
 
-    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
-    let host_fqdn = format!("{}.local.", host);
-    let instance_name = format!("{} ({})", INSTANCE_NAME, host);
+    let (host, host_fqdn, instance_name) = announced_names();
 
     let service_info = build_service_info(port, &host_fqdn, &instance_name)?;
 
@@ -286,12 +284,8 @@ fn dns_name(packet: &[u8], mut at: usize) -> Option<(String, usize)> {
 /// held back.
 #[cfg(target_os = "macos")]
 pub(crate) fn advertise_again(mdns: &ServiceDaemon, port: u16) {
-    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
-    let info = build_service_info(
-        port,
-        &format!("{host}.local."),
-        &format!("{INSTANCE_NAME} ({host})"),
-    );
+    let (_, host_fqdn, instance_name) = announced_names();
+    let info = build_service_info(port, &host_fqdn, &instance_name);
     if let Some(Err(error)) = info.map(|info| mdns.register(info)) {
         warn!(%error, "mDNS re-advertisement register failed");
     }
@@ -306,6 +300,15 @@ pub fn say_goodbye(mdns: ServiceDaemon) {
         thread::sleep(Duration::from_millis(300));
         info!("mDNS goodbye sent");
     }
+}
+
+/// This computer's name, its address in Bonjour, and what the service is
+/// called there.
+pub(crate) fn announced_names() -> (String, String, String) {
+    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
+    let host_fqdn = format!("{host}.local.");
+    let instance_name = format!("{INSTANCE_NAME} ({host})");
+    (host, host_fqdn, instance_name)
 }
 
 fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option<ServiceInfo> {
@@ -333,8 +336,35 @@ fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option
     }
 }
 
-/// This computer's name, as iPads list it.
+/// The longest computer name that is announced, in bytes. The service is
+/// called "EternalMonitor (name)", and a name in DNS holds 63 bytes; this
+/// leaves room for the " (2)" of a second one with the same name.
+const MAX_HOSTNAME: usize = 63 - "EternalMonitor ()".len() - " (2)".len();
+
+/// This computer's name, as iPads list it: cut where a longer one couldn't
+/// be announced. Windows' names have 15 characters at most.
 pub fn hostname() -> Option<String> {
+    full_hostname().map(announceable)
+}
+
+fn announceable(mut name: String) -> String {
+    name.truncate(name.floor_char_boundary(MAX_HOSTNAME));
+    name
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The computer's name in this test.
+    pub(crate) static TEST_HOSTNAME: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// This computer's whole name.
+pub(crate) fn full_hostname() -> Option<String> {
+    #[cfg(test)]
+    if let Some(name) = TEST_HOSTNAME.with_borrow(Clone::clone) {
+        return Some(name);
+    }
     std::env::var("COMPUTERNAME")
         .ok()
         .or_else(|| std::env::var("HOSTNAME").ok())
