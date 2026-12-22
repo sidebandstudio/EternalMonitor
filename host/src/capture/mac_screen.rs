@@ -10,8 +10,8 @@
 //! virtual display's state. While a client is connected (or within the
 //! grace period after it left) the display owner keeps a virtual display
 //! for it and capture follows it; otherwise, or if the virtual display
-//! cannot be made, the main display is mirrored. Mirror mode is the
-//! fallback, not a mode of its own yet.
+//! cannot be made, the main display is mirrored. With no client connected
+//! nothing is captured, so macOS shows no recording sign.
 //!
 //! The display being streamed is where the client's input lands
 //! (`crate::input::mac::sink::InputDisplay`).
@@ -21,11 +21,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
-use objc2_core_graphics::{CGMainDisplayID, CGPreflightScreenCaptureAccess};
+use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID, CGPreflightScreenCaptureAccess};
 use tracing::{info, warn};
 
 use super::recovery::{note_capture_blocked, CaptureBlock, CaptureUnavailable};
-use super::sck::{CaptureFailure, DisplayChoice, Worker, HEARTBEAT_SLICE, LIST_POLL};
+use super::sck::{
+    CaptureFailure, DisplayChoice, StoppedByUser, Worker, HEARTBEAT_SLICE, LIST_POLL,
+};
 use super::FrameSlot;
 use crate::control::SharedControl;
 use crate::display_profile::{profile_for, ClientScreen, ProfileIo, ProfileStore, ProfileView};
@@ -33,8 +35,8 @@ use crate::input::mac::sink::InputDisplay;
 use crate::settings::SettingsFile;
 use crate::supervisor::Publisher;
 use crate::virtual_display::mac::CgVirtualDisplays;
-use crate::virtual_display::owner::DisplayOwner;
-use crate::virtual_display::{LiveClient, SecondScreenStatus, Want};
+use crate::virtual_display::owner::{not_answering, Asked, DisplayOwner, REPLY_TIMEOUT};
+use crate::virtual_display::{DisplayError, LiveClient, SecondScreenStatus, VirtualDisplay, Want};
 
 /// How long, in wall-clock time, a new display may take to appear in
 /// ScreenCaptureKit's list before the main display is mirrored instead
@@ -42,6 +44,9 @@ use crate::virtual_display::{LiveClient, SecondScreenStatus, Want};
 const LIST_WAIT: Duration = Duration::from_secs(4);
 /// How often a display that was not listed is checked again.
 const LIST_RECHECK: Duration = Duration::from_secs(5);
+/// How long capture goes on after the last client left: one that comes right
+/// back finds its picture running.
+const LEFT_FOR: Duration = Duration::from_secs(5);
 
 /// Whether ScreenCaptureKit offers a display. A call can block for many
 /// seconds, so it runs on a [`Worker`], never the capture thread.
@@ -104,6 +109,10 @@ where
 /// Every change of the window's Second screen switch, numbered.
 static SWITCH_REVISION: AtomicU64 = AtomicU64::new(0);
 
+/// The last time the window asked for the display to go.
+#[cfg(feature = "test-hooks")]
+pub static SWITCHED_OFF: AtomicU64 = AtomicU64::new(0);
+
 /// The window's switch changed; returns this change's revision.
 pub fn second_screen_switched() -> u64 {
     SWITCH_REVISION.fetch_add(1, Ordering::SeqCst) + 1
@@ -115,6 +124,8 @@ pub fn second_screen_switched() -> u64 {
 /// so a request that waited while the user switched back on, and a newer
 /// display was made, leaves that display alone.
 pub fn second_screen_switched_off(revision: u64) {
+    #[cfg(feature = "test-hooks")]
+    SWITCHED_OFF.store(revision, Ordering::SeqCst);
     if let Some(Some(owner)) = OWNER.get() {
         switched_off(owner, &SWITCH_REVISION, revision);
     }
@@ -193,6 +204,22 @@ pub(crate) fn put_device(shared: &SharedControl, side: crate::arrangement::Side)
     }
 }
 
+/// The user wants a second screen that couldn't be made tried again.
+pub(crate) fn try_second_screen_again(shared: &SharedControl) {
+    if let Some(Some(owner)) = OWNER.get() {
+        let mut status = shared.mac_second_screen.lock();
+        if let SecondScreenStatus::Unavailable(why) = &*status {
+            *status = SecondScreenStatus::Retrying(why.clone());
+        }
+        owner.try_again();
+    }
+}
+
+/// A new second screen is still being put on its side.
+pub(crate) fn placing_second_screen() -> bool {
+    matches!(OWNER.get(), Some(Some(owner)) if owner.placing())
+}
+
 /// The host is quitting: remove the display rather than leave it to the
 /// process exit.
 pub fn release_at_quit() {
@@ -269,6 +296,26 @@ impl SettingsSource for SettingsOnDisk {
     }
 }
 
+/// Whether a client is there to capture for.
+struct Watched {
+    shared: SharedControl,
+    last: Option<Instant>,
+}
+
+impl Watched {
+    fn new(shared: SharedControl) -> Self {
+        Self { shared, last: None }
+    }
+
+    fn at(&mut self, now: Instant) -> bool {
+        if self.shared.client_connected() {
+            self.last = Some(now);
+        }
+        self.last
+            .is_some_and(|last| now.saturating_duration_since(last) < LEFT_FOR)
+    }
+}
+
 /// Picks the display to capture, every time the capture loop asks.
 pub(crate) struct Targets<'a> {
     shared: SharedControl,
@@ -278,7 +325,15 @@ pub(crate) struct Targets<'a> {
     listing: Worker<bool>,
     /// Stamps the stage's heartbeats while the capture thread waits.
     heartbeat: Box<dyn FnMut() + 'a>,
-    main: u32,
+    /// The main display now: the user can make another one it.
+    main: Box<dyn Fn() -> u32 + 'a>,
+    watched: Watched,
+    /// The owner's answer that is still on its way, and to what.
+    asked: Option<(Want, Asked)>,
+    /// How long a pass waits for an answer while something is captured.
+    patience: Duration,
+    /// What the last pass chose.
+    chosen: Option<u32>,
     /// The display ScreenCaptureKit was last seen to offer.
     listed: Option<u32>,
     /// A display it did not offer, and when to check it again.
@@ -292,9 +347,13 @@ impl<'a> Targets<'a> {
         settings_source: Box<dyn SettingsSource + 'a>,
         lister: Box<dyn ContentLister>,
         heartbeat: Box<dyn FnMut() + 'a>,
-        main: u32,
+        main: impl Fn() -> u32 + 'a,
     ) -> Self {
         Self {
+            watched: Watched::new(shared.clone()),
+            asked: None,
+            patience: HEARTBEAT_SLICE,
+            chosen: None,
             shared,
             owner,
             settings_source,
@@ -303,7 +362,7 @@ impl<'a> Targets<'a> {
                 lister.is_listed(display_id).unwrap_or(false)
             }),
             heartbeat,
-            main,
+            main: Box::new(main),
             listed: None,
             unlisted: None,
         }
@@ -316,15 +375,16 @@ impl<'a> Targets<'a> {
         }
         match &status {
             SecondScreenStatus::Off => info!("Second screen off"),
-            SecondScreenStatus::Mirroring => {
-                info!("No client connected; mirroring the main display until one is")
-            }
+            SecondScreenStatus::Waiting => info!("No client connected; capturing nothing"),
             SecondScreenStatus::Active(id) => info!(id, "Capturing the second-screen display"),
             SecondScreenStatus::NotCapturable(id) => warn!(
                 id,
                 "macOS has not made the second-screen display available to capture; \
                  mirroring the main display and checking again every few seconds"
             ),
+            SecondScreenStatus::Retrying(why) => {
+                info!(%why, "Mirroring the main display until the second screen is tried again")
+            }
             SecondScreenStatus::Unavailable(why) => {
                 warn!(%why, "Second screen unavailable; mirroring the main display")
             }
@@ -390,17 +450,50 @@ impl<'a> Targets<'a> {
         }
     }
 
-    fn choose(&mut self, now: Instant) -> u32 {
+    /// The owner's answer to `want`. Making a display takes seconds, and the
+    /// owner can be at it for another try: while something is captured,
+    /// that goes on, and `None` says the answer is still on its way.
+    fn ask_owner(&mut self, want: Want) -> Option<Result<Option<VirtualDisplay>, DisplayError>> {
+        let capturing = self.chosen.is_some();
+        let (asked, patience) = match self.asked.take() {
+            Some((before, asked)) if before == want && capturing => (asked, Duration::ZERO),
+            _ => (self.owner.ask_for(want.clone()), self.patience),
+        };
+        let patience = if capturing { patience } else { REPLY_TIMEOUT };
+        let deadline = Instant::now() + patience;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some(answer) = asked.answer(left.min(HEARTBEAT_SLICE)) {
+                return Some(answer);
+            }
+            if left.is_zero() {
+                break;
+            }
+            (self.heartbeat)();
+        }
+        if !capturing {
+            return Some(Err(not_answering()));
+        }
+        self.asked = Some((want, asked));
+        None
+    }
+
+    fn choose(&mut self, now: Instant) -> Option<u32> {
         if let Some(settings) = self.settings_source.changed() {
             self.settings = settings;
         }
+        let watched = self.watched.at(now);
         if !self.settings.mac_second_screen {
             // Off: no display of its own, only the main one.
-            if let Err(error) = self.owner.want(Want::off()) {
+            if let Some(Err(error)) = self.ask_owner(Want::off()) {
                 warn!(%error, "The second-screen display did not go away");
             }
             self.set_status(SecondScreenStatus::Off);
-            return self.main;
+            return watched.then(|| (self.main)());
+        }
+        if !watched {
+            self.set_status(SecondScreenStatus::Waiting);
+            return None;
         }
         // The owner reads the live session itself; the device this pass
         // saw is only a hint, which a later session can make stale.
@@ -409,40 +502,42 @@ impl<'a> Targets<'a> {
             grace: Duration::from_secs(self.settings.mac_second_screen_grace_secs.into()),
             device: live_info(&self.shared).map(|info| info.device_id),
         };
-        match self.owner.want(want) {
+        let Some(answer) = self.ask_owner(want) else {
+            return self.chosen;
+        };
+        match answer {
             // Capture never writes profiles: the owner saves a new
             // device's default, and only explicit edits change one.
             Ok(Some(second)) => {
                 if self.capturable(second.id, now) {
                     self.set_status(SecondScreenStatus::Active(second.id));
-                    second.id
-                } else {
-                    self.set_status(SecondScreenStatus::NotCapturable(second.id));
-                    self.main
+                    return Some(second.id);
                 }
+                self.set_status(SecondScreenStatus::NotCapturable(second.id));
             }
-            Ok(None) => {
-                self.set_status(SecondScreenStatus::Mirroring);
-                self.main
+            // The client left, or another took over since this pass looked:
+            // the next one has its display.
+            Ok(None) => self.set_status(SecondScreenStatus::Waiting),
+            Err(DisplayError::Retrying(error)) => {
+                self.set_status(SecondScreenStatus::Retrying(error.to_string()));
             }
-            Err(error) => {
-                self.set_status(SecondScreenStatus::Unavailable(error.to_string()));
-                self.main
-            }
+            Err(error) => self.set_status(SecondScreenStatus::Unavailable(error.to_string())),
         }
+        Some((self.main)())
     }
 }
 
 impl DisplayChoice for Targets<'_> {
-    fn display(&mut self, now: Instant) -> u32 {
-        self.choose(now)
+    fn display(&mut self, now: Instant) -> Option<u32> {
+        self.chosen = self.choose(now);
+        self.chosen
     }
 
     /// The stream could not find a display it was given. For the virtual
     /// display that means mirroring until a later check finds it; it is
     /// never a pipeline failure. For the main display it is.
     fn not_listed(&mut self, display_id: u32, now: Instant) -> bool {
-        if display_id == self.main {
+        if display_id == (self.main)() {
             return false;
         }
         if self.listed == Some(display_id) {
@@ -467,14 +562,23 @@ pub(super) fn run_capture_loop(
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    until_allowed(
+    let publisher = Publisher::new(&shared, generation);
+    publisher.publish(|_| shared.sharing_stopped.store(false, Ordering::SeqCst));
+    let result = until_allowed(
         slot,
-        Publisher::new(&shared, generation),
+        publisher,
         frame_number,
         REFUSED_RETRY,
         || CGPreflightScreenCaptureAccess(),
         |frame_number| capture_this_mac(slot, shared.clone(), generation, frame_number),
-    )
+    );
+    if result
+        .as_ref()
+        .is_err_and(|error| error.is::<StoppedByUser>())
+    {
+        publisher.publish(|_| shared.sharing_stopped.store(true, Ordering::SeqCst));
+    }
+    result
 }
 
 fn until_allowed(
@@ -523,20 +627,29 @@ fn until_allowed(
     }
 }
 
+/// Why this Mac's screen can't be captured just now, when macOS says so: the
+/// screen is locked or shows another user, or no display is on.
+pub(super) fn away() -> Option<CaptureBlock> {
+    if crate::input::mac::cg::screen_locked() {
+        return Some(CaptureBlock::SecureDesktop);
+    }
+    let main = CGMainDisplayID();
+    (main == 0 || CGDisplayIsAsleep(main)).then_some(CaptureBlock::NoDisplay)
+}
+
 fn capture_this_mac(
     slot: &FrameSlot,
     shared: SharedControl,
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let main = CGMainDisplayID();
     let Some(owner) = owner(&shared) else {
         return super::sck::stream::run_capture_loop(
             slot,
-            shared,
+            shared.clone(),
             generation,
             frame_number,
-            &mut Fixed(main),
+            &mut MainOnly(Watched::new(shared)),
         );
     };
     let heartbeat_shared = shared.clone();
@@ -549,17 +662,17 @@ fn capture_this_mac(
         Box::new(move || {
             super::idle_heartbeat(&heartbeat_shared, crate::clock::host_now_us() / 1000)
         }),
-        main,
+        || CGMainDisplayID(),
     );
     super::sck::stream::run_capture_loop(slot, shared, generation, frame_number, &mut targets)
 }
 
 /// The main display, when there is no display owner at all.
-struct Fixed(u32);
+struct MainOnly(Watched);
 
-impl DisplayChoice for Fixed {
-    fn display(&mut self, _now: Instant) -> u32 {
-        self.0
+impl DisplayChoice for MainOnly {
+    fn display(&mut self, now: Instant) -> Option<u32> {
+        self.0.at(now).then(|| CGMainDisplayID())
     }
 
     fn not_listed(&mut self, _display_id: u32, _now: Instant) -> bool {
@@ -575,6 +688,19 @@ pub(crate) mod tests {
     use std::sync::{mpsc, Arc};
 
     pub(crate) const MAIN: u32 = 1;
+
+    impl Targets<'_> {
+        /// Waits for every answer, however busy the machine is.
+        fn patient(mut self) -> Self {
+            self.patience = Duration::from_secs(10);
+            self
+        }
+
+        /// The display a pass with a client chose.
+        pub(crate) fn shown(&mut self, now: Instant) -> u32 {
+            self.display(now).expect("a client is connected")
+        }
+    }
 
     /// Settings held in memory.
     pub(crate) struct MemorySettings {
@@ -709,6 +835,9 @@ pub(crate) mod tests {
             ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
                 self.0.move_to(side)
             }
+            fn side(&mut self) -> Option<crate::arrangement::Side> {
+                self.0.side()
+            }
         }
         let during_create: Box<dyn Fn() + Send> = Box::new(during_create);
         let (owner, view) = spawn_owner(
@@ -759,8 +888,9 @@ pub(crate) mod tests {
             settings,
             Box::new(lister),
             Box::new(|| {}),
-            MAIN,
+            || MAIN,
         )
+        .patient()
     }
 
     /// What the capture loop does with the answers: it starts a stream
@@ -793,19 +923,23 @@ pub(crate) mod tests {
         );
         let now = Instant::now();
         let mut answers = Vec::new();
-        // Startup: no client, so the main display.
+        // Startup: no client, so nothing is captured.
         for _ in 0..3 {
-            answers.push(targets.display(now));
+            assert_eq!(targets.display(now), None);
         }
+        assert_eq!(
+            *shared.mac_second_screen.lock(),
+            SecondScreenStatus::Waiting
+        );
         assert!(ops.try_recv().is_err(), "no display made without a client");
         // The Duo connects, folded. The next pass captures its display,
         // and its default profile is saved, once: later passes find it.
         connect(&shared, 0xd0, (1398, 2034));
-        answers.push(targets.display(now));
+        answers.push(targets.shown(now));
         let written = saved_soon(&profiles);
         for _ in 0..3 {
             std::thread::sleep(Duration::from_millis(10));
-            answers.push(targets.display(now));
+            answers.push(targets.shown(now));
         }
         assert_eq!(on_disk(&profiles), written);
         let Ok(Op::Create(spec)) = ops.try_recv() else {
@@ -817,7 +951,7 @@ pub(crate) mod tests {
         );
         let virtual_id = *answers.last().unwrap();
         assert_ne!(virtual_id, MAIN);
-        assert_eq!(streams_started(&answers), [MAIN, virtual_id]);
+        assert_eq!(streams_started(&answers), [virtual_id]);
         // Made once, its profile saved once, and the generation never
         // changed: no pipeline restart was involved.
         assert!(ops.try_recv().is_err());
@@ -845,7 +979,7 @@ pub(crate) mod tests {
         );
         connect(&shared, 0xd0, (2670, 1878));
         let now = Instant::now();
-        let first = targets.display(now);
+        let first = targets.shown(now);
         // The outer size is saved for this device (the file's time moves).
         std::thread::sleep(Duration::from_millis(20));
         let outer = crate::display_profile::DisplayProfile {
@@ -857,8 +991,8 @@ pub(crate) mod tests {
         assert!(ProfileStore::at(Some(profiles.clone())).remember(0xd0, outer));
         // The owner's view has it within a reload; the next pass applies it.
         until_viewed(&view, 0xd0, outer);
-        let second = targets.display(now);
-        assert_eq!(targets.display(now), second);
+        let second = targets.shown(now);
+        assert_eq!(targets.shown(now), second);
         // The edit stands: nothing wrote the old size back.
         assert_eq!(ProfileStore::at(Some(profiles)).get(0xd0), Some(outer));
         std::fs::remove_dir_all(dir).unwrap();
@@ -885,13 +1019,13 @@ pub(crate) mod tests {
         };
         connect(&shared, 0xd0, (2670, 1878));
         let mut first = targets(&shared, &owner, settings(), FakeLister::listed());
-        let id = first.display(Instant::now());
+        let id = first.shown(Instant::now());
         // The generation ends; none follows for longer than the grace
         // period, while the session stays active.
         drop(first);
         std::thread::sleep(crate::virtual_display::MIN_GRACE + Duration::from_secs(1));
         let mut second = targets(&shared, &owner, settings(), FakeLister::listed());
-        assert_eq!(second.display(Instant::now()), id);
+        assert_eq!(second.shown(Instant::now()), id);
         let made: Vec<_> = ops.try_iter().collect();
         assert!(matches!(made[..], [Op::Create(_)]), "{made:?}");
         drop(second);
@@ -966,7 +1100,7 @@ pub(crate) mod tests {
         connect(&seen, 0x1a, (1668, 2420));
         let mut current = targets(&live, &owner, settings(), FakeLister::listed());
         let mut stale = targets(&seen, &owner, settings(), FakeLister::listed());
-        let first = current.display(Instant::now());
+        let first = current.shown(Instant::now());
         assert_ne!(first, MAIN);
         // 1. B's saved profile is edited to the outer size.
         std::thread::sleep(Duration::from_millis(20));
@@ -982,7 +1116,7 @@ pub(crate) mod tests {
         // 2. A stale A request arrives first: it gets B's display as it is,
         //    and the store is not touched.
         std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(stale.display(Instant::now()), first);
+        assert_eq!(stale.shown(Instant::now()), first);
         assert_eq!(on_disk(&path), edited);
         // 3. B's session ends; an idle pass during grace keeps capturing
         //    the kept display and does not touch the store either.
@@ -993,7 +1127,7 @@ pub(crate) mod tests {
         assert!(!live.client_connected());
         for pass in [&mut current, &mut stale] {
             std::thread::sleep(Duration::from_millis(10));
-            assert_eq!(pass.display(Instant::now()), first);
+            assert_eq!(pass.shown(Instant::now()), first);
         }
         assert_eq!(on_disk(&path), edited);
         assert!(matches!(
@@ -1002,7 +1136,7 @@ pub(crate) mod tests {
         ));
         // 4. B reconnects: its next own pass recreates at the edited size.
         connect(&live, 0xd0, (2670, 1878));
-        let second = current.display(Instant::now());
+        let second = current.shown(Instant::now());
         assert_ne!(second, first);
         let ops: Vec<_> = ops.try_iter().collect();
         assert!(
@@ -1045,10 +1179,11 @@ pub(crate) mod tests {
             Box::new(SettingsOnDisk::at(Some(settings_path.clone()))),
             Box::new(FakeLister::listed()),
             Box::new(|| {}),
-            MAIN,
-        );
+            || MAIN,
+        )
+        .patient();
         connect(&shared, 0xd0, (2670, 1878));
-        let id = targets.display(Instant::now());
+        let id = targets.shown(Instant::now());
         assert_ne!(id, MAIN, "the display made before the edit is captured");
         // The profile was saved, and the user's edit was not overwritten.
         saved_soon(&dir.join("display-profiles.json"));
@@ -1062,7 +1197,7 @@ pub(crate) mod tests {
         );
         // The next pass sees the edit: the display goes, the main display
         // is mirrored.
-        assert_eq!(targets.display(Instant::now()), MAIN);
+        assert_eq!(targets.shown(Instant::now()), MAIN);
         let ops: Vec<_> = ops.try_iter().collect();
         assert!(
             matches!(ops[..], [Op::Create(_), Op::Remove(removed)] if removed == id),
@@ -1090,10 +1225,11 @@ pub(crate) mod tests {
             Box::new(SettingsOnDisk::at(Some(path.clone()))),
             Box::new(FakeLister::listed()),
             Box::new(|| {}),
-            MAIN,
-        );
+            || MAIN,
+        )
+        .patient();
         connect(&shared, 0xd0, (2670, 1878));
-        let id = targets.display(Instant::now());
+        let id = targets.shown(Instant::now());
         assert_ne!(id, MAIN);
         // Another program writes in place and is caught half-way, then
         // leaves invalid JSON: each pass keeps the display and the values.
@@ -1101,7 +1237,7 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(10));
             std::fs::write(&path, broken).unwrap();
             for _ in 0..3 {
-                assert_eq!(targets.display(Instant::now()), id, "{broken:?}");
+                assert_eq!(targets.shown(Instant::now()), id, "{broken:?}");
             }
             assert!(targets.settings.mac_second_screen);
             assert_eq!(targets.settings.mac_second_screen_grace_secs, 30);
@@ -1109,12 +1245,12 @@ pub(crate) mod tests {
         // The next valid write is picked up.
         std::thread::sleep(Duration::from_millis(10));
         write_settings(&path, &valid(90, true));
-        assert_eq!(targets.display(Instant::now()), id);
+        assert_eq!(targets.shown(Instant::now()), id);
         assert_eq!(targets.settings.mac_second_screen_grace_secs, 90);
         assert!(ops.try_iter().all(|op| !matches!(op, Op::Remove(_))));
         std::thread::sleep(Duration::from_millis(10));
         write_settings(&path, &valid(90, false));
-        assert_eq!(targets.display(Instant::now()), MAIN);
+        assert_eq!(targets.shown(Instant::now()), MAIN);
         assert!(matches!(ops.try_recv(), Ok(Op::Remove(removed)) if removed == id));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1175,7 +1311,7 @@ pub(crate) mod tests {
                 assert_eq!((message.width, message.height), (640, 480));
                 shared.input_display.set(9);
                 if captures == 1 {
-                    return Err(CaptureFailure::PermissionDenied.into_error());
+                    return Err(CaptureFailure::PermissionDenied.into_error(None));
                 }
                 Ok(())
             },
@@ -1222,17 +1358,171 @@ pub(crate) mod tests {
             FakeLister::listed(),
         );
         connect(&shared, 0xd0, (2670, 1878));
-        let virtual_id = targets.display(Instant::now());
+        let virtual_id = targets.shown(Instant::now());
         targets.settings_source = Box::new(MemorySettings {
             next: Some(disabled()),
         });
-        assert_eq!(targets.display(Instant::now()), MAIN);
+        assert_eq!(targets.shown(Instant::now()), MAIN);
         let ops: Vec<_> = ops.try_iter().collect();
         assert!(
             matches!(ops[..], [Op::Create(_), Op::Remove(id)] if id == virtual_id),
             "{ops:?}"
         );
     }
+
+    /// A second screen that macOS never gives, taking its time each time:
+    /// the main screen is shown meanwhile, capture goes on, and it isn't
+    /// tried over and over.
+    #[test]
+    fn a_second_screen_that_never_comes_leaves_the_main_screen_running() {
+        let shared = SharedControl::new(0, 15_000_000);
+        connect(&shared, 0xd0, (2670, 1878));
+        let creates = Arc::new(AtomicU32::new(0));
+        let (made, live) = (creates.clone(), shared.clone());
+        let owner = DisplayOwner::spawn(
+            move || Ok(Never(made)),
+            move || live_client(&live, &ProfileView::default()),
+            |_, _| {},
+        )
+        .unwrap();
+        let mut machine = crate::supervisor::Machine::new(1);
+        let mut watchdog = |when: &str| {
+            let now = crate::clock::host_now_us() / 1000;
+            let why = crate::supervisor::wedge_reason_at(&shared, &mut machine, now);
+            assert_eq!(why, None, "{when}");
+        };
+        let beat_shared = shared.clone();
+        let mut targets = Targets::new(
+            shared.clone(),
+            &owner,
+            Box::new(MemorySettings {
+                next: Some(enabled()),
+            }),
+            Box::new(FakeLister::listed()),
+            Box::new(move || {
+                crate::capture::idle_heartbeat(&beat_shared, crate::clock::host_now_us() / 1000)
+            }),
+            || MAIN,
+        );
+        // Nothing is captured yet: this pass waits, and says it is alive.
+        assert_eq!(targets.shown(Instant::now()), MAIN);
+        watchdog("the first try");
+        assert!(matches!(
+            *shared.mac_second_screen.lock(),
+            SecondScreenStatus::Retrying(_)
+        ));
+        // The next try, two seconds later, takes as long, and no pass waits
+        // for it: the main screen's picture goes on.
+        let (start, mut slowest) = (Instant::now(), Duration::ZERO);
+        while start.elapsed() < Never::TAKES + Duration::from_millis(3_500) {
+            let pass = Instant::now();
+            assert_eq!(targets.shown(pass), MAIN);
+            slowest = slowest.max(pass.elapsed());
+            crate::capture::idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(slowest < Duration::from_secs(1), "a pass took {slowest:?}");
+        assert_eq!(creates.load(Ordering::SeqCst), 2);
+    }
+
+    /// macOS makes a display that never comes online.
+    struct Never(Arc<AtomicU32>);
+
+    impl Never {
+        /// Longer than the 3 s of silence that restart a capture.
+        const TAKES: Duration = Duration::from_millis(3_200);
+    }
+
+    impl crate::virtual_display::VirtualDisplayManager for Never {
+        fn create(
+            &mut self,
+            _: &crate::virtual_display::DisplaySpec,
+        ) -> Result<VirtualDisplay, DisplayError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Self::TAKES);
+            Err(DisplayError::NotOnline(9))
+        }
+        fn change_mode(
+            &mut self,
+            _: &VirtualDisplay,
+            _: crate::display_profile::DisplayProfile,
+        ) -> Result<VirtualDisplay, DisplayError> {
+            unreachable!("nothing was made")
+        }
+        fn remove(&mut self, _: &VirtualDisplay) -> Result<(), DisplayError> {
+            Ok(())
+        }
+        fn bounds(&self, _: &VirtualDisplay) -> Option<crate::input::mac::display::DisplayBounds> {
+            None
+        }
+        fn move_to(
+            &mut self,
+            _: crate::arrangement::Side,
+        ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
+            Err(crate::arrangement::NotMoved::NotExtended)
+        }
+        fn side(&mut self) -> Option<crate::arrangement::Side> {
+            None
+        }
+    }
+
+    #[test]
+    fn capture_ends_a_moment_after_the_last_client_left() {
+        for settings in [enabled(), disabled()] {
+            let second_screen = settings.mac_second_screen;
+            let shared = SharedControl::new(0, 15_000_000);
+            let (owner, _ops) = fake_owner(&shared);
+            let mut targets = targets(
+                &shared,
+                &owner,
+                Box::new(MemorySettings {
+                    next: Some(settings),
+                }),
+                FakeLister::listed(),
+            );
+            let now = Instant::now();
+            assert_eq!(targets.display(now), None, "nobody is there");
+            connect(&shared, 0xd0, (2670, 1878));
+            let id = targets.shown(now);
+            assert_eq!(id != MAIN, second_screen);
+            let _ = shared
+                .session
+                .lock()
+                .link_lost(crate::transport::link::LinkId::Udp);
+            assert_eq!(targets.display(now), Some(id), "it may be right back");
+            assert_eq!(targets.display(now + LEFT_FOR), None);
+            // Back: the same display, which was kept for it.
+            connect(&shared, 0xd0, (2670, 1878));
+            assert_eq!(targets.display(now + LEFT_FOR), Some(id));
+        }
+    }
+
+    #[test]
+    fn mirroring_follows_the_main_display() {
+        let shared = SharedControl::new(0, 15_000_000);
+        let (owner, _ops) = fake_owner(&shared);
+        let main = AtomicU32::new(MAIN);
+        let mut targets = Targets::new(
+            shared.clone(),
+            &owner,
+            Box::new(MemorySettings {
+                next: Some(disabled()),
+            }),
+            Box::new(FakeLister::listed()),
+            Box::new(|| {}),
+            || main.load(Ordering::SeqCst),
+        )
+        .patient();
+        connect(&shared, 0xd0, (2670, 1878));
+        assert_eq!(targets.shown(Instant::now()), MAIN);
+        main.store(4, Ordering::SeqCst);
+        assert_eq!(targets.shown(Instant::now()), 4);
+        assert!(
+            !targets.not_listed(4, Instant::now()),
+            "nothing else is left"
+        );
+    }
+
     /// Stop ends capture, and the stopped transport never ends the session,
     /// so no capture pass or grace period would remove the display.
     fn connect_capture_then_stop(
@@ -1249,7 +1539,7 @@ pub(crate) mod tests {
             }),
             FakeLister::listed(),
         );
-        let id = capture.display(Instant::now());
+        let id = capture.shown(Instant::now());
         assert_ne!(id, MAIN);
         assert!(matches!(
             ops.try_iter().collect::<Vec<_>>()[..],
@@ -1331,7 +1621,7 @@ pub(crate) mod tests {
             }),
             FakeLister::listed(),
         );
-        assert_ne!(capture.display(Instant::now()), MAIN);
+        assert_ne!(capture.shown(Instant::now()), MAIN);
         assert!(matches!(
             ops.try_iter().collect::<Vec<_>>()[..],
             [Op::Create(_)]
@@ -1355,7 +1645,7 @@ pub(crate) mod tests {
             }),
             FakeLister::listed(),
         );
-        capture.display(Instant::now())
+        capture.shown(Instant::now())
     }
 
     #[test]
@@ -1469,8 +1759,9 @@ pub(crate) mod tests {
                 beats.lock().push(Instant::now());
                 crate::capture::idle_heartbeat(&beat_shared, crate::clock::host_now_us() / 1000);
             }),
-            MAIN,
+            || MAIN,
         )
+        .patient()
     }
 
     fn longest_gap(start: Instant, beats: &[Instant], end: Instant) -> Duration {
@@ -1500,7 +1791,7 @@ pub(crate) mod tests {
         );
         connect(&shared, 0xd0, (2670, 1878));
         let start = Instant::now();
-        let id = targets.display(start);
+        let id = targets.shown(start);
         assert_ne!(id, MAIN);
         assert_eq!(checks.load(Ordering::SeqCst), 4);
         // Three pauses between answers, well inside the bound.
@@ -1510,7 +1801,7 @@ pub(crate) mod tests {
             SecondScreenStatus::Active(id)
         );
         // Seen once, never asked again.
-        targets.display(Instant::now());
+        targets.shown(Instant::now());
         assert_eq!(checks.load(Ordering::SeqCst), 4);
     }
 
@@ -1528,7 +1819,7 @@ pub(crate) mod tests {
         let mut targets = scripted_targets(&shared, &owner, &lister, beats.clone());
         connect(&shared, 0xd0, (2670, 1878));
         let start = Instant::now();
-        assert_eq!(targets.display(start), MAIN);
+        assert_eq!(targets.shown(start), MAIN);
         let took = start.elapsed();
         assert!(
             took >= LIST_WAIT && took < LIST_WAIT + Duration::from_millis(500),
@@ -1553,7 +1844,7 @@ pub(crate) mod tests {
         // recheck falls due, and later passes do not wait for it.
         for later in [Duration::from_secs(1), LIST_RECHECK, LIST_RECHECK * 2] {
             let pass = Instant::now();
-            assert_eq!(targets.display(start + later), MAIN);
+            assert_eq!(targets.shown(start + later), MAIN);
             assert!(pass.elapsed() < Duration::from_millis(100));
         }
         assert_eq!(lister.checks.load(Ordering::SeqCst), 1);
@@ -1572,7 +1863,7 @@ pub(crate) mod tests {
         connect(&shared, 0xd0, (2670, 1878));
         let start = Instant::now();
         // A bounded wait, asking every LIST_POLL, then the main display.
-        assert_eq!(targets.display(start), MAIN);
+        assert_eq!(targets.shown(start), MAIN);
         assert!(start.elapsed() >= LIST_WAIT);
         // Let a call sent just before the deadline reach the lister.
         std::thread::sleep(Duration::from_millis(50));
@@ -1587,13 +1878,13 @@ pub(crate) mod tests {
         };
         // Until the recheck, capture stays on the main display and nothing
         // is asked.
-        assert_eq!(targets.display(start + Duration::from_secs(1)), MAIN);
+        assert_eq!(targets.shown(start + Duration::from_secs(1)), MAIN);
         assert_eq!(lister.checks.load(Ordering::SeqCst), asked);
         // The recheck asks without waiting; once listed, the next pass
         // moves capture to the same display.
         lister.listed.store(true, Ordering::SeqCst);
         let pass = Instant::now();
-        assert_eq!(targets.display(start + LIST_RECHECK), MAIN);
+        assert_eq!(targets.shown(start + LIST_RECHECK), MAIN);
         assert!(
             pass.elapsed() < Duration::from_millis(100),
             "rechecks do not wait"
@@ -1602,7 +1893,7 @@ pub(crate) mod tests {
         let mut chosen = MAIN;
         while chosen == MAIN && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
-            chosen = targets.display(start + LIST_RECHECK);
+            chosen = targets.shown(start + LIST_RECHECK);
         }
         assert_eq!(chosen, id);
         assert_eq!(lister.checks.load(Ordering::SeqCst), asked + 1);
@@ -1623,11 +1914,11 @@ pub(crate) mod tests {
         );
         connect(&shared, 0xd0, (2670, 1878));
         let now = Instant::now();
-        let id = targets.display(now);
+        let id = targets.shown(now);
         // The stream start reports the display missing: ask again, and get
         // the main display, not a pipeline failure.
         assert!(targets.not_listed(id, now));
-        assert_eq!(targets.display(now), MAIN);
+        assert_eq!(targets.shown(now), MAIN);
         assert_eq!(
             *shared.mac_second_screen.lock(),
             SecondScreenStatus::NotCapturable(id)

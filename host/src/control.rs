@@ -63,6 +63,14 @@ pub struct SharedControl {
     /// macOS: what the second screen is doing, for the GUI and the logs.
     #[cfg(target_os = "macos")]
     pub mac_second_screen: Arc<Mutex<crate::virtual_display::SecondScreenStatus>>,
+    /// macOS: the user stopped sharing the screen in macOS' own menu, so
+    /// streaming is off until they start it again.
+    #[cfg(target_os = "macos")]
+    pub sharing_stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: the user doesn't let the app onto the local network
+    /// (`crate::local_network`).
+    #[cfg(target_os = "macos")]
+    pub local_network_refused: Arc<std::sync::atomic::AtomicBool>,
     /// macOS: stream and control this Mac, as the app does. Without it, as
     /// in every test, there is only the test pattern and the input recorder.
     #[cfg(target_os = "macos")]
@@ -266,6 +274,10 @@ impl SharedControl {
             capture_block: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]
             mac_second_screen: Arc::new(Mutex::new(Default::default())),
+            #[cfg(target_os = "macos")]
+            sharing_stopped: Default::default(),
+            #[cfg(target_os = "macos")]
+            local_network_refused: Default::default(),
             #[cfg(target_os = "macos")]
             this_mac: false,
             #[cfg(target_os = "macos")]

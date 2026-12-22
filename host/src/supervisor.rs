@@ -127,6 +127,8 @@ pub enum StageOutcome {
     /// The transport could not bind the stream port: another program holds
     /// it. Taken after the supervisor's own check found it free.
     PortInUse,
+    /// The user stopped sharing the screen in macOS' own menu.
+    StoppedByUser,
 }
 
 #[derive(Debug)]
@@ -392,6 +394,8 @@ impl Machine {
             StageOutcome::Failed(reason) => self.auto_restart(stage, reason, now),
             // Taken between the check and the bind: check again now.
             StageOutcome::PortInUse => self.wait_for_port(now),
+            // As with Stop in the window: only Start brings it back.
+            StageOutcome::StoppedByUser => self.on_command(&SupervisorCommand::Stop),
         }
     }
 
@@ -1958,6 +1962,28 @@ mod tests {
 
         machine.wait_for_port(t0 + Duration::from_secs(60));
         assert_eq!(machine.on_command(&SupervisorCommand::Start), Effect::Start);
+    }
+
+    /// Stop Sharing in macOS' own menu is a wish: nothing starts the stream
+    /// again but Start, and it doesn't count as a failure.
+    #[test]
+    fn a_stream_the_user_stopped_in_macos_stays_stopped() {
+        let mut machine = Machine::new(1);
+        let t0 = Instant::now();
+        for generation in 1..=STORM_LIMIT as u64 + 1 {
+            assert_eq!(
+                machine.on_stage_exit(generation, Stage::Capture, &StageOutcome::StoppedByUser, t0),
+                Effect::StopPipeline
+            );
+            assert_eq!(machine.state, SupervisorState::Stopped);
+            assert_eq!(machine.on_tick(t0 + Duration::from_secs(60)), Effect::None);
+            assert_eq!(
+                machine.on_command(&SupervisorCommand::RestartIfOn),
+                Effect::None
+            );
+            assert_eq!(machine.on_command(&SupervisorCommand::Start), Effect::Start);
+            machine.note_started(generation + 1);
+        }
     }
 
     #[test]

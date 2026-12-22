@@ -68,6 +68,10 @@ pub enum DisplayError {
     NotOnline(u32),
     /// The display was released but is still online.
     StillOnline(u32),
+    /// macOS took the display away while its device was connected.
+    TakenAway(u32),
+    /// This happened, and the display is made again after a pause.
+    Retrying(Box<DisplayError>),
 }
 
 impl std::fmt::Display for DisplayError {
@@ -80,6 +84,8 @@ impl std::fmt::Display for DisplayError {
             Self::StillOnline(id) => {
                 write!(f, "virtual display {id} is still online after removal")
             }
+            Self::TakenAway(id) => write!(f, "macOS removed virtual display {id}"),
+            Self::Retrying(error) => write!(f, "{error}"),
         }
     }
 }
@@ -102,6 +108,8 @@ pub trait VirtualDisplayManager {
     /// Move this host's display to `side` of the Mac's own screens
     /// ([`crate::arrangement::move_to`]).
     fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved>;
+    /// The side this host's display stands on now.
+    fn side(&mut self) -> Option<Side>;
 }
 
 /// A stable, non-zero serial for a device.
@@ -122,13 +130,31 @@ pub fn display_name(device_name: &str) -> String {
     }
 }
 
+/// How long a new display must stay on its side before it counts as placed,
+/// after each move. macOS can still be arranging the screens when the first
+/// move is done, and puts the display back where it had it.
+const SETTLES: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(5),
+];
+
+/// A new display on its way to the side the user gave its device.
+#[derive(Debug, Default)]
+struct Placing {
+    moves: usize,
+    /// When to look whether it stayed there; at once if never moved.
+    look: Option<Instant>,
+}
+
 /// One second-screen display for the connected client.
 pub struct SecondScreen<M: VirtualDisplayManager> {
     manager: M,
     active: Option<(u64, VirtualDisplay)>,
-    /// The active display was made since [`Self::stand`] last ran: macOS
-    /// chose where it stands.
-    unplaced: bool,
+    /// Set from when the active display was made until it stands where the
+    /// user put it. Afterwards only the user moves it.
+    placing: Option<Placing>,
 }
 
 impl<M: VirtualDisplayManager> SecondScreen<M> {
@@ -136,7 +162,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         Self {
             manager,
             active: None,
-            unplaced: false,
+            placing: None,
         }
     }
 
@@ -170,7 +196,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
                 let display = if display.profile == profile {
                     display
                 } else {
-                    self.unplaced = true;
+                    self.placing = Some(Placing::default());
                     self.manager.change_mode(&display, profile)?
                 };
                 let display = VirtualDisplay {
@@ -188,27 +214,53 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
             profile,
         })?;
         self.active = Some((client.device_id, display));
-        self.unplaced = true;
+        self.placing = Some(Placing::default());
         Ok(display)
+    }
+
+    /// Whether macOS took the active display away.
+    fn taken_away(&self) -> Option<u32> {
+        let display = self.active()?;
+        self.manager.bounds(display).is_none().then_some(display.id)
     }
 
     /// Put a display that was just made on the side the user gave its
     /// device, if they ever moved it. Otherwise it stays where macOS has it.
-    pub fn stand(&mut self, side: Option<Side>) {
-        if !std::mem::take(&mut self.unplaced) {
+    /// Called until it is placed: a move that macOS refuses or undoes while
+    /// the screens settle is made again a few times. Once the display has
+    /// stayed there, it is never moved again without the user.
+    pub fn stand(&mut self, side: Option<Side>, now: Instant) {
+        let Some(placing) = &self.placing else {
+            return;
+        };
+        let (moves, look) = (placing.moves, placing.look);
+        if look.is_some_and(|at| now < at) {
             return;
         }
-        if let Some(Err(error)) = side.map(|side| self.move_to(side)) {
-            tracing::warn!(
-                ?side,
-                ?error,
-                "Could not put the second screen back on its side"
-            );
+        let Some(side) = side else {
+            self.placing = None;
+            return;
+        };
+        let stayed = look.is_some() && self.manager.side() == Some(side);
+        if stayed || moves == SETTLES.len() {
+            if !stayed {
+                tracing::warn!(?side, "Could not put the second screen back on its side");
+            }
+            self.placing = None;
+            return;
         }
+        if let Err(error) = self.move_to(side) {
+            tracing::info!(?side, ?error, "The second screen isn't on its side yet");
+        }
+        self.placing = Some(Placing {
+            moves: moves + 1,
+            look: Some(now + SETTLES[moves]),
+        });
     }
 
     pub fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
         let (_, display) = self.active.as_mut().ok_or(NotMoved::NotExtended)?;
+        self.placing = None;
         let result = self.manager.move_to(side);
         if let Some(bounds) = self.manager.bounds(display) {
             display.bounds = bounds;
@@ -220,6 +272,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
     /// quits. The display is forgotten even if removal fails: there is
     /// nothing more this process can do for it.
     pub fn release(&mut self) -> Result<(), DisplayError> {
+        self.placing = None;
         match self.active.take() {
             Some((_, display)) => self.manager.remove(&display),
             None => Ok(()),
@@ -233,15 +286,19 @@ pub enum SecondScreenStatus {
     /// Second screen is off, or nothing has asked yet.
     #[default]
     Off,
-    /// No client: the main display is mirrored.
-    Mirroring,
+    /// No client is connected, so nothing is captured.
+    Waiting,
     /// Capturing this virtual display.
     Active(u32),
     /// The display exists but ScreenCaptureKit does not offer it yet. The
     /// main display is mirrored meanwhile and the display is kept, so a
     /// later check can switch to it.
     NotCapturable(u32),
-    /// The display could not be made; the main display is mirrored.
+    /// The display could not be made, or macOS took it away. The main display
+    /// is mirrored until the next try.
+    Retrying(String),
+    /// Every try failed; the main display is mirrored until the user asks
+    /// again.
     Unavailable(String),
 }
 
@@ -290,6 +347,28 @@ pub const MIN_GRACE: Duration = Duration::from_secs(5);
 /// held the profiles' lock) the same device's is tried again.
 pub const SAVE_RETRY: Duration = Duration::from_secs(5);
 
+/// The pauses before a display that could not be made, or that macOS took
+/// away, is made again. The Mac's screens can go dark for a moment each
+/// time, so after the last one it is left alone until the user asks again or
+/// the device connects again.
+pub const MAKE_PAUSES: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+/// A display that stood this long was fine: losing it starts the count anew.
+pub const STEADY: Duration = Duration::from_secs(60);
+
+/// What went wrong with the live device's display since it connected.
+#[derive(Debug)]
+struct Failures {
+    device_id: u64,
+    count: usize,
+    last: DisplayError,
+    /// When it is made again; `None` once every try is used up.
+    again: Option<Instant>,
+}
+
 /// When a display goes away. A pipeline restart or a capture retry never
 /// removes it; only these do:
 /// - its client's session has been gone for the grace period, counted from
@@ -300,6 +379,9 @@ pub const SAVE_RETRY: Duration = Duration::from_secs(5);
 /// - the live session's device profile changes size (`SecondScreen::ensure`),
 ///   or another device's session goes live and capture asks for it;
 /// - the host quits (`release`).
+///
+/// A display that can't be made, or that macOS takes away, is made again
+/// after each of the [`MAKE_PAUSES`], and then no more.
 ///
 /// A client that reconnects within the grace period gets the same display,
 /// so its windows stay where they were.
@@ -317,6 +399,9 @@ pub struct Keeper<M: VirtualDisplayManager> {
     unsaved: Option<(u64, DisplayProfile)>,
     /// When each device's first-time save may next be tried.
     next_save: BTreeMap<u64, Instant>,
+    failures: Option<Failures>,
+    /// When the active display was made.
+    made_at: Option<Instant>,
 }
 
 impl<M: VirtualDisplayManager> Keeper<M> {
@@ -328,6 +413,8 @@ impl<M: VirtualDisplayManager> Keeper<M> {
             save_first: Box::new(|_, _| {}),
             unsaved: None,
             next_save: BTreeMap::new(),
+            failures: None,
+            made_at: None,
         }
     }
 
@@ -359,7 +446,107 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         if let Err(error) = self.expire(now) {
             tracing::warn!(%error, "The second-screen display did not go away");
         }
-        want.map(|want| self.answer(want, live))
+        let answer = want.map(|want| self.answer(want, live, now));
+        let active = self.screen.active_for().map(|(device_id, _)| device_id);
+        if let Some(live) = live.filter(|live| active == Some(live.client.device_id)) {
+            self.screen.stand(live.side, now);
+        }
+        answer
+    }
+
+    /// Whether a new display is still being put on its side: until then a
+    /// change of side is macOS' own, not the user's.
+    pub fn placing(&self) -> bool {
+        self.screen.placing.is_some()
+    }
+
+    /// The user wants the second screen tried again.
+    pub fn try_again(&mut self) {
+        self.failures = None;
+    }
+
+    /// Notes that the display for `device_id` failed, and says whether it is
+    /// tried again.
+    fn failed(&mut self, device_id: u64, error: DisplayError, now: Instant) -> DisplayError {
+        let count = self.failures.as_ref().map_or(0, |before| before.count);
+        let again = MAKE_PAUSES.get(count).map(|pause| now + *pause);
+        match again {
+            Some(_) => tracing::warn!(
+                %error,
+                tried = count + 1,
+                pause = ?MAKE_PAUSES[count],
+                "No second screen; mirroring the main display until the next try"
+            ),
+            None => tracing::warn!(
+                %error,
+                tried = count + 1,
+                "No second screen; not trying again until the user asks"
+            ),
+        }
+        self.failures = Some(Failures {
+            device_id,
+            count: count + 1,
+            last: error,
+            again,
+        });
+        self.why_not()
+    }
+
+    /// Why there is no display now.
+    fn why_not(&self) -> DisplayError {
+        let failures = self.failures.as_ref().expect("noted");
+        match failures.again {
+            Some(_) => DisplayError::Retrying(Box::new(failures.last.clone())),
+            None => failures.last.clone(),
+        }
+    }
+
+    /// Makes sure the live device has its display, if it may be made now.
+    fn display_for(&mut self, live: &LiveClient, now: Instant) -> Result<(), DisplayError> {
+        let device_id = live.client.device_id;
+        if self
+            .failures
+            .as_ref()
+            .is_some_and(|f| f.device_id != device_id)
+        {
+            self.failures = None;
+        }
+        if let Some(id) = self.screen.taken_away() {
+            if self.made_at.is_some_and(|at| now - at >= STEADY) {
+                self.failures = None;
+            }
+            // Nothing is online any more; this only lets go of it.
+            let _ = self.screen.release();
+            return Err(self.failed(device_id, DisplayError::TakenAway(id), now));
+        }
+        if self.screen.active().is_none()
+            && self
+                .failures
+                .as_ref()
+                .is_some_and(|failures| failures.again.is_none_or(|at| now < at))
+        {
+            return Err(self.why_not());
+        }
+        let before = self.screen.active().map(|display| display.id);
+        let began = Instant::now();
+        match self
+            .screen
+            .ensure(live.client, &live.device_name, live.saved)
+        {
+            Ok(display) => {
+                if before != Some(display.id) {
+                    self.made_at = Some(now);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // A display that wouldn't change its mode isn't kept half
+                // changed.
+                let _ = self.screen.release();
+                // macOS may have taken seconds; the pause comes after them.
+                Err(self.failed(device_id, error, now + began.elapsed()))
+            }
+        }
     }
 
     /// The display to capture for the live session, or `None` to mirror.
@@ -376,6 +563,7 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         &mut self,
         want: Want,
         live: Option<&LiveClient>,
+        now: Instant,
     ) -> Result<Option<VirtualDisplay>, DisplayError> {
         self.grace = want.grace.max(MIN_GRACE);
         if !want.enabled {
@@ -388,9 +576,8 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         let current = self.screen.active_for();
         match live {
             Some(live) if want.device == Some(live.client.device_id) => {
-                self.screen
-                    .ensure(live.client, &live.device_name, live.saved)?;
-                self.screen.stand(live.side);
+                self.display_for(live, now)?;
+                self.screen.stand(live.side, now);
                 let display = *self.screen.active().expect("just made or kept");
                 self.gone_since = None;
                 if live.saved.is_none() {
@@ -458,7 +645,11 @@ impl<M: VirtualDisplayManager> Keeper<M> {
     pub fn observe(&mut self, session_active: bool, now: Instant) {
         if session_active {
             self.gone_since = None;
-        } else if self.screen.active().is_some() && self.gone_since.is_none() {
+            return;
+        }
+        // The next connection starts afresh.
+        self.failures = None;
+        if self.screen.active().is_some() && self.gone_since.is_none() {
             tracing::info!(grace = ?self.grace, "Second-screen session gone; keeping its display for the grace period");
             self.gone_since = Some(now);
         }
@@ -486,6 +677,7 @@ impl<M: VirtualDisplayManager> Keeper<M> {
 
     pub fn release(&mut self) -> Result<(), DisplayError> {
         self.gone_since = None;
+        self.failures = None;
         self.screen.release()
     }
 }
@@ -633,6 +825,11 @@ pub(crate) mod fake {
 
         fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
             crate::arrangement::move_to(self, side)
+        }
+
+        fn side(&mut self) -> Option<Side> {
+            let (screens, _) = crate::arrangement::Displays::read(self)?;
+            crate::arrangement::side_now(&screens)
         }
     }
 }
@@ -1331,6 +1528,189 @@ mod tests {
         assert_eq!(removals(&keeper), 1);
         assert_eq!(turn(&mut keeper, Some(&duo), off, start), Ok(None));
         assert_eq!(removals(&keeper), 1);
+    }
+
+    fn creates(keeper: &Keeper<FakeDisplays>) -> usize {
+        let ops = &keeper.screen.manager.ops;
+        ops.iter().filter(|op| matches!(op, Op::Create(_))).count()
+    }
+
+    /// Asks every 50 ms for `during`, as capture does, and returns when a
+    /// display was made or tried, in milliseconds.
+    fn ask_for(
+        keeper: &mut Keeper<FakeDisplays>,
+        duo: &LiveClient,
+        start: Instant,
+        during: Duration,
+    ) -> (Vec<u64>, Result<Option<VirtualDisplay>, DisplayError>) {
+        let (mut made, mut last) = (Vec::new(), Ok(None));
+        let mut before = creates(keeper);
+        for ms in (0..during.as_millis() as u64).step_by(50) {
+            let now = start + Duration::from_millis(ms);
+            last = turn(keeper, Some(duo), saw(Some(&duo.client), GRACE), now);
+            if creates(keeper) > before {
+                before = creates(keeper);
+                made.push(ms);
+            }
+        }
+        (made, last)
+    }
+
+    #[test]
+    fn a_display_that_cannot_be_made_is_tried_four_times_and_then_left_alone() {
+        let start = Instant::now();
+        let mut keeper = Keeper::new(FakeDisplays {
+            fail_create: Some(DisplayError::NotOnline(9)),
+            ..Default::default()
+        });
+        let duo = live(client(DUO, (2670, 1878)));
+        let first = turn(
+            &mut keeper,
+            Some(&duo),
+            saw(Some(&duo.client), GRACE),
+            start,
+        );
+        assert_eq!(
+            first,
+            Err(DisplayError::Retrying(Box::new(DisplayError::NotOnline(9))))
+        );
+        let (made, last) = ask_for(&mut keeper, &duo, start, Duration::from_secs(600));
+        let mut waited = 0;
+        for (at, pause) in made.iter().zip([2_000, 5_000, 15_000]) {
+            assert!((pause..pause + 1_000).contains(&(at - waited)), "{made:?}");
+            waited = *at;
+        }
+        assert_eq!(made.len(), 3);
+        assert_eq!(last, Err(DisplayError::NotOnline(9)));
+
+        // Until the user asks again.
+        keeper.try_again();
+        keeper.screen.manager.fail_create = None;
+        let later = start + Duration::from_secs(600);
+        let (made, last) = ask_for(&mut keeper, &duo, later, Duration::from_secs(60));
+        assert_eq!(made, [0]);
+        assert!(matches!(last, Ok(Some(_))));
+    }
+
+    #[test]
+    fn a_new_connection_and_another_device_start_the_tries_afresh() {
+        let start = Instant::now();
+        let mut keeper = Keeper::new(FakeDisplays {
+            fail_create: Some(DisplayError::NotOnline(9)),
+            ..Default::default()
+        });
+        let duo = live(client(DUO, (2670, 1878)));
+        let ipad = live(client(IPAD, (1668, 2420)));
+        let minute = Duration::from_secs(60);
+        assert_eq!(ask_for(&mut keeper, &duo, start, minute).0.len(), 4);
+        keeper.serve(None, None, start + minute);
+        assert_eq!(
+            ask_for(&mut keeper, &duo, start + minute, minute).0.len(),
+            4
+        );
+        assert_eq!(
+            ask_for(&mut keeper, &ipad, start + minute * 2, minute)
+                .0
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_display_macos_took_away_is_made_again_within_the_same_limits() {
+        let start = Instant::now();
+        let mut keeper = Keeper::new(FakeDisplays::default());
+        let duo = live(client(DUO, (2670, 1878)));
+        let want = || saw(Some(&duo.client), GRACE);
+        let mut at = start;
+        // Taken away a second after it is up, again and again.
+        let mut pauses = Vec::new();
+        let gone = loop {
+            let Ok(Some(display)) = turn(&mut keeper, Some(&duo), want(), at) else {
+                panic!("it was made")
+            };
+            at += Duration::from_secs(1);
+            keeper.screen.manager.online.clear();
+            let lost = turn(&mut keeper, Some(&duo), want(), at);
+            let gone = DisplayError::TakenAway(display.id);
+            if lost == Err(gone.clone()) {
+                break gone;
+            }
+            assert_eq!(lost, Err(DisplayError::Retrying(Box::new(gone))));
+            let from = at;
+            while turn(&mut keeper, Some(&duo), want(), at).is_err() {
+                at += Duration::from_millis(100);
+            }
+            pauses.push(at - from);
+        };
+        assert_eq!(pauses, MAKE_PAUSES);
+        at += Duration::from_secs(600);
+        assert_eq!(turn(&mut keeper, Some(&duo), want(), at), Err(gone));
+        assert_eq!(creates(&keeper), 4);
+
+        // One that stood for a while was fine: it gets every try again.
+        keeper.try_again();
+        turn(&mut keeper, Some(&duo), want(), at).unwrap();
+        for _ in 0..6 {
+            at += STEADY;
+            keeper.screen.manager.online.clear();
+            assert!(turn(&mut keeper, Some(&duo), want(), at).is_err());
+            at += MAKE_PAUSES[0];
+            assert!(turn(&mut keeper, Some(&duo), want(), at).is_ok());
+        }
+    }
+
+    /// What macOS does while the screens settle: the display is back where
+    /// it had it, a moment after the move.
+    fn macos_moves_it(keeper: &mut Keeper<FakeDisplays>, side: Side) {
+        keeper.screen.manager.move_to(side).unwrap();
+    }
+
+    #[test]
+    fn a_side_macos_undoes_while_the_screens_settle_is_given_again() {
+        let duo = on(Side::Left, client(DUO, (2670, 1878)));
+        let mut keeper = Keeper::new(FakeDisplays::default());
+        let mut at = Instant::now();
+        turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
+        for settles in &SETTLES[..2] {
+            assert!(keeper.placing());
+            macos_moves_it(&mut keeper, Side::Right);
+            at += *settles;
+            // The owner's own turn is enough; no capture has to run.
+            keeper.serve(Some(&duo), None, at);
+            assert_eq!(side_of(*keeper.screen.active().unwrap()), Some(Side::Left));
+        }
+        at += SETTLES[2];
+        keeper.serve(Some(&duo), None, at);
+        assert!(!keeper.placing(), "it stayed");
+
+        // From here only the user moves it, in System Settings too.
+        macos_moves_it(&mut keeper, Side::Below);
+        for _ in 0..100 {
+            at += Duration::from_secs(1);
+            turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
+        }
+        assert_eq!(keeper.screen.manager.side(), Some(Side::Below));
+    }
+
+    #[test]
+    fn a_side_macos_keeps_refusing_is_given_up() {
+        let duo = on(Side::Left, client(DUO, (2670, 1878)));
+        let mut keeper = Keeper::new(FakeDisplays {
+            refuses_moves: true,
+            ..Default::default()
+        });
+        let mut at = Instant::now();
+        for _ in 0..30 {
+            at += Duration::from_secs(1);
+            turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
+        }
+        assert!(!keeper.placing());
+        // Not even once macOS would take it.
+        keeper.screen.manager.refuses_moves = false;
+        at += Duration::from_secs(1);
+        turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
+        assert_eq!(keeper.screen.manager.side(), Some(Side::Right));
     }
 
     #[test]

@@ -100,8 +100,23 @@ pub enum CaptureFailure {
     /// The system stopped the stream (sleep, a display reconfiguration, the
     /// capture service restarting). Starting again usually works.
     Interrupted(i64),
+    /// The user clicked Stop Sharing in macOS' own menu.
+    StoppedByUser,
     Failed(String),
 }
+
+/// The capture stage ended because the user stopped sharing in macOS' menu:
+/// streaming stops as with Stop in the window.
+#[derive(Debug)]
+pub struct StoppedByUser;
+
+impl std::fmt::Display for StoppedByUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("sharing was stopped in the macOS menu")
+    }
+}
+
+impl std::error::Error for StoppedByUser {}
 
 /// `SCStreamErrorDomain`.
 pub const SC_STREAM_ERROR_DOMAIN: &str = "com.apple.ScreenCaptureKit.SCStreamErrorDomain";
@@ -128,23 +143,42 @@ pub fn classify_error(
         -3814 | -3815 => CaptureFailure::DisplayNotFound(0),
         // ConnectionInvalid, ConnectionInterrupted, SystemStoppedStream.
         -3804 | -3805 | -3821 => CaptureFailure::Interrupted(code),
+        // UserStopped.
+        -3817 => CaptureFailure::StoppedByUser,
         _ => CaptureFailure::Failed(format!("ScreenCaptureKit {code}: {description}")),
     }
 }
 
 impl CaptureFailure {
-    /// The error the capture stage returns. A missing grant becomes a
-    /// blocked state, which the stage retries with backoff and the GUI
-    /// explains; restarting the pipeline cannot grant it.
-    pub fn into_error(self) -> Box<dyn std::error::Error + Send + Sync> {
+    /// The error the capture stage returns. A missing grant, and a pause
+    /// macOS makes (the screen locks or sleeps, another user takes over, the
+    /// displays change), are blocked states: the stage waits and captures
+    /// again by itself, and the GUI says why. `away` is what macOS says about
+    /// the screen now ([`super::mac_screen::away`]): whatever ended capture
+    /// while nobody can see it is no fault either.
+    pub fn into_error(
+        self,
+        away: Option<CaptureBlock>,
+    ) -> Box<dyn std::error::Error + Send + Sync> {
+        let paused = |block, detail| Box::new(CaptureUnavailable { block, detail });
         match self {
-            Self::PermissionDenied => Box::new(CaptureUnavailable {
-                block: CaptureBlock::ScreenRecordingDenied,
-                detail: "Screen Recording is not allowed for EternalMonitor".into(),
-            }),
-            Self::DisplayNotFound(id) => format!("display {id} is not available to capture").into(),
-            Self::Interrupted(code) => format!("the system stopped screen capture ({code})").into(),
-            Self::Failed(why) => why.into(),
+            Self::StoppedByUser => Box::new(StoppedByUser),
+            Self::PermissionDenied => paused(
+                CaptureBlock::ScreenRecordingDenied,
+                "Screen Recording is not allowed for EternalMonitor".into(),
+            ),
+            Self::DisplayNotFound(id) => paused(
+                away.unwrap_or(CaptureBlock::DisplayChanging),
+                format!("display {id} is not available to capture"),
+            ),
+            Self::Interrupted(code) => paused(
+                away.unwrap_or(CaptureBlock::DisplayChanging),
+                format!("the system stopped screen capture ({code})"),
+            ),
+            Self::Failed(why) => match away {
+                Some(block) => paused(block, why),
+                None => why.into(),
+            },
         }
     }
 }
@@ -219,7 +253,8 @@ impl SparsePacing {
 
 /// Which display to capture, asked on every pass of the capture loop.
 pub trait DisplayChoice {
-    fn display(&mut self, now: Instant) -> u32;
+    /// `None` while there is nobody to capture for.
+    fn display(&mut self, now: Instant) -> Option<u32>;
     /// ScreenCaptureKit does not offer `display_id`. Returns whether to
     /// ask again (another display may be chosen) instead of failing.
     fn not_listed(&mut self, display_id: u32, now: Instant) -> bool;
@@ -335,7 +370,8 @@ pub(crate) fn find_bounded<T: Send + 'static>(
 }
 
 /// The display a stream starts on, and ScreenCaptureKit's description of
-/// it. A display that is not found in time is handed back to `choice`,
+/// it, once there is someone to capture for; `None` if `stopping` says so
+/// first. A display that is not found in time is handed back to `choice`,
 /// which picks another (the main display) or gives up; giving up fails
 /// the stage, after heartbeats all the way.
 pub(crate) fn resolve_start<T: Send + 'static>(
@@ -343,11 +379,19 @@ pub(crate) fn resolve_start<T: Send + 'static>(
     worker: &mut Worker<Snapshot<T>>,
     limit: Duration,
     heartbeat: &mut dyn FnMut(),
-) -> Result<(u32, T), CaptureFailure> {
+    stopping: &dyn Fn() -> bool,
+) -> Result<Option<(u32, T)>, CaptureFailure> {
     loop {
-        let display_id = choice.display(Instant::now());
+        if stopping() {
+            return Ok(None);
+        }
+        let Some(display_id) = choice.display(Instant::now()) else {
+            heartbeat();
+            std::thread::sleep(HEARTBEAT_SLICE);
+            continue;
+        };
         match find_bounded(worker, display_id, limit, heartbeat) {
-            Lookup::Found(display) => return Ok((display_id, display)),
+            Lookup::Found(display) => return Ok(Some((display_id, display))),
             Lookup::Missing | Lookup::Failed(CaptureFailure::DisplayNotFound(_)) => {
                 if !choice.not_listed(display_id, Instant::now()) {
                     return Err(CaptureFailure::DisplayNotFound(display_id));
@@ -752,7 +796,7 @@ mod tests {
             classify_error(SC_STREAM_ERROR_DOMAIN, -3801, "", true),
             CaptureFailure::PermissionDenied
         );
-        let error = CaptureFailure::PermissionDenied.into_error();
+        let error = CaptureFailure::PermissionDenied.into_error(None);
         let blocked = error
             .downcast_ref::<CaptureUnavailable>()
             .expect("a blocked state, retried by the stage");
@@ -760,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn other_errors_map_to_restartable_failures() {
+    fn a_pause_macos_makes_is_waited_out_and_a_fault_restarts() {
         assert_eq!(
             classify_error(SC_STREAM_ERROR_DOMAIN, -3815, "", true),
             CaptureFailure::DisplayNotFound(0)
@@ -782,17 +826,35 @@ mod tests {
             classify_error("NSCocoaErrorDomain", 4, "x", true),
             CaptureFailure::Failed(_)
         ));
-        for failure in [
-            CaptureFailure::DisplayNotFound(9),
-            CaptureFailure::Interrupted(-3821),
-            CaptureFailure::Failed("x".into()),
-        ] {
-            // Not a blocked state: the supervisor restarts the pipeline,
-            // which falls back to mirroring if the display is gone.
-            assert!(failure
-                .into_error()
+        let block = |failure: CaptureFailure, away| {
+            let error = failure.into_error(away);
+            error
                 .downcast_ref::<CaptureUnavailable>()
-                .is_none());
+                .map(|paused| paused.block)
+        };
+        use CaptureBlock::{DisplayChanging, NoDisplay, SecureDesktop};
+        // ConnectionInvalid, ConnectionInterrupted, NoDisplayList,
+        // NoCaptureSource and SystemStoppedStream, as macOS sends them when
+        // the screen locks, sleeps or shows another user.
+        for code in [-3804, -3805, -3814, -3815, -3821] {
+            let failure = classify_error(SC_STREAM_ERROR_DOMAIN, code, "", true);
+            assert_eq!(block(failure.clone(), None), Some(DisplayChanging));
+            for away in [SecureDesktop, NoDisplay] {
+                assert_eq!(block(failure.clone(), Some(away)), Some(away), "{code}");
+            }
+        }
+        // Anything else is a fault, unless nobody can see the screen anyway.
+        let fault = || CaptureFailure::Failed("x".into());
+        assert_eq!(block(fault(), None), None);
+        assert_eq!(block(fault(), Some(SecureDesktop)), Some(SecureDesktop));
+    }
+
+    #[test]
+    fn stop_sharing_in_the_macos_menu_is_a_wish_and_never_waited_out() {
+        let failure = classify_error(SC_STREAM_ERROR_DOMAIN, -3817, "", true);
+        assert_eq!(failure, CaptureFailure::StoppedByUser);
+        for away in [None, Some(CaptureBlock::SecureDesktop)] {
+            assert!(failure.clone().into_error(away).is::<StoppedByUser>());
         }
     }
 
@@ -1005,12 +1067,8 @@ mod tests {
     }
 
     impl DisplayChoice for PreferVirtual {
-        fn display(&mut self, _now: Instant) -> u32 {
-            if self.unlisted {
-                MAIN
-            } else {
-                VIRTUAL
-            }
+        fn display(&mut self, _now: Instant) -> Option<u32> {
+            Some(if self.unlisted { MAIN } else { VIRTUAL })
         }
         fn not_listed(&mut self, display_id: u32, _now: Instant) -> bool {
             self.unlisted = true;
@@ -1045,7 +1103,9 @@ mod tests {
                 last = now;
                 crate::capture::idle_heartbeat(shared, crate::clock::host_now_us() / 1000);
             },
-        );
+            &|| false,
+        )
+        .map(|started| started.expect("it never stops"));
         let end = Instant::now();
         (result, end - start, gap.max(end - last))
     }
@@ -1106,6 +1166,35 @@ mod tests {
             Worker::spawn("test-denied", |_| Err(CaptureFailure::PermissionDenied));
         let (result, _, _) = timed_start(&mut worker, &shared);
         assert_eq!(result, Err(CaptureFailure::PermissionDenied));
+    }
+
+    #[test]
+    fn with_nobody_to_capture_for_nothing_starts_until_someone_comes_or_it_stops() {
+        /// Someone comes at the third look.
+        struct Later(u32);
+        impl DisplayChoice for Later {
+            fn display(&mut self, _now: Instant) -> Option<u32> {
+                self.0 += 1;
+                (self.0 >= 3).then_some(MAIN)
+            }
+            fn not_listed(&mut self, _: u32, _: Instant) -> bool {
+                false
+            }
+        }
+        let mut worker = slow_content(Duration::ZERO, &[MAIN]);
+        let mut beats = 0;
+        let mut start = |stopping: &dyn Fn() -> bool| {
+            resolve_start(
+                &mut Later(0),
+                &mut worker,
+                STARTUP_WAIT,
+                &mut || beats += 1,
+                stopping,
+            )
+        };
+        assert_eq!(start(&|| false), Ok(Some((MAIN, ()))));
+        assert_eq!(start(&|| true), Ok(None));
+        assert!(beats >= 2, "it stays alive while it waits");
     }
 
     #[test]

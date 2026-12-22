@@ -469,6 +469,9 @@ pub fn refresh(shared: &crate::control::SharedControl) {
                 let moves = shared.desk.moves();
                 if let Some((screens, _)) = Now.read() {
                     let ipad = ipad_on_it(&shared);
+                    // Until it stands where the user put it, macOS moves it.
+                    #[cfg(target_os = "macos")]
+                    let ipad = ipad.filter(|_| !crate::capture::placing_second_screen());
                     shared.desk.seen(moves, screens, ipad);
                 }
                 READING.store(false, Ordering::SeqCst);

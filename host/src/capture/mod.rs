@@ -28,7 +28,12 @@ mod mac_message;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_screen;
 #[cfg(target_os = "macos")]
-pub(crate) use mac_screen::{device_on_second_screen, put_device};
+#[cfg(feature = "test-hooks")]
+pub use mac_screen::SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF;
+#[cfg(target_os = "macos")]
+pub(crate) use mac_screen::{
+    device_on_second_screen, placing_second_screen, put_device, try_second_screen_again,
+};
 #[cfg(target_os = "macos")]
 pub use mac_screen::{
     release_at_quit as release_second_screen_at_quit, second_screen_switched,
@@ -1553,6 +1558,10 @@ pub fn run_capture_stage(
         },
         |delay| {
             wait_while_blocked(&shared, generation, delay, || {
+                #[cfg(target_os = "macos")]
+                if shared.this_mac {
+                    return mac_screen::away().is_none();
+                }
                 listing::any_attached(&shared)
             })
         },
@@ -1670,7 +1679,13 @@ fn wait_while_blocked_on(
         if at >= next_look {
             next_look = at + DISPLAY_LOOK;
             let block = *shared.capture_block.lock();
-            if block == Some(recovery::CaptureBlock::NoDisplay) && display_back() {
+            let ends = match block {
+                Some(recovery::CaptureBlock::NoDisplay) => true,
+                // Only macOS says when its screen is unlocked.
+                Some(recovery::CaptureBlock::SecureDesktop) => cfg!(target_os = "macos"),
+                _ => false,
+            };
+            if ends && display_back() {
                 return true;
             }
         }
@@ -3078,8 +3093,19 @@ mod tests {
         // Looks at 250, 500 and 750 ms: back at the first look after 600.
         assert_eq!(elapsed.get(), Duration::from_millis(750));
         assert_eq!(looks.get(), 3);
+        // An unlocked Mac is noticed as soon.
+        #[cfg(target_os = "macos")]
+        {
+            *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+            elapsed.set(Duration::ZERO);
+            let limit = Duration::from_secs(5);
+            assert!(wait_while_blocked_on(
+                &shared, generation, limit, back, now, sleep
+            ));
+            assert_eq!(elapsed.get(), Duration::from_millis(750));
+        }
         // Other blocked states clear by the user's hand; nothing is polled.
-        *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+        *shared.capture_block.lock() = Some(recovery::CaptureBlock::TooManyCaptureApps);
         elapsed.set(Duration::ZERO);
         looks.set(0);
         assert!(wait_while_blocked_on(

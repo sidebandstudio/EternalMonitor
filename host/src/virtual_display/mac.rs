@@ -282,6 +282,11 @@ impl VirtualDisplayManager for CgVirtualDisplays {
     fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
         crate::arrangement::move_to(&mut crate::arrangement::Mac, side)
     }
+
+    fn side(&mut self) -> Option<Side> {
+        let (screens, _) = crate::arrangement::Displays::read(&mut crate::arrangement::Mac)?;
+        crate::arrangement::side_now(&screens)
+    }
 }
 
 #[cfg(test)]

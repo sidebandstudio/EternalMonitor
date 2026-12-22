@@ -7,7 +7,6 @@
 //! tested there. The real stream runs in the signed app.
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -358,9 +357,10 @@ fn publish_geometry(
 }
 
 /// Captures the chosen display into `slot` until the generation stops, or
-/// the stream fails (returned as the stage's error: a missing grant is a
-/// blocked state, anything else restarts the pipeline). When the choice
-/// changes, the stream moves to the new display within this generation.
+/// the stream fails (returned as the stage's error, see
+/// [`CaptureFailure::into_error`]). When the choice changes, the stream moves
+/// to the new display within this generation. With nobody to capture for
+/// there is no stream at all.
 pub fn run_capture_loop(
     slot: &FrameSlot,
     shared: SharedControl,
@@ -376,10 +376,20 @@ pub fn run_capture_loop(
     let keep_alive_shared = shared.clone();
     let mut keep_alive =
         move || idle_heartbeat(&keep_alive_shared, crate::clock::host_now_us() / 1000);
+    let stopping = || crate::capture::stopping(&shared, generation);
+    let error = |failure: CaptureFailure| failure.into_error(crate::capture::mac_screen::away());
     'stream: loop {
-        let (display_id, display) =
-            resolve_start(choice, &mut content, STARTUP_WAIT, &mut keep_alive)
-                .map_err(CaptureFailure::into_error)?;
+        let started = resolve_start(
+            choice,
+            &mut content,
+            STARTUP_WAIT,
+            &mut keep_alive,
+            &stopping,
+        );
+        let Some((display_id, display)) = started.map_err(error)? else {
+            info!("Capture loop stopping before it captured anything");
+            return Ok(());
+        };
         let (mut bounds, pixels) = display_geometry(display_id);
         let settings = StreamSettings::new(display_id, pixels, shared.effective_fps());
         let stream = match ScreenStream::start(settings, &display.0, &mut keep_alive) {
@@ -389,7 +399,7 @@ pub fn run_capture_loop(
             {
                 continue 'stream;
             }
-            Err(failure) => return Err(failure.into_error()),
+            Err(failure) => return Err(error(failure)),
         };
         info!(?settings, ?bounds, "ScreenCaptureKit capture started");
         publish_geometry(publisher, display_id, bounds, pixels);
@@ -415,9 +425,7 @@ pub fn run_capture_loop(
             });
         };
         loop {
-            if !shared.running.load(Ordering::SeqCst)
-                || !crate::supervisor::generation_is_current(generation)
-            {
+            if stopping() {
                 info!("Capture loop stopping (stop requested or generation superseded)");
                 return Ok(());
             }
@@ -426,12 +434,13 @@ pub fn run_capture_loop(
                 continue 'stream;
             }
             let chosen = choice.display(Instant::now());
-            if chosen != display_id {
-                info!(
-                    from = display_id,
-                    to = chosen,
-                    "Moving capture to another display"
-                );
+            if chosen != Some(display_id) {
+                match chosen {
+                    Some(to) => {
+                        info!(from = display_id, to, "Moving capture to another display")
+                    }
+                    None => info!("Nobody is connected; ScreenCaptureKit capture stops"),
+                }
                 continue 'stream;
             }
             heartbeat(&shared.hb_capture_loop_ms);
@@ -450,7 +459,7 @@ pub fn run_capture_loop(
             match next_step(stream.deliveries(), wait.is_zero()) {
                 Step::Fail(failure) => {
                     warn!(?failure, "ScreenCaptureKit stopped the stream");
-                    return Err(failure.into_error());
+                    return Err(error(failure));
                 }
                 Step::Resend => {
                     if let Some(surface) = cached.clone() {
@@ -493,7 +502,7 @@ pub fn run_capture_loop(
                 }
                 Some(Delivery::Stopped(failure)) => {
                     warn!(?failure, "ScreenCaptureKit stopped the stream");
-                    return Err(failure.into_error());
+                    return Err(error(failure));
                 }
                 None => {}
             }

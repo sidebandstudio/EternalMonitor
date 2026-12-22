@@ -7,6 +7,7 @@
 //! turns out to need a restartable helper process to own displays, the same
 //! requests go over a pipe to it instead of a channel to this thread.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use crate::arrangement::{Desk, NotMoved};
 use crate::display_profile::DisplayProfile;
 
 /// Covers a recreation: removal (2 s) and creation (3 s) with margin.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the thread sleeps when there are no displays at all.
 const IDLE_WAKE: Duration = Duration::from_secs(60);
 /// How often the thread observes the session state.
@@ -37,10 +38,35 @@ enum Request {
     },
     /// The user moved the device on the desk.
     Arrange { desk: Arc<Desk> },
+    /// The user asked for the second screen again.
+    TryAgain,
 }
 
 pub struct DisplayOwner {
     requests: mpsc::Sender<Request>,
+    placing: Arc<AtomicBool>,
+}
+
+/// The owner's answer to a [`Want`], on its way.
+pub struct Asked(mpsc::Receiver<Result<Option<VirtualDisplay>, DisplayError>>);
+
+impl Asked {
+    /// The answer, waiting up to `timeout` for it: making a display takes
+    /// seconds.
+    pub fn answer(
+        &self,
+        timeout: Duration,
+    ) -> Option<Result<Option<VirtualDisplay>, DisplayError>> {
+        match self.0.recv_timeout(timeout) {
+            Ok(answer) => Some(answer),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Err(not_answering())),
+        }
+    }
+}
+
+pub(crate) fn not_answering() -> DisplayError {
+    DisplayError::CreateFailed("the display owner is not answering".into())
 }
 
 impl DisplayOwner {
@@ -74,6 +100,8 @@ impl DisplayOwner {
         F: FnOnce() -> Result<M, DisplayError> + Send + 'static,
     {
         let (requests, incoming) = mpsc::channel();
+        let placing = Arc::new(AtomicBool::new(false));
+        let now_placing = Arc::clone(&placing);
         std::thread::Builder::new()
             .name("display-owner".into())
             .spawn(move || {
@@ -126,6 +154,11 @@ impl DisplayOwner {
                         Some(Request::Arrange { desk }) => {
                             arrange(&desk, keeper.as_mut().ok(), session.as_ref(), &mut live);
                         }
+                        Some(Request::TryAgain) => {
+                            if let Ok(keeper) = &mut keeper {
+                                keeper.try_again();
+                            }
+                        }
                         Some(Request::Release { reply }) => {
                             let result = match &mut keeper {
                                 Ok(keeper) => keeper.release(),
@@ -141,6 +174,7 @@ impl DisplayOwner {
                     }
                     // Answered first: no reply waits for the store.
                     if let Ok(keeper) = &mut keeper {
+                        now_placing.store(keeper.placing(), Ordering::SeqCst);
                         keeper.save_first_profile(session.as_ref(), Instant::now());
                     }
                 }
@@ -148,7 +182,7 @@ impl DisplayOwner {
                     let _ = keeper.release();
                 }
             })?;
-        Ok(Self { requests })
+        Ok(Self { requests, placing })
     }
 
     fn ask<T>(
@@ -156,13 +190,35 @@ impl DisplayOwner {
         request: impl FnOnce(mpsc::Sender<Result<T, DisplayError>>) -> Request,
     ) -> Result<T, DisplayError> {
         let (reply, answer) = mpsc::channel();
-        let gone = || DisplayError::CreateFailed("the display owner is not answering".into());
-        self.requests.send(request(reply)).map_err(|_| gone())?;
-        answer.recv_timeout(REPLY_TIMEOUT).map_err(|_| gone())?
+        self.requests
+            .send(request(reply))
+            .map_err(|_| not_answering())?;
+        answer
+            .recv_timeout(REPLY_TIMEOUT)
+            .map_err(|_| not_answering())?
     }
 
-    /// The display to capture now, for the live session (see
-    /// `Keeper::serve`); `None` to mirror.
+    /// Asks for the display to capture now, for the live session (see
+    /// `Keeper::serve`); `None` to mirror. Returns at once.
+    pub fn ask_for(&self, want: Want) -> Asked {
+        let (reply, answer) = mpsc::channel();
+        // A dead owner drops `reply`, which the answer then says.
+        let _ = self.requests.send(Request::Want { want, reply });
+        Asked(answer)
+    }
+
+    /// The user wants a second screen that couldn't be made tried again.
+    pub fn try_again(&self) {
+        let _ = self.requests.send(Request::TryAgain);
+    }
+
+    /// A new display is still being put on its side.
+    pub fn placing(&self) -> bool {
+        self.placing.load(Ordering::SeqCst)
+    }
+
+    /// [`Self::ask_for`], answered.
+    #[cfg(test)]
     pub fn want(&self, want: Want) -> Result<Option<VirtualDisplay>, DisplayError> {
         self.ask(|reply| Request::Want { want, reply })
     }
@@ -283,6 +339,9 @@ mod tests {
             side: crate::arrangement::Side,
         ) -> Result<Vec<crate::arrangement::Screen>, NotMoved> {
             self.0.move_to(side)
+        }
+        fn side(&mut self) -> Option<crate::arrangement::Side> {
+            self.0.side()
         }
     }
 
