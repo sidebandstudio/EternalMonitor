@@ -501,6 +501,14 @@ pub fn home_addresses() -> Vec<Ipv4Addr> {
     HOME.get()
 }
 
+/// [`home_addresses`], listed now: for a thread that may wait for it.
+#[cfg(target_os = "macos")]
+pub(crate) fn home_addresses_now() -> Vec<Ipv4Addr> {
+    listed_home()
+        .map(|adapters| home_addresses_of(&adapters))
+        .unwrap_or_default()
+}
+
 /// Debug builds only: the home network addresses of a fresh listing, if
 /// there is one, without starting a listing as [`home_addresses`] does.
 #[cfg(debug_assertions)]
@@ -630,6 +638,10 @@ pub fn log_addresses() {
 /// Debug builds only: the adapters a GUI test has the hint read.
 #[cfg(debug_assertions)]
 static TEST_ADAPTERS: Mutex<Option<Vec<Adapter>>> = Mutex::new(None);
+
+/// Held by the tests that set them.
+#[cfg(test)]
+pub(crate) static TEST_ADAPTERS_IN_USE: Mutex<()> = Mutex::new(());
 
 /// Debug builds only: has the Address row's hint and the home network
 /// addresses read `adapters` instead of the PC's, until called with `None`.
@@ -830,6 +842,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_chosen_network_that_is_not_connected_listens_on_this_pc_only() {
+        let _in_use = TEST_ADAPTERS_IN_USE.lock();
         set_test_adapters(Some(vec![
             named("Wi-Fi", Kind::Wifi, [192, 168, 1, 20]),
             named("Loopback", Kind::Virtual, [127, 0, 0, 1]),
