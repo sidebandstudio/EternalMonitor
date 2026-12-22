@@ -11,6 +11,8 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertEqual(ManualAddress("[fe80::1]:9999", port: "9876"), .ready(host: "fe80::1", port: 9999))
         XCTAssertEqual(ManualAddress("::1:9876", port: "2345"), .ready(host: "::1:9876", port: 2345))
         XCTAssertEqual(ManualAddress("[::1]", port: "9876"), .ready(host: "::1", port: 9876))
+        XCTAssertEqual(ManualAddress("studio.local: 9888", port: "9876"), .ready(host: "studio.local", port: 9888))
+        XCTAssertEqual(ManualAddress("studio.local:", port: "9888"), .ready(host: "studio.local", port: 9888))
     }
 
     func testPairingCodeWithSpacesStillGetsTheSpecificExplanation() {
@@ -23,10 +25,13 @@ final class ConnectionHelpTests: XCTestCase {
     }
 
     func testBadInputsCannotBeDialed() {
-        for bad in ["0", "-1", "+100", "65536", "12a", ""] {
-            XCTAssertEqual(ManualAddress("studio:\(bad)", port: "9876"), .invalidPort)
+        for bad in ["0", "-1", "+100", "65536", "12a", "98 76"] {
+            // Changing the Port field can't fix the first one.
+            XCTAssertEqual(ManualAddress("studio:\(bad)", port: "9876"), .invalidPastedPort)
             XCTAssertEqual(ManualAddress("studio", port: bad), .invalidPort)
         }
+        XCTAssertEqual(ManualAddress("studio", port: ""), .invalidPort)
+        XCTAssertEqual(ManualAddress("studio:", port: ""), .invalidPort)
         for bad in ["[::1", "[]", ":123", "[::1]x", "host:9876:9876", "192.168.1.12:9876:9876", "http://studio", "a b"] {
             XCTAssertEqual(ManualAddress(bad, port: "9876"), .invalidAddress, bad)
         }
@@ -47,6 +52,17 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: nil))
         watch.couldNotSearch()
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
+    }
+
+    func testAPCThatLeftTheListIsNotCalledVisible() {
+        let host = "192.168.1.20"
+        let local = MovedPC.Route(interface: "en0", direct: true, address: "192.168.1.7", netmask: "255.255.255.0")
+        let path = MovedPC.Path(kind: "wifi", route: local)
+        var watch = PCReturn(name: nil, host: host, port: 9876)
+        _ = watch.heard([DiscoveredHost(name: "EternalMonitor (Test PC)", address: host, port: 9876)])
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path), .visible)
+        _ = watch.heard([])
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path))
     }
 
     func testFeedbackIncludesOnlyTheStructuredSummaryForProblems() {

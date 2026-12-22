@@ -191,7 +191,7 @@ struct UpdateSettingsSection: View {
             .accessibilityIdentifier("settings.checkForUpdates")
             if updates.distribution == .appStore {
                 Button { UIApplication.shared.open(Distribution.appStoreURL) } label: {
-                    label("Open App Store", "arrow.up.forward.app")
+                    label(L("Open App Store"), "arrow.up.forward.app")
                 }
                 .accessibilityHint("Opens EternalMonitor in the App Store to check for iPad updates")
                 .accessibilityIdentifier("settings.openAppStore")

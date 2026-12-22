@@ -790,7 +790,7 @@ impl AnalyzerApp {
             ui,
             Tone::Secondary,
             Some(Icon::Activity),
-            "Check connection",
+            tr("Check connection"),
         )
         .clicked()
         {

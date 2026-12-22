@@ -210,6 +210,7 @@ struct ConnectView: View {
                     .appLanguage()
             }
             .feedbackSheet($feedbackRequest)
+            .onChange(of: showQRScanner) { _, shown in connectionManager.choosingPC = shown }
             .sheet(isPresented: $showQRScanner) {
                 QRScannerView(
                     onScan: { value in
@@ -350,6 +351,15 @@ struct ConnectView: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
+    /// Two buttons in a row, or one under the other when large text needs it.
+    private func besideOrBelow<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        let buttons = buttons()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { buttons }
+            VStack(alignment: .leading, spacing: 10) { buttons }
+        }
+    }
+
     private func problemBanner(_ problem: ConnectionProblem) -> some View {
         let help = connectionManager.connectionHelp
         let title = problem == .usbFailed ? problem.title : help?.title ?? problem.title
@@ -370,8 +380,8 @@ struct ConnectView: View {
                     .foregroundStyle(Theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("connect.problemDetail")
-                if connectionManager.watchingForPC && help != .otherNetwork {
-                    Text(verbatim: help == .offline || help == .pathUnavailable
+                if connectionManager.watchingForPC {
+                    Text(verbatim: help == .offline || help == .pathUnavailable || help == .otherNetwork
                          ? "This iPad will retry when it finds your paired PC on the network."
                          : "This iPad will reconnect when your paired PC responds.")
                         .font(.app(14, .medium, relativeTo: .callout))
@@ -380,11 +390,16 @@ struct ConnectView: View {
                         .accessibilityIdentifier("connect.problemWaiting")
                 }
                 if help == .otherNetwork {
-                    Button { focusedField = nil; showQRScanner = true } label: {
-                        Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                    besideOrBelow {
+                        Button { focusedField = nil; showQRScanner = true } label: {
+                            Label(L("Scan QR code"), systemImage: "qrcode.viewfinder")
+                        }
+                        .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
+                        .accessibilityIdentifier("connect.recoveryQR")
+                        Button { connectionManager.retry() } label: { Text(verbatim: "Try again") }
+                            .buttonStyle(PillButtonStyle())
+                            .accessibilityIdentifier("connect.retry")
                     }
-                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                    .accessibilityIdentifier("connect.recoveryQR")
                     .padding(.top, 4)
                 } else if !problem.actions.isEmpty {
                     HStack(spacing: 10) {
@@ -515,7 +530,7 @@ struct ConnectView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("The address and Port field have different ports. Which one should we use?")
                         .font(.app(14, relativeTo: .callout))
-                    HStack {
+                    besideOrBelow {
                         Button("Use \(pasted.formatted(.number.grouping(.never)))") { useAddress(host, pasted) }
                             .buttonStyle(PillButtonStyle())
                         Button("Keep \(current.formatted(.number.grouping(.never)))") { useAddress(host, current) }
@@ -525,6 +540,10 @@ struct ConnectView: View {
                 .accessibilityIdentifier("connect.portChoice")
             } else if address == .invalidAddress {
                 Text("Enter just the PC address, for example 192.168.1.20 or 192.168.1.20:9876.")
+                    .font(.app(13, relativeTo: .footnote))
+                    .foregroundStyle(Theme.warning)
+            } else if address == .invalidPastedPort {
+                Text("The port after the PC address must be between 1 and 65535. You can also leave it out.")
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.warning)
             } else if address == .invalidPort || (address == .empty && !port.isEmpty && parsedPort == nil) {

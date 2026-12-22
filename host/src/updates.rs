@@ -603,14 +603,17 @@ pub fn fetch_beta(endpoints: &Endpoints) -> Result<Release, UpdateError> {
 /// An explicit lookup from Check connection. The PC downloads the same
 /// small list for every check. It sends no symptoms, IDs or version numbers.
 /// The list can only name a fix, never choose an installer or supply a URL.
-pub fn beta_fix(issue: &str) -> Result<Option<String>, UpdateError> {
+///
+/// `highest` is the newest Beta this PC has verified. As in the updater, an
+/// older one published again is refused.
+pub fn beta_fix(issue: &str, highest: Option<&str>) -> Result<Option<String>, UpdateError> {
     let endpoints = Endpoints::production();
     let data = get_json(
         "https://eternalmonitor.dev/beta-fixes.json",
         "application/json",
     )?;
     let current = env!("CARGO_PKG_VERSION");
-    matching_fix(&data, issue, current, || {
+    matching_fix(&data, issue, current, highest, || {
         fetch_beta(&endpoints).map(|release| release.version)
     })
 }
@@ -619,6 +622,7 @@ fn matching_fix(
     data: &[u8],
     issue: &str,
     current: &str,
+    highest: Option<&str>,
     verified_version: impl FnOnce() -> Result<String, UpdateError>,
 ) -> Result<Option<String>, UpdateError> {
     #[derive(Deserialize)]
@@ -653,6 +657,9 @@ fn matching_fix(
         return Ok(None);
     }
     let published = verified_version()?;
+    if highest.is_some_and(|highest| newer(highest, &published)) {
+        return Ok(None);
+    }
     Ok(candidates
         .any(|fix| fix.beta == published)
         .then_some(published))
@@ -2185,6 +2192,11 @@ impl Updater {
     /// website instead.
     pub fn installs_in_place(&self) -> bool {
         self.in_place
+    }
+
+    /// The newest Beta this PC has verified (see [`State::finish_beta`]).
+    pub(crate) fn highest_beta(&self) -> Option<String> {
+        self.state.lock().saved.beta_highest.clone()
     }
 
     pub(crate) fn just_installed(&self) -> bool {

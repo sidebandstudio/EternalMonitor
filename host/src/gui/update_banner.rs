@@ -304,6 +304,9 @@ impl AnalyzerApp {
                 &format!("EternalMonitor for Windows is now on {version}"),
                 if self.update_video.confirmed_for(client.session_id) {
                     "Your iPad received video after the update."
+                } else if client.peer.is_some() && self.tablet_mode() {
+                    // A graphics tablet gets no video to confirm.
+                    "Your iPad connected after the update."
                 } else if client.peer.is_some() {
                     "Your iPad connected. Waiting for it to confirm video."
                 } else {

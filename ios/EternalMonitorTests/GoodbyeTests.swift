@@ -143,6 +143,42 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertEqual(attempts, 0)
     }
 
+    /// Turning off Reconnect automatically stops a cycle that is already
+    /// going, during an attempt and in the wait before one.
+    func testTurningOffReconnectStopsTheCycle() async throws {
+        for backoff in [0.05, 30] {
+            let host = FakeUDPHost()
+            let manager = try await streaming(host)
+            defer { manager.cancel() }
+            manager.timing.reconnectBackoffSeconds = { _ in backoff }
+            host.sendBye(.hostShuttingDown)
+            try await until("reconnecting") {
+                manager.reconnectAttempt == 1 && manager.state == (backoff < 1 ? .connecting : .disconnected)
+            }
+            UserDefaults.standard.set(false, forKey: "autoReconnect")
+            manager.automaticReconnectChanged()
+            XCTAssertEqual(manager.state, .disconnected)
+            XCTAssertEqual(manager.reconnectAttempt, 0)
+            XCTAssertEqual(manager.problem?.title, "Your PC is updating EternalMonitor")
+            XCTAssertEqual(manager.problem?.actions, [.retry])
+            // The attempt that was under way left its HELLO2s behind.
+            _ = await Task.detached { host.helloAttempts(within: 0.4) }.value
+            let attempts = await Task.detached { host.helloAttempts(within: 1.5) }.value
+            XCTAssertEqual(attempts, 0)
+        }
+    }
+
+    /// It changes nothing about a stream, or a connection the user started.
+    func testTurningOffReconnectKeepsTheSession() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        defer { manager.cancel() }
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        manager.automaticReconnectChanged()
+        XCTAssertEqual(manager.state, .connected)
+        XCTAssertNil(manager.problem)
+    }
+
     /// The update popup waits for Connect to settle: never between reconnect
     /// attempts, where a tap meant for "Reconnecting" would hit its backdrop,
     /// nor over the card the cycle ends with. Once that is dismissed, it may.

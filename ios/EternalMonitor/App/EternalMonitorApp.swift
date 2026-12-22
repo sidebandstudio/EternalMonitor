@@ -44,7 +44,7 @@ struct EternalMonitorApp: App {
                     connectionManager.refreshUSBAvailability()
                 }
                 .onChange(of: settings.autoReconnect) { _, _ in
-                    connectionManager.refreshPCRecovery()
+                    connectionManager.automaticReconnectChanged()
                 }
                 .onChange(of: settings.playPCaudio) { _, enabled in
                     connectionManager.refreshAudioPreference(enabled)

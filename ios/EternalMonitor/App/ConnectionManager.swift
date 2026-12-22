@@ -1817,7 +1817,7 @@ final class ConnectionManager: ObservableObject {
     /// The card is up, in the foreground, within the time limit.
     private var pcReturnMayTry: Bool {
         guard let watch = pcReturn, watch.armedAt != nil else { return false }
-        return isForeground && state == .disconnected && autoReconnectEnabled
+        return isForeground && state == .disconnected && autoReconnectEnabled && !choosingPC
             && (showsNoReplyOverWiFi || showsOffline)
             && !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds)
     }
@@ -1908,9 +1908,33 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
     }
 
-    /// Settings can change while either recovery card is visible. Opting
-    /// out cancels a pending search restart and any outstanding proof.
-    func refreshPCRecovery() {
+    /// Settings > Reconnect automatically changed. Off ends everything that
+    /// connects by itself, with a try that is already under way. What the
+    /// user started goes on.
+    func automaticReconnectChanged() {
+        guard !autoReconnectEnabled else { return refreshPCRecovery() }
+        let cycling = reconnectCycleID != nil
+        let failure = reconnectFailure
+        let returning = attemptPC != nil
+        endReconnectCycle()
+        endPCReturn()
+        guard cycling || (returning && state == .connecting) else { return }
+        record(.info, "connection", "Reconnecting stopped: turned off in Settings")
+        if state == .connecting { disconnect() }
+        problem = cycling ? (failure ?? .reconnectFailed).withoutReconnecting : .noReply(usb: false)
+    }
+
+    /// The user is picking a PC on another screen, such as the QR scanner:
+    /// the watched PC must not take over meanwhile.
+    var choosingPC = false {
+        didSet {
+            if oldValue, !choosingPC { askPCReturn(after: timing.pcReturnDebounceSeconds) }
+        }
+    }
+
+    /// The setting or the network can change while either recovery card is
+    /// visible.
+    private func refreshPCRecovery() {
         guard autoReconnectEnabled else { return endPCReturn() }
         guard showsOffline || showsNoReplyOverWiFi, !startingPCReturnTry else { return }
         guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",

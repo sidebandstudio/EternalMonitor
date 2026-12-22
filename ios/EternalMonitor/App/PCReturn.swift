@@ -160,6 +160,12 @@ struct PCReturn {
         return heardAny && !searchFailed && !maybeSeenWithoutAddress ? "no" : "unknown"
     }
 
+    /// Whether the PC is listed at `host:port` now. One that left the list
+    /// since may have closed.
+    func isListed(host: String, port: UInt16) -> Bool {
+        listed.values.contains { $0.address == host && $0.port == port }
+    }
+
     /// Whether a listing of the PC was at `host:port`: `unknown` when one
     /// had no address, `-` when it wasn't listed.
     func listedAtFact(host: String, port: UInt16) -> String {

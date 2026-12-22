@@ -6,7 +6,8 @@ import Network
 enum ManualAddress: Equatable {
     case ready(host: String, port: UInt16)
     case choose(host: String, pasted: UInt16, current: UInt16)
-    case empty, invalidAddress, invalidPort
+    /// `invalidPastedPort`: the port after the address, not the Port field.
+    case empty, invalidAddress, invalidPort, invalidPastedPort
 
     init(_ address: String, port field: String) {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,6 +35,9 @@ enum ManualAddress: Equatable {
             host = input
             if host.contains(":"), IPv6Address(host) == nil { self = .invalidAddress; return }
         }
+        // "studio.local: 9876", or a colon with nothing after it.
+        pasted = pasted?.trimmingCharacters(in: .whitespaces)
+        if pasted?.isEmpty == true { pasted = nil }
         guard !host.isEmpty, !host.contains(where: { $0.isWhitespace || "[]".contains($0) }) else {
             self = .invalidAddress
             return
@@ -42,7 +46,10 @@ enum ManualAddress: Equatable {
             guard value.utf8.allSatisfy({ (48...57).contains($0) }), let port = UInt16(value), port > 0 else { return nil }
             return port
         }
-        guard let port = valid(pasted ?? field) else { self = .invalidPort; return }
+        guard let port = valid(pasted ?? field) else {
+            self = pasted == nil ? .invalidPort : .invalidPastedPort
+            return
+        }
         if pasted != nil, let current = valid(field), current != 9876, current != port {
             self = .choose(host: host, pasted: port, current: current)
         } else {
@@ -65,7 +72,7 @@ enum ConnectionHelp: String, Equatable {
     static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?) -> Self? {
         guard let path, ["wifi", "wired"].contains(path.kind), let route = path.route,
               let local = MovedPC.onSubnet(host, over: route) else { return nil }
-        if local && watch?.listedAtFact(host: host, port: port) == "yes" { return .visible }
+        if local && watch?.isListed(host: host, port: port) == true { return .visible }
         if !local && watch?.listedFact == "no" { return .otherNetwork }
         return nil
     }
@@ -98,7 +105,7 @@ enum ConnectionHelp: String, Equatable {
         case .visible: return "Open Stream in EternalMonitor on your PC. Look for a firewall warning and choose Fix it if offered. Then try again."
         case .otherNetwork: return "This address looks like it's on another network. Join the same network as your PC, then scan the QR code on its Stream page."
         case .offline, .pathUnavailable: return "Join the same Wi-Fi network as your PC, or use a USB cable."
-        case .usb: return "Leave the cable plugged in. Open Apple Devices on your PC and check that it shows your iPad. If asked, tap Trust on your iPad."
+        case .usb: return "Open EternalMonitor on your PC, then unplug the cable and plug it in again. If that doesn't help, open Apple Devices on your PC and check that it shows your iPad. If asked, tap Trust on your iPad."
         case .localNetwork: return ConnectionProblem.localNetworkBlocked.detail
         case .noPicture: return ConnectionProblem.noPicture.detail
         }

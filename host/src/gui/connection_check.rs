@@ -76,18 +76,16 @@ impl Check {
                 // For a specific adapter only the transport knows when it
                 // has actually rebound. Check its current address as-is.
                 let adapters = crate::network::adapters();
+                let present = |address: &str| Some(on_adapter(adapters.as_ref()?, address));
+                // An address the PC still has stays, even when a VPN is now
+                // the way to the internet: the iPad is on the PC's own network.
                 let updated = previous
                     .rsplit_once(':')
-                    .filter(|_| all && adapters.is_some())
+                    .filter(|_| all && present(&previous) == Some(false))
                     .and_then(|(_, port)| port.parse::<u16>().ok())
                     .map(super::detect_local_ip)
                     .filter(|next| *next != previous);
-                let address = updated.as_ref().unwrap_or(&previous);
-                let address_present = adapters.map(|adapters| {
-                    address.parse::<std::net::SocketAddrV4>().is_ok_and(|addr| {
-                        adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip()))
-                    })
-                });
+                let address_present = present(updated.as_ref().unwrap_or(&previous));
                 #[cfg(windows)]
                 let driver = crate::vdd_device::query_confirmed();
                 #[cfg(not(windows))]
@@ -146,6 +144,21 @@ impl Check {
     fn firewall_ready(&self) -> bool {
         !cfg!(windows) || firewall::read_count() >= self.firewall_read
     }
+}
+
+/// Whether an adapter that is up has the `ip:port` address.
+fn on_adapter(adapters: &[crate::network::Adapter], address: &str) -> bool {
+    address
+        .parse::<std::net::SocketAddrV4>()
+        .is_ok_and(|addr| adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip())))
+}
+
+/// How the connected iPad reaches this PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Link {
+    None,
+    Wifi,
+    Usb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,12 +266,19 @@ fn network(
     }
 }
 
-fn firewall_row(report: Option<&firewall::Report>, waiting: bool, active_wifi: bool) -> Row {
+fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
-    if active_wifi {
+    match link {
         // Whatever the rules say, this iPad got through. No repair needed.
-        return row(Good, "Your iPad is connected through it.");
+        Link::Wifi => return row(Good, "Your iPad is connected through it."),
+        Link::Usb => {
+            return row(
+                Unknown,
+                "Not needed over USB. Unplug the cable to check Wi-Fi.",
+            )
+        }
+        Link::None => {}
     }
     if waiting {
         return row(Checking, "Reading the active Windows Firewall rules…");
@@ -275,9 +295,10 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, active_wifi: b
             "Windows blocks incoming connections. Check your network policy or use USB.",
         )
         .issue("firewall"),
-        Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => {
-            row(Good, "No Windows Firewall block detected.")
-        }
+        Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => row(
+            Good,
+            "No Windows Firewall block detected. Other security apps aren't checked.",
+        ),
         _ => row(
             Unknown,
             "Could not confirm the firewall rules for this network.",
@@ -443,7 +464,12 @@ impl AnalyzerApp {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
         let connected = client.info.is_some();
-        let wifi = connected && !client.on_usb();
+        let link = match connected {
+            true if client.on_usb() => Link::Usb,
+            true => Link::Wifi,
+            false => Link::None,
+        };
+        let wifi = link == Link::Wifi;
         let shared = &self.control.shared;
         if check.readings.address_update.is_some() {
             let choice = shared.listen_on.lock().clone();
@@ -466,7 +492,7 @@ impl AnalyzerApp {
                 wifi,
                 reading,
             ),
-            firewall_row(report.as_ref(), waiting, wifi),
+            firewall_row(report.as_ref(), waiting, link),
             cable(
                 client.on_usb(),
                 wifi,
@@ -561,7 +587,7 @@ impl AnalyzerApp {
                             })
                         {
                             widgets::divider(ui);
-                            check.beta_row(ui, issue);
+                            check.beta_row(ui, issue, &self.updates);
                         }
                     });
                 ui.add_space(8.0);
@@ -600,7 +626,7 @@ impl AnalyzerApp {
 }
 
 impl Check {
-    fn beta_row(&mut self, ui: &mut egui::Ui, issue: &'static str) {
+    fn beta_row(&mut self, ui: &mut egui::Ui, issue: &'static str, seen: &updates::Updater) {
         if self.beta.as_ref().is_some_and(|(key, _)| *key != issue) {
             self.beta = None;
         }
@@ -643,10 +669,11 @@ impl Check {
         }
         if lookup {
             let (tx, rx) = mpsc::channel();
+            let highest = seen.highest_beta();
             let worker = std::thread::Builder::new()
                 .name("beta-fix".into())
                 .spawn(move || {
-                    let _ = tx.send(updates::beta_fix(issue));
+                    let _ = tx.send(updates::beta_fix(issue, highest.as_deref()));
                 });
             self.beta = Some((
                 issue,
@@ -785,12 +812,15 @@ mod tests {
         assert_eq!(versions(false, None).state, State::Waiting);
         assert_eq!(versions(true, Some(OlderSide::Pc)).state, State::Good);
         assert_eq!(versions(false, Some(OlderSide::Pc)).state, State::Attention);
-        assert_eq!(firewall_row(None, false, false).state, State::Unknown);
-        assert_eq!(firewall_row(None, true, false).action, Action::None);
+        assert_eq!(firewall_row(None, false, Link::None).state, State::Unknown);
+        assert_eq!(firewall_row(None, true, Link::None).action, Action::None);
         // An iPad on the network got through, whatever the last reading said.
         for waiting in [false, true] {
-            let through = firewall_row(None, waiting, true);
+            let through = firewall_row(None, waiting, Link::Wifi);
             assert_eq!((through.state, through.action), (State::Good, Action::None));
+            // The cable doesn't use it: nothing to repair, and nothing known.
+            let cable = firewall_row(None, waiting, Link::Usb);
+            assert_eq!((cable.state, cable.action), (State::Unknown, Action::None));
         }
         assert_eq!(
             network(StreamState::Ready, true, None, false, false).state,
@@ -811,9 +841,25 @@ mod tests {
     }
 
     #[test]
+    fn an_address_the_pc_still_has_is_kept() {
+        let adapter = |up, ip: &str| crate::network::Adapter {
+            name: String::new(),
+            kind: crate::network::Kind::Other,
+            up,
+            gateway: false,
+            ipv4: vec![ip.parse().unwrap()],
+        };
+        let adapters = [adapter(true, "192.0.2.10"), adapter(false, "192.0.2.11")];
+        assert!(on_adapter(&adapters, "192.0.2.10:9876"));
+        for gone in ["192.0.2.11:9876", "192.0.2.12:9876", "unknown:9876"] {
+            assert!(!on_adapter(&adapters, gone), "{gone}");
+        }
+    }
+
+    #[test]
     fn help_contains_only_the_status_and_problem_codes() {
         let text = summary(&[
-            firewall_row(None, false, false),
+            firewall_row(None, false, Link::None),
             versions(false, Some(OlderSide::Pc)),
             cable(false, false, true, false, false),
         ]);
