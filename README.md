@@ -133,7 +133,7 @@ Diagnostics are kept up to 30 days and may be removed sooner. Deleted or
 expired diagnostics can remain in daily backups for up to 7 more days. See
 [Automatic diagnostics](SETUP.md#automatic-diagnostics) and the
 [privacy notice](https://eternalmonitor.dev/privacy.html).
-On iPad, open Settings > Support > Diagnostics to copy or export a report.
+On iPad, open Settings > Advanced > Diagnostics to copy or export a report.
 
 ## How it works
 

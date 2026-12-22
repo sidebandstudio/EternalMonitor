@@ -86,9 +86,10 @@ The iPad reconnects by itself.
   "Play PC audio" is on in the iPad app's settings.
 - To stop, click "Disconnect" in this window. A cable then stays quiet until
   you click "Connect again", or unplug the cable and plug it in again.
-- To only watch, turn off "Control PC" in the iPad app's settings.
-- To draw, turn on "Drawing mode" in the iPad app's settings, then tap
-  "Reconnect now to apply". In Clip Studio Paint, choose Preferences, then
+- To only watch, turn off "Touch controls the PC" in the iPad app's
+  settings.
+- To draw, open "Apple Pencil" in the iPad app's settings, turn on "Drawing
+  mode", then tap "Reconnect now to apply". In Clip Studio Paint, choose Preferences, then
   Tablet, then Tablet PC. Apple Pencil (USB-C) has no pressure sensor.
 
 6. Updates
@@ -158,7 +159,7 @@ What this window says, and what to do:
 Getting help
 ------------
 In this window, open Performance and click "Copy logs". In the iPad app's
-settings, open Support, then Diagnostics, then "Export diagnostics". Send both
+settings, open Advanced, then Diagnostics, then "Export diagnostics". Send both
 with what you tried to hello@sideband.studio, or use the form on
 https://eternalmonitor.dev/download.html#feedback.
 

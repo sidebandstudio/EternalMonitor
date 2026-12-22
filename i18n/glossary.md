@@ -79,6 +79,10 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
+| Connect by itself | Conectar automáticamente | الاتصال تلقائيًا | 自动连接 | अपने-आप कनेक्ट करें | Подключаться автоматически | 自動的に接続 | Conectar automaticamente | Se connecter automatiquement | Automatisch verbinden | 자동으로 연결 |
+| Touch controls the PC | Controlar el PC con el tacto | التحكم في الكمبيوتر باللمس | 触控操作电脑 | टच से PC नियंत्रित करें | Управлять ПК касаниями | タッチで PC を操作 | Controlar o PC por toque | Contrôler le PC au toucher | PC per Touch steuern | 터치로 PC 제어 |
+| Share technical details | Compartir detalles técnicos | مشاركة التفاصيل التقنية | 分享技术信息 | तकनीकी जानकारी शेयर करें | Отправлять технические данные | 技術情報を共有 | Compartilhar detalhes técnicos | Partager les détails techniques | Technische Details teilen | 기술 정보 공유 |
+| Diagnostics | Diagnóstico | التشخيص | 诊断 | डायग्नोस्टिक्स | Диагностика | 診断 | Diagnóstico | Diagnostic | Diagnose | 진단 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.
