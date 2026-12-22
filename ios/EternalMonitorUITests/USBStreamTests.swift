@@ -40,12 +40,12 @@ final class USBStreamTests: UITestCase {
 
     func testUSBTakesOverWiFiAndUnplugFallsBack() {
         let app = launchApp(autoconnect: "127.0.0.1:19877")
-        assertTransport("WiFi", app: app)
+        assertTransport("Wi-Fi", app: app)
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-takeover", app: app)
         cable("STOP")
-        assertTransport("WiFi", app: app, timeout: 5)
+        assertTransport("Wi-Fi", app: app, timeout: 5)
         capture("usb-unplug-wifi", app: app)
         cable("START")
         assertTransport("USB", app: app)

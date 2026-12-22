@@ -2,8 +2,6 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
-    /// Get help. It stays open, with what was typed, when the PC comes back.
-    @State private var help: HelpRequest?
     @StateObject private var controls = StreamControlsModel()
 
     /// Also between two sessions, while the PC changes its mode.
@@ -15,7 +13,7 @@ struct ContentView: View {
         Group {
             switch connectionManager.state {
             case .disconnected, .connecting:
-                ConnectView(help: $help)
+                ConnectView(help: $controls.help, feedback: $controls.feedback)
             case .connected:
                 if connectionManager.sessionTabletMode {
                     TabletView()
@@ -29,7 +27,13 @@ struct ContentView: View {
         .overlay { if showsControls { StreamControls() } }
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
-        .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
+        .environment(\.openHelp) { controls.help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
+        .environment(\.openFeedback) {
+            let request = await FeedbackRequest.make(.general, context: connectionManager.feedbackContext)
+            if controls.feedback == nil { controls.feedback = request }
+        }
+        .sheet(item: $controls.help) { HelpSheet(request: $0).appLanguage() }
+        .feedbackSheet($controls.feedback)
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG
@@ -54,8 +58,8 @@ private struct CableNotice: View {
                     .frame(minHeight: 50)
                     .background(Capsule().fill(Theme.surfaceRaised))
                     .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
-                    // Below the stream's numbers, which reach the middle in very large text.
-                    .padding(.top, textSize.isAccessibilitySize ? 100 : 20)
+                    // Below the handle, and below the stream's numbers, which reach the middle in very large text.
+                    .padding(.top, textSize.isAccessibilitySize ? 100 : 60)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
                     .onAppear { AccessibilityNotification.Announcement(L("Now using the cable")).post() }
                     .accessibilityIdentifier("cable.notice")

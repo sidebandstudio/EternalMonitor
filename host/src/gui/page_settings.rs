@@ -266,7 +266,7 @@ fn picture_text(
         Some(Picture::Smoother)
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
         {
-            tr("In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.")
+            tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
         }
         Some(_) if instead == Some(Instead::Connection) => {
             tr("Your connection is too slow for this right now, so your iPad gets Automatic.")

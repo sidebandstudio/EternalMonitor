@@ -33,6 +33,9 @@ struct ControlPanel: View, Equatable {
         var hasKeyboard = false
         var keyboardShown = false
         var fills = false
+        /// The picture hasn't this device's shape, so some of it or of the
+        /// screen is left over.
+        var hasBars = false
         var staysAwake = true
         var failure: ScreenControls.Failure?
         // Graphics tablet.
@@ -106,7 +109,7 @@ struct ControlPanel: View, Equatable {
                     }
                 }
                 if !screen.offers(.tablet) {
-                    note(L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect."), "info.circle")
+                    note(L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect."), "info.circle")
                 }
             }
             EqualColumns(count: narrow ? 2 : 4, spacing: 10) {
@@ -144,13 +147,18 @@ struct ControlPanel: View, Equatable {
             }
             tile(.position, L("Position"), screen.side?.words ?? " ", "rectangle.on.rectangle",
                  changing: screen.isChanging(.side), enabled: screen.can(.side) && !comes, id: "display.position")
+            if facts.hasBars, !comes { pictureTile }
         } else {
-            tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
-                 facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                 on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
+            pictureTile
             tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
                  on: facts.staysAwake, id: "display.stayAwake")
         }
+    }
+
+    private var pictureTile: some View {
+        tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
+             facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+             on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
     }
 
     @ViewBuilder private var tabletTiles: some View {
@@ -280,10 +288,11 @@ struct ControlPanel: View, Equatable {
     }
 
     private func footLabel(_ title: String, _ color: Color) -> some View {
-        Text(title)
+        ButtonText { Text(title) }
             .font(.app(16, .medium, relativeTo: .callout))
             .foregroundStyle(color)
             .padding(.horizontal, 17)
+            .padding(.vertical, 8)
             .frame(minHeight: 46)
     }
 
@@ -304,6 +313,9 @@ struct ControlPanel: View, Equatable {
                     place(.left, 52, 58)
                     Text(L("PC"))
                         .font(.app(14, .medium, relativeTo: .footnote))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .padding(.horizontal, 6)
                         .frame(width: 92, height: 58)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x3A3B42)))
                         .accessibilityHidden(true)
@@ -351,7 +363,7 @@ struct ControlPanel: View, Equatable {
 
     private var done: some View {
         Button { act(.done) } label: {
-            Text(L("Done")).font(.app(16, .medium, relativeTo: .callout)).padding(.horizontal, 17).frame(minHeight: 46)
+            footLabel(L("Done"), Theme.text)
         }
         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .done))
         .accessibilityIdentifier("display.done")

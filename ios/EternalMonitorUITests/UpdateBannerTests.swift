@@ -41,9 +41,10 @@ final class UpdateBannerTests: UITestCase {
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 12))
         settings.tap()
-        let store = app.buttons["settings.openAppStore"]
-        for _ in 0..<4 where !store.isHittable { app.swipeUp() }
-        XCTAssertTrue(store.isHittable)
+        let about = app.buttons["settings.about"], store = app.buttons["settings.openAppStore"]
+        XCTAssertTrue(app.swipeUp(toReveal: about))
+        about.tap()
+        XCTAssertTrue(app.swipeUp(toReveal: store))
         XCTAssertFalse(app.buttons["settings.openTestFlight"].exists)
         XCTAssertFalse(app.buttons["update.openTestFlight"].exists)
         attach(app, "store-settings")
@@ -60,11 +61,13 @@ final class UpdateBannerTests: UITestCase {
 
         app.buttons["settings.button"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        let row = app.buttons["settings.openTestFlight"]
-        for _ in 0..<8 where !row.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(row.isHittable)
+        // The row that leads there says so.
+        let about = app.buttons["settings.about"], row = app.buttons["settings.openTestFlight"]
+        XCTAssertTrue(app.swipeUp(toReveal: about))
+        XCTAssertTrue(about.label.contains("A new version is ready"), about.label)
+        about.tap()
+        XCTAssertTrue(app.swipeUp(toReveal: row))
+        XCTAssertTrue(row.label.contains("9.9.9 (999)"), row.label)
         XCTAssertTrue(app.switches["settings.checkForUpdates"].exists)
         attach(app, "update-settings")
 

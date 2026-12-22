@@ -4,6 +4,7 @@ import SwiftUI
 struct StreamNumbers: View {
     @EnvironmentObject private var connectionManager: ConnectionManager
     @EnvironmentObject private var settings: AppSettings
+    @ObservedObject private var language = LanguageStore.shared
     @State private var showQualityPopover = false
 
     private var transportName: String {
@@ -47,16 +48,16 @@ struct StreamNumbers: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(hudAccessibilitySummary)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Show connection quality details")
+        .accessibilityHint(L("Show connection quality details"))
         .accessibilityIdentifier("display.hud")
     }
 
     private var hudAccessibilitySummary: String {
-        let latency = connectionManager.stats.e2eMs.map { String(format: "%.0f milliseconds", $0) }
-            ?? "unknown latency"
-        return "Stream statistics: \(Int(connectionManager.fps)) frames per second, "
-            + "\(latency), \(connectionManager.transportMode), \(connectionManager.stats.bars) of 4 signal bars, "
-            + (audioPlaying ? "PC audio playing" : "PC audio muted or unavailable")
+        let latency = connectionManager.stats.e2eMs.map { L("\(String(format: "%.0f", $0)) milliseconds") }
+            ?? L("unknown latency")
+        return [L("Stream statistics: \(Int(connectionManager.fps)) frames per second"), latency, transportName,
+                L("\(connectionManager.stats.bars) of 4 signal bars"),
+                audioPlaying ? L("PC audio playing") : L("PC audio muted or unavailable")].joined(separator: ", ")
     }
 
     private var qualityBars: some View {
@@ -80,31 +81,31 @@ struct StreamNumbers: View {
         let q = connectionManager.stats
         return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Connection quality")
+                Text(L("Connection quality"))
                     .font(.app(17, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
-                Text("\(transportName) · measured on this iPad")
+                Text(L("\(transportName) · measured on this iPad"))
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
             Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 14) {
                 GridRow {
-                    metric("Loss", String(format: "%.1f", q.lossPercent), "%", color: q.lossPercent < 3 ? Theme.text : Theme.warning)
-                    metric("Round trip", q.rttMs.map { String(format: "%.0f", $0) } ?? "–", "ms")
-                    metric("Dropped", "\(q.framesDropped)", "")
+                    metric(L("Loss"), String(format: "%.1f", q.lossPercent), "%", color: q.lossPercent < 3 ? Theme.text : Theme.warning)
+                    metric(L("Round trip"), q.rttMs.map { String(format: "%.0f", $0) } ?? "–", "ms")
+                    metric(L("Dropped"), "\(q.framesDropped)", "")
                 }
                 GridRow {
-                    metric("Repaired", "\(q.fragsRepaired)", "")
+                    metric(L("Repaired"), "\(q.fragsRepaired)", "")
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Repaired fragments")
+                        .accessibilityLabel(L("Repaired fragments"))
                         .accessibilityValue("\(q.fragsRepaired)")
                         .accessibilityIdentifier("quality.repaired")
-                    metric("Jitter", String(format: "%.1f", q.jitterMs), "ms")
+                    metric(L("Jitter"), String(format: "%.1f", q.jitterMs), "ms")
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Jitter")
-                        .accessibilityValue(String(format: "%.1f milliseconds", q.jitterMs))
+                        .accessibilityLabel(L("Jitter"))
+                        .accessibilityValue(L("\(String(format: "%.1f", q.jitterMs)) milliseconds"))
                         .accessibilityIdentifier("quality.jitter")
-                    metric("Latency", q.e2eMs.map { String(format: "%.0f", $0) } ?? "–", "ms")
+                    metric(L("Latency"), q.e2eMs.map { String(format: "%.0f", $0) } ?? "–", "ms")
                 }
             }
         }

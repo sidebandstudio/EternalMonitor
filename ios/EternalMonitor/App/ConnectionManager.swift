@@ -204,6 +204,8 @@ final class ConnectionManager: ObservableObject {
     /// toggle, latched at HELLO2 time — mid-session flips need a reconnect).
     @Published private(set) var sessionWantsInput = false
     @Published private(set) var sessionDrawingMode = false
+    /// The chosen frame rate the PC heard of when this session started.
+    @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
     @Published private(set) var audioStats = AudioStats()
     /// The host's HELLO_ACK identity (name, negotiated timing) for Settings.
@@ -395,6 +397,8 @@ final class ConnectionManager: ObservableObject {
     /// Where the iPad sends to reach a PC address it was given. Tests on
     /// loopback point the addresses a fake signs at other fakes.
     var dialAddress: (String, UInt16) -> (host: String, port: UInt16) = { ($0, $1) }
+    /// How many pictures a second the screen can show. Tests replace it.
+    var maximumFPS: (UIScreen) -> Int = { $0.maximumFramesPerSecond }
     /// "host:port" of each address picked from Bonjour's list in this
     /// launch. Saved entries keep the mark once they show a picture.
     private var foundAddresses = Set<String>()
@@ -729,6 +733,10 @@ final class ConnectionManager: ObservableObject {
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
                 | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
+        // A second screen has this device's shape, lying on its side.
+        let own = UIScreen.main.nativeBounds.size
+        videoSize = mode == .secondScreen ? CGSize(width: max(own.width, own.height), height: min(own.width, own.height))
+            : CGSize(width: 2560, height: 1440)
         sessionWantsInput = true
         transportMode = "WiFi"
         fps = 60
@@ -784,6 +792,9 @@ final class ConnectionManager: ObservableObject {
 
     func sendInputs(_ events: [WireInputEvent]) {
         guard sessionWantsInput else { return }
+        #if DEBUG
+        if !events.isEmpty { UITestProbe.shared.sentInput() }
+        #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
     }
@@ -1168,12 +1179,13 @@ final class ConnectionManager: ObservableObject {
         controlChannel?.retryPairing(code: code)
     }
 
-    func forgetPairedHosts() {
-        do { try pairingStore.forgetAll() }
-        catch { connectionError = "Could not remove saved pairings from this iPad." }
+    /// Whether the pairings are gone. The keychain can refuse.
+    func forgetPairedHosts() -> Bool {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
+        do { try pairingStore.forgetAll() } catch { return false }
+        return true
     }
 
     /// A connection the user or a cable starts. It replaces any automatic
@@ -1357,6 +1369,7 @@ final class ConnectionManager: ObservableObject {
         sessionDrawingMode = drawing.enabled
         let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
+        sessionFrameRate = UserDefaults.standard.frameRatePreference()
         let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
@@ -1708,7 +1721,7 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
@@ -1887,11 +1900,11 @@ final class ConnectionManager: ObservableObject {
             screenPxH: UInt16(clamping: Int(screen.nativeBounds.height)),
             screenPtW: UInt16(clamping: Int(screen.bounds.width)),
             screenPtH: UInt16(clamping: Int(screen.bounds.height)),
-            refreshHz: UInt8(clamping: screen.maximumFramesPerSecond),
+            refreshHz: UInt8(clamping: maximumFPS(screen)),
             decoderCaps: Hello2.capDecodeH264 | Hello2.capDecodeHEVC,
             featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
             deviceId: DeviceIdentity.load(),
-            preferredFPS: drawing.preferredFPS(UserDefaults.standard.frameRatePreference(), maximum: screen.maximumFramesPerSecond),
+            preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
             authToken: pairingToken
         )
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")
@@ -2753,7 +2766,7 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
     }
 
-    /// Settings > Reconnect automatically changed. Off ends everything that
+    /// Settings > Connect by itself changed. Off ends everything that
     /// connects by itself, with a try that is already under way. What the
     /// user started goes on.
     func automaticReconnectChanged() {
@@ -3050,7 +3063,7 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Settings negotiated at connect (Drawing mode, Control PC) apply after
+    /// Settings negotiated at connect (Drawing mode, touch) apply after
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }
@@ -3493,6 +3506,14 @@ struct FPSCounter {
 
 // MARK: - Settings
 
+/// How many pictures a second this iPad asks for. The PC sends the lower of
+/// this and its own setting.
+enum FrameRate {
+    /// Up to what the screen can do, so the PC decides.
+    static let automatic = 0
+    static let choices = [30, 60, 120]
+}
+
 final class AppSettings: ObservableObject {
     @Published var playPCaudio: Bool {
         didSet { UserDefaults.standard.set(playPCaudio, forKey: "playPCaudio") }
@@ -3524,6 +3545,20 @@ final class AppSettings: ObservableObject {
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
+    /// Reconnecting and resuming, as one switch. Off keeps which of the two
+    /// were on, and on brings those back.
+    var connectsByItself: Bool {
+        get { autoReconnect || autoResumeOnForeground }
+        set {
+            guard newValue != connectsByItself else { return }
+            let key = "connectedByItself"
+            if !newValue { UserDefaults.standard.set([autoReconnect, autoResumeOnForeground], forKey: key) }
+            let before = UserDefaults.standard.array(forKey: key) as? [Bool] ?? [true, true]
+            autoReconnect = newValue && before[0]
+            autoResumeOnForeground = newValue && before[1]
+        }
+    }
+    /// One of `FrameRate.choices`, or automatic (default).
     @Published var targetFPS: Int {
         didSet { UserDefaults.standard.set(targetFPS, forKey: "targetFPS") }
     }
@@ -3645,6 +3680,6 @@ private extension UserDefaults {
 
     func frameRatePreference() -> Int {
         let fps = integer(forKey: "targetFPS")
-        return [30, 60, 120].contains(fps) ? fps : 60
+        return FrameRate.choices.contains(fps) ? fps : FrameRate.automatic
     }
 }

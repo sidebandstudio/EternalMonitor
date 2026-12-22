@@ -221,6 +221,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(16, .semibold, relativeTo: .headline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(isEnabled ? Theme.onAccent : Theme.textFaint)
             .background(
@@ -245,6 +246,7 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(15, .medium, relativeTo: .subheadline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(foreground)
             .background(
@@ -267,10 +269,11 @@ struct PillButtonStyle: ButtonStyle {
     var fill: Color = Color.white.opacity(0.08)
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(14, .medium, relativeTo: .subheadline))
             .foregroundStyle(foreground)
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 40)
             .background(Capsule().fill(fill))
             .opacity(configuration.isPressed ? 0.7 : 1)

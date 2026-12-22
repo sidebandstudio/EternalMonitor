@@ -308,18 +308,58 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(settings.pictureFit, .fill, "this iPad does it by itself")
     }
 
-    /// Chosen in Settings while no PC was connected, or with another PC: that
-    /// is newer than what this PC kept.
-    func testFillFromSettingsCountsWithEveryPC() async throws {
+    /// The switch in the controls and the one in Settings change one choice,
+    /// and it counts at once.
+    func testTheScreenStaysOnAsChosenInTheControls() async throws {
+        let awake = UserDefaults.standard.object(forKey: "keepScreenAwake")
+        addTeardownBlock { @MainActor in UserDefaults.standard.set(awake, forKey: "keepScreenAwake") }
+        UserDefaults.standard.set(true, forKey: "keepScreenAwake")
+        let manager = try await stream(FakeUDPHost())
+        defer { manager.cancel() }
+        let settings = AppSettings()
+        let window = controls(manager, settings)
+        defer { window.isHidden = true }
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        for on in [false, true, false] {
+            settings.keepScreenAwake = on
+            try await until("the screen \(on ? "stays on" : "may turn off")") { UIApplication.shared.isIdleTimerDisabled == on }
+        }
+    }
+
+    /// Get help can come up on a screen before the picture, and is still
+    /// there when the picture comes back.
+    func testNothingOverThePictureSharesItsKeys() {
+        let model = StreamControlsModel()
+        let context = ConnectionManager().feedbackContext
+        XCTAssertFalse(model.takesInput)
+        model.help = HelpRequest(problem: nil, context: context)
+        XCTAssertTrue(model.takesInput)
+        model.reset()
+        XCTAssertTrue(model.takesInput, "it stays when the session ends")
+        model.help = nil
+        model.feedback = FeedbackRequest(kind: .general, context: context, route: .copy, attachment: nil)
+        XCTAssertTrue(model.takesInput)
+        model.feedback = nil
+        XCTAssertFalse(model.takesInput)
+    }
+
+    private func controls(_ manager: ConnectionManager, _ settings: AppSettings) -> UIWindow {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
+            .environmentObject(settings).environmentObject(StreamControlsModel()))
+        window.isHidden = false
+        return window
+    }
+
+    /// Chosen in an earlier version, which had it in Settings, or with another
+    /// PC: that is newer than what this PC kept.
+    func testThisDevicesFillCountsWithEveryPC() async throws {
         UserDefaults.standard.set("fill", forKey: "pictureFit")
         let desk = FakeUDPHost(), attic = FakeUDPHost()
         let manager = try await stream(desk)
         defer { manager.cancel() }
         let settings = AppSettings()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
-            .environmentObject(settings).environmentObject(StreamControlsModel()))
-        window.isHidden = false
+        let window = controls(manager, settings)
         defer { window.isHidden = true }
         for (host, mode) in [(desk, Controls.Mode.mirror), (attic, .secondScreen)] {
             if host === attic { try await change(manager, from: desk, to: attic) }
