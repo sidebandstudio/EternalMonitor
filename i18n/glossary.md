@@ -46,7 +46,7 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Settings | Ajustes | الإعدادات | 设置 | सेटिंग्स | Настройки | 設定 | Configurações | Paramètres | Einstellungen | 설정 |
 | Language | Idioma | اللغة | 语言 | भाषा | Язык | 言語 | Idioma | Langue | Sprache | 언어 |
 | System language (follow the device) | Idioma del sistema | لغة النظام | 跟随系统 | सिस्टम की भाषा | Как в системе | システムの言語 | Idioma do sistema | Langue du système | Systemsprache | 시스템 언어 |
-| Start with Windows | Iniciar con Windows | التشغيل مع بدء Windows | 随 Windows 启动 | Windows के साथ शुरू करें | Запускать вместе с Windows | Windows の起動時に開始 | Iniciar com o Windows | Lancer au démarrage de Windows | Mit Windows starten | Windows 시작 시 실행 |
+| Open when Windows starts | Abrir al iniciar Windows | الفتح عند بدء Windows | Windows 启动时打开 | Windows शुरू होने पर खोलें | Открывать при запуске Windows | Windowsの起動時に開く | Abrir quando o Windows iniciar | Ouvrir au démarrage de Windows | Öffnen, wenn Windows startet | Windows가 시작될 때 열기 |
 | Play PC audio | Reproducir el audio del PC | تشغيل صوت الكمبيوتر | 播放电脑音频 | PC का ऑडियो चलाएँ | Воспроизводить звук ПК | PCの音声を再生 | Reproduzir o áudio do PC | Lire le son du PC | PC-Ton wiedergeben | PC 오디오 재생 |
 | Drawing mode | Modo de dibujo | وضع الرسم | 绘图模式 | ड्रॉइंग मोड | Режим рисования | 描画モード | Modo de desenho | Mode dessin | Zeichenmodus | 그리기 모드 |
 | Fit / Fill | Ajustar / Rellenar | ملاءمة / ملء | 适应 / 填充 | फ़िट / फ़िल | Вписать / Заполнить | 全体を表示 / 画面いっぱい | Ajustar / Preencher | Ajuster / Remplir | Einpassen / Füllen | 맞춤 / 채우기 |
@@ -79,6 +79,29 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
+| Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
+| Picture | Imagen | الصورة | 画面 | तस्वीर | Изображение | 映像 | Imagem | Image | Bild | 화면 |
+| Sharper (picture choice) | Más nítida | أوضح | 更清晰 | ज़्यादा साफ़ | Чётче | くっきり | Mais nítida | Plus nette | Schärfer | 더 선명하게 |
+| Smoother (picture choice) | Más fluida | أكثر سلاسة | 更流畅 | ज़्यादा सहज | Плавнее | なめらか | Mais fluida | Plus fluide | Flüssiger | 더 부드럽게 |
+| Quality limit | Límite de calidad | حد الجودة | 质量上限 | क्वालिटी की सीमा | Предел качества | 画質の上限 | Limite de qualidade | Limite de qualité | Qualitätsgrenze | 품질 한도 |
+| Second screen size | Tamaño de la segunda pantalla | حجم الشاشة الثانية | 第二屏幕尺寸 | दूसरी स्क्रीन का आकार | Размер второго экрана | セカンドスクリーンのサイズ | Tamanho da segunda tela | Taille du second écran | Größe des zweiten Bildschirms | 두 번째 화면 크기 |
+| Match the iPad | Igual que el iPad | مثل iPad | 与 iPad 一致 | iPad जैसा | Как у iPad | iPadに合わせる | Igual ao iPad | Comme l’iPad | Wie das iPad | iPad에 맞추기 |
+| Mirror this monitor | Duplicar este monitor | عكس هذه الشاشة | 镜像此显示器 | इस मॉनिटर को मिरर करें | Повторять этот монитор | このモニターをミラーリング | Espelhar este monitor | Recopier cet écran | Diesen Monitor spiegeln | 이 모니터 미러링 |
+| Video format | Formato de video | تنسيق الفيديو | 视频格式 | वीडियो फ़ॉर्मेट | Формат видео | ビデオ形式 | Formato de vídeo | Format vidéo | Videoformat | 비디오 포맷 |
+| Graphics card | Tarjeta gráfica | بطاقة الرسومات | 显卡 | ग्राफ़िक्स कार्ड | Видеокарта | グラフィックカード | Placa de vídeo | Carte graphique | Grafikkarte | 그래픽 카드 |
+| Everyday | Uso diario | كل يوم | 日常 | रोज़मर्रा | На каждый день | ふだんの設定 | Dia a dia | Au quotidien | Alltag | 평소 설정 |
+| Your iPads | Tus iPad | أجهزة iPad | 你的所有 iPad | आपके सभी iPad | Ваши iPad | 登録したiPad | Seus iPads | Vos iPad | Deine iPads | 내 iPad 목록 |
+| Ask new iPads for a code | Pedir un código a los iPad nuevos | طلب رمز من أي iPad جديد | 新 iPad 需要输入配对码 | नए iPad से कोड माँगें | Спрашивать код у новых iPad | 新しいiPadにコードを求める | Pedir um código a iPads novos | Demander un code aux nouveaux iPad | Neue iPads nach einem Code fragen | 새 iPad에 코드 요청 |
+| Check connection | Comprobar la conexión | فحص الاتصال | 检查连接 | कनेक्शन जाँचें | Проверить подключение | 接続を確認 | Verificar conexão | Vérifier la connexion | Verbindung prüfen | 연결 확인 |
+| Something not working? | ¿Algo no funciona? | شيء لا يعمل؟ | 有什么不正常吗？ | कुछ काम नहीं कर रहा? | Что-то не работает? | うまく動きませんか？ | Algo não funciona? | Quelque chose ne marche pas ? | Etwas geht nicht? | 잘 안 되나요? |
+| Send feedback | Enviar comentarios | إرسال ملاحظات | 发送反馈 | फ़ीडबैक भेजें | Отправить отзыв | フィードバックを送信 | Enviar feedback | Envoyer un avis | Feedback senden | 피드백 보내기 |
+| Share technical details | Compartir detalles técnicos | مشاركة التفاصيل التقنية | 共享技术详情 | तकनीकी जानकारी शेयर करें | Отправлять технические сведения | 技術情報を共有 | Compartilhar detalhes técnicos | Partager les détails techniques | Technische Details teilen | 기술 정보 공유 |
+| USB cable | Cable USB | كابل USB | USB 线缆 | USB केबल | USB-кабель | USBケーブル | Cabo USB | Câble USB | USB-Kabel | USB 케이블 |
+| Delay | Retraso | التأخير | 延迟 | देरी | Задержка | 遅延 | Atraso | Délai | Verzögerung | 지연 |
+| Close | Cerrar | إغلاق | 关闭 | बंद करें | Закрыть | 閉じる | Fechar | Fermer | Schließen | 닫기 |
+| Later | Más tarde | لاحقًا | 稍后 | बाद में | Позже | あとで | Mais tarde | Plus tard | Später | 다음에 |
+| Restart | Reiniciar | إعادة التشغيل | 重新启动 | रीस्टार्ट करें | Перезапустить | 再起動 | Reiniciar | Redémarrer | Neu starten | 다시 시작 |
+| Update now | Actualizar ahora | التحديث الآن | 立即更新 | अभी अपडेट करें | Обновить сейчас | 今すぐアップデート | Atualizar agora | Mettre à jour | Jetzt aktualisieren | 지금 업데이트 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.

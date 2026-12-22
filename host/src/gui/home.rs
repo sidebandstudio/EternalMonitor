@@ -918,12 +918,12 @@ impl AnalyzerApp {
             ui.scope(|ui| {
                 ui.set_opacity(shown);
                 ui.add_space(8.0);
-                widgets::paragraph(ui, muted(&notice.body));
+                widgets::wrapped(ui, &notice.body, muted);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
                     if notice.installer {
-                        widgets::link(ui, "Download installer", INSTALLER_URL);
+                        widgets::link(ui, tr("Download installer"), INSTALLER_URL);
                     }
                     copy_logs = widgets::quiet_link(ui, "Copy logs").clicked();
                 });

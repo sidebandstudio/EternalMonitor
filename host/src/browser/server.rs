@@ -493,7 +493,7 @@ mod tests {
         }
     }
 
-    /// Settings > Troubleshooting > Listen on, changed while it runs.
+    /// Settings > Advanced > Listen on, changed while it runs.
     #[tokio::test(start_paused = true)]
     async fn the_page_moves_to_the_chosen_network() {
         let shared = crate::control::SharedControl::new(0, 15_000_000);

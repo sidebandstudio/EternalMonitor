@@ -103,6 +103,19 @@ fn click(harness: &mut Harness<'_, AnalyzerApp>, role: Role, name: &str) {
     harness.run_steps(4);
 }
 
+/// Settings, with Advanced open or closed.
+fn open_settings(harness: &mut Harness<'_, AnalyzerApp>, advanced: bool) {
+    click(harness, Role::Button, "Settings");
+    if advanced {
+        harness
+            .get(id("Advanced").role(Role::Button))
+            .scroll_to_me();
+        harness.run_steps(4);
+        click(harness, Role::Button, "Advanced");
+        harness.run_steps(20);
+    }
+}
+
 fn open_feedback(harness: &mut Harness<'_, AnalyzerApp>) {
     click(harness, Role::Button, "Help");
     click(harness, Role::Button, "Send feedback");
@@ -122,32 +135,36 @@ fn languages_home_and_settings() {
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
     typed_text_stays_as_typed(&shared);
+    help_fits_in_every_language(&shared, &mut results);
+    nothing_stays_english(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
 
+/// Settings and Advanced in every language, as wide as the smallest window
+/// and as tall as the page: every text and button is inside the window's
+/// width, and none is under another.
 fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResults) {
-    let shared = shared.clone();
-
-    for code in LANGUAGES {
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
         save_language(Some(code));
-
-        // Settings, whole page.
-        let mut settings = harness(&shared, egui::vec2(820.0, 2060.0));
-        click(&mut settings, Role::Button, "Settings");
+        let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
+        open_settings(&mut settings, true);
+        nothing_is_covered(&settings, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
         // language menu has its row's title as its id.
-        for label in ["DISPLAY", "Frame rate", "Address", "Video quality limit"] {
-            settings.get(id(label));
+        for label in ["Everyday", "Frame rate", "Address", "Quality limit"] {
+            let named = settings.query_all(id(label).role(Role::Label)).count();
+            assert_ne!(named, 0, "{code}: {label}");
         }
-        settings.get(id("Language").role(Role::Label));
-        let lang = eternal_host::i18n::Lang::from_code(code).unwrap();
         assert_combo(&settings, code, "Language", lang.native_name());
-        let mirror = eternal_host::i18n::tr("Mirror");
-        let mirror = eternal_host::i18n::logical(mirror).unwrap_or(mirror);
-        assert_combo(&settings, code, "How the iPad shows your PC", mirror);
-        snapshot(&mut settings, &shared, &format!("lang-{code}-settings"));
-        results.extend_harness(&mut settings);
+        let automatic = eternal_host::i18n::tr("Automatic");
+        let automatic = eternal_host::i18n::logical(automatic).unwrap_or(automatic);
+        assert_combo(&settings, code, "Packet size", automatic);
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut settings, shared, &format!("lang-{code}-settings"));
+            results.extend_harness(&mut settings);
+        }
     }
 }
 
@@ -194,7 +211,7 @@ fn paused_code_and_pairing_off_in_long_languages(
     results: &mut SnapshotResults,
 ) {
     let paused = "No code works for the next 10 min. The QR code and a cable still do.";
-    let warning = "Pairing is off, so any iPad on your network can connect, and use this PC's mouse and keyboard, without a code. Turn it on unless every device on this network is yours.";
+    let warning = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
     let size = egui::vec2(820.0, 900.0);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     // The longer text: Windows can reach an iPad on a cable.
@@ -203,7 +220,7 @@ fn paused_code_and_pairing_off_in_long_languages(
         save_language(Some(code));
         pause_code_pairing(shared);
         let mut h = harness(shared, size);
-        click(&mut h, Role::Button, "Settings");
+        open_settings(&mut h, true);
         h.get(id(paused)).scroll_to_me();
         h.run_steps(4);
         let text = h.get(id(paused)).rect();
@@ -221,21 +238,21 @@ fn paused_code_and_pairing_off_in_long_languages(
         assert!(h.query(id("Show a new code")).is_none(), "{code}");
 
         let mut h = harness(shared, size);
-        click(&mut h, Role::Button, "Settings");
-        let switch = || id("Require pairing").role(Role::CheckBox);
+        open_settings(&mut h, false);
+        let switch = || id("Ask new iPads for a code").role(Role::CheckBox);
         h.get(switch()).scroll_to_me();
         h.run_steps(4);
-        click(&mut h, Role::CheckBox, "Require pairing");
+        click(&mut h, Role::CheckBox, "Ask new iPads for a code");
         assert!(!shared.pairing.lock().required, "{code}");
         h.get(id(warning)).scroll_to_me();
         h.run_steps(4);
         let text = h.get(id(warning)).rect();
-        let next = h.get(id("Forget all iPads").role(Role::Button)).rect();
+        let next = h.get(id("Forget all iPads").role(Role::Label)).rect();
         assert!(window.contains_rect(text), "{code}: {text:?}");
         assert!(text.bottom() <= next.top(), "{code}: {text:?} {next:?}");
         snapshot(&mut h, shared, &format!("lang-{code}-settings-pairing-off"));
         results.extend_harness(&mut h);
-        click(&mut h, Role::CheckBox, "Require pairing");
+        click(&mut h, Role::CheckBox, "Ask new iPads for a code");
         assert!(shared.pairing.lock().required, "{code}");
     }
     PIPELINE_STATS.lock().usb_service_reachable = false;
@@ -317,6 +334,11 @@ fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, place: &str) {
                 node.accesskit_node().role(),
                 Role::Label | Role::Button | Role::Link | Role::RadioButton
             )
+        })
+        // Advanced's whole row is its button.
+        .filter(|node| {
+            let node = node.accesskit_node();
+            node.role() == Role::Label || node.author_id() != Some("Advanced")
         })
         .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
         .filter(|(_, rect)| rect.is_positive())
@@ -414,7 +436,7 @@ fn a_new_install_opens_at_home_and_a_language_applies_at_once(
     assert!(eternal_host::settings::fresh_install());
     save_language(None);
 
-    let mut h = harness(shared, egui::vec2(820.0, 1900.0));
+    let mut h = harness(shared, egui::vec2(820.0, 3000.0));
     h.get_by_label("Scan the code");
     click(&mut h, Role::Button, "Settings");
     click(&mut h, Role::ComboBox, "Language");
@@ -429,6 +451,8 @@ fn a_new_install_opens_at_home_and_a_language_applies_at_once(
     assert_eq!(saved.language.as_deref(), Some("de"));
 
     // scripts/win/Inspect-Host.ps1 finds these on a German window too.
+    click(&mut h, Role::Button, "Advanced");
+    h.run_steps(20);
     for label in ["Address", "Pairing code", "USB connection", "PC audio"] {
         h.get(id(label).role(Role::Label));
     }
@@ -541,7 +565,7 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
         .collect();
     for code in ["de", "ar"] {
         save_language(Some(code));
-        let mut h = harness(shared, egui::vec2(820.0, 2060.0));
+        let mut h = harness(shared, egui::vec2(820.0, 3000.0));
         let lang = Lang::from_code(code).unwrap();
         // Key → (as drawn, as written), where the translation differs.
         let translations: Vec<(&str, &str, String)> = keys
@@ -652,15 +676,13 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
             "{code}: text with values is read as written"
         );
         check(&h, "Home");
-        click(&mut h, Role::Button, "Settings");
+        open_settings(&mut h, true);
         h.get(id(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
-        // The display menu's choices.
-        h.get(id("How the iPad shows your PC").role(Role::ComboBox))
-            .click();
-        h.run_steps(4);
-        h.get(id("Mirror"));
-        h.get(id("Second screen"));
-        check(&h, "Settings, display menu open");
+        check(&h, "Settings");
+        // A menu's choices.
+        click(&mut h, Role::ComboBox, "Packet size");
+        h.get(id("Smaller"));
+        check(&h, "Settings, a menu open");
         h.key_press(egui::Key::Escape);
         h.run_steps(4);
         click(&mut h, Role::Button, "Performance");
@@ -675,45 +697,26 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
 }
 
 /// Every switch: its AutomationId, its name in English, and whether its
-/// row's title is translated. "Start with Windows" and "Keep running in the
-/// system tray" show on Windows only.
-const SWITCHES: [(&str, &str, bool); 8] = [
+/// row's title is translated. "Open when Windows starts" and "Keep running
+/// when I close the window" show on Windows only.
+const SWITCHES: [(&str, &str, bool); 5] = [
     ("PC audio", "Stream PC audio", true),
     (
         "Include app and PC details",
         "Include app and PC details",
-        false,
-    ),
-    (
-        "Match the iPad's resolution",
-        "Match the second screen to the iPad's resolution",
         true,
     ),
-    ("Require pairing", "Require pairing", true),
+    ("Ask new iPads for a code", "Ask new iPads for a code", true),
     (
         "Check for updates automatically",
-        "Automatic update checks",
+        "Check for updates automatically",
         true,
     ),
-    (
-        "Automatically share diagnostics",
-        "Automatically share diagnostics",
-        false,
-    ),
-    (
-        "Sharper video format (HEVC)",
-        "Prefer HEVC (H.265) when the iPad supports it",
-        false,
-    ),
-    (
-        "Smaller network packets",
-        "Use smaller network packets",
-        false,
-    ),
+    ("Share technical details", "Share technical details", true),
 ];
 
 /// In English, German and Arabic every switch in Send feedback and in Settings
-/// with Troubleshooting open has its English id.
+/// with Advanced open has its English id.
 /// A switch keeps its English name in English and in a row never
 /// translated; otherwise it is named by its row's title, as written.
 fn every_switch_has_an_english_id(shared: &SharedControl) {
@@ -750,11 +753,8 @@ fn every_switch_has_an_english_id(shared: &SharedControl) {
         open_feedback(&mut h);
         check(&h, "Send feedback");
 
-        let mut h = harness(shared, egui::vec2(820.0, 2600.0));
-        click(&mut h, Role::Button, "Settings");
-        h.get(id("Show options")).scroll_to_me();
-        h.run_steps(4);
-        click(&mut h, Role::Button, "Show options");
+        let mut h = harness(shared, egui::vec2(820.0, 3000.0));
+        open_settings(&mut h, true);
         check(&h, "Settings");
         let missing: Vec<_> = SWITCHES
             .iter()
@@ -807,4 +807,151 @@ fn typed_text_stays_as_typed(shared: &SharedControl) {
             assert_eq!(field.value().as_deref(), Some(typed.as_str()), "{code}");
         }
     }
+}
+
+/// Check connection and Send feedback in every language, as wide as the
+/// smallest window: every text and button inside it, none under another.
+fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(shared, egui::vec2(SMALLEST.x, 1100.0));
+        open_check(&mut h);
+        dialog_fits(
+            &h,
+            "Check again",
+            614.0,
+            &format!("{code}, Check connection"),
+        );
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut h, shared, &format!("lang-{code}-connection-check"));
+            results.extend_harness(&mut h);
+        }
+        click(&mut h, Role::Button, "Done");
+        open_feedback(&mut h);
+        dialog_fits(
+            &h,
+            "Copy with logs",
+            512.0,
+            &format!("{code}, Send feedback"),
+        );
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
+            results.extend_harness(&mut h);
+        }
+    }
+}
+
+/// Opens Check connection and waits for what it reads.
+fn open_check(h: &mut Harness<'_, AnalyzerApp>) {
+    click(h, Role::Button, "Help");
+    click(h, Role::Button, "Check connection");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.query(id("Checking")).is_some() {
+        assert!(std::time::Instant::now() < until, "still checking");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    h.run_steps(4);
+}
+
+/// As [`nothing_is_covered`] for the dialog `width` wide with the button
+/// `landmark`, which lies over its page.
+fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, width: f32, place: &str) {
+    let dialog = h
+        .query_all_by_role(Role::Dialog)
+        .find(|dialog| dialog.query(id(landmark)).is_some())
+        .unwrap_or_else(|| panic!("{place}: no dialog"));
+    let sides = egui::Rangef::point(SMALLEST.x / 2.0).expand(width / 2.0);
+    let shown: Vec<_> = dialog
+        .children_recursive()
+        .filter(|node| {
+            matches!(
+                node.accesskit_node().role(),
+                Role::Label | Role::Button | Role::Link | Role::CheckBox
+            )
+        })
+        .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
+        .filter(|(_, rect)| rect.is_positive())
+        .collect();
+    assert!(shown.len() > 5, "{place}: {shown:?}");
+    for (n, (name, rect)) in shown.iter().enumerate() {
+        assert!(
+            sides.contains(rect.left()) && sides.contains(rect.right()),
+            "{place}: {name:?} at {rect:?} is outside {sides:?}"
+        );
+        for (other, under) in &shown[n + 1..] {
+            assert!(
+                !rect.intersects(*under) || rect.contains_rect(*under),
+                "{place}: {name:?} at {rect:?} and {other:?} at {under:?}"
+            );
+        }
+    }
+}
+
+/// In German, whatever Home, Settings, Check connection and Send feedback
+/// show is translated, apart from names, numbers and addresses. A text in no
+/// table has no id.
+fn nothing_stays_english(shared: &SharedControl) {
+    save_language(Some("de"));
+    let mut h = harness(shared, egui::vec2(820.0, 3000.0));
+    let stays = |text: &str| {
+        let names = [
+            "EternalMonitor",
+            "DESK-PC",
+            "hello@",
+            "sideband.studio",
+            "Deutsch",
+            "HEVC",
+            "H.264",
+            "DirectX 12",
+            "Vulkan",
+            "DISPLAY1",
+            "Mbps",
+            "fps",
+            "ms",
+            "min",
+            "NVIDIA",
+            "Intel",
+            "AMD",
+            "iPad",
+            "Pro",
+            "Test",
+            "USB",
+            "Wi-Fi",
+        ];
+        let mut left = text.to_string();
+        for name in names {
+            left = left.replace(name, "");
+        }
+        !left.chars().any(char::is_alphabetic)
+    };
+    let check = |h: &Harness<'_, AnalyzerApp>, place: &str| {
+        for node in h.root().children_recursive() {
+            let node = node.accesskit_node();
+            if !matches!(
+                node.role(),
+                Role::Label | Role::Button | Role::Link | Role::CheckBox | Role::ComboBox
+            ) || node.author_id().is_some()
+            {
+                continue;
+            }
+            let text = name_of(&node).unwrap_or_default();
+            // What the email to us says about the app and the PC.
+            if text.starts_with("EternalMonitor 0.") {
+                continue;
+            }
+            assert!(stays(&text), "{place}: {text:?} is English in German");
+        }
+    };
+    check(&h, "Home");
+    open_check(&mut h);
+    check(&h, "Check connection");
+    click(&mut h, Role::Button, "Done");
+    open_feedback(&mut h);
+    check(&h, "Send feedback");
+    h.get(id("Close").role(Role::Button)).click();
+    h.run_steps(4);
+    open_settings(&mut h, true);
+    check(&h, "Settings");
 }
