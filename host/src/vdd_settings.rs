@@ -1206,7 +1206,7 @@ fn gpu_slot(xml: &str) -> Result<GpuSlot, &'static str> {
                     matches!(reference.resolve_char_ref(), Ok(Some(c)) if xml_char(c))
                 } else {
                     matches!(
-                        reference.as_ref(),
+                        &reference[..],
                         b"lt" | b"gt" | b"amp" | b"apos" | b"quot"
                     )
                 };
