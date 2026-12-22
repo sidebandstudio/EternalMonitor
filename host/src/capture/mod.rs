@@ -999,7 +999,7 @@ pub struct VddLive {
     pub size: Option<(u32, u32)>,
     /// The mode Windows doesn't run at its refresh rate. It isn't asked for
     /// that rate again until the app starts anew.
-    #[cfg(windows)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     refused_rate: Option<crate::vdd_settings::VddMode>,
 }
 
@@ -1032,14 +1032,14 @@ fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
 /// slower refresh rate, and log the mode Windows runs it in, once per attach.
 /// Only the virtual display changes: where Windows moved one of the PC's own
 /// for it, that is put back, or the change undone: then the second value is
-/// true.
+/// true. The third is true when Windows refused the refresh rate now.
 #[cfg(windows)]
 fn settle_vdd_mode(
     shared: &SharedControl,
     chosen: OutputInfo,
     requested: Option<crate::vdd_settings::VddMode>,
     mut heartbeat: impl FnMut(),
-) -> (OutputInfo, bool) {
+) -> (OutputInfo, bool, bool) {
     use crate::vdd_device::{offered_modes, running_hz};
     use crate::vdd_settings::{slower, VddMode};
     let size = |mode: VddMode| (mode.width, mode.height);
@@ -1057,18 +1057,17 @@ fn settle_vdd_mode(
             requested = %requested.map_or("the driver's modes".to_string(), |m| m.to_string()),
             "Second screen mode"
         );
-        return (chosen, false);
+        return (chosen, false, false);
     };
     let only_rate = size(mode) == at;
     let has_rate = |offer: &VddMode| size(*offer) == at && !slower(Some(offer.refresh_hz), mode);
     if only_rate && !offered_modes(&chosen.device_name).iter().any(has_rate) {
-        shared.vdd_live.lock().refused_rate = Some(mode);
         info!(
             mode = %attached,
             requested = %mode,
             "Second screen mode: Windows doesn't offer this refresh rate"
         );
-        return (chosen, false);
+        return (chosen, false, true);
     }
     // A saved size the driver no longer offers gives way to the iPad's own.
     let modes = shared
@@ -1158,9 +1157,7 @@ fn settle_vdd_mode(
         crate::vdd_settings::sizes_text(&offered)
     };
     let hz = running_hz(&now.device_name);
-    if (only_rate || (now.width, now.height) == size(mode)) && slower(hz, mode) {
-        shared.vdd_live.lock().refused_rate = Some(mode);
-    }
+    let slow = (only_rate || (now.width, now.height) == size(mode)) && slower(hz, mode);
     info!(
         mode = %runs(&now, hz),
         requested = %mode,
@@ -1170,7 +1167,7 @@ fn settle_vdd_mode(
         offered = %offered,
         "Second screen mode"
     );
-    (now, undone)
+    (now, undone, slow)
 }
 
 /// Log how Windows sees the displays, before the Disable task removes the

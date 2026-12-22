@@ -304,8 +304,9 @@ pub(crate) struct State {
     settle_asked: bool,
     /// The worker carries out a command.
     working: bool,
-    /// Windows refused the display a size it offers ([`note_settled`]): it
-    /// is tried again once the user's desktop, away before, is back. Whether
+    /// Windows refused the display a size it offers, or its refresh rate
+    /// while the desktop was away ([`note_settled`]): it is tried again once
+    /// the user's desktop, away before, is back. Whether
     /// it was away when last asked, and when to ask next.
     refused: Option<(bool, Instant)>,
     proving: Option<Proving>,
@@ -636,8 +637,8 @@ impl State {
     }
 
     /// Whether the desktop is back after Windows refused the display its
-    /// size, as it can while the PC is locked. Asked as [`Self::retry_if_back`]
-    /// asks.
+    /// size or refresh rate, as it can while the PC is locked. Asked as
+    /// [`Self::retry_if_back`] asks.
     fn back_since_refused(&mut self, now: Instant, secure: bool) -> bool {
         let Some((was_away, _)) = self.refused.filter(|(_, next)| now >= *next) else {
             return false;
@@ -2152,9 +2153,10 @@ pub(crate) trait Driver {
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
     /// And whether the change was undone, because the PC's own screens moved
-    /// with it ([`crate::arrangement::keep_own`]).
-    fn settle(&self, chosen: OutputInfo, _wanted: Option<VddMode>) -> (OutputInfo, bool) {
-        (chosen, false)
+    /// with it ([`crate::arrangement::keep_own`]). And whether Windows
+    /// refused it the refresh rate.
+    fn settle(&self, chosen: OutputInfo, _wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
+        (chosen, false, false)
     }
     /// Whether Windows offers `mode` on the attached `display`.
     fn offers(&self, _display: &OutputInfo, _mode: VddMode) -> bool {
@@ -2365,8 +2367,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 // This settle reads the saved choice: a pick before it is in.
                 shared.second_screen.lock().settle_asked = false;
                 let wanted = super::wanted_vdd(shared);
-                let (output, undone) = driver.settle(output, wanted);
-                note_settled(shared, driver, wanted, &output, undone);
+                let settled = settle_display(shared, driver, output, wanted);
+                note_settled(shared, driver, wanted, &settled);
+                let output = settled.output;
                 stand_as_before(shared, driver);
                 live_since(shared, &output);
                 if !note_attached_if_selected(shared, output.device_name.clone())
@@ -2559,8 +2562,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             // This settle reads the saved choice: a pick before it is in.
             shared.second_screen.lock().settle_asked = false;
             let wanted = super::wanted_vdd(shared);
-            let (chosen, undone) = driver.settle(chosen, wanted);
-            note_settled(shared, driver, wanted, &chosen, undone);
+            let settled = settle_display(shared, driver, chosen, wanted);
+            note_settled(shared, driver, wanted, &settled);
+            let chosen = settled.output;
             stand_as_before(shared, driver);
             if let Some(monitors) = monitors.filter(|_| selected()) {
                 driver.keep_refresh_rates(&monitors);
@@ -2866,41 +2870,95 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
     }
     // Still streaming as when it was queued, and the request taken, in one
     // step; then the saved choice is read, so a pick before is in.
-    if !claim_streaming(shared, |_, state| std::mem::take(&mut state.settle_asked)) {
+    let mut again = false;
+    if !claim_streaming(shared, |_, state| {
+        again = state.refused.is_some();
+        std::mem::take(&mut state.settle_asked)
+    }) {
         return;
     }
     let wanted = super::wanted_vdd(shared);
     let Some(mode) = wanted else {
         return;
     };
-    let (mut output, mut undone) = (output, false);
-    let before = (output.width, output.height);
-    if before != (mode.width, mode.height) {
-        (output, undone) = driver.settle(output, wanted);
-        let now = (output.width, output.height);
+    let mut settled = Settled::as_it_is(output);
+    let before = (settled.output.width, settled.output.height);
+    if before != (mode.width, mode.height) || again {
+        settled = settle_display(shared, driver, settled.output, wanted);
+        let now = (settled.output.width, settled.output.height);
         shared.vdd_live.lock().size = Some(now);
         shared.desk.resized(now != before);
         // Windows may have put the new size on another side.
         stand_as_before(shared, driver);
     }
-    note_settled(shared, driver, wanted, &output, undone);
+    note_settled(shared, driver, wanted, &settled);
 }
 
-/// The display was brought to `wanted` and stands as `output`. Where Windows
+/// How a settle left the display.
+#[cfg(any(windows, test, debug_assertions))]
+struct Settled {
+    output: OutputInfo,
+    /// The PC's own screens moved with the change, so it was undone.
+    undone: bool,
+    /// Windows refused the refresh rate.
+    slow: bool,
+    /// The desktop was away before or after.
+    away: bool,
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+impl Settled {
+    fn as_it_is(output: OutputInfo) -> Self {
+        Self {
+            output,
+            undone: false,
+            slow: false,
+            away: false,
+        }
+    }
+}
+
+/// [`Driver::settle`], with a look at the desktop: a PC can be unlocked
+/// while Windows sets the mode.
+#[cfg(any(windows, test, debug_assertions))]
+fn settle_display(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    output: OutputInfo,
+    wanted: Option<VddMode>,
+) -> Settled {
+    let away = || shared.second_screen.lock().desktop_away();
+    let before = away();
+    let (output, undone, slow) = driver.settle(output, wanted);
+    let after = away();
+    Settled {
+        output,
+        undone,
+        slow,
+        away: before || after,
+    }
+}
+
+/// The display was brought to `wanted` and stands as `settled`. Where Windows
 /// refused a size it offers, what it stands at is noted, so it is tried
 /// again at the next connection, and once a locked PC is unlocked. A size it
 /// doesn't offer counts as done: trying again would turn the display off and
-/// on each time. So does one that was `undone`: the PC's screens would move
-/// and move back each time.
+/// on each time. So does one that was undone: the PC's screens would move
+/// and move back each time. A refresh rate it refused counts as done too,
+/// unless the desktop was away: then Windows can refuse any.
 #[cfg(any(windows, test, debug_assertions))]
 fn note_settled(
     shared: &SharedControl,
     driver: &impl Driver,
     wanted: Option<VddMode>,
-    output: &OutputInfo,
-    undone: bool,
+    settled: &Settled,
 ) {
-    let refused = !undone
+    let output = &settled.output;
+    let slow_while_away = settled.slow && settled.away && !settled.undone;
+    if settled.slow && !slow_while_away {
+        shared.vdd_live.lock().refused_rate = wanted;
+    }
+    let refused = !settled.undone
         && wanted.is_some_and(|mode| {
             (mode.width, mode.height) != (output.width, output.height)
                 && driver.offers(output, mode)
@@ -2910,9 +2968,15 @@ fn note_settled(
         height: output.height,
         ..mode
     });
-    super::note_settled_for(shared, if refused { stands } else { wanted });
+    let settled_for = if refused {
+        stands
+    } else {
+        // Nothing: the next look settles it again.
+        wanted.filter(|_| !slow_while_away)
+    };
+    super::note_settled_for(shared, settled_for);
     let mut state = shared.second_screen.lock();
-    state.refused = refused.then(|| (state.desktop_away(), driver.now()));
+    state.refused = (refused || slow_while_away).then(|| (settled.away, driver.now()));
 }
 
 /// [`Command::CheckKept`]: the reuse rules for the display kept from before,
@@ -2947,7 +3011,9 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
         Reuse::Settle => {
             // Still streaming as when it was queued, and any pick's request
             // taken, in one step; then the saved choice is read.
+            let mut again = false;
             if !claim_streaming(shared, |_, state| {
+                again = state.refused.is_some();
                 state.settle_asked = false;
                 true
             }) {
@@ -2958,16 +3024,17 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
                 device = %output.device_name,
                 "Virtual display kept from before — setting the connected iPad's mode"
             );
-            let (mut output, mut undone) = (output, false);
-            if wanted.is_some_and(|mode| (mode.width, mode.height) != (output.width, output.height))
-            {
-                (output, undone) = driver.settle(output, wanted);
-                shared.vdd_live.lock().size = Some((output.width, output.height));
+            let mut settled = Settled::as_it_is(output);
+            let at = (settled.output.width, settled.output.height);
+            if wanted.is_some_and(|mode| (mode.width, mode.height) != at || again) {
+                settled = settle_display(shared, driver, settled.output, wanted);
+                let now = (settled.output.width, settled.output.height);
+                shared.vdd_live.lock().size = Some(now);
                 stand_as_before(shared, driver);
             } else {
                 stand_for_another(shared, driver);
             }
-            note_settled(shared, driver, wanted, &output, undone);
+            note_settled(shared, driver, wanted, &settled);
         }
         Reuse::Restart => start_again(shared, driver, attach_timeout),
     }
@@ -3360,9 +3427,9 @@ impl Driver for WindowsDriver<'_> {
         result
     }
 
-    fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool) {
+    fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
         let request = self.request.borrow();
-        let (chosen, undone) = super::settle_vdd_mode(self.shared, chosen, wanted, || {});
+        let (chosen, undone, slow) = super::settle_vdd_mode(self.shared, chosen, wanted, || {});
         let before = request.as_ref().map_or(&[][..], |r| &r.before[..]);
         let render = crate::vdd_snapshot::render_card_now(before);
         info!(
@@ -3370,7 +3437,7 @@ impl Driver for WindowsDriver<'_> {
             render = render.as_deref().unwrap_or("unknown"),
             "Virtual display renders on this graphics card"
         );
-        (chosen, undone)
+        (chosen, undone, slow)
     }
 
     fn offers(&self, display: &OutputInfo, mode: VddMode) -> bool {
@@ -3596,6 +3663,8 @@ mod tests {
         settle_to: Cell<Option<(u32, u32)>>,
         /// The PC's screens move with each change, so it is undone.
         undoes: Cell<bool>,
+        /// Windows refuses the refresh rate.
+        refuses_rate: Cell<bool>,
         /// The display's size, once a settle or the test set it.
         size: Cell<Option<(u32, u32)>>,
         /// It still runs with an earlier version's list, which has every
@@ -3646,6 +3715,7 @@ mod tests {
                 wanted: RefCell::new(Vec::new()),
                 settle_to: Cell::new(None),
                 undoes: Cell::new(false),
+                refuses_rate: Cell::new(false),
                 size: Cell::new(None),
                 old_list: Cell::new(false),
                 not_offered: Cell::new(false),
@@ -3769,7 +3839,11 @@ mod tests {
             }
         }
 
-        fn settle(&self, mut chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool) {
+        fn settle(
+            &self,
+            mut chosen: OutputInfo,
+            wanted: Option<VddMode>,
+        ) -> (OutputInfo, bool, bool) {
             self.wanted.borrow_mut().push(wanted);
             self.sleep(self.settle_takes);
             self.calls.borrow_mut().push(Call::Settle);
@@ -3780,7 +3854,7 @@ mod tests {
                 (chosen.width, chosen.height) = size;
                 self.size.set(Some(size));
             }
-            (chosen, self.undoes.get())
+            (chosen, self.undoes.get(), self.refuses_rate.get())
         }
 
         fn offers(&self, display: &OutputInfo, mode: VddMode) -> bool {
@@ -6597,6 +6671,70 @@ mod tests {
             now = nothing_for(&shared, now, secs(2.0));
             away.store(false, Ordering::Relaxed);
             nothing_for(&shared, now, secs(2.0));
+        }
+    }
+
+    /// Windows refuses the refresh rate while the PC is locked: it is asked
+    /// again once the PC is unlocked, and at the next start or pick. A
+    /// refusal with the desktop there counts, and so does an undone change.
+    #[test]
+    fn a_rate_refused_while_the_pc_is_locked_is_tried_again() {
+        use std::sync::atomic::AtomicBool;
+        let on_sleep = |_| {};
+        for (how, tried_again) in [
+            ("unlock", true),
+            ("unlock, refused again", true),
+            ("restart", true),
+            ("pick", true),
+            ("not locked", false),
+            ("undone", false),
+        ] {
+            let (shared, driver) = streaming_for_ipad_1(&on_sleep);
+            let away = std::sync::Arc::new(AtomicBool::new(how != "not locked"));
+            shared.second_screen.lock().fake_desktop_away = Some(away.clone());
+            let mut now = driver.now();
+            assert_eq!(next_step(&shared, now), Step::Switch);
+            driver.refuses_rate.set(true);
+            driver.undoes.set(how == "undone");
+            turn(&shared, &driver, Orientation::Portrait);
+            let refused = || shared.vdd_live.lock().refused_rate;
+            assert_eq!(refused().is_none(), tried_again, "{how}");
+            now = nothing_for(&shared, now, secs(5.0));
+
+            driver.refuses_rate.set(how == "unlock, refused again");
+            let before = driver.calls().len();
+            match how {
+                "restart" => {
+                    disconnect(&shared);
+                    connect_ipad(&shared, 1, (1488, 2266));
+                    attach(&shared, &driver, ATTACH_TIMEOUT);
+                }
+                "pick" => {
+                    turn(&shared, &driver, Orientation::Portrait);
+                }
+                _ => {
+                    away.store(false, Ordering::Relaxed);
+                    now += DESKTOP_CHECK;
+                    let step = if tried_again {
+                        Step::CheckKept
+                    } else {
+                        Step::Nothing
+                    };
+                    assert_eq!(next_step(&shared, now), step, "{how}");
+                    check_kept(&shared, &driver, ATTACH_TIMEOUT);
+                }
+            }
+            let calls = driver.calls().split_off(before);
+            assert_eq!(calls == [Call::Settle], tried_again, "{how}: {calls:?}");
+            let wanted = crate::capture::wanted_vdd(&shared);
+            let counts = matches!(how, "unlock, refused again" | "not locked" | "undone");
+            assert_eq!(refused(), wanted.filter(|_| counts), "{how}");
+            // Nothing is left to try.
+            shared.second_screen.lock().switch_pending = false;
+            for lock in [true, false] {
+                away.store(lock, Ordering::Relaxed);
+                now = nothing_for(&shared, now, secs(2.0));
+            }
         }
     }
 
