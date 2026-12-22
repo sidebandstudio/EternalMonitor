@@ -552,6 +552,14 @@ fn a_second_screen_that_failed_mirrors_and_says_so(pc: &Pc, results: &mut Snapsh
     assert_eq!(commands.try_recv(), Ok(SupervisorCommand::Restart));
     results.extend_harness(&mut home);
 
+    // Only the installer brings back a missing task.
+    *shared.vdd_status.lock() = VddStatus::TaskFailed;
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    if !shows(&home, "Download installer") {
+        press(&mut home, "What happened");
+    }
+    home.get_by_role_and_label(Role::Link, "Download installer");
+
     // Windows 10: what to expect before choosing, and whom to ask after.
     std::env::set_var("ETERNAL_SIMULATE_PROBLEM", "windows-10");
     *shared.vdd_status.lock() = VddStatus::Active;
