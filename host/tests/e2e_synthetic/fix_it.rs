@@ -193,8 +193,16 @@ fn settings(shared: &SharedControl) -> impl PartialEq + std::fmt::Debug {
         shared.hevc_enabled.load(Ordering::SeqCst),
         shared.vdd_resolutions.lock().choices.clone(),
         shared.capture_target.lock().clone(),
-        PIPELINE_STATS.lock().pipeline_running,
     )
+}
+
+/// Waits until the stream is on, or off: a restart turns it off for a moment.
+fn streams(on: bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while PIPELINE_STATS.lock().pipeline_running != on {
+        assert!(Instant::now() < end, "the stream isn't {on}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The stream and the window take these all the time: a repair that keeps
@@ -423,6 +431,7 @@ fn changes_nothing(host: &Host, ipad: &Ipad, problem: Problem, quick: u32) -> St
     assert!(view.kept.is_none(), "{problem:?}: {view:?}");
     repair.stop();
     ipad.shows_more(&format!("after {problem:?}"));
+    streams(true);
     locks_are_free(&host.shared);
     assert_eq!(settings(&host.shared), before, "{problem:?}");
     title
@@ -485,15 +494,8 @@ fn a_stream_that_is_off_starts_and_goes_off_again() {
     let memory = memory_dir("fix-off");
     let display = no_display();
     let host = mirrors(&display, &memory);
-    let running = |on: bool| {
-        let end = Instant::now() + Duration::from_secs(20);
-        while PIPELINE_STATS.lock().pipeline_running != on {
-            assert!(Instant::now() < end, "the stream isn't {on}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
     host.supervisor_tx.send(SupervisorCommand::Stop).unwrap();
-    running(false);
+    streams(false);
     let before = settings(&host.shared);
     for problem in [
         Problem::Reach,
@@ -505,12 +507,12 @@ fn a_stream_that_is_off_starts_and_goes_off_again() {
         let repair = repair(&host, problem, 1);
         let view = repair.finish(&host, None);
         println!("{problem:?}: {}", title(&view));
-        running(true);
+        streams(true);
         assert!(view.kept.is_some(), "{problem:?}: {view:?}");
         repair.session.answer(Answer::Undo);
         let view = repair.until(&host, None, |view| view.kept.is_none());
         assert!(!view.stuck, "{view:?}");
-        running(false);
+        streams(false);
         assert_eq!(settings(&host.shared), before, "{problem:?}");
         drop(repair);
         locks_are_free(&host.shared);
@@ -558,11 +560,14 @@ fn stop_at_any_step_leaves_everything_as_it_was() {
         let before = settings(&host.shared);
         let repair = Held::start(&host, problem, 10);
         let runs = repair.halfway(&host, ipad, step).is_some();
-        let different = settings(&host.shared) != before;
-        println!("{problem:?} {step:?}: {runs}, different: {different}");
-        let changes = matches!(step, Step::LowerQuality | Step::OtherEncoder);
-        assert_eq!(different, changes, "{problem:?} {step:?}");
+        println!("{problem:?} {step:?}: {runs}");
+        if matches!(step, Step::LowerQuality | Step::OtherEncoder) {
+            assert_ne!(settings(&host.shared), before, "{problem:?} {step:?}");
+        } else {
+            assert_eq!(settings(&host.shared), before, "{problem:?} {step:?}");
+        }
         repair.stop();
+        streams(true);
         if let Some(ipad) = ipad {
             ipad.shows_more(&format!("Stop at {step:?}"));
         }
