@@ -614,6 +614,22 @@ mod tests {
         assert_eq!(windows.turn_on(&rates, "ipad"), []);
     }
 
+    /// Another monitor wakes while the rate changes: it stays on, and
+    /// nothing is saved for screens the rates weren't read for.
+    #[test]
+    fn a_monitor_that_wakes_during_the_change_stays_on() {
+        let (mut windows, rates) = (Desktop::new(), Rates::default());
+        windows.side_effect = |now| {
+            if now.len() == 3 {
+                now.push(monitor("third", -1920, (1920, 1080), 60));
+            }
+        };
+        let undone = [(RIGHT.into(), 500, false), (RIGHT.into(), 60, false)];
+        assert_eq!(windows.turn_on(&rates, "ipad"), undone);
+        assert!(windows.set().contains(&"third".to_string()));
+        assert!(!windows.saved.contains_key(&windows.set()));
+    }
+
     /// A film player runs the monitor at 24 Hz for now when the second
     /// screen comes on: that is not a rate to keep, and the monitor has its
     /// own back once the film is over.
