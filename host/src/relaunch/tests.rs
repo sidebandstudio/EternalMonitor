@@ -93,14 +93,15 @@ impl NamedMutex for Mutex {
     }
 }
 
-/// A launch from the Start menu: the ordinary check, which never waits.
+/// A launch from the Start menu, at its first look: a running host's window
+/// is there to show.
 fn manual_launch(pc: &Shared) -> bool {
     let started = pc.borrow().now;
     let mut mutex = Mutex {
         pc: pc.clone(),
         process: "manual",
     };
-    let won = matches!(claim(&mut mutex, None), Claim::Owned(()));
+    let won = matches!(claim(&mut mutex, Duration::ZERO), Claim::Owned(()));
     assert_eq!(pc.borrow().now, started, "a manual launch waited");
     won
 }
@@ -198,7 +199,7 @@ impl Takeover for NewCopy {
 
     fn wait_for_lock(&mut self, timeout: Duration) -> Option<()> {
         assert!(!self.crashes_while_waiting, "simulated crash in the copy");
-        match claim(&mut self.mutex, Some(timeout)) {
+        match claim(&mut self.mutex, timeout) {
             Claim::Owned(()) | Claim::Unchecked(..) => Some(()),
             Claim::Running => None,
         }

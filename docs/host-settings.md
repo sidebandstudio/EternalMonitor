@@ -14,7 +14,7 @@ Setup installs into the folder of the previous install, and the helper starts th
 
 With **Keep running in the system tray** enabled, closing the window leaves the stream running. The tray icon reopens the window on a click. Right-click it for stream and display controls or choose **Quit** to exit. The app uses the Windows menu in high contrast or when the controls cannot fit. If the icon disappears, the app makes the window available from the taskbar while it restores the icon.
 
-Only one host runs per installation and settings folder, compared by their final paths, so a short name or a junction to the same install counts as the same. A second launch brings the running window forward and exits before it touches the virtual display, so an update can never close another host's stream.
+Only one host runs per installation and settings folder, compared by their final paths, so a short name or a junction to the same install counts as the same. A second launch brings the running window forward and exits before it touches the virtual display, so an update can never close another host's stream. If the running copy has no window to bring forward, because it is still starting or has just quit or crashed, the second launch waits up to three seconds for the window or takes the other copy's place.
 
 When an iPad's HELLO2 protocol range excludes the host's, or a v0.1.x app connects, the host names the side that must update. An older PC gets Update now. An older iPad gets instructions for the App Store or, on beta builds, TestFlight.
 

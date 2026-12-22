@@ -53,12 +53,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Some(instance)) => instance,
         Some(None) => return Ok(()),
         None => {
-            let Some(instance) = eternal_host::single_instance::acquire() else {
-                // Only a launch the user started brings the window up.
-                if !at_sign_in {
-                    eprintln!("EternalMonitor is already running; showing its window");
-                    eternal_host::single_instance::show_existing();
-                }
+            // Only a launch the user started brings the window up.
+            let Some(instance) = eternal_host::single_instance::acquire(!at_sign_in) else {
+                eprintln!("EternalMonitor is already running");
                 return Ok(());
             };
             instance

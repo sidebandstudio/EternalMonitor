@@ -1,6 +1,7 @@
 //! A second launch from the same install must leave the running host alone:
 //! its session log (which Copy logs, the Performance page and crash messages
-//! read) must not be rotated away. Runs the real binary twice, headless.
+//! read) must not be rotated away. Once that host ends, it takes its place.
+//! Runs the real binary twice, headless.
 #![cfg(windows)]
 
 use std::net::UdpSocket;
@@ -73,4 +74,102 @@ fn a_second_launch_leaves_the_running_hosts_log_in_place() {
         after.contains("UDP transport ready"),
         "the running host's log was replaced"
     );
+}
+
+/// Started again while the crashed host is still on its way out.
+#[test]
+fn a_launch_just_before_the_host_is_gone_takes_its_place() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("em-after-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("EternalMonitor/logs/eternal-host-session.log");
+    let ready = |port: u16| {
+        let log = read(&log);
+        log.contains("UDP transport ready") && log.contains(&port.to_string())
+    };
+    let wait_until_ready = |port: u16| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !ready(port) {
+            assert!(Instant::now() < deadline, "the host never got ready");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+
+    let (first_port, second_port) = (free_port(), free_port());
+    let mut first = host(&dir, first_port).spawn().unwrap();
+    wait_until_ready(first_port);
+    let mut second = host(&dir, second_port).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = first.kill();
+    let _ = first.wait();
+    wait_until_ready(second_port);
+    let second_alive = second.try_wait().unwrap().is_none();
+    let _ = second.kill();
+    let _ = second.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(second_alive, "the second launch exited");
+}
+
+/// The running host of the next test, in a process of its own: its window
+/// answers for 2 s, then stands still for 2 s, as one does while Windows
+/// reports a crash.
+#[test]
+#[ignore = "started by a_launch_shows_a_window_that_answers_and_outwaits_one_that_does_not"]
+fn a_host_that_stops_answering() {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WINDOW_EX_STYLE,
+        WS_OVERLAPPEDWINDOW,
+    };
+    let _host = eternal_host::single_instance::acquire(false).expect("the only host");
+    let (class, title) = (w!("STATIC"), w!("EternalMonitor"));
+    let (none, hidden) = (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW);
+    unsafe {
+        CreateWindowExW(
+            none, class, title, hidden, 0, 0, 9, 9, None, None, None, None,
+        )
+    }
+    .unwrap();
+    std::fs::write(std::env::var("EM_TEST_READY").unwrap(), "").unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(2) {
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+}
+
+#[test]
+fn a_launch_shows_a_window_that_answers_and_outwaits_one_that_does_not() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("em-window-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ready = dir.join("ready");
+    // This program is the only one of its kind: the other tests start the
+    // real host.
+    std::env::set_var("APPDATA", &dir);
+    let mut running = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "a_host_that_stops_answering"])
+        .env("EM_TEST_READY", &ready)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready.exists() {
+        assert!(Instant::now() < deadline, "the first host never got ready");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let started = Instant::now();
+    assert!(eternal_host::single_instance::acquire(false).is_none());
+    let shown_after = started.elapsed();
+    std::thread::sleep(Duration::from_millis(2500).saturating_sub(started.elapsed()));
+    let next = eternal_host::single_instance::acquire(false);
+    let _ = running.kill();
+    let _ = running.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(shown_after < Duration::from_secs(1), "{shown_after:?}");
+    assert!(next.is_some(), "the first host is gone");
 }
