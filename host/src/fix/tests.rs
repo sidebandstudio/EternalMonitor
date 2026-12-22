@@ -224,7 +224,7 @@ fn what_could_not_be_checked_is_said() {
 fn a_change_of_the_firewall_keeps_its_undo_when_it_cannot_be_read_again() {
     let pc = StandIn::new(blocked());
     let session = start(&pc, Problem::Reach);
-    let asked = settled(&session);
+    assert_eq!(settled(&session).phase, Phase::Ask(Ask::Permission));
     pc.0.lock().reads = None;
     session.answer(Answer::Yes);
     let view = settled(&session);
@@ -237,13 +237,13 @@ fn a_change_of_the_firewall_keeps_its_undo_when_it_cannot_be_read_again() {
 
     // Undo isn't called done while that can't be read either.
     session.answer(Answer::Undo);
-    let asked = settled(&session);
+    assert_eq!(settled(&session).phase, Phase::Ask(Ask::Permission));
     session.answer(Answer::Yes);
     let undone = settled(&session);
     assert!(undone.stuck && undone.kept.is_some(), "{undone:?}");
     pc.0.lock().reads = Some(Duration::from_millis(300));
     session.answer(Answer::Undo);
-    let asked = settled(&session);
+    assert_eq!(settled(&session).phase, Phase::Ask(Ask::Permission));
     session.answer(Answer::Yes);
     let undone = settled(&session);
     assert!(!undone.stuck && undone.kept.is_none(), "{undone:?}");
@@ -768,7 +768,7 @@ fn a_lower_quality_starts_from_the_number_in_use() {
 fn what_nobody_saw_help_is_saved_once_the_person_says_so() {
     let lower = |pc: &StandIn| {
         let session = start(pc, Problem::Picture);
-        let first = settled(&session);
+        assert!(done(&settled(&session)));
         session.answer(Answer::StillWrong);
         let view = settled(&session);
         assert_eq!(view.lines.last().unwrap().step, Step::LowerQuality);
@@ -798,7 +798,7 @@ fn what_nobody_saw_help_is_saved_once_the_person_says_so() {
 fn still_wrong_tries_the_next_thing() {
     let pc = StandIn::new(healthy());
     let session = start(&pc, Problem::Picture);
-    let first = settled(&session);
+    assert!(done(&settled(&session)));
     session.answer(Answer::StillWrong);
     let second = settled(&session);
     assert!(done(&second));
@@ -889,7 +889,7 @@ fn a_restart_that_did_not_happen_is_no_help() {
         world.card = Some(card());
     }
     let session = start(&pc, Problem::SecondScreen);
-    let asked = settled(&session);
+    assert_eq!(settled(&session).phase, Phase::Ask(Ask::Card(card())));
     session.answer(Answer::Yes);
     session.answer(Answer::No);
     let view = settled(&session);
