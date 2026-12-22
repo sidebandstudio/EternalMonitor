@@ -362,6 +362,7 @@ impl AnalyzerApp {
     /// A setting that helped stays, as if the person had chosen it.
     fn keep_repair(&mut self, setting: Setting) {
         match setting {
+            Setting::Fps(fps) => self.settings_fps_target = fps,
             Setting::Bitrate(bps) => self.settings_bitrate_mbps = bps as f32 / 1_000_000.0,
             Setting::Encoder(name) => {
                 self.settings_encoder_choice = ENCODER_CHOICES
@@ -374,6 +375,8 @@ impl AnalyzerApp {
             // Nothing of these is in the settings file.
             Setting::Streaming(_) | Setting::Size(_) | Setting::Firewall { .. } => return,
         }
+        // Sharper and Smoother stand for their own numbers only.
+        self.share_picture();
         self.persist_settings();
     }
 

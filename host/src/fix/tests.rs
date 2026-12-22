@@ -470,6 +470,36 @@ fn only_what_helped_stays() {
     assert_eq!(pc.0.lock().facts.encoder_choice, None);
 }
 
+/// Twice the pictures would share the smaller limit, so both go down, and both
+/// come back when it didn't help.
+#[test]
+fn a_lower_quality_takes_twice_the_pictures_with_it() {
+    let smoother = Facts {
+        target_fps: 120,
+        ..healthy()
+    };
+    let numbers = |pc: &StandIn| {
+        let world = pc.0.lock();
+        (world.facts.target_fps, world.facts.bitrate_bps)
+    };
+    let pc = StandIn::new(smoother.clone());
+    pc.0.lock().freezes = Box::new(|facts| facts.bitrate_bps > 12_000_000);
+    let session = start(&pc, Problem::Picture);
+    assert!(done(&settled(&session)));
+    assert_eq!(numbers(&pc), (60, 10_000_000));
+    assert_eq!(
+        pc.0.lock().saved,
+        [Setting::Fps(60), Setting::Bitrate(10_000_000)]
+    );
+
+    let pc = StandIn::new(smoother);
+    pc.0.lock().freezes = Box::new(|_| true);
+    let session = start(&pc, Problem::Picture);
+    let view = settled(&session);
+    assert!(matches!(view.phase, Phase::Failed { .. }), "{view:?}");
+    assert_eq!(numbers(&pc), (120, 20_000_000));
+}
+
 /// "It's still not right" goes on with the next thing, not back to the
 /// start.
 #[test]

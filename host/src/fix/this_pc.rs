@@ -104,7 +104,7 @@ impl Pc for ThisPc {
                 session.last_report(),
             )
         };
-        let (mode, prefers_hevc, encoder_choice, block, bitrate_bps) = (
+        let (mode, prefers_hevc, encoder_choice, block, target_fps, bitrate_bps) = (
             if shared.tablet_requested.load(Ordering::SeqCst) {
                 Mode::Tablet
             } else if shared.second_screen_chosen() {
@@ -115,6 +115,7 @@ impl Pc for ThisPc {
             shared.hevc_enabled.load(Ordering::SeqCst),
             shared.encoder_override.lock().clone(),
             *shared.capture_block.lock(),
+            shared.target_fps.load(Ordering::SeqCst),
             shared.bitrate_bps.load(Ordering::SeqCst),
         );
         let second = self.second();
@@ -161,6 +162,7 @@ impl Pc for ThisPc {
             cabled_ipads: stats.usb_ipads,
             second,
             block,
+            target_fps,
             bitrate_bps,
             encoder: stats.active_encoder.clone(),
             encoder_choice,
@@ -233,6 +235,7 @@ impl Pc for ThisPc {
                 .control
                 .request_pipeline_start(SupervisorCommand::Start),
             Setting::Streaming(false) => self.control.request_stop(),
+            Setting::Fps(fps) => shared.target_fps.store(*fps, Ordering::SeqCst),
             Setting::Bitrate(bps) => {
                 shared.bitrate_bps.store(*bps, Ordering::SeqCst);
                 PIPELINE_STATS.lock().set_bitrate(*bps);

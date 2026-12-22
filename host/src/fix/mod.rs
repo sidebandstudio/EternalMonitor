@@ -345,6 +345,7 @@ pub struct Facts {
     pub cabled_ipads: usize,
     pub second: Second,
     pub block: Option<CaptureBlock>,
+    pub target_fps: u32,
     pub bitrate_bps: u32,
     /// FFmpeg's name for the encoder in use, empty for none.
     pub encoder: String,
@@ -356,6 +357,8 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Streaming(bool),
+    /// How many pictures a second the stream aims for.
+    Fps(u32),
     /// The most the stream may use, in bits per second.
     Bitrate(u32),
     Encoder(Option<String>),

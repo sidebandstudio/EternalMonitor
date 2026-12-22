@@ -85,6 +85,7 @@ pub fn healthy() -> Facts {
             smaller: vec![(2048, 1536), (1366, 1024)],
         },
         block: None,
+        target_fps: 60,
         bitrate_bps: 20_000_000,
         encoder: "h264_nvenc".into(),
         encoder_choice: None,
@@ -270,6 +271,7 @@ impl Pc for StandIn {
         let facts = &mut world.facts;
         match setting {
             Setting::Streaming(on) => facts.stream = if *on { Stream::On } else { Stream::Off },
+            Setting::Fps(fps) => facts.target_fps = *fps,
             Setting::Bitrate(bps) => facts.bitrate_bps = *bps,
             Setting::Encoder(name) => {
                 facts.encoder_choice.clone_from(name);

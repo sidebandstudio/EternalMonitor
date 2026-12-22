@@ -21,6 +21,7 @@ use eternal_host::gpu_preference::{set_test_value, Preference};
 use eternal_host::gui::{set_fix_pc, AnalyzerApp};
 use eternal_host::i18n::Lang;
 use eternal_host::pairing::Pairing;
+use eternal_host::picture::Picture;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
@@ -328,6 +329,7 @@ fn fix_it_from_the_button_to_the_report() {
     a_no_to_windows_leads_back(&mut results);
     the_cable_waits_for_its_app(&mut results);
     what_only_the_person_can_do_has_one_button(&mut results);
+    settings_leads_here_and_back();
     a_setting_is_saved_once_it_helped();
     stop_in_the_middle_leaves_nothing_changed();
     what_did_not_help_becomes_a_report(&mut results);
@@ -560,20 +562,49 @@ fn what_only_the_person_can_do_has_one_button(results: &mut SnapshotResults) {
     results.extend_harness(&mut h);
 }
 
-fn a_setting_is_saved_once_it_helped() {
+fn settings_leads_here_and_back() {
     let shared = afresh();
     live(&shared);
-    let pc = stand_in(healthy());
+    stand_in(healthy());
+    let mut h = open(&shared);
+    click(&mut h, "Settings");
+    click(&mut h, "Fix a problem");
+    assert!(shows(&h, "What's going wrong?"));
+    click(&mut h, "Back");
+    assert!(shows(&h, "Something not working?"));
+}
+
+fn a_setting_is_saved_once_it_helped() {
+    let shared = afresh();
+    SettingsFile {
+        target_fps: 120,
+        bitrate_mbps: 15.0,
+        picture: Some(Picture::Smoother),
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let saved = || {
+        let saved = SettingsFile::load();
+        (saved.target_fps, saved.bitrate_mbps, saved.picture)
+    };
+    live(&shared);
+    let pc = stand_in(Facts {
+        target_fps: 120,
+        bitrate_bps: 15_000_000,
+        ..healthy()
+    });
     pc.0.lock().freezes = Box::new(|facts| facts.bitrate_bps > 12_000_000);
     let mut h = open(&shared);
     help(&mut h);
     click(&mut h, "The picture freezes, lags or looks wrong");
     until(&mut h, SMOOTH);
     assert!(shows(&h, "The picture quality is lower now"));
-    assert_eq!(SettingsFile::load().bitrate_mbps, 10.0);
+    // Smoother stands for its own numbers, so it isn't chosen any more.
+    assert_eq!(saved(), (60, 7.5, None));
     click(&mut h, "Undo");
     until(&mut h, "Everything is back how it was");
-    assert_eq!(SettingsFile::load().bitrate_mbps, 20.0);
+    assert_eq!(saved(), (120, 15.0, Some(Picture::Smoother)));
     assert!(!shows(&h, "Restart now"), "no other question");
 }
 

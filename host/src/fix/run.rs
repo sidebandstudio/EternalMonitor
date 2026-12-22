@@ -13,7 +13,7 @@ use super::{
     Phase, Problem, Refused, ResumeStage, Setting, Step, Stream, Text,
 };
 use crate::capture::recovery::CaptureBlock;
-use crate::control::VddStatus;
+use crate::control::{VddStatus, DEFAULT_TARGET_FPS};
 use crate::updates::OlderSide;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::{DeviceState, VddProblem};
@@ -949,9 +949,21 @@ impl Run {
     }
 
     fn lower_quality(&mut self) -> Go<Found> {
-        let now = self.pc.look().bitrate_bps;
+        let facts = self.pc.look();
+        let now = facts.bitrate_bps;
         let lower = (now / 2).max(LOWEST_BPS);
         if lower >= now {
+            return Ok(Found::Skip);
+        }
+        // Twice the pictures in half the data would be the worse repair.
+        if facts.target_fps > DEFAULT_TARGET_FPS
+            && self
+                .try_out(
+                    Setting::Fps(facts.target_fps),
+                    Setting::Fps(DEFAULT_TARGET_FPS),
+                )
+                .is_err()
+        {
             return Ok(Found::Skip);
         }
         if self
