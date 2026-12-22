@@ -333,15 +333,15 @@ struct DisplayView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 10) {
-                StatusDot(color: connectionManager.signalLost ? Theme.warning : Theme.accent, size: 8, pulses: !connectionManager.signalLost)
-                Text(connectionManager.signalLost ? L("Reconnecting") : L("Live"))
-                    .font(.app(14, .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(Theme.text)
-                if sizeClass != .compact {
-                    Text(transportName)
-                        .font(.app(14, relativeTo: .subheadline))
-                        .foregroundStyle(Theme.textMuted)
+            Group {
+                if DeviceNoun.isPhone {
+                    // With no room for the word on one line, the dot stands alone.
+                    ViewThatFits(in: .horizontal) {
+                        signalStatus
+                        signalDot
+                    }
+                } else {
+                    signalStatus
                 }
             }
             .padding(.leading, 14)
@@ -351,6 +351,7 @@ struct DisplayView: View {
                 connectionManager.signalLost ? L("Signal lost, reconnecting") : L("On air")
             )
             .accessibilityIdentifier("display.signal")
+            .layoutPriority(DeviceNoun.isPhone ? 1 : 0)
 
             Spacer(minLength: 12)
 
@@ -405,6 +406,24 @@ struct DisplayView: View {
         .padding(6)
         .frame(maxWidth: 620)
         .background(glass(RoundedRectangle(cornerRadius: 26, style: .continuous)))
+    }
+
+    private var signalStatus: some View {
+        HStack(spacing: 10) {
+            signalDot
+            Text(connectionManager.signalLost ? L("Reconnecting") : L("Live"))
+                .font(.app(14, .semibold, relativeTo: .subheadline))
+                .foregroundStyle(Theme.text)
+            if sizeClass != .compact {
+                Text(transportName)
+                    .font(.app(14, relativeTo: .subheadline))
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
+    }
+
+    private var signalDot: some View {
+        StatusDot(color: connectionManager.signalLost ? Theme.warning : Theme.accent, size: 8, pulses: !connectionManager.signalLost)
     }
 
     /// Icon and title, or just the icon when the app is narrow (Split View,

@@ -90,6 +90,9 @@ final class DuoFoldTests: UITestCase {
         XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 15))
         let stream = try hostSession(app: app, log: log, after: logStart)
         waitUntil(app, isOn: .outer, stream: stream)
+        // With the Keyboard button in it, the bar has the least room here.
+        let bar = app.hudControls(["display.signal", "display.keyboard"], reveal: .threeFingersTogether)
+        XCTAssertLessThan(try XCTUnwrap(bar["display.signal"]).frame.height, 30, "The signal's text takes two lines")
         check(app, on: .outer, fill: false, log: log, name: "fit")
         assertUnbroken(stream, "fit on the outer screen")
         setFill(true, app: app)
@@ -415,11 +418,11 @@ final class DuoFoldTests: UITestCase {
 
     // MARK: - Screenshots
 
-    /// `XCUIScreen.main` is always the outer screen; the inner one is larger.
+    /// `XCUIScreen.main` is always the outer screen. Only the screen in use
+    /// is asked: from iOS 27.3 a screenshot of the other one fails.
     private func screenshot(of screen: Screen) -> UIImage {
-        let shots = XCUIScreen.screens.map { $0.screenshot().image }
-            .sorted { $0.size.width * $0.size.height < $1.size.width * $1.size.height }
-        return screen == .outer ? shots.first! : shots.last!
+        let main = XCUIScreen.main
+        return (screen == .outer ? main : XCUIScreen.screens.first { $0 != main }!).screenshot().image
     }
 
     /// The screenshot drawn the way the app lays out. The inner screen's
