@@ -397,7 +397,10 @@ pub fn run_audio_stage(
     generation: u64,
     reporter: HealthReporter,
 ) {
+    #[cfg(target_os = "macos")]
     let this_mac = shared.this_mac;
+    #[cfg(not(target_os = "macos"))]
+    let this_mac = false;
     let open = || Source::open(this_mac);
     run_stage(tx, shared, generation, reporter, open, &SystemClock);
 }
