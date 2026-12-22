@@ -362,12 +362,9 @@ pub fn fix_now(port: u16) -> Outcome {
     let Ok(exe) = std::env::current_exe() else {
         return Outcome::Failed(FAILED);
     };
-    fix(
-        &windows_elevate::Shell,
-        &exe,
-        port,
-        crate::firewall::recheck_now,
-    )
+    fix(&windows_elevate::Shell, &exe, port, || {
+        crate::firewall::recheck_now();
+    })
 }
 
 /// Off Windows there is no firewall notice, so no fix.

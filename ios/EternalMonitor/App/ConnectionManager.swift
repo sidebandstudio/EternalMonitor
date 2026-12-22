@@ -2070,7 +2070,11 @@ final class ConnectionManager: ObservableObject {
                 // The app gave up, not the user: the PC's log tells them apart.
                 self.disconnect(.connectTimeout)
                 if handshakeDone && self.noPictureStreak.stopsReconnecting { self.stopAutomaticAttempts(isUSB: isUSB) }
-                if self.showsNoReplyOverWiFi && self.reconnectCycleID == nil { self.armPCReturn() }
+                if self.showsNoReplyOverWiFi && self.reconnectCycleID == nil {
+                    // Turning reconnect off during the attempt ended its
+                    // watch. It may be on again by now.
+                    if self.pcReturn == nil { self.refreshPCRecovery() } else { self.armPCReturn() }
+                }
             }
         }
     }

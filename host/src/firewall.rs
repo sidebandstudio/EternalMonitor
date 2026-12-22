@@ -674,13 +674,24 @@ static RECHECK_NOW: (Mutex<bool>, std::sync::Condvar) =
     (Mutex::new(false), std::sync::Condvar::new());
 
 /// Reads the policy again at once (after "Fix it" ran), on the thread
-/// [`watch`] started.
-pub fn recheck_now() {
+/// [`watch`] started. Returns the [`read_count`] at which that read is done:
+/// one going on already may have seen the policy as it was.
+pub fn recheck_now() -> u64 {
     let (wanted, wake) = &RECHECK_NOW;
-    if let Ok(mut wanted) = wanted.lock() {
-        *wanted = true;
-        wake.notify_all();
-    }
+    let mut wanted = wanted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Counted before the thread can wake for this request.
+    let next = BEGUN.load(std::sync::atomic::Ordering::Acquire) + 1;
+    *wanted = true;
+    wake.notify_all();
+    next
+}
+
+/// A read starts: see [`BEGUN`].
+#[cfg(any(windows, test))]
+fn begin_read() {
+    BEGUN.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
 /// Waits up to `timeout`, or until [`recheck_now`].
@@ -695,6 +706,9 @@ fn wait_for_recheck(timeout: Duration) {
     }
 }
 
+/// Reads begun and done. One thread takes them, one at a time, so the
+/// n-th begun is the n-th done.
+static BEGUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Even an unchanged or failed read completes an explicit check.
@@ -752,6 +766,7 @@ pub fn watch(port: u16) {
             .spawn(move || {
                 let mut failed = false;
                 loop {
+                    begin_read();
                     let lan = crate::network::adapters().is_some_and(|adapters| {
                         crate::network::rank(&adapters)
                             .iter()
@@ -1897,6 +1912,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         recheck_now();
         waiting.join().unwrap();
+        // A read going on when one is asked for doesn't answer the request.
+        begin_read();
+        let asked = recheck_now();
+        wait_for_recheck(Duration::from_secs(30));
+        begin_read();
+        assert_eq!(BEGUN.load(std::sync::atomic::Ordering::Acquire), asked);
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "{:?}",

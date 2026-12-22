@@ -43,7 +43,8 @@ impl Readings {
 
 pub(super) struct Check {
     started: Instant,
-    reads: u64,
+    /// The firewall's read count once it has read the policy for this check.
+    firewall_read: u64,
     pending: Option<Receiver<Readings>>,
     readings: Readings,
     beta: Option<(&'static str, Beta)>,
@@ -61,8 +62,7 @@ enum Beta {
 
 impl Check {
     pub(super) fn start(snap: &StatsSnapshot, choice: &ListenOn) -> Self {
-        let reads = firewall::read_count();
-        firewall::recheck_now();
+        let firewall_read = firewall::recheck_now();
         let (tx, rx) = mpsc::channel();
         let previous = snap.listen_addr.clone();
         let all = *choice == ListenOn::All;
@@ -100,7 +100,7 @@ impl Check {
             });
         Self {
             started: Instant::now(),
-            reads,
+            firewall_read,
             pending: worker.ok().map(|_| rx),
             readings: Readings::default(),
             beta: None,
@@ -140,7 +140,11 @@ impl Check {
                 self.beta = Some((*issue, beta));
             }
         }
-        cfg!(windows) && !expired && self.reads == firewall::read_count()
+        !expired && !self.firewall_ready()
+    }
+
+    fn firewall_ready(&self) -> bool {
+        !cfg!(windows) || firewall::read_count() >= self.firewall_read
     }
 }
 
@@ -249,9 +253,13 @@ fn network(
     }
 }
 
-fn firewall_row(report: Option<&firewall::Report>, waiting: bool) -> Row {
+fn firewall_row(report: Option<&firewall::Report>, waiting: bool, active_wifi: bool) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
+    if active_wifi {
+        // Whatever the rules say, this iPad got through. No repair needed.
+        return row(Good, "Your iPad is connected through it.");
+    }
     if waiting {
         return row(Checking, "Reading the active Windows Firewall rules…");
     }
@@ -444,8 +452,7 @@ impl AnalyzerApp {
                 .apply_address(&choice, &mut super::PIPELINE_STATS.lock().listen_addr);
         }
         // Only offer a repair after the firewall reader has refreshed.
-        let firewall_ready = !cfg!(windows) || firewall::read_count() != check.reads;
-        let report = if firewall_ready {
+        let report = if check.firewall_ready() {
             firewall::latest()
         } else {
             None
@@ -459,7 +466,7 @@ impl AnalyzerApp {
                 wifi,
                 reading,
             ),
-            firewall_row(report.as_ref(), waiting),
+            firewall_row(report.as_ref(), waiting, wifi),
             cable(
                 client.on_usb(),
                 wifi,
@@ -582,6 +589,8 @@ impl AnalyzerApp {
             self.open_check_feedback(summary(&rows));
         } else if !done && !modal.should_close() {
             self.connection_check = Some(if recheck {
+                // Setup may have put missing driver tasks back meanwhile.
+                crate::vdd::recheck_tasks();
                 Check::start(snap, &self.control.shared.listen_on.lock())
             } else {
                 check
@@ -679,7 +688,7 @@ mod tests {
                 .apply_address(&ListenOn::All, &mut snap.listen_addr);
             assert_ne!(snap.listen_addr, "192.0.2.10:9876");
             assert!(snap.listen_addr.ends_with(":9876"));
-            assert_ne!(firewall::read_count(), check.reads);
+            assert!(check.firewall_ready());
             let policy = firewall::latest().expect("read the active firewall policy");
             assert_eq!(policy.port, 9876);
             let driver = check
@@ -719,7 +728,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let mut check = Check {
                 started: Instant::now() - age,
-                reads: 0,
+                firewall_read: 0,
                 pending: Some(rx),
                 readings: Readings::default(),
                 beta: None,
@@ -747,7 +756,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut check = Check {
             started: Instant::now() - LIMIT,
-            reads: 0,
+            firewall_read: 0,
             pending: None,
             readings: Readings::default(),
             beta: Some((
@@ -776,8 +785,13 @@ mod tests {
         assert_eq!(versions(false, None).state, State::Waiting);
         assert_eq!(versions(true, Some(OlderSide::Pc)).state, State::Good);
         assert_eq!(versions(false, Some(OlderSide::Pc)).state, State::Attention);
-        assert_eq!(firewall_row(None, false).state, State::Unknown);
-        assert_eq!(firewall_row(None, true).action, Action::None);
+        assert_eq!(firewall_row(None, false, false).state, State::Unknown);
+        assert_eq!(firewall_row(None, true, false).action, Action::None);
+        // An iPad on the network got through, whatever the last reading said.
+        for waiting in [false, true] {
+            let through = firewall_row(None, waiting, true);
+            assert_eq!((through.state, through.action), (State::Good, Action::None));
+        }
         assert_eq!(
             network(StreamState::Ready, true, None, false, false).state,
             State::Unknown
@@ -799,7 +813,7 @@ mod tests {
     #[test]
     fn help_contains_only_the_status_and_problem_codes() {
         let text = summary(&[
-            firewall_row(None, false),
+            firewall_row(None, false, false),
             versions(false, Some(OlderSide::Pc)),
             cable(false, false, true, false, false),
         ]);

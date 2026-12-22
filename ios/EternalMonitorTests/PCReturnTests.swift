@@ -603,6 +603,23 @@ final class PCReturnTests: XCTestCase {
         XCTAssertEqual(setup.tries, 1)
     }
 
+    func testReconnectTurnedBackOnDuringAnAttemptStillWatches() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.refreshPCRecovery()
+        XCTAssertFalse(setup.browser.running, "off, nothing is looked for")
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        setup.manager.refreshPCRecovery()
+        try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        XCTAssertTrue(setup.manager.watchingForPC)
+        _ = await Task.detached { [host = setup.host] in host.helloAttempts(within: 0.4) }.value
+        setup.browser.list([setup.listing])
+        try await stream(setup, from: setup.host)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
     func testNoReplyChecksTheSettingBeforeAskingForProof() async throws {
         let setup = try await noReply()
         defer { setup.manager.cancel() }
