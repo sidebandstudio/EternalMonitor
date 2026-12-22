@@ -25,6 +25,7 @@ use input::{select_input, EncoderInput};
 mod vimage;
 
 const CHANNEL_CAPACITY: usize = 4;
+const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
 const AMF_CAPTURE_PACKET_LIMIT: u64 = 120;
 const AMF_IDR_WARNING_PACKET: u64 = 60;
 const AMF_FORCED_INTRA_PERIOD: u64 = 30;
@@ -230,11 +231,58 @@ fn run_encode_loop(
 
     let mut owed_keyframe: Option<OwedKeyframe> = None;
     let mut cadence = CaptureCadence::default();
+    let mut idle_since: Option<Instant> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
-            None => match frames.blocking_take() {
-                Some(frame) => (frame, false),
+            None if encoder_state.is_none() && background.is_none() => match frames.blocking_take()
+            {
+                Some(frame) => {
+                    idle_since = None;
+                    (frame, false)
+                }
                 None => break,
+            },
+            None => match frames.take_within(Duration::from_millis(500), &mut None) {
+                Taken::Frame(frame) => {
+                    if shared.client_connected() {
+                        idle_since = None;
+                    } else if idle_since.get_or_insert_with(Instant::now).elapsed()
+                        >= IDLE_TEARDOWN_DELAY
+                    {
+                        encoder_state = None;
+                        background = None;
+                        first_picture_by = None;
+                        pending_keyframe = false;
+                        idle_since = None;
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                        info!("Released idle encoder session (no client connected)");
+                        continue;
+                    }
+                    (frame, false)
+                }
+                Taken::Closed => break,
+                Taken::Nothing => {
+                    if !shared.running.load(Ordering::SeqCst)
+                        || !crate::supervisor::generation_is_current(generation)
+                    {
+                        info!("Encoder loop stopping (stop requested or generation superseded)");
+                        break;
+                    }
+                    if shared.client_connected() {
+                        idle_since = None;
+                    } else if idle_since.get_or_insert_with(Instant::now).elapsed()
+                        >= IDLE_TEARDOWN_DELAY
+                    {
+                        encoder_state = None;
+                        background = None;
+                        first_picture_by = None;
+                        pending_keyframe = false;
+                        idle_since = None;
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                        info!("Released idle encoder session (no client connected)");
+                    }
+                    continue;
+                }
             },
             Some(owed) => match owed.next(&frames) {
                 Next::Frame(frame) => (frame, false),
