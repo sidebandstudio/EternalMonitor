@@ -2096,16 +2096,11 @@ impl LaunchFailures {
         self.opens.iter().any(|(name, _)| name.ends_with(suffix))
     }
 
-    /// `encoder` failed to open at `size`, for a reason of its own, and its
-    /// `card` is on this PC: that card's driver could not start it. True
-    /// when that is news.
-    fn failed(&mut self, encoder: &str, size: (u32, u32), card: Option<GpuVendor>) -> bool {
+    /// `encoder` failed to open at `size`, for a reason of its own.
+    fn failed(&mut self, encoder: &str, size: (u32, u32)) {
         if self.earlier(encoder, size).is_none() {
             self.opens.push((encoder.to_string(), size));
         }
-        let news = card.filter(|card| !self.vendors.contains(card));
-        self.vendors.extend(news);
-        news.is_some()
     }
 }
 
@@ -2209,23 +2204,41 @@ fn note_open_failure(
     } else {
         None
     };
-    // Listing the cards can stall in DXGI, and the window locks `failures`
-    // on Restart: no lock is held meanwhile.
-    let card = vendor
+    // Remembered before the cards are listed: that can outlast the pipeline,
+    // and the next one would repeat this open.
+    {
+        let mut failures = failures.lock();
+        let remembered = publisher.publish(|_| {
+            let current = failures.resets == resets;
+            if current {
+                failures.failed(encoder_name, size);
+            }
+            current
+        });
+        if remembered != Some(true) {
+            return;
+        }
+    }
+    // Listing the cards can stall in DXGI, and a new pipeline locks
+    // `failures` as it starts: no lock is held meanwhile.
+    let Some(vendor) = vendor
         .filter(|vendor| !failures.lock().vendors.contains(vendor))
-        .filter(|vendor| vendors_present().is_some_and(|present| present.contains(vendor)));
-    let news = {
+        .filter(|vendor| vendors_present().is_some_and(|present| present.contains(vendor)))
+    else {
+        return;
+    };
+    let noted = {
         let mut failures = failures.lock();
         publisher.publish(|stats| {
-            if failures.resets != resets {
-                return false;
+            let news = failures.resets == resets && !failures.vendors.contains(&vendor);
+            if news {
+                failures.vendors.push(vendor);
+                stats.driver_update_vendors.clone_from(&failures.vendors);
             }
-            let news = failures.failed(encoder_name, size, card);
-            stats.driver_update_vendors.clone_from(&failures.vendors);
             news
         })
     };
-    if let (Some(true), Some(vendor)) = (news, card) {
+    if noted == Some(true) {
         warn!(
             %vendor,
             encoder = encoder_name,
@@ -7210,7 +7223,11 @@ mod tests {
         // Restart forgets while the cards are listed, before the old
         // pipeline is told to stop.
         fail(live, 0, &|| {
-            failures.try_lock().expect("locked").resets += 1;
+            let mut failures = failures.try_lock().expect("locked");
+            *failures = LaunchFailures {
+                resets: failures.resets + 1,
+                ..Default::default()
+            };
         });
         nothing_kept("forgotten while it failed");
         // The next pipeline's own failure counts.
@@ -7219,8 +7236,36 @@ mod tests {
         assert_eq!(live.stats.lock().driver_update_vendors, [GpuVendor::Amd]);
     }
 
-    /// Restart in the window locks the remembered failures. Listing the
-    /// graphics cards can hang in the driver, and the window with it.
+    /// The pipeline ends, as a restart ends it, while the graphics cards are
+    /// listed, which can hang in the driver. The next one doesn't repeat the
+    /// open that failed, and the late driver note isn't put on its Stream
+    /// page.
+    #[test]
+    fn a_failure_is_remembered_before_the_graphics_cards_are_listed() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let publisher = Publisher::live(&shared);
+        let size = (1920, 1080);
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+        note_open_failure(
+            publisher,
+            (&failures, 0),
+            "h264_amf",
+            size,
+            error.as_ref(),
+            || {
+                shared.running.store(false, Ordering::SeqCst);
+                Some(vec![GpuVendor::Amd])
+            },
+        );
+        assert!(failures.lock().earlier("h264_amf", size).is_some());
+        assert!(failures.lock().vendors.is_empty());
+        assert!(publisher.stats.lock().driver_update_vendors.is_empty());
+    }
+
+    /// Every pipeline locks the remembered failures as it starts, and so
+    /// does Restart. Listing the graphics cards can hang in the driver, and
+    /// they with it.
     #[test]
     fn no_lock_is_held_while_the_graphics_cards_are_listed() {
         let publisher = a_publisher();
