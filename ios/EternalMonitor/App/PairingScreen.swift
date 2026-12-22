@@ -184,8 +184,9 @@ private struct HardwareKeys: UIViewRepresentable {
             inputAssistantItem.leadingBarButtonGroups = []
             inputAssistantItem.trailingBarButtonGroups = []
             // The first time, iPadOS loads its keyboards here and the app
-            // stands still meanwhile: the screen is drawn first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            // stands still meanwhile: the screen has faded in first, also
+            // when the app has only just opened.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 if let self, self.window != nil { self.becomeFirstResponder() }
             }
         }

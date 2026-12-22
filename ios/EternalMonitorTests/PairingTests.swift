@@ -247,7 +247,8 @@ final class PairingScreenTests: XCTestCase {
         func responder(in view: UIView) -> UIView? {
             view.isFirstResponder ? view : view.subviews.lazy.compactMap { responder(in: $0) }.first
         }
-        spin(0.3)
+        // The keyboard comes once the screen has faded in.
+        for _ in 0..<50 where responder(in: window) == nil { spin(0.1) }
         let keys = try XCTUnwrap(responder(in: window) as? UIView & UIKeyInput)
         keys.insertText("1")
         keys.insertText("2")
