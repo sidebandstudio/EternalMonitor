@@ -51,7 +51,7 @@ final class ConnectScreenTests: UITestCase {
             ("searchBlocked", "connect.openSettings"),
             ("error-pairing-code", "connect.type"), ("error-router", "connect.type"), ("mismatch", "connect.updateApp"),
             ("silent-old", "connect.retry"), ("stopped-on-pc", "connect.retry"), ("error-no-picture-again", "connect.retry"),
-            ("went-to-sleep", nil), ("silent", nil), ("not-streaming", nil),
+            ("went-to-sleep", "connect.retry"), ("silent", nil), ("not-streaming", nil),
         ] as [(String, String?)] {
             let app = launch(mode)
             XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 12), mode)

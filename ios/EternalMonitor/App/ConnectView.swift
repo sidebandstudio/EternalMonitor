@@ -155,6 +155,7 @@ struct ConnectView: View {
         case .problem(let problem)?:
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptPCName,
                            known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
+                           tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain)
         case .refusal?:
             return manager.versionMismatch.map(Trouble.init) ?? manager.connectionError.map(Trouble.init(message:))
