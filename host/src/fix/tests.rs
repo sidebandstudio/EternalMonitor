@@ -483,19 +483,27 @@ fn a_second_screen_nobody_can_judge_is_asked_about() {
 fn a_second_screen_that_turns_the_pcs_own_screen_off_is_never_started_again() {
     let mut facts = no_second_screen();
     facts.second.failure = Some("panel_lost_before");
+    // Every step that starts the stream again: the picture, the port, the
+    // encoder, and each of them on its way back.
     for problem in [Problem::Picture, Problem::SecondScreen, Problem::Unsure] {
-        let pc = StandIn::new(facts.clone());
-        {
-            let mut world = pc.0.lock();
-            world.freezes = Box::new(|_| true);
-            world.facts.encoder_choice = Some("libx264".into());
-            world.facts.encoder = "libx264".into();
+        for chosen in [None, Some("libx264")] {
+            for stream in [Stream::On, Stream::NoPort] {
+                let pc = StandIn::new(Facts {
+                    stream,
+                    encoder_choice: chosen.map(Into::into),
+                    encoder: chosen.unwrap_or("h264_nvenc").into(),
+                    ..facts.clone()
+                });
+                pc.0.lock().freezes = Box::new(|_| true);
+                let view = settled(&start(&pc, problem));
+                assert!(!done(&view), "{view:?}");
+                let world = pc.0.lock();
+                assert!(!world.acts.contains(&Act::StartSecondScreen), "{view:?}");
+                assert_eq!(world.facts.second.status, VddStatus::Failed);
+                let restarts = view.problem == Problem::Picture || stream == Stream::NoPort;
+                assert_eq!(!world.acts.is_empty(), restarts, "{view:?}");
+            }
         }
-        let view = settled(&start(&pc, problem));
-        assert!(!done(&view), "{view:?}");
-        let world = pc.0.lock();
-        assert!(!world.acts.contains(&Act::StartSecondScreen), "{problem:?}");
-        assert_eq!(world.facts.second.status, VddStatus::Failed);
     }
     // It happens in the middle of a repair: no smaller size after that.
     let pc = StandIn::new(no_second_screen());
