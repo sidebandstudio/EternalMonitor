@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -272,6 +273,13 @@ fn passes_until(pc: &StandIn, what: &str, there: impl Fn(&World) -> bool) {
 }
 
 fn snapshot(h: &mut Window, results: &mut SnapshotResults, name: &str) {
+    // A repair takes as many frames as its thread needs. What turns or
+    // breathes stands at the same place in every picture.
+    static TAKEN: AtomicU32 = AtomicU32::new(0);
+    let taken = TAKEN.fetch_add(1, Ordering::Relaxed) + 1;
+    h.input_mut().time = Some(f64::from(taken) * 1000.0);
+    h.run_steps(1);
+    h.input_mut().time = None;
     h.run_steps(6);
     h.snapshot(name);
     results.extend_harness(h);
@@ -357,6 +365,7 @@ fn a_second_screen_comes_back_smaller_and_undo_takes_that_back(results: &mut Sna
     let changed = "Second screen size is now 2048 × 1536";
     assert!(shows(&h, changed));
     assert_eq!(pc.0.lock().saved, [Setting::Size((2048, 1536))]);
+    *shared.vdd_status.lock() = VddStatus::Active;
     snapshot(&mut h, results, "fix-done");
 
     click(&mut h, "Undo");
@@ -365,7 +374,7 @@ fn a_second_screen_comes_back_smaller_and_undo_takes_that_back(results: &mut Sna
     assert_eq!(pc.0.lock().facts.second.size, Some((2732, 2048)));
     assert_eq!(pc.0.lock().saved.last(), Some(&Setting::Size((2732, 2048))));
     click(&mut h, "Done");
-    assert!(shows(&h, "The second screen didn't start"), "home again");
+    assert!(shows(&h, "Test iPad is your second screen"), "home again");
     results.extend_harness(&mut h);
 }
 
@@ -411,7 +420,6 @@ fn the_firewall_is_announced_and_stays_open(results: &mut SnapshotResults) {
     // Undo needs Windows' permission as well, and a No changes nothing.
     click(&mut h, "Undo");
     until(&mut h, "Windows will ask for your permission");
-    snapshot(&mut h, results, "fix-permission");
     click(&mut h, "Not now");
     until(&mut h, allowed);
     assert_eq!(pc.0.lock().facts.firewall, Firewall::Open);
@@ -440,6 +448,8 @@ fn a_no_to_windows_leads_back(results: &mut SnapshotResults) {
     // Not announced here: it asks first.
     click(&mut h, "My iPad can't find this PC");
     until(&mut h, "Windows will ask for your permission");
+    assert!(shows(&h, "Needs you"));
+    snapshot(&mut h, results, "fix-permission");
     assert!(pc.0.lock().set.is_empty());
     click(&mut h, "Not now");
     until(&mut h, "Scan the code");
@@ -851,8 +861,7 @@ fn it_fits_in_every_language(results: &mut SnapshotResults) {
             h.run_steps(4);
             nothing_is_covered(h, &format!("{code}, {name}"));
             if PICTURES.contains(&code) && matches!(name, "looking" | "failed") {
-                h.snapshot(format!("lang-{code}-fix-{name}"));
-                results.extend_harness(h);
+                snapshot(h, results, &format!("lang-{code}-fix-{name}"));
             }
         };
         let shared = afresh();
@@ -872,8 +881,7 @@ fn it_fits_in_every_language(results: &mut SnapshotResults) {
         let mut h = window(&shared, SMALLEST, 1.0 / 4.0).0;
         help(&mut h);
         state(&mut h, "question", "Something else");
-        h.get(id("The picture freezes, lags or looks wrong"))
-            .click();
+        click(&mut h, "The picture freezes, lags or looks wrong");
         passes_until(&pc, "the first try", |world| !world.set.is_empty());
         state(&mut h, "looking", "Watching the picture for 30 seconds");
         pc.0.lock().held = false;

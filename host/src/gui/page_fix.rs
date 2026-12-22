@@ -923,6 +923,8 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
     if view.lines.is_empty() {
         return;
     }
+    // It waits for an answer: nothing goes on meanwhile.
+    let asks = matches!(view.phase, Phase::Ask(_));
     widgets::list_card()
         .inner_margin(Margin::symmetric(16, 0))
         .show(ui, |ui| {
@@ -935,7 +937,7 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
                 let row = ui
                     .scope(|ui| {
                         ui.set_opacity(shown);
-                        list_line(ui, line);
+                        list_line(ui, line, asks);
                     })
                     .response;
                 if new && at + 1 == view.lines.len() {
@@ -963,10 +965,11 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
         });
 }
 
-fn list_line(ui: &mut Ui, line: &Line) {
+fn list_line(ui: &mut Ui, line: &Line, asks: bool) {
     let small = |text: String| RichText::new(text).size(SMALL).color(TEXT_MUTED);
     let result = match &line.result {
         Some((_, result)) => result.shown(),
+        None if asks => tr("Needs you").to_string(),
         None => tr("Checking").to_string(),
     };
     let width = widgets::text_width(ui, &result, small).min(ui.available_width() * 0.4) + 4.0;
@@ -974,6 +977,9 @@ fn list_line(ui: &mut Ui, line: &Line) {
         ui,
         width,
         |ui, rect| match line.result {
+            None if asks => {
+                ui.painter().circle_filled(rect.center(), 4.0, ACCENT);
+            }
             None => {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                     widgets::spinner(ui, rect.width())
