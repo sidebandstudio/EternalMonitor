@@ -34,7 +34,22 @@ const CONTROL_LIMIT: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LinkId {
     Udp,
-    Usb { device_id: u32 },
+    Usb {
+        device_id: u32,
+    },
+    /// A browser, through the browser viewer in this process
+    /// (`super::browser`).
+    Browser {
+        id: u32,
+    },
+}
+
+impl LinkId {
+    /// The cable, which loses nothing on the way. Everything else crosses a
+    /// network that can.
+    pub fn is_usb(self) -> bool {
+        matches!(self, Self::Usb { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,6 +80,15 @@ impl PeerId {
             local_ip: None,
         }
     }
+
+    /// A browser. Its network address stays with the browser viewer.
+    pub fn browser(id: u32) -> Self {
+        Self {
+            link: LinkId::Browser { id },
+            addr: None,
+            local_ip: None,
+        }
+    }
 }
 
 impl std::fmt::Display for PeerId {
@@ -73,6 +97,7 @@ impl std::fmt::Display for PeerId {
             (LinkId::Udp, Some(addr)) => addr.fmt(f),
             (LinkId::Udp, None) => f.write_str("waiting for client"),
             (LinkId::Usb { device_id }, _) => write!(f, "USB {device_id}"),
+            (LinkId::Browser { id }, _) => write!(f, "browser {id}"),
         }
     }
 }

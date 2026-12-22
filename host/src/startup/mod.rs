@@ -117,6 +117,7 @@ fn install_panic_hook(disable_virtual_display: impl Fn() + Send + Sync + 'static
 /// `disable_virtual_display` turning the virtual display off. A panic on
 /// egui-wgpu's device replacement thread ends only that try: the window tries
 /// again or gives up, and the stream, maybe on the virtual display, goes on.
+/// One on a browser viewer's thread ends only that browser's connection.
 fn on_panic(info: &std::panic::PanicHookInfo<'_>, disable_virtual_display: impl Fn()) {
     match std::thread::current().name() {
         Some("main") => {
@@ -124,6 +125,10 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>, disable_virtual_display: impl 
         }
         Some(eframe::egui_wgpu::winit::REPLACEMENT_THREAD) => {
             tracing::warn!(panic = %info, "Making a new device for the window panicked");
+        }
+        #[cfg(feature = "browser-viewer")]
+        Some(crate::browser::SETUP_THREAD | crate::browser::VIEW_THREAD) => {
+            tracing::error!(panic = %info, "A browser's connection panicked");
         }
         _ => {
             tracing::error!(panic = %info, backtrace = %std::backtrace::Backtrace::force_capture(), "Host panic");
@@ -965,6 +970,17 @@ mod tests {
         }
         note("replacement ended".into());
 
+        // One browser's connection, in the browser viewer.
+        #[cfg(feature = "browser-viewer")]
+        for name in [crate::browser::SETUP_THREAD, crate::browser::VIEW_THREAD] {
+            let _ = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(|| panic!("simulated browser panic"))
+                .unwrap()
+                .join();
+        }
+        note("browser ended".into());
+
         // Any other background thread.
         let _ = std::thread::Builder::new()
             .name(PIPELINE_THREAD.into())
@@ -1000,12 +1016,13 @@ mod tests {
         let stderr = String::from_utf8_lossy(&child.stderr);
         assert!(child.status.success(), "{stderr}");
         let notes = fs::read_to_string(&notes).unwrap();
-        // The worker's panic left the virtual display alone, the other
-        // thread's turned it off, in order.
+        // The worker's and the browser's panics left the virtual display
+        // alone, the other thread's turned it off, in order.
         assert_eq!(
             notes.lines().collect::<Vec<_>>(),
             [
                 "replacement ended",
+                "browser ended",
                 &format!("virtual display off: {PIPELINE_THREAD}"),
                 "pipeline ended",
             ],

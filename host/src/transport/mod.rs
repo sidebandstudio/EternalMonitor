@@ -1,6 +1,8 @@
 pub mod abr;
 pub mod apple_usb;
 mod audio;
+#[cfg(feature = "browser-viewer")]
+pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
@@ -540,6 +542,8 @@ pub async fn start_sender(
     let pacing_clock = PacingClock::new()?;
 
     let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+    #[cfg(feature = "browser-viewer")]
+    links.serve_browsers(&shared.browsers);
     if resume_session(&shared, &mut state.abr) {
         debug!("Dropped a goodbye left while the stream was stopped");
     }
@@ -765,6 +769,36 @@ pub async fn start_sender(
                     shared.session.lock().note_keyframe_sent(session_id, stream_epoch, frame_seq);
                 }
 
+                // A browser takes the picture whole: its own packets are
+                // made, paced and repaired past the link.
+                #[cfg(feature = "browser-viewer")]
+                if matches!(target_addr.link, LinkId::Browser { .. }) {
+                    // One jitter sample a picture, as browsers take them.
+                    state.abr.note_udp_fragment_sent(
+                        stream_epoch, frame_seq, capture_ts_us, crate::clock::host_now_us(),
+                        1, Duration::ZERO,
+                    );
+                    let total_bytes = payload.len();
+                    let picture = browser::AccessUnit {
+                        session_id,
+                        stream_epoch,
+                        frame_seq,
+                        is_keyframe: nal.is_keyframe,
+                        captured: nal.timestamp,
+                        data: nal.data,
+                    };
+                    if let Err(error) = links.send_picture(target_addr, picture) {
+                        log_send_failed(target_addr.link, &error);
+                    }
+                    PIPELINE_STATS.lock().record_transport(
+                        total_bytes as u64,
+                        1,
+                        nal.encode_duration_us as f64 / 1000.0,
+                        target_addr.to_string(),
+                    );
+                    continue;
+                }
+
                 let mut send_failed = false;
                 let keep_for_repair = shared.session.lock().client_supports_nack();
                 let mut stored = Vec::with_capacity(frag_count_usize);
@@ -917,8 +951,9 @@ pub async fn start_sender(
 }
 
 /// The UDP socket iPads send HELLO2 to and the stream is sent from, bound
-/// to `bind_addr`. The standby responder binds it the same way.
-fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+/// to `bind_addr`. The standby responder binds it the same way, and the
+/// browser viewer its browsers' own.
+pub(crate) fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)?;
     // A 4 MiB send buffer lets the kernel absorb whatever the pacer's
     // hard budget doesn't smooth (best effort — some platforms clamp it).
@@ -1001,6 +1036,7 @@ fn log_send_failed(link: LinkId, error: &std::io::Error) {
     let link = match link {
         LinkId::Udp => "wifi",
         LinkId::Usb { .. } => "usb",
+        LinkId::Browser { .. } => "browser",
     };
     warn!(link = %link, error = %error, "UDP send failed");
 }
@@ -1193,7 +1229,7 @@ fn resume_session(shared: &SharedControl, abr: &mut AbrController) -> bool {
 
 /// A session on `on` started for ABR ([`AbrController::new_session`]).
 fn abr_session_started(abr: &mut AbrController, on: LinkId) {
-    abr.new_session((on != LinkId::Udp).then(link::tunnel_congestion_drops));
+    abr.new_session(on.is_usb().then(link::tunnel_congestion_drops));
 }
 
 fn update_media_route(shared: &SharedControl, updated_route: Option<PeerId>) {
@@ -1293,8 +1329,8 @@ async fn act(
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
         let clamped = state.abr.set_ceiling(ceiling);
-        let tunnel_drops =
-            (shared.target_addr.lock().link != LinkId::Udp).then(link::tunnel_congestion_drops);
+        let on_usb = shared.target_addr.lock().link.is_usb();
+        let tunnel_drops = on_usb.then(link::tunnel_congestion_drops);
         state
             .abr
             .encoder_reopens(shared.encoder_reopens_for_bitrate.load(Ordering::Relaxed));

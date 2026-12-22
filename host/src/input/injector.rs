@@ -352,13 +352,39 @@ impl InputThread {
         Injector::begin(Arc::clone(shared), live_geometry)
     }
 
+    /// A thread that keeps what it is given instead of handing it to
+    /// Windows, and what it was given so far.
+    #[cfg(feature = "test-hooks")]
+    pub fn recording() -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
+        struct Recording(Arc<Mutex<Vec<InputEvent>>>);
+        impl Sink for Recording {
+            fn relay(&mut self, _: u32, event: &InputEvent, _: CaptureGeometry, _: bool) {
+                self.0.lock().push(*event);
+            }
+            fn reset(&mut self) {}
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+            fn pen_available(&self) -> bool {
+                false
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                None
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        let given = Arc::new(Mutex::new(Vec::new()));
+        let recording = Recording(Arc::clone(&given));
+        (Self::with_sink(Limits::default(), move || recording), given)
+    }
+
     /// A thread driving a test's fake instead of Windows.
     #[cfg(test)]
     pub(crate) fn with_fake<S: Sink>(sink: impl FnOnce() -> S + Send + 'static) -> Self {
         Self::with_sink(Limits::default(), sink)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     fn with_sink<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> Self {
         let thread = Self::default();
         let _ = thread.shared.set(spawn(limits, sink));

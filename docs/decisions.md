@@ -458,6 +458,49 @@ once on `error`, and ignores a BYE for a session id that isn't its own.
 Rejected: a longer liveness timeout, because held input and the device slot
 would wait for it too, and pausing the stream during the hold.
 
+## Browser viewer decisions
+
+### `str0m` for WebRTC, `hyper` for the page
+
+The host needs one direction of video and audio and two data channels.
+`str0m` is a plain value: no tasks, sockets or clock of its own. One task owns one
+browser, dropping it frees everything, and time comes from outside, as in the
+rest of the transport. It also packetizes H.264, answers NACKs and sends the
+playout delay hint, which the first version did by hand.
+
+Compared in December 2026, by crates added to `Cargo.lock` and by the size of a
+release binary that only answers an offer (0.6 MB without WebRTC):
+
+| | Crates | Size | |
+| --- | --- | --- | --- |
+| `webrtc` 0.17.4 and `axum` | 148 | 9.1 MB | The previous API, kept for fixes; tasks and callbacks |
+| `webrtc` 0.21.4 and `hyper` | 87 | not measured | A new API since 0.20 |
+| `str0m` 0.26 and `hyper` | 64 | 5.4 MB | Monthly releases |
+
+All are MIT or Apache-2.0. `str0m` uses `aws-lc-rs` on every platform, so the tests
+on a Mac run the cryptography Windows does. `hyper` alone serves the page: six
+files and one request need no framework, and its connection builder has the time
+limits.
+
+Rejected: staying on `webrtc`, where 0.21 would be as much of a rewrite.
+
+### A link in the process, not a loopback socket
+
+A browser's bridge could speak the UDP protocol to the host over 127.0.0.1. It
+would then look like an iPad at a local address, share the UDP path's pacing
+and jitter rules without a network behind it, and cut each picture up only to
+put it together again. `LinkId::Browser` is a third kind of link beside UDP and USB.
+The transport loop has one place that knows it: it hands the picture over whole.
+
+### Reports from the browser's own statistics
+
+RTCP receiver reports count a lost packet whether or not a repair brought it, and
+the library does not say when one came that shows nothing new. The page reads the
+browser's statistics instead, twice a second: packets received, lost and repaired.
+So the host learns of a stall, credits a repair only when the browser has it, and
+can tell where a new stream begins. A browser that does not count repairs gets no
+credit for them.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.

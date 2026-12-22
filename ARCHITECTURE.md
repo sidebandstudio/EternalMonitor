@@ -107,6 +107,48 @@ Manual Disconnect pauses automatic USB attachment. Loopback fixtures prove this
 state machine and framing, while the cable/trust/device-service path still needs
 a physical iPad.
 
+## Browser viewer
+
+Built with the `browser-viewer` cargo feature, which shipped builds leave off,
+the host also serves a page on TCP port 8787 (`ETERNAL_BROWSER_PORT` changes
+it). A browser on the network views and controls the PC there over WebRTC.
+
+```text
+browser ── HTTP ──▶ browser/server ── offer ──▶ browser/peer (WebRTC)
+                                                      │ login, then
+                                                      ▼
+capture → encoder → transport ◀─ transport/browser ─▶ browser/session
+```
+
+- `browser/server.rs` serves the page's files (`browser/page/`), compiled in, and
+  answers its offers.
+- `browser/peer.rs` is one browser's connection: `str0m`, which does no I/O, and
+  the UDP socket its task drives it with.
+- `browser/session.rs` logs the browser in over the data channel and then passes
+  pictures, audio, input and reports between it and its link.
+- `transport/browser.rs` is that link. The session treats a browser as any
+  client: one device at a time, reconnects, holds, restarts, Second screen, input
+  checks and goodbyes are the same code. Control and audio cross it as the usual
+  datagrams, video as whole access units.
+
+A browser needs pairing, also to watch, and its view lasts as long as the pairing
+does. It uses the code the PC shows, or a credential from an earlier login, which a
+new pairing token ends. With pairing off, the page asks to turn it on.
+
+Connecting and logging in happen on a thread of their own, and views run on others,
+apart from the stream's. When the Listen on network changes, the page moves and
+views on the old one end. If the port is taken, the log says so and only the viewer
+stays off.
+
+A browser gets H.264, starting at a keyframe. Twice a second the page passes on the
+browser's own statistics. They become RECEIVER_REPORTs, so the bitrate follows a
+browser's losses as it does an iPad's, and they show the page is still there. The
+libraries' own log lines are never kept.
+
+`host/tests/browser_viewer.rs` runs the host against a WebRTC peer.
+`scripts/browser_viewer_check.js` runs the page in Chrome, WebKit or Firefox, by
+hand. Neither covers real Wi-Fi or a real display driver.
+
 ## Loss repair and adaptive bitrate
 
 The host retains exact first-transmission datagrams in a per-session history,
