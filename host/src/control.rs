@@ -129,6 +129,8 @@ pub struct SharedControl {
     /// Wakes the transport to send a goodbye the PC going down left, and
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
+    /// What the iPad asks of the screen, and what it hears back.
+    pub screen_controls: Arc<crate::screen_controls::ScreenControls>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
@@ -277,6 +279,7 @@ impl SharedControl {
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            screen_controls: Default::default(),
             cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
@@ -356,8 +359,9 @@ impl SharedControl {
         session.is_active() && !session.on_hold()
     }
 
-    /// Disconnect on the home page: the iPad's session ends, it is told why,
-    /// and the PC doesn't call it back over its cable. The stream stays ready
+    /// Disconnect on the home page: the iPad's session ends and it is told
+    /// why. Over its cable the PC doesn't call it back, or, with an iPad that
+    /// answers for itself, only keeps the line open. The stream stays ready
     /// for the next one.
     pub fn disconnect_ipad(&self) {
         let connected = {
@@ -365,7 +369,8 @@ impl SharedControl {
             session.peer().zip(session.client_info())
         };
         if let Some((peer, info)) = connected {
-            self.cables.leave_alone(peer, info.device_id);
+            let answers = info.feature_caps & eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+            self.cables.leave_alone(peer, info.device_id, answers != 0);
         }
         if self.session.lock().disconnect(std::time::Instant::now()) {
             tracing::info!("Disconnected from the PC");

@@ -201,7 +201,7 @@ final class KeyboardBarLanguageTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         defer { window.isHidden = true }
         window.rootViewController = UIHostingController(rootView:
-            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleHUD: {})
+            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleControls: {}, onTouching: { _ in })
                 .environmentObject(ConnectionManager())
                 .environmentObject(AppSettings()))
         window.makeKeyAndVisible()

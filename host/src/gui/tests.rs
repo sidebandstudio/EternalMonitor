@@ -284,6 +284,10 @@ fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
         app_closed.text
     );
 
+    let left = usb_summary(true, 1, crate::transport::usb::LINK_QUIET, 0, false);
+    assert!(left.text.contains("Use the cable"), "{}", left.text);
+    assert_eq!(left.badge, "Ready");
+
     let unknown = usb_summary(true, 2, "Waiting for direct test listener", 0, false);
     assert_eq!(
         unknown.text,

@@ -232,9 +232,9 @@ final class ConnectionProblemTests: XCTestCase {
     /// for someone stopping the stream.
     func testEachGoodbyeFromThePCMapsToItsProblem() {
         let reasons = (0...UInt8.max).compactMap(ByeReason.init(rawValue:))
-        XCTAssertEqual(reasons.count, 7, "a new goodbye reason needs its problem here")
+        XCTAssertEqual(reasons.count, 8, "a new goodbye reason needs its problem here")
         let expected: [ByeReason: ConnectionProblem] = [
-            .userDisconnect: .pcEndedSession, .superseded: .pcEndedSession, .appBackground: .pcEndedSession,
+            .userDisconnect: .pcEndedSession, .hostDisconnected: .pcEndedSession, .superseded: .pcEndedSession, .appBackground: .pcEndedSession,
             .error: .pcEndedSessionOnError, .hostShuttingDown: .pcUpdating(.reconnecting),
             .hostSleeping: .pcAsleep, .hostPoweringOff: .pcPoweringOff,
         ]

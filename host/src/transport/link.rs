@@ -611,6 +611,20 @@ pub struct FramedLink {
     state: Arc<WriterState>,
     inbound: Option<mpsc::Receiver<Inbound>>,
     tasks: [JoinHandle<()>; 2],
+    line: Mutex<Line>,
+}
+
+/// What the iPad does with a tunnel the PC opened. Taking the PC's call says
+/// nothing yet: a disconnected iPad holds the line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Line {
+    /// The iPad hasn't said a word.
+    #[default]
+    Open,
+    /// It said hello, so it connects or is connected.
+    Used,
+    /// It said it is disconnected and waits for its user.
+    Quiet,
 }
 
 impl FramedLink {
@@ -698,6 +712,7 @@ impl FramedLink {
             state,
             inbound: Some(inbound_rx),
             tasks: [reading, writing],
+            line: Mutex::default(),
         }
     }
 
@@ -707,6 +722,24 @@ impl FramedLink {
     pub fn stats(&self) -> Arc<FramedStats> {
         Arc::clone(&self.state.stats)
     }
+    pub fn line(&self) -> Line {
+        *self.line.lock()
+    }
+
+    /// The iPad sent `datagram`.
+    pub fn heard(&self, datagram: &[u8]) {
+        use eternal_wire::v2::{classify, control, Classified, PacketType};
+        let line = match classify(datagram) {
+            Classified::Control(PacketType::Hello2) => Line::Used,
+            Classified::Control(PacketType::Call) => match control::parse_control(datagram) {
+                Ok((_, control::ControlMessage::Call(control::CallWish::Quiet))) => Line::Quiet,
+                _ => return,
+            },
+            _ => return,
+        };
+        *self.line.lock() = line;
+    }
+
     pub fn is_closed(&self) -> bool {
         *self.state.closed.borrow()
     }

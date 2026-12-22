@@ -302,6 +302,8 @@ pub(crate) struct State {
     /// A size was picked in the app since the display was last settled:
     /// the next start settles it again (see [`settle_again`]).
     settle_asked: bool,
+    /// The worker carries out a command.
+    working: bool,
     /// Windows refused the display a size it offers ([`note_settled`]): it
     /// is tried again once the user's desktop, away before, is back. Whether
     /// it was away when last asked, and when to ask next.
@@ -2044,6 +2046,7 @@ pub(crate) fn run(
         let Some(command) = command else {
             continue;
         };
+        shared.second_screen.lock().working = true;
         match command {
             Command::Attach => attach(shared, driver, attach_timeout),
             Command::Settle => settle_attached(shared, driver, attach_timeout),
@@ -2055,6 +2058,7 @@ pub(crate) fn run(
                 release(shared, driver);
             }
         }
+        shared.second_screen.lock().working = false;
     }
 }
 
@@ -2690,6 +2694,13 @@ pub(crate) fn settle_again(shared: &SharedControl) {
     if !starting && streaming_on_it(shared) {
         queue_settle(shared);
     }
+}
+
+/// What [`settle_again`] asked for is still to come. Once it isn't, the
+/// second screen stands as it will: Windows may have refused the change.
+pub(crate) fn settling(shared: &SharedControl) -> bool {
+    let state = shared.second_screen.lock();
+    state.settle_asked || state.working
 }
 
 /// The second screen is attached, this host's, streaming for the iPad

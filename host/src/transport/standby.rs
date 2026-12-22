@@ -137,6 +137,8 @@ async fn serve(
                 let config = config(shared, bound);
                 let actions = shared.session.lock().restart_tick(&config, super::now());
                 carry_out(links, shared, actions).await;
+                super::send_screen_state(links, shared).await;
+                super::call_ipads(links, shared).await;
             }
             // A Stop during a restart pause ends a session no transport
             // can tell: say it here.
@@ -233,13 +235,17 @@ async fn carry_out(
             debug!(peer = %destination, %error, "Could not reach the iPad while the stream restarts");
         }
     }
+    if let Some((asker, ask)) = actions.screen_ask {
+        shared.screen_controls.ask(asker, &ask);
+        super::send_screen_state(links, shared).await;
+    }
     if let Some(goodbye) = actions.goodbye {
         super::say_goodbye(links, goodbye).await;
     }
 }
 
 /// Answers a HELLO2 or an IDENTIFY, and hears the kept session's reports,
-/// pings, keyframe requests and goodbye, so it stays alive while the PC
+/// pings, keyframe requests, wishes for the screen and goodbye, so it stays alive while the PC
 /// restarts (see [`super::session::Session::restart_tick`]). Input and
 /// repair requests wait for the next generation.
 async fn answer(
@@ -260,12 +266,17 @@ async fn answer(
     let Ok((header, message)) = parse_control(datagram) else {
         return;
     };
+    if let ControlMessage::Call(wish) = message {
+        super::heard_call(links, shared, peer, wish).await;
+        return;
+    }
     let config = config(shared, bound);
     if matches!(
         message,
         ControlMessage::ReceiverReport(_)
             | ControlMessage::Ping(_)
             | ControlMessage::KeyframeRequest(_)
+            | ControlMessage::ScreenAsk(_)
             | ControlMessage::Bye(_)
     ) {
         let actions = {

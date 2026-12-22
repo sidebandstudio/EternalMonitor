@@ -20,18 +20,17 @@ final class USBStreamTests: UITestCase {
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-connected", app: app)
-        // A slow screenshot can use up the HUD's timer before the tap.
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingerTap)
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
         // The PC keeps dialling over the cable; Disconnect holds until the
         // cable is asked for again.
-        XCTAssertFalse(app.buttons["display.hud"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.controlsHandle.waitForExistence(timeout: 3))
         let useCable = app.buttons["connect.useCable"]
         XCTAssertTrue(useCable.waitForExistence(timeout: 10), app.debugDescription)
         useCable.tap()
         assertTransport("USB", app: app)
 
         // Or it comes out and goes in again.
-        app.tapHUDControl("display.disconnect", until: useCable, reveal: .threeFingerTap)
+        app.tapControl("display.disconnect", until: useCable)
         cable("STOP")
         XCTAssertTrue(useCable.waitForNonExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 3)
@@ -67,13 +66,14 @@ final class USBStreamTests: UITestCase {
     }
 
     private func assertTransport(_ name: String, app: XCUIApplication, timeout: TimeInterval = 10) {
-        let hud = app.buttons["display.hud"]
-        // A cable can arrive during the host's retry backoff. Wait for the
-        // display before interacting; a premature gesture can hide its HUD.
-        XCTAssertTrue(hud.waitForExistence(timeout: timeout), app.debugDescription)
-        let matches = NSPredicate(format: "exists == true AND label CONTAINS %@", name)
-        expectation(for: matches, evaluatedWith: hud)
-        waitForExpectations(timeout: timeout)
+        // Taking over from the other link closes the panel.
+        let numbers = app.buttons.matching(NSPredicate(format: "identifier == 'display.hud' AND label CONTAINS %@", name)).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while !numbers.exists, Date() < deadline {
+            if !app.controlPanel.exists { app.touch(app.controlsHandle) }
+            _ = numbers.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(numbers.exists, app.debugDescription)
     }
 
     private func cable(_ command: String) {

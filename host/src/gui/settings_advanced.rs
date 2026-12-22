@@ -22,6 +22,7 @@ use crate::gpu_preference::{Change, GpuFacts, Preference};
 use crate::i18n::{join, tr, trf};
 use crate::network::ListenOn;
 use crate::picture::Picture;
+use crate::transport::usb::{LINK_QUIET, LINK_USED, LINK_WAITS};
 use crate::troubleshooting::{WindowDrawing, FULL_PACKET, SMALL_PACKET};
 use crate::vdd_settings::Orientation;
 
@@ -1060,11 +1061,15 @@ pub(super) fn usb_summary(
         };
     }
     let (text, badge) = match link_state {
-        "Connected" => (
+        LINK_QUIET => (
+            tr("Your iPad is plugged in. Tap Use the cable on it.").to_string(),
+            "Ready",
+        ),
+        LINK_USED => (
             tr("Your iPad is connected by cable.").to_string(),
             "Connected",
         ),
-        "Waiting for the iPad app" => (
+        LINK_WAITS => (
             tr("Your iPad is plugged in. Open EternalMonitor on it.").to_string(),
             "Ready",
         ),

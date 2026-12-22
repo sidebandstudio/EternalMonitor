@@ -323,6 +323,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
+    if !headless {
+        shared.screen_controls.expect_window();
+    }
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -430,7 +434,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
     let mut window_error = None;
-    if std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+    if headless {
         info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
         #[cfg(unix)]
         unsafe {

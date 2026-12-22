@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 52,
+            Self.vectors.count, 58,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -582,9 +582,43 @@ final class WireProtocolGoldenTests: XCTestCase {
             XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data)
         }
         var unknown = try vector("bye_host_powering_off")
-        unknown[unknown.count - 1] = 7
+        unknown[unknown.count - 1] = 8
         XCTAssertNil(Wire.parseControl(unknown))
         XCTAssertEqual(Hello2.featurePowerBye, 1 << 7)
+    }
+
+    /// What this device asks of the PC's screen, how the PC says it is, and
+    /// the two sides on a cable without a session.
+    func testScreenControlVectors() throws {
+        let wishes: [(UInt32, UInt8, UInt8)] = [(0x0102_0304, 1, 2), (0x0102_0305, 2, 4), (0x0102_0306, 3, 2),
+                                                (0x0102_0307, 4, 3), (0x0102_0308, 5, 2)]
+        for (name, session, expected) in [
+            ("screen_ask", 0x1234_5678, .screenAsk(ScreenAsk(wishes: wishes.map { Wish(number: $0.0, kind: $0.1, value: $0.2) }))),
+            ("screen_state", 0x1234_5678, .screenState(ScreenState(handled: 0x0102_0308, can: 0x1E, busy: 0x04, modes: 0x0E,
+                                                                   mode: 1, side: 4, turn: 2, text: 3, fit: 1))),
+            ("bye_host_disconnected", 0x1234_5678, .bye(.hostDisconnected)),
+            ("call_quiet", 0, .call(.quiet)), ("call_connect", 0, .call(.connect)), ("call_waiting", 0, .call(.waiting)),
+        ] as [(String, UInt32, ControlMessage)] {
+            let data = try vector(name)
+            let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
+            XCTAssertEqual(message, expected, name)
+            XCTAssertEqual(header.sessionId, session, name)
+            XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data, name)
+        }
+        XCTAssertEqual(Hello2.featureScreenControls, 1 << 10)
+        XCTAssertEqual(HelloAck.hostCapScreenControls, 1 << 11)
+        // None, too many, and a call nobody makes are refused. A kind or a
+        // value from a newer version is not.
+        var none = try vector("screen_ask")
+        none[16] = 0
+        XCTAssertNil(Wire.parseControl(none))
+        none[16] = 9
+        XCTAssertNil(Wire.parseControl(none))
+        var call = try vector("call_quiet")
+        call[16] = 3
+        XCTAssertNil(Wire.parseControl(call))
+        let newer = ControlMessage.screenAsk(ScreenAsk(wishes: [Wish(number: 1, kind: 200, value: 201)]))
+        XCTAssertEqual(Wire.parseControl(Wire.encodeControl(sessionId: 1, msgSeq: 1, message: newer))?.message, newer)
     }
 
     func testKeyframeRequestVector() throws {

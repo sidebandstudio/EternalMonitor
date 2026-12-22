@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::ControlMessage;
+use eternal_wire::v2::control::{CallWish, ControlMessage};
 use eternal_wire::v2::media::{
     media_payload_size, MediaHeader, MAX_FRAG_COUNT, MAX_MEDIA_PAYLOAD, MEDIA_HEADER_SIZE,
 };
@@ -381,14 +381,20 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        let controls = if self.shared.screen_controls.available() {
+            eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
+        } else {
+            0
+        };
         if self.tablet_mode() {
-            return input | usb;
+            return input | usb | controls;
         }
         numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
             | input
             | usb
+            | controls
             | if crate::audio::codec_available() {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
             } else {
@@ -643,6 +649,7 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                send_screen_state(&links, &shared).await;
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
@@ -650,6 +657,11 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            }
+            // The iPad's wish was carried out, or something changed on the PC.
+            _ = shared.screen_controls.changed() => {
+                beat.mark(Phase::Tick);
+                send_screen_state(&links, &shared).await;
             }
             _ = network_check.tick() => {
                 beat.mark(Phase::Tick);
@@ -659,6 +671,7 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 links.update_stats();
                 links.congestion.lock().settle(now());
+                call_ipads(&links, &shared).await;
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
                 } else {
@@ -688,6 +701,7 @@ pub async fn start_sender(
                         match classify(datagram) {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
+                                    Ok((_, ControlMessage::Call(wish))) => heard_call(&links, &shared, src, wish).await,
                                     Ok((header, message)) => {
                                         let actions = shared.session.lock().handle_datagram(
                                             src,
@@ -1321,6 +1335,10 @@ async fn act(
                 .relay(session_id, event, geometry, actions.input_late);
         }
     }
+    if let Some((asker, ask)) = actions.screen_ask.take() {
+        shared.screen_controls.ask(asker, &ask);
+        send_screen_state(links, shared).await;
+    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
         return;
@@ -1399,6 +1417,50 @@ fn pointer_latest(
         ..position
     });
     (shape.filter(|_| !withheld), position)
+}
+
+/// Tells a client with the screen controls how the screen is now. The next
+/// heartbeat repeats it, so a lost one costs a second at most.
+async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
+    let Some(asker) = shared.session.lock().screen_asker() else {
+        return;
+    };
+    let Some(state) = shared.screen_controls.for_device(asker) else {
+        return;
+    };
+    let message = ControlMessage::ScreenState(state);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// An iPad on a cable without a session says that it is disconnected.
+async fn heard_call(links: &TransportLinks, shared: &SharedControl, peer: PeerId, wish: CallWish) {
+    let connected = shared
+        .session
+        .lock()
+        .peer()
+        .is_some_and(|at| at.same_endpoint(peer));
+    if wish == CallWish::Quiet && !connected && matches!(peer.link, LinkId::Usb { .. }) {
+        call(links, peer, shared.cables.quiet(peer)).await;
+    }
+}
+
+async fn call(links: &TransportLinks, peer: PeerId, wish: CallWish) {
+    let message = ControlMessage::Call(wish);
+    let datagram = eternal_wire::v2::control::encode_control(0, 0, &message);
+    if let Err(error) = links.send_to(&datagram, peer).await {
+        debug!(%peer, %error, ?wish, "Could not reach the iPad on the cable");
+    }
+}
+
+/// Tells the iPads on a cable that the user asks for again.
+async fn call_ipads(links: &TransportLinks, shared: &SharedControl) {
+    for peer in shared.cables.to_call() {
+        info!(%peer, "Asking the iPad on the cable to connect again");
+        call(links, peer, CallWish::Connect).await;
+    }
 }
 
 /// Sends what [`pointer::PointerSender`] says is due, to a client that
@@ -1794,7 +1856,7 @@ mod tests {
             // another iPad, on another cable.
             for (cable, ipad) in [(7, 0), (8, 5)] {
                 shared.cables.plug_in_for_test(cable);
-                shared.cables.leave_alone(PeerId::usb(cable), ipad);
+                shared.cables.leave_alone(PeerId::usb(cable), ipad, false);
             }
             // A move of the screen failed for the iPad before.
             let above = crate::arrangement::Side::Above;
