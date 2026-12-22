@@ -14,6 +14,10 @@
 //! Once for each monitor and set of screens: Windows then has the rate
 //! saved, so another one there later is somebody's choice in Windows, and
 //! stays. A new rate without the second screen starts over.
+//!
+//! A game or a film player can run a monitor at another rate for now, which
+//! Windows doesn't save. That rate isn't the monitor's own, so it is left
+//! alone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,11 @@ use parking_lot::Mutex;
 use tracing::{info, warn};
 
 use crate::vdd_settings::RecordSaver;
+
+/// How long the monitors have to be as they should after a change, and how
+/// often they are looked at meanwhile: one can be missing for a moment.
+const SETTLES: Duration = Duration::from_millis(1500);
+const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// In the app data folder: the rates given to the PC's monitors.
 pub const RATE_RECORD: &str = "monitor-rates.json";
@@ -40,6 +49,16 @@ pub struct Monitor {
     pub place: (i32, i32),
     pub size: (u32, u32),
     pub hz: u32,
+    /// The rate Windows has saved for it. `None` when it can't say.
+    pub saved: Option<u32>,
+}
+
+impl Monitor {
+    /// It runs at another rate than its own, for now.
+    fn passing(&self) -> bool {
+        self.saved
+            .is_some_and(|saved| saved > 1 && !same(saved, self.hz))
+    }
 }
 
 /// What a change of rate needs from Windows.
@@ -51,6 +70,9 @@ pub trait Monitors {
     /// Run `monitor` at `hz`, for now or, with `keep`, as what Windows saves
     /// for these screens.
     fn apply(&mut self, monitor: &Monitor, hz: u32, keep: bool) -> Result<(), i32>;
+    fn sleep(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
 }
 
 /// Windows reads 59.94 Hz as 59 or as 60.
@@ -115,7 +137,8 @@ pub fn put_back<M: Monitors>(monitors: &mut M, rates: &Rates, before: &[Monitor]
     let mut set: Vec<&str> = now.iter().map(|monitor| monitor.id.as_str()).collect();
     set.sort_unstable();
     let set = set.join(" ");
-    for Monitor { id, size, hz, .. } in before.iter().filter(|monitor| !monitor.ipad) {
+    let own = |monitor: &&Monitor| !monitor.ipad && !monitor.passing();
+    for Monitor { id, size, hz, .. } in before.iter().filter(own) {
         let found = now.iter().find(|m| m.id == *id && m.size == *size);
         let Some(monitor) = found.cloned() else {
             continue;
@@ -129,7 +152,13 @@ pub fn put_back<M: Monitors>(monitors: &mut M, rates: &Rates, before: &[Monitor]
         if !same(monitor.hz, *hz) {
             let (device, from) = (&monitor.device, monitor.hz);
             if rates.given(&set, id).is_some_and(|given| same(given, *hz)) {
-                info!(%device, hz = from, "Leaving a monitor at the refresh rate chosen in Windows");
+                info!(
+                    %device,
+                    hz = from,
+                    tried = hz,
+                    "Leaving a monitor at the refresh rate it has with these screens: it was \
+                     given its own here once"
+                );
                 continue;
             }
             match change(monitors, &now, &monitor, *hz) {
@@ -182,9 +211,17 @@ fn change<M: Monitors>(
     for changed in wanted.iter_mut().filter(|m| m.id == monitor.id) {
         changed.hz = hz;
     }
-    if let Some(after) = monitors.read().filter(|after| alike(after, &wanted)) {
-        let saved = monitors.apply(monitor, hz, true).is_ok();
-        return Ok((after, saved));
+    let mut left = SETTLES;
+    loop {
+        if let Some(after) = monitors.read().filter(|after| alike(after, &wanted)) {
+            let saved = monitors.apply(monitor, hz, true).is_ok();
+            return Ok((after, saved));
+        }
+        if left.is_zero() {
+            break;
+        }
+        monitors.sleep(LOOK_EVERY);
+        left = left.saturating_sub(LOOK_EVERY);
     }
     monitors
         .apply(monitor, monitor.hz, false)
@@ -217,6 +254,7 @@ mod windows_impl {
     use windows::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplaySettingsW, CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY,
         DEVMODEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS,
+        ENUM_DISPLAY_SETTINGS_MODE, ENUM_REGISTRY_SETTINGS,
     };
 
     pub(crate) struct Windows;
@@ -225,20 +263,20 @@ mod windows_impl {
         device.encode_utf16().chain(Some(0)).collect()
     }
 
-    fn current(device: &str) -> Option<DEVMODEW> {
+    fn read(device: &str, which: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW> {
         let mut mode = DEVMODEW {
             dmSize: std::mem::size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
         let name = wide(device);
-        unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }
+        unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), which, &mut mode) }
             .as_bool()
             .then_some(mode)
     }
 
     /// The mode it has, with `hz` as the only field to change.
     fn set(device: &str, hz: u32, flags: CDS_TYPE) -> Result<(), i32> {
-        let mut mode = current(device).ok_or(-1)?;
+        let mut mode = read(device, ENUM_CURRENT_SETTINGS).ok_or(-1)?;
         mode.dmDisplayFrequency = hz;
         mode.dmFields = DM_DISPLAYFREQUENCY;
         let name = wide(device);
@@ -257,7 +295,8 @@ mod windows_impl {
             for path in &paths {
                 let id = crate::vdd_snapshot::monitor_path(path);
                 let device = crate::gpu_preference::source_name(path)?;
-                let mode = current(&device)?;
+                let mode = read(&device, ENUM_CURRENT_SETTINGS)?;
+                let saved = read(&device, ENUM_REGISTRY_SETTINGS);
                 let place = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
                 monitors.push(Monitor {
                     ipad: crate::vdd_snapshot::is_vdd_monitor(&id),
@@ -266,6 +305,7 @@ mod windows_impl {
                     place: (place.x, place.y),
                     size: (mode.dmPelsWidth, mode.dmPelsHeight),
                     hz: mode.dmDisplayFrequency,
+                    saved: saved.map(|saved| saved.dmDisplayFrequency),
                 });
             }
             Some(monitors)
@@ -314,6 +354,7 @@ mod tests {
             place: (x, 0),
             size,
             hz,
+            saved: Some(hz),
         }
     }
 
@@ -329,6 +370,8 @@ mod tests {
         /// What else Windows does with a change.
         side_effect: fn(&mut Vec<Monitor>),
         keeps: bool,
+        /// How many of the next reads after a change fail.
+        blind: u32,
     }
 
     impl Desktop {
@@ -344,6 +387,7 @@ mod tests {
                 changes: Vec::new(),
                 side_effect: |_| {},
                 keeps: true,
+                blind: 0,
             };
             desktop.save();
             desktop
@@ -360,7 +404,8 @@ mod tests {
         /// The second screen comes on, as the app sees it through: the rates
         /// it read before, and the changes it asked for.
         fn turn_on(&mut self, rates: &Rates, ipad: &str) -> Vec<(String, u32, bool)> {
-            let before = self.now.clone();
+            self.changes.clear();
+            let before = self.read().unwrap();
             self.now.push(monitor(ipad, 5360, (1668, 2420), 60));
             match self.saved.get(&self.set()) {
                 Some(saved) => self.now = saved.clone(),
@@ -371,7 +416,6 @@ mod tests {
                     self.save();
                 }
             }
-            self.changes.clear();
             put_back(self, rates, &before);
             self.changes.clone()
         }
@@ -398,8 +442,20 @@ mod tests {
 
     impl Monitors for Desktop {
         fn read(&mut self) -> Option<Vec<Monitor>> {
-            Some(self.now.clone())
+            if !self.changes.is_empty() && self.blind > 0 {
+                self.blind -= 1;
+                return None;
+            }
+            let saved = self.saved.get(&self.set());
+            let mut now = self.now.clone();
+            for monitor in &mut now {
+                let saved = saved.and_then(|saved| saved.iter().find(|m| m.id == monitor.id));
+                monitor.saved = saved.map(|saved| saved.hz);
+            }
+            Some(now)
         }
+
+        fn sleep(&mut self, _: Duration) {}
 
         fn check(&mut self, _monitor: &Monitor, hz: u32) -> Result<(), i32> {
             if hz <= self.highest {
@@ -515,6 +571,17 @@ mod tests {
         assert_eq!(changes(|monitor| monitor.device = LEFT.into()), []);
         assert_eq!(changes(|monitor| monitor.id = "new".into()), []);
         assert_eq!(changes(|monitor| monitor.hz = 499), []);
+
+        // Windows named no rate for it before.
+        for hz in [0, 1] {
+            let mut windows = Desktop::new();
+            let mut before = windows.now.clone();
+            before[1].hz = hz;
+            before[1].saved = Some(hz);
+            windows.now[1].hz = 60;
+            put_back(&mut windows, &Rates::default(), &before);
+            assert_eq!(windows.changes, []);
+        }
     }
 
     /// Windows won't run it at that rate with the second screen on: nothing
@@ -545,6 +612,49 @@ mod tests {
         assert_eq!(windows.hz(RIGHT), 60);
         windows.turn_off();
         assert_eq!(windows.turn_on(&rates, "ipad"), []);
+    }
+
+    /// A film player runs the monitor at 24 Hz for now when the second
+    /// screen comes on: that is not a rate to keep, and the monitor has its
+    /// own back once the film is over.
+    #[test]
+    fn a_rate_that_is_only_there_for_now_is_left_alone() {
+        for seen_before in [true, false] {
+            let (mut windows, rates) = (Desktop::new(), Rates::default());
+            if seen_before {
+                windows.turn_on(&rates, "ipad");
+                windows.turn_off();
+            }
+            windows.now[1].hz = 24;
+            assert_eq!(windows.turn_on(&rates, "ipad"), []);
+            let kept = if seen_before { 500 } else { 60 };
+            assert_eq!(windows.saved[&windows.set()][1].hz, kept);
+            windows.turn_off();
+            let given = if seen_before { vec![] } else { given(500) };
+            assert_eq!(windows.turn_on(&rates, "ipad"), given);
+            assert_eq!(windows.hz(RIGHT), 500);
+        }
+        // Windows can't say, or names no rate: as if it were its own.
+        for saved in [None, Some(0), Some(1), Some(499)] {
+            let monitor = Monitor {
+                saved,
+                ..monitor(RIGHT, 0, (1920, 1080), 500)
+            };
+            assert!(!monitor.passing(), "{saved:?}");
+        }
+    }
+
+    /// A monitor can be missing for a moment after its change of rate.
+    #[test]
+    fn a_monitor_has_a_moment_to_come_back() {
+        let (mut windows, rates) = (Desktop::new(), Rates::default());
+        windows.blind = 10;
+        assert_eq!(windows.turn_on(&rates, "ipad"), given(500));
+        assert_eq!(windows.hz(RIGHT), 500);
+        let (mut windows, rates) = (Desktop::new(), Rates::default());
+        windows.blind = 100;
+        let undone = [(RIGHT.into(), 500, false), (RIGHT.into(), 60, false)];
+        assert_eq!(windows.turn_on(&rates, "ipad"), undone);
     }
 
     /// Not saved, it starts at 60 Hz again, and gets its rate again.
