@@ -21,6 +21,8 @@ use crate::i18n::tr;
 
 /// The size the picture is laid out on.
 pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
+/// The scale above other content, where the names are left out.
+pub(super) const SMALL_DESK: f32 = 0.62;
 /// The edge of the QR code's white tile.
 const CODE: f32 = 172.0;
 /// How long the screens take to get where they go.
@@ -495,7 +497,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
         .is_some_and(|response| response.hovered() || response.has_focus());
     paint_ipad(ui, &painter, id, desk, rect, scale, live, hovered);
 
-    if held.is_none() {
+    if held.is_none() && scale > SMALL_DESK {
         let align = if places.names_centred {
             Align2::CENTER_CENTER
         } else {

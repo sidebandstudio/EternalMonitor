@@ -608,6 +608,8 @@ pub struct Session {
     active: Option<ActiveSession>,
     /// The last session that ended, and why.
     last_end: Option<(u32, EndReason)>,
+    /// Receiver reports so far, of every session.
+    reports: u32,
     /// An update is taking over: new clients are turned away (`Busy`) until it
     /// either closes the host or gives up. Changed only under the session lock,
     /// together with the check that nobody is streaming.
@@ -672,6 +674,7 @@ impl Session {
             unanswered: std::collections::VecDeque::new(),
             unanswered_media: (0, Instant::now()),
             identify_limiter: IdentifyLimiter::default(),
+            reports: 0,
             next_session_id: session_id_seed,
             session_id_keys: std::collections::hash_map::RandomState::new(),
             legacy_client_warned: false,
@@ -1066,6 +1069,12 @@ impl Session {
 
     pub fn last_report(&self) -> Option<ReceiverReport> {
         self.active.as_ref().and_then(|s| s.last_report)
+    }
+
+    /// [`Session::last_report`] with its number: it only goes up.
+    pub fn numbered_report(&self) -> Option<(u32, ReceiverReport)> {
+        let session = self.active.as_ref()?;
+        Some((self.reports, session.last_report?))
     }
 
     fn allocate_session_id(&mut self) -> u32 {
@@ -1631,6 +1640,7 @@ impl Session {
         if let Some(session) = self.active.as_mut() {
             actions.force_idr = session.heard(Heard::Report, now);
             session.last_report = Some(report);
+            self.reports = self.reports.wrapping_add(1);
             session.frames_received |= report.frames_complete > 0;
             session.frags_received |= report.frags_received > 0;
             actions.report = Some(report);

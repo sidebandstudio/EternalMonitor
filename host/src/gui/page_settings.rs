@@ -24,7 +24,7 @@ impl AnalyzerApp {
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         widgets::group(ui, tr("Picture"), |ui| self.picture_row(ui, client));
         widgets::group(ui, tr("Your iPads"), |ui| self.ipad_rows(ui));
-        widgets::group(ui, tr("Help"), |ui| self.help_rows(ui, snap));
+        widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
         ui.add_space(GAP);
         self.advanced(ui, snap, client);
         ui.add_space(8.0);
@@ -178,20 +178,20 @@ impl AnalyzerApp {
         }
     }
 
-    fn help_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
-        let check = tr("Check connection");
+    fn help_rows(&mut self, ui: &mut Ui) {
+        let fix = tr("Fix a problem");
         let mut clicked = false;
         widgets::setting_row(
             ui,
             tr("Something not working?"),
-            tr("Looks at what your iPad needs to reach this PC."),
-            widgets::button_width(ui, None, check),
+            tr("Looks for the cause and fixes what it can."),
+            widgets::button_width(ui, None, fix),
             |ui| {
-                clicked = widgets::button(ui, Tone::Secondary, None, check).clicked();
+                clicked = widgets::button(ui, Tone::Secondary, None, fix).clicked();
             },
         );
         if clicked {
-            self.check_connection(snap);
+            self.fix_a_problem(None);
         }
         widgets::rule(ui);
         let write = tr("Write to us");

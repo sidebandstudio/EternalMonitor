@@ -926,12 +926,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
         let shared = shared();
         let (mut home, _commands) = window(&shared, OPENS, 1.0);
         assert!(shows(&home, says), "{name}: {says}");
-        let role = if button == "Get Apple Devices" {
-            Role::Link
-        } else {
-            Role::Button
-        };
-        home.get_by_role_and_label(role, button);
+        home.get_by_role_and_label(Role::Button, button);
         // A code that leads nowhere isn't shown.
         let shown = home.query_by_role_and_label(Role::Image, "QR code");
         assert_eq!(shown.is_some(), code, "{name}");
@@ -1006,7 +1001,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
             "home-apple-devices-closed",
             true,
             "Open Apple Devices to use the cable",
-            "Open Apple Devices",
+            "Fix it",
         ),
     ] {
         {
@@ -1026,7 +1021,7 @@ fn a_second_screen_that_failed_mirrors_and_says_so(pc: &Pc, results: &mut Snapsh
     let shared = shared();
     live(&shared, wifi());
     *shared.vdd_status.lock() = VddStatus::Failed;
-    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
     assert!(shows(&home, "Mirroring for now"));
     assert!(shows(&home, "The second screen didn't start"));
     assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
@@ -1034,8 +1029,8 @@ fn a_second_screen_that_failed_mirrors_and_says_so(pc: &Pc, results: &mut Snapsh
     press(&mut home, "What happened");
     assert!(shows(&home, "Copy logs"));
     snapshot(&mut home, "home-second-failed-explained");
-    press(&mut home, "Try again");
-    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::Restart));
+    // What it leads to is in `gui_fix.rs`.
+    home.get_by_role_and_label(Role::Button, "Fix it");
     results.extend_harness(&mut home);
 
     // Only the installer brings back a missing task.
