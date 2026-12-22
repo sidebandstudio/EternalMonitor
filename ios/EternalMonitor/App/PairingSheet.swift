@@ -149,10 +149,10 @@ struct PairingSheet: View {
                             let remaining = model.remaining(at: context.date)
                             if model.submitting {
                                 ProgressView()
-                                    .accessibilityLabel("Pairing")
+                                    .accessibilityLabel(L("Pairing"))
                                     .accessibilityIdentifier("pairing.submitBar.progress")
                             } else {
-                                Button(remaining > 0 ? "Try again in \(remaining) s" : "Pair", action: submit)
+                                Button(remaining > 0 ? L("Try again in \(remaining) s") : L("Pair"), action: submit)
                                     .disabled(remaining > 0)
                                     .accessibilityIdentifier("pairing.submitBar")
                             }
