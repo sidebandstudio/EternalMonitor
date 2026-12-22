@@ -329,7 +329,6 @@ final class DuoFoldTests: UITestCase {
             let edge = relay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.width / 2, dy: 2))
             edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: window.height * 0.6)))
             Thread.sleep(forTimeInterval: 1.5)
-            capture("top-edge", on: screen, app: app)
             XCTAssertFalse(app.controlPanel.exists, "A pull from the edge opened the panel")
             app.activate()
             app.terminate()
