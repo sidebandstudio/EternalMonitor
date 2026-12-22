@@ -64,6 +64,16 @@ extension XCUIApplication {
     /// probe.
     var inputs: Int? { probe("inputs") }
 
+    /// Types on the hardware keyboard. The iPhone Duo's simulator gives no
+    /// field its key presses, so there the text goes in as from the screen.
+    func typeKeys(_ keys: String, into field: XCUIElement) {
+        if EMHingeAvailable() { return field.typeText(keys) }
+        for key in keys { typeKey(String(key), modifierFlags: []) }
+    }
+
+    /// How often the graphics tablet was pressed, from the same probe.
+    var tabletPresses: Int? { probe("tabletPresses") }
+
     private func probe(_ name: String) -> Int? {
         let value = (try? descendants(matching: .any)["debug.probe"].firstMatch.snapshot())?.value as? String ?? ""
         return value.split(separator: " ").first { $0.hasPrefix(name + "=") }.flatMap { Int($0.dropFirst(name.count + 1)) }

@@ -44,6 +44,10 @@ extension XCUIApplication {
         return swipeUp(toReveal: element ?? first)
     }
 
+    /// Back to the first page of Settings. On a closed iPhone Duo iOS puts the
+    /// button under the camera, outside the bar and without the page's name.
+    var backToSettings: XCUIElement { EMHingeAvailable() ? buttons["BackButton"] : navigationBars.buttons["Settings"] }
+
     /// With Settings open: forgets every paired PC and says yes to the question.
     func forgetPairedPCs() {
         let forget = buttons["settings.forgetPairings"]

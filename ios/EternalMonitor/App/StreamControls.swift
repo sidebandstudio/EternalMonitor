@@ -351,9 +351,10 @@ private struct ControlsHandle: View {
     /// An iPhone pulls Notification Center down from its top edge.
     static func top(_ safeArea: CGFloat) -> CGFloat { DeviceNoun.isPhone ? max(0, 30 - safeArea) : 5 + max(0, 32 - safeArea) }
 
-    /// Clear of the corners, where iPadOS has its own controls.
+    /// Clear of the corners, where iPadOS has its own controls. An iPhone has
+    /// none there, and the thumb comes from the side.
     static func x(_ place: Double, _ pull: CGFloat, _ width: CGFloat) -> CGFloat {
-        let margin = min(width / 2, 120)
+        let margin = min(width / 2, DeviceNoun.isPhone ? 64 : 120)
         return min(width - margin, max(margin, width * place + pull))
     }
 }

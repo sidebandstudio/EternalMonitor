@@ -54,7 +54,8 @@ final class DuoFoldTests: UITestCase {
         XCTAssertEqual(hostField.value as? String, String(host[0].prefix(4)), "Unfolding lost the address")
         if !app.keyboards.firstMatch.exists { hostField.tap() }
         hostField.typeText(String(host[0].dropFirst(4)) + ":" + host[1])
-        XCTAssertTrue((hostField.value as? String ?? "").hasPrefix(host[0]))
+        let whole = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", host.joined(separator: ":")), object: hostField)
+        XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 5), .completed, "The address is \(hostField.value ?? "")")
         capture("address", on: .inner, app: app)
         connect.tap()
 
@@ -177,10 +178,208 @@ final class DuoFoldTests: UITestCase {
         assertUnbroken(stream, "fill after folding")
     }
 
-    private func launchPreview(_ mode: String) -> XCUIApplication {
+    /// A finger is down on the picture while the phone opens. The PC's button
+    /// must not stay pressed, and the next touch lands on the new screen.
+    func testFoldingWhileAFingerDraws() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let log = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
+        fold(to: 0)
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO",
+                               "-pictureFit", "fit", "-uiTestProbe", "YES", "-controlsFound", "YES"]
+        app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
+        let logStart = size(of: log)
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        let stream = try hostSession(app: app, log: log, after: logStart)
+        waitUntil(app, isOn: .outer, stream: stream)
+        let relay = app.otherElements["display.relay"]
+        for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
+            let window = interfaceSize(app), before = size(of: log)
+            // The drag keeps this thread, so another one folds once the PC has the press.
+            let folded = expectation(description: "Folded in the middle of the stroke")
+            DispatchQueue.global().async {
+                while self.count("LeftDown", in: log, after: before) == 0 { Thread.sleep(forTimeInterval: 0.05) }
+                XCTAssertEqual(self.count("LeftUp", in: log, after: before), 0, "The stroke was over before the fold")
+                XCTAssertTrue(EMSetHingeAngle(degrees, 5, nil))
+                folded.fulfill()
+            }
+            let start = relay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.width * 0.3, dy: window.height * 0.5))
+            start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: window.width * 0.3, dy: 0)),
+                        withVelocity: 40, thenHoldForDuration: 3)
+            wait(for: [folded], timeout: 20)
+            waitUntil(app, isOn: screen, stream: stream)
+            let lifted = NSPredicate { _, _ in
+                self.count("LeftUp", in: log, after: before) == self.count("LeftDown", in: log, after: before)
+            }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: lifted, object: nil)], timeout: 5), .completed,
+                           "The PC's mouse button stayed pressed")
+            check(app, on: screen, fill: false, log: log, name: "after-a-stroke")
+            // The handle is back after the stroke.
+            openPanel(app)
+            closePanel(app)
+            assertUnbroken(stream, "folding while drawing")
+        }
+    }
+
+    // MARK: - The controls and Settings
+
+    /// The panel stays open on its page through every fold, clear of the
+    /// camera on the outer screen, and its tiles still answer.
+    func testTheOpenPanelStaysAcrossFolds() {
+        for (mode, page, stays) in [("second", "tiles", "display.turn"), ("second", "position", "display.side.1"),
+                                    ("mirror", "tiles", "display.pictureFit"), ("draw", "tiles", "tablet.tool"),
+                                    ("draw", "area", "tablet.reset")] {
+            fold(to: 0)
+            let app = launchPreview(mode, ["EM_UI_PANEL": page])
+            let control = app.buttons[stays]
+            XCTAssertTrue(control.waitForExistence(timeout: 15), "\(mode) \(page)")
+            for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
+                fold(to: degrees, app: app, expecting: screen)
+                XCTAssertTrue(app.controlPanel.exists, "\(mode) \(page): the panel closed at \(Int(degrees))°")
+                XCTAssertTrue(control.isHittable, "\(mode) \(page) at \(Int(degrees))°")
+                capture("panel-\(mode)-\(page)-\(Int(degrees))", on: screen, app: app)
+            }
+            // The tool is saved, so another run may have left either.
+            let other = control.value as? String == "Finger" ? "Apple Pencil" : "Finger"
+            control.tap()
+            let answer: (XCUIElement, String) = switch stays {
+            case "display.turn": (control, "label == 'Sideways'")
+            case "display.side.1": (control, "isSelected == true")
+            case "display.pictureFit": (control, "value == 'Fill the screen'")
+            case "tablet.tool": (control, "value == '\(other)'")
+            default: (app.sliders.firstMatch, "value == '100%'")
+            }
+            let answered = XCTNSPredicateExpectation(predicate: NSPredicate(format: answer.1), object: answer.0)
+            XCTAssertEqual(XCTWaiter().wait(for: [answered], timeout: 5), .completed, "\(mode) \(page): \(answer.0.debugDescription)")
+            closePanel(app)
+            XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    /// The PC changes the mode while the phone is folded: the words stay
+    /// until it is done, with the panel open and closed.
+    func testFoldingWhileThePCChangesTheMode() {
+        // It doesn't finish on its own.
+        fold(to: 0)
+        var app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_SLOW": "600000"])
+        let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+        XCTAssertTrue(app.buttons["display.mode.1"].waitForExistence(timeout: 15))
+        app.buttons["display.mode.1"].tap()
+        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            XCTAssertEqual(words.label, "Adding your second screen")
+            capture("changing-panel", on: screen, app: app)
+        }
+        closePanel(app)
+        for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            XCTAssertEqual(words.label, "Adding your second screen")
+            capture("changing", on: screen, app: app)
+        }
+        app.terminate()
+
+        // It finishes somewhere in the fold, or after it.
+        app = launchPreview("mirror", ["EM_UI_PANEL": "tiles", "EM_UI_PC_SLOW": "2500"])
+        XCTAssertTrue(app.buttons["display.mode.1"].waitForExistence(timeout: 15))
+        app.buttons["display.mode.1"].tap()
+        fold(to: 180, app: app, expecting: .inner)
+        XCTAssertTrue(words.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["display.turn"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["display.mode.1"].isSelected)
+    }
+
+    /// Touches on the graphics tablet count right before and after a fold,
+    /// and none does while the panel is open.
+    func testTheTabletTakesTouchesAcrossFolds() {
+        fold(to: 0)
+        let app = launchPreview("tablet", [:], ["-tablet.tool", "finger", "-uiTestProbe", "YES"])
+        let pad = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Use your finger here'")).firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 15))
+        var taps = 0
+        func press(_ step: String) {
+            pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            taps += 1
+            let counted = NSPredicate { _, _ in app.tabletPresses == taps }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: counted, object: nil)], timeout: 5), .completed,
+                           "\(step): \(app.tabletPresses ?? -1) presses, not \(taps)")
+        }
+        press("folded")
+        for (degrees, screen) in [(180.0, Screen.inner), (110, .inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            press("\(Int(degrees))°")
+            capture("tablet-\(Int(degrees))", on: screen, app: app)
+            openPanel(app)
+            closePanel(app)
+            press("\(Int(degrees))° after the panel")
+        }
+    }
+
+    /// Pulling the handle down opens the panel. The screen's top edge is
+    /// for Notification Center.
+    func testTheTopEdgeStaysWithTheSystem() {
+        for (degrees, screen) in [(0.0, Screen.outer), (180, .inner)] {
+            fold(to: degrees)
+            let app = launchPreview("second")
+            waitUntil(app, isOn: screen)
+            let relay = app.otherElements["display.relay"], window = interfaceSize(app)
+            XCTAssertTrue(relay.waitForExistence(timeout: 15))
+            let edge = relay.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.width / 2, dy: 2))
+            edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: window.height * 0.6)))
+            Thread.sleep(forTimeInterval: 1.5)
+            capture("top-edge", on: screen, app: app)
+            XCTAssertFalse(app.controlPanel.exists, "A pull from the edge opened the panel")
+            app.activate()
+            app.terminate()
+
+            let again = launchPreview("second")
+            waitUntil(again, isOn: screen)
+            let handle = again.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: 90)))
+            XCTAssertTrue(again.controlPanel.waitForExistence(timeout: 5), "Pulling the handle down did not open the panel")
+            again.terminate()
+        }
+    }
+
+    /// Settings and each of its pages stay as they are through every fold.
+    func testSettingsPagesStayAcrossFolds() {
+        fold(to: 0)
+        let app = launchPreview("settings")
+        let advanced = app.buttons["settings.advanced"], forget = app.buttons["settings.forgetPairings"]
+        func folds(_ page: String, _ stays: XCUIElement) {
+            for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
+                fold(to: degrees, app: app, expecting: screen)
+                XCTAssertTrue(stays.exists, "\(page) at \(Int(degrees))°")
+                let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: app.buttons["settings.done"])
+                let answered = XCTWaiter().wait(for: [done], timeout: 10)
+                capture("settings-\(page)-\(Int(degrees))", on: screen, app: app)
+                XCTAssertEqual(answered, .completed, "\(page): Done at \(Int(degrees))°")
+            }
+        }
+        XCTAssertTrue(app.switches["settings.connectByItself"].waitForExistence(timeout: 15))
+        folds("first", app.switches["settings.connectByItself"])
+        XCTAssertTrue(app.openAdvanced(toReveal: forget))
+        folds("advanced", forget)
+        XCTAssertEqual(advanced.value as? String, "Open")
+        for (row, stays) in [("settings.diagnostics", app.buttons["diagnostics.copy"]), ("settings.pencil", app.switches["settings.drawingMode"]),
+                             ("settings.about", app.staticTexts["settings.version"])] {
+            XCTAssertTrue(app.swipeUp(toReveal: app.buttons[row]), row)
+            app.buttons[row].tap()
+            XCTAssertTrue(stays.waitForExistence(timeout: 5), row)
+            folds(String(row.dropFirst(9)), stays)
+            app.backToSettings.tap()
+            XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        }
+    }
+
+    private func launchPreview(_ mode: String, _ environment: [String: String] = [:], _ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-allowUSB", mode == "cable" ? "YES" : "NO",
-                               "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0"]
+                               "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0", "-playPCaudio", "NO",
+                               "-controlPC", "YES", "-controlsFound", "YES", "-controls.handle", "0.5"] + arguments
+        app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         // An earlier test's PC would change what is found.
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
@@ -458,6 +657,14 @@ final class DuoFoldTests: UITestCase {
 
     private func visiblePicture(_ picture: CGRect, in window: CGSize) -> CGRect {
         picture.intersection(CGRect(origin: .zero, size: window))
+    }
+
+    private func size(of log: String) -> Int { (try? Data(contentsOf: URL(fileURLWithPath: log)).count) ?? 0 }
+
+    /// How often the host recorded `event` since `offset`.
+    private func count(_ event: String, in log: String, after offset: Int) -> Int {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: log)), data.count > offset else { return 0 }
+        return String(decoding: data.dropFirst(offset), as: UTF8.self).components(separatedBy: event + " {").count - 1
     }
 
     /// Positions of the host's recorded left-button presses since `offset`.

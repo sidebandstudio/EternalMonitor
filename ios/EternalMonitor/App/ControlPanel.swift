@@ -177,7 +177,9 @@ struct ControlPanel: View, Equatable {
 
     private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
                       changing: Bool = false, enabled: Bool = true, id: String) -> some View {
-        Button { act(action) } label: {
+        // One long word gets a little smaller before it breaks.
+        let word = DeviceNoun.isPhone && !title.contains(" ")
+        return Button { act(action) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 ZStack(alignment: .leading) {
                     Image(systemName: symbol)
@@ -189,6 +191,8 @@ struct ControlPanel: View, Equatable {
                 .frame(height: 22)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.app(15, .medium, relativeTo: .subheadline)).foregroundStyle(Theme.text)
+                        .lineLimit(word ? 1 : nil)
+                        .minimumScaleFactor(word ? 0.8 : 1)
                     Text(changing ? L("Changing…") : detail)
                         .font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
                 }

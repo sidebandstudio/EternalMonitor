@@ -188,7 +188,7 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(comment.waitForExistence(timeout: 10), app.debugDescription)
         comment.tap()
         comment.typeText("It went ")
-        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        app.typeKeys("dark", into: comment)
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
         XCTAssertEqual(app.inputs, before)
@@ -256,7 +256,7 @@ final class SettingsTests: UITestCase {
         press(drawing, until: "1")
         capture("settings-pencil", app)
         press(drawing, until: "0")
-        app.navigationBars.buttons["Settings"].tap()
+        app.backToSettings.tap()
         XCTAssertTrue(app.swipeUp(toReveal: cable))
         XCTAssertEqual(cable.value as? String, "1")
     }
@@ -287,6 +287,8 @@ final class SettingsTests: UITestCase {
         let diagnostics = app.buttons["settings.diagnostics"]
         XCTAssertTrue(app.openAdvanced(toReveal: diagnostics))
         diagnostics.tap()
+        // Until the new page has slid in, both pages' lists are there.
+        XCTAssertTrue(diagnostics.waitForNonExistence(timeout: 5))
         let upload = app.switches["diagnostics.automaticUpload"]
         XCTAssertTrue(app.swipeUp(toReveal: upload))
         XCTAssertEqual(upload.value as? String, "0")

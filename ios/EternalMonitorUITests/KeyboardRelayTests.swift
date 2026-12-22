@@ -66,7 +66,7 @@ final class KeyboardRelayTests: UITestCase {
         XCTAssertTrue(comment.waitForExistence(timeout: 10))
         comment.tap()
         comment.typeText("It went ")
-        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        app.typeKeys("dark", into: comment)
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
