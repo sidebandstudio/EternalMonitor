@@ -771,7 +771,8 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     assert!(shows(&home, "Test iPad is your drawing tablet"));
     assert_eq!(ipad.hears().mode, MODE_TABLET);
     restarted();
-    press(&mut home, "Mirror");
+    home.get_by_label("Mirror").click();
+    home.run_steps(4);
     assert_eq!(ipad.hears().mode, MODE_MIRROR);
     restarted();
     results.extend_harness(&mut home);
