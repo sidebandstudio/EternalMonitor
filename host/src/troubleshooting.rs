@@ -111,6 +111,14 @@ fn saved<T: PartialEq>(value: T, default: T) -> Setting<T> {
     Setting { value, source }
 }
 
+fn without_encoder_choice(saved_file: &SettingsFile) -> SettingsFile {
+    SettingsFile {
+        encoder_override: None,
+        encoder_input: EncoderInput::default(),
+        ..saved_file.clone()
+    }
+}
+
 impl Overrides {
     /// Resolves each knob from `env` (a variable's value, if set) and the
     /// saved settings. Fails only for an ETERNAL_INPUT the app can't use,
@@ -188,9 +196,15 @@ impl Overrides {
         })
     }
 
-    /// From this process's environment.
+    /// From this process's environment. A Mac has one encoder, and its window
+    /// offers no other, so one in its settings file means nothing there.
     pub fn from_process(saved_file: &SettingsFile) -> Result<Self, String> {
-        Self::resolve(saved_file, |name| std::env::var(name).ok())
+        let env = |name: &str| std::env::var(name).ok();
+        if cfg!(target_os = "macos") {
+            Self::resolve(&without_encoder_choice(saved_file), env)
+        } else {
+            Self::resolve(saved_file, env)
+        }
     }
 
     /// The values that differ from Automatic, as `name=value (source)`,
@@ -286,6 +300,20 @@ mod tests {
         }
         assert_eq!(overrides.summary(None), "");
         assert_eq!(overrides.summary(Some(0)), "");
+    }
+
+    #[test]
+    fn an_encoder_saved_on_a_mac_is_not_used() {
+        let saved_file = SettingsFile {
+            encoder_override: Some("libx264".into()),
+            encoder_input: EncoderInput::Bgra,
+            max_dgram: 1200,
+            ..Default::default()
+        };
+        let overrides = Overrides::resolve(&without_encoder_choice(&saved_file), env(&[])).unwrap();
+        assert_eq!(overrides.encoder.value, None);
+        assert_eq!(overrides.encoder_input.value, EncoderInput::Automatic);
+        assert_eq!(overrides.max_dgram.value, 1200);
     }
 
     #[test]

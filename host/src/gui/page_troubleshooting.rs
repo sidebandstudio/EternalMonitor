@@ -288,8 +288,7 @@ impl AnalyzerApp {
         ui.add_space(8.0);
     }
 
-    fn video_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
-        let platform = self.platform;
+    fn encoder_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
         let encoder_env = self.overrides.encoder.env();
         let detected = super::friendly_codec(&snap.codec_name);
         let mut choice = self.settings_encoder_choice.clone();
@@ -308,10 +307,7 @@ impl AnalyzerApp {
             "Video encoder",
             &env_or(
                 encoder_env,
-                &match platform {
-                    Platform::Windows => format!("Automatic uses your graphics card. Pick another only if the picture never appears or looks broken. In use now: {detected}."),
-                    Platform::Mac => format!("Automatic uses the Mac's video encoder. Pick another only if the picture never appears or looks broken. In use now: {detected}."),
-                },
+                &format!("Automatic uses your graphics card. Pick another only if the picture never appears or looks broken. In use now: {detected}."),
             ),
             200.0,
             |ui| {
@@ -367,6 +363,14 @@ impl AnalyzerApp {
             self.set_encoder_input(input);
         }
         widgets::divider(ui);
+    }
+
+    fn video_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        let platform = self.platform;
+        // Windows' own choices again: a Mac has one encoder.
+        if self.platform == Platform::Windows {
+            self.encoder_rows(ui, snap);
+        }
 
         let hevc_env = self.overrides.hevc.env();
         let mut hevc = match hevc_env {
