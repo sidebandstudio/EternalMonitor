@@ -484,10 +484,8 @@ mod windows_impl {
             let mut modes = layout.modes.clone();
             if let Some(index) = layout.ipad {
                 // Checked to be a source mode when it was read.
-                unsafe {
-                    modes[index].Anonymous.sourceMode.position.x = at.0;
-                    modes[index].Anonymous.sourceMode.position.y = at.1;
-                }
+                modes[index].Anonymous.sourceMode.position.x = at.0;
+                modes[index].Anonymous.sourceMode.position.y = at.1;
             }
             Layout {
                 paths: layout.paths.clone(),
@@ -799,5 +797,38 @@ mod tests {
             (None, Some(Side::Left))
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Changes nothing: reads this PC's screens and asks Windows whether it
+    /// would take them as they are.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads this PC's screens; run explicitly, signed in"]
+    fn this_pcs_screens_are_read_and_accepted() {
+        let (screens, layout) = Windows.read().expect("the screens");
+        println!("{screens:#?}");
+        assert_eq!(screens.iter().filter(|s| s.primary()).count(), 1);
+        assert_eq!(Windows.check(&layout), Ok(()));
+    }
+
+    /// Moves the iPad's screen to each side and back, on this PC.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "moves this PC's second screen; run explicitly, with an iPad on it"]
+    fn this_pcs_second_screen_goes_to_each_side_and_back() {
+        let (before, layout) = Windows.read().expect("the screens");
+        let started = side_now(&before).expect("an iPad as a second screen");
+        for side in [Side::Left, Side::Above, Side::Below, Side::Right, started] {
+            let moved = move_to(&mut Windows, side);
+            println!("{side:?}: {moved:?}");
+            let now = moved.unwrap_or_else(|error| {
+                let _ = Windows.apply(&layout, true);
+                panic!("{side:?}: {error:?}");
+            });
+            assert_eq!(own(&now), own(&before), "the PC's own screens stay");
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        assert_eq!(Windows.apply(&layout, true), Ok(()));
+        assert_eq!(Windows.read().map(|(now, _)| now), Some(before));
     }
 }
