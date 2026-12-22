@@ -51,6 +51,9 @@ fi
 "$ROOT/scripts/pixels.sh" --prepare
 (cd "$ROOT/ios" && xcodegen generate)
 xcrun simctl bootstatus "$UDID" -b
+# A new iPhone simulator covers its first keyboard with an introduction to
+# slide-to-type, which takes the taps meant for the keyboard bar.
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 # Compiling while a software encoder and a newly booting simulator compete
 # for the runner's three CPUs can starve both the host and UI automation.
 if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \

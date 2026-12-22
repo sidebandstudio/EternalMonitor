@@ -28,7 +28,8 @@ final class StreamLifecycleTests: UITestCase {
         waitForExpectations(timeout: 5)
         let started = ProcessInfo.processInfo.systemUptime
         try Data().write(to: directory.appendingPathComponent("stop.request"))
-        waitForSignal("Signal lost, reconnecting", app: app, timeout: 7)
+        // The app shows the HUD itself; a tap at that moment would hide it.
+        waitForSignal("Signal lost, reconnecting", app: app, timeout: 7, revealing: false)
         capture("signal-lost", app: app)
         try Data().write(to: directory.appendingPathComponent("start.request"))
         waitForSignal("On air", app: app, timeout: 15)
@@ -74,7 +75,7 @@ final class StreamLifecycleTests: UITestCase {
     /// connect screen's settings button is gone) with the pill off screen,
     /// reveal the HUD, at most every two seconds so a reveal that is still
     /// animating in isn't toggled off again.
-    private func waitForSignal(_ label: String, app: XCUIApplication, timeout: TimeInterval,
+    private func waitForSignal(_ label: String, app: XCUIApplication, timeout: TimeInterval, revealing: Bool = true,
                                file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
         var revealed = Date.distantPast
@@ -82,7 +83,7 @@ final class StreamLifecycleTests: UITestCase {
             if let tree = try? app.snapshot() {
                 if let signal = Self.find("display.signal", in: tree), Self.onScreen(signal) {
                     if signal.label == label { return }
-                } else if Self.find("settings.button", in: tree) == nil, Date().timeIntervalSince(revealed) > 2 {
+                } else if revealing, Self.find("settings.button", in: tree) == nil, Date().timeIntervalSince(revealed) > 2 {
                     app.revealHUD(.tap)
                     revealed = Date()
                 }

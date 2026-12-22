@@ -87,7 +87,9 @@ final class RightToLeftInputTests: UITestCase {
         XCTAssertTrue(zip(arrows, arrows.dropFirst()).allSatisfy { $0 < $1 },
                       "the arrow keys are not ← ↑ ↓ → from the left: \(arrows)")
         XCTAssertLessThan(app.buttons["keyboard.key.41"].frame.midX, arrows[0], "Esc is not left of the arrows")
-        XCTAssertGreaterThan(done.frame.midX, app.buttons["keyboard.key.76"].frame.maxX, "Done is not at the right end")
+        // On an iPhone the keys scroll, so the last one can lie past Done.
+        let keys = app.scrollViews.containing(.button, identifier: "keyboard.key.41").firstMatch
+        XCTAssertGreaterThanOrEqual(done.frame.minX, keys.frame.maxX, "Done is not at the right end")
         XCTAssertEqual(done.label, "تم")
         // One tap turns Ctrl on, the next turns it off.
         let control = app.buttons["keyboard.key.224"]
