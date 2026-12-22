@@ -33,6 +33,9 @@ struct ControlPanel: View, Equatable {
         var hasKeyboard = false
         var keyboardShown = false
         var fills = false
+        /// The picture hasn't this device's shape, so some of it or of the
+        /// screen is left over.
+        var hasBars = false
         var staysAwake = true
         var failure: ScreenControls.Failure?
         // Graphics tablet.
@@ -144,13 +147,18 @@ struct ControlPanel: View, Equatable {
             }
             tile(.position, L("Position"), screen.side?.words ?? " ", "rectangle.on.rectangle",
                  changing: screen.isChanging(.side), enabled: screen.can(.side) && !comes, id: "display.position")
+            if facts.hasBars, !comes { pictureTile }
         } else {
-            tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
-                 facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                 on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
+            pictureTile
             tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
                  on: facts.staysAwake, id: "display.stayAwake")
         }
+    }
+
+    private var pictureTile: some View {
+        tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
+             facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+             on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
     }
 
     @ViewBuilder private var tabletTiles: some View {

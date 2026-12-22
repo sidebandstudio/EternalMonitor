@@ -117,7 +117,7 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts, page: model.page, focus: model.focus,
+                    ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
                                  width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
                         .equatable()
                         .coordinateSpace(name: PanelFrames.space)
@@ -167,7 +167,7 @@ struct StreamControls: View {
     }
     #endif
 
-    private var facts: ControlPanel.Facts {
+    private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
         ControlPanel.Facts(
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
@@ -185,6 +185,7 @@ struct StreamControls: View {
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
             area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
     }
+            hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
 
     private func act(_ action: ControlPanel.Action) {
         switch action {
@@ -257,6 +258,14 @@ struct StreamControls: View {
 private struct ControlsHandle: View {
     /// Someone draws: nothing to see, and nothing to touch by accident.
     let away: Bool
+private extension GeometryProxy {
+    /// With what is outside the safe area, as the picture has it.
+    var fullSize: CGSize {
+        CGSize(width: size.width + safeAreaInsets.leading + safeAreaInsets.trailing,
+               height: size.height + safeAreaInsets.top + safeAreaInsets.bottom)
+    }
+}
+
     let faint: Bool
     let hint: Bool
     let open: () -> Void

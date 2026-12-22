@@ -85,6 +85,27 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(sentence.waitForNonExistence(timeout: 12))
     }
 
+    /// The second screen lies on its side. In a device held upright that
+    /// leaves bars, so how it shows can be chosen; otherwise there is nothing
+    /// to choose.
+    func testThePictureCanBeChosenWhileTheSecondScreenHasBars() {
+        let device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let app = launch("second")
+        app.openControls()
+        let fit = app.buttons["display.pictureFit"]
+        XCTAssertTrue(app.buttons["display.position"].exists)
+        XCTAssertFalse(fit.exists)
+        device.orientation = .portrait
+        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        fit.tap()
+        wait(fit, "value == %@", "Fill the screen")
+        capture("second-screen-bars", app: app)
+        fit.tap()
+        wait(fit, "value == %@", "Show everything")
+    }
+
     /// Only what this iPad does by itself, and where the rest is.
     func testAnOlderPC() {
         let app = launch("display")

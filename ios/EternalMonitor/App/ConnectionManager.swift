@@ -733,6 +733,10 @@ final class ConnectionManager: ObservableObject {
         transportMode = "WiFi"
         fps = 60
         stats.bars = 4
+        // A second screen has this device's shape, lying on its side.
+        let own = UIScreen.main.nativeBounds.size
+        videoSize = mode == .secondScreen ? CGSize(width: max(own.width, own.height), height: min(own.width, own.height))
+            : CGSize(width: 2560, height: 1440)
         stats.e2eMs = 18
         screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
         _ = screen.hear(Self.previewState(mode), seq: previewSeq, at: 0)
