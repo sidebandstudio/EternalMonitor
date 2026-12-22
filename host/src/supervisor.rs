@@ -95,6 +95,11 @@ impl<'a> Publisher<'a> {
     }
 }
 
+/// Held by the tests that run the encode loop, which writes the one
+/// [`PIPELINE_STATS`].
+#[cfg(test)]
+pub(crate) static ENCODE_LOOP_TEST: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 fn advance_generation() -> u64 {
     // Every write of a pipeline checks the generation under this lock (see
     // `Publisher`).
@@ -1122,6 +1127,7 @@ mod tests {
         use crate::transport::test_stream_config;
         use eternal_wire::v2::control::{CODEC_HEVC, STREAM_FLAG_SOFTWARE_ENCODER};
 
+        let _alone = ENCODE_LOOP_TEST.lock();
         let generation = CURRENT_GENERATION.load(Ordering::SeqCst);
         let stats = &*PIPELINE_STATS;
         let previous = stats.lock().clone();
@@ -1158,7 +1164,7 @@ mod tests {
                     Publisher::new(&shared, generation),
                     "hevc_nvenc",
                     &gpu,
-                    Some(false),
+                    false,
                 );
                 let expected_status = match stop {
                     Some(SupervisorCommand::Stop) => StreamStatus::Stopped,

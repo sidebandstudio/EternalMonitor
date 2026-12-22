@@ -257,6 +257,41 @@ pub(crate) fn test_stream_config(
     .stream_config()
 }
 
+/// Connects an iPad that decodes H.265 to `shared`'s session.
+#[cfg(test)]
+pub(crate) fn test_hevc_session(shared: &SharedControl) {
+    use eternal_wire::v2::control::{Hello2, CAP_DECODE_H264, CAP_DECODE_HEVC};
+    shared.pairing.lock().required = false;
+    let hello = ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 1,
+        listen_port: 50_000,
+        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        feature_caps: 0,
+        screen_px_w: 1920,
+        screen_px_h: 1080,
+        screen_pt_w: 960,
+        screen_pt_h: 540,
+        refresh_hz: 60,
+        device_name: "H.265 test".into(),
+        device_id: 0,
+        preferred_fps: 0,
+        auth_token: [0; 16],
+        pairing_code: 0,
+    });
+    let config = SharedConfigSource {
+        shared,
+        stream_epoch: 1,
+        pen_available: false,
+        listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+    };
+    let peer = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 50_000)));
+    let mut session = shared.session.lock();
+    session.handle_control(peer, 0, hello, &config, Instant::now());
+    assert!(session.client_supports_hevc());
+}
+
 impl ConfigSource for SharedConfigSource<'_> {
     fn pairing(&self) -> Option<&parking_lot::Mutex<crate::pairing::Pairing>> {
         Some(&self.shared.pairing)

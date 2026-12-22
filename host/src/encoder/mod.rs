@@ -174,6 +174,9 @@ fn run_encode_loop(
         overridden,
         detection_stalled,
     );
+    // The processor stands in for a graphics card, unless it was the choice.
+    let software_chosen = is_software_encoder(&encoder_name) && !detection_stalled;
+    let is_fallback = |opened: &str| is_software_encoder(opened) && !software_chosen;
     // Failed opens count for the launch until Restart forgets them.
     let resets = LAUNCH_FAILURES.lock().resets;
 
@@ -442,10 +445,13 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    let software_fallback = (stall_recovery.opened(&desired_encoder, &preferred)
-                        && desired_encoder != "libx265")
-                        .then_some(false);
-                    if !note_encoder_opened(publisher, &desired_encoder, &gpu, software_fallback) {
+                    stall_recovery.opened(&desired_encoder, &preferred);
+                    if !note_encoder_opened(
+                        publisher,
+                        &desired_encoder,
+                        &gpu,
+                        is_fallback(&desired_encoder),
+                    ) {
                         return Ok(());
                     }
                 }
@@ -473,8 +479,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    let software_fallback = Some(encoder_name != "libx264");
-                    if !note_encoder_opened(publisher, "libx264", &gpu, software_fallback) {
+                    if !note_encoder_opened(publisher, "libx264", &gpu, is_fallback("libx264")) {
                         return Ok(());
                     }
                 }
@@ -545,7 +550,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, name, &gpu, Some(name == "libx264")) {
+                    if !note_encoder_opened(publisher, name, &gpu, is_fallback(name)) {
                         return Ok(());
                     }
                 }
@@ -696,12 +701,13 @@ fn run_encode_loop(
                     bitrate_pacer.opened(Instant::now());
                     failed_reopen = None;
                     pending_keyframe = true;
-                    // Back from libx264 to hardware (libx265 only replaces a
-                    // libx264 that was already preferred).
-                    let software_fallback = (stall_recovery.opened(&reopen.encoder, &preferred)
-                        && reopen.encoder != "libx265")
-                        .then_some(false);
-                    if !note_encoder_opened(publisher, &reopen.encoder, &gpu, software_fallback) {
+                    stall_recovery.opened(&reopen.encoder, &preferred);
+                    if !note_encoder_opened(
+                        publisher,
+                        &reopen.encoder,
+                        &gpu,
+                        is_fallback(&reopen.encoder),
+                    ) {
                         return Ok(());
                     }
                 }
@@ -2109,6 +2115,11 @@ fn is_hardware_encoder(encoder_name: &str) -> bool {
         .any(|suffix| encoder_name.ends_with(suffix))
 }
 
+/// The encoders that run on the processor.
+fn is_software_encoder(encoder_name: &str) -> bool {
+    matches!(encoder_name, "libx264" | "libx265")
+}
+
 /// Forget this launch's failed opens and their driver notes, so the next
 /// pipeline tries every encoder again: the user clicked Restart, maybe
 /// after a driver update.
@@ -2961,15 +2972,16 @@ fn note_encoder_starting(
     });
 }
 
-/// Reports a running pipeline's encoder on the wire and in the GUI,
-/// and remembers which adapter to wake when an iPad browses for hosts.
-/// An absent fallback value keeps the current setting. Returns whether the
-/// pipeline accepted the open. Only an accepted encoder may send video.
+/// Reports a running pipeline's encoder on the wire and in the GUI, with
+/// whether it is the processor standing in for a graphics card, and
+/// remembers which adapter to wake when an iPad browses for hosts. Returns
+/// whether the pipeline accepted the open. Only an accepted encoder may
+/// send video.
 pub(crate) fn note_encoder_opened(
     publisher: Publisher,
     encoder_name: &str,
     gpu: &GpuInfo,
-    software_fallback: Option<bool>,
+    software_fallback: bool,
 ) -> bool {
     let shared = publisher.shared;
     let codec = if is_hevc_encoder(encoder_name) {
@@ -2983,9 +2995,7 @@ pub(crate) fn note_encoder_opened(
         }
         *shared.wake_adapter.lock() = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
         shared.active_codec.store(codec, Ordering::SeqCst);
-        if let Some(software_fallback) = software_fallback {
-            stats.set_software_fallback(software_fallback);
-        }
+        stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));
         true
     });
@@ -3577,7 +3587,6 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
     use crate::stats::PIPELINE_STATS;
 
     /// A running pipeline's, for a test that reads nothing it shares.
@@ -6223,6 +6232,14 @@ mod tests {
         )
     }
 
+    /// What an open that goes on in the background returns meanwhile.
+    fn still_opening(name: &str, open: BackgroundOpen) -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(StillOpening(
+            name.to_string(),
+            parking_lot::Mutex::new(Some(open)),
+        ))
+    }
+
     pub(crate) fn run_delayed_fallback(
         shared: SharedControl,
         generation: u64,
@@ -7095,14 +7112,14 @@ mod tests {
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
-        note_encoder_opened(publisher, "h264_nvenc", &gpu, None);
+        note_encoder_opened(publisher, "h264_nvenc", &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        note_encoder_opened(publisher, "h264_qsv", &gpu, None);
+        note_encoder_opened(publisher, "h264_qsv", &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), None, "a cross-vendor fallback");
-        note_encoder_opened(publisher, "libx264", &gpu, Some(true));
+        note_encoder_opened(publisher, "libx264", &gpu, true);
         assert_eq!(*shared.wake_adapter.lock(), None, "the CPU");
         assert!(publisher.stats.lock().using_software_fallback);
-        note_encoder_opened(publisher, "hevc_nvenc", &gpu, Some(false));
+        note_encoder_opened(publisher, "hevc_nvenc", &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1), "back on the card");
         assert!(!publisher.stats.lock().using_software_fallback);
     }
@@ -7119,8 +7136,8 @@ mod tests {
             ..GpuInfo::software_fallback()
         };
 
-        note_encoder_opened(live, "hevc_nvenc", &gpu, Some(false));
-        note_encoder_opened(live.replaced(), "libx264", &gpu, Some(true));
+        note_encoder_opened(live, "hevc_nvenc", &gpu, false);
+        note_encoder_opened(live.replaced(), "libx264", &gpu, true);
 
         assert_eq!(shared.active_codec.load(Ordering::SeqCst), CODEC_HEVC);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
@@ -7219,6 +7236,177 @@ mod tests {
         );
         assert!(listed);
         assert_eq!(failures.lock().vendors, [GpuVendor::Amd]);
+    }
+
+    /// The encode loop, streaming 64x64 from encoders that `open` names a
+    /// result for or that open as libx264, until `done` with the encoder the
+    /// stats name. Returns each encoder they named, and whether as a
+    /// software fallback.
+    fn stream_until(
+        gpu: GpuInfo,
+        client_hevc: bool,
+        mut open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
+        mut done: impl FnMut(&str) -> bool,
+    ) -> Vec<(String, bool)> {
+        use std::time::Duration;
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let shared = SharedControl::new(0, 8_000_000);
+        shared.running.store(true, Ordering::SeqCst);
+        shared.hevc_enabled.store(client_hevc, Ordering::SeqCst);
+        if client_hevc {
+            crate::transport::test_hevc_session(&shared);
+        }
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        let stats = &*PIPELINE_STATS;
+        let previous = stats.lock().clone();
+        stats.lock().mark_pipeline_started();
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let mut named: Vec<(String, bool)> = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(move || while rx.blocking_recv().is_some() {});
+            let stage = scope.spawn(move || {
+                run_encode_loop(
+                    consumer,
+                    tx,
+                    shared,
+                    gpu,
+                    generation,
+                    |name, width, height, bitrate, fps, _, how, progress| {
+                        if let Some(result) = open(name) {
+                            return result;
+                        }
+                        let mut state = EncoderState::new(
+                            a_publisher(),
+                            "libx264",
+                            width,
+                            height,
+                            bitrate,
+                            fps,
+                            &mut EncoderInput::Yuv420,
+                            how,
+                            progress,
+                        )?;
+                        state.opened_encoder = name.to_string();
+                        Ok(state)
+                    },
+                )
+                .map_err(|error| error.to_string())
+            });
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut frame_number = 0;
+            while !stage.is_finished() && Instant::now() < deadline {
+                let now = {
+                    let stats = stats.lock();
+                    (stats.active_encoder.clone(), stats.using_software_fallback)
+                };
+                if !now.0.is_empty() && named.last() != Some(&now) {
+                    named.push(now.clone());
+                }
+                if done(&now.0) {
+                    break;
+                }
+                frame_number += 1;
+                producer.publish(RawFrame {
+                    frame_number,
+                    timestamp: Instant::now(),
+                    data: std::sync::Arc::new(crate::capture::frame_buffer(64 * 64 * 4)),
+                    width: 64,
+                    height: 64,
+                    cached: false,
+                });
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            producer.close();
+            assert_eq!(stage.join().unwrap(), Ok(()));
+        });
+        *stats.lock() = previous;
+        named
+    }
+
+    /// H.265 takes long to open, so the processor streams meanwhile, and
+    /// then the card refuses it. H.264 on the card opens next: the window
+    /// and the iPad no longer say the processor stands in for the card.
+    #[test]
+    fn hardware_h264_after_a_refused_background_hevc_open_is_no_fallback() {
+        use ffmpeg_next::format::Pixel;
+        ffmpeg_next::init().unwrap();
+        let Some((h264, hevc)) = [
+            ("h264_nvenc", "hevc_nvenc"),
+            ("h264_videotoolbox", "hevc_videotoolbox"),
+        ]
+        .into_iter()
+        .find(|(h264, hevc)| {
+            ffmpeg_next::encoder::find_by_name(h264).is_some()
+                && ffmpeg_next::encoder::find_by_name(hevc).is_some()
+        }) else {
+            eprintln!("no hardware encoder in this FFmpeg build");
+            return;
+        };
+        let lanes: &'static crate::stall::Lanes = Box::leak(Box::new(crate::stall::Lanes::new()));
+        let refuse = parking_lot::Mutex::new(None);
+        let named = stream_until(
+            GpuInfo {
+                encoder_name: h264.to_string(),
+                ..GpuInfo::software_fallback()
+            },
+            true,
+            |name| {
+                (name == hevc).then(|| {
+                    let (release, open) =
+                        parked_background_open(lanes, name, Pixel::YUV420P, || {
+                            Err(ffmpeg_next::Error::Other {
+                                errno: libc::EINVAL,
+                            })
+                        });
+                    *refuse.lock() = Some(release);
+                    Err(still_opening(name, open))
+                })
+            },
+            |encoder| {
+                if encoder == "libx264" {
+                    // Dropping it lets the open return.
+                    refuse.lock().take();
+                }
+                encoder == h264
+            },
+        );
+        assert_eq!(
+            named,
+            [("libx264".to_string(), true), (h264.to_string(), false)]
+        );
+    }
+
+    /// Startup's GPU detection did not answer, so the processor encodes for
+    /// a card. H.264 on the processor, while H.265 on it takes long to open,
+    /// is still that fallback.
+    #[test]
+    fn libx264_while_libx265_opens_after_a_stalled_detection_is_a_fallback() {
+        use ffmpeg_next::format::Pixel;
+        ffmpeg_next::init().unwrap();
+        if ffmpeg_next::encoder::find_by_name("libx265").is_none() {
+            eprintln!("no libx265 in this FFmpeg build");
+            return;
+        }
+        let lanes: &'static crate::stall::Lanes = Box::leak(Box::new(crate::stall::Lanes::new()));
+        let mut held = Vec::new();
+        let named = stream_until(
+            GpuInfo {
+                detection_stalled: true,
+                ..GpuInfo::software_fallback()
+            },
+            true,
+            |name| {
+                (name == "libx265").then(|| {
+                    let (release, open) =
+                        parked_background_open(lanes, name, Pixel::YUV420P, real_yuv_encoder);
+                    held.push(release);
+                    Err(still_opening(name, open))
+                })
+            },
+            |encoder| encoder == "libx264",
+        );
+        assert_eq!(named, [("libx264".to_string(), true)]);
     }
 
     /// An override FFmpeg lacks (VideoToolbox on Windows) starts the
