@@ -84,6 +84,7 @@ struct TabletView: View {
                     .foregroundStyle(Theme.textMuted)
             }
             .lineLimit(1)
+            .minimumScaleFactor(DeviceNoun.isPhone ? 0.7 : 1)
             Spacer(minLength: 0)
             Button { editing = true } label: {
                 toolbarLabel(L("Active area"), "slider.horizontal.3")
