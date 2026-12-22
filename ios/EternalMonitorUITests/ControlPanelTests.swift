@@ -23,6 +23,13 @@ final class ControlPanelTests: UITestCase {
                        .completed, "\(element): \(element.exists ? "\(element.label), \(element.value ?? "")" : "gone")")
     }
 
+    private func capture(_ name: String, app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testEveryChoiceIsMadeAndConfirmed() {
         let app = launch("second")
         app.openControls()
@@ -131,17 +138,48 @@ final class ControlPanelTests: UITestCase {
 
     /// It is out of the way while someone draws, and comes back after.
     func testTheHandleLeavesWhileSomethingIsHeld() {
-        let app = launch("second", [:], ["-uiTestProbe", "YES"])
+        let app = launch("second")
+        let handle = app.controlsHandle
         // Right beside the handle, at its height, it is the PC's picture.
-        let picture = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 1.1, dy: 0.5))
-        // The test can't look while its own finger is down: the app counts.
-        picture.press(forDuration: 1.2)
-        let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
-        wait(probe, "value CONTAINS %@", "handleLeft=1")
-        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+        let beside = CGPoint(x: handle.frame.maxX + 10, y: handle.frame.midY)
+        let lifted = expectation(description: "The finger is up again")
+        EMHoldFinger(beside, 6) { held, error in
+            XCTAssertTrue(held, error?.localizedDescription ?? "Touch synthesis failed")
+            lifted.fulfill()
+        }
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 5), "It stays in the way of the finger")
+        XCTAssertFalse(app.controlPanel.exists)
+        wait(for: [lifted], timeout: 15)
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
         // A tap leaves it where it is.
-        picture.tap()
-        wait(probe, "value CONTAINS %@", "handleLeft=1")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: beside.x, dy: beside.y)).tap()
+        XCTAssertFalse(handle.waitForNonExistence(timeout: 1))
+    }
+
+    /// The panel can stay open while the PC changes. It never lies over the
+    /// words that say so, and they are on the screen.
+    func testTheWordsAboutAChangeAreClearOfThePanel() {
+        let device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
+            app.openControls()
+            app.buttons["display.mode.1"].tap()
+            let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+            XCTAssertTrue(words.waitForExistence(timeout: 5))
+            for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
+                device.orientation = orientation
+                let clear = NSPredicate { _, _ in
+                    let (panel, words, screen) = (app.controlPanel.frame, words.frame, app.frame)
+                    return (screen.width > screen.height) == orientation.isLandscape
+                        && words.minY >= panel.maxY && words.maxY <= screen.maxY && panel.height > 150
+                }
+                XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 10), .completed,
+                               "\(size) \(name): panel \(app.controlPanel.frame), words \(words.frame), screen \(app.frame)")
+                capture("words-\(name)-\(size.suffix(4))", app: app)
+            }
+            app.terminate()
+        }
     }
 
     /// A hardware keyboard goes through the panel.

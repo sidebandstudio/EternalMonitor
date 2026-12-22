@@ -39,23 +39,33 @@ void EMSwipeTwoFingers(CGPoint start, CGFloat distance,
     [[XCUIDevice.sharedDevice eventSynthesizer] synthesizeEvent:record completion:completion];
 }
 
-void EMTapFingers(NSArray<NSValue *> *points,
-                  void (^completion)(BOOL, NSError *)) {
+static void EMPressFingers(NSString *name, NSArray<NSValue *> *points, NSTimeInterval seconds,
+                           void (^completion)(BOOL, NSError *)) {
     Class pathClass = NSClassFromString(@"XCPointerEventPath");
     Class recordClass = NSClassFromString(@"XCSynthesizedEventRecord");
     if (![pathClass instancesRespondToSelector:@selector(initForTouchAtPoint:offset:)] ||
         ![recordClass instancesRespondToSelector:@selector(initWithName:interfaceOrientation:)] ||
         ![XCUIDevice.sharedDevice respondsToSelector:@selector(eventSynthesizer)]) {
         completion(NO, [NSError errorWithDomain:@"EMTouchSynthesis" code:1 userInfo:@{
-            NSLocalizedDescriptionKey: @"This XCTest runtime cannot synthesize a multi-finger tap"}]);
+            NSLocalizedDescriptionKey: @"This XCTest runtime cannot synthesize touches"}]);
         return;
     }
-    id record = [[recordClass alloc] initWithName:@"Multi-finger tap"
+    id record = [[recordClass alloc] initWithName:name
                            interfaceOrientation:UIInterfaceOrientationPortrait];
     for (NSValue *point in points) {
         id path = [[pathClass alloc] initForTouchAtPoint:point.CGPointValue offset:0];
-        [path liftUpAtOffset:0.1];
+        [path liftUpAtOffset:seconds];
         [record addPointerEventPath:path];
     }
     [[XCUIDevice.sharedDevice eventSynthesizer] synthesizeEvent:record completion:completion];
+}
+
+void EMTapFingers(NSArray<NSValue *> *points,
+                  void (^completion)(BOOL, NSError *)) {
+    EMPressFingers(@"Multi-finger tap", points, 0.1, completion);
+}
+
+void EMHoldFinger(CGPoint point, NSTimeInterval seconds,
+                  void (^completion)(BOOL, NSError *)) {
+    EMPressFingers(@"Held finger", @[[NSValue valueWithCGPoint:point]], seconds, completion);
 }

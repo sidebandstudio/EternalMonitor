@@ -12,10 +12,6 @@ final class UITestProbe: ObservableObject {
     @Published private(set) var tabletPresses = 0
 
     func tabletPressed() { tabletPresses += 1 }
-    /// How often the handle left because something was held.
-    @Published private(set) var handleLeft = 0
-
-    func handleIsAway() { handleLeft += 1 }
 
     func signalLost() { signalLosses += 1 }
 
@@ -28,7 +24,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses) handleLeft=\(probe.handleLeft)")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses)")
                     .allowsHitTesting(false)
             }
         }

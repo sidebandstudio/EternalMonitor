@@ -47,9 +47,6 @@ final class StreamControlsModel: ObservableObject {
             try? await Task.sleep(for: .seconds(down ? 0.15 : 1))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.fade) { self?.handleAway = down }
-            #if DEBUG
-            if down { UITestProbe.shared.handleIsAway() }
-            #endif
         }
     }
 
@@ -82,6 +79,10 @@ struct StreamControls: View {
     @AppStorage("tablet.tool") private var tool = TabletTool.pencil
     @AppStorage("tablet.moveOnly") private var moveOnly = false
     @State private var frames = PanelFrames()
+    /// Where the open panel ends, and how much the words about a change of
+    /// mode need below it.
+    @State private var panelEnd: CGFloat = 0
+    @State private var wordsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var handleFocused: Bool
 
@@ -89,7 +90,7 @@ struct StreamControls: View {
         ZStack(alignment: .top) {
             ZStack {
                 if let mode = connection.modeOnItsWay {
-                    ModeOnItsWay(mode: mode, panelOpen: model.isOpen).transition(.opacity)
+                    ModeOnItsWay(mode: mode, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
             }
             .animation(Motion.fade, value: connection.modeOnItsWay)
@@ -119,7 +120,10 @@ struct StreamControls: View {
                                  width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
                         .equatable()
                         .coordinateSpace(name: PanelFrames.space)
-                        .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28, alignment: .top)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
+                        // It scrolls sooner to leave room for the words.
+                        .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28 - (connection.modeOnItsWay == nil ? 0 : wordsHeight),
+                               alignment: .top)
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
                         .accessibilityAction(.escape) { model.close() }
@@ -352,7 +356,9 @@ private struct HandleHint: View {
 /// did at the PC. The connection may close and open under it.
 private struct ModeOnItsWay: View {
     let mode: ScreenControls.Mode
-    let panelOpen: Bool
+    /// Where the room for the words begins, and what they need of it.
+    let top: CGFloat
+    @Binding var height: CGFloat
 
     var body: some View {
         VStack(spacing: 18) {
@@ -361,15 +367,15 @@ private struct ModeOnItsWay: View {
                 .font(.app(24, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
-        // In the room the panel leaves.
-        .padding(.top, panelOpen ? 420 : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas.opacity(0.94).ignoresSafeArea())
-        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("display.modeOnItsWay")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, top)
+        .background(Theme.canvas.opacity(0.94).contentShape(Rectangle()).ignoresSafeArea())
         .onAppear { AccessibilityNotification.Announcement(mode.coming).post() }
         .onChange(of: mode) { _, mode in AccessibilityNotification.Announcement(mode.coming).post() }
     }
