@@ -2337,6 +2337,18 @@ fn a_session_ends_with_one_summary_naming_the_clients_nonce() {
         summaries_with_nonce(NONCE).is_empty(),
         "the session is still on"
     );
+    // Within the supervisor's next look.
+    #[cfg(target_os = "macos")]
+    let full_speed = |wanted| {
+        use eternal_host::power::AT_FULL_SPEED;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while AT_FULL_SPEED.load(std::sync::atomic::Ordering::SeqCst) != wanted {
+            assert!(Instant::now() < deadline, "App Nap: never {wanted}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    full_speed(true);
     receiver.send(&ControlMessage::Bye(ByeReason::UserDisconnect));
     receiver.send(&ControlMessage::Bye(ByeReason::UserDisconnect));
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -2347,6 +2359,8 @@ fn a_session_ends_with_one_summary_naming_the_clients_nonce() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    #[cfg(target_os = "macos")]
+    full_speed(false);
     // A late heartbeat tick or goodbye copy adds nothing.
     std::thread::sleep(Duration::from_millis(600));
 
@@ -2372,7 +2386,12 @@ fn a_session_ends_with_one_summary_naming_the_clients_nonce() {
         receiver.session_id
     );
     assert!(line.starts_with(&start), "{line}");
-    assert!(line.contains(" hw=pc "), "{line}");
+    let (os, hw) = if cfg!(target_os = "macos") {
+        (" os=macos:", " hw=mac ")
+    } else {
+        (" os=win:", " hw=pc ")
+    };
+    assert!(line.contains(os) && line.contains(hw), "{line}");
     if let Some(path) = std::env::var_os("ETERNAL_SUMMARY_DUMP") {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()

@@ -374,6 +374,10 @@ impl<Activity> FullSpeed<Activity> {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[cfg(feature = "test-hooks")]
+pub use mac::AT_FULL_SPEED;
+
 /// The hidden window's handle, once it exists, for tests that send it
 /// messages as Windows would.
 #[cfg(windows)]
@@ -403,8 +407,15 @@ mod mac {
     /// Work macOS must not slow down, until it is dropped.
     pub(crate) struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
+    /// Whether one is going on.
+    #[cfg(feature = "test-hooks")]
+    pub static AT_FULL_SPEED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
     impl Activity {
         pub fn begin() -> Self {
+            #[cfg(feature = "test-hooks")]
+            AT_FULL_SPEED.store(true, std::sync::atomic::Ordering::SeqCst);
             let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
                 | NSActivityOptions::LatencyCritical;
             Self(
@@ -418,6 +429,8 @@ mod mac {
 
     impl Drop for Activity {
         fn drop(&mut self) {
+            #[cfg(feature = "test-hooks")]
+            AT_FULL_SPEED.store(false, std::sync::atomic::Ordering::SeqCst);
             // SAFETY: what `begin` got, ended once.
             unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
         }
