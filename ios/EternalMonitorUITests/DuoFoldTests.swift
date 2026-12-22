@@ -34,35 +34,45 @@ final class DuoFoldTests: UITestCase {
         fold(to: 0)
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
-                               "-playPCaudio", "NO", "-pictureFit", "fit", "-lastHost", host[0], "-lastPort", host[1]]
+                               "-playPCaudio", "NO", "-pictureFit", "fit", "-lastPort", host[1]]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "address"
         launchCleanly(app)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))
         waitUntil(app, isOn: .outer)
-        XCTAssertTrue(connect.isHittable, "Connect is off the outer screen")
-        capture("connect", on: .outer, app: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        hostField.typeText(String(host[0].prefix(4)))
+        assertAboveTheKeyboard([hostField, connect], app, on: .outer)
+        capture("address", on: .outer, app: app)
 
+        // Unfolding in the middle of typing keeps what was typed.
         fold(to: 180, app: app, expecting: .inner)
-        XCTAssertEqual(hostField.value as? String, host[0], "Unfolding lost the address")
-        XCTAssertTrue(connect.isHittable, "Connect is off the inner screen")
-        capture("connect", on: .inner, app: app)
-
+        XCTAssertEqual(hostField.value as? String, String(host[0].prefix(4)), "Unfolding lost the address")
+        if !app.keyboards.firstMatch.exists { hostField.tap() }
+        hostField.typeText(String(host[0].dropFirst(4)))
+        XCTAssertEqual(hostField.value as? String, host[0])
+        capture("address", on: .inner, app: app)
         connect.tap()
-        let input = app.textFields["pairing.code"]
-        XCTAssertTrue(input.waitForExistence(timeout: 10), "Connect on the inner screen did not ask for the code")
-        assertPairAboveTheNumberPad(app, on: .inner)
+
+        let digits = app.descendants(matching: .any)["pairing.code"]
+        XCTAssertTrue(digits.waitForExistence(timeout: 10), "Connect on the inner screen did not ask for the code")
+        for digit in code.prefix(3) { app.buttons["pairing.key.\(digit)"].tap() }
+        let typed = code.prefix(3).map(String.init).joined(separator: " ")
+        XCTAssertEqual(digits.value as? String, typed)
         capture("pairing", on: .inner, app: app)
 
+        // Half open and closed: the step and the digits stay.
+        fold(to: 110, app: app, expecting: .inner)
+        XCTAssertEqual(digits.value as? String, typed, "Folding halfway lost the digits")
+        capture("pairing-half-open", on: .inner, app: app)
         fold(to: 0, app: app, expecting: .outer)
-        XCTAssertTrue(input.waitForExistence(timeout: 5), "Folding closed the pairing sheet")
-        input.tap()
-        assertPairAboveTheNumberPad(app, on: .outer)
+        XCTAssertEqual(digits.value as? String, typed, "Folding lost the digits")
         capture("pairing", on: .outer, app: app)
         // The sixth digit pairs.
-        input.typeText(code)
+        for digit in code.dropFirst(3) { app.buttons["pairing.key.\(digit)"].tap() }
         XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 10), "Pairing on the outer screen did not connect")
-        XCTAssertFalse(input.exists)
+        XCTAssertFalse(digits.exists)
         capture("paired-stream", on: .outer, app: app)
 
         // Leave no pairing behind for PairingFlowTests.
@@ -71,7 +81,44 @@ final class DuoFoldTests: UITestCase {
         XCTAssertTrue(app.swipeUp(toReveal: forget))
         forget.tap()
         app.buttons["settings.done"].tap()
-        app.tapHUDControl("display.disconnect", until: hostField)
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
+    }
+
+    /// Folding in the middle of any connect screen keeps that screen.
+    func testEveryConnectScreenStaysAcrossFolds() {
+        for (mode, stays) in [("welcome", "welcome.find"), ("two", "connect.notHere"), ("none", "connect.type"), ("cable", "connect.cableBack"),
+                              ("returning", "connect.cancel"), ("connecting-found", "connect.cancel"), ("checking", "connect.stop"),
+                              ("silent", "connect.help"), ("mismatch", "connect.updateApp")] {
+            fold(to: 0)
+            let app = launchPreview(mode)
+            let control = app.buttons[stays]
+            XCTAssertTrue(control.waitForExistence(timeout: 15), mode)
+            let title = app.staticTexts["connect.title"].label
+            for (degrees, screen) in [(180.0, Screen.inner), (110, .inner), (0, .outer)] {
+                fold(to: degrees, app: app, expecting: screen)
+                XCTAssertTrue(control.exists, "\(mode) left at \(Int(degrees))°")
+                XCTAssertEqual(app.staticTexts["connect.title"].label, title, "\(mode) at \(Int(degrees))°")
+            }
+            app.terminate()
+        }
+    }
+
+    func testGetHelpKeepsTheAnswersAcrossFolds() {
+        fold(to: 0)
+        let app = launchPreview("help")
+        let mirror = app.buttons["help.goal.mirror"]
+        XCTAssertTrue(mirror.waitForExistence(timeout: 15))
+        mirror.tap()
+        let comment = app.textViews["help.comment"].exists ? app.textViews["help.comment"] : app.textFields["help.comment"]
+        comment.tap()
+        comment.typeText("It stops")
+        capture("help-typing", on: .outer, app: app)
+        for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
+            fold(to: degrees, app: app, expecting: screen)
+            XCTAssertEqual(comment.value as? String, "It stops", "Lost at \(Int(degrees))°")
+            XCTAssertTrue(mirror.isSelected, "Lost at \(Int(degrees))°")
+            capture("help", on: screen, app: app)
+        }
     }
 
     func testStreamKeepsPictureAndTouchesAcrossFolds() throws {
@@ -127,21 +174,21 @@ final class DuoFoldTests: UITestCase {
         assertUnbroken(stream, "fill after folding")
     }
 
-    /// The sheet's Pair button, or the bar's when the number pad covers it,
-    /// sits above the pad: a number pad has no key that submits.
-    private func assertPairAboveTheNumberPad(_ app: XCUIApplication, on screen: Screen,
-                                             file: StaticString = #filePath, line: UInt = #line) {
+    private func launchPreview(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = mode
+        launchCleanly(app)
+        return app
+    }
+
+    /// The keyboard covers none of `elements` once it has slid in.
+    private func assertAboveTheKeyboard(_ elements: [XCUIElement], _ app: XCUIApplication, on screen: Screen,
+                                        file: StaticString = #filePath, line: UInt = #line) {
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "No number pad on the \(screen) screen", file: file, line: line)
-        let submit = app.buttons["pairing.submit"], bar = app.buttons["pairing.submitBar"]
-        let reachable = NSPredicate { _, _ in
-            let top = keyboard.frame.minY
-            return (bar.exists && bar.frame.maxY <= top) || (submit.exists && submit.frame.maxY <= top)
-        }
-        // One look at the hierarchy can take seconds on the runner, while the
-        // pad is still sliding in.
-        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: reachable, object: nil)], timeout: 15)
-        XCTAssertEqual(result, .completed, "Pair is under the number pad on the \(screen) screen", file: file, line: line)
+        let clear = NSPredicate { _, _ in elements.allSatisfy { $0.exists && $0.frame.maxY <= keyboard.frame.minY } }
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 15)
+        XCTAssertEqual(result, .completed, "The keyboard covers a control on the \(screen) screen", file: file, line: line)
     }
 
     // MARK: - Folding
@@ -235,7 +282,7 @@ final class DuoFoldTests: UITestCase {
                        file: file, line: line)
         let broken = stream.app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] 'reconnecting' OR identifier IN %@",
-            ["connect.problemTitle", "connect.host", "connect.button"])).firstMatch
+            ["connect.title"])).firstMatch
         if broken.exists {
             XCTFail("\(step): the stream broke; the app shows \(broken.identifier) \"\(broken.label)\"", file: file, line: line)
         }
