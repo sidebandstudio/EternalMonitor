@@ -1170,7 +1170,7 @@ final class ConnectionManager: ObservableObject {
 
     func forgetPairedHosts() {
         do { try pairingStore.forgetAll() }
-        catch { connectionError = "Could not remove saved pairings from this iPad." }
+        catch { connectionError = L("Could not remove saved pairings from this iPad.") }
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()

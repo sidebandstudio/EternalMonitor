@@ -129,7 +129,7 @@ struct DiagnosticsView: View {
     private var audioDescription: String {
         if connectionManager.sessionDrawingMode { return L("Muted for drawing") }
         if !settings.playPCaudio { return L("Muted") }
-        if let error = connectionManager.audioStats.error { return error }
+        if connectionManager.audioStats.error != nil { return L("Audio unavailable. Reconnect to retry.") }
         guard connectionManager.audioStats.playing else { return L("Unavailable") }
         return "Opus 128 kbps, buffer \(connectionManager.audioStats.targetMs) ms"
     }

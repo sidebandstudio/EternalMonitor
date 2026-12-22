@@ -21,6 +21,7 @@ enum TestFlightLink {
 
 /// Connect screen: a newer build is ready in TestFlight.
 struct UpdateBanner: View {
+    @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
 
     var body: some View {
@@ -54,7 +55,7 @@ struct UpdateBanner: View {
                         .foregroundStyle(Theme.textMuted)
                         .frame(width: 28, height: 28)
                 }
-                .accessibilityLabel("Hide update notice")
+                .accessibilityLabel(L("Hide update notice"))
                 .accessibilityIdentifier("update.dismiss")
             }
             .card(padding: 16, tint: Theme.accent)
@@ -117,6 +118,7 @@ struct OldPCCard: View {
 /// `allowed` is false while the user is busy (connecting, typing, or in a
 /// sheet). The Connect screen is never on screen during a stream.
 struct UpdatePopup: View {
+    @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
     let allowed: Bool
 
@@ -148,7 +150,7 @@ struct UpdatePopup: View {
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
                         Spacer(minLength: 0)
-                        Button("Later") { close() }
+                        Button(L("Later")) { close() }
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("updatePopup.later")
                         Button {
