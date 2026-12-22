@@ -400,6 +400,9 @@ mod windows_impl {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONULL,
     };
+    use windows::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
 
     pub(crate) struct Windows;
 
@@ -428,8 +431,13 @@ mod windows_impl {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
+        // In real pixels, as the arrangement counts them, whatever the
+        // calling thread asked Windows for.
         let found = unsafe {
-            GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &mut info).as_bool()
+            let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let found = GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &mut info);
+            SetThreadDpiAwarenessContext(before);
+            found.as_bool()
         };
         let rect = info.rcMonitor;
         (found && (rect.left, rect.top) == corner)
