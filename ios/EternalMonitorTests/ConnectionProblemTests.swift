@@ -24,10 +24,10 @@ final class ConnectionProblemTests: XCTestCase {
         for status: HelloStatus in [.ok, .busy, .versionUnsupported, .error, .unauthorized, .rateLimited] {
             XCTAssertNil(Wait(status, reason: ""), "\(status)")
         }
-        XCTAssertEqual(ConnectionProblem.pcNotStreaming(.restarting).detail, "This iPad connects as soon as it's back.")
+        XCTAssertEqual(ConnectionProblem.pcNotStreaming(.restarting).detail, "This \(DeviceNoun.current) connects as soon as it's back.")
         XCTAssertEqual(ConnectionProblem.pcNotStreaming(.failed("encoder")).detail,
             "Encoding the video kept failing. Click Start streaming in EternalMonitor on the PC to try again. "
-                + "This iPad connects as soon as it starts.")
+                + "This \(DeviceNoun.current) connects as soon as it starts.")
         // Every token the PC sends has words here.
         for token in ["capture", "encoder", "transport", "secure_desktop", "display_changing", "no_display",
                       "unsupported_gpu", "too_many_capture_apps", "session_disconnected", "driver_not_responding"] {
@@ -193,7 +193,7 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(wifi(LinkError(.connectionFailed, "UDP connection failed: PolicyDenied", underlying: NWError.dns(-65570))), .localNetworkBlocked)
         // Offline.
         XCTAssertEqual(wifi(LinkError(.pathUnavailable, "UDP path not ready: Network is down", underlying: NWError.posix(.ENETDOWN))), .noNetwork)
-        XCTAssertEqual(ConnectionProblem.noNetwork.title, "This iPad isn't connected to a network")
+        XCTAssertEqual(ConnectionProblem.noNetwork.title, "This \(DeviceNoun.current) isn't connected to a network")
         XCTAssertEqual(ConnectionProblem.wifiOff.title, "Wi-Fi is off")
         XCTAssertTrue(ConnectionProblem.wifiOff.detail.contains("Turn on Wi-Fi"), ConnectionProblem.wifiOff.detail)
         // Unknown failures get general advice, never the raw error.
@@ -302,7 +302,7 @@ final class ConnectionProblemTests: XCTestCase {
             .error: (.pcEndedSessionOnError,
                      "The connection to your PC dropped, or the PC ran into a problem. Tap Try again to reconnect."),
             .hostShuttingDown: (.pcUpdating(.reconnecting),
-                                "This iPad reconnects when it's back. If it doesn't, check that EternalMonitor opened again on the PC, then try again."),
+                                "This \(DeviceNoun.current) reconnects when it's back. If it doesn't, check that EternalMonitor opened again on the PC, then try again."),
             .hostSleeping: (.pcAsleep, "Wake the PC, then tap Try again."),
             .hostPoweringOff: (.pcPoweringOff, "Tap Try again once the PC is on, someone has signed in, and EternalMonitor is open."),
         ]
@@ -382,7 +382,7 @@ final class ConnectionProblemTests: XCTestCase {
     /// change, and a cable session (which reaches it) clears the flag.
     func testUSBCardSaysWhenThePCLacksAppleDevices() {
         let waiting = USBStatusText.describe("USB: waiting for a cable", appleDevicesUnreachable: true)
-        XCTAssertEqual(waiting, "Last time this iPad connected, your PC couldn't reach Apple Devices. If the cable doesn't connect, "
+        XCTAssertEqual(waiting, "Last time this \(DeviceNoun.current) connected, your PC couldn't reach Apple Devices. If the cable doesn't connect, "
             + "open Apple Devices on the PC, or install it from the Microsoft Store. Wi-Fi still works.")
         XCTAssertNotEqual(waiting, USBStatusText.describe("USB: waiting for a cable"))
         for status in ["USB: off", "USB: disconnected", "USB: connecting", "USB: unavailable", "USB: connected to PC"] {

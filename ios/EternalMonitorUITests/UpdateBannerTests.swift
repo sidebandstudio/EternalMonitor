@@ -185,7 +185,7 @@ final class UpdateBannerTests: UITestCase {
         app.launchEnvironment["EM_UI_PREVIEW"] = "mismatch"
         launchCleanly(app)
         XCTAssertTrue(app.buttons["mismatch.openTestFlight"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Update the \(UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad") app: open TestFlight")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Update the \(device) app: open TestFlight")).firstMatch.exists)
         attach(app, "version-mismatch")
     }
 }

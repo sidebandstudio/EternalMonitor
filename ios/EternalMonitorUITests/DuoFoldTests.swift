@@ -59,9 +59,8 @@ final class DuoFoldTests: UITestCase {
         input.tap()
         assertPairAboveTheNumberPad(app, on: .outer)
         capture("pairing", on: .outer, app: app)
+        // The sixth digit pairs.
         input.typeText(code)
-        let bar = app.buttons["pairing.submitBar"]
-        (bar.exists ? bar : app.buttons["pairing.submit"]).tap()
         XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 10), "Pairing on the outer screen did not connect")
         XCTAssertFalse(input.exists)
         capture("paired-stream", on: .outer, app: app)

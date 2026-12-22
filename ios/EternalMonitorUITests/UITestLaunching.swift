@@ -2,6 +2,9 @@ import XCTest
 
 /// Every UI test case: leaves no app running for the next test's launch.
 class UITestCase: XCTestCase {
+    /// What the app calls the device it runs on.
+    let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
+
     override func tearDown() {
         stopIfRunning(XCUIApplication())
         super.tearDown()

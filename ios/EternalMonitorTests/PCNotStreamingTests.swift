@@ -32,7 +32,7 @@ final class PCNotStreamingTests: XCTestCase {
         try await until("told the PC isn't streaming") { manager.problem == .pcNotStreaming(.stopped) }
         XCTAssertEqual(manager.problem?.title, "Your PC isn't streaming")
         XCTAssertEqual(manager.problem?.detail,
-            "Click Start streaming in EternalMonitor on the PC. This iPad connects as soon as it starts.")
+            "Click Start streaming in EternalMonitor on the PC. This \(DeviceNoun.current) connects as soon as it starts.")
         XCTAssertEqual(manager.state, .connecting)
 
         // It keeps asking, every two seconds rather than four times a
@@ -67,9 +67,9 @@ final class PCNotStreamingTests: XCTestCase {
     func testAFailedPCSaysWhyInWords() async throws {
         for (token, detail) in [
             ("display_changing", "Windows is changing the display. Click Start streaming in EternalMonitor on the PC "
-                + "to try again. This iPad connects as soon as it starts."),
+                + "to try again. This \(DeviceNoun.current) connects as soon as it starts."),
             ("a_reason_from_a_newer_pc", "Click Start streaming in EternalMonitor on the PC to try again. "
-                + "This iPad connects as soon as it starts.")
+                + "This \(DeviceNoun.current) connects as soon as it starts.")
         ] {
             let host = FakeUDPHost()
             let manager = ConnectionManager(timing: timing)

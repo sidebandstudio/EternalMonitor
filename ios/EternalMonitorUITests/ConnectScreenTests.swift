@@ -9,7 +9,7 @@ final class ConnectScreenTests: UITestCase {
         for (mode, title, action) in [
             ("error-visible", "We found your PC, but it didn't answer", "connect.retry"),
             ("error-network", "Check the network first", "connect.recoveryQR"),
-            ("error-wifi-off", "Your iPad is offline", "connect.retry"),
+            ("error-wifi-off", "Your \(device) is offline", "connect.retry"),
             ("error-no-picture", "Your PC answered, but no picture arrived", "connect.retry")
         ] {
             let app = XCUIApplication()
@@ -77,7 +77,7 @@ final class ConnectScreenTests: UITestCase {
         shot.lifetime = .keepAlways
         add(shot)
         resume.tap()
-        let listening = NSPredicate(format: "label == %@", "Plug this iPad into your PC. Keep Apple Devices open on the PC.")
+        let listening = NSPredicate(format: "label == %@", "Plug this \(device) into your PC. Keep Apple Devices open on the PC.")
         expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
         waitForExpectations(timeout: 5)
         XCTAssertFalse(resume.exists)
@@ -203,7 +203,6 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
         XCTAssertTrue(setSwitch(allowUSB, to: "1"), "\(allowUSB.value ?? "nil")")
         app.buttons["settings.done"].tap()
-        let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
         let listening = NSPredicate(format: "label == %@", "Plug this \(device) into your PC. Keep Apple Devices open on the PC.")
         expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
         waitForExpectations(timeout: 5)
