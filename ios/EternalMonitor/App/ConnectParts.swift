@@ -248,13 +248,14 @@ struct ConnectSteps: View {
     }
 
     let steps: [Step]
+    @ScaledMetric(relativeTo: .body) private var markSize: CGFloat = 22
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(steps) { step in
                 if step.id > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                 HStack(spacing: 14) {
-                    mark(step.state).frame(width: 22, height: 22).accessibilityHidden(true)
+                    mark(step.state).frame(width: markSize, height: markSize).accessibilityHidden(true)
                     Text(step.text)
                         .font(.app(17, relativeTo: .body))
                         .foregroundStyle(step.state == .waiting ? Theme.textMuted : Theme.text)
@@ -277,14 +278,14 @@ struct ConnectSteps: View {
     @ViewBuilder private func mark(_ state: Step.State) -> some View {
         switch state {
         case .done:
-            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accent)
+            Image(systemName: "checkmark").font(.system(size: markSize * 0.77, weight: .semibold)).foregroundStyle(Theme.accent)
                 .transition(.opacity)
         case .current:
             ProgressView().tint(Theme.accent).transition(.opacity)
         case .waiting:
             Circle().fill(Theme.textFaint).frame(width: 7, height: 7).transition(.opacity)
         case .failed:
-            Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.warning)
+            Image(systemName: "xmark").font(.system(size: markSize * 0.73, weight: .semibold)).foregroundStyle(Theme.warning)
                 .transition(.opacity)
         }
     }

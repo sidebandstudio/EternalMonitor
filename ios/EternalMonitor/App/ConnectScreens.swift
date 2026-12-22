@@ -122,7 +122,7 @@ struct PCsScreen<Notices: View>: View {
                     ConnectText(text: L("These PCs on your Wi-Fi have EternalMonitor open."))
                 }
                 // Two by two, or one under the other on a narrow window.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 351), spacing: 18)], spacing: 18) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 351), spacing: 18, alignment: .top)], spacing: 18) {
                     ForEach(pcs) { pc in
                         PCCard(name: pc.name, note: note(pc), pictureWidth: 200, prominent: false, ready: pc.host != nil) { connect(pc) }
                     }
@@ -156,6 +156,7 @@ struct NoPCScreen<Notices: View>: View {
     let scan: () -> Void
     let type: () -> Void
     let cable: () -> Void
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 19
 
     var body: some View {
         ConnectPage {
@@ -207,9 +208,9 @@ struct NoPCScreen<Notices: View>: View {
     private func tip(_ symbol: String, _ title: String, _ detail: String, opens: Bool = false) -> some View {
         HStack(spacing: 15) {
             Image(systemName: symbol)
-                .font(.system(size: 19))
+                .font(.system(size: iconSize))
                 .foregroundStyle(Theme.accent)
-                .frame(width: 26)
+                .frame(width: iconSize + 7)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
@@ -253,21 +254,25 @@ struct AddressScreen: View {
     let connect: (String, UInt16) -> Void
     let back: () -> Void
     @FocusState private var focused: Field?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private enum Field { case host, port }
 
     var body: some View {
+        // Side by side, or one under the other when the text is very large.
+        let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
         ConnectPage {
             ConnectTitle(text: L("Type your PC's address"))
             ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
-            HStack(alignment: .top, spacing: 10) {
+            fields {
                 field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
                     .onChange(of: entry.host) { old, new in
                         // Split a paste immediately. A single typed digit might
                         // still be the first of several in the port.
                         if new.count - old.count > 1 { split() }
                     }
-                field(.port, L("Port"), "9876", $entry.port, .numberPad).frame(width: 118)
+                field(.port, L("Port"), "9876", $entry.port, .numberPad)
+                    .frame(width: textSize.isAccessibilitySize ? nil : 118)
             }
             .environment(\.layoutDirection, .leftToRight)
             .frame(maxWidth: 480)

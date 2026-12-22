@@ -82,8 +82,12 @@ final class WelcomeTests: UITestCase {
     /// under it, without a relaunch, and Run setup again opens the welcome screen.
     func testSettingsLanguageAppliesAtOnceAndRunsSetupAgain() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-appLanguage", ""]
+        app.launchArguments = arguments
         launchCleanly(app)
+        // Passed by hand: a launch argument would win over what Run setup
+        // again saves.
+        let find = app.buttons["welcome.find"]
+        if find.waitForExistence(timeout: 5) { find.tap() }
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -109,7 +113,6 @@ final class WelcomeTests: UITestCase {
         let runSetup = app.buttons["settings.runSetup"]
         XCTAssertTrue(app.swipeUp(toReveal: runSetup))
         runSetup.tap()
-        let find = app.buttons["welcome.find"]
         XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
         find.tap()
         XCTAssertTrue(settings.waitForExistence(timeout: 10))

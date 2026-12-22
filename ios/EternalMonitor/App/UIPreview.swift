@@ -113,7 +113,7 @@ enum UIPreview {
         case "error-router":
             manager.problem = .routerAddress
         case "error-updating":
-            manager.problem = .pcUpdating(.reconnecting)
+            manager.preview(problem: .pcUpdating(.reconnecting), watching: true)
         case "error-wifi-off":
             manager.problem = .wifiOff
         case "mismatch":

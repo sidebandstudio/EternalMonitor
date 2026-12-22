@@ -28,6 +28,7 @@ struct ContentView: View {
 private struct CableNotice: View {
     let shown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ZStack {
@@ -39,7 +40,8 @@ private struct CableNotice: View {
                     .frame(minHeight: 50)
                     .background(Capsule().fill(Theme.surfaceRaised))
                     .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
-                    .padding(.top, 20)
+                    // Below the stream's numbers, which reach the middle in very large text.
+                    .padding(.top, textSize.isAccessibilitySize ? 100 : 20)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
                     .onAppear { AccessibilityNotification.Announcement(L("Now using the cable")).post() }
                     .accessibilityIdentifier("cable.notice")

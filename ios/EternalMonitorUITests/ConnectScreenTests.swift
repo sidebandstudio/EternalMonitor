@@ -118,7 +118,6 @@ final class ConnectScreenTests: UITestCase {
         capture("no-pc", app)
         app.buttons["connect.useCable"].tap()
         XCTAssertTrue(app.staticTexts["connect.usbStatus"].waitForExistence(timeout: 5))
-        capture("cable", app)
         app.buttons["connect.cableBack"].tap()
         XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 5))
     }
