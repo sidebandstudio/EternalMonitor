@@ -60,7 +60,7 @@ struct SettingsView: View {
                     } header: {
                         sectionHeader(L("Streaming"))
                     } footer: {
-                        footnote("Frame rate applies from the next connection. Tap the picture to show or hide the controls. "
+                        footnote("Frame rate applies from the next connection. Stream stats show while the controls are open. "
                             + "Fill uses the whole iPad screen and trims the edges of the PC picture that don't fit.")
                     }
                     .listRowBackground(Theme.surfaceRaised)
@@ -121,7 +121,7 @@ struct SettingsView: View {
                         footnote(
                             "Tap to click, drag to move, two fingers to scroll, hold to right-click. "
                                 + "Keyboard, trackpad and Apple Pencil work too. Applies from the next connection. "
-                                + "While Control PC is on, tap with three fingers to show the controls."
+                                + "To open the controls, tap the bar at the top of the picture, or tap with three fingers."
                         )
                     }
                     .listRowBackground(Theme.surfaceRaised)
@@ -193,7 +193,10 @@ struct SettingsView: View {
                     // Play PC audio switch, and this explains what the PC decides.
                     Section {
                         Label {
-                            Text(L("Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself."))
+                            // A PC that can't be asked from here says so.
+                            Text(connectionManager.state == .connected && !connectionManager.sessionChangesScreen
+                                 ? L("Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself.")
+                                 : L("Tap the bar at the top of the picture to change it, or pick it in EternalMonitor on your PC."))
                                 .font(.app(15, relativeTo: .callout))
                                 .foregroundStyle(Theme.text)
                                 .fixedSize(horizontal: false, vertical: true)

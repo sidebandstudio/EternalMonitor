@@ -34,13 +34,14 @@ struct ControlPanel: View, Equatable {
         var keyboardShown = false
         var fills = false
         var staysAwake = true
-        var controlsPC = true
         var failure: ScreenControls.Failure?
         // Graphics tablet.
         var tool = TabletTool.pencil
         var hasPen = false
         var moveOnly = false
         var dimmed = false
+        /// The pad shows, so there is something to dim.
+        var canDim = true
         var area = TabletLayout()
     }
 
@@ -104,8 +105,8 @@ struct ControlPanel: View, Equatable {
                             .panelItem(.mode(mode), frames)
                     }
                 }
-                if !facts.controlsPC {
-                    note(L("Graphics tablet needs Control PC. Turn it on in Settings."), "info.circle")
+                if !screen.offers(.tablet) {
+                    note(L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect."), "info.circle")
                 }
             }
             EqualColumns(count: narrow ? 2 : 4, spacing: 10) {
@@ -157,7 +158,7 @@ struct ControlPanel: View, Equatable {
              facts.tool == .pencil ? "applepencil" : "hand.point.up.left", id: "tablet.tool")
         tile(.area, L("Drawing area"), facts.area == TabletLayout() ? L("Whole iPad") : L("Changed"), "crop",
              id: "tablet.area")
-        tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, id: "tablet.blank")
+        tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
         tile(.moveOnly, L("Move without clicking"), facts.moveOnly ? L("On") : L("Off"), "cursorarrow.motionlines",
              on: facts.moveOnly, id: "tablet.moveOnly")
     }
@@ -670,9 +671,13 @@ private struct PanelItem: ViewModifier {
             .background(GeometryReader { geometry in
                 let frame = geometry.frame(in: .named(PanelFrames.space))
                 Color.clear
-                    .onAppear { frames.of[action] = frame }
-                    .onChange(of: frame) { _, now in frames.of[action] = now }
+                    .onAppear { note(frame, isEnabled) }
+                    .onChange(of: frame) { _, now in note(now, isEnabled) }
+                    .onChange(of: isEnabled) { _, now in note(frame, now) }
             })
             .onDisappear { frames.of[action] = nil }
     }
+
+    /// The keyboard passes over what can't be pressed.
+    private func note(_ frame: CGRect, _ enabled: Bool) { frames.of[action] = enabled ? frame : nil }
 }

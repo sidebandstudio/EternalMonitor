@@ -47,6 +47,9 @@ final class StreamControlsModel: ObservableObject {
             try? await Task.sleep(for: .seconds(down ? 0.15 : 1))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.fade) { self?.handleAway = down }
+            #if DEBUG
+            if down { UITestProbe.shared.handleIsAway() }
+            #endif
         }
     }
 
@@ -116,7 +119,6 @@ struct StreamControls: View {
                         .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28, alignment: .top)
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
-                        .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { model.close() }
                         .accessibilityIdentifier("display.panel")
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -170,9 +172,9 @@ struct StreamControls: View {
             keyboardShown: model.keyboard,
             fills: settings.pictureFit == .fill,
             staysAwake: settings.keepScreenAwake,
-            controlsPC: settings.controlPC,
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
+            canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
             area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
     }
 

@@ -80,8 +80,9 @@ The iPad reconnects by itself.
 -----------
 - Tap to click. Drag to move something. Two fingers scroll. Touch and hold
   to right-click.
-- Tap with three fingers to show the controls: Keyboard, settings and
-  Disconnect.
+- On the iPad, tap the small bar at the top of the picture to open the
+  controls: text size, sound, keyboard, where the iPad sits, Settings and
+  Disconnect. A tap with three fingers opens them too.
 - Sound plays on the iPad when this window says "Sound on iPad" and
   "Play PC audio" is on in the iPad app's settings.
 - To stop, click "Disconnect" in this window. A cable then stays quiet until
