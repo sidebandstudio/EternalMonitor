@@ -16,7 +16,13 @@ extension XCUIApplication {
         for _ in 0..<maxSwipes {
             let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable })
                 ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
-            let frame = list.frame, row = Self.frame(of: element)
+            // While a page slides in, the list of the one before is still
+            // there, and gone a moment later.
+            guard let frame = Self.frame(of: list) else {
+                Thread.sleep(forTimeInterval: 0.3)
+                continue
+            }
+            let row = Self.frame(of: element)
             // The list goes on under the title.
             let top = max(frame.minY, navigationBars.allElementsBoundByIndex.last.flatMap(Self.frame(of:))?.maxY ?? 0)
             // The middle of a row that is half off the sheet can count as
