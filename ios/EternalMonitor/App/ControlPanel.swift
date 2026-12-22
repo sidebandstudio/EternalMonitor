@@ -317,7 +317,9 @@ struct ControlPanel: View, Equatable {
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 4)
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("display.side")
+                // The chosen side says the same. Between monitors none is.
+                .accessibilityHidden(screen.side != .between)
             if let failure = facts.failure { note(failure.sentence, "exclamationmark.triangle", Theme.warning) }
             done
         }
@@ -421,6 +423,7 @@ extension ScreenControls.Side {
         case .right: L("Right of PC")
         case .above: L("Above PC")
         case .below: L("Below PC")
+        case .between: L("Between your monitors")
         }
     }
 }

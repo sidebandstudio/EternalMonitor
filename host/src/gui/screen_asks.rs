@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::control::{
     ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
     FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_LEFT, SIDE_RIGHT,
-    TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN, SIDE_LEFT,
+    SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use tracing::info;
 
@@ -181,6 +181,7 @@ impl AnalyzerApp {
             return state;
         }
         state.side = match shared.desk.side(info.device_id) {
+            _ if shared.desk.between() => SIDE_BETWEEN,
             Side::Left => SIDE_LEFT,
             Side::Right => SIDE_RIGHT,
             Side::Above => SIDE_ABOVE,

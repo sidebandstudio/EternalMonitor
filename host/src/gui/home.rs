@@ -422,7 +422,7 @@ impl AnalyzerApp {
                 ipad: &ipad,
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
-                side: shared.desk.side(id),
+                side: (!shared.desk.between()).then(|| shared.desk.side(id)),
                 movable: *stage == Stage::Live && extended && !small,
                 live: *stage == Stage::Live,
                 status,
@@ -735,7 +735,11 @@ impl AnalyzerApp {
             let (title, body) = match mode {
                 ScreenMode::Second => (
                     trf("{device} is your second screen", &device),
-                    tr("Drag it to where it sits on your desk. Then move windows across that edge."),
+                    if self.control.shared.desk.between() {
+                        tr("It's between your monitors. Drag it if it sits somewhere else on your desk.")
+                    } else {
+                        tr("Drag it to where it sits on your desk. Then move windows across that edge.")
+                    },
                 ),
                 ScreenMode::Mirror => (
                     trf("{device} shows this screen", &device),

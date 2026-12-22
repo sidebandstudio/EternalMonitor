@@ -722,7 +722,8 @@ final class ConnectionManager: ObservableObject {
 
     /// A PC that shows its screen in `mode` and does what the panel asks a
     /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
-    /// `EM_UI_PC_REFUSES` nothing works.
+    /// `EM_UI_PC_REFUSES` nothing works. `EM_UI_PC_SIDE` is where the iPad
+    /// is at first.
     func previewScreen(_ mode: ScreenControls.Mode) {
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
@@ -735,7 +736,8 @@ final class ConnectionManager: ObservableObject {
         stats.bars = 4
         stats.e2eMs = 18
         screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
-        _ = screen.hear(Self.previewState(mode), seq: previewSeq, at: 0)
+        let side = UInt8(ProcessInfo.processInfo.environment["EM_UI_PC_SIDE"] ?? "") ?? 2
+        _ = screen.hear(Self.previewState(mode, side: side), seq: previewSeq, at: 0)
         state = .connected
     }
 

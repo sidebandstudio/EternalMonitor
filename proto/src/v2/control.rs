@@ -675,6 +675,9 @@ pub const SIDE_LEFT: u8 = 1;
 pub const SIDE_RIGHT: u8 = 2;
 pub const SIDE_ABOVE: u8 = 3;
 pub const SIDE_BELOW: u8 = 4;
+/// Only in [`ScreenState`]: it stands between them, on no side. A device
+/// from before this value shows no side then.
+pub const SIDE_BETWEEN: u8 = 5;
 /// Values of [`SCREEN_TURN`].
 pub const TURN_SIDEWAYS: u8 = 1;
 pub const TURN_UPRIGHT: u8 = 2;

@@ -196,9 +196,36 @@ fn with_neighbours(screens: &mut Vec<Screen>, first: usize) -> Vec<Screen> {
     group
 }
 
-/// Whether the iPad's screen stands between the PC's and holds them apart.
-pub fn between(screens: &[Screen]) -> bool {
+/// Whether the iPad's screen holds the PC's apart.
+fn holds_apart(screens: &[Screen]) -> bool {
     without_ipad(screens).is_some_and(|pc| own(&pc) != own(screens))
+}
+
+/// Whether the iPad stands between the PC's monitors, on no side of them:
+/// it holds them apart, or has one on either side. A third monitor can join
+/// those two around it.
+pub fn between(screens: &[Screen]) -> bool {
+    holds_apart(screens) || has_left_and_right(screens) || has_above_and_below(screens)
+}
+
+/// The iPad has a monitor on its left and one on its right.
+pub fn has_left_and_right(screens: &[Screen]) -> bool {
+    let Some(ipad) = screens.iter().find(|screen| screen.ipad) else {
+        return false;
+    };
+    let level = |s: &&Screen| !s.ipad && s.top < ipad.bottom() && ipad.top < s.bottom();
+    let mut own = screens.iter().filter(level);
+    own.clone().any(|s| s.right() <= ipad.left) && own.any(|s| s.left >= ipad.right())
+}
+
+/// The iPad has a monitor above it and one below it.
+fn has_above_and_below(screens: &[Screen]) -> bool {
+    let Some(ipad) = screens.iter().find(|screen| screen.ipad) else {
+        return false;
+    };
+    let level = |s: &&Screen| !s.ipad && s.left < ipad.right() && ipad.left < s.right();
+    let mut own = screens.iter().filter(level);
+    own.clone().any(|s| s.bottom() <= ipad.top) && own.any(|s| s.top >= ipad.bottom())
 }
 
 /// Where the iPad's corner goes for `side`: against the PC screen that
@@ -230,7 +257,7 @@ fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
 /// corner stays, and between two of the PC's screens, where Windows decides.
 pub fn corner_for(screens: &[Screen], (width, height): (i32, i32)) -> Option<(i32, i32)> {
     let side = side_now(screens)?;
-    if between(screens) {
+    if holds_apart(screens) {
         return None;
     }
     let mut resized = screens.to_vec();
@@ -266,7 +293,7 @@ fn resized(screens: &[Screen], (width, height): (i32, i32)) -> Option<Vec<Screen
     };
     let mut apart = own(screens);
     let mut after = Vec::new();
-    if between(screens) {
+    if holds_apart(screens) {
         let primary = apart.iter().position(Screen::primary)?;
         after = with_neighbours(&mut apart, primary);
         let (left, top, ..) = bounds(&after)?;
@@ -478,7 +505,7 @@ pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>,
     let pc = own(&screens);
     // Screens that wouldn't come together are left to Windows.
     let pc = without_ipad(&screens).map_or(pc.clone(), |closed| own(&closed));
-    if side_now(&screens) == Some(side) && pc == own(&screens) {
+    if side_now(&screens) == Some(side) && !between(&screens) {
         return Ok(screens);
     }
     let mut wanted = pc.clone();
@@ -519,9 +546,16 @@ impl Sides {
         }
     }
 
-    fn set(&mut self, ipad: u64, side: Side) {
+    fn set(&mut self, ipad: u64, side: Option<Side>) {
         // An iPad that sent no id can't be told from another.
-        if ipad == 0 || self.chosen.insert(ipad, side) == Some(side) {
+        if ipad == 0 {
+            return;
+        }
+        let before = match side {
+            Some(side) => self.chosen.insert(ipad, side),
+            None => self.chosen.remove(&ipad),
+        };
+        if before == side {
             return;
         }
         if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&self.chosen)) {
@@ -593,6 +627,13 @@ impl Desk {
             .unwrap_or(Side::Right)
     }
 
+    /// Whether the iPad stands between the PC's monitors, and isn't on its
+    /// way to a side.
+    pub fn between(&self) -> bool {
+        let state = self.0.lock();
+        state.asked.is_none() && between(&state.screens)
+    }
+
     /// What the user asked for just now and didn't get.
     pub fn failed(&self) -> Option<Failed> {
         let (failed, at) = self.0.lock().failed?;
@@ -653,7 +694,7 @@ impl Desk {
             state.asked = None;
             if let Some(ipad) = ipad {
                 match result {
-                    Ok(_) => state.sides.set(ipad, side),
+                    Ok(_) => state.sides.set(ipad, Some(side)),
                     Err(_) => state.failed = Some((Failed::Move, Instant::now())),
                 }
             }
@@ -666,21 +707,23 @@ impl Desk {
 
     /// What a read that began at `moves` saw. `ipad` is the one whose screen
     /// is up: once the user has moved it, a side it was given in Windows'
-    /// own settings replaces the remembered one. Only then has it moved
-    /// while every screen kept its size: after a change of size, Windows
-    /// puts it where it fits.
+    /// own settings replaces the remembered one. Put between two monitors
+    /// there, it has no side any more, and Windows remembers the place. Only
+    /// then has it moved while every screen kept its size: after a change of
+    /// size, Windows puts it where it fits.
     pub fn seen(&self, moves: u64, screens: Vec<Screen>, ipad: Option<u64>) {
         let mut state = self.0.lock();
         if state.moves != moves || state.asked.is_some() {
             return;
         }
-        let side = side_now(&screens);
-        if let (Some(ipad), Some(side)) = (ipad, side) {
+        let place = |screens: &[Screen]| Some((side_now(screens)?, between(screens)));
+        if let (Some(ipad), Some(now)) = (ipad, place(&screens)) {
             let moved = state.ipad == Some(ipad)
                 && same_sizes(&state.screens, &screens)
-                && side_now(&state.screens) != Some(side);
+                && place(&state.screens) != Some(now);
+            let (side, between) = now;
             if moved && state.sides.chosen.contains_key(&ipad) {
-                state.sides.set(ipad, side);
+                state.sides.set(ipad, (!between).then_some(side));
             }
         }
         state.screens = screens;
@@ -1062,6 +1105,41 @@ mod tests {
         }
     }
 
+    /// The third monitor joins the two the iPad stands between, so it holds
+    /// none apart. It is between them all the same, and goes to every side.
+    #[test]
+    fn an_ipad_between_two_of_three_monitors_goes_to_every_side() {
+        let main = screen(1, 0, 0, 3840, 2160);
+        let cases = [
+            // A wide one below all three; 4K at 150 % beside Full HD at 100 %.
+            vec![
+                main,
+                ipad(3840, 0),
+                screen(2, 6260, 1080, 1920, 1080),
+                screen(3, 1000, 2160, 7000, 1440),
+            ],
+            // One above the other, the iPad between, a tall one beside both.
+            vec![
+                screen(1, 0, 0, 2560, 1440),
+                ipad(0, 1440),
+                screen(2, 0, 3108, 1920, 1080),
+                screen(3, -1440, 700, 1440, 2560),
+            ],
+        ];
+        for desk in cases {
+            assert!(between(&desk) && !holds_apart(&desk), "{desk:?}");
+            for side in SIDES {
+                let mut fake = Fake::new(&desk);
+                let now = move_to(&mut fake, side).unwrap();
+                assert_eq!(side_now(&now), Some(side), "{desk:?}");
+                assert_eq!(own(&now), own(&desk), "{side:?}");
+                assert!(!between(&now), "{now:?}");
+                let ipad = now.iter().find(|screen| screen.ipad).unwrap();
+                assert!(!own(&now).iter().any(|s| covers(ipad, s)), "{now:?}");
+            }
+        }
+    }
+
     /// Turned, the iPad's screen stays on its side, against the PC's screens
     /// and over none of them, and turned back it is where it was.
     #[test]
@@ -1413,6 +1491,29 @@ mod tests {
         desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
         assert_eq!(desk.remembered(7), Some(Side::Below));
         assert_eq!(desk.side(7), Side::Below);
+    }
+
+    /// Dragged between two monitors in Windows' own settings: the iPad isn't
+    /// taken away from there when it connects again.
+    #[test]
+    fn an_ipad_put_between_two_monitors_in_windows_has_no_side_any_more() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let desk = Desk::default();
+        desk.ask(Side::Left);
+        assert!(!desk.between());
+        let left = vec![main, screen(2, 1920, 0, 1920, 1080), ipad(-2420, 0)];
+        desk.done(Some(7), Side::Left, &Ok(left.clone()));
+        desk.seen(desk.moves(), left, Some(7));
+        assert_eq!(desk.remembered(7), Some(Side::Left));
+
+        let split = vec![main, screen(2, 4340, 0, 1920, 1080), ipad(1920, 0)];
+        desk.seen(desk.moves(), split, Some(7));
+        assert!(desk.between());
+        assert_eq!(desk.remembered(7), None);
+        // Asked for a side, it is on its way there.
+        desk.ask(Side::Right);
+        assert!(!desk.between());
+        assert_eq!(desk.side(7), Side::Right);
     }
 
     #[test]
