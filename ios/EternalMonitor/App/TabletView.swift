@@ -211,7 +211,7 @@ struct TabletView: View {
                     .accessibilityIdentifier("tablet.moveOnly")
                 Text(moveOnly ? L("The pointer moves without clicking. Use your keyboard or mouse to click.")
                      : tool == .finger ? L("Touch to click. Drag to draw or move the pointer.")
-                     : connection.sessionHasPen ? L("Rest your hand on the iPad. Only Apple Pencil controls the PC.")
+                     : connection.sessionHasPen ? DeviceNoun.worded(L("Rest your hand on the iPad. Only Apple Pencil controls the PC."))
                      : L("This PC accepts Apple Pencil as a mouse. Pressure and tilt are unavailable."))
                     .font(.app(14))
                     .foregroundStyle(Theme.textMuted)

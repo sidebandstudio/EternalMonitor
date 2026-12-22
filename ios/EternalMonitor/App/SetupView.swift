@@ -266,7 +266,7 @@ struct SetupView: View {
     private var networkStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             heading("wifi", L("Local network"),
-                    L("EternalMonitor finds your PC and receives its screen over your local network. iPadOS asks for permission next: tap Allow."),
+                    DeviceNoun.worded(L("EternalMonitor finds your PC and receives its screen over your local network. iPadOS asks for permission next: tap Allow.")),
                     id: "setup.step.network")
             if askedForNetwork {
                 if scanner.searchProblem == .localNetworkOff {
@@ -380,7 +380,7 @@ struct SetupView: View {
                 .accessibilityIdentifier("setup.connect.qr")
                 divider
                 Button { finish(.usb) } label: {
-                    optionRow("cable.connector", L("USB cable"), L("Plug this iPad into your PC. Keep Apple Devices open on the PC."))
+                    optionRow("cable.connector", L("USB cable"), DeviceNoun.worded(L("Plug this iPad into your PC. Keep Apple Devices open on the PC.")))
                 }
                 .buttonStyle(RowButtonStyle())
                 .accessibilityIdentifier("setup.connect.usb")

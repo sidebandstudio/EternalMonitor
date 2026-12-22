@@ -41,7 +41,7 @@ struct DiagnosticsView: View {
                 }
                 .accessibilityIdentifier("diagnostics.copySupportID")
             } footer: {
-                Text("Include this ID when you write to us, so we can find the diagnostics this iPad shared.")
+                Text("Include this ID when you write to us, so we can find the diagnostics this \(DeviceNoun.current) shared.")
             }
             .listRowBackground(Theme.surfaceRaised)
 

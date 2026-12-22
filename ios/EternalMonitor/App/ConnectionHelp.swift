@@ -92,7 +92,7 @@ enum ConnectionHelp: String, Equatable {
         switch self {
         case .visible: return "We found your PC, but it didn't answer"
         case .otherNetwork: return "Check the network first"
-        case .offline: return "Your iPad is offline"
+        case .offline: return "Your \(DeviceNoun.current) is offline"
         case .pathUnavailable: return "Check the network connection"
         case .usb: return "Your PC didn't answer over USB"
         case .localNetwork: return ConnectionProblem.localNetworkBlocked.title
@@ -105,7 +105,7 @@ enum ConnectionHelp: String, Equatable {
         case .visible: return "Open Stream in EternalMonitor on your PC. Look for a firewall warning and choose Fix it if offered. Then try again."
         case .otherNetwork: return "This address looks like it's on another network. Join the same network as your PC, then scan the QR code on its Stream page."
         case .offline, .pathUnavailable: return "Join the same Wi-Fi network as your PC, or use a USB cable."
-        case .usb: return "Open EternalMonitor on your PC, then unplug the cable and plug it in again. If that doesn't help, open Apple Devices on your PC and check that it shows your iPad. If asked, tap Trust on your iPad."
+        case .usb: return "Open EternalMonitor on your PC, then unplug the cable and plug it in again. If that doesn't help, open Apple Devices on your PC and check that it shows your \(DeviceNoun.current). If asked, tap Trust on your \(DeviceNoun.current)."
         case .localNetwork: return ConnectionProblem.localNetworkBlocked.detail
         case .noPicture: return ConnectionProblem.noPicture.detail
         }
@@ -115,11 +115,11 @@ enum ConnectionHelp: String, Equatable {
         switch self {
         case .visible: return "PC listed at the tried address on the same network. No reply."
         case .otherNetwork: return "PC not listed. Address outside the local subnet."
-        case .offline: return "No usable network path on the iPad."
-        case .pathUnavailable: return "The iPad couldn't reach that address. Network state unconfirmed."
+        case .offline: return "No usable network path on the \(DeviceNoun.current)."
+        case .pathUnavailable: return "The \(DeviceNoun.current) couldn't reach that address. Network state unconfirmed."
         case .usb: return "USB connection failed. Check Apple Devices on the PC."
-        case .localNetwork: return "iPadOS denied Local Network access."
-        case .noPicture: return "No complete picture reached the iPad."
+        case .localNetwork: return "\(DeviceNoun.system) denied Local Network access."
+        case .noPicture: return "No complete picture reached the \(DeviceNoun.current)."
         }
     }
 }

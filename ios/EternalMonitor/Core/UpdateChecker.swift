@@ -157,7 +157,7 @@ struct UpdateBannerModel: Equatable {
     var title: String { "A new version is ready in TestFlight" }
     var detail: String {
         let change = note ?? "In TestFlight, turn on Automatic Updates to get new versions without asking."
-        return "Version \(version), build \(build) for iPad. \(change)"
+        return "Version \(version), build \(build) for \(DeviceNoun.current). \(change)"
     }
 
     static func make(
