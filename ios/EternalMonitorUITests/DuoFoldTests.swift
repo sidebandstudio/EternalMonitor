@@ -418,10 +418,11 @@ final class DuoFoldTests: UITestCase {
 
     // MARK: - Screenshots
 
-    /// `XCUIScreen.main` is always the outer screen. Only the screen in use
-    /// is asked: from iOS 27.3 a screenshot of the other one fails.
+    /// The screen in use: on iOS 27.3 that is `XCUIScreen.main`, and a
+    /// screenshot of the other one fails. On 27.1 main is always the outer one.
     private func screenshot(of screen: Screen) -> UIImage {
         let main = XCUIScreen.main
+        if #available(iOS 27.3, *) { return main.screenshot().image }
         return (screen == .outer ? main : XCUIScreen.screens.first { $0 != main }!).screenshot().image
     }
 

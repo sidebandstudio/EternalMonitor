@@ -83,6 +83,13 @@ final class KeyboardRelayTests: UITestCase {
         let control = app.buttons["keyboard.key.224"]
         guard check(app.tapKeyboardKey(control, until: "On", hostLog: path) == "On",
                     "Ctrl did not turn on: \(value(of: control))") else { return nil }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            // The keys scroll there, and Done covers part of ←.
+            let bar = app.scrollViews.containing(.button, identifier: "keyboard.key.41").firstMatch
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+                .press(forDuration: 0, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         guard check(app.tapKeyboardKey(app.buttons["keyboard.key.80"], until: "Off", on: control, hostLog: path) == "Off",
                     "← did not release Ctrl: \(value(of: control))") else { return nil }
         // An iPhone keyboard has no hide key; there the bar's Done hides it.
