@@ -560,7 +560,7 @@ final class ConnectionManager: ObservableObject {
             disconnect()
             problem = nil
         }
-        waitForCable(.asked)
+        cableWait = .asked
         resumeUSBConnections()
     }
 
