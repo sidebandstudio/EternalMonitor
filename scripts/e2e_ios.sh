@@ -335,7 +335,9 @@ if ! grep -q "w=$VIDEO_W h=$VIDEO_H" <<<"$last_stats"; then
     exit 1
 fi
 
-if [ -z "$REMOTE_HOST" ] && [ "$CODEC" = "hevc" ] && ! grep -q "libx265" "$HOST_LOG"; then
+HEVC_ENCODER=libx265
+[ "${EM_ENCODER:-}" = videotoolbox ] && HEVC_ENCODER="HEVC (VideoToolbox)"
+if [ -z "$REMOTE_HOST" ] && [ "$CODEC" = "hevc" ] && ! grep -qF "$HEVC_ENCODER" "$HOST_LOG"; then
     echo "FAIL: hevc requested but the host never opened an HEVC encoder session"
     echo "----- host log -----"; tail -30 "$HOST_LOG"
     exit 1

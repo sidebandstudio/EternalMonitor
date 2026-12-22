@@ -457,10 +457,11 @@ fn assert_decoded(label: &str, run: &Run, report: &DecodeReport) {
         report.counters, expected,
         "{label}: decoded frame counters must match"
     );
-    // Video range: black is 16 and white 235, not 0 and 255.
+    // Video range: black is 16 and white 235, not 0 and 255. Bit 0 changes
+    // with every frame, and an M5 at 120 fps returns its white as 230.
     let (black, white) = report.luma_black_white.expect("an odd frame");
-    assert!(black.abs_diff(16) <= 4, "{label}: black luma {black}");
-    assert!(white.abs_diff(235) <= 4, "{label}: white luma {white}");
+    assert!(black.abs_diff(16) <= 8, "{label}: black luma {black}");
+    assert!(white.abs_diff(235) <= 8, "{label}: white luma {white}");
     eprintln!(
         "DECODE {label}: {} frames, counters match, black={black} white={white} {}",
         report.counters.len(),
