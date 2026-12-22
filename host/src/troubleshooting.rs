@@ -290,9 +290,11 @@ mod tests {
 
     #[test]
     fn an_environment_variable_wins_over_the_saved_setting() {
+        // A saved value counts as chosen only when it isn't the default.
+        let hevc = !crate::settings::default_hevc_enabled();
         let saved_file = SettingsFile {
             encoder_override: Some("h264_qsv".into()),
-            hevc_enabled: true,
+            hevc_enabled: hevc,
             max_dgram: 1200,
             target_fps: 120,
             window_drawing: WindowDrawing::Vulkan,
@@ -311,7 +313,7 @@ mod tests {
         .unwrap();
         assert_eq!(overrides.encoder.value.as_deref(), Some("h264_amf"));
         assert_eq!(overrides.encoder.env(), Some("ETERNAL_ENCODER"));
-        // ETERNAL_HEVC=0 pins H.264 although the setting is on.
+        // ETERNAL_HEVC=0 pins H.264, whatever the setting is.
         assert!(!overrides.hevc.value);
         assert_eq!(overrides.hevc.env(), Some("ETERNAL_HEVC"));
         assert_eq!(overrides.max_dgram.value, 1400);
@@ -321,13 +323,16 @@ mod tests {
         let overrides = Overrides::resolve(&saved_file, env(&[])).unwrap();
         assert_eq!(overrides.encoder.value.as_deref(), Some("h264_qsv"));
         assert_eq!(overrides.encoder.source, Source::Saved);
-        assert!(overrides.hevc.value);
+        assert_eq!(overrides.hevc.value, hevc);
         assert_eq!(overrides.max_dgram.value, 1200);
         assert_eq!(overrides.target_fps.value, 120);
         assert_eq!(overrides.window.value, WindowDrawing::Vulkan);
         assert_eq!(
             overrides.summary(Some(1)),
-            "encoder=h264_qsv (setting), hevc=on (setting), packet=1200 (setting), fps=120 (setting), window=vulkan (setting), graphics_card=1 (windows)"
+            format!(
+                "encoder=h264_qsv (setting), hevc={} (setting), packet=1200 (setting), fps=120 (setting), window=vulkan (setting), graphics_card=1 (windows)",
+                if hevc { "on" } else { "off" }
+            )
         );
     }
 
