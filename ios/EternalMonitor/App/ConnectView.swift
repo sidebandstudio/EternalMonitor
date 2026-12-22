@@ -6,6 +6,7 @@ import SwiftUI
 /// happening.
 struct ConnectView: View {
     @Binding var help: HelpRequest?
+    @Binding var feedback: FeedbackRequest?
     @EnvironmentObject var connectionManager: ConnectionManager
     @EnvironmentObject var settings: AppSettings
     @Environment(\.scenePhase) private var scenePhase
@@ -28,7 +29,6 @@ struct ConnectView: View {
     @State private var address = AddressEntry()
     @State private var showSettings = false
     @State private var showQRScanner = false
-    @State private var feedbackRequest: FeedbackRequest?
     @State private var preparingFeedback = false
     @State private var starAsk = StarAsk()
 
@@ -43,7 +43,7 @@ struct ConnectView: View {
             corners(screen)
             // One thing at a time.
             UpdatePopup(allowed: facts.offersUpdate && didSeeOnboarding && !showSettings && !showQRScanner && help == nil
-                && feedbackRequest == nil && !preparingFeedback && !asksForFeedback)
+                && feedback == nil && !preparingFeedback && !asksForFeedback)
         }
         .animation(reduceMotion ? .linear(duration: 0.1) : Motion.screen, value: screen)
         .tint(Theme.accent)
@@ -65,7 +65,6 @@ struct ConnectView: View {
                 scanned(value)
             }, onCancel: { showQRScanner = false })
         }
-        .feedbackSheet($feedbackRequest)
         .onChange(of: screen) { _, screen in
             // The trouble screen says so itself, each time it changes.
             if screen != .trouble { AccessibilityNotification.ScreenChanged().post() }
@@ -354,7 +353,7 @@ struct ConnectView: View {
             #if DEBUG
             await UIPreview.feedbackPreparation()
             #endif
-            feedbackRequest = await FeedbackRequest.make(.general, context: context)
+            feedback = await FeedbackRequest.make(.general, context: context)
         }
     }
 

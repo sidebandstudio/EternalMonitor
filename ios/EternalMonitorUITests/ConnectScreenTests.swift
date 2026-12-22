@@ -148,7 +148,7 @@ final class ConnectScreenTests: UITestCase {
 
     /// The PC comes back while someone writes to us: what they typed stays.
     func testHelpStaysWhenThePCComesBack() {
-        let app = launch("help-back")
+        let app = launch("help-back", ["-uiTestProbe", "YES"])
         let comment = app.descendants(matching: .any)["help.comment"].firstMatch
         XCTAssertTrue(comment.waitForExistence(timeout: 12), app.debugDescription)
         comment.tap()
@@ -156,11 +156,29 @@ final class ConnectScreenTests: UITestCase {
         // It is back 8 seconds after the launch.
         Thread.sleep(forTimeInterval: 9)
         XCTAssertEqual(comment.value as? String, "It went dark")
+        // The picture is under it now, and doesn't take the keys.
+        comment.typeText(" again")
+        XCTAssertEqual(comment.value as? String, "It went dark again")
+        XCTAssertEqual(app.inputs, 0)
         capture("help-pc-back", app)
         app.buttons["help.cancel"].tap()
         XCTAssertFalse(comment.waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["connect.help"].exists, "the picture is up")
         XCTAssertFalse(app.buttons["connect.retry"].exists, "the picture is up")
+    }
+
+    /// So does Send feedback.
+    func testSendFeedbackStaysWhenThePCComesBack() {
+        let app = launch("feedback-back")
+        let message = app.descendants(matching: .any)["feedback.message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 12), app.debugDescription)
+        // The PC is back 8 seconds after the launch.
+        let gear = app.buttons["settings.button"]
+        XCTAssertTrue(gear.waitForNonExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(message.exists)
+        app.buttons["feedback.done"].tap()
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
     }
 
     /// A cable that is in and paused is one tap away on every first screen.

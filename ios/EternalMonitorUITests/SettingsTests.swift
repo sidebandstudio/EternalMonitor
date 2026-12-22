@@ -175,12 +175,47 @@ final class SettingsTests: UITestCase {
 
     func testAboutHasTheVersionAndTheWebsite() {
         let app = launch("settings")
+    /// With touch on, the picture under Get help is there for the PC. What is
+    /// typed, on the screen or on a hardware keyboard, isn't.
+    func testGetHelpOverThePictureHasTheKeys() {
+        let app = launch("mirror", ["-controlPC", "YES", "-uiTestProbe", "YES"])
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        let before = app.inputs
+        XCTAssertNotNil(before)
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
+        app.buttons["settings.help"].tap()
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 10), app.debugDescription)
+        comment.tap()
+        comment.typeText("It went ")
+        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        XCTAssertEqual(app.inputs, before)
+        app.buttons["help.cancel"].tap()
+        XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: [])
+        let sent = NSPredicate { _, _ in app.inputs ?? 0 > before ?? 0 }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,
+                       "the picture has them again")
+    }
+
+    /// In Drawing mode fingers do nothing, whatever the switch says.
+    func testTheTouchRowKnowsDrawingMode() {
+        for (drawing, words) in [("NO", "Tap to click"), ("YES", "Drawing mode is on")] {
+            let app = launch("settings", ["-drawingMode", drawing])
+            let touch = app.switches["settings.controlPC"]
+            XCTAssertTrue(touch.waitForExistence(timeout: 15))
+            XCTAssertTrue(touch.label.contains(words), touch.label)
+        }
+    }
+
         let about = app.buttons["settings.about"]
         XCTAssertTrue(app.swipeUp(toReveal: about))
         about.tap()
         XCTAssertTrue(app.staticTexts["settings.version"].waitForExistence(timeout: 5))
         capture("settings-about", app)
-        for id in ["settings.website", "settings.knownIssues", "settings.sendFeedback", "settings.source"] {
+        for id in ["settings.website", "settings.knownIssues", "settings.source", "settings.sendFeedback"] {
             // A link is a button until iOS 26, and a link from iOS 27 on.
             XCTAssertTrue(app.swipeUp(toReveal: app.descendants(matching: .any)[id].firstMatch), id)
         }
@@ -216,3 +251,7 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(app.switches["settings.connectByItself"].isHittable)
     }
 }
+        // It takes the place of Settings, as Get help does.
+        app.buttons["settings.sendFeedback"].tap()
+        XCTAssertTrue(app.buttons["feedback.done"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["settings.done"].exists)

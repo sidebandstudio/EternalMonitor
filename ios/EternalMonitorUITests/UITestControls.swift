@@ -53,10 +53,15 @@ extension XCUIApplication {
     /// How often the signal was lost, from an app launched with
     /// `-uiTestProbe YES` (debug builds). A starved runner can miss one while
     /// it lasts.
-    var signalLosses: Int {
+    var signalLosses: Int { probe("signalLosses") ?? 0 }
+
+    /// How often something was typed or touched for the PC, from the same
+    /// probe.
+    var inputs: Int? { probe("inputs") }
+
+    private func probe(_ name: String) -> Int? {
         let value = (try? descendants(matching: .any)["debug.probe"].firstMatch.snapshot())?.value as? String ?? ""
-        return value.split(separator: " ").first { $0.hasPrefix("signalLosses=") }
-            .flatMap { Int($0.dropFirst("signalLosses=".count)) } ?? 0
+        return value.split(separator: " ").first { $0.hasPrefix(name + "=") }.flatMap { Int($0.dropFirst(name.count + 1)) }
     }
 
     private static func appears(_ element: XCUIElement, within timeout: TimeInterval) -> Bool {

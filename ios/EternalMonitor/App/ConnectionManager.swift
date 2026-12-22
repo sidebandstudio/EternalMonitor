@@ -792,6 +792,9 @@ final class ConnectionManager: ObservableObject {
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
     }
 
+        #if DEBUG
+        if !events.isEmpty { UITestProbe.shared.sentInput() }
+        #endif
     // MARK: - The PC's screen
 
     /// The user wants the PC to change something. It shows as on its way

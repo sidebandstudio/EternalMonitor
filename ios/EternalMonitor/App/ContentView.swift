@@ -2,8 +2,6 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
-    /// Get help. It stays open, with what was typed, when the PC comes back.
-    @State private var help: HelpRequest?
     @StateObject private var controls = StreamControlsModel()
 
     /// Also between two sessions, while the PC changes its mode.
@@ -15,7 +13,7 @@ struct ContentView: View {
         Group {
             switch connectionManager.state {
             case .disconnected, .connecting:
-                ConnectView(help: $help)
+                ConnectView(help: $controls.help, feedback: $controls.feedback)
             case .connected:
                 if connectionManager.sessionTabletMode {
                     TabletView()
@@ -29,8 +27,13 @@ struct ContentView: View {
         .overlay { if showsControls { StreamControls() } }
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
-        .environment(\.openHelp) { help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
-        .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
+        .environment(\.openHelp) { controls.help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }
+        .environment(\.openFeedback) {
+            let request = await FeedbackRequest.make(.general, context: connectionManager.feedbackContext)
+            if controls.feedback == nil { controls.feedback = request }
+        }
+        .sheet(item: $controls.help) { HelpSheet(request: $0).appLanguage() }
+        .feedbackSheet($controls.feedback)
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG

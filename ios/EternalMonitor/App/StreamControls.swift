@@ -10,14 +10,20 @@ final class StreamControlsModel: ObservableObject {
     /// The on-screen keyboard, wanted. It waits while the panel is open.
     @Published var keyboard = false
     @Published var settings = false
+    /// Get help and Send feedback. They stay open, with what was typed, when
+    /// the picture comes back or goes away.
+    @Published var help: HelpRequest?
+    @Published var feedback: FeedbackRequest?
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
     /// Someone draws or drags: the handle is out of the way.
     @Published private(set) var handleAway = false
     private var handleTask: Task<Void, Never>?
 
+    /// A sheet with its own keys is over the picture.
+    var hasSheet: Bool { settings || help != nil || feedback != nil }
     /// Nothing else gets the touches and keys.
-    var takesInput: Bool { isOpen || settings }
+    var takesInput: Bool { isOpen || hasSheet }
 
     func open() {
         guard !isOpen else { return }
@@ -50,7 +56,7 @@ final class StreamControlsModel: ObservableObject {
         }
     }
 
-    /// The session is over.
+    /// The session is over. Get help and Send feedback stay.
     func reset() {
         handleTask?.cancel()
         isOpen = false
@@ -137,7 +143,7 @@ struct StreamControls: View {
                 FailureNotice(failure: failure).transition(.opacity)
             }
 
-            PanelKeys(active: model.isOpen && !model.settings, pressed: key)
+            PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -179,13 +185,13 @@ struct StreamControls: View {
             hasKeyboard: connection.sessionHasKeyboard,
             keyboardShown: model.keyboard,
             fills: settings.pictureFit == .fill,
+            hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
             staysAwake: settings.keepScreenAwake,
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
             area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
     }
-            hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
 
     private func act(_ action: ControlPanel.Action) {
         switch action {
@@ -252,12 +258,6 @@ struct StreamControls: View {
     }
 }
 
-/// A short bar at the top edge. A tap opens the panel; so does pulling it
-/// down. It slides along the edge when something under it is needed, and
-/// stays there. The very edge above it is left to iPadOS.
-private struct ControlsHandle: View {
-    /// Someone draws: nothing to see, and nothing to touch by accident.
-    let away: Bool
 private extension GeometryProxy {
     /// With what is outside the safe area, as the picture has it.
     var fullSize: CGSize {
@@ -266,6 +266,12 @@ private extension GeometryProxy {
     }
 }
 
+/// A short bar at the top edge. A tap opens the panel; so does pulling it
+/// down. It slides along the edge when something under it is needed, and
+/// stays there. The very edge above it is left to iPadOS.
+private struct ControlsHandle: View {
+    /// Someone draws: nothing to see, and nothing to touch by accident.
+    let away: Bool
     let faint: Bool
     let hint: Bool
     let open: () -> Void

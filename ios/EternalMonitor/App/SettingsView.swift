@@ -1,9 +1,10 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// Opens Get help. It isn't part of Settings: it stays when the picture
-    /// comes back or goes away.
+    /// Open Get help and Send feedback. They aren't part of Settings: they
+    /// stay when the picture comes back or goes away.
     @Entry var openHelp: @MainActor () -> Void = {}
+    @Entry var openFeedback: @MainActor () async -> Void = {}
 }
 
 /// Settings: what people change now and then, help, and the rest under
@@ -252,9 +253,8 @@ struct PencilSettings: View {
 /// The version, updates, and where to find the studio.
 struct AboutPage: View {
     let done: () -> Void
-    @EnvironmentObject private var connectionManager: ConnectionManager
+    @Environment(\.openFeedback) private var openFeedback
     @ObservedObject private var language = LanguageStore.shared
-    @State private var feedbackRequest: FeedbackRequest?
 
     static var version: String {
         let info = Bundle.main.infoDictionary
@@ -282,8 +282,10 @@ struct AboutPage: View {
                 SettingsLink(title: L("Known issues"), url: "https://eternalmonitor.dev/known-issues.html", id: "settings.knownIssues")
                 SettingsLine()
                 Button {
-                    let context = connectionManager.feedbackContext
-                    Task { feedbackRequest = await FeedbackRequest.make(.general, context: context) }
+                    Task {
+                        await openFeedback()
+                        done()
+                    }
                 } label: {
                     SettingsAction(title: L("Send feedback"), detail: L("We're a small studio and we read every message"))
                 }
@@ -300,6 +302,5 @@ struct AboutPage: View {
                 SettingsLink(title: L("Developer"), detail: "Sideband Studio", url: "https://sideband.studio", id: "settings.developer")
             }
         }
-        .feedbackSheet($feedbackRequest)
     }
 }
