@@ -5,7 +5,7 @@ import XCTest
 /// Bonjour's list as a test hands it over. A search that starts lists
 /// what Bonjour knows already, as a real one does in its first moments.
 @MainActor
-private final class FakePCBrowser: PCBrowser {
+final class FakePCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
     var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     /// What Bonjour has now.

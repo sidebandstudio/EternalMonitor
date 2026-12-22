@@ -92,7 +92,6 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "still waiting for a picture")
         try await until("timed out", seconds: 15) { manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         let summary = logged(manager, "session_summary v=1 role=ipad") ?? ""
         XCTAssertTrue(summary.contains(" stage=accepted outcome=no_picture failure=capture_failed "), summary)
         XCTAssertNil(manager.pcGraphicsCard, "the next attempt starts without it")
@@ -163,7 +162,6 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(answered, NoPictureStreak.limit)
         try await until("stopped") { manager.reconnectAttempt == 0 && manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .noPicture)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         XCTAssertNotNil(logged(manager, "Stopped reconnecting after 2 no-picture timeouts in a row"))
         let more = await Task.detached { host.helloAttempts(within: 1.5) }.value
         XCTAssertEqual(more, 0, "no attempt after the limit")

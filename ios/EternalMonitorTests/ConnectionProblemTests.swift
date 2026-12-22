@@ -14,9 +14,7 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(ConnectionProblem.timeout(listenerReady: true, helloAttempts: 1, handshakeDone: true, datagramsReceived: 0, isUSB: true), .noPicture)
     }
 
-    /// The PC's not-streaming answers, in plain words. None offers Try
-    /// again: the iPad is already asking again by itself.
-    func testNotStreamingAnswersSayWhatToDo() {
+    func testNotStreamingAnswersFromThePC() {
         typealias Wait = ConnectionProblem.StreamWait
         XCTAssertEqual(Wait(.stopped, reason: ""), .stopped)
         XCTAssertEqual(Wait(.restarting, reason: "ignored"), .restarting)
@@ -24,36 +22,11 @@ final class ConnectionProblemTests: XCTestCase {
         for status: HelloStatus in [.ok, .busy, .versionUnsupported, .error, .unauthorized, .rateLimited] {
             XCTAssertNil(Wait(status, reason: ""), "\(status)")
         }
-        XCTAssertEqual(ConnectionProblem.pcNotStreaming(.restarting).detail, "This \(DeviceNoun.current) connects as soon as it's back.")
-        XCTAssertEqual(ConnectionProblem.pcNotStreaming(.failed("encoder")).detail,
-            "Encoding the video kept failing. Click Start streaming in EternalMonitor on the PC to try again. "
-                + "This \(DeviceNoun.current) connects as soon as it starts.")
         // Every token the PC sends has words here.
         for token in ["capture", "encoder", "transport", "secure_desktop", "display_changing", "no_display",
                       "unsupported_gpu", "too_many_capture_apps", "session_disconnected", "driver_not_responding"] {
             XCTAssertNotNil(Wait.failedReason(token), token)
         }
-        for wait: Wait in [.stopped, .restarting, .failed("encoder")] {
-            XCTAssertEqual(ConnectionProblem.pcNotStreaming(wait).actions, [])
-        }
-        // Only a PC that ran into errors offers Report this problem.
-        XCTAssertFalse(ConnectionProblem.pcNotStreaming(.stopped).canReport)
-        XCTAssertFalse(ConnectionProblem.pcNotStreaming(.restarting).canReport)
-        XCTAssertTrue(ConnectionProblem.pcNotStreaming(.failed("")).canReport)
-    }
-
-    /// PCs on 0.3.1 and 0.3.2 answer but send no picture in Second screen
-    /// mode. Keep both names for the workaround. A timeout alone doesn't
-    /// establish which mode the PC was using.
-    func testNoPictureSaysToMirrorTheScreen() {
-        let detail = ConnectionProblem.noPicture.detail
-        XCTAssertTrue(detail.hasPrefix("Open Stream in EternalMonitor on your PC."), detail)
-        XCTAssertTrue(detail.contains("If you're using Second screen"), detail)
-        XCTAssertTrue(detail.contains("already mirroring, click Restart on the Stream page"), detail)
-        XCTAssertTrue(detail.contains("choose Mirror my screen") && detail.contains("Main display (mirror)"), detail)
-        XCTAssertTrue(detail.contains("try again"), detail)
-        XCTAssertEqual(ConnectionProblem.noPicture.actions, [.retry])
-        XCTAssertTrue(ConnectionProblem.noPicture.canReport)
     }
 
     /// Pairing tokens two PCs give when pairing is on, and the token a PC
@@ -148,8 +121,6 @@ final class ConnectionProblemTests: XCTestCase {
         for address in ["192.168.1.20", "studio-pc", "39075", "3907561", "10.0.0.1", "fe80::1", "12345a"] {
             XCTAssertNil(ConnectionProblem.typedAddress(address), address)
         }
-        XCTAssertEqual(ConnectionProblem.pairingCodeAsAddress.actions, [])
-        XCTAssertTrue(ConnectionProblem.pairingCodeAsAddress.detail.contains("192.168.1.20"))
     }
 
     func testNoReplyFromAHomeRoutersAddressSaysItIsTheRouter() {
@@ -169,7 +140,6 @@ final class ConnectionProblemTests: XCTestCase {
         // A router address that answered is a PC after all.
         XCTAssertEqual(ConnectionProblem.timeout(listenerReady: true, helloAttempts: 2, handshakeDone: true,
                                                  datagramsReceived: 0, isUSB: false, host: "192.168.1.1"), .noPicture)
-        XCTAssertEqual(ConnectionProblem.routerAddress.actions, [.retry])
     }
 
     func testTheSupportLogSaysAnAcceptedSessionSentNoPicture() {
@@ -193,13 +163,9 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(wifi(LinkError(.connectionFailed, "UDP connection failed: PolicyDenied", underlying: NWError.dns(-65570))), .localNetworkBlocked)
         // Offline.
         XCTAssertEqual(wifi(LinkError(.pathUnavailable, "UDP path not ready: Network is down", underlying: NWError.posix(.ENETDOWN))), .noNetwork)
-        XCTAssertEqual(ConnectionProblem.noNetwork.title, "This \(DeviceNoun.current) isn't connected to a network")
-        XCTAssertEqual(ConnectionProblem.wifiOff.title, "Wi-Fi is off")
-        XCTAssertTrue(ConnectionProblem.wifiOff.detail.contains("Turn on Wi-Fi"), ConnectionProblem.wifiOff.detail)
-        // Unknown failures get general advice, never the raw error.
+        // Unknown failures get general advice.
         let unknown = LinkError(.connectionFailed, "UDP socket failed: Address already in use", underlying: POSIXError(.EADDRINUSE))
         XCTAssertEqual(wifi(unknown), .couldNotConnect)
-        XCTAssertFalse(ConnectionProblem.couldNotConnect.detail.contains("Address already in use"))
         // USB: a cable failure is never a Wi-Fi or DNS problem.
         let usbReset = LinkError(.receive, "USB receive failed: The operation couldn’t be completed. (Network.NWError error 54 - Connection reset by peer)",
             underlying: NWError.posix(.ECONNRESET))
@@ -207,10 +173,6 @@ final class ConnectionProblemTests: XCTestCase {
             let problem = ConnectionProblem.linkFailure(error, isUSB: true, host: "USB")
             XCTAssertEqual(problem, .usbFailed, error.message)
         }
-        let usb = ConnectionProblem.usbFailed
-        XCTAssertTrue(usb.detail.contains("cable") && usb.detail.contains("Apple Devices"), usb.detail)
-        XCTAssertFalse(usb.detail.contains("Wi-Fi"), usb.detail)
-        XCTAssertEqual(usb.actions, [.retry])
     }
 
     /// No route to the PC, or to its network, while this iPad's own network
@@ -265,71 +227,24 @@ final class ConnectionProblemTests: XCTestCase {
         }
     }
 
-    func testEveryProblemSaysWhatToDoWithoutTransportJargon() {
-        let all: [ConnectionProblem] = [
-            .noReply(usb: false), .noReply(usb: true), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .receiverNotReady,
-            .badAddress("pc"), .noNetwork, .wifiOff, .localNetworkBlocked, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
-            .lost(.usbTurnedOff), .reconnecting(attempt: 2, of: 6), .reconnectFailed, .pcEndedSession,
-            .pcEndedSessionOnError, .pcAsleep, .pcPoweringOff, .pcBusy, .pairingCodeAsAddress, .routerAddress,
-            .pcUpdating(.reconnecting), .pcUpdating(.manual), .pcUpdating(.notBack),
-        ]
-        for problem in all {
-            XCTAssertFalse(problem.title.isEmpty)
-            XCTAssertFalse(problem.detail.isEmpty)
-            for jargon in ["HELLO", "datagram", "heartbeat", "host", "UDP", "VideoToolbox", "FramePacket", "NWError", "POSIX", "NoSuchRecord"] {
-                XCTAssertFalse(problem.title.contains(jargon) || problem.detail.contains(jargon), "\(problem): \(jargon)")
-            }
-        }
-        XCTAssertEqual(ConnectionProblem.noReply(usb: false).actions, [.retry])
-        XCTAssertEqual(ConnectionProblem.localNetworkBlocked.actions, [.openSettings, .retry])
-        XCTAssertEqual(ConnectionProblem.lost(.cableUnplugged).actions, [])
-        XCTAssertTrue(ConnectionProblem.noReply(usb: false).detail.contains("Firewall"))
-        XCTAssertTrue(ConnectionProblem.noReply(usb: true).detail.contains("Apple Devices"))
-    }
-
-    /// Each goodbye the PC can send leaves its own card. An error (the PC
-    /// stopped hearing this iPad, as after a Wi-Fi stall) must not say that
-    /// someone stopped the stream; the other reasons keep saying so.
-    func testEachGoodbyeFromThePCMapsToItsProblemAndText() {
+    /// Each goodbye the PC can send leaves its own problem. An error (the PC
+    /// stopped hearing this iPad, as after a Wi-Fi stall) must not be taken
+    /// for someone stopping the stream.
+    func testEachGoodbyeFromThePCMapsToItsProblem() {
         let reasons = (0...UInt8.max).compactMap(ByeReason.init(rawValue:))
-        XCTAssertEqual(reasons.count, 7, "a new goodbye reason needs its card here")
-        let userAction = "Someone clicked Stop on the PC, changed a setting that restarts the stream, or closed EternalMonitor. "
-            + "Try again when the PC says Ready for your iPad."
-        let expected: [ByeReason: (ConnectionProblem, String)] = [
-            .userDisconnect: (.pcEndedSession, userAction),
-            .superseded: (.pcEndedSession, userAction),
-            .appBackground: (.pcEndedSession, userAction),
-            .error: (.pcEndedSessionOnError,
-                     "The connection to your PC dropped, or the PC ran into a problem. Tap Try again to reconnect."),
-            .hostShuttingDown: (.pcUpdating(.reconnecting),
-                                "This \(DeviceNoun.current) reconnects when it's back. If it doesn't, check that EternalMonitor opened again on the PC, then try again."),
-            .hostSleeping: (.pcAsleep, "Wake the PC, then tap Try again."),
-            .hostPoweringOff: (.pcPoweringOff, "Tap Try again once the PC is on, someone has signed in, and EternalMonitor is open."),
+        XCTAssertEqual(reasons.count, 7, "a new goodbye reason needs its problem here")
+        let expected: [ByeReason: ConnectionProblem] = [
+            .userDisconnect: .pcEndedSession, .superseded: .pcEndedSession, .appBackground: .pcEndedSession,
+            .error: .pcEndedSessionOnError, .hostShuttingDown: .pcUpdating(.reconnecting),
+            .hostSleeping: .pcAsleep, .hostPoweringOff: .pcPoweringOff,
         ]
         for reason in reasons {
-            let problem = ConnectionProblem.pcGoodbye(reason)
-            XCTAssertEqual(problem, expected[reason]?.0, "\(reason)")
-            XCTAssertEqual(problem.detail, expected[reason]?.1, "\(reason)")
+            XCTAssertEqual(ConnectionProblem.pcGoodbye(reason), expected[reason], "\(reason)")
         }
-        let error = ConnectionProblem.pcEndedSessionOnError
-        // A PC that restarts by itself also says error: the title must be
-        // true for a restart as well as a fault, and never blame the PC's user.
-        XCTAssertEqual(error.title, "The connection to your PC ended")
-        XCTAssertEqual(ConnectionProblem.pcEndedSession.title, "Your PC ended the session")
-        XCTAssertFalse(error.detail.contains("Stop") || error.detail.contains("setting"), error.detail)
-        XCTAssertEqual(error.actions, [.retry])
-        XCTAssertTrue(error.canReport)
-        XCTAssertEqual(error.withoutReconnecting, error)
-        XCTAssertEqual(error.afterTheCycle, error)
-        // The PC going down is something that happened, not a fault to report.
-        for down: ConnectionProblem in [.pcAsleep, .pcPoweringOff] {
-            XCTAssertEqual(down.actions, [.retry], "\(down)")
-            XCTAssertFalse(down.canReport, "\(down)")
-            XCTAssertEqual(down.withoutReconnecting, down)
-            XCTAssertEqual(down.afterTheCycle, down)
+        for problem: ConnectionProblem in [.pcEndedSessionOnError, .pcAsleep, .pcPoweringOff] {
+            XCTAssertEqual(problem.withoutReconnecting, problem)
+            XCTAssertEqual(problem.afterTheCycle, problem)
         }
-        XCTAssertEqual(ConnectionProblem.pcAsleep.title, "Your PC went to sleep")
-        XCTAssertEqual(ConnectionProblem.pcPoweringOff.title, "Your PC is shutting down or signing out")
     }
 
     func testAnUpdateStaysTheReasonWhileThePCRestarts() {
@@ -343,48 +258,32 @@ final class ConnectionProblemTests: XCTestCase {
         XCTAssertEqual(ConnectionProblem.kept(nil, after: .pcBusy), .pcBusy)
         XCTAssertEqual(ConnectionProblem.kept(.usbFailed, after: .noReply(usb: false)), .usbFailed)
         XCTAssertEqual(ConnectionProblem.afterReconnecting(lastAttempt: .pcUpdating(.reconnecting)), .pcUpdating(.reconnecting))
-        XCTAssertEqual(ConnectionProblem.pcUpdating(.reconnecting).actions, [.retry])
     }
 
-    func testTheUpdateMessagePromisesOnlyWhatWillHappen() {
-        let reconnecting = ConnectionProblem.pcUpdating(.reconnecting)
-        XCTAssertTrue(reconnecting.detail.contains("reconnects when it's back"), reconnecting.detail)
+    func testAnUpdateSaysWhetherThisIPadStillReconnects() {
         // Auto-reconnect off: nothing reconnects by itself.
-        let manual = reconnecting.withoutReconnecting
-        XCTAssertEqual(manual, .pcUpdating(.manual))
-        XCTAssertFalse(manual.detail.contains("reconnects"), manual.detail)
-        XCTAssertTrue(manual.detail.contains("Try again") && manual.detail.contains("opened again"), manual.detail)
-        XCTAssertEqual(manual.actions, [.retry])
+        XCTAssertEqual(ConnectionProblem.pcUpdating(.reconnecting).withoutReconnecting, .pcUpdating(.manual))
         // Every attempt ran out.
-        let notBack = reconnecting.afterTheCycle
-        XCTAssertEqual(notBack, .pcUpdating(.notBack))
-        XCTAssertFalse(notBack.detail.contains("reconnects"), notBack.detail)
-        XCTAssertTrue(notBack.title.contains("hasn't come back"), notBack.title)
-        XCTAssertEqual(notBack.actions, [.retry])
+        XCTAssertEqual(ConnectionProblem.pcUpdating(.reconnecting).afterTheCycle, .pcUpdating(.notBack))
         // Other problems pass through both unchanged.
         XCTAssertEqual(ConnectionProblem.pcBusy.withoutReconnecting, .pcBusy)
         XCTAssertEqual(ConnectionProblem.reconnectFailed.afterTheCycle, .reconnectFailed)
         XCTAssertEqual(ConnectionProblem.lost(.pcStoppedResponding).withoutReconnecting, .lost(.pcStoppedResponding))
     }
 
-    func testUSBCardTextIsPlain() {
-        XCTAssertEqual(USBStatusText.describe("USB: off"), "Off. Turn on to connect with a cable.")
-        XCTAssertEqual(USBStatusText.describe("USB: connected to Studio PC"), "Connected to Studio PC over the cable.")
-        XCTAssertTrue(USBStatusText.describe("USB: waiting for a cable").contains("Apple Devices"))
-        XCTAssertTrue(USBStatusText.describe("USB: disconnected").contains("Connect USB"))
+    func testUSBStatusIsPlain() {
+        XCTAssertTrue(USBStatusText.describe("USB: connected to Studio PC").contains("Studio PC"))
         for status in ["USB: off", "USB: waiting for a cable", "USB: disconnected", "USB: connecting", "USB: unavailable", "USB: connected to PC"] {
             XCTAssertFalse(USBStatusText.describe(status).hasPrefix("USB:"), status)
         }
     }
 
     /// The PC's last session said it can't reach Apple's USB service: the
-    /// waiting card says why the cable won't connect. Other states don't
+    /// waiting status says why the cable won't connect. Other states don't
     /// change, and a cable session (which reaches it) clears the flag.
-    func testUSBCardSaysWhenThePCLacksAppleDevices() {
-        let waiting = USBStatusText.describe("USB: waiting for a cable", appleDevicesUnreachable: true)
-        XCTAssertEqual(waiting, "Last time this \(DeviceNoun.current) connected, your PC couldn't reach Apple Devices. If the cable doesn't connect, "
-            + "open Apple Devices on the PC, or install it from the Microsoft Store. Wi-Fi still works.")
-        XCTAssertNotEqual(waiting, USBStatusText.describe("USB: waiting for a cable"))
+    func testUSBStatusSaysWhenThePCLacksAppleDevices() {
+        XCTAssertNotEqual(USBStatusText.describe("USB: waiting for a cable", appleDevicesUnreachable: true),
+                          USBStatusText.describe("USB: waiting for a cable"))
         for status in ["USB: off", "USB: disconnected", "USB: connecting", "USB: unavailable", "USB: connected to PC"] {
             XCTAssertEqual(USBStatusText.describe(status, appleDevicesUnreachable: true), USBStatusText.describe(status), status)
         }

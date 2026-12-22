@@ -54,27 +54,42 @@ final class FeedbackTests: XCTestCase {
     }
 
     func testAProblemCardNamesItsProblem() {
-        let body = Feedback.body(.problem(ConnectionProblem.noReply(usb: false).title), context)
+        let body = Feedback.body(.problem("Your PC didn't answer"), context)
         XCTAssertTrue(body.contains("--\nProblem: Your PC didn't answer\nApp:"), body)
     }
 
-    func testReportThisProblemOnlyShowsForFailures() {
-        let informational: [ConnectionProblem] = [
-            .reconnecting(attempt: 1, of: 3), .pcUpdating(.reconnecting), .pcUpdating(.manual),
-            .lost(.cableUnplugged), .lost(.usbTurnedOff), .pcBusy, .pairingCodeAsAddress,
-        ]
-        for problem in informational {
-            XCTAssertFalse(problem.canReport, problem.title)
-        }
-        let failures: [ConnectionProblem] = [
-            .noReply(usb: false), .noReply(usb: true), .noPicture, .receiverNotReady, .badAddress("pc"),
-            .routerAddress, .noNetwork, .wifiOff, .localNetworkBlocked, .couldNotConnect, .usbFailed,
-            .lost(.pcStoppedResponding), .reconnectFailed, .pcEndedSession, .pcEndedSessionOnError,
-            .pcUpdating(.notBack),
-        ]
-        for problem in failures {
-            XCTAssertTrue(problem.canReport, problem.title)
-        }
+    func testTheAnswersFromGetHelpGoFirst() {
+        let answers = Feedback.Answers(goal: "Draw with the pencil", comment: " It lags behind my hand. \n")
+        let body = Feedback.body(.general, context, answers: answers)
+        XCTAssertTrue(body.hasPrefix("It lags behind my hand.\n"), body)
+        XCTAssertTrue(body.contains("--\nTrying to: Draw with the pencil\n"), body)
+        XCTAssertFalse(Feedback.body(.general, context).contains("Trying to:"))
+    }
+
+    /// What people read before sending is what goes.
+    func testThePreviewIsTheWholeMessage() {
+        var request = FeedbackRequest(kind: .problem("Your PC didn't answer"), context: context,
+                                      answers: .init(goal: "Mirror my PC", comment: "Black screen"), route: .mail,
+                                      attachment: Data("the report".utf8))
+        XCTAssertEqual(request.preview, """
+            \(Feedback.attachmentNotice)
+            Black screen
+
+
+            --
+            Trying to: Mirror my PC
+            Problem: Your PC didn't answer
+            App: EternalMonitor 0.3.2 (7) for iPad
+            iPadOS: 26.2
+            iPad: iPad16,3
+            PC app: EternalMonitor 0.3.2
+            Connection: USB
+
+            the report
+            """)
+        // With names left out, nothing says they are in it.
+        request.leavesOutNames = true
+        XCTAssertFalse(request.mailBody.contains(Feedback.attachmentNotice))
     }
 
     func testMailSaysTheDiagnosticsAreAttachedAndHowToRemoveThem() {
@@ -119,7 +134,7 @@ final class FeedbackTests: XCTestCase {
         let mail = await FeedbackRequest.make(.problem("Lost the connection to your PC"), context: context, canSendMail: true)
         XCTAssertEqual(mail.route, .mail)
         let report = String(decoding: mail.attachment ?? Data(), as: UTF8.self)
-        XCTAssertTrue(report.hasPrefix("EternalMonitor iPad support report"), report)
+        XCTAssertTrue(report.hasPrefix("EternalMonitor \(DeviceNoun.current) support report"), report)
         // Report this problem and the one-time card both open Mail with the
         // report attached, and both say so at the top of the email.
         XCTAssertTrue(mail.mailBody.hasPrefix(Feedback.attachmentNotice), mail.mailBody)

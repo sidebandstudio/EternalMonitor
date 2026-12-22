@@ -34,7 +34,7 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SetupTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
@@ -85,7 +85,7 @@ PYSETTINGS
     HOST_PID=$!
     fi
     if [ "$NEED_USB" = 1 ]; then
-    python3 "$ROOT/scripts/usb_proxy.py" --control-port 19874 > "$ROOT/build/ios-usb-proxy-$STAMP.log" 2>&1 &
+    python3 "$ROOT/scripts/usb_proxy.py" --control-port 19874 --target 19879 > "$ROOT/build/ios-usb-proxy-$STAMP.log" 2>&1 &
     USB_PROXY_PID=$!
     APPDATA="$ROOT/build/ui-usb-state" ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
         ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \

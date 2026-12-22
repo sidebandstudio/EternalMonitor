@@ -67,12 +67,26 @@ final class StreamLifecycleTests: UITestCase {
         disconnect(app)
     }
 
+    /// Quit in the middle of a stream: opening the app again puts the
+    /// picture back without a tap. After Disconnect it doesn't.
+    func testOpeningTheAppAgainReturnsToThePC() {
+        let app = launch()
+        app.launchEnvironment["EM_AUTOCONNECT"] = nil
+        launchCleanly(app, returning: true)
+        waitForSignal("On air", app: app, timeout: 20)
+        capture("returned", app: app)
+        disconnect(app)
+        launchCleanly(app, returning: true)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["display.disconnect"].waitForExistence(timeout: 3), "Disconnect stays disconnected")
+    }
+
     private func readHostLog() -> String { (try? String(contentsOf: hostLog, encoding: .utf8)) ?? "" }
 
     /// The signal pill is part of the HUD, which hides itself after five
     /// seconds, so the stream can be on air with the pill gone. Read one
     /// accessibility snapshot per check, and once the display is up (the
-    /// connect screen's settings button is gone) with the pill off screen,
+    /// connect screens' title is gone) with the pill off screen,
     /// reveal the HUD, at most every two seconds so a reveal that is still
     /// animating in isn't toggled off again.
     private func waitForSignal(_ label: String, app: XCUIApplication, timeout: TimeInterval, revealing: Bool = true,
@@ -83,7 +97,7 @@ final class StreamLifecycleTests: UITestCase {
             if let tree = try? app.snapshot() {
                 if let signal = Self.find("display.signal", in: tree), Self.onScreen(signal) {
                     if signal.label == label { return }
-                } else if revealing, Self.find("settings.button", in: tree) == nil, Date().timeIntervalSince(revealed) > 2 {
+                } else if revealing, Self.find("connect.title", in: tree) == nil, Date().timeIntervalSince(revealed) > 2 {
                     app.revealHUD(.tap)
                     revealed = Date()
                 }
@@ -108,7 +122,7 @@ final class StreamLifecycleTests: UITestCase {
     private func disconnect(_ app: XCUIApplication) {
         // The HUD can hide between a check and the tap (CI: checked at
         // 25.03 s, gone by the tap at 25.09 s).
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"])
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
         app.terminate()
     }
 

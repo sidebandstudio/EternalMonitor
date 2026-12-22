@@ -287,12 +287,9 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(VersionMismatch.classify(hostProtocol: 2, iPadMin: 2, iPadMax: 2))
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 3, iPadMin: 2, iPadMax: 2), .iPadOlder)
         XCTAssertEqual(VersionMismatch.classify(hostProtocol: 2, iPadMin: 3, iPadMax: 4), .pcOlder)
-        XCTAssertTrue(VersionMismatch.iPadOlder.opensIPadUpdate)
-        XCTAssertFalse(VersionMismatch.pcOlder.opensIPadUpdate)
-        XCTAssertFalse(VersionMismatch.pcLegacy.opensIPadUpdate)
-        XCTAssertTrue(VersionMismatch.iPadOlder.message.contains("Update the \(DeviceNoun.current) app: open TestFlight"))
-        XCTAssertTrue(VersionMismatch.pcOlder.message.contains("click Update now on the PC"))
-        XCTAssertTrue(VersionMismatch.pcLegacy.message.contains("eternalmonitor.dev"))
+        // The PC's screen has an Update now only since 0.2.
+        XCTAssertTrue(Trouble(VersionMismatch.pcOlder).detail.english.contains("Update now"))
+        XCTAssertFalse(Trouble(VersionMismatch.pcLegacy).detail.english.contains("Update now"))
     }
 
     /// Apple turns away store builds that mention TestFlight.
@@ -303,9 +300,8 @@ final class UpdateCheckerTests: XCTestCase {
         }
         XCTAssertEqual(Distribution.current, .testFlight, "test builds stay TestFlight")
         for mismatch in [VersionMismatch.iPadOlder, .pcOlder, .pcLegacy] {
-            XCTAssertFalse(mismatch.message(for: .appStore).contains("TestFlight"), "\(mismatch)")
+            XCTAssertFalse(Trouble(mismatch).detail.english.contains("TestFlight"), "\(mismatch)")
         }
-        XCTAssertTrue(VersionMismatch.iPadOlder.message(for: .appStore).contains("open the App Store and tap Update"))
     }
 
     /// The manifest's iPad entry is a TestFlight build. An App Store build

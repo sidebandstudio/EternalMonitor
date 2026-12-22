@@ -185,7 +185,7 @@ struct TabletView: View {
             Text(connection.signalLost ? L("Reconnecting to your PC…") : L("Waiting for a display"))
                 .font(.app(20, .semibold))
             Text(connection.signalLost ? L("Input is paused until the connection returns.")
-                 : L("On your PC, open Stream and choose a connected display under Map to."))
+                 : L("In EternalMonitor on the PC, choose a connected display under Map to."))
                 .font(.app(15))
                 .foregroundStyle(Theme.textMuted)
         }
@@ -212,7 +212,7 @@ struct TabletView: View {
                     .accessibilityIdentifier("tablet.moveOnly")
                 Text(moveOnly ? L("The pointer moves without clicking. Use your keyboard or mouse to click.")
                      : tool == .finger ? L("Touch to click. Drag to draw or move the pointer.")
-                     : connection.sessionHasPen ? DeviceNoun.worded(L("Rest your hand on the iPad. Only Apple Pencil controls the PC."))
+                     : connection.sessionHasPen ? L("Rest your hand on the iPad. Only Apple Pencil controls the PC.")
                      : L("This PC accepts Apple Pencil as a mouse. Pressure and tilt are unavailable."))
                     .font(.app(14))
                     .foregroundStyle(Theme.textMuted)

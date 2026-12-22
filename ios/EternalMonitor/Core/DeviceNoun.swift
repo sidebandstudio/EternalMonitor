@@ -9,14 +9,16 @@ enum DeviceNoun {
     static var isPhone: Bool { current == "iPhone" }
     static let system = isPhone ? "iOS" : "iPadOS"
 
-    /// A translated text for this device. The catalog holds the iPad's, and
-    /// no language translates "iPad" or "iPadOS". Korean's particle follows
-    /// the word's last sound, so it changes with it.
+    /// A translated text for this device; `L` applies it. The catalog holds
+    /// the iPad's, and no language translates "iPad" or "iPadOS". Korean's
+    /// particles follow the word's last sound, so they change with it.
     static func worded(_ text: String, phone: Bool = isPhone) -> String {
         guard phone else { return text }
-        return text.replacingOccurrences(of: "iPadOS", with: "iOS")
-            .replacingOccurrences(of: "iPad를", with: "iPhone을")
-            .replacingOccurrences(of: "iPad", with: "iPhone")
+        var text = text.replacingOccurrences(of: "iPadOS", with: "iOS")
+        for (after, instead) in [("를", "을"), ("가", "이"), ("는", "은"), ("와", "과"), ("로", "으로")] {
+            text = text.replacingOccurrences(of: "iPad" + after, with: "iPhone" + instead)
+        }
+        return text.replacingOccurrences(of: "iPad", with: "iPhone")
     }
 
     /// From the hardware identifier, such as iPhone14,4, which any thread can

@@ -5,8 +5,14 @@ import UIKit
 /// TestFlight app is missing (it then offers to install TestFlight).
 @MainActor
 enum TestFlightLink {
+    /// What to open for `app`. The invite is the public app's, so a test app
+    /// gets TestFlight itself, where its own builds are.
+    nonisolated static func page(for app: InstalledApp, invite: URL) -> URL {
+        app.receivesPublicUpdates ? invite : URL(string: "https://testflight.apple.com")!
+    }
+
     static func open() {
-        let join = UpdateChecker.shared.joinURL
+        let join = page(for: .current, invite: UpdateChecker.shared.joinURL)
         var components = URLComponents(url: join, resolvingAgainstBaseURL: false)
         components?.scheme = "itms-beta"
         guard let app = components?.url else {
@@ -240,22 +246,14 @@ struct UpdateSettingsSection: View {
     }
 }
 
-/// The button under a version-mismatch error, on the side that can act. A
-/// test app has no button: the link opens the public app.
-struct VersionMismatchAction: View {
-    let mismatch: VersionMismatch?
+/// Where this app is updated.
+@MainActor
+enum IPadUpdate {
+    static var title: String {
+        Distribution.current == .appStore ? L("Open the App Store") : L("Open TestFlight")
+    }
 
-    var body: some View {
-        if mismatch?.opensIPadUpdate == true && InstalledApp.current.receivesPublicUpdates {
-            if Distribution.current == .appStore {
-                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: { Text(verbatim: "Open App Store") }
-                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                    .accessibilityIdentifier("mismatch.openAppStore")
-            } else {
-                Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
-                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                    .accessibilityIdentifier("mismatch.openTestFlight")
-            }
-        }
+    static func open() {
+        if Distribution.current == .appStore { UIApplication.shared.open(Distribution.appStoreURL) } else { TestFlightLink.open() }
     }
 }

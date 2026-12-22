@@ -33,46 +33,40 @@ final class DuoWordingTests: XCTestCase {
         XCTAssertTrue(Feedback.body(.general, mini).contains("\niOS: 26.2\niPhone: iPhone14,4\n"))
     }
 
-    /// Every language's text about this iPad becomes one about this iPhone,
-    /// and an iPad shows its catalog's text untouched.
+    /// In every language, every text that names this device says iPhone on
+    /// an iPhone, and an iPad shows its catalog's text untouched.
     func testTranslatedTextsNameTheDevice() throws {
-        let keys = ["Pair iPad", "Use this iPad as a second screen for your Windows PC.",
-                    "Plug this iPad into your PC. Keep Apple Devices open on the PC.",
-                    "Rest your hand on the iPad. Only Apple Pencil controls the PC.",
-                    "Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect.",
-                    "EternalMonitor finds your PC and receives its screen over your local network. iPadOS asks for permission next: tap Allow."]
         for language in AppLanguage.allCases {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "Localizable", withExtension: "strings",
                                                     subdirectory: nil, localization: language.rawValue))
             let table = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
-            for key in keys {
-                let text = try XCTUnwrap(table[key], "\(language.rawValue): \(key)")
+            let naming = table.values.filter { $0.contains("iPad") }
+            XCTAssertGreaterThan(naming.count, 10, language.rawValue)
+            for text in naming {
                 let phone = DeviceNoun.worded(text, phone: true)
                 XCTAssertFalse(phone.contains("iPad"), phone)
+                XCTAssertTrue(phone.contains("iPhone") || phone.contains("iOS"), phone)
                 XCTAssertEqual(DeviceNoun.worded(text, phone: false), text)
-                if text.contains("iPad") { XCTAssertTrue(phone.contains("iPhone") || phone.contains("iOS"), phone) }
-            }
-            // Korean's object particle follows the word it is on.
-            if language == .ko {
-                XCTAssertEqual(DeviceNoun.worded(try XCTUnwrap(table[keys[1]]), phone: true),
-                               "이 iPhone을 Windows PC의 두 번째 화면으로 사용하세요.")
+                // Korean's particles follow the sound the word ends with.
+                XCTAssertNil(phone.range(of: "iPhone(를|가|는|와|로)", options: .regularExpression), phone)
             }
         }
+        XCTAssertEqual(DeviceNoun.worded("이 iPad를 PC에 연결하세요", phone: true), "이 iPhone을 PC에 연결하세요")
+        XCTAssertEqual(DeviceNoun.worded("이 iPad는 온라인 상태입니다", phone: true), "이 iPhone은 온라인 상태입니다")
     }
 
-    func testMessagesUseThisDevicesName() {
+    func testScreensAndReportsUseThisDevicesName() async {
         let noun = DeviceNoun.current
-        XCTAssertEqual(ConnectionProblem.noNetwork.title, "This \(noun) isn't connected to a network")
-        XCTAssertEqual(ConnectionProblem.receiverNotReady.detail, "Close EternalMonitor on this \(noun) and open it again.")
-        XCTAssertEqual(USBStatusText.describe("USB: waiting for a cable"),
-                       "Plug this \(noun) into your PC. Keep Apple Devices open on the PC.")
-        XCTAssertEqual(VersionMismatch.iPadOlder.message,
-                       "This \(noun) app is older than EternalMonitor on your PC, so they can't connect. "
-                       + "Update the \(noun) app: open TestFlight and tap Update.")
+        LanguageStore.shared.choice = .en
+        defer { LanguageStore.shared.choice = nil }
+        XCTAssertEqual(Trouble(.wifiOff).title.text, "This \(noun) isn't on Wi-Fi")
+        // What a report says about the problem.
+        XCTAssertEqual(Trouble(.receiverNotReady).title.english, "Something went wrong on this \(noun)")
+        XCTAssertEqual(ConnectionHelp.mobileData.evidence, "The \(noun) uses mobile data. The address is one of a home network.")
         // The PC's own words, which say iPad, are quoted as they are.
-        XCTAssertTrue(ConnectionProblem.noReply(usb: false).detail.contains("says Ready for your iPad,"))
-        XCTAssertEqual(ConnectionProblem.pcBusy.detail, DeviceNoun.isPhone
-            ? "Disconnect the other device first, then try again."
-            : "Disconnect the other iPad first, then try again.")
+        XCTAssertEqual(L("EternalMonitor should say \"Ready for your iPad\"", quotesPC: true),
+                       "EternalMonitor should say \"Ready for your iPad\"")
+        let report = await SupportDiagnostics.shared.report()
+        XCTAssertTrue(report.hasPrefix("EternalMonitor \(noun) support report"), String(report.prefix(60)))
     }
 }

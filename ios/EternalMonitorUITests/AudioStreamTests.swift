@@ -37,7 +37,7 @@ final class AudioStreamTests: UITestCase {
         let picture = app.buttons["display.pictureFit"]
         waitForControl(app, picture, matching: NSPredicate(format: "label == %@", "Fill the screen"),
                        picture.debugDescription)
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"])
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
         app.terminate()
     }
 

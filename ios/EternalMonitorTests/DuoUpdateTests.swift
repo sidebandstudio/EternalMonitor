@@ -34,24 +34,12 @@ final class DuoUpdateTests: XCTestCase {
         XCTAssertNil(UpdateChecker(defaults: defaults, source: .disabled, installed: test).available)
     }
 
-    /// The test app is never told to update the public app. The PC's side
-    /// reads the same in both.
-    func testTheTestAppsVersionMismatchNamesItsOwnBuild() {
-        let noun = DeviceNoun.current
-        let older = VersionMismatch.iPadOlder
-        XCTAssertEqual(older.message(for: .testFlight, publicApp: false),
-                       "This \(noun) app is older than EternalMonitor on your PC, so they can't connect. "
-                       + "Install the newest build of this test app from TestFlight.")
-        XCTAssertFalse(older.message(for: .testFlight, publicApp: false).contains("tap Update"))
-        XCTAssertEqual(older.message(for: .testFlight, publicApp: true),
-                       "This \(noun) app is older than EternalMonitor on your PC, so they can't connect. "
-                       + "Update the \(noun) app: open TestFlight and tap Update.")
-        // This test bundle runs inside the public app.
-        XCTAssertEqual(older.message, older.message(for: .testFlight, publicApp: true))
-        for pc in [VersionMismatch.pcOlder, .pcLegacy] {
-            XCTAssertEqual(pc.message(for: .testFlight, publicApp: false), pc.message(for: .testFlight, publicApp: true))
-            XCTAssertEqual(pc.message, pc.message(for: .testFlight, publicApp: true))
-        }
+    /// The test app is never sent to the public app's TestFlight page.
+    func testTheTestAppOpensTestFlightAndNotThePublicInvite() throws {
+        let invite = try XCTUnwrap(URL(string: "https://testflight.apple.com/join/ppc9QfXc"))
+        let test = InstalledApp(version: "0.4.0", build: 7, bundleID: "com.eternal.monitor.duo")
+        XCTAssertFalse(TestFlightLink.page(for: test, invite: invite).path.contains("join"))
+        XCTAssertEqual(TestFlightLink.page(for: InstalledApp(version: "0.4.0", build: 7), invite: invite), invite)
     }
 
     func testThePublicAppStillOffersTheUpdate() {
