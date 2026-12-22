@@ -44,6 +44,8 @@ use crate::arrangement::{NotMoved, Screen};
 use crate::control::{CaptureTarget, SharedControl, VddStatus};
 use crate::gpu_preference::AdapterId;
 #[cfg(any(windows, test, debug_assertions))]
+use crate::refresh_rates::Monitor;
+#[cfg(any(windows, test, debug_assertions))]
 use crate::supervisor::Publisher;
 use crate::vdd::TaskFailure;
 pub(crate) use memory::PANEL_LOST;
@@ -1948,6 +1950,12 @@ fn finish_saving_within(shared: &SharedControl, wait: Duration) -> bool {
     {
         warn!("Could not save which side the iPad stands on — quitting without it");
     }
+    if !shared
+        .refresh_rates
+        .flush(wait.min(crate::vdd_settings::RECORD_RETRY))
+    {
+        warn!("Could not save the monitors' refresh rates — quitting without them");
+    }
     let cursor = shared.vdd_cursor.lock().saver.clone();
     if !cursor.flush(wait.min(crate::vdd_settings::RECORD_RETRY)) {
         warn!("Could not keep the virtual display's pointer record — quitting without it");
@@ -2122,6 +2130,14 @@ pub(crate) trait Driver {
     fn move_to(&self, _side: Side) -> Result<Vec<Screen>, NotMoved> {
         Err(NotMoved::NotExtended)
     }
+    /// The PC's monitors with their refresh rates, read just before the
+    /// Enable. `None` when Windows can't say.
+    fn monitors(&self) -> Option<Vec<Monitor>> {
+        None
+    }
+    /// The display attached: give the PC's monitors the refresh rates they
+    /// had in `before` ([`crate::refresh_rates::put_back`]).
+    fn keep_refresh_rates(&self, _before: &[Monitor]) {}
     /// After an Enable that worked: whether Windows put the desktop on the
     /// display alone, so it will not attach beside the PC's screens. The
     /// display guard has already tried to bring them back, unless the
@@ -2396,6 +2412,8 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         Some(VddProblem::NotExtended) => timeout.max(EXTEND_TIMEOUT),
         _ => timeout,
     };
+    // On already, it has changed them.
+    let monitors = (!was_on).then(|| driver.monitors()).flatten();
     let Some(enabled) = enable(shared, driver) else {
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
@@ -2509,6 +2527,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             let chosen = driver.settle(chosen, wanted);
             super::note_settled_for(shared, wanted);
             stand_as_before(shared, driver);
+            if let Some(monitors) = monitors.filter(|_| selected()) {
+                driver.keep_refresh_rates(&monitors);
+            }
             let (device, width, height) = (chosen.device_name.clone(), chosen.width, chosen.height);
             live_since(shared, &chosen);
             if note_attached_if_selected(shared, chosen.device_name.clone()) {
@@ -3268,6 +3289,15 @@ impl Driver for WindowsDriver<'_> {
         crate::arrangement::move_to(&mut crate::arrangement::Windows, side)
     }
 
+    fn monitors(&self) -> Option<Vec<Monitor>> {
+        crate::refresh_rates::read_now()
+    }
+
+    fn keep_refresh_rates(&self, before: &[Monitor]) {
+        let rates = &self.shared.refresh_rates;
+        crate::refresh_rates::put_back(&mut crate::refresh_rates::Windows, rates, before);
+    }
+
     fn device(&self) -> Option<DeviceState> {
         crate::vdd_device::query_confirmed()
     }
@@ -3475,6 +3505,10 @@ mod tests {
         /// It still runs with an earlier version's list, which has every
         /// size one way up only, until it is turned on again.
         old_list: Cell<bool>,
+        /// When the PC's monitors were read, and given their refresh rates
+        /// back: after so many calls.
+        monitors_read: RefCell<Vec<usize>>,
+        rates_kept: RefCell<Vec<usize>>,
         /// The sizes settles set: only those that changed the display.
         sets: RefCell<Vec<(u32, u32)>>,
         /// Runs once, at the next listing: what happens elsewhere while the
@@ -3515,6 +3549,8 @@ mod tests {
                 settle_to: None,
                 size: Cell::new(None),
                 old_list: Cell::new(false),
+                monitors_read: RefCell::new(Vec::new()),
+                rates_kept: RefCell::new(Vec::new()),
                 sets: RefCell::new(Vec::new()),
                 on_outputs: Cell::new(None),
                 stalled_mark: None,
@@ -3649,6 +3685,17 @@ mod tests {
 
         fn offers(&self, display: &OutputInfo, mode: VddMode) -> bool {
             !self.old_list.get() || mode.upright() == (display.height > display.width)
+        }
+
+        fn monitors(&self) -> Option<Vec<Monitor>> {
+            let calls = self.calls.borrow().len();
+            self.monitors_read.borrow_mut().push(calls);
+            Some(Vec::new())
+        }
+
+        fn keep_refresh_rates(&self, _before: &[Monitor]) {
+            let calls = self.calls.borrow().len();
+            self.rates_kept.borrow_mut().push(calls);
         }
 
         fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {
@@ -5873,6 +5920,10 @@ mod tests {
         connect_and_attach(&shared, &driver);
         assert_streams(&shared, &driver, "virtual");
         assert_eq!(driver.calls(), [Call::Disable, Call::Disable]);
+        assert!(
+            driver.monitors_read.borrow().is_empty(),
+            "it never went off"
+        );
     }
 
     #[test]
@@ -6199,6 +6250,41 @@ mod tests {
         assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
         assert!(!settle_queued(&shared));
         (shared, driver)
+    }
+
+    /// The PC's monitors are read just before the display is turned on, and
+    /// have their refresh rates back once it stands, before it is shown. Not
+    /// again until it is turned on again: a rate changed meanwhile stays.
+    #[test]
+    fn the_pcs_monitors_have_their_rates_back_once_per_start() {
+        let on_sleep = |_| {};
+        let shared = second_screen_selected();
+        shared.desk.ask(Side::Left);
+        shared.desk.done(Some(1), Side::Left, &Ok(Vec::new()));
+        connect_ipad(&shared, 1, (1488, 2266));
+        prepare_for_connected(&shared);
+        let driver = FakeDriver::new(secs(3.0), Some(secs(0.5)), &on_sleep);
+        attach(&shared, &driver, ATTACH_TIMEOUT);
+        shared.second_screen.lock().attaching = false;
+        let start = [
+            Call::Prepare,
+            Call::Enable,
+            Call::Settle,
+            Call::MoveTo(Side::Left),
+        ];
+        assert_eq!(driver.calls(), start);
+        assert_eq!(*driver.monitors_read.borrow(), [1]);
+        assert_eq!(*driver.rates_kept.borrow(), [4]);
+
+        turn(&shared, &driver, Orientation::Portrait);
+        check_kept(&shared, &driver, ATTACH_TIMEOUT);
+        assert_eq!(*driver.rates_kept.borrow(), [4]);
+
+        driver.old_list.set(true);
+        let calls = turn(&shared, &driver, Orientation::Landscape);
+        assert!(calls.contains(&Call::Enable), "{calls:?}");
+        assert_eq!(driver.monitors_read.borrow().len(), 2);
+        assert_eq!(driver.rates_kept.borrow().len(), 2);
     }
 
     /// An iPad the user never moved stays where Windows has it. Once moved,

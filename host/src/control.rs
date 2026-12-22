@@ -109,6 +109,8 @@ pub struct SharedControl {
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
     /// The PC's screens and the side the iPad stands on, for the home page.
     pub desk: Arc<crate::arrangement::Desk>,
+    /// The refresh rates the PC's monitors keep with the second screen on.
+    pub refresh_rates: Arc<crate::refresh_rates::Rates>,
     /// Second screen timing across pipeline restarts: the pending switch onto
     /// it, the grace period after its viewer left, the last driver change.
     pub(crate) second_screen: Arc<Mutex<crate::capture::second_screen::State>>,
@@ -264,6 +266,7 @@ impl SharedControl {
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
             desk: Arc::default(),
+            refresh_rates: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
             hb_capture_loop_ms: Arc::new(AtomicU64::new(0)),
             hb_capture_frame_ms: Arc::new(AtomicU64::new(0)),

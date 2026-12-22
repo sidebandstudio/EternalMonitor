@@ -29,6 +29,7 @@ pub mod network;
 pub mod pairing;
 pub mod pipeline;
 pub mod power;
+pub mod refresh_rates;
 pub mod relaunch;
 pub mod remote_config;
 pub mod settings;

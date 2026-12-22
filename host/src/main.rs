@@ -232,6 +232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
         );
         shared.desk.open(&dir);
+        shared.refresh_rates.open(&dir);
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
