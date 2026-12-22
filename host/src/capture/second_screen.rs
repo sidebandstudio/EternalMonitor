@@ -1948,6 +1948,10 @@ fn finish_saving_within(shared: &SharedControl, wait: Duration) -> bool {
     {
         warn!("Could not save which side the iPad stands on — quitting without it");
     }
+    let cursor = shared.vdd_cursor.lock().saver.clone();
+    if !cursor.flush(wait.min(crate::vdd_settings::RECORD_RETRY)) {
+        warn!("Could not keep the virtual display's pointer record — quitting without it");
+    }
     let Some(saver) = shared.second_screen.lock().memory.saver() else {
         return true;
     };
@@ -3130,11 +3134,8 @@ impl WindowsDriver<'_> {
             ?after,
             "The virtual display's driver after the Enable"
         );
-        let (Some(record), Some(path)) = (record, super::cursor_record_path()) else {
-            return;
-        };
-        if let Err(error) = crate::vdd_settings::save_record(&path, &record) {
-            warn!(%error, "Could not keep the virtual display's pointer record");
+        if let Some(record) = record {
+            self.shared.vdd_cursor.lock().note(record);
         }
     }
 }

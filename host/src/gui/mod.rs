@@ -884,6 +884,12 @@ impl AnalyzerApp {
         } else {
             self.persist_settings();
         }
+        self.apply_display(running);
+    }
+
+    /// The stream shows what was chosen, on the home page or in Settings, at
+    /// once, if it is on.
+    fn apply_display(&mut self, running: bool) {
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
