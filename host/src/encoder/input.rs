@@ -132,7 +132,7 @@ fn with_one_thread_fallback(
 /// Threads one conversion is split across: half the logical processors, at
 /// most four. A 2732x2048 frame takes about 14 ms on one thread of a desktop
 /// CPU, most of a 60 fps frame's 16.7 ms.
-pub(super) fn scaler_threads() -> usize {
+pub(crate) fn scaler_threads() -> usize {
     threads_for(std::thread::available_parallelism().map_or(1, |count| count.get()))
 }
 

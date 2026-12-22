@@ -73,10 +73,17 @@ pub struct PipelineStats {
     pub pointer_states_sent: u64,
     pub pointer_shapes_sent: u64,
     pub usb_service_reachable: bool,
+    /// What is on the cables. While Apple's service answers, `usb_devices`
+    /// counts the iPhones and iPads it lists, which the PC can reach, and
+    /// `usb_cabled_devices` is 0. While it doesn't, `usb_devices` is 0 and
+    /// `usb_cabled_devices` counts those Windows sees, which the PC can't
+    /// reach. `usb_ipads` counts the ones of either that are certainly
+    /// iPads: the others may be iPhones that only charge.
     pub usb_devices: usize,
-    pub usb_link_state: String,
-    /// iPads on the cable while Apple's device service is unreachable.
     pub usb_cabled_devices: usize,
+    pub usb_ipads: usize,
+    pub usb_link_state: String,
+
     pub apple_devices_installed: bool,
     pub usb_frames_dropped: u64,
     pub target_addr: String,
@@ -149,6 +156,7 @@ impl PipelineStats {
             usb_devices: 0,
             usb_link_state: "Checking Apple device service".into(),
             usb_cabled_devices: 0,
+            usb_ipads: 0,
             apple_devices_installed: false,
             usb_frames_dropped: 0,
             target_addr: String::new(),

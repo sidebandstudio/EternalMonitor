@@ -209,12 +209,33 @@ pub fn sizes(modes: &[VddMode]) -> Vec<(u32, u32)> {
     sizes
 }
 
+/// The three text sizes among the `offered` second screen sizes: the
+/// iPad's own, with the most room, then Normal and Bigger text, about three
+/// quarters and half as wide in the same shape. None when it offers fewer.
+pub fn text_sizes(offered: &[(u32, u32)]) -> Option<[(u32, u32); 3]> {
+    let own = *offered.first()?;
+    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+    let nearest = |part: f64| {
+        let off = |size: (u32, u32)| (f64::from(size.0) / f64::from(own.0) - part).abs();
+        offered
+            .iter()
+            .copied()
+            .filter(|size| (shape(*size) / shape(own) - 1.0).abs() < 0.01)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+    };
+    let sizes = [own, nearest(0.75)?, nearest(0.5)?];
+    (sizes[0] != sizes[1] && sizes[1] != sizes[2] && sizes[0] != sizes[2]).then_some(sizes)
+}
+
 /// The mode to ask the second screen for among a client's `modes`: the
-/// size chosen for that iPad while the list still offers it, at the
-/// panel's refresh rate; otherwise the panel's own mode.
+/// size chosen for that iPad while the list still offers it, either way up,
+/// at the panel's refresh rate; otherwise the panel's own mode.
 pub fn requested_mode(modes: &[VddMode], chosen: Option<(u32, u32)>) -> Option<VddMode> {
     chosen
-        .and_then(|size| modes.iter().find(|m| (m.width, m.height) == size))
+        .and_then(|(width, height)| {
+            let find = |size| modes.iter().find(|m| (m.width, m.height) == size);
+            find((width, height)).or_else(|| find((height, width)))
+        })
         .or(modes.first())
         .copied()
 }
@@ -270,9 +291,9 @@ struct SavedSize {
 }
 
 /// The second screen's size chosen in the app for each iPad, by the id it
-/// sends when it connects, where that isn't the iPad's own size. Always one
-/// of the sizes offered for that iPad when it was chosen; one its list no
-/// longer offers falls back to the iPad's own ([`requested_mode`]).
+/// sends when it connects, where that isn't the size it starts at. Always
+/// one of the sizes offered for that iPad when it was chosen; one its list
+/// no longer offers falls back to the iPad's own ([`requested_mode`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ResolutionChoices(std::collections::BTreeMap<u64, Size>);
@@ -302,22 +323,6 @@ impl ResolutionChoices {
     pub fn chosen(&self, device: u64) -> Option<(u32, u32)> {
         self.0.get(&device).map(|size| (size.width, size.height))
     }
-
-    /// Chosen in the app for the iPad `device` among its `modes`. Its own
-    /// size forgets the choice; a size not listed, the size already chosen,
-    /// or an iPad that sent no id changes nothing. Whether anything changed.
-    pub fn choose(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
-        let offered = sizes(modes);
-        if device == 0 || !offered.contains(&size) || self.chosen(device) == Some(size) {
-            return false;
-        }
-        if offered.first() == Some(&size) {
-            return self.0.remove(&device).is_some();
-        }
-        let (width, height) = size;
-        self.0.insert(device, Size { width, height });
-        true
-    }
 }
 
 /// [`ResolutionChoices`], the file they are kept in, if any, and the
@@ -325,6 +330,9 @@ impl ResolutionChoices {
 #[derive(Debug, Default)]
 pub struct ResolutionMemory {
     pub choices: ResolutionChoices,
+    /// An iPad with no choice starts at Normal text ([`text_sizes`]), not at
+    /// its own size (`settings::SettingsFile::new_ipads_normal_text`).
+    pub normal_text: bool,
     pub path: Option<std::path::PathBuf>,
     pub saver: std::sync::Arc<RecordSaver>,
 }
@@ -334,8 +342,42 @@ impl ResolutionMemory {
         Self {
             choices: ResolutionChoices::load(&path),
             path: Some(path),
-            saver: Default::default(),
+            ..Default::default()
         }
+    }
+
+    /// The size for the iPad `device` among its `modes`: the one chosen, or
+    /// the one it starts at. None for its own.
+    pub fn size_for(&self, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
+        let chosen = self.choices.chosen(device);
+        chosen.or_else(|| self.starts_at(device, modes))
+    }
+
+    /// An iPad that sent no id can't have a choice kept, so it always gets
+    /// its own size.
+    fn starts_at(&self, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
+        if !self.normal_text || device == 0 {
+            return None;
+        }
+        text_sizes(&sizes(modes)).map(|[_, normal, _]| normal)
+    }
+
+    /// Chosen in the app for the iPad `device` among its `modes`. The size
+    /// it starts at forgets the choice; a size not listed, the size already
+    /// chosen, or an iPad that sent no id changes nothing. Whether anything
+    /// changed.
+    pub fn choose(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        let offered = sizes(modes);
+        let choices = &mut self.choices;
+        if device == 0 || !offered.contains(&size) || choices.chosen(device) == Some(size) {
+            return false;
+        }
+        if self.starts_at(device, modes).or(offered.first().copied()) == Some(size) {
+            return self.choices.0.remove(&device).is_some();
+        }
+        let (width, height) = size;
+        self.choices.0.insert(device, Size { width, height });
+        true
     }
 
     /// Hand the choices to the writer: no disk access here, so the window's
@@ -1986,17 +2028,15 @@ mod tests {
             Some(mini[0])
         );
 
-        assert!(memory.choices.choose(7, &mini, (914, 600)));
-        assert!(
-            !memory.choices.choose(7, &mini, (914, 600)),
-            "already chosen"
-        );
-        assert!(memory.choices.choose(9, &pro, (1920, 1080)));
+        assert!(memory.choose(7, &mini, (914, 600)));
+        assert!(!memory.choose(7, &mini, (914, 600)), "already chosen");
+        assert!(memory.choose(9, &pro, (1920, 1080)));
         memory.save();
         assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
 
         // The next start of the app, and the next connection of each iPad.
-        let loaded = ResolutionMemory::open(path.clone()).choices;
+        let mut reopened = ResolutionMemory::open(path.clone());
+        let loaded = reopened.choices.clone();
         assert_eq!(loaded, memory.choices);
         let at = |width, height| VddMode {
             width,
@@ -2022,10 +2062,9 @@ mod tests {
         );
 
         // Native forgets the choice.
-        let mut choices = loaded;
-        assert!(choices.choose(7, &mini, (2266, 1488)));
-        assert_eq!(choices.chosen(7), None);
-        assert!(!choices.choose(7, &mini, (2266, 1488)));
+        assert!(reopened.choose(7, &mini, (2266, 1488)));
+        assert_eq!(reopened.choices.chosen(7), None);
+        assert!(!reopened.choose(7, &mini, (2266, 1488)));
 
         // Unreadable: none chosen. No file: nothing saved.
         std::fs::write(&path, "not json").unwrap();
@@ -2036,13 +2075,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// On a new install an iPad starts at Normal text, whichever way it
+    /// stands, and keeps the size with the most room once that is picked.
+    /// After an update every iPad stays at its own size.
+    #[test]
+    fn an_ipad_starts_at_normal_text_only_on_a_new_install() {
+        let mini = modes_for_client(1488, 2266, 60);
+        let own = (mini[0].width, mini[0].height);
+        let [_, normal, bigger] = text_sizes(&sizes(&mini)).unwrap();
+
+        let updated = ResolutionMemory::default();
+        assert_eq!(updated.size_for(7, &mini), None);
+
+        let mut memory = ResolutionMemory {
+            normal_text: true,
+            ..Default::default()
+        };
+        assert_eq!(memory.size_for(7, &mini), Some(normal));
+        let upright = turned(mini.clone(), Orientation::Portrait);
+        assert_eq!(memory.size_for(7, &upright), Some((normal.1, normal.0)));
+        // No id: a choice could not be kept, so none is made for it.
+        assert_eq!(memory.size_for(0, &mini), None);
+
+        for (picked, saved) in [(own, Some(own)), (bigger, Some(bigger)), (normal, None)] {
+            assert!(memory.choose(7, &mini, picked));
+            assert_eq!(memory.size_for(7, &mini), Some(picked));
+            assert_eq!(memory.choices.chosen(7), saved);
+        }
+        assert_eq!(memory.size_for(8, &mini), Some(normal), "another iPad");
+    }
+
+    #[test]
+    fn text_sizes_are_the_ipad_s_own_shape_from_most_room_to_biggest_text() {
+        for (w, h) in [(2420, 1668), (2752, 2064), (2360, 1640), (2266, 1488)] {
+            let offered = client_sizes(w, h);
+            let [own, normal, bigger] = text_sizes(&offered).unwrap();
+            assert_eq!(own, offered[0]);
+            assert!(own.0 > normal.0 && normal.0 > bigger.0, "{w}x{h}");
+            for size in [normal, bigger] {
+                let same =
+                    f64::from(size.0) * f64::from(own.1) / (f64::from(size.1) * f64::from(own.0));
+                assert!((same - 1.0).abs() < 0.01, "{size:?} of {own:?}");
+            }
+        }
+        assert_eq!(text_sizes(&[(1024, 768)]), None);
+        assert_eq!(text_sizes(&[]), None);
+    }
+
     /// A size chosen in the app that the list no longer offers gives way to
     /// the panel's own; so does a saved size the driver won't take.
     #[test]
     fn a_saved_resolution_no_longer_offered_falls_back_to_native() {
         let mini = modes_for_client(1488, 2266, 60);
-        let mut choices = ResolutionChoices::default();
-        assert!(choices.choose(7, &mini, (1700, 1116)));
+        let mut memory = ResolutionMemory::default();
+        assert!(memory.choose(7, &mini, (1700, 1116)));
+        let choices = memory.choices;
         // The same iPad id now reports another panel (a restored backup on
         // another model): its list has no 1700x1116.
         let pro = modes_for_client(1668, 2388, 60);
@@ -2341,21 +2428,22 @@ mod tests {
     }
 
     /// A portrait choice is saved and asked for like a landscape one, and
-    /// one saved in the other orientation gives way to the iPad's own size.
+    /// turning the iPad keeps the size chosen for it, turned with it.
     #[test]
-    fn a_portrait_choice_is_kept_and_a_landscape_one_gives_way() {
+    fn a_chosen_size_is_kept_when_the_ipad_is_turned() {
         let portrait = turned(modes_for_client(1488, 2266, 60), Orientation::Portrait);
         let smaller = (portrait[2].width, portrait[2].height);
-        let mut choices = ResolutionChoices::default();
-        assert!(choices.choose(7, &portrait, smaller));
+        let mut memory = ResolutionMemory::default();
+        assert!(memory.choose(7, &portrait, smaller));
+        let choices = memory.choices;
         assert_eq!(
             requested_mode(&portrait, choices.chosen(7)).map(|m| (m.width, m.height)),
             Some(smaller)
         );
         let landscape = modes_for_client(1488, 2266, 60);
         assert_eq!(
-            requested_mode(&landscape, choices.chosen(7)),
-            Some(landscape[0])
+            requested_mode(&landscape, choices.chosen(7)).map(|m| (m.width, m.height)),
+            Some((smaller.1, smaller.0))
         );
         let dir = temp_dir("vdd-resolutions-portrait-test");
         std::fs::create_dir_all(&dir).unwrap();

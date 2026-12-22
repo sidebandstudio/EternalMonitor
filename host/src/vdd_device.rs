@@ -1,5 +1,5 @@
 //! What Windows reports for the bundled virtual display driver's device, and
-//! what the Stream page tells the user to do about it.
+//! what the home page tells the user to do about it.
 //!
 //! The Enable task used to succeed whenever the device reported no problem
 //! code right after it was enabled. The display could still never appear, and

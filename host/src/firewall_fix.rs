@@ -1,4 +1,4 @@
-//! The Stream page's "Fix it" for a Windows Firewall block on this exe.
+//! The home page's "Fix it" for a Windows Firewall block on this exe.
 //!
 //! The block Windows adds when its "allow access" prompt is dismissed beats
 //! the installer's Allow rule, and the only fix the PC offered was to run
@@ -9,7 +9,7 @@
 //! It can't leave the PC worse off than before. Setup deletes every rule
 //! for the exe, then adds its Allow rule; deletions with no add after them
 //! could lose rules that worked. The fix is narrower ([`fix_rules`]), and
-//! judges every step as the Stream page's verdict does
+//! judges every step as the home page's verdict does
 //! ([`crate::firewall::judge`]), on the networks in use now:
 //!
 //! 1. Unless the exe would be allowed on every network in use once its
@@ -229,11 +229,11 @@ pub trait Elevate {
     fn run_elevated(&self, exe: &Path, args: &str) -> Elevated;
 }
 
-/// What the Stream page shows after "Fix it".
+/// What the home page shows after "Fix it".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// Read again, the verdict finds the exe allowed on every network in
-    /// use; the Stream page reads it again too, and the notice follows.
+    /// use; the home page reads it again too, and the notice follows.
     Fixed,
     /// No to the Windows prompt: nothing changed.
     Declined,
@@ -262,12 +262,12 @@ pub fn fix(elevate: &impl Elevate, exe: &Path, port: u16, recheck: impl FnOnce()
     outcome
 }
 
-/// The errors the Stream page shows when the fix didn't work.
+/// The errors the home page shows when the fix didn't work.
 pub const FAILED: &str =
     "Windows didn't apply the whole fix. Run the EternalMonitor installer again.";
 pub const NOT_CHANGED: &str = "Windows didn't let EternalMonitor add its firewall rule, so nothing was changed. Run the EternalMonitor installer again.";
 
-/// Where the Stream page's "Fix it" is.
+/// Where the home page's "Fix it" is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Progress {
     #[default]
@@ -356,7 +356,7 @@ pub fn run_if_requested() {
     std::process::exit(code as i32);
 }
 
-/// The fix as the Stream page runs it, on Windows.
+/// The fix as the home page runs it, on Windows.
 #[cfg(windows)]
 pub fn fix_now(port: u16) -> Outcome {
     let Ok(exe) = std::env::current_exe() else {
