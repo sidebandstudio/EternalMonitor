@@ -25,7 +25,9 @@ function New-Scratch([string]$ScriptsPath) {
 
 $settingsFolder = (Split-Path $PSScriptRoot) + '\settings'
 $settingsKey = (Split-Path $PSScriptRoot) + '\windows'
-function Add-RootDevice([scriptblock]$Created) { Invoke-AddFake $Created }
+function Get-NextDeviceId { 'ROOT\DISPLAY\{0:D4}' -f $global:EMPC.Next }
+function Add-RootDevice([string]$Id) { Invoke-AddFake $Id }
+$formerHash = $global:EMPC.FormerHash
 function Remove-RootDevice([string]$Id) { Invoke-RemoveFake $Id }
 function Install-RootDevice([string]$Id, [string]$Inf) { Invoke-InstallFake $Id $Inf }
 if (Test-Path function:Save-Record) {
@@ -49,6 +51,7 @@ function Reset-PC {
     Remove-Item "$store\oem50.inf", $recordPath, "$recordPath.new" -ErrorAction SilentlyContinue
     if (Test-Path "$root\settings") { Remove-Item "$root\settings" -Recurse }
     $global:EMPC = @{
+        FormerHash = (Get-FileHash $inf).Hash
         Registration = [pscustomobject]@{InstallLocation=$vendorFolder; DisplayVersion='25.05.03'}
         Calls = @(); Next = 1; Steps = 0; StopAt = 0; Boot = 7; VddPath = $null
         # pnputil: what adding the shipped package returns (0, 3010 and 259 still add it, the last two
@@ -207,7 +210,7 @@ function global:pnputil.exe {
             }
         }
         '/delete-driver' {
-            if (!$new) { throw "Setup did not add $package" }
+            if (!$new -and !$global:EMPC.OldDeletable) { throw "Setup did not add $package" }
             $used = @($global:EMPC.Devices | Where-Object Inf -eq $package)
             $global:LASTEXITCODE = if ($global:EMPC.Delete) { $global:EMPC.Delete } elseif ($used -and $args[2] -ne '/uninstall') { 0xE000023D } else { 0 }
             if ($global:LASTEXITCODE -or $global:EMPC.DeleteLies) { return }
@@ -217,13 +220,11 @@ function global:pnputil.exe {
         default { throw "Unexpected pnputil $verb" }
     }
 }
-function Invoke-AddFake([scriptblock]$Created) {
+function Invoke-AddFake([string]$Id) {
     Step 'add'
-    $id = 'ROOT\DISPLAY\{0:D4}' -f $global:EMPC.Next
-    if ($Created) { & $Created $id }
-    # Stopped here, Windows has no such device.
-    Step
-    Add-Vdd $null 28 'Display'
+    $added = Add-Vdd $null 28 'Display'
+    # Before 0.3.9's record the call returned the id. Now it is given one.
+    if (!$Id) { $added } elseif ($Id -ne $added) { throw "The next device is $added, not $Id" }
 }
 function Invoke-InstallFake([string]$Id, [string]$Inf) {
     $name = Split-Path $Inf -Leaf

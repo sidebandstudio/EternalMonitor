@@ -195,7 +195,10 @@ try {
     $refused = $false; $fresh = $false
     $record = Read-Record
     $registration = Get-Registration
-    $vendor = if ($registration) { @(Get-InfHash (Join-Path $registration.InstallLocation 'MttVDD.inf'))[0] }
+    # 0.3.8 over a newer install runs the vendor's setup again. When that is cut short, there is no
+    # registration yet, but its uninstaller is there, and the device can be on its package.
+    $cutShort = !$registration -and (Test-Owned $null) -and (Test-Path "$settingsFolder\unins000.exe")
+    $vendor = if ($registration) { @(Get-InfHash (Join-Path $registration.InstallLocation 'MttVDD.inf'))[0] } elseif ($cutShort) { $formerHash }
     $bundled = @(Get-InfHash $bundledInf)[0]
     if ($record.Boot -and $record.Boot -eq (Get-Boot)) {
         Write-Output 'Windows has not restarted since it asked to for the Virtual Display Driver.'
@@ -239,9 +242,12 @@ try {
             Write-Output 'Not updating the Virtual Display Driver: this package was refused or failed before. Running Setup by hand tries it again.'
             exit 0
         }
-        $record.Step = 'update'; $record.Refused = ''; Save-Record
+        $record.Step = 'update'; $record.Refused = ''
+        if ($cutShort -and $record.Devices -notcontains $id) { $record.Devices = @($id); $record.Packages = @($record.Packages) + $vendor }
+        Save-Record
         try {
             $package = Add-BundledPackage
+            Repair-Settings
             Set-Direct3D11
             if ($from -eq $package) { Enable-PnpDevice -InstanceId $id -Confirm:$false } else { Set-Package $id $package }
             if (!(Test-Runs $id -WithMonitor)) { throw 'The device did not start on the new driver package, or showed no monitor.' }

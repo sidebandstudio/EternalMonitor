@@ -4,6 +4,8 @@ $hardwareId = 'Root\MttVDD'
 # The driver package Setup ships, and the marker that says Setup installed the driver.
 $driver = Join-Path (Split-Path $PSScriptRoot) 'driver'
 $bundledInf = Join-Path $driver 'MttVDD.inf'
+# The INF of the vendor's 25.05.03 setup, which EternalMonitor up to 0.3.8 ran.
+$formerHash = 'BA6EC9A6900811305A8F7649F4541E6C7076FD0E0E0CF209942B830472C303DF'
 $marker = Join-Path $driver 'installed-by-eternalmonitor.txt'
 # The marker's text when Setup installed that package itself (host/src/vdd_settings.rs compares it).
 $ownInstall = 'EternalMonitor'
@@ -83,24 +85,27 @@ namespace EternalMonitor {
             finally { SetupDiDestroyDeviceInfoList(set); }
         }
 
-        static string Id(IntPtr set, DevInfo info) {
-            var id = new StringBuilder(256);
-            Check(SetupDiGetDeviceInstanceIdW(set, ref info, id, id.Capacity, IntPtr.Zero));
-            return id.ToString();
-        }
-
-        // A Display device with this hardware id and no driver yet. "created" gets its instance id
-        // before Windows registers it.
-        public static string Add(string hardwareId, Action<string> created) {
+        // The instance id of the next device, to save before it exists. Nothing is left of the one this
+        // makes to learn it.
+        public static string NextId() {
             return With((set, info) => {
                 Guid display = Display;
                 Check(SetupDiCreateDeviceInfoW(set, "DISPLAY", ref display, null, IntPtr.Zero, DICD_GENERATE_ID, ref info));
-                string id = Id(set, info);
-                created(id);
+                var id = new StringBuilder(256);
+                Check(SetupDiGetDeviceInstanceIdW(set, ref info, id, id.Capacity, IntPtr.Zero));
+                return id.ToString();
+            });
+        }
+
+        // A Display device with this instance id and hardware id, and no driver yet.
+        public static void Add(string id, string hardwareId) {
+            With((set, info) => {
+                Guid display = Display;
+                Check(SetupDiCreateDeviceInfoW(set, id, ref display, null, IntPtr.Zero, 0, ref info));
                 byte[] ids = Encoding.Unicode.GetBytes(hardwareId + "\0\0");
                 Check(SetupDiSetDeviceRegistryPropertyW(set, ref info, SPDRP_HARDWAREID, ids, ids.Length));
                 Check(SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, ref info));
-                return id;
+                return true;
             });
         }
 
@@ -141,7 +146,8 @@ function Use-Native {
 }
 
 # The Windows calls. The tests replace these.
-function Add-RootDevice([scriptblock]$Created) { Use-Native; [EternalMonitor.RootDevice]::Add($hardwareId, [Action[string]]$Created) }
+function Get-NextDeviceId { Use-Native; [EternalMonitor.RootDevice]::NextId() }
+function Add-RootDevice([string]$Id) { Use-Native; [EternalMonitor.RootDevice]::Add($Id, $hardwareId) }
 function Remove-RootDevice([string]$Id) { Use-Native; [EternalMonitor.RootDevice]::Remove($Id) }
 function Install-RootDevice([string]$Id, [string]$Inf) { Use-Native; [EternalMonitor.RootDevice]::Install($Id, $Inf) }
 
@@ -214,8 +220,13 @@ function Remove-Device([string]$Id) {
     if ($record.Devices -contains $Id) { $record.Devices = @($record.Devices | Where-Object { $_ -ne $Id }); Save-Record }
 }
 
-# Adds the device Setup needs, recorded before Windows registers it.
-function Add-Device { Add-RootDevice { param($id) $record.Devices = @($record.Devices) + $id; Save-Record } }
+# Adds the device Setup needs, recorded first, and returns its id.
+function Add-Device {
+    $id = Get-NextDeviceId
+    $record.Devices = @($record.Devices) + $id; Save-Record
+    Add-RootDevice $id
+    $id
+}
 
 # Deletes the packages Setup added. Windows keeps one that any device uses. What it keeps stays recorded.
 function Remove-Packages {
@@ -277,18 +288,28 @@ function Test-Owned($Registration) {
 
 # The driver's own defaults, as its vendor's setup leaves them, until the app writes the iPad's
 # sizes, but on Direct3D 11 like the app's (SWAP_CHAIN in host/src/vdd_settings.rs). A VDDPATH left by
-# a removed install would send the driver elsewhere. A settings file already there stays.
+# a removed install would send the driver elsewhere. A settings file already there stays, unless it is
+# damaged (Repair-Settings).
 function Add-Settings {
     $path = (Get-ItemProperty $settingsKey -Name VDDPATH -ErrorAction SilentlyContinue).VDDPATH
     if ($path -and $path.TrimEnd('\') -ne $settingsFolder) {
         $record.VddPath = $path; Save-Record
         Remove-ItemProperty $settingsKey -Name VDDPATH
     }
-    $file = "$settingsFolder\vdd_settings.xml"
-    if (Test-Path $file) { return }
+    if (!(Test-Path "$settingsFolder\vdd_settings.xml")) { Write-DefaultSettings } else { Repair-Settings }
+}
+
+function Write-DefaultSettings {
     $record.Settings = $true; Save-Record
     New-Item -ItemType Directory -Force $settingsFolder | Out-Null
-    Write-File $file ([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
+    Write-File "$settingsFolder\vdd_settings.xml" ([IO.File]::ReadAllText((Join-Path $driver 'vdd_settings.xml')).Replace('<D3D12SwapChain>true<', '<D3D12SwapChain>false<'))
+}
+
+# A PC that crashes while a file is written can leave it full of zeros. The driver then has no modes
+# and shows no monitor, so such a settings file is replaced.
+function Repair-Settings {
+    $file = "$settingsFolder\vdd_settings.xml"
+    if ((Test-Path $file) -and !@([IO.File]::ReadAllBytes($file) | Select-Object -First 64 | Where-Object { $_ })) { Write-DefaultSettings }
 }
 
 # Undoes Add-Settings: the files Setup, the app and the driver wrote there, then the folders once

@@ -373,6 +373,15 @@ try {
         Reset-Update; $global:EMPC[$way] = $true
         Expect "update, $way" 1 'stage new, install new, off, off, off, install old, off, off, off' '*' { (On $old 0) -and (Saved).Step -eq 'update' } $update
     }
+    # 0.3.8 over Setup's own install, cut short by a crash: the vendor's setup replaced the device and
+    # registered nothing, and its files are zeros. The device is still this install's, moves to
+    # Setup's package, and its driver gets settings it can read.
+    Reset-NewPC; $global:EMPC.OldDeletable = $true
+    [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, "{`"Devices`":[`"$d2`"],`"Settings`":true}")
+    New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText("$root\settings\unins000.exe", 'x'); [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
+    [IO.File]::WriteAllText("$store\$old", 'MttVDD 25.05.03'); Add-Vdd $old 0 | Out-Null
+    Expect '0.3.8 cut short, next Setup' 0 '' $d1 { Only $d1 }
+    Turn-Off; Expect '0.3.8 cut short, then the update' 0 $there '*' { (On $new) -and (Finished) -and (Saved).Devices -contains $d1 -and [IO.File]::ReadAllText($settings).Contains('<D3D12SwapChain>false<') } $update
     # Left alone: a device that runs, none, two, a broken one, another package, another app's.
     foreach ($left in @(@($old, 0), @($old, 43), @('oem77.inf', 22))) {
         Reset-PC; Add-Vdd $left[0] $left[1] | Out-Null
