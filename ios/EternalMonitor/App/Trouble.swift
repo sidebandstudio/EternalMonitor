@@ -83,7 +83,7 @@ struct Trouble: Equatable {
                       waiting: waiting, action: retry)
         case .noPicture:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
-                      "On your PC, open EternalMonitor and choose Mirror my screen. Then try again.")
+                      "On your PC, open EternalMonitor and choose Mirror. Then try again.")
         case .pcGraphicsCard(.screen):
             self.init("rectangle.slash", "Your PC can't share its screen yet",
                       "Windows won't share it from this graphics card. EternalMonitor on the PC shows how to change it.")

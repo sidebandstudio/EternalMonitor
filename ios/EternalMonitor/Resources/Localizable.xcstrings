@@ -7054,73 +7054,73 @@
         }
       }
     },
-    "On your PC, open Stream and choose a connected display under Map to." : {
+    "In EternalMonitor on the PC, choose a connected display under Map to." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "على الكمبيوتر، افتح «البث» واختر شاشة متصلة ضمن «شاشة التحكم»."
+            "value" : "في EternalMonitor على الكمبيوتر، اختر شاشة متصلة ضمن «شاشة التحكم»."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne auf dem PC „Stream“ und wähle unter „Zuordnen zu“ einen angeschlossenen Bildschirm."
+            "value" : "Wähle in EternalMonitor auf dem PC unter „Zuordnen zu“ einen angeschlossenen Bildschirm."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On your PC, open Stream and choose a connected display under Map to."
+            "value" : "In EternalMonitor on the PC, choose a connected display under Map to."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En el PC, abre Transmisión y elige una pantalla conectada en Asignar a."
+            "value" : "En EternalMonitor en el PC, elige una pantalla conectada en Asignar a."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur le PC, ouvrez Diffusion et sélectionnez un écran connecté dans Associer à."
+            "value" : "Dans EternalMonitor sur le PC, sélectionnez un écran connecté dans Associer à."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC पर स्ट्रीम खोलें और “कंट्रोल करें” में कोई जुड़ा हुआ डिस्प्ले चुनें।"
+            "value" : "PC पर EternalMonitor में “कंट्रोल करें” में कोई जुड़ा हुआ डिस्प्ले चुनें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で「ストリーム」を開き、「割り当て先」で接続中のディスプレイを選択してください。"
+            "value" : "PC の EternalMonitor で、「割り当て先」から接続中のディスプレイを選択してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 스트림을 열고 매핑 대상에서 연결된 디스플레이를 선택하세요."
+            "value" : "PC의 EternalMonitor에서 매핑 대상에 연결된 디스플레이를 선택하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No PC, abra Transmissão e escolha uma tela conectada em Mapear para."
+            "value" : "No EternalMonitor do PC, escolha uma tela conectada em Mapear para."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На ПК откройте «Трансляция» и выберите подключённый монитор в меню «На экран»."
+            "value" : "В EternalMonitor на ПК выберите подключённый монитор в меню «На экран»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上打开“串流”，然后在“映射到”下选择已连接的显示器。"
+            "value" : "在电脑上的 EternalMonitor 中，于“映射到”下选择已连接的显示器。"
           }
         }
       }
@@ -12592,7 +12592,7 @@
         }
       }
     },
-    "On your PC, open EternalMonitor and choose Mirror my screen. Then try again." : {
+    "On your PC, open EternalMonitor and choose Mirror. Then try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -12610,7 +12610,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On your PC, open EternalMonitor and choose Mirror my screen. Then try again."
+            "value" : "On your PC, open EternalMonitor and choose Mirror. Then try again."
           }
         },
         "es" : {
@@ -19972,6 +19972,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的电脑屏幕，和你离开时一样。"
+          }
+        }
+      }
+    },
+    "Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكمبيوتر هو الذي يحدد ما إذا كان هذا iPad يعكس شاشته أو يعمل كشاشة ثانية. في EternalMonitor على الكمبيوتر، اختر «انعكاس الشاشة» أو «شاشة ثانية». سيعيد هذا iPad الاتصال تلقائيًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein PC bestimmt, ob dieses iPad seinen Bildschirm spiegelt oder als zweiter Bildschirm dient. Wähle in EternalMonitor auf dem PC „Spiegeln“ oder „Zweiter Bildschirm“. Dieses iPad verbindet sich von selbst neu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu PC decide si este iPad duplica su pantalla o funciona como segunda pantalla. En EternalMonitor en el PC, elige Duplicar o Segunda pantalla. Este iPad se vuelve a conectar solo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre PC choisit si cet iPad recopie son écran ou sert de second écran. Dans EternalMonitor sur le PC, choisissez Recopie ou Second écran. Cet iPad se reconnecte tout seul."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह iPad PC की स्क्रीन मिरर करेगा या दूसरी स्क्रीन बनेगा, यह आपका PC तय करता है। PC पर EternalMonitor में “मिरर” या “दूसरी स्क्रीन” चुनें। यह iPad अपने आप फिर से कनेक्ट हो जाएगा।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この iPad が PC の画面をミラーリングするか、セカンドスクリーンになるかは、PC 側で決まります。PC の EternalMonitor で「ミラーリング」または「セカンドスクリーン」を選んでください。この iPad は自動で再接続します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPad가 PC 화면을 미러링할지 두 번째 화면이 될지는 PC에서 정합니다. PC의 EternalMonitor에서 미러링 또는 두 번째 화면을 선택하세요. 이 iPad는 자동으로 다시 연결됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu PC decide se este iPad espelha a tela dele ou funciona como segunda tela. No EternalMonitor do PC, escolha Espelhar ou Segunda tela. Este iPad se reconecta sozinho."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ПК определяет, повторяет ли этот iPad его экран или работает как второй экран. В EternalMonitor на ПК выберите «Повтор экрана» или «Второй экран». Этот iPad переподключится сам."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由你的电脑决定此 iPad 是镜像电脑屏幕，还是作为第二屏幕。在电脑上的 EternalMonitor 中选择“镜像”或“第二屏幕”。此 iPad 会自动重新连接。"
           }
         }
       }
