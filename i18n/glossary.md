@@ -79,6 +79,15 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
+| Picture (Fit or Fill) | Imagen | الصورة | 画面 | तस्वीर | Изображение | 画面表示 | Imagem | Image | Bild | 화면 |
+| Position | Posición | الموضع | 位置 | स्थिति | Положение | 位置 | Posição | Position | Position | 위치 |
+| Upright | Vertical | رأسي | 竖向 | खड़ा | Вертикально | 縦向き | Na vertical | À la verticale | Hochkant | 세로로 |
+| Sideways | Horizontal | أفقي | 横向 | आड़ा | Горизонтально | 横向き | Na horizontal | À l’horizontale | Quer | 가로로 |
+| Stay awake | Mantener activa | إبقاء الشاشة مضاءة | 保持常亮 | चालू रखें | Не гаснуть | 画面を消さない | Manter ativa | Rester allumé | Anlassen | 켜진 상태 유지 |
+| Dim screen | Atenuar pantalla | تعتيم الشاشة | 调暗屏幕 | स्क्रीन मंद करें | Затемнить экран | 画面を暗くする | Escurecer a tela | Assombrir l’écran | Bildschirm abdunkeln | 화면 어둡게 |
+| Draw with | Dibujar con | الرسم بـ | 绘画工具 | इससे ड्रॉ करें | Чем рисовать | 描く道具 | Desenhar com | Dessiner avec | Zeichnen mit | 그리기 도구 |
+| Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
+| Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.
