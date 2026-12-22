@@ -2,19 +2,24 @@
 
 use std::collections::VecDeque;
 
-use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
+use eframe::egui::{self, vec2, Align, Layout, RichText, Sense, Ui};
 
-use super::icons::Icon;
+use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{
-    format_bytes, format_uptime, friendly_codec, value_or_unknown, AnalyzerApp, Copied,
-    StatsSnapshot,
+    format_bytes, format_uptime, friendly_codec, value_or_unknown, AnalyzerApp, ClientSnapshot,
+    Copied, StatsSnapshot,
 };
 use crate::i18n::tr;
 
 impl AnalyzerApp {
-    pub(super) fn performance_page(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+    pub(super) fn performance_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) {
         let mut copy_logs = false;
         // Ask the bounded in-memory buffer; the session file grows all
         // session and is read only when the user copies it.
@@ -49,6 +54,16 @@ impl AnalyzerApp {
                 self.copy(ui.ctx(), Copied::Logs, text);
             }
         }
+
+        let tablet = self.tablet_mode();
+        let quality = self
+            .quality
+            .update(client.session_id, client.report.as_ref());
+        widgets::card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            client_card(ui, client, snap.pipeline_running, tablet, quality);
+        });
+        ui.add_space(GAP - 10.0);
 
         if self.tablet_mode() {
             let report = self.control.shared.session.lock().last_report();
@@ -225,4 +240,114 @@ pub(super) fn page_header(ui: &mut Ui, title: &str, subtitle: &str, actions: imp
         },
     );
     ui.add_space(8.0);
+}
+
+/// The iPad's own measurements.
+fn client_card(
+    ui: &mut Ui,
+    client: &ClientSnapshot,
+    streaming: bool,
+    tablet: bool,
+    quality: &'static str,
+) {
+    let link = client.link_name();
+    widgets::card_header(ui, tr("Connected iPad"), |ui| {
+        if client.info.is_some() {
+            widgets::badge(ui, link, ACCENT);
+        }
+    });
+    let Some(info) = &client.info else {
+        if streaming {
+            widgets::empty_state(
+                ui,
+                Icon::Tablet,
+                tr("Waiting for an iPad"),
+                "It appears here as soon as it connects. If the iPad says this PC didn't answer, put both on the same Wi-Fi, or plug in a USB cable.",
+            );
+        } else {
+            widgets::empty_state(
+                ui,
+                Icon::Tablet,
+                tr("No iPad connected"),
+                tr("Start streaming, then connect from your iPad."),
+            );
+        }
+        return;
+    };
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(18.0, 36.0), Sense::hover());
+        icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+            Icon::Tablet,
+            TEXT_MUTED,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(egui::Label::new(strong(info.device_name.clone())).truncate());
+            let (w, h) = info.screen_px;
+            ui.label(faint(format!("{w} × {h} · {} Hz", info.refresh_hz)));
+        });
+    });
+    ui.add_space(6.0);
+    let Some(r) = client.report.as_ref() else {
+        ui.label(muted("Waiting for the first measurements from the iPad."));
+        return;
+    };
+    widgets::stat_line(ui, tr("Connection"), tr(quality));
+    if tablet {
+        widgets::stat_line(
+            ui,
+            tr("Round-trip time"),
+            &format!("{:.1} ms", f64::from(r.rtt_ms_x10) / 10.0),
+        );
+        widgets::paragraph(
+            ui,
+            muted(tr(
+                "Adjust the active area or blank the screen on your iPad.",
+            )),
+        );
+        return;
+    }
+    let total = f64::from(r.frags_received) + f64::from(r.frags_repaired) + f64::from(r.frags_lost);
+    let percent = |part: u32| {
+        if total > 0.0 {
+            100.0 * f64::from(part) / total
+        } else {
+            0.0
+        }
+    };
+    let latency = if r.e2e_latency_ms_x10 == 0 {
+        "Measuring".to_string()
+    } else {
+        format!("{:.1} ms", f64::from(r.e2e_latency_ms_x10) / 10.0)
+    };
+    let rows = [
+        (
+            "Round-trip time",
+            format!("{:.1} ms", f64::from(r.rtt_ms_x10) / 10.0),
+        ),
+        ("End-to-end latency", latency),
+        (
+            "Decode rate",
+            format!("{:.1} fps", f64::from(r.decode_fps_x10) / 10.0),
+        ),
+        ("Unrecovered loss", format!("{:.2}%", percent(r.frags_lost))),
+        (
+            "Repaired fragments",
+            format!("{:.2}%", percent(r.frags_repaired)),
+        ),
+        ("Audio buffer", format!("{} ms", r.audio_buffer_ms)),
+    ];
+    ui.columns(2, |cols| {
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let ui = &mut cols[i % 2];
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(*label).size(CAPTION).color(TEXT_FAINT));
+            ui.label(mono(value.clone(), 15.0));
+            ui.add_space(8.0);
+        }
+    });
 }

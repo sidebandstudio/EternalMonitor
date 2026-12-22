@@ -2629,6 +2629,15 @@ fn streaming_on_it(shared: &SharedControl) -> bool {
         && shared.client_connected()
 }
 
+/// Debug builds only: the home page's tests have the second screen up for
+/// the connected iPad without Windows.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn set_test_second_screen(shared: &SharedControl) {
+    *shared.vdd_output.lock() = Some("DISPLAY9".into());
+    *shared.vdd_status.lock() = VddStatus::Active;
+}
+
 /// The iPad whose second screen is up and streaming, by the id it sent.
 pub(crate) fn ipad_on_it(shared: &SharedControl) -> Option<u64> {
     if !streaming_on_it(shared) {

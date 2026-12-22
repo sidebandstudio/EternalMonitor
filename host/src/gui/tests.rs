@@ -1,8 +1,8 @@
-use super::page_stream::{
-    audio_summary, capture_block_notice, firewall_fix_failure, firewall_fix_offered,
-    firewall_notice, nvidia_driver_notice, second_screen_notice, software_fallback_notice,
-    usb_cable_notice, usb_summary,
+use super::notices::{
+    capture_block_notice, firewall_fix_failure, firewall_fix_offered, firewall_notice,
+    nvidia_driver_notice, second_screen_notice, software_fallback_notice, usb_cable_notice,
 };
+use super::page_settings::{audio_summary, usb_summary};
 use super::*;
 use crate::encoder::NvidiaDriverUpdate::{self, Supported, Unknown, Unsupported};
 
@@ -54,7 +54,7 @@ fn an_old_nvidia_card_leaves_another_card_encoding_without_restart() {
 
 fn notices_for_an_outdated_nvidia_driver(
     update: NvidiaDriverUpdate,
-) -> [super::page_stream::EncoderNotice; 2] {
+) -> [super::notices::EncoderNotice; 2] {
     [
         software_fallback_notice(false, Some(update), false, &[]),
         nvidia_driver_notice(false, Some(update), "", "h264_qsv").unwrap(),
@@ -128,39 +128,32 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
         &[allow.clone(), block(PUBLIC)],
         true,
     );
-    let (title, body) = firewall_notice(Some(&blocked), false).unwrap();
-    assert_eq!(title, "Windows Firewall is blocking EternalMonitor");
+    let (_, body) = firewall_notice(Some(&blocked), false).unwrap();
+    assert!(body.contains("is blocking EternalMonitor"), "{body}");
     // This exe's own Block rule: "Fix it" removes it.
     assert!(firewall_fix_offered(Some(&blocked)));
-    assert!(
-        body.contains("Run the EternalMonitor installer again"),
-        "{body}"
-    );
-    assert!(body.contains("A USB cable still works."), "{body}");
+    assert!(body.contains("A cable still works."), "{body}");
     // Any connected iPad, over Wi-Fi or the cable, hides it.
     assert_eq!(firewall_notice(Some(&blocked), true), None);
     // No reading, or the last read failed.
     assert_eq!(firewall_notice(None, false), None);
 
     let shields = report(&[profile(PUBLIC, true)], std::slice::from_ref(&allow), true);
-    let (title, body) = firewall_notice(Some(&shields), false).unwrap();
-    assert_eq!(title, "Windows Firewall blocks every incoming connection");
+    let (_, body) = firewall_notice(Some(&shields), false).unwrap();
+    assert!(body.contains("all incoming connections"), "{body}");
     // Only the user's switch turns that off: no button.
     assert!(!firewall_fix_offered(Some(&shields)));
     assert!(!firewall_fix_offered(None));
-    assert!(body.contains("choose the public network"), "{body}");
+    assert!(body.contains("Turn that off"), "{body}");
     let both = report(
         &[profile(PRIVATE, false), profile(PUBLIC, true)],
         &[block(PRIVATE)],
         true,
     );
-    let (title, body) = firewall_notice(Some(&both), false).unwrap();
-    assert_eq!(title, "Windows Firewall is blocking EternalMonitor");
-    assert!(
-        body.contains("installer again") && body.contains("choose the public network"),
-        "{body}"
-    );
-    // The rule part has the button; the switch keeps its instructions.
+    // One thing at a time: the rule first, which has the button. The switch
+    // is named once the rule is gone.
+    let (_, body) = firewall_notice(Some(&both), false).unwrap();
+    assert!(body.contains("is blocking EternalMonitor"), "{body}");
     assert!(firewall_fix_offered(Some(&both)));
 
     // A rule for every program: Setup can't remove it, so it is only
@@ -339,12 +332,12 @@ fn cable_notice_appears_only_for_a_plugged_in_ipad_without_the_service() {
     assert_eq!(usb_cable_notice(false, 0, false, false), None);
 
     let (title, body) = usb_cable_notice(false, 1, true, false).unwrap();
-    assert!(title.contains("Apple Devices is not running"), "{title}");
-    assert!(body.contains("leave it running"), "{body}");
+    assert!(title.contains("Open Apple Devices"), "{title}");
+    assert!(body.contains("minimized"), "{body}");
 
     let (title, body) = usb_cable_notice(false, 2, false, false).unwrap();
-    assert!(title.contains("Apple Devices is not installed"), "{title}");
-    assert!(body.contains("Microsoft Store"), "{body}");
+    assert!(title.contains("needs one free app"), "{title}");
+    assert!(body.contains("Apple Devices"), "{body}");
 }
 
 #[test]
@@ -452,59 +445,6 @@ fn chart_steps_are_round_numbers() {
 }
 
 #[test]
-fn screen_choice_says_what_the_ipad_shows_and_that_it_reconnects() {
-    use super::page_stream::screen_mode_text;
-    use crate::control::VddStatus;
-
-    let mirror = screen_mode_text("", None, VddStatus::Inactive, false, false);
-    assert_eq!(
-        mirror,
-        "The iPad shows the same picture as your main screen."
-    );
-    let running = screen_mode_text("", None, VddStatus::Inactive, true, false);
-    assert!(running.contains("reconnects by itself"), "{running}");
-
-    let monitor = screen_mode_text(
-        r"\\.\DISPLAY2",
-        Some("DISPLAY2"),
-        VddStatus::Inactive,
-        false,
-        false,
-    );
-    assert!(
-        monitor.contains("DISPLAY2") && monitor.contains("Settings"),
-        "{monitor}"
-    );
-
-    let waiting = screen_mode_text(
-        CAPTURE_VIRTUAL_SENTINEL,
-        None,
-        VddStatus::WaitingForClient,
-        true,
-        false,
-    );
-    assert!(waiting.contains("as soon as it connects"), "{waiting}");
-    let active = screen_mode_text(
-        CAPTURE_VIRTUAL_SENTINEL,
-        None,
-        VddStatus::Active,
-        true,
-        false,
-    );
-    assert!(active.contains("Drag windows"), "{active}");
-    for failed in [VddStatus::Failed, VddStatus::TaskFailed] {
-        let text = screen_mode_text(CAPTURE_VIRTUAL_SENTINEL, None, failed, true, false);
-        assert!(text.contains("mirrored"), "{text}");
-    }
-    // No driver or protocol words on the main screen.
-    for text in [mirror, running, monitor, waiting, active] {
-        for jargon in ["VDD", "virtual display", "capture", "DXGI", "encoder"] {
-            assert!(!text.contains(jargon), "{text}");
-        }
-    }
-}
-
-#[test]
 fn connection_quality_is_one_plain_word() {
     assert_eq!(connection_quality(0, 0, 0, 30), "Measuring");
     assert_eq!(connection_quality(1000, 0, 0, 30), "Excellent");
@@ -565,12 +505,6 @@ fn connection_rating_follows_the_latest_interval_not_the_session_total() {
 fn display_choices_use_the_names_shared_with_the_ipad() {
     assert_eq!(CAPTURE_AUTO_LABEL, "Mirror my screen");
     assert_eq!(CAPTURE_VIRTUAL_LABEL, "Second screen");
-    for (_, body) in [
-        usb_cable_notice(false, 1, true, false).unwrap(),
-        usb_cable_notice(false, 1, false, false).unwrap(),
-    ] {
-        assert!(body.contains("Wi-Fi") && !body.contains("WiFi"), "{body}");
-    }
 }
 
 #[test]
@@ -1162,8 +1096,8 @@ fn a_lost_built_in_screen_from_before_the_restart_only_says_it_is_paused() {
 /// Settings nor the iPad says Windows 11. Until then all four do.
 #[test]
 fn a_cause_found_after_a_windows_10_failure_removes_every_windows_11_text() {
+    use super::notices::WINDOWS_10_NOTE;
     use super::page_settings::display_description;
-    use super::page_stream::{screen_mode_text, WINDOWS_10_NOTE};
     use crate::capture::second_screen::{
         notice_failure, set_task_health, windows_10_start_failed, windows_notice,
         windows_unsupported,
@@ -1189,41 +1123,37 @@ fn a_cause_found_after_a_windows_10_failure_removes_every_windows_11_text() {
                 let unsupported = windows_unsupported(&shared);
                 (
                     notice,
-                    screen_mode_text(CAPTURE_VIRTUAL_SENTINEL, None, status, true, unsupported),
                     display_description(unsupported),
                     windows_notice(&shared, std::time::Instant::now()),
                 )
             };
-            let (notice, mode, settings, ipad) = texts(VddTaskHealth::Ok, None);
+            let (notice, settings, ipad) = texts(VddTaskHealth::Ok, None);
             assert!(notice.body.starts_with(WINDOWS_10_NOTE), "{case}");
-            assert!(mode.contains("needs Windows 11"), "{case}: {mode}");
             assert!(settings.contains("needs Windows 11"), "{case}");
             assert!(ipad, "{case}");
 
             *shared.vdd_problem.lock() = problem;
             set_task_health(&shared, health);
-            let (notice, mode, settings, ipad) = texts(health, problem);
+            let (notice, settings, ipad) = texts(health, problem);
             assert!(!notice.body.contains("Windows 11"), "{case}");
             assert_eq!(
                 Some(notice),
                 second_screen_notice(status, health, problem, Some(reason)),
                 "{case}"
             );
-            assert!(!mode.contains("Windows 11"), "{case}: {mode}");
             assert!(!settings.contains("Windows 11"), "{case}");
             assert!(!ipad, "{case}");
         }
     }
 }
 
-/// On Windows 10 without the driver Second screen isn't tried: the notice,
-/// the note beside the choice and Settings say it needs Windows 11, with no
-/// Try again, and the note goes from Windows 11's text only. After a start
+/// On Windows 10 without the driver Second screen isn't tried: the notice
+/// and Settings say it needs Windows 11, with no Try again. After a start
 /// that failed with the driver, the notice says the same with Try again.
 #[test]
 fn windows_10_says_second_screen_needs_windows_11() {
+    use super::notices::{add_later_retry, WINDOWS_10_NOTE};
     use super::page_settings::display_description;
-    use super::page_stream::{add_later_retry, screen_mode_text, WINDOWS_10_NOTE};
     use crate::control::VddStatus;
     use crate::vdd::VddTaskHealth;
     let windows_10 = Some(crate::capture::second_screen::WINDOWS_10);
@@ -1287,31 +1217,10 @@ fn windows_10_says_second_screen_needs_windows_11() {
         }
     }
 
-    for status in [
-        VddStatus::WaitingForClient,
-        VddStatus::Failed,
-        VddStatus::Active,
-    ] {
-        let second = screen_mode_text(CAPTURE_VIRTUAL_SENTINEL, None, status, false, true);
-        assert_eq!(second, WINDOWS_10_NOTE);
-    }
-    let mirror = screen_mode_text("", None, VddStatus::Inactive, true, true);
-    assert_eq!(
-        mirror,
-        "The iPad shows the same picture as your main screen. Second screen needs Windows 11. \
-         Switching restarts the stream, and the iPad reconnects by itself."
-    );
     assert!(display_description(true).contains("Second screen needs Windows 11"));
 
     // Windows 11 reads as before.
     assert!(!display_description(false).contains("Windows"));
-    for (capture, status) in [
-        ("", VddStatus::Inactive),
-        (CAPTURE_VIRTUAL_SENTINEL, VddStatus::WaitingForClient),
-        (CAPTURE_VIRTUAL_SENTINEL, VddStatus::Failed),
-    ] {
-        assert!(!screen_mode_text(capture, None, status, true, false).contains("Windows"));
-    }
     let attach = second_screen_notice(
         VddStatus::Failed,
         VddTaskHealth::Ok,
@@ -1326,7 +1235,7 @@ fn windows_10_says_second_screen_needs_windows_11() {
 /// itself; the notice says so beside Try again.
 #[test]
 fn a_remembered_second_screen_failure_says_it_tries_again_later() {
-    use super::page_stream::add_later_retry;
+    use super::notices::add_later_retry;
     use crate::control::VddStatus;
     use crate::vdd::VddTaskHealth;
     for failure in ["attach_timeout", "no_frames", "hardware_rule"] {
@@ -1365,7 +1274,7 @@ fn a_remembered_second_screen_failure_says_it_tries_again_later() {
 
 #[test]
 fn the_hybrid_notice_names_the_card_and_never_loops() {
-    use super::page_stream::{
+    use super::notices::{
         gpu_choice_body, gpu_notice, gpu_overridden_body, gpu_switch_body, gpu_switch_button,
         GpuNotice,
     };

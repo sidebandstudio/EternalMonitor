@@ -354,9 +354,7 @@ impl AnalyzerApp {
             self.update_popup_open = false;
             return;
         };
-        let other = self.show_qr_modal
-            || self.connection_check.is_some()
-            || self.setup.is_some()
+        let other = self.connection_check.is_some()
             || self.feedback.is_some()
             || self.feedback_ask.due(client.info.is_some())
             || egui::Popup::is_any_open(ctx);
@@ -365,7 +363,7 @@ impl AnalyzerApp {
             self.update_popup_open,
             connected,
             other,
-            self.page == Page::Stream,
+            self.page == Page::Home,
             busy,
         ) {
             PopupGate::Show => {

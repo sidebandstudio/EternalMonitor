@@ -721,6 +721,15 @@ pub fn latest() -> Option<Report> {
     LATEST.lock().ok()?.clone()
 }
 
+/// Debug builds only: the home page shows `report` as the last reading.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn set_test_report(report: Option<Report>) {
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = report;
+    }
+}
+
 /// Takes one read's result: stores and logs a report when it changes, and
 /// clears it when the read failed, so an old block never stays on screen.
 /// The first failure in a row is a warning.

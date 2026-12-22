@@ -1,18 +1,20 @@
-//! The host window: connection status, pairing, diagnostics and settings.
+//! The host window: the desk with this PC and the iPad, Settings and live
+//! numbers.
 //!
 //! Automation contract, shared with `scripts/win/Inspect-Host.ps1` and
 //! `tests/gui_snapshots.rs`. Keep these names when changing copy:
-//! - navigation buttons "Stream", "Performance" and "Settings";
-//! - the "QR code" button, which opens a dialog labelled "QR code";
-//! - on Stream, the "Pairing", "USB connection" and "PC audio" rows, and a
-//!   "Connected iPad" card that lists "Decode rate" and "Repaired fragments"
-//!   (or "Waiting for an iPad" when nobody is connected);
-//! - on Settings, the "Encoder input" row, under "Troubleshooting", which
-//!   opens when clicked;
-//! - at the top of Stream, the "Mirror my screen" and "Second screen" choice.
-//! - in the sidebar, "Send feedback" and the GitHub star card (see
-//!   `feedback_panel.rs`);
-//! - in first-run setup, "Next", "Back", "Skip setup" and "Done".
+//! - in the bar at the top, "Help" and "Settings", or "Back" on a page
+//!   opened from them; Help offers "Check connection" and "Send feedback";
+//! - on the home page while no iPad is connected, the image "QR code", or
+//!   "Connect another iPad" to get it, and "My iPad can't find this PC";
+//! - on the home page while one is, the "Second screen", "Mirror" and
+//!   "Graphics tablet" choice and "Disconnect";
+//! - on Settings, the "Streaming", "Address", "USB connection" and "PC audio"
+//!   rows, the "Performance" button, and the "Encoder input" row, under
+//!   "Troubleshooting", which opens when clicked;
+//! - on Performance, a "Connected iPad" card that lists "Decode rate" and
+//!   "Repaired fragments" (or "Waiting for an iPad" when nobody is
+//!   connected).
 //!
 //! In another language these widgets show and are named by the translation,
 //! and keep their English name as their UI Automation AutomationId (AccessKit
@@ -20,18 +22,20 @@
 //! that id first, then by name, so the same name works in every language.
 
 mod connection_check;
+mod desk;
 mod driver_wait;
 mod feedback_panel;
 mod fonts;
+mod home;
 mod icons;
+mod notices;
 mod page_performance;
 mod page_settings;
-mod page_stream;
 mod page_troubleshooting;
 mod port_notice;
 pub(crate) mod renderer;
-mod setup;
 mod sign_in;
+mod streaming;
 mod theme;
 #[cfg(any(windows, test))]
 mod tray;
@@ -45,8 +49,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, pos2, vec2, Color32, Frame, Margin, Rect, Sense, Stroke, StrokeKind};
-use qrcode::{Color as QrModuleColor, QrCode};
+use eframe::egui::{self, pos2, vec2, Color32, Frame, Margin, Rect, Sense};
 use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
@@ -55,7 +58,7 @@ use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
-use crate::i18n::{self, tr, trf, Lang};
+use crate::i18n::{self, tr, Lang};
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
@@ -67,11 +70,10 @@ use eternal_wire::v2::control::ReceiverReport;
 
 use icons::Icon;
 use theme::*;
-use widgets::Tone;
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
 enum Page {
-    Stream,
+    Home,
     Performance,
     Settings,
 }
@@ -107,7 +109,6 @@ struct StatsSnapshot {
     apple_devices_installed: bool,
     usb_frames_dropped: u64,
     target_addr: String,
-    latency_ms: f64,
     bandwidth_mbps: f64,
     encode_time_history: Vec<f64>,
     pipeline_running: bool,
@@ -151,7 +152,6 @@ impl StatsSnapshot {
             apple_devices_installed: s.apple_devices_installed,
             usb_frames_dropped: s.usb_frames_dropped,
             target_addr: s.target_addr.clone(),
-            latency_ms: s.latency_ms,
             bandwidth_mbps: s.bandwidth_mbps,
             encode_time_history: s.encode_time_history.iter().copied().collect(),
             pipeline_running: s.pipeline_running,
@@ -160,6 +160,14 @@ impl StatsSnapshot {
             uptime_secs: s.uptime_secs(),
             mdns_active: s.mdns_active,
         }
+    }
+}
+
+impl StatsSnapshot {
+    /// This PC has an address iPads can reach: `detect_local_ip` says
+    /// "unknown:<port>" when no network adapter is up.
+    fn online(&self) -> bool {
+        !self.listen_addr.is_empty() && !self.listen_addr.starts_with("unknown")
     }
 }
 
@@ -200,7 +208,7 @@ impl ClientSnapshot {
     }
 }
 
-/// What the header says about the stream as a whole.
+/// The stream as a whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamState {
     Off,
@@ -239,27 +247,6 @@ impl StreamState {
             StreamStatus::Running if !connected => Self::Ready,
             StreamStatus::Running if capture_blocked => Self::Paused,
             StreamStatus::Running => Self::Streaming,
-        }
-    }
-
-    fn color(self) -> Color32 {
-        match self {
-            Self::Off | Self::WaitingForPort | Self::ShuttingDown => TEXT_FAINT,
-            StreamState::Ready | StreamState::Streaming => ACCENT,
-            Self::Paused | Self::Recovering | Self::Starting => WARNING,
-        }
-    }
-
-    fn dot(self) -> widgets::Dot {
-        match self {
-            Self::Off
-            | Self::Paused
-            | Self::Starting
-            | Self::Recovering
-            | Self::WaitingForPort
-            | Self::ShuttingDown => widgets::Dot::Idle,
-            StreamState::Ready => widgets::Dot::Ready,
-            StreamState::Streaming => widgets::Dot::Live,
         }
     }
 }
@@ -302,6 +289,11 @@ struct History {
     bandwidth_mbps: VecDeque<f32>,
     last_sample: Option<Instant>,
 }
+
+/// The window as it first opens.
+const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
+/// Pages grow with the window up to this.
+const PAGE_WIDTH: f32 = 880.0;
 
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
 
@@ -396,8 +388,9 @@ pub struct AnalyzerApp {
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
-    show_qr_modal: bool,
-    qr_cache: Option<(String, QrCode)>,
+    home: home::Home,
+    /// The iPad that showed a picture last.
+    last_ipad: Option<crate::settings::KnownIpad>,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
@@ -438,8 +431,6 @@ pub struct AnalyzerApp {
     /// A language whose fonts were just installed; it shows from the next
     /// frame, when egui uses them.
     pending_language: Option<Lang>,
-    /// First-run setup, while open.
-    setup: Option<setup::Setup>,
     /// Windows started this launch at sign-in, until the window is like any
     /// other ([`sign_in::SignIn`]).
     sign_in: Option<sign_in::SignIn>,
@@ -454,6 +445,7 @@ pub struct AnalyzerApp {
 impl AnalyzerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, control: GuiControl) -> Self {
         renderer::remember_window(cc);
+        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion());
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
         let persisted = SettingsFile::load();
@@ -582,7 +574,7 @@ impl AnalyzerApp {
             ipad_notice_dismissed: false,
             settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
-            page: Page::Stream,
+            page: Page::Home,
             settings_bitrate_mbps: bitrate_mbps,
             settings_fps_target: fps_target,
             settings_error: None,
@@ -606,8 +598,8 @@ impl AnalyzerApp {
             settings_tablet_display,
             available_outputs,
             restart_pending: false,
-            show_qr_modal: false,
-            qr_cache: None,
+            home: Default::default(),
+            last_ipad: persisted.last_ipad,
             address_hint: Default::default(),
             copied: None,
             feedback: None,
@@ -632,7 +624,6 @@ impl AnalyzerApp {
             logo: None,
             settings_language: persisted.language,
             pending_language: None,
-            setup: crate::settings::fresh_install().then(setup::Setup::default),
             sign_in: None,
             offscreen: None,
             startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
@@ -699,6 +690,7 @@ impl AnalyzerApp {
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
+            last_ipad: self.last_ipad.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
@@ -842,6 +834,8 @@ impl AnalyzerApp {
         }
     }
 
+    /// From the tray.
+    #[cfg(windows)]
     fn set_second_screen(&mut self, second: bool, running: bool) {
         self.set_screen_mode(
             if second {
@@ -1037,7 +1031,10 @@ impl AnalyzerApp {
     fn forget_all_ipads(&mut self) {
         let result = self.control.shared.pairing.lock().regenerate_token();
         match result {
-            Ok(()) => self.persist_settings(),
+            Ok(()) => {
+                self.last_ipad = None;
+                self.persist_settings();
+            }
             Err(error) => self.settings_error = Some(format!("Could not reset pairing: {error}")),
         }
     }
@@ -1053,7 +1050,7 @@ impl AnalyzerApp {
         crate::encoder::forget_launch_failures();
     }
 
-    /// The Stream page notice: move EternalMonitor onto the card the screen
+    /// The home page notice: move EternalMonitor onto the card the screen
     /// is wired to. The value is saved now; Windows applies it when the app
     /// starts, so EternalMonitor then restarts.
     fn switch_graphics_card(&mut self, preference: Preference, gpu: &str) {
@@ -1335,47 +1332,45 @@ impl eframe::App for AnalyzerApp {
             self.restart_pending = false;
         }
 
-        self.draw_sidebar(ui, &snap, &client);
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            // Changed in Windows' settings meanwhile, perhaps.
+            widgets::set_reduced_motion(&ctx, reduced_motion());
+        }
+
+        self.draw_bar(ui, &snap);
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
+                let window = ctx.content_rect().size();
                 egui::ScrollArea::vertical()
                     .id_salt(self.page)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        Frame::new()
-                            .inner_margin(Margin {
-                                left: 32,
-                                right: 32,
-                                top: 28,
-                                bottom: 36,
-                            })
-                            .show(ui, |ui| {
-                                // Each page fades and settles in when opened.
-                                let shown =
-                                    widgets::appear(ui, egui::Id::new(("page", self.page)), 0.22);
-                                ui.add_space((1.0 - shown) * 10.0);
-                                ui.set_opacity(shown);
-                                ui.set_max_width(ui.available_width().min(980.0));
-                                ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &client);
-                                self.update_banner(ui, &client);
-                                self.restart_banner(ui);
-                                match self.page {
-                                    Page::Stream => self.stream_page(ui, &snap, &client),
-                                    Page::Performance => self.performance_page(ui, &snap),
-                                    Page::Settings => self.settings_page(ui, &snap),
-                                }
-                            });
+                        // A wide window centres the page.
+                        let side = ((ui.available_width() - PAGE_WIDTH) / 2.0).max(28.0);
+                        let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                            // Each page fades and settles in when opened.
+                            let shown =
+                                widgets::appear(ui, egui::Id::new(("page", self.page)), 0.22);
+                            ui.add_space(4.0 + (1.0 - shown) * 10.0);
+                            ui.set_opacity(shown);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            self.tick_updates(ui.ctx(), &client);
+                            self.update_banner(ui, &client);
+                            self.restart_banner(ui);
+                            match self.page {
+                                Page::Home => self.home_page(ui, &snap, &client, window),
+                                Page::Performance => self.performance_page(ui, &snap, &client),
+                                Page::Settings => self.settings_page(ui, &snap, &client),
+                            }
+                            ui.add_space(12.0);
+                        });
                     });
             });
 
-        if self.show_qr_modal {
-            self.draw_qr_modal(&ctx, &snap);
-        }
         self.draw_connection_check(&ctx, &snap, &client);
-        self.draw_setup(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.finish_sign_in_pass(&ctx);
@@ -1472,7 +1467,7 @@ impl AnalyzerApp {
         }
         if minimized == Some(true) && sign_in.in_grace() {
             // Nothing draws a minimised window: draw its warnings offscreen.
-            let needs_user = self.setup.is_some() || self.warning_offscreen(ctx);
+            let needs_user = self.warning_offscreen(ctx);
             let command = self
                 .sign_in
                 .as_mut()
@@ -1498,8 +1493,7 @@ impl AnalyzerApp {
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        let needs_user =
-            self.setup.is_some() || self.update_popup_open || widgets::warning_shown(ctx);
+        let needs_user = self.update_popup_open || widgets::warning_shown(ctx);
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -1510,8 +1504,8 @@ impl AnalyzerApp {
         self.sign_in_command(ctx, command);
     }
 
-    /// Whether the banners the Stream page starts with would show a warning
-    /// or error now ([`widgets::warning_shown`]), drawn where no one sees them.
+    /// Whether the home page would show a warning or error now
+    /// ([`widgets::warning_shown`]), drawn where no one sees it.
     fn warning_offscreen(&mut self, ctx: &egui::Context) -> bool {
         let offscreen = self
             .offscreen
@@ -1526,23 +1520,21 @@ impl AnalyzerApp {
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 640.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW_SIZE)),
             ..Default::default()
         };
         let mut shown = false;
         let output = offscreen.run_ui(input, |ui| {
             self.update_banner(ui, &client);
             self.restart_banner(ui);
-            self.notices(ui, &snap, &client);
-            shown = widgets::warning_shown(ui.ctx());
+            self.notices(ui, &snap);
+            shown = widgets::warning_shown(ui.ctx()) || self.home_warns(&snap, &client);
         });
         // Nothing is painted: its fonts' texture is never made.
         output.drop_without_applying_deltas();
         shown
     }
+
     fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
         #[cfg(windows)]
         if self.tray.sign_in_command(command) {
@@ -1597,213 +1589,116 @@ fn popup_quiet() -> Duration {
     update_banner::POPUP_QUIET
 }
 
-// ── Sidebar ─────────────────────────────────────────────────────────────────
+// ── The bar at the top ──────────────────────────────────────────────────────
 
 impl AnalyzerApp {
-    fn draw_sidebar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-        egui::Panel::left("sidebar")
-            .exact_size(224.0)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin {
-                left: 14,
-                right: 14,
-                top: 18,
-                bottom: 16,
+    /// The app's name with Help and Settings, or the way back from a page.
+    fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let mut open = None;
+        egui::Panel::top("bar")
+            .exact_size(44.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
+                left: 28,
+                right: 18,
+                top: 0,
+                bottom: 0,
             }))
             .show(ui, |ui| {
-                self.draw_brand(ui);
-                ui.add_space(26.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                let stream = self.nav_item(ui, Page::Stream, Icon::Display, tr("Stream"));
-                let performance =
-                    self.nav_item(ui, Page::Performance, Icon::Activity, tr("Performance"));
-                let settings = self.nav_item(ui, Page::Settings, Icon::Sliders, tr("Settings"));
-                // A lime bar marks the open page and slides to the one clicked.
-                let active = match self.page {
-                    Page::Stream => stream,
-                    Page::Performance => performance,
-                    Page::Settings => settings,
-                };
-                let y = ui.ctx().animate_value_with_time(
-                    egui::Id::new("nav-active-bar"),
-                    active.center().y,
-                    0.18,
-                );
-                ui.painter().rect_filled(
-                    Rect::from_center_size(pos2(active.left() + 2.5, y), vec2(3.0, 16.0)),
-                    1.5,
-                    ACCENT,
-                );
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let version = trf(
-                        "Version {version}",
-                        &[("version", env!("CARGO_PKG_VERSION"))],
-                    );
-                    let response = ui.label(faint(&version));
-                    widgets::automation_id(&response, &version);
-                    ui.add_space(6.0);
-                    sidebar_status(ui, snap, client, self.tablet_mode());
-                    ui.add_space(6.0);
-                    if feedback_panel::sidebar_action(ui, Icon::Mail, tr("Send feedback")).clicked()
-                    {
-                        self.open_feedback();
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    match self.page {
+                        Page::Home => {
+                            self.draw_brand(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
+                                        .clicked()
+                                    {
+                                        open = Some(Page::Settings);
+                                    }
+                                    self.help_menu(ui, snap);
+                                },
+                            );
+                        }
+                        page => {
+                            // The arrow lines up with the page under it.
+                            ui.add_space(-12.0);
+                            if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
+                                open = Some(match page {
+                                    Page::Performance => Page::Settings,
+                                    _ => Page::Home,
+                                });
+                            }
+                        }
                     }
-                    ui.add_space(2.0);
-                    self.star_card(ui);
                 });
             });
+        if let Some(page) = open {
+            self.page = page;
+        }
+    }
+
+    fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
+        egui::Popup::menu(&button).gap(4.0).show(|ui| {
+            ui.set_min_width(190.0);
+            for (label, check) in [(tr("Check connection"), true), (tr("Send feedback"), false)] {
+                let item =
+                    ui.add(egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0)));
+                widgets::automation_id(&item, label);
+                if item.clicked() {
+                    if check {
+                        self.check_connection(snap);
+                    } else {
+                        self.open_feedback();
+                    }
+                }
+            }
+        });
     }
 
     fn draw_brand(&mut self, ui: &mut egui::Ui) {
-        const LOGO: f32 = 30.0;
-        let ppp = ui.ctx().pixels_per_point();
+        const LOGO: f32 = 20.0;
+        self.load_logo(ui.ctx());
+        ui.spacing_mut().item_spacing.x = 9.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
+        self.paint_logo(ui.painter(), rect);
+        ui.label(
+            egui::RichText::new("EternalMonitor")
+                .family(medium())
+                .size(BODY)
+                .color(TEXT_MUTED),
+        );
+    }
+
+    /// The logo at the size About shows it, made again after a change of
+    /// scale or graphics device.
+    fn load_logo(&mut self, ctx: &egui::Context) {
+        const LARGEST: f32 = 44.0;
+        let ppp = ctx.pixels_per_point();
         let device = renderer::devices();
         if self
             .logo
             .as_ref()
             .is_none_or(|(scale, made_on, _)| (*scale, *made_on) != (ppp, device))
         {
-            let pixels = (LOGO * ppp).round().max(1.0) as usize;
-            self.logo = logo_texture(ui.ctx(), pixels).map(|texture| (ppp, device, texture));
+            let pixels = (LARGEST * ppp).round().max(1.0) as usize;
+            self.logo = logo_texture(ctx, pixels).map(|texture| (ppp, device, texture));
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
-            if let Some((_, _, texture)) = &self.logo {
-                ui.painter().image(
-                    texture.id(),
-                    rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            ui.label(
-                egui::RichText::new("EternalMonitor")
-                    .family(semibold())
-                    .size(15.5)
-                    .color(TEXT),
-            );
-        });
     }
 
-    /// One sidebar entry. Returns its rectangle for the active-page bar.
-    fn nav_item(&mut self, ui: &mut egui::Ui, page: Page, icon: Icon, label: &str) -> Rect {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-        widgets::automation_id(&response, label);
-        if response.clicked() {
-            self.page = page;
-        }
-        let active = self.page == page;
-        // Hover and selection fade in and out instead of switching.
-        let hover = ui.ctx().animate_bool_with_time(
-            response.id.with("hover"),
-            response.hovered() && !active,
-            0.12,
-        );
-        let selected = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("active"), active, 0.18);
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            8.0,
-            SIDEBAR
-                .lerp_to_gamma(SURFACE, hover)
-                .lerp_to_gamma(SURFACE_RAISED, selected),
-            Stroke::new(1.0, BORDER.gamma_multiply(selected)),
-            StrokeKind::Inside,
-        );
-        if response.has_focus() {
-            painter.rect_stroke(
-                rect.expand(2.0),
-                10.0,
-                Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-                StrokeKind::Outside,
+    fn paint_logo(&self, painter: &egui::Painter, rect: Rect) {
+        if let Some((_, _, texture)) = &self.logo {
+            painter.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
             );
         }
-        icons::paint(
-            painter,
-            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0)),
-            icon,
-            TEXT_FAINT
-                .lerp_to_gamma(TEXT_MUTED, hover)
-                .lerp_to_gamma(ACCENT, selected),
-        );
-        painter.text(
-            pos2(rect.left() + 38.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::new(13.5, medium()),
-            TEXT_MUTED.lerp_to_gamma(TEXT, hover.max(selected)),
-        );
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        rect
     }
-}
-
-fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot, tablet: bool) {
-    let state = StreamState::of(snap, client);
-    let (title, detail) = match state {
-        StreamState::Off | StreamState::ShuttingDown => (
-            tr("Stopped").to_string(),
-            tr("Streaming is off").to_string(),
-        ),
-        StreamState::Starting => ("Starting stream…".to_string(), String::new()),
-        StreamState::Recovering => (
-            "Restarting stream…".to_string(),
-            "Trying again automatically.".to_string(),
-        ),
-        StreamState::WaitingForPort => (
-            "Waiting".to_string(),
-            "Waiting for the stream port…".to_string(),
-        ),
-        StreamState::Ready => (
-            tr("Ready").to_string(),
-            tr("Waiting for an iPad").to_string(),
-        ),
-        StreamState::Streaming | StreamState::Paused => (
-            if state == StreamState::Paused {
-                tr("Paused")
-            } else if tablet {
-                tr("Graphics tablet")
-            } else {
-                tr("Streaming")
-            }
-            .to_string(),
-            format!(
-                "{} · {}",
-                client
-                    .info
-                    .as_ref()
-                    .map(|i| i.device_name.as_str())
-                    .unwrap_or("iPad"),
-                client.link_name()
-            ),
-        ),
-    };
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(10.0)
-        .inner_margin(Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 30.0), Sense::hover());
-                widgets::status_dot(ui, dot.center(), state.color(), 4.0, state.dot());
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    let response = ui.label(strong(&title));
-                    widgets::automation_id(&response, &title);
-                    widgets::truncated(ui, &detail, faint);
-                });
-            });
-        });
 }
 
 /// The window logo, downsampled to exactly `pixels` so it stays crisp.
@@ -1846,144 +1741,6 @@ fn logo_texture(ctx: &egui::Context, pixels: usize) -> Option<egui::TextureHandl
     }
     let image = egui::ColorImage::from_rgba_premultiplied([pixels, pixels], &out);
     Some(ctx.load_texture("eternal-logo", image, egui::TextureOptions::LINEAR))
-}
-
-// ── QR dialog ───────────────────────────────────────────────────────────────
-
-impl AnalyzerApp {
-    fn open_qr(&mut self) {
-        // Re-resolve the LAN address on open — DHCP renews and interface
-        // changes would otherwise leave the QR encoding a stale IP from
-        // process start.
-        self.refresh_listen_addr();
-        self.show_qr_modal = true;
-    }
-
-    /// The address the QR code and the pairing step show.
-    fn qr_address(&self, snap: &StatsSnapshot) -> String {
-        if snap.listen_addr.is_empty() {
-            self.control.shared.target_addr.lock().to_string()
-        } else {
-            snap.listen_addr.clone()
-        }
-    }
-
-    /// The pairing QR code on a white tile `tile` points wide.
-    fn qr_tile(&mut self, ui: &mut egui::Ui, listen_addr: &str, tile: f32) {
-        let url = format!(
-            "eternaldisplay://{}?t={}",
-            listen_addr,
-            crate::pairing::token_hex(&self.control.shared.pairing.lock().token())
-        );
-
-        // Cache the encoded QR matrix until the URL changes.
-        if self
-            .qr_cache
-            .as_ref()
-            .map(|(cached_url, _)| cached_url != &url)
-            .unwrap_or(true)
-        {
-            match QrCode::new(url.as_bytes()) {
-                Ok(code) => self.qr_cache = Some((url.clone(), code)),
-                Err(error) => {
-                    warn!(error = %error, "Failed to encode QR code");
-                    self.qr_cache = None;
-                }
-            }
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(tile, tile), Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 14.0, Color32::WHITE);
-        match self.qr_cache.as_ref().map(|(_, code)| code) {
-            Some(code) => {
-                let width = code.width();
-                let modules = code.to_colors();
-                let quiet = 16.0_f32 * tile / 244.0;
-                let module = ((tile - 2.0 * quiet) / width as f32).floor().max(1.0);
-                let offset = (tile - module * width as f32) / 2.0;
-                let origin = rect.min + vec2(offset, offset);
-                for y in 0..width {
-                    for x in 0..width {
-                        if matches!(modules[y * width + x], QrModuleColor::Dark) {
-                            let cell = Rect::from_min_size(
-                                origin + vec2(x as f32 * module, y as f32 * module),
-                                vec2(module, module),
-                            );
-                            painter.rect_filled(cell, 0.0, Color32::BLACK);
-                        }
-                    }
-                }
-            }
-            None => {
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "The QR code could not be created",
-                    egui::FontId::new(SMALL, egui::FontFamily::Proportional),
-                    DANGER,
-                );
-            }
-        }
-    }
-
-    fn draw_qr_modal(&mut self, ctx: &egui::Context, snap: &StatsSnapshot) {
-        let listen_addr = self.qr_address(snap);
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("qr-dialog"))
-            .backdrop_color(Color32::from_black_alpha(175))
-            .frame(
-                Frame::new()
-                    .fill(SURFACE_RAISED)
-                    .stroke(Stroke::new(1.0, BORDER_STRONG))
-                    .corner_radius(18.0)
-                    .inner_margin(Margin::same(28))
-                    .shadow(egui::Shadow {
-                        offset: [0, 24],
-                        blur: 64,
-                        spread: 0,
-                        color: Color32::from_black_alpha(170),
-                    }),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(320.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.vertical_centered(|ui| {
-                    widgets::overline_label(ui, tr("QR code"));
-                    let title = tr("Scan to connect");
-                    let response = ui.label(
-                        egui::RichText::new(title)
-                            .family(semibold())
-                            .size(20.0)
-                            .color(TEXT),
-                    );
-                    widgets::automation_id(&response, title);
-                    ui.add(
-                        egui::Label::new(muted(
-                            "On your iPad, open EternalMonitor, tap Scan QR code and point the camera at this code.",
-                        ))
-                        .wrap(),
-                    );
-                    ui.add_space(12.0);
-                    self.qr_tile(ui, &listen_addr, 244.0);
-                    ui.add_space(12.0);
-                    ui.label(mono(listen_addr.clone(), 14.0));
-                    ui.add(
-                        egui::Label::new(faint(
-                            "The code carries this PC's pairing key. Only show it to iPads you trust.",
-                        ))
-                        .wrap(),
-                    );
-                    ui.add_space(14.0);
-                    let width = ui.available_width();
-                    if widgets::button_ex(ui, Tone::Primary, None, tr("Done"), true, width).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if close || modal.should_close() {
-            self.show_qr_modal = false;
-        }
-    }
 }
 
 // ── Formatting ──────────────────────────────────────────────────────────────
@@ -2106,17 +1863,37 @@ impl QualityMeter {
     }
 }
 
-/// Opens Windows Settings at Display, where the screens are arranged.
-fn open_display_settings() {
+/// Opens a page of Windows' own settings, by its address.
+fn open_windows_page(page: &str) {
+    #[cfg(windows)]
+    if let Err(error) = std::process::Command::new("explorer.exe").arg(page).spawn() {
+        warn!(%error, page, "Could not open Windows settings");
+    }
+    #[cfg(not(windows))]
+    let _ = page;
+}
+
+/// "Animation effects" is off in Windows' settings.
+fn reduced_motion() -> bool {
     #[cfg(windows)]
     {
-        if let Err(error) = std::process::Command::new("explorer.exe")
-            .arg("ms-settings:display")
-            .spawn()
-        {
-            warn!(error = %error, "Could not open Windows display settings");
-        }
+        use windows::Win32::Foundation::BOOL;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        };
+        let mut animates = BOOL(1);
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut animates as *mut BOOL).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        read.is_ok() && !animates.as_bool()
     }
+    #[cfg(not(windows))]
+    std::env::var_os("ETERNAL_REDUCED_MOTION").is_some()
 }
 
 fn value_or_unknown(value: &str) -> &str {
@@ -2212,8 +1989,8 @@ pub fn run_gui(
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("EternalMonitor")
-            .with_inner_size([1000.0, 640.0])
-            .with_min_inner_size([820.0, 560.0])
+            .with_inner_size(WINDOW_SIZE)
+            .with_min_inner_size([760.0, 560.0])
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };

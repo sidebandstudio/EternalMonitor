@@ -8,6 +8,13 @@ use tracing::{info, warn};
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
+/// An iPad as it calls itself, with the id it sends when it connects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownIpad {
+    pub id: u64,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsFile {
     pub bitrate_mbps: f32,
@@ -65,6 +72,10 @@ pub struct SettingsFile {
     /// starts?" yet, asked once after the first picture.
     #[serde(default)]
     pub ask_start_on_boot: bool,
+    /// The iPad that showed a picture last, so the home page can wait for it
+    /// by name.
+    #[serde(default)]
+    pub last_ipad: Option<KnownIpad>,
     /// Closing the window leaves the host in the system tray. On unless
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
@@ -264,6 +275,7 @@ impl Default for SettingsFile {
             vdd_orientation: Default::default(),
             start_on_boot: false,
             ask_start_on_boot: false,
+            last_ipad: None,
             keep_running_in_tray: true,
             tray_icon_used: false,
             feedback_sessions: 0,

@@ -27,6 +27,7 @@ const BUTTON_HEIGHT: f32 = 34.0;
 /// it. Nothing repaints once it reaches 1.
 pub fn appear(ui: &Ui, id: egui::Id, seconds: f32) -> f32 {
     let ctx = ui.ctx();
+    let seconds = moving(ctx, seconds);
     let frame = ctx.cumulative_frame_nr();
     let last_shown = ctx.data_mut(|d| d.get_temp::<u64>(id));
     ctx.data_mut(|d| d.insert_temp(id, frame));
@@ -35,6 +36,49 @@ pub fn appear(ui: &Ui, id: egui::Id, seconds: f32) -> f32 {
         ctx.animate_bool_with_time(id, false, 0.0);
     }
     ctx.animate_bool_with_time_and_easing(id, true, seconds, egui::emath::easing::cubic_out)
+}
+
+fn still_id() -> egui::Id {
+    egui::Id::new("reduced-motion")
+}
+
+/// Windows' "Animation effects" is off: things go where they go at once.
+pub fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
+    ctx.data_mut(|data| data.insert_temp(still_id(), reduced));
+}
+
+fn reduced_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(still_id())).unwrap_or(false)
+}
+
+/// How long a movement of `seconds` takes: no time with reduced motion.
+pub fn moving(ctx: &egui::Context, seconds: f32) -> f32 {
+    if reduced_motion(ctx) {
+        0.0
+    } else {
+        seconds
+    }
+}
+
+/// A turning ring: something is on its way. With reduced motion it stands.
+pub fn spinner(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let radius = size / 2.0 - 1.0;
+    let painter = ui.painter();
+    painter.circle_stroke(rect.center(), radius, Stroke::new(2.0, BORDER_STRONG));
+    let turn = if reduced_motion(ui.ctx()) {
+        0.0
+    } else {
+        ui.ctx().request_repaint();
+        (ui.input(|input| input.time) / 0.8).fract() as f32
+    };
+    let points = (0..=16)
+        .map(|step| {
+            let angle = (turn + step as f32 / 16.0 * 0.27) * std::f32::consts::TAU;
+            rect.center() + vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(2.0, ACCENT)));
 }
 
 // ── Containers ──────────────────────────────────────────────────────────────
@@ -130,13 +174,51 @@ fn set_automation(response: &Response, id: &str, name: &str) {
 /// lines in reading order before each line is reordered for drawing (see
 /// `i18n::bidi`); egui would otherwise wrap the reordered text.
 pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> Response {
-    let Some(logical) = i18n::logical(shown) else {
-        let response = ui.add(Label::new(style(shown.to_string())).wrap());
-        automation_id(&response, shown);
-        return response;
+    let label = match right_to_left_lines(ui, shown, ui.available_width(), &style) {
+        Some(lines) => Label::new(style(lines)).extend(),
+        None => Label::new(style(shown.to_string())).wrap(),
     };
-    let width = ui.available_width() - 1.0;
-    let lines = i18n::bidi::wrap(logical, width, |line| {
+    let response = ui.add(label);
+    automation_id(&response, shown);
+    response
+}
+
+/// How wide `shown` is on one line.
+pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f32 {
+    WidgetText::from(style(shown.to_string()))
+        .into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            FontSelection::Default,
+        )
+        .size()
+        .x
+}
+
+/// [`wrapped`] text laid out `width` wide, to paint.
+fn wrapped_galley(
+    ui: &Ui,
+    shown: &str,
+    width: f32,
+    style: impl Fn(String) -> RichText,
+) -> std::sync::Arc<egui::Galley> {
+    let (text, wrap) = match right_to_left_lines(ui, shown, width, &style) {
+        Some(lines) => (lines, TextWrapMode::Extend),
+        None => (shown.to_string(), TextWrapMode::Wrap),
+    };
+    WidgetText::from(style(text)).into_galley(ui, Some(wrap), width, FontSelection::Default)
+}
+
+/// `shown` broken into lines for `width` when it is drawn reordered.
+fn right_to_left_lines(
+    ui: &Ui,
+    shown: &str,
+    width: f32,
+    style: &impl Fn(String) -> RichText,
+) -> Option<String> {
+    let logical = i18n::reading_order(shown)?;
+    Some(i18n::bidi::wrap(&logical, width - 1.0, |line| {
         WidgetText::from(style(line.to_string()))
             .into_galley(
                 ui,
@@ -146,10 +228,7 @@ pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> 
             )
             .size()
             .x
-    });
-    let response = ui.add(Label::new(style(lines)).extend());
-    automation_id(&response, shown);
-    response
+    }))
 }
 
 /// `shown` in `style` on one line, cut short with "…" where it does not fit.
@@ -534,7 +613,11 @@ pub fn segmented<T: PartialEq + Copy>(
     if let Some(selected) = options.iter().position(|(option, _)| *value == *option) {
         let sliding_index = ui
             .ctx()
-            .animate_value_with_time(base_id.with("pill"), selected as f32, 0.16)
+            .animate_value_with_time(
+                base_id.with("pill"),
+                selected as f32,
+                moving(ui.ctx(), 0.16),
+            )
             .clamp(0.0, (options.len() - 1) as f32);
         let pill = Rect::from_min_size(
             pos2(
@@ -926,7 +1009,7 @@ pub fn banner(
 
 /// A warning or error banner (WARNING or DANGER): something stops the app
 /// working or staying current. Remember that this pass drew one.
-fn note_warning(ctx: &egui::Context) {
+pub(super) fn note_warning(ctx: &egui::Context) {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("warning-shown"), pass));
 }
@@ -1238,115 +1321,234 @@ pub fn card_pair(
     b.end(right_ui);
 }
 
-// ── Choices ─────────────────────────────────────────────────────────────────
+// ── Cards in a row ──────────────────────────────────────────────────────────
 
-/// One of a few options, as a card: a radio mark, a title and a line under
-/// it. Setup's choices.
-pub fn choice_card(
+/// What a [`Card`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CardKind {
+    /// Something to read; `true` for the one to look at first.
+    Note(bool),
+    /// One of a few options, chosen or not.
+    Choice(bool),
+}
+
+pub struct Card<'a> {
+    pub kind: CardKind,
+    pub title: &'a str,
+    pub body: &'a str,
+}
+
+/// `cards` side by side, as wide as `shares` say and as tall as the tallest.
+/// `picture` paints card `n`'s picture, `picture_height` tall, from the
+/// corner and in the colour it is given.
+pub fn card_row<const N: usize>(
     ui: &mut Ui,
-    selected: bool,
-    title: &str,
-    description: &str,
-    size: egui::Vec2,
-) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, title));
-    automation_id(&response, title);
-    if ui.is_rect_visible(rect) {
-        let hover =
+    shares: [f32; N],
+    picture_height: f32,
+    cards: [Card<'_>; N],
+    picture: impl Fn(&egui::Painter, usize, Pos2, Color32),
+) -> [Response; N] {
+    const GAP: f32 = 9.0;
+    let pad = vec2(15.0, 13.0);
+    let whole = ui.available_width() - GAP * (N as f32 - 1.0);
+    let sum: f32 = shares.iter().sum();
+    let widths = shares.map(|share| whole * share / sum);
+    let texts: [_; N] = std::array::from_fn(|n| {
+        let width = widths[n] - 2.0 * pad.x;
+        let bold = |text: String| {
+            RichText::new(text)
+                .family(semibold())
+                .size(14.0)
+                .color(TEXT)
+        };
+        (
+            wrapped_galley(ui, cards[n].title, width, bold),
+            wrapped_galley(ui, cards[n].body, width, muted),
+        )
+    });
+    let tallest = texts
+        .iter()
+        .map(|(title, body)| title.size().y + 2.0 + body.size().y)
+        .fold(0.0, f32::max);
+    let height = picture_height + 8.0 + tallest + 2.0 * pad.y;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let base = ui.id().with("cards");
+    let mut left = row.left();
+    std::array::from_fn(|n| {
+        let rect = Rect::from_min_size(pos2(left, row.top()), vec2(widths[n], height));
+        left = rect.right() + GAP;
+        let card = &cards[n];
+        let sense = match card.kind {
+            CardKind::Note(_) => Sense::hover(),
+            CardKind::Choice(_) => Sense::click(),
+        };
+        let response = ui.interact(rect, base.with(n), sense);
+        let animate = |name: &str, on| {
             ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-        let chosen = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("selected"), selected, 0.14);
+                .animate_bool_with_time(response.id.with(name), on, 0.14)
+        };
+        let (fill, border, art) = match card.kind {
+            CardKind::Note(true) => (mix(SURFACE, ACCENT, 3), mix(SURFACE, ACCENT, 35), ACCENT),
+            CardKind::Note(false) => (SURFACE, BORDER, TEXT_MUTED),
+            CardKind::Choice(chosen) => {
+                let hover = animate("hover", response.hovered());
+                let chosen = animate("chosen", chosen);
+                (
+                    SURFACE
+                        .lerp_to_gamma(SURFACE_RAISED, hover)
+                        .lerp_to_gamma(mix(SURFACE, ACCENT, 6), chosen),
+                    BORDER.lerp_to_gamma(ACCENT, chosen),
+                    TEXT_FAINT.lerp_to_gamma(ACCENT, chosen),
+                )
+            }
+        };
         ui.painter().rect(
             rect,
-            10.0,
-            SURFACE
-                .lerp_to_gamma(SURFACE_RAISED, hover)
-                .lerp_to_gamma(mix(SURFACE, ACCENT, 7), chosen),
-            Stroke::new(1.0, BORDER_STRONG.lerp_to_gamma(ACCENT, chosen)),
+            12.0,
+            fill,
+            Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
-        focus_ring(ui, &response, rect, 10.0);
-        // The radio mark.
-        let mark = pos2(rect.left() + 22.0, rect.top() + 22.0);
-        ui.painter().circle_stroke(
-            mark,
-            7.0,
-            Stroke::new(1.5, TEXT_FAINT.lerp_to_gamma(ACCENT, chosen)),
+        focus_ring(ui, &response, rect, 12.0);
+        let corner = rect.min + pad;
+        picture(ui.painter(), n, corner, art);
+        let (title, body) = &texts[n];
+        let title_at = corner + vec2(0.0, picture_height + 8.0);
+        ui.painter().galley(title_at, title.clone(), TEXT);
+        ui.painter().galley(
+            title_at + vec2(0.0, title.size().y + 2.0),
+            body.clone(),
+            TEXT_MUTED,
         );
-        if chosen > 0.0 {
-            ui.painter()
-                .circle_filled(mark, 3.5 * chosen, ACCENT.gamma_multiply(chosen));
+        // What it says under its title goes with it for a screen reader.
+        let spoken = |text: &str| i18n::reading_order(text).unwrap_or_else(|| text.to_string());
+        let described = spoken(card.body);
+        match card.kind {
+            CardKind::Note(_) => {
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, card.title))
+            }
+            CardKind::Choice(chosen) => response.widget_info(|| {
+                WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), chosen, card.title)
+            }),
         }
-        let text_rect = Rect::from_min_max(
-            pos2(rect.left() + 42.0, rect.top() + 13.0),
-            pos2(rect.right() - 14.0, rect.bottom() - 10.0),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(text_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        child.spacing_mut().item_spacing.y = 2.0;
-        wrapped(&mut child, title, strong);
-        if !description.is_empty() {
-            wrapped(&mut child, description, muted);
+        automation_id(&response, card.title);
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(described);
+        });
+        match card.kind {
+            CardKind::Note(_) => response,
+            CardKind::Choice(_) => response.on_hover_cursor(CursorIcon::PointingHand),
         }
-    }
+    })
+}
+
+/// A quiet, underlined action among small text.
+pub fn quiet_link(ui: &mut Ui, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(SMALL, FontFamily::Proportional),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x, galley.size().y.max(22.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let text = Rect::from_center_size(rect.center(), galley.size());
+    ui.painter().hline(
+        text.x_range(),
+        text.bottom() + 1.0,
+        Stroke::new(1.0, color.gamma_multiply(0.35)),
+    );
+    ui.painter().galley(text.min, galley, color);
+    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A compact option showing `text` in its own font: a language in setup.
-/// `id` is its AutomationId, its name in English.
-pub fn choice_tile(
-    ui: &mut Ui,
-    selected: bool,
-    text: RichText,
-    id: &str,
-    size: egui::Vec2,
-) -> Response {
+/// An icon with its name, for the bar at the top of the window.
+pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(13.0, medium()),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x + 42.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, text.text()));
-    automation_id_as(&response, id, text.text());
-    if ui.is_rect_visible(rect) {
-        let hover =
-            ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-        let chosen = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("selected"), selected, 0.14);
-        ui.painter().rect(
-            rect,
-            9.0,
-            SURFACE
-                .lerp_to_gamma(SURFACE_RAISED, hover)
-                .lerp_to_gamma(mix(SURFACE, ACCENT, 7), chosen),
-            Stroke::new(1.0, BORDER_STRONG.lerp_to_gamma(ACCENT, chosen)),
-            StrokeKind::Inside,
-        );
-        focus_ring(ui, &response, rect, 9.0);
-        let galley = WidgetText::from(text.size(13.5).color(TEXT)).into_galley(
-            ui,
-            Some(TextWrapMode::Truncate),
-            rect.width() - 44.0,
-            FontSelection::Default,
-        );
-        let pos = pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0);
-        ui.painter().galley(pos, galley, TEXT);
-        if chosen > 0.0 {
-            icons::paint(
-                ui.painter(),
-                Rect::from_center_size(
-                    pos2(rect.right() - 18.0, rect.center().y),
-                    vec2(14.0, 14.0),
-                ),
-                Icon::Check,
-                ACCENT.gamma_multiply(chosen),
-            );
-        }
-    }
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    ui.painter()
+        .rect_filled(rect, 7.0, CANVAS.lerp_to_gamma(SURFACE_RAISED, hover));
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0)),
+        icon,
+        color,
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    focus_ring(ui, &response, rect, 7.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Three letters, small to big: how large text is on the iPad. `names` say
+/// what each does. The one the user picked.
+pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
+    const WIDTH: f32 = 36.0;
+    let (outer, _) = ui.allocate_exact_size(vec2(3.0 * WIDTH + 6.0, BUTTON_HEIGHT), Sense::hover());
+    ui.painter().rect(
+        outer,
+        10.0,
+        CANVAS,
+        Stroke::new(1.0, BORDER),
+        StrokeKind::Inside,
+    );
+    let id = ui.id().with("letter-sizes");
+    let mut picked = None;
+    for (n, name) in names.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            outer.min + vec2(3.0 + n as f32 * WIDTH, 3.0),
+            vec2(WIDTH, BUTTON_HEIGHT - 6.0),
+        );
+        let selected = chosen == Some(n);
+        let response = ui.interact(rect, id.with(n), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, name)
+        });
+        automation_id(&response, name);
+        if response.clicked() && !selected {
+            picked = Some(n);
+        }
+        let on = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("on"), selected, 0.14);
+        ui.painter()
+            .rect_filled(rect, 7.0, CANVAS.lerp_to_gamma(SURFACE_HOVER, on));
+        let color = if response.hovered() {
+            TEXT
+        } else {
+            TEXT_MUTED.lerp_to_gamma(TEXT, on)
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "A",
+            FontId::new([12.0, 15.5, 19.0][n], medium()),
+            color,
+        );
+        focus_ring(ui, &response, rect, 7.0);
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(name);
+    }
+    picked
 }

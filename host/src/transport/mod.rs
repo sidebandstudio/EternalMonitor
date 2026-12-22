@@ -366,9 +366,7 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn host_name(&self) -> String {
-        std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_else(|_| "EternalMonitor".to_string())
+        crate::discovery::hostname().unwrap_or_else(|| "EternalMonitor".to_string())
     }
 }
 
