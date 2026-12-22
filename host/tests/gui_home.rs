@@ -665,6 +665,26 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
     results.extend_harness(&mut home);
+
+    // The same choice in Settings applies at once too: home would say that
+    // it adds the second screen while the stream still mirrors.
+    pc.save(mirror());
+    let shared = self::shared();
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Settings");
+    home.get_by_role_and_label(Role::ComboBox, "How the iPad shows your PC")
+        .click();
+    home.run_steps(4);
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert_eq!(
+        *shared.capture_target.lock(),
+        CaptureTarget::VirtualExtended
+    );
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert!(!shows(&home, "Restart now"));
+    results.extend_harness(&mut home);
     pc.afresh();
 }
 
