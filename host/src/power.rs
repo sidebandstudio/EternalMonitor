@@ -338,6 +338,42 @@ pub fn watch_this_mac(shared: SharedControl) {
     mac::watch(shared);
 }
 
+/// Keeps macOS from slowing the app down while a device is connected, as it
+/// does with one whose window is hidden (App Nap). The screen and the Mac
+/// still go to sleep as the user set them, as on Windows.
+#[cfg(target_os = "macos")]
+pub(crate) struct FullSpeed<Activity> {
+    begin: fn() -> Activity,
+    /// Ends when it is dropped.
+    activity: Option<Activity>,
+}
+
+#[cfg(target_os = "macos")]
+impl FullSpeed<mac::Activity> {
+    pub fn new() -> Self {
+        Self::with(mac::Activity::begin)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl<Activity> FullSpeed<Activity> {
+    fn with(begin: fn() -> Activity) -> Self {
+        Self {
+            begin,
+            activity: None,
+        }
+    }
+
+    /// `connected`: a device is, now.
+    pub fn follow(&mut self, connected: bool) {
+        match (connected, &self.activity) {
+            (true, None) => self.activity = Some((self.begin)()),
+            (false, Some(_)) => self.activity = None,
+            _ => {}
+        }
+    }
+}
+
 /// The hidden window's handle, once it exists, for tests that send it
 /// messages as Windows would.
 #[cfg(windows)]
@@ -350,6 +386,9 @@ pub fn window() -> Option<isize> {
 /// inside that, and the answer is always yes.
 #[cfg(target_os = "macos")]
 mod mac {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     use std::ffi::c_void;
     use std::sync::OnceLock;
 
@@ -360,6 +399,29 @@ mod mac {
 
     use super::{handle, Message, SLEEP_WAIT};
     use crate::control::SharedControl;
+
+    /// Work macOS must not slow down, until it is dropped.
+    pub(crate) struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    impl Activity {
+        pub fn begin() -> Self {
+            let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+                | NSActivityOptions::LatencyCritical;
+            Self(
+                NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                    options,
+                    &NSString::from_str("A device shows this Mac's screen"),
+                ),
+            )
+        }
+    }
+
+    impl Drop for Activity {
+        fn drop(&mut self) {
+            // SAFETY: what `begin` got, ended once.
+            unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+        }
+    }
 
     /// `IOKit/IOMessage.h`.
     const CAN_SYSTEM_SLEEP: u32 = 0xe000_0270;
@@ -471,6 +533,32 @@ mod mac {
             fn tick_needed(&self) -> bool {
                 false
             }
+        }
+
+        #[test]
+        fn a_mac_runs_at_full_speed_only_while_a_device_is_connected() {
+            static RUNNING: AtomicU32 = AtomicU32::new(0);
+            struct Counted;
+            impl Drop for Counted {
+                fn drop(&mut self) {
+                    RUNNING.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let mut speed = super::super::FullSpeed::with(|| {
+                RUNNING.fetch_add(1, Ordering::SeqCst);
+                Counted
+            });
+            for connected in [false, true, true, false, false, true] {
+                speed.follow(connected);
+                let running = RUNNING.load(Ordering::SeqCst);
+                assert_eq!(running, u32::from(connected));
+            }
+            // The display and the Mac may go to sleep all the same.
+            let begun = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+            assert!(!begun.intersects(
+                NSActivityOptions::IdleDisplaySleepDisabled
+                    | NSActivityOptions::IdleSystemSleepDisabled
+            ));
         }
 
         #[test]

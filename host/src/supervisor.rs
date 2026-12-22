@@ -541,6 +541,8 @@ pub fn run(
     settle(&machine, &shared, &mut standby, listen_port);
     let mut healthy_since = Instant::now();
     let mut transport_watch = crate::transport::beat::Watch::default();
+    #[cfg(target_os = "macos")]
+    let mut speed = crate::power::FullSpeed::new();
 
     loop {
         let message = sup_rx.recv_timeout(Duration::from_millis(250));
@@ -548,6 +550,9 @@ pub fn run(
         // A stuck transport stays in its generation's thread, which no join
         // can end: this line says where it is stuck.
         transport_watch.check_and_log(&shared.transport_beat, crate::clock::host_now_us() / 1000);
+
+        #[cfg(target_os = "macos")]
+        speed.follow(shared.client_connected());
 
         // A minute of health clears the storm budget.
         if matches!(machine.state, SupervisorState::Running { .. })
