@@ -215,7 +215,7 @@ pub fn fold(ui: &mut Ui, id: &str, open: bool, content: impl FnOnce(&mut Ui)) {
 
 /// 1 for `on` and 0 for off, and in between for `seconds` after it changes:
 /// quick at first, and from wherever it is when it changes on the way.
-fn glide(ui: &Ui, id: Id, on: bool, seconds: f32) -> f32 {
+fn glide(ui: &Ui, id: egui::Id, on: bool, seconds: f32) -> f32 {
     #[derive(Clone, Copy)]
     struct Way {
         on: bool,
