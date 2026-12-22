@@ -52,10 +52,13 @@ final class ConnectScreenTests: UITestCase {
             for id in ["connect.retry", "connect.openSettings", "connect.type", "connect.updateApp"] {
                 XCTAssertEqual(app.buttons[id].exists, id == action, "\(mode): \(id)")
             }
-            if let action { XCTAssertTrue(app.buttons[action].isHittable, mode) }
+            if let action {
+                XCTAssertTrue(app.buttons[action].isHittable, mode)
+                // The script looks for the yellow button in each picture.
+                capture(mode, app)
+            }
             XCTAssertTrue(app.buttons["connect.useCable"].isHittable, mode)
             XCTAssertTrue(app.buttons["connect.help"].isHittable, mode)
-            capture(mode, app)
         }
     }
 
