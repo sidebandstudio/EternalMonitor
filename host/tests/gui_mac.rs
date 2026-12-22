@@ -16,6 +16,7 @@ use egui_kittest::{
 };
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
+use eternal_host::capture::SECOND_SCREEN_SWITCHED_OFF;
 use eternal_host::control::{GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
@@ -422,9 +423,17 @@ fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
         SettingsFile::load().mac_second_screen,
         "on in a new install"
     );
+    // Whether or not a stream runs, the display goes at once.
+    let asked = || SECOND_SCREEN_SWITCHED_OFF.load(Ordering::SeqCst);
+    let before = asked();
     home.get_by_label("Mirror").click();
     home.run_steps(4);
     assert!(!SettingsFile::load().mac_second_screen);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked() == before {
+        assert!(Instant::now() < deadline, "the display was left there");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     *shared.mac_second_screen.lock() = SecondScreenStatus::Off;
     home.run_steps(4);
     assert!(shows(&home, "Test iPhone shows this screen"));
