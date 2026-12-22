@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tokio::io::Interest;
@@ -15,13 +16,21 @@ use super::link::PeerId;
 static RECEIVE_WARNED: AtomicBool = AtomicBool::new(false);
 static SEND_WARNED: AtomicBool = AtomicBool::new(false);
 const REJECTED_ROUTE_LIMIT: usize = 64;
+/// How long a rejected source is skipped before one send tries it again. An
+/// adapter that lost its address for a moment has it back.
+const REJECTED_ROUTE_RETRY: Duration = Duration::from_secs(5);
+
+struct RejectedRoute {
+    route: (SocketAddrV4, Ipv4Addr),
+    at: Instant,
+}
 
 pub(super) struct PacketInfo {
     receiver: platform::PacketInfo,
     // Each socket remembers a bounded set of source addresses it cannot
     // use for particular peers. A new bind starts with a clean cache.
-    rejected_routes: Mutex<VecDeque<(SocketAddrV4, Ipv4Addr)>>,
-    // Lets the send path skip the lock until a source is first rejected.
+    rejected_routes: Mutex<VecDeque<RejectedRoute>>,
+    // Lets the send path skip the lock and the clock while none is rejected.
     any_rejected: AtomicBool,
 }
 
@@ -30,29 +39,39 @@ impl PacketInfo {
         &self,
         destination: SocketAddrV4,
         source: Ipv4Addr,
+        now: impl Fn() -> Instant,
         send: impl FnOnce() -> io::Result<usize>,
     ) -> Option<io::Result<usize>> {
         let route = (destination, source);
-        if self.any_rejected.load(Ordering::Relaxed) && self.rejected_routes.lock().contains(&route)
-        {
-            return None;
+        let mut retrying = false;
+        if self.any_rejected.load(Ordering::Relaxed) {
+            let rejected = self.rejected_routes.lock();
+            if let Some(entry) = rejected.iter().find(|entry| entry.route == route) {
+                if now().saturating_duration_since(entry.at) < REJECTED_ROUTE_RETRY {
+                    return None;
+                }
+                retrying = true;
+            }
         }
         // The send runs without the lock: other senders on this socket
         // never wait on it.
         let result = send();
-        if result.as_ref().is_err_and(|error| {
+        let refused = result.as_ref().is_err_and(|error| {
             error
                 .raw_os_error()
                 .is_some_and(|code| platform::SOURCE_ERRORS.contains(&code))
-        }) {
+        });
+        if refused || (retrying && result.is_ok()) {
             let mut rejected = self.rejected_routes.lock();
-            if !rejected.contains(&route) {
+            rejected.retain(|entry| entry.route != route);
+            if refused {
                 if rejected.len() == REJECTED_ROUTE_LIMIT {
                     rejected.pop_front();
                 }
-                rejected.push_back(route);
+                rejected.push_back(RejectedRoute { route, at: now() });
             }
-            self.any_rejected.store(true, Ordering::Relaxed);
+            self.any_rejected
+                .store(!rejected.is_empty(), Ordering::Relaxed);
         }
         Some(result)
     }
@@ -137,7 +156,7 @@ pub(super) fn try_send(
 ) -> io::Result<usize> {
     let pinned = match (info, local_ip, addr) {
         (Some(info), Some(local_ip), SocketAddr::V4(destination)) => {
-            info.try_send_from(destination, local_ip, || {
+            info.try_send_from(destination, local_ip, Instant::now, || {
                 socket.try_io(Interest::WRITABLE, || {
                     platform::send(socket, destination, local_ip, datagram)
                 })
@@ -506,7 +525,6 @@ mod platform {
 mod tests {
     use super::*;
     use crate::transport::link::{Link, UdpLink};
-    use std::time::Duration;
 
     #[tokio::test]
     async fn rejected_source_is_skipped_for_that_peer_on_the_same_socket() {
@@ -520,21 +538,24 @@ mod tests {
         };
         let other_peer = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), peer.port());
 
+        let now = Instant::now;
         for (peer, code) in [peer, other_peer].into_iter().zip(platform::SOURCE_ERRORS) {
-            let attempt =
-                info.try_send_from(peer, source, || Err(io::Error::from_raw_os_error(code)));
+            let attempt = info.try_send_from(peer, source, now, || {
+                Err(io::Error::from_raw_os_error(code))
+            });
             assert_eq!(attempt.unwrap().unwrap_err().raw_os_error(), Some(code));
             assert!(info
-                .try_send_from(peer, source, || panic!("repeated failed send"))
+                .try_send_from(peer, source, now, || panic!("repeated failed send"))
                 .is_none());
-            let transient =
-                info.try_send_from(peer, other_source, || Err(io::ErrorKind::WouldBlock.into()));
+            let transient = info.try_send_from(peer, other_source, now, || {
+                Err(io::ErrorKind::WouldBlock.into())
+            });
             assert_eq!(
                 transient.unwrap().unwrap_err().kind(),
                 io::ErrorKind::WouldBlock
             );
             assert_eq!(
-                info.try_send_from(peer, other_source, || Ok(1))
+                info.try_send_from(peer, other_source, now, || Ok(1))
                     .unwrap()
                     .unwrap(),
                 1
@@ -552,6 +573,41 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(&bytes[..n], b"reply");
+    }
+
+    /// An adapter's address can go away for a moment and come back. The
+    /// client expects answers from that address and no other.
+    #[tokio::test]
+    async fn a_rejected_source_is_used_again_once_it_works() {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await.unwrap();
+        let info = enable(&socket).unwrap();
+        let source = Ipv4Addr::new(192, 0, 2, 1);
+        let peer = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), 50000);
+        let start = Instant::now();
+        let refuse = || Err(io::Error::from_raw_os_error(platform::SOURCE_ERRORS[1]));
+        let send_at = |after: Duration, send: &dyn Fn() -> io::Result<usize>| {
+            info.try_send_from(peer, source, || start + after, send)
+        };
+
+        assert!(send_at(Duration::ZERO, &refuse).unwrap().is_err());
+        let early = REJECTED_ROUTE_RETRY - Duration::from_millis(1);
+        assert!(send_at(early, &|| Ok(1)).is_none());
+
+        // Still gone: one send finds out, and the next ones skip it again.
+        assert!(send_at(REJECTED_ROUTE_RETRY, &refuse).unwrap().is_err());
+        assert!(send_at(REJECTED_ROUTE_RETRY + early, &|| Ok(1)).is_none());
+
+        // A full socket buffer says nothing about the address.
+        let back = REJECTED_ROUTE_RETRY * 2;
+        let full = || Err(io::ErrorKind::WouldBlock.into());
+        assert!(send_at(back, &full).unwrap().is_err());
+
+        // Back: from here every send uses it, without looking at the clock.
+        assert_eq!(send_at(back, &|| Ok(1)).unwrap().unwrap(), 1);
+        for _ in 0..2 {
+            let sent = info.try_send_from(peer, source, || panic!("read the clock"), || Ok(1));
+            assert_eq!(sent.unwrap().unwrap(), 1);
+        }
     }
 
     #[tokio::test]

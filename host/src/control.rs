@@ -120,6 +120,9 @@ pub struct SharedControl {
     /// Which way up the second screen stands (Settings > Display), for the
     /// modes written for the driver.
     pub vdd_orientation: Arc<Mutex<crate::vdd_settings::Orientation>>,
+    /// What the driver's last start does with the pointer, as kept in the app
+    /// data folder (`vdd_settings::CURSOR_RECORD`).
+    pub vdd_cursor: Arc<Mutex<crate::vdd_settings::CursorMemory>>,
     /// The modes last written for the driver, and for which iPad; none when
     /// the driver's own modes apply.
     pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
@@ -296,6 +299,7 @@ impl SharedControl {
             vdd_output: Arc::new(Mutex::new(None)),
             vdd_resolutions: Arc::new(Mutex::new(Default::default())),
             vdd_orientation: Arc::new(Mutex::new(Default::default())),
+            vdd_cursor: Arc::default(),
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
             desk: Arc::default(),

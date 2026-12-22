@@ -604,6 +604,24 @@ fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults)
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     snapshot(&mut home, "home-two-screens");
     results.extend_harness(&mut home);
+
+    // Windows put the iPad between the two. It is drawn above them, the side
+    // it is nearest to, and moving it there is a move too.
+    let shared = self::shared();
+    let mut ipad = pc_screen(1920, 1210, 834);
+    ipad.ipad = true;
+    let split = vec![pc_screen(0, 1920, 1080), ipad, pc_screen(3130, 2560, 1440)];
+    shared.desk.seen(0, split.clone(), Some(7));
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert_eq!(shared.desk.side(7), Side::Above);
+    home.get_by_role_and_label(Role::Slider, SIDE).focus();
+    home.run_steps(1);
+    home.key_press(Key::ArrowUp);
+    home.run_steps(3);
+    // A read from before the move doesn't count any more.
+    shared.desk.seen(0, Vec::new(), None);
+    assert_eq!(shared.desk.screens(), split, "the move was asked for");
 }
 
 fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
@@ -646,6 +664,26 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
+    results.extend_harness(&mut home);
+
+    // The same choice in Settings applies at once too: home would say that
+    // it adds the second screen while the stream still mirrors.
+    pc.save(mirror());
+    let shared = self::shared();
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Settings");
+    home.get_by_role_and_label(Role::ComboBox, "How the iPad shows your PC")
+        .click();
+    home.run_steps(4);
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert_eq!(
+        *shared.capture_target.lock(),
+        CaptureTarget::VirtualExtended
+    );
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    assert!(!shows(&home, "Restart now"));
     results.extend_harness(&mut home);
     pc.afresh();
 }

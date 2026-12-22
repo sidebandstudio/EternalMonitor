@@ -731,12 +731,8 @@ pub(crate) mod fake {
             Some((screens.clone(), screens))
         }
 
-        fn moved(&self, layout: &Vec<Screen>, at: (i32, i32)) -> Vec<Screen> {
-            let mut layout = layout.clone();
-            for screen in layout.iter_mut().filter(|screen| screen.ipad) {
-                (screen.left, screen.top) = at;
-            }
-            layout
+        fn moved(&self, _: &Vec<Screen>, screens: &[Screen]) -> Vec<Screen> {
+            screens.to_vec()
         }
 
         fn check(&mut self, _: &Vec<Screen>) -> Result<(), i32> {

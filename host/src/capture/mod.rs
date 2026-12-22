@@ -752,17 +752,11 @@ fn prepare_vdd_settings(
     }
 }
 
-/// Where the record of the driver's last start is kept.
-#[cfg(windows)]
-pub(crate) fn cursor_record_path() -> Option<std::path::PathBuf> {
-    crate::settings::app_data_dir().map(|dir| dir.join(crate::vdd_settings::CURSOR_RECORD))
-}
-
 /// What the running driver does with the pointer, from the record of its
 /// start (`vdd_settings::running_cursor`).
 #[cfg(windows)]
-pub(crate) fn running_driver_cursor() -> crate::vdd_settings::DriverCursor {
-    let record = cursor_record_path().and_then(|path| crate::vdd_settings::load_record(&path));
+pub(crate) fn running_driver_cursor(shared: &SharedControl) -> crate::vdd_settings::DriverCursor {
+    let record = shared.vdd_cursor.lock().record();
     let running = crate::vdd_device::run_state();
     let cursor = crate::vdd_settings::running_cursor(record.as_ref(), running);
     info!(
