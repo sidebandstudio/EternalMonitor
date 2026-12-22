@@ -183,7 +183,11 @@ private struct HardwareKeys: UIViewRepresentable {
             super.didMoveToWindow()
             inputAssistantItem.leadingBarButtonGroups = []
             inputAssistantItem.trailingBarButtonGroups = []
-            if window != nil { becomeFirstResponder() }
+            // The first time, iPadOS loads its keyboards here and the app
+            // stands still meanwhile: the screen is drawn first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                if let self, self.window != nil { self.becomeFirstResponder() }
+            }
         }
 
         override var keyCommands: [UIKeyCommand]? {
