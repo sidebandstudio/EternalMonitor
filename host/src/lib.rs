@@ -33,6 +33,7 @@ pub mod pipeline;
 pub mod power;
 pub mod relaunch;
 pub mod remote_config;
+pub mod screen_controls;
 pub mod settings;
 pub mod single_instance;
 pub mod stall;

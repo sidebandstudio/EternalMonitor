@@ -10,6 +10,9 @@ import SwiftUI
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-about`.
+/// `second|mirror|draw` show a PC in that mode which answers the panel;
+/// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
+/// opens the panel at once.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
@@ -18,7 +21,17 @@ import SwiftUI
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" }
+    /// The PC does what the panel asks.
+    static var answers: Bool { ["second", "mirror", "draw"].contains(mode) }
+    static var panel: ControlPanel.Page? {
+        switch ProcessInfo.processInfo.environment["EM_UI_PANEL"] {
+        case "tiles": .tiles
+        case "position": .position
+        case "area": .area
+        default: nil
+        }
+    }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-about" }
     /// Scrolls Settings to Support and About.
@@ -62,6 +75,9 @@ enum UIPreview {
         switch mode {
         case "tablet", "tablet-missing":
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
+        case "second": manager.previewScreen(.secondScreen)
+        case "mirror": manager.previewScreen(.mirror)
+        case "draw": manager.previewScreen(.tablet)
         case "display", "quality":
             manager.fps = 60
             manager.transportMode = "USB"

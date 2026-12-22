@@ -303,6 +303,8 @@ enum Motion {
     static let fade = Animation.easeInOut(duration: 0.22)
     /// One connect screen giving way to the next.
     static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
+    /// The panel leaving, faster than it came.
+    static let leave = Animation.easeIn(duration: 0.18)
 }
 
 /// Rings that expand and fade from a dot while the app waits for the PC.

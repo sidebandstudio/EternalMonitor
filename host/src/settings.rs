@@ -15,6 +15,14 @@ pub struct KnownIpad {
     pub name: String,
 }
 
+/// Whether an iPad fills its screen in Mirror, by the id it sends when it
+/// connects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpadFit {
+    pub ipad: u64,
+    pub fill: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsFile {
     pub bitrate_mbps: f32,
@@ -90,6 +98,9 @@ pub struct SettingsFile {
     /// by name.
     #[serde(default)]
     pub last_ipad: Option<KnownIpad>,
+    /// The iPads someone chose Fill or the whole picture for, in Mirror.
+    #[serde(default)]
+    pub ipad_fit: Vec<IpadFit>,
     /// Closing the window leaves the host in the system tray. On unless
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
@@ -309,6 +320,7 @@ impl Default for SettingsFile {
             ask_start_on_boot: false,
             new_ipads_normal_text: false,
             last_ipad: None,
+            ipad_fit: Vec::new(),
             keep_running_in_tray: true,
             tray_icon_used: false,
             feedback_sessions: 0,

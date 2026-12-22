@@ -15,12 +15,7 @@ final class InputGestureTests: UITestCase {
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
         defer { app.terminate() }
-        let keyboard = app.buttons["display.keyboard"]
-        // The HUD can come and go while a starved runner waits for the app
-        // to idle; the probe still shows that it appeared.
-        app.waitForDisplayAndHUD()
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
-        waitForExpectations(timeout: 6)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30))
         let relay = app.otherElements["display.relay"]
         XCTAssertTrue(relay.waitForExistence(timeout: 5))
         let frame = relay.frame
@@ -51,10 +46,10 @@ final class InputGestureTests: UITestCase {
         }
         wait(for: [scroll], timeout: 10)
         capture("input-gestures", app: app)
+        // Three fingers open the panel as its handle does.
         app.tap(withNumberOfTaps: 1, numberOfTouches: 3)
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        // The HUD can hide again before the tap on a starved runner.
-        app.tapHUDControl("display.keyboard", until: app.keyboards.firstMatch, reveal: .threeFingerTap)
+        XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 5))
+        app.tapControl("display.keyboard", until: app.keyboards.firstMatch)
         app.typeText("Hi!\n")
         let relayed = NSPredicate { _, _ in
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count >= before else { return false }
@@ -76,7 +71,7 @@ final class InputGestureTests: UITestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         app.buttons["keyboard.done"].tap()
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingersTogether)
+        app.tapControl("display.disconnect", until: app.buttons["settings.button"])
     }
 
     private func capture(_ name: String, app: XCUIApplication) {
