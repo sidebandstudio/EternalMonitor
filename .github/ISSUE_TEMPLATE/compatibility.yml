@@ -102,7 +102,7 @@ body:
     id: mode
     attributes:
       label: Mode
-      description: "**Use the iPad as** on the PC's Stream page."
+      description: "The mode chosen at the top of the PC window."
       options:
         - Second screen (extend)
         - Mirror my screen
@@ -151,8 +151,7 @@ body:
       label: Numbers from the apps
       description: |
         Copy any numbers you can see while streaming, as they read after a minute or so.
-        - PC window, Stream page: Frame rate, Delay and Connection, and in the Connected iPad card: Round-trip time, End-to-end latency, Decode rate and Unrecovered loss.
-        - PC window, Performance page: Encode time (avg and peak) and Encoder.
+        - PC window, Performance page: Encode time (avg and peak) and Encoder, and in the Connected iPad card: Round-trip time, End-to-end latency, Decode rate and Unrecovered loss.
         - iPad: turn on Show stream stats in the app's settings, then tap the stats to open Connection quality: Loss, Round trip, Dropped, Repaired, Jitter and Latency.
       placeholder: |
         Frame rate 60 fps, Delay 18 ms, Connection Good

@@ -110,7 +110,7 @@ off slow connections and could stop the iPad's automatic reconnects.
 On a matching PC in Second screen mode, the first connection of an app run
 saves a `hardware_rule` failure without turning the driver on, so it is
 handled like a failure the PC remembers: the iPad gets the mirror, the
-Stream page shows the notice with Try again, and the host tries by itself
+home page shows the notice with Try again, and the host tries by itself
 after the usual waits (1 h, then 6 h, …).
 
 A PC where the second screen has shown a picture, with or without a rule

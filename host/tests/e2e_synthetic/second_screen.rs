@@ -597,7 +597,7 @@ fn a_late_attach_moves_the_stream_as_a_new_epoch_on_the_same_tunnel() {
 /// (`UnsupportedOnThisGpu`), and the next start doesn't attach (Windows
 /// showed the second screen as a copy of the main one). 0.3.4-beta.1 saved
 /// that for an hour and mirrored the blocked screen: no picture at all.
-/// Now nothing is saved, the Stream page's notice names the card the screen
+/// Now nothing is saved, the home page's notice names the card the screen
 /// moved to, and once the display attaches again (the user chose Extend)
 /// the next connection gets its picture from the second screen.
 #[test]
