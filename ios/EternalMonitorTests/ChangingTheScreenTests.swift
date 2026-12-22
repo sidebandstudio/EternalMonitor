@@ -359,10 +359,7 @@ final class ChangingTheScreenTests: XCTestCase {
         let manager = try await stream(desk)
         defer { manager.cancel() }
         let settings = AppSettings()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
-            .environmentObject(settings).environmentObject(StreamControlsModel()))
-        window.isHidden = false
+        let window = controls(manager, settings)
         defer { window.isHidden = true }
         for (host, mode) in [(desk, Controls.Mode.mirror), (attic, .secondScreen)] {
             if host === attic { try await change(manager, from: desk, to: attic) }

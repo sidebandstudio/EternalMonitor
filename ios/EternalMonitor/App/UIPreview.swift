@@ -9,7 +9,7 @@ import SwiftUI
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
-/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-advanced|settings-back`.
+/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
 /// opens the panel at once.
@@ -33,8 +33,7 @@ enum UIPreview {
         }
     }
     static var opensQuality: Bool { mode == "quality" }
-    static var opensSettings: Bool { mode == "settings" || mode == "settings-advanced" || mode == "settings-back" }
-    static var opensAdvanced: Bool { mode == "settings-advanced" }
+    static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
     static var opensFeedback: Bool { mode == "feedback" || mode == "feedback-back" }
     static var opensHelp: Bool { mode == "help" || mode == "help-back" }
@@ -138,8 +137,8 @@ enum UIPreview {
             manager.preview(problem: .noReply(usb: false))
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(8))
-                manager.previewScreen(.mirror)
                 manager.preview(.connected)
+                manager.previewScreen(.mirror)
             }
         case "error-pairing-code":
             manager.problem = .pairingCodeAsAddress

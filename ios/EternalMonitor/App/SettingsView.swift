@@ -14,12 +14,17 @@ struct SettingsView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openHelp) private var openHelp
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
     @State private var showsAdvanced = false
+    /// Where the sheet ends on the page, and how long the page stays at
+    /// least, so that closing Advanced moves nothing.
+    @State private var sheetEnd = SheetEnd()
+    @State private var length: CGFloat = 0
+    @State private var asksToForget = false
     @State private var forgot = false
+    @State private var couldNotForget = false
     /// Close Settings and open the first screen, or the one for an address.
     /// Only the screens before the picture offer them.
     var runSetup: (() -> Void)? = nil
@@ -27,8 +32,8 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
+            SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
+                VStack(spacing: 14) {
                     everyday
                     SettingsCard {
                         NavigationLink { PencilSettings(done: { dismiss() }) } label: {
@@ -38,7 +43,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.pencil")
                     }
                     help
-                    advanced(proxy)
+                    advanced
                     SettingsCard {
                         NavigationLink { AboutPage(done: { dismiss() }) } label: {
                             SettingsAction(title: L("About EternalMonitor"),
@@ -49,6 +54,11 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.about")
                     }
                 }
+                .frame(minHeight: length, alignment: .top)
+                .onGeometryChange(for: CGFloat.self) { $0.bounds(of: .scrollView)?.maxY ?? 0 } action: { end in
+                    sheetEnd.y = end
+                    if end < length { length = end }
+                }
             }
         }
         .presentationBackground(Color(hex: 0x0F0F11))
@@ -57,10 +67,9 @@ struct SettingsView: View {
 
     private var everyday: some View {
         SettingsCard {
-            // Off means that nothing connects by itself. Advanced has the
-            // part about switching apps on its own.
+            // Advanced has the part about switching apps on its own.
             SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
-                           isOn: .init { settings.autoReconnect } set: { settings.autoReconnect = $0; settings.autoResumeOnForeground = $0 },
+                           isOn: $settings.connectsByItself,
                            id: "settings.connectByItself")
             SettingsLine()
             // The controls over the picture have it too.
@@ -68,7 +77,7 @@ struct SettingsView: View {
                            isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
             SettingsLine()
             SettingsSwitch(title: L("Touch controls the PC"),
-                           detail: touchWaits ? nextConnection : L("Tap to click, drag to move, hold to right-click, two fingers to scroll"),
+                           detail: touchDetail,
                            isOn: $settings.controlPC, id: "settings.controlPC")
             SettingsLine()
             SettingsMenu(title: L("Language"), selection: $language.choice,
@@ -100,15 +109,12 @@ struct SettingsView: View {
 
     // MARK: - Advanced
 
-    private func advanced(_ proxy: ScrollViewProxy) -> some View {
+    private var advanced: some View {
         SettingsCard {
             Button {
-                withAnimation(Motion.fade) { showsAdvanced.toggle() } completion: {
-                    // It is near the end of the page, where opening it shows
-                    // little. The page can only move once the rows are there.
-                    guard showsAdvanced else { return }
-                    withAnimation(reduceMotion ? nil : Motion.screen) { proxy.scrollTo("advanced", anchor: .top) }
-                }
+                // A second tap in the same place lands on this row again.
+                if showsAdvanced { length = sheetEnd.y }
+                withAnimation(Motion.fade) { showsAdvanced.toggle() }
             } label: {
                 HStack(spacing: 16) {
                     SettingsLabel(title: L("Advanced"),
@@ -128,14 +134,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.advanced")
             if showsAdvanced { advancedRows.transition(.opacity) }
         }
-        .id("advanced")
-        #if DEBUG
-        .onAppear {
-            guard UIPreview.opensAdvanced else { return }
-            showsAdvanced = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { proxy.scrollTo("advanced", anchor: .top) }
-        }
-        #endif
     }
 
     private var advancedRows: some View {
@@ -168,17 +166,21 @@ struct SettingsView: View {
             SettingsLine()
             SettingsSwitch(title: L("Resume after switching apps"), isOn: $settings.autoResumeOnForeground, id: "settings.resume")
             SettingsLine()
-            SettingsRow(title: L("Forget paired PCs"), detail: L("Each one asks for its code again"), controlSpeaks: true) {
-                Button(forgot ? L("Forgotten") : L("Forget")) {
-                    connectionManager.forgetPairedHosts()
-                    forgot = true
-                }
+            SettingsRow(title: L("Forget paired PCs"), detail: forgetDetail, controlSpeaks: true) {
+                Button(forgot ? L("Forgotten") : L("Forget")) { asksToForget = true }
                 .buttonStyle(SettingsButtonStyle())
                 .disabled(forgot)
                 .accessibilityLabel(L("Forget paired PCs"))
                 .accessibilityValue(forgot ? L("Forgotten") : "")
-                .accessibilityHint(L("Each one asks for its code again"))
+                .accessibilityHint(forgetDetail)
                 .accessibilityIdentifier("settings.forgetPairings")
+                .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $asksToForget) {
+                    Button(L("Forget"), role: .destructive) {
+                        forgot = connectionManager.forgetPairedHosts()
+                        couldNotForget = !forgot
+                    }
+                    Button(L("Cancel"), role: .cancel) {}
+                }
             }
             if let runSetup {
                 SettingsLine()
@@ -195,6 +197,18 @@ struct SettingsView: View {
         }
     }
 
+    private var forgetDetail: String {
+        couldNotForget ? L("Could not remove saved pairings from this iPad.") : L("Over Wi-Fi, each one asks for its code again")
+    }
+
+    private var touchDetail: String {
+        let connected = connectionManager.state == .connected
+        if connected ? connectionManager.sessionDrawingMode : settings.drawingMode {
+            return L("Drawing mode is on, so your fingers do nothing on the picture")
+        }
+        return touchWaits ? nextConnection : L("Tap to click, drag to move, hold to right-click, two fingers to scroll")
+    }
+
     // MARK: - What waits for the next connection
 
     private var nextConnection: String { L("From the next time you connect") }
@@ -205,7 +219,15 @@ struct SettingsView: View {
         connectionManager.state == .connected && !connectionManager.sessionDrawingMode
             && connectionManager.sessionWantsInput != settings.controlPC
     }
+
+    /// The same for the frame rate.
+    private var frameRateWaits: Bool {
+        connectionManager.state == .connected && connectionManager.sessionFrameRate != settings.targetFPS
+    }
 }
+
+/// Written while the page scrolls, so it isn't observed.
+private final class SheetEnd { var y: CGFloat = 0 }
 
 // MARK: - Apple Pencil
 
@@ -219,11 +241,6 @@ struct PencilSettings: View {
     var body: some View {
         SettingsPage(title: "Apple Pencil", done: done) {
             SettingsCard {
-
-    /// The same for the frame rate.
-    private var frameRateWaits: Bool {
-        connectionManager.state == .connected && connectionManager.sessionFrameRate != settings.targetFPS
-    }
                 SettingsSwitch(title: L("Drawing mode"), detail: L("Draw in Windows apps, with pressure and tilt"),
                                isOn: $settings.drawingMode, id: "settings.drawingMode")
                     .onChange(of: settings.drawingMode) { _, enabled in

@@ -733,14 +733,14 @@ final class ConnectionManager: ObservableObject {
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
                 | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
-        sessionWantsInput = true
-        transportMode = "WiFi"
-        fps = 60
-        stats.bars = 4
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
         videoSize = mode == .secondScreen ? CGSize(width: max(own.width, own.height), height: min(own.width, own.height))
             : CGSize(width: 2560, height: 1440)
+        sessionWantsInput = true
+        transportMode = "WiFi"
+        fps = 60
+        stats.bars = 4
         stats.e2eMs = 18
         screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
         _ = screen.hear(Self.previewState(mode), seq: previewSeq, at: 0)
@@ -792,13 +792,13 @@ final class ConnectionManager: ObservableObject {
 
     func sendInputs(_ events: [WireInputEvent]) {
         guard sessionWantsInput else { return }
+        #if DEBUG
+        if !events.isEmpty { UITestProbe.shared.sentInput() }
+        #endif
         controlChannelBox.value?.sendInputs(inputSequence.packets(events,
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
     }
 
-        #if DEBUG
-        if !events.isEmpty { UITestProbe.shared.sentInput() }
-        #endif
     // MARK: - The PC's screen
 
     /// The user wants the PC to change something. It shows as on its way
@@ -1179,12 +1179,13 @@ final class ConnectionManager: ObservableObject {
         controlChannel?.retryPairing(code: code)
     }
 
-    func forgetPairedHosts() {
-        do { try pairingStore.forgetAll() }
-        catch { connectionError = L("Could not remove saved pairings from this iPad.") }
+    /// Whether the pairings are gone. The keychain can refuse.
+    func forgetPairedHosts() -> Bool {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
+        do { try pairingStore.forgetAll() } catch { return false }
+        return true
     }
 
     /// A connection the user or a cable starts. It replaces any automatic
@@ -1368,8 +1369,8 @@ final class ConnectionManager: ObservableObject {
         sessionDrawingMode = drawing.enabled
         let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
-        let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionFrameRate = UserDefaults.standard.frameRatePreference()
+        let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
         debugState = ConnectionDebugState(host: normalizedHost, port: port)
@@ -3543,6 +3544,19 @@ final class AppSettings: ObservableObject {
     }
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
+    }
+    /// Reconnecting and resuming, as one switch. Off keeps which of the two
+    /// were on, and on brings those back.
+    var connectsByItself: Bool {
+        get { autoReconnect || autoResumeOnForeground }
+        set {
+            guard newValue != connectsByItself else { return }
+            let key = "connectedByItself"
+            if !newValue { UserDefaults.standard.set([autoReconnect, autoResumeOnForeground], forKey: key) }
+            let before = UserDefaults.standard.array(forKey: key) as? [Bool] ?? [true, true]
+            autoReconnect = newValue && before[0]
+            autoResumeOnForeground = newValue && before[1]
+        }
     }
     /// One of `FrameRate.choices`, or automatic (default).
     @Published var targetFPS: Int {
