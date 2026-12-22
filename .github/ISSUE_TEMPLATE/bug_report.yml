@@ -20,7 +20,7 @@ body:
       label: Steps to reproduce
       placeholder: |
         1. Connect over USB
-        2. Choose Extended display (iPad) and click Restart now
+        2. Click Second screen
         3. ...
     validations:
       required: true
@@ -28,7 +28,7 @@ body:
     id: pc-version
     attributes:
       label: EternalMonitor version on the PC
-      description: Shown at the bottom of the PC window's sidebar.
+      description: In the PC window, open Settings and click Advanced. It is near the end.
       placeholder: 0.3.0
     validations:
       required: true
@@ -69,8 +69,8 @@ body:
     attributes:
       label: Host log
       description: |
-        In the PC window, open Performance and click Copy logs, then paste here. The log includes the
-        current pairing code, so change the code in Settings, under Connection, afterwards.
+        In the PC window, open Settings, click Advanced, then Performance, and click Copy logs. Then paste
+        here. To be safe, click New code next to Pairing code, under Advanced, afterwards.
       render: text
   - type: checkboxes
     id: privacy

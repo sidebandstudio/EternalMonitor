@@ -19,6 +19,10 @@ pub struct KnownIpad {
 pub struct SettingsFile {
     pub bitrate_mbps: f32,
     pub target_fps: u32,
+    /// What was picked under Picture, whose numbers are the two above.
+    /// `None` for numbers set by hand, and before there was a choice.
+    #[serde(default, deserialize_with = "read_picture")]
+    pub picture: Option<crate::picture::Picture>,
     #[serde(default = "default_max_dgram")]
     pub max_dgram: u16,
     #[serde(default)]
@@ -39,6 +43,10 @@ pub struct SettingsFile {
     /// `None` means auto (primary monitor).
     #[serde(default)]
     pub capture_display: Option<String>,
+    /// The monitor Mirror shows, kept while Second screen is chosen and
+    /// `capture_display` says so instead. `None` means the primary one.
+    #[serde(default)]
+    pub mirror_display: Option<String>,
     /// Use the iPad for absolute input, without capturing a display.
     #[serde(default)]
     pub tablet_mode: bool,
@@ -86,8 +94,8 @@ pub struct SettingsFile {
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
     pub keep_running_in_tray: bool,
-    /// The tray icon has opened or quit the app, so the notice after a
-    /// close to the tray stops.
+    /// The tray icon has been used, or the note about it was shown after a
+    /// close to the tray: that note comes once.
     #[serde(default)]
     pub tray_icon_used: bool,
     /// Streaming sessions of five minutes or more, counted up to the
@@ -135,6 +143,12 @@ where
         );
         T::default()
     }))
+}
+
+fn read_picture<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::picture::Picture>, D::Error> {
+    enum_or_default(d, "picture")
 }
 
 fn read_listen_on<'de, D: Deserializer<'de>>(d: D) -> Result<crate::network::ListenOn, D::Error> {
@@ -263,6 +277,7 @@ impl Default for SettingsFile {
         Self {
             bitrate_mbps: 15.0,
             target_fps: 60,
+            picture: None,
             max_dgram: default_max_dgram(),
             target_ip: None,
             encoder_override: None,
@@ -270,6 +285,7 @@ impl Default for SettingsFile {
             check_for_updates: true,
             beta_updates: true,
             capture_display: None,
+            mirror_display: None,
             tablet_mode: false,
             tablet_display: None,
             hevc_enabled: false,
@@ -470,6 +486,7 @@ mod tests {
         assert!(parsed.require_pairing);
         assert!(parsed.keep_running_in_tray);
         assert!(!parsed.tray_icon_used);
+        assert_eq!((parsed.picture, parsed.mirror_display), (None, None));
         assert!(parsed.auth_token_hex.is_empty());
         assert!(
             serde_json::from_str::<SettingsFile>(old)
@@ -561,6 +578,7 @@ mod tests {
             keep_running_in_tray: false,
             tray_icon_used: true,
             target_fps: 30,
+            picture: Some(crate::picture::Picture::Sharper),
             listen_on: ListenOn::Adapter("Ethernet".into()),
             window_drawing: WindowDrawing::Vulkan,
             vdd_orientation: Orientation::Portrait,
@@ -586,6 +604,7 @@ mod tests {
                 "{field}"
             );
         };
+        check("/picture", |s| s.picture = None);
         check("/listen_on", |s| s.listen_on = ListenOn::All);
         check("/window_drawing", |s| {
             s.window_drawing = WindowDrawing::Automatic
