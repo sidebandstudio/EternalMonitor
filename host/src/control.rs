@@ -104,6 +104,8 @@ pub struct SharedControl {
     pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
     /// The second screen's size as last seen: the size the app shows.
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
+    /// The PC's screens and the side the iPad stands on, for the home page.
+    pub desk: Arc<crate::arrangement::Desk>,
     /// Second screen timing across pipeline restarts: the pending switch onto
     /// it, the grace period after its viewer left, the last driver change.
     pub(crate) second_screen: Arc<Mutex<crate::capture::second_screen::State>>,
@@ -255,6 +257,7 @@ impl SharedControl {
             vdd_orientation: Arc::new(Mutex::new(Default::default())),
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
+            desk: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
             hb_capture_loop_ms: Arc::new(AtomicU64::new(0)),
             hb_capture_frame_ms: Arc::new(AtomicU64::new(0)),
@@ -331,6 +334,15 @@ impl SharedControl {
     pub(crate) fn client_heard(&self) -> bool {
         let session = self.session.lock();
         session.is_active() && !session.on_hold()
+    }
+
+    /// Disconnect on the home page: the iPad's session ends and it is told
+    /// why. The stream stays ready for the next one.
+    pub(crate) fn disconnect_ipad(&self) {
+        if self.session.lock().disconnect(std::time::Instant::now()) {
+            tracing::info!("Disconnected from the PC");
+            self.power.wake();
+        }
     }
 
     /// The user asked to try again: a second screen that failed to start is

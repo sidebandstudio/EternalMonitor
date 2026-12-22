@@ -19,8 +19,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
-    // folder that held nothing means a fresh install, which opens first-run
-    // setup. Upgrades never see it.
+    // folder that held nothing means a fresh install, which starts with its
+    // own defaults. Upgrades keep what they have.
     eternal_host::settings::note_launch();
     // Helper modes are dispatched first, before logging and before the
     // single-instance check below: a `--failure-reporter` copy outlives the
@@ -155,6 +155,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // runs never did.) The GUI re-applies the same values at startup, which
     // is idempotent.
     let mut persisted = eternal_host::settings::SettingsFile::load();
+    if eternal_host::settings::fresh_install() {
+        // Saved with the pairing token below.
+        persisted.start_new_install(capture::second_screen::on_windows_11());
+    }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
     let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);
@@ -223,6 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *shared.vdd_resolutions.lock() = eternal_host::vdd_settings::ResolutionMemory::open(
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
+        shared.desk.open(&dir);
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
