@@ -20,10 +20,7 @@ struct SettingsPage<Content: View>: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if first {
-                heading
-                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-            }
+            if first { heading }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(L("Done"), action: done)
                     .font(.app(17, .semibold, relativeTo: .body))
@@ -32,6 +29,7 @@ struct SettingsPage<Content: View>: View {
                     .accessibilityIdentifier("settings.done")
             }
         }
+        .modifier(NoBarTitle(on: first))
         .toolbarBackground(Self.background, for: .navigationBar)
         .tint(Theme.accent)
     }
@@ -56,6 +54,21 @@ struct SettingsPage<Content: View>: View {
 
     /// As in Get help.
     private static var background: Color { Color(hex: 0x0F0F11) }
+}
+
+/// Takes away the title in the middle of the bar. The page keeps its name.
+private struct NoBarTitle: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if !on {
+            content
+        } else if #available(iOS 18, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content.toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
+        }
+    }
 }
 
 /// Rows that belong together, with a line between them.
