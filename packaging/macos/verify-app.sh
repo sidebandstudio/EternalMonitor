@@ -1,58 +1,56 @@
 #!/bin/zsh
 # Checks a built EternalMonitor.app without running it:
-#   - the signature, deep and strict, and the designated requirement;
-#   - the hardened runtime and team on the app and on every bundled dylib;
-#   - no entitlements;
-#   - no Homebrew (/opt/homebrew) path in any load command or run path;
-#   - no libavdevice or libavfilter (the host builds ffmpeg-next without them);
+#   - it brings exactly the FFmpeg libraries of build-ffmpeg.sh and links only
+#     them and macOS;
 #   - the Info.plist keys the host needs, and that LSMinimumSystemVersion
-#     is no older than the newest minos of any Mach-O file in the app.
+#     is no older than the newest minos of any Mach-O file in the app;
+#   - the licences are in it, and nothing names a folder or user of the Mac it
+#     was built on;
+#   - the signature, deep and strict, and the designated requirement;
+#   - the hardened runtime and team on the app and on every library;
+#   - no entitlements;
+#   - with --release, a Developer ID signature with a secure timestamp.
 #
-#   packaging/macos/verify-app.sh [APP]
+#   packaging/macos/verify-app.sh [--unsigned | --release] [APP]
 set -euo pipefail
 here=${0:A:h}
+kind=
+[[ ${1:-} == --(unsigned|release) ]] && { kind=${1#--}; shift; }
 app=${1:-${here:h:h}/target/macos/EternalMonitor.app}
 app=${app:A}
 bundle_id=com.sidebandstudio.eternalmonitor.machost
 team=9X79V37Q89
-homebrew=/opt/homebrew
 failures=0
 fail() { echo "FAIL $*" >&2; failures=$(( failures + 1 )); }
 ok() { echo "ok   $*"; }
+finish() {
+  (( failures == 0 )) && echo "verify-app.sh: all checks passed" || { echo "verify-app.sh: $failures failure(s)" >&2; exit 1; }
+}
 
-if signature=$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1); then
-  ok "codesign --verify --deep --strict"
+libraries=("$app"/Contents/Frameworks/*(N))
+machos=("$app/Contents/MacOS/EternalMonitor" $libraries)
+expected=(libavcodec.61.dylib libavformat.61.dylib libavutil.59.dylib libswresample.5.dylib libswscale.8.dylib)
+if [[ ${libraries:t} == $expected ]]; then
+  ok "the libraries of build-ffmpeg.sh: $expected"
 else
-  fail "codesign --verify --deep --strict"
+  fail "Contents/Frameworks has: ${libraries:t}"
 fi
-print -r -- "$signature" | grep -v -e '--prepared:' -e '--validated:' | sed 's/^/     /'
-requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
-echo "     designated => $requirement"
-[[ $requirement == *"identifier \"$bundle_id\""* && $requirement == *"anchor apple generic"* ]] ||
-  fail "designated requirement does not pin $bundle_id to an Apple-issued certificate"
-codesign --verify -R="identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app" &&
-  ok "satisfies: $bundle_id, team $team" || fail "does not satisfy $bundle_id, team $team"
-entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || echo '{}')
-[[ $entitlements == '{}' || -z $entitlements ]] && ok "no entitlements" || fail "entitlements: $entitlements"
-
-machos=("$app/Contents/MacOS/EternalMonitor" "$app"/Contents/Frameworks/*.dylib(N))
 for file in $machos; do
-  details=$(codesign -dvv "$file" 2>&1)
-  [[ $details == *"TeamIdentifier=$team"* ]] || fail "${file:t}: not signed by team $team"
-  [[ $details == *"(runtime)"* ]] || fail "${file:t}: no hardened runtime"
-  if otool -L "$file" | tail -n +2 | grep -q "$homebrew"; then
-    fail "${file:t} links Homebrew: $(otool -L "$file" | grep "$homebrew" | head -3 | tr -s ' \t' ' ')"
-  fi
-  if otool -l "$file" | grep -A2 LC_RPATH | grep -q "$homebrew"; then
-    fail "${file:t} has a Homebrew run path"
-  fi
+  links=(${(f)"$(otool -l "$file" | awk '/cmd LC_/ { kind = $2 } $1 == "name" && kind ~ /DYLIB/ { print $2 } $1 == "path" && kind == "LC_RPATH" { print $2 }')"})
+  for link in $links; do
+    case $link in
+      /usr/lib/*|/System/Library/*|@executable_path/../Frameworks) ;;
+      @rpath/*) [[ -f $app/Contents/Frameworks/${link:t} ]] || fail "${file:t} links $link, which isn't there" ;;
+      *) fail "${file:t} links $link" ;;
+    esac
+  done
 done
-ok "${#machos} Mach-O files: team $team, hardened runtime, checked for Homebrew paths"
-unused=("$app"/Contents/Frameworks/lib{avdevice,avfilter}.*(N))
-if (( ${#unused} )); then
-  fail "bundles FFmpeg libraries the host doesn't use (built with the workspace's features?): ${unused[*]:t}"
+ok "${#machos} Mach-O files: links checked"
+[[ -s $app/Contents/Resources/Licences.txt ]] && ok "licences" || fail "no Contents/Resources/Licences.txt"
+if named=$(find "$app" -type f -exec strings -a {} + | grep -E "/Users/[A-Za-z0-9]|/private/tmp/|/opt/homebrew/|(^|[^[:alnum:]])$(id -un)($|[^[:alnum:]])" | sort -u | head -5); then
+  fail "names a folder or user of a Mac: $named"
 else
-  ok "no libavdevice or libavfilter bundled"
+  ok "no folder or user of a Mac named"
 fi
 
 plist=$app/Contents/Info.plist
@@ -73,4 +71,30 @@ fi
 [[ $(plutil -extract NSBonjourServices json -o - "$plist") == '["_eternaldisplay._udp"]' ]] ||
   fail "NSBonjourServices does not match discovery.rs"
 
-(( failures == 0 )) && echo "verify-app.sh: all checks passed" || { echo "verify-app.sh: $failures failure(s)" >&2; exit 1; }
+[[ $kind == unsigned ]] && { finish; exit 0; }
+
+if signature=$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1); then
+  ok "codesign --verify --deep --strict"
+else
+  fail "codesign --verify --deep --strict"
+fi
+print -r -- "$signature" | grep -v -e '--prepared:' -e '--validated:' | sed 's/^/     /'
+requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
+echo "     designated => $requirement"
+[[ $requirement == *"identifier \"$bundle_id\""* && $requirement == *"anchor apple generic"* ]] ||
+  fail "designated requirement does not pin $bundle_id to an Apple-issued certificate"
+codesign --verify -R="identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app" &&
+  ok "satisfies: $bundle_id, team $team" || fail "does not satisfy $bundle_id, team $team"
+entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || echo '{}')
+[[ $entitlements == '{}' || -z $entitlements ]] && ok "no entitlements" || fail "entitlements: $entitlements"
+
+for file in $machos; do
+  details=$(codesign -dvv "$file" 2>&1)
+  [[ $details == *"TeamIdentifier=$team"* ]] || fail "${file:t}: not signed by team $team"
+  [[ $details == *"(runtime)"* ]] || fail "${file:t}: no hardened runtime"
+  [[ $kind != release ]] && continue
+  [[ $details == *"Authority=Developer ID Application: "* ]] || fail "${file:t}: not signed with a Developer ID"
+  [[ $details == *"Timestamp="* ]] || fail "${file:t}: no secure timestamp"
+done
+ok "${#machos} Mach-O files: signatures checked"
+finish

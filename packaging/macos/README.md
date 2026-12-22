@@ -1,17 +1,16 @@
 # EternalMonitor for Mac: the app bundle
 
-`build-app.sh` builds `target/macos/EternalMonitor.app` (bundle ID `com.sidebandstudio.eternalmonitor.machost`) from the release host, then checks it with `verify-app.sh`. `run-app.sh` runs it in the logged-in GUI session: `run-app.sh try` builds and starts it, and `run-app.sh quit` quits it and says whether everything it made is gone. This is a development build of the Mac host: signed with an Apple Development certificate, not notarized, and not for distribution.
+`build-app.sh` builds `target/macos/EternalMonitor.app` (bundle ID `com.sidebandstudio.eternalmonitor.machost`) from the release host, then checks it with `verify-app.sh`. `run-app.sh` runs it in the logged-in GUI session: `run-app.sh try` builds and starts it, and `run-app.sh quit` quits it and says whether everything it made is gone. That is a development build: signed with an Apple Development certificate and only for Macs of the team. `release-app.sh` makes the copy for everybody else; see "For other people".
 
 ## What the build does
 
-1. `cargo build --release -p eternal-host` for macOS 14, with Homebrew's FFmpeg 7 (`PKG_CONFIG_PATH=/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig`).
-2. Lays out the bundle: the host as `Contents/MacOS/EternalMonitor` and an icon made from the window icon.
-3. `scripts/bundle-dylibs.py` copies every Homebrew library the host needs, directly or through another library, into `Contents/Frameworks`. Each gets the install name `@rpath/<name>`, every reference to it is rewritten to match, and the host gets the run path `@executable_path/../Frameworks`, so nothing is loaded from `/opt/homebrew`. On macOS the host builds ffmpeg-next without avdevice and avfilter (`host/Cargo.toml`), which it never uses; that leaves out SDL, tesseract and about 25 other libraries. If a build ever links sdl2-compat again, the script bundles the SDL3 its initializer loads by name, because without it macOS shows an error dialog before the host starts. The list of bundled libraries, with the licence Homebrew records for each, is written to `Contents/Resources/ThirdPartyLibraries.txt` and `target/macos/ThirdPartyLibraries.txt`.
-4. Writes `Info.plist` from `Info.plist.in`: the version from `host/Cargo.toml`, and as `LSMinimumSystemVersion` the newest macOS any Mach-O file in the app was built for (`scripts/min-macos.sh`, never below 14.0). Homebrew builds its libraries for the macOS it runs on, so on macOS 15 that is 15.0.
-5. `sign-app.sh` signs every library, then the app, with the hardened runtime and `EternalMonitor.entitlements`, which is empty: the file says why each entitlement the host might seem to need isn't needed.
-6. `verify-app.sh` checks the signature (`--deep --strict`), the designated requirement, the team and hardened runtime on every Mach-O file, that no load command or run path names `/opt/homebrew`, the Info.plist keys, and that `LSMinimumSystemVersion` is no older than any Mach-O file's minimum.
+1. `build-ffmpeg.sh` builds FFmpeg 7.1 and Opus from their pinned sources, for macOS 14, with nothing in them but VideoToolbox and Opus encoding, scaling and resampling. It is LGPL: no x264, no x265, none of FFmpeg's GPL parts. The Mac host encodes with VideoToolbox itself and has never used a software encoder. The result stays in `target/macos/ffmpeg` until the script changes.
+2. `cargo build --release -p eternal-host` for macOS 14 with those libraries. Source files are named from the repository, so no folder of this Mac is in the app.
+3. Lays out the bundle: the host as `Contents/MacOS/EternalMonitor`, the five libraries in `Contents/Frameworks`, an icon made from the window icon, `Info.plist` with the version from `host/Cargo.toml`, and `Contents/Resources/Licences.txt` with the licences of everything in it (`scripts/licences.py`).
+4. `verify-app.sh --unsigned` checks what is in it: exactly these libraries, no link to anything else but macOS, no older macOS promised than the code needs (`scripts/min-macos.sh`), the Info.plist keys, the licences, and that no folder or user of this Mac is named anywhere.
+5. `sign-app.sh` signs every library, then the app, with the hardened runtime and `EternalMonitor.entitlements`, which is empty: the file says why each entitlement the host might seem to need isn't needed. `verify-app.sh` then also checks the signature, the designated requirement, the team and the hardened runtime.
 
-Homebrew's FFmpeg is built with `--enable-gpl --enable-version3` and links x264, x265 and other GPL libraries, so this bundle is GPL-3.0-or-later as a whole. A release build uses an LGPL FFmpeg with VideoToolbox only, which also drops most of these libraries.
+It is for Macs with an Apple chip. The tests use Homebrew's FFmpeg 7, which has the decoders and x264 they need.
 
 ## Signing
 
@@ -22,6 +21,17 @@ Shells started by launchd's Background session can't sign: there, the Security f
 A Mac without the certificate can build but not sign. There, `build-app.sh --no-sign` stops after step 4; copy the app to the Mac that has the certificate, run `sign-app.sh` on it and copy it back. Copy with something that keeps links and modes, such as `rsync -a` or `tar`, and don't send it through a browser or AirDrop: those mark it as downloaded, and macOS then refuses to open it because it isn't notarized.
 
 The designated requirement pins the bundle ID and this certificate, so the Screen Recording, Accessibility and Local Network permissions survive rebuilds.
+
+## For other people
+
+`release-app.sh APP` turns an app from `build-app.sh --no-sign` into `EternalMonitor-<version>.dmg` beside it: signed with a Developer ID and a secure timestamp, checked by Apple (notarized), packed with a link to Applications and `Read me first.txt`, and the image signed and checked too. Apple's answer is attached to both, so a Mac that downloads it asks only whether to open something from the internet, also when it is offline. At the end Gatekeeper is asked (`spctl`).
+
+It needs, in the environment:
+
+- `EM_SIGN_IDENTITY`: the "Developer ID Application" certificate, by SHA-1 or name. `EM_SIGN_KEYCHAIN` and `EM_SIGN_PASSWORD_FILE` if it isn't in the development keychain.
+- `EM_NOTARY_KEY_FILE`, `EM_NOTARY_KEY_ID` and `EM_NOTARY_ISSUER`: the file with an App Store Connect API key, its ID and the issuer ID. `notarytool` reads the key from the file.
+
+The development copy and this one have the same bundle ID but different certificates. macOS ties each permission to the certificate, so after replacing one with the other the switches in System Settings still look on but no longer count. Remove EternalMonitor there with the minus button under Screen Recording and Accessibility, open the app and allow it again. Updates from one copy to a newer one with the same certificate keep the permissions. Settings, paired devices and logs stay in either case. Only keep one of the two on a Mac.
 
 ## Running it
 

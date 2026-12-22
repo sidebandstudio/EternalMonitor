@@ -1,17 +1,28 @@
 #!/bin/zsh
-# Dev-signs an app that build-app.sh built, here or on another Mac, with the
+# Signs an app that build-app.sh built, here or on another Mac, with the
 # hardened runtime, then checks it with verify-app.sh.
 #
-#   packaging/macos/sign-app.sh APP
+#   packaging/macos/sign-app.sh APP             for development
+#   packaging/macos/sign-app.sh --release APP   for other Macs: with the
+#       "Developer ID Application" certificate EM_SIGN_IDENTITY names, and a
+#       secure timestamp from Apple. Also signs a .dmg.
 #
 # Signing runs in the logged-in GUI session (scripts/gui-run.sh), the only
 # session where codesign finds the dev identity; see README.md. The bundle ID
 # and identity stay fixed so Screen Recording and Local Network grants survive
-# rebuilds. EM_SIGN_KEYCHAIN, EM_SIGN_PASSWORD_FILE, EM_SIGN_IDENTITY and
-# EM_SIGN_TIMEOUT override the defaults.
+# rebuilds. EM_SIGN_IDENTITY is a certificate's SHA-1 or name, EM_SIGN_KEYCHAIN
+# the keychain it is in and EM_SIGN_PASSWORD_FILE the file with that keychain's
+# password. They and EM_SIGN_TIMEOUT override the defaults.
 set -euo pipefail
 here=${0:A:h}
-app=${1:?usage: sign-app.sh APP}
+release=()
+timestamp=--timestamp=none
+if [[ ${1:-} == --release ]]; then
+  : ${EM_SIGN_IDENTITY:?names the Developer ID Application certificate}
+  release=(--release) timestamp=--timestamp
+  shift
+fi
+app=${1:?usage: sign-app.sh [--release] APP}
 app=${app:A}
 bundle_id=com.sidebandstudio.eternalmonitor.machost
 identity=${EM_SIGN_IDENTITY:-035589F28BE7EE106A491FE7E8A544A667FE92BF} # Apple Development: Created via API (4Z7KFJ8DWZ)
@@ -31,6 +42,6 @@ relock() {
 trap relock EXIT
 trap 'exit 130' INT TERM HUP
 "$here/scripts/gui-run.sh" --timeout "${EM_SIGN_TIMEOUT:-300}" -- "$here/scripts/sign-in-session.sh" \
-  "$unlock" "$keychain" "$password_file" "$identity" "$app" "$bundle_id" "$here/EternalMonitor.entitlements"
+  "$unlock" "$keychain" "$password_file" "$identity" "$app" "$bundle_id" "$here/EternalMonitor.entitlements" "$timestamp"
 
-"$here/verify-app.sh" "$app"
+[[ $app == *.dmg ]] || "$here/verify-app.sh" $release "$app"
