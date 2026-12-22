@@ -366,7 +366,10 @@ impl AnalyzerApp {
         let mut text =
             tr("Choose another only if the picture stays away or looks broken.").to_string();
         if !snap.codec_name.is_empty() {
-            let now = trf("In use: {name}.", &[("name", &friendly_codec(&snap.codec_name))]);
+            let now = trf(
+                "In use: {name}.",
+                &[("name", &friendly_codec(&snap.codec_name))],
+            );
             text = join(&[&text, &now]);
         }
         let text = env_or(fixed, &text);
@@ -543,6 +546,8 @@ impl AnalyzerApp {
             self.listen_choices
                 .adapters
                 .iter()
+                // Tailscale's own adapter is the choice above.
+                .filter(|(_, ip)| Some(*ip) != self.listen_choices.tailscale)
                 .map(|(name, _)| ListenOn::Adapter(name.clone())),
         );
         if !choices.contains(&current) {
@@ -1169,14 +1174,17 @@ pub(super) fn short_gpu_name(name: &str) -> String {
 
 /// One graphics card choice, naming the card it selects on this PC.
 pub(super) fn gpu_option_label(facts: &GpuFacts, preference: Preference) -> String {
-    let named = |label: &str| match facts.card_for(preference) {
-        Some(card) => format!("{label} ({})", short_gpu_name(&card.name)),
-        None => label.to_string(),
-    };
-    match preference {
-        Preference::Automatic => tr("Automatic").to_string(),
-        Preference::PowerSaving => named(tr("Power saving")),
-        Preference::HighPerformance => named(tr("High performance")),
+    let card = facts
+        .card_for(preference)
+        .map(|card| short_gpu_name(&card.name));
+    match (preference, card) {
+        (Preference::Automatic, _) => tr("Automatic").to_string(),
+        (Preference::PowerSaving, None) => tr("Power saving").to_string(),
+        (Preference::PowerSaving, Some(card)) => trf("Power saving ({card})", &[("card", &card)]),
+        (Preference::HighPerformance, None) => tr("High performance").to_string(),
+        (Preference::HighPerformance, Some(card)) => {
+            trf("High performance ({card})", &[("card", &card)])
+        }
     }
 }
 

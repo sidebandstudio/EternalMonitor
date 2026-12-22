@@ -434,8 +434,9 @@ fn advanced_opens_without_moving_the_rows_above() {
         .get_by_role_and_label(Role::Button, "Advanced")
         .scroll_to_me();
     window.run_steps(30);
-    let places =
-        |window: &Harness<'_, AnalyzerApp>| above.map(|row| window.get_all_by_label(row).next().unwrap().rect().min);
+    let places = |window: &Harness<'_, AnalyzerApp>| {
+        above.map(|row| window.get_all_by_label(row).next().unwrap().rect().min)
+    };
     let before = places(&window);
     // Opened, closed on its way, and opened again.
     for frames in [8, 4, 40] {
@@ -457,10 +458,10 @@ fn a_stream_restart_is_offered_at_the_foot_of_the_window() {
         .scroll_to_me();
     window.run_steps(4);
     fold(&mut window);
-    window.get(menu("Video format")).scroll_to_me();
+    window.get(menu("Encoder input")).scroll_to_me();
     window.run_steps(4);
-    let row = window.get(menu("Video format")).rect();
-    pick(&mut window, "Video format", "HEVC");
+    let row = window.get(menu("Encoder input")).rect();
+    pick(&mut window, "Encoder input", "BGRA");
     let bar = window
         .get_by_label("Restart the stream to use your changes")
         .rect();
@@ -468,7 +469,7 @@ fn a_stream_restart_is_offered_at_the_foot_of_the_window() {
         bar.top() > OPENS.y - 90.0 && bar.bottom() < OPENS.y,
         "{bar:?}"
     );
-    let after = window.get(menu("Video format")).rect();
+    let after = window.get(menu("Encoder input")).rect();
     assert_eq!(after.top(), row.top(), "the row stays under the pointer");
     press(&mut window, "Restart now");
     assert!(window
@@ -511,11 +512,7 @@ fn review_settings() {
             "Set everything to Automatic",
         ]) {
             // The title, not the menu or button of the same name.
-            window
-                .get_all_by_label(row)
-                .next()
-                .unwrap()
-                .scroll_to_me();
+            window.get_all_by_label(row).next().unwrap().scroll_to_me();
             window.run_steps(8);
             save(&mut window, &out.join(format!("{n}-advanced.png")));
         }

@@ -94,10 +94,7 @@ impl TraySnapshot {
     /// An iPad is connected, so there is something to choose and to
     /// disconnect.
     pub fn live(&self) -> bool {
-        matches!(
-            self.now,
-            Now::Connected(_) | Now::Fallback | Now::Paused
-        )
+        matches!(self.now, Now::Connected(_) | Now::Fallback | Now::Paused)
     }
 
     /// None for a button that isn't there now.

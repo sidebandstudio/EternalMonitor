@@ -320,6 +320,16 @@ pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> 
     response
 }
 
+/// Tells a screen reader that `ui`, inside a modal, is the dialog `title`.
+pub fn dialog(ui: &Ui, title: &str) {
+    // Screen readers put right-to-left text in order themselves.
+    let title = i18n::logical(title).unwrap_or(title);
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(egui::accesskit::Role::Dialog);
+        node.set_label(title);
+    });
+}
+
 /// How wide `shown` is on one line.
 pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f32 {
     WidgetText::from(style(shown.to_string()))

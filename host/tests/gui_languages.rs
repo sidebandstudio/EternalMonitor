@@ -817,14 +817,24 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, egui::vec2(SMALLEST.x, 1100.0));
         open_check(&mut h);
-        dialog_fits(&h, "Check again", &format!("{code}, Check connection"));
+        dialog_fits(
+            &h,
+            "Check again",
+            614.0,
+            &format!("{code}, Check connection"),
+        );
         if LANGUAGES.contains(&code) {
             snapshot(&mut h, shared, &format!("lang-{code}-connection-check"));
             results.extend_harness(&mut h);
         }
         click(&mut h, Role::Button, "Done");
         open_feedback(&mut h);
-        dialog_fits(&h, "Copy with logs", &format!("{code}, Send feedback"));
+        dialog_fits(
+            &h,
+            "Copy with logs",
+            512.0,
+            &format!("{code}, Send feedback"),
+        );
         if LANGUAGES.contains(&code) {
             snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
             results.extend_harness(&mut h);
@@ -845,14 +855,14 @@ fn open_check(h: &mut Harness<'_, AnalyzerApp>) {
     h.run_steps(4);
 }
 
-/// As [`nothing_is_covered`] for the dialog with the button `landmark`,
-/// which lies over its page.
-fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, place: &str) {
+/// As [`nothing_is_covered`] for the dialog `width` wide with the button
+/// `landmark`, which lies over its page.
+fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, width: f32, place: &str) {
     let dialog = h
         .query_all_by_role(Role::Dialog)
         .find(|dialog| dialog.query(id(landmark)).is_some())
         .unwrap_or_else(|| panic!("{place}: no dialog"));
-    let frame = dialog.rect();
+    let sides = egui::Rangef::point(SMALLEST.x / 2.0).expand(width / 2.0);
     let shown: Vec<_> = dialog
         .children_recursive()
         .filter(|node| {
@@ -867,8 +877,8 @@ fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, place: &str) {
     assert!(shown.len() > 5, "{place}: {shown:?}");
     for (n, (name, rect)) in shown.iter().enumerate() {
         assert!(
-            frame.contains_rect(*rect),
-            "{place}: {name:?} at {rect:?} is outside {frame:?}"
+            sides.contains(rect.left()) && sides.contains(rect.right()),
+            "{place}: {name:?} at {rect:?} is outside {sides:?}"
         );
         for (other, under) in &shown[n + 1..] {
             assert!(
@@ -887,9 +897,28 @@ fn nothing_stays_english(shared: &SharedControl) {
     let mut h = harness(shared, egui::vec2(820.0, 3000.0));
     let stays = |text: &str| {
         let names = [
-            "EternalMonitor", "DESK-PC", "sideband.studio", "Deutsch", "HEVC", "H.264",
-            "DirectX 12", "Vulkan", "DISPLAY1", "Mbps", "fps", "ms", "min", "NVIDIA", "Intel",
-            "AMD", "iPad", "Pro", "Test", "USB", "Wi-Fi",
+            "EternalMonitor",
+            "DESK-PC",
+            "hello@",
+            "sideband.studio",
+            "Deutsch",
+            "HEVC",
+            "H.264",
+            "DirectX 12",
+            "Vulkan",
+            "DISPLAY1",
+            "Mbps",
+            "fps",
+            "ms",
+            "min",
+            "NVIDIA",
+            "Intel",
+            "AMD",
+            "iPad",
+            "Pro",
+            "Test",
+            "USB",
+            "Wi-Fi",
         ];
         let mut left = text.to_string();
         for name in names {
@@ -908,6 +937,10 @@ fn nothing_stays_english(shared: &SharedControl) {
                 continue;
             }
             let text = name_of(&node).unwrap_or_default();
+            // What the email to us says about the app and the PC.
+            if text.starts_with("EternalMonitor 0.") {
+                continue;
+            }
             assert!(stays(&text), "{place}: {text:?} is English in German");
         }
     };

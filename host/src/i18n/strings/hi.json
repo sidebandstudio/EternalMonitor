@@ -512,5 +512,7 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} पिछली बार शुरू नहीं हुआ, इसलिए EternalMonitor ने खुद चुना।",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% डाउनलोड हुआ।",
-  "{screen} is connected to the {card}.": "{screen}, {card} से जुड़ा है।"
+  "{screen} is connected to the {card}.": "{screen}, {card} से जुड़ा है।",
+  "Power saving ({card})": "पावर की बचत ({card})",
+  "High performance ({card})": "हाई परफ़ॉर्मेंस ({card})"
 }

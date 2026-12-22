@@ -512,5 +512,7 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "لم يبدأ {choice} في المرة الماضية، لذلك اختار EternalMonitor بنفسه.",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "تم تنزيل {percent}%.",
-  "{screen} is connected to the {card}.": "{screen} متصلة ببطاقة {card}."
+  "{screen} is connected to the {card}.": "{screen} متصلة ببطاقة {card}.",
+  "Power saving ({card})": "توفير الطاقة ({card})",
+  "High performance ({card})": "أداء عالٍ ({card})"
 }

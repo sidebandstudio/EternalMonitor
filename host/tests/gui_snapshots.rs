@@ -150,7 +150,7 @@ fn help(harness: &mut Harness<'_, AnalyzerApp>, item: &str) {
 fn advanced(harness: &mut Harness<'_, AnalyzerApp>) {
     press(harness, "Settings");
     // It stays as it was left.
-    if harness.query_by_label("Encoder input").is_none() {
+    if harness.query(menu("Encoder input")).is_none() {
         fold(harness);
     }
 }
@@ -167,7 +167,9 @@ fn fold(harness: &mut Harness<'_, AnalyzerApp>) {
 
 /// Scrolls the page to `label`.
 fn show(harness: &mut Harness<'_, AnalyzerApp>, label: &str) {
-    harness.get_by_label(label).scroll_to_me();
+    // A row's control may have its title's name.
+    let row = harness.get_all_by_label(label).next().unwrap();
+    row.scroll_to_me();
     harness.run_steps(4);
 }
 
@@ -531,7 +533,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
 
     press(&mut harness, "Settings");
     fold(&mut harness);
-    assert!(harness.query_by_label("Encoder input").is_none());
+    assert!(harness.query(menu("Encoder input")).is_none());
     show(&mut harness, "Settings");
     snapshot(&mut harness, &shared, "settings");
     fold(&mut harness);
@@ -740,7 +742,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
     harness.run_steps(4);
     harness.get_by_label("Your iPad app is out of date");
-    harness.get_by_label("Update it in TestFlight. It's highly recommended.");
+    harness.get_by_label("Update it on your iPad. It's highly recommended.");
     harness.get_by_label("OK").click();
     harness.run_steps(4);
     assert!(harness
@@ -1242,14 +1244,12 @@ fn listen_on_is_chosen_and_reset(
     let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
     advanced(&mut window);
     let listen = |value: &'static str| menu("Listen on").value(value);
-    window
-        .get(listen("All networks (Automatic)"))
-        .scroll_to_me();
+    window.get(listen("Automatic")).scroll_to_me();
     window.run_steps(4);
-    window.get(listen("All networks (Automatic)")).click();
+    window.get(listen("Automatic")).click();
     window.run_steps(4);
     window.get_by_label("Wi-Fi (192.168.1.20)");
-    window.get_by_label("Tailscale only (100.80.1.2)").click();
+    window.get_by_label("Tailscale (100.80.1.2)").click();
     window.run_steps(4);
     assert_eq!(*shared.listen_on.lock(), ListenOn::Tailscale);
     assert_eq!(settings_file(dir).listen_on, ListenOn::Tailscale);
@@ -1263,7 +1263,7 @@ fn listen_on_is_chosen_and_reset(
     set_test_adapters(Some(vec![wifi]));
     fold(&mut window);
     fold(&mut window);
-    window.get(listen("Tailscale only (not connected)"));
+    window.get(listen("Tailscale (not connected)"));
     show(
         &mut window,
         "That network isn't connected. Until it is, use a cable.",
@@ -1466,10 +1466,11 @@ fn advanced_and_hybrid_notice(
         "EternalMonitor runs on the NVIDIA GeForce RTX 5060 Laptop GPU now.",
         "DISPLAY1 is connected to the AMD Radeon(TM) 780M Graphics.",
     ] {
-        window.get_by_label(label);
+        // A menu has its row's name too.
+        assert_ne!(window.query_all_by_label(label).count(), 0, "{label}");
     }
     // Every choice starts at Automatic.
-    window.get(menu("Graphics card").value("Automatic (Windows decides)"));
+    window.get(menu("Graphics card").value("Automatic"));
     show(&mut window, "Graphics card");
     snapshot(&mut window, shared, "settings-hybrid");
 
@@ -2009,7 +2010,7 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     show(&mut window, "Write to us");
     press(&mut window, "Write to us");
     window.get_by_label("Tell us how it's going");
-    window.get_by_label("SEND FEEDBACK");
+    window.get_by_role_and_label(Role::Dialog, "Send feedback");
     window.get_by_label("Problem");
     window.get_by_label("Idea");
     window.get_by_label("No email app? Write to");

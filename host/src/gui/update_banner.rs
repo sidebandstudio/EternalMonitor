@@ -425,9 +425,6 @@ impl AnalyzerApp {
                 return;
             }
         }
-        // The shell and screen readers put right-to-left text in order.
-        let label = tr("Update ready");
-        let label = crate::i18n::logical(label).unwrap_or(label);
         let hint = popup_hint(self.updates.installs_in_place());
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("update-popup"))
@@ -446,10 +443,7 @@ impl AnalyzerApp {
                     }),
             )
             .show(ctx, |ui| {
-                ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-                    node.set_role(egui::accesskit::Role::Dialog);
-                    node.set_label(label);
-                });
+                widgets::dialog(ui, tr("Update ready"));
                 ui.set_width(340.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let (badge, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());

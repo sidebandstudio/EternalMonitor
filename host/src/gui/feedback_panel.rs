@@ -173,6 +173,7 @@ impl AnalyzerApp {
                     }),
             )
             .show(ctx, |ui| {
+                widgets::dialog(ui, tr("Send feedback"));
                 ui.set_width(460.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 widgets::wrapped(ui, tr("Send feedback"), |text| overline(&text));

@@ -763,6 +763,7 @@ impl AnalyzerApp {
                     .inner_margin(Margin::same(22)),
             )
             .show(ctx, |ui| {
+                widgets::dialog(ui, tr("Check connection"));
                 ui.set_width((ctx.content_rect().width() - 80.0).clamp(300.0, 570.0));
                 widgets::card_header(ui, tr("Check connection"), |ui| {
                     done = widgets::button(ui, Tone::Secondary, None, tr("Done")).clicked();

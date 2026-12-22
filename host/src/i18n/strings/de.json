@@ -512,5 +512,7 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} ist beim letzten Mal nicht gestartet, deshalb hat EternalMonitor selbst gewählt.",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent} % geladen.",
-  "{screen} is connected to the {card}.": "{screen} hängt an der {card}."
+  "{screen} is connected to the {card}.": "{screen} hängt an der {card}.",
+  "Power saving ({card})": "Energie sparen ({card})",
+  "High performance ({card})": "Hohe Leistung ({card})"
 }

@@ -512,5 +512,7 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} 上次没有启动，所以 EternalMonitor 自行选择了。",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "已下载 {percent}%。",
-  "{screen} is connected to the {card}.": "{screen} 连接到 {card}。"
+  "{screen} is connected to the {card}.": "{screen} 连接到 {card}。",
+  "Power saving ({card})": "节能（{card}）",
+  "High performance ({card})": "高性能（{card}）"
 }

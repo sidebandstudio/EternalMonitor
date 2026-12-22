@@ -368,7 +368,7 @@
   "Smaller": "Plus petite",
   "Smoother": "Plus fluide",
   "Some parts of the update didn't finish. Reinstall from the website.": "Certaines parties de la mise à jour ne sont pas terminées. Réinstallez depuis le site.",
-  "Something I like": "Quelque chose que j’aime",
+  "Something I like": "Ce que j’aime",
   "Something not working?": "Quelque chose ne marche pas ?",
   "Something uses the connection your iPad needs. Click Done to see what.": "Quelque chose utilise la connexion dont votre iPad a besoin. Cliquez sur « Terminé » pour voir quoi.",
   "Sorry it's giving you trouble. Say what you were doing when it happened, and we'll look into it.": "Désolés que ça vous pose problème. Dites-nous ce que vous faisiez à ce moment-là, et nous regarderons.",
@@ -512,5 +512,7 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} n’a pas démarré la dernière fois, EternalMonitor a donc choisi tout seul.",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent} % téléchargés.",
-  "{screen} is connected to the {card}.": "{screen} est relié à la {card}."
+  "{screen} is connected to the {card}.": "{screen} est relié à la {card}.",
+  "Power saving ({card})": "Économie d’énergie ({card})",
+  "High performance ({card})": "Performances élevées ({card})"
 }

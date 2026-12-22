@@ -512,5 +512,7 @@
   "{screen} is connected to the {card}.": "{screen} is connected to the {card}.",
   "Choose another only if the picture stays away or looks broken.": "Choose another only if the picture stays away or looks broken.",
   "EternalMonitor updates when you stop streaming": "EternalMonitor updates when you stop streaming",
-  "In use: {name}.": "In use: {name}."
+  "In use: {name}.": "In use: {name}.",
+  "Power saving ({card})": "Power saving ({card})",
+  "High performance ({card})": "High performance ({card})"
 }
