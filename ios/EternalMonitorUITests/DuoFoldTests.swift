@@ -277,7 +277,6 @@ final class DuoFoldTests: UITestCase {
         for (degrees, screen) in [(180.0, Screen.inner), (0, .outer)] {
             fold(to: degrees, app: app, expecting: screen)
             XCTAssertEqual(words.label, "Adding your second screen")
-            capture("changing", on: screen, app: app)
         }
         app.terminate()
 
