@@ -327,6 +327,7 @@ impl Machine {
         &mut self,
         command: SupervisorCommand,
         stats: &parking_lot::Mutex<PipelineStats>,
+        forget_failures: impl FnOnce(),
     ) -> Effect {
         let command = match command {
             SupervisorCommand::StartFromHeader { restart, attempt } => {
@@ -345,7 +346,14 @@ impl Machine {
             }
             command => command,
         };
-        self.on_command(&command)
+        let effect = self.on_command(&command);
+        // The user may have updated a driver, as the fallback notice asks.
+        // Not at the click: one dropped above leaves the running stream's
+        // failures remembered.
+        if command == SupervisorCommand::Restart && effect == Effect::Restart {
+            forget_failures();
+        }
+        effect
     }
 
     fn reset_restart_budget(&mut self) {
@@ -550,7 +558,11 @@ pub fn run(
         }
 
         let effect = match message {
-            Ok(SupMsg::Command(command)) => machine.on_queued_command(command, &PIPELINE_STATS),
+            Ok(SupMsg::Command(command)) => machine.on_queued_command(
+                command,
+                &PIPELINE_STATS,
+                crate::encoder::forget_launch_failures,
+            ),
             Ok(SupMsg::Health {
                 generation: g,
                 stage,
@@ -1561,15 +1573,24 @@ mod tests {
             attempt: stats.lock().stream_start_attempt,
         };
         let stale = click(true);
-        let effect = machine.on_queued_command(SupervisorCommand::Stop, &stats);
+        let effect = machine.on_queued_command(SupervisorCommand::Stop, &stats, || ());
         assert_eq!(effect, Effect::StopPipeline);
         finish_pipeline_effect(&effect, &machine.state, &shared, &stats, &mut None, 1);
-        assert_eq!(machine.on_queued_command(stale, &stats), Effect::None);
+        // The stream that runs, or the next one, keeps what it knows.
+        let forget = || panic!("a dropped click forgot the failed encoders");
+        assert_eq!(
+            machine.on_queued_command(stale, &stats, forget),
+            Effect::None
+        );
         assert_eq!(machine.state, SupervisorState::Stopped);
         assert_eq!(
-            machine.on_queued_command(click(false), &stats),
+            machine.on_queued_command(click(false), &stats, forget),
             Effect::Start
         );
+        let mut forgot = false;
+        let accepted = machine.on_queued_command(click(true), &stats, || forgot = true);
+        assert_eq!(accepted, Effect::Restart);
+        assert!(forgot, "Restart tries the failed encoders again");
     }
 
     #[test]
@@ -1605,7 +1626,10 @@ mod tests {
             generation,
         );
         machine.note_started(generation + 1);
-        assert_eq!(machine.on_queued_command(restart, &stats), Effect::None);
+        assert_eq!(
+            machine.on_queued_command(restart, &stats, || ()),
+            Effect::None
+        );
 
         machine.on_stage_exit(generation + 1, Stage::Encoder, &failure, now);
         assert_eq!(
