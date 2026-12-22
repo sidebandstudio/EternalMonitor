@@ -23,6 +23,7 @@ use objc2_foundation::{NSArray, NSString};
 use super::{
     DisplayError, DisplaySpec, VirtualDisplay, VirtualDisplayManager, PRODUCT_ID, VENDOR_ID,
 };
+use crate::arrangement::{NotMoved, Screen, Side};
 use crate::display_profile::{fallback_refresh, DisplayProfile};
 use crate::input::mac::display::DisplayBounds;
 
@@ -276,6 +277,10 @@ impl VirtualDisplayManager for CgVirtualDisplays {
 
     fn bounds(&self, display: &VirtualDisplay) -> Option<DisplayBounds> {
         CGDisplayIsOnline(display.id).then(|| CGDisplayBounds(display.id).into())
+    }
+
+    fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+        crate::arrangement::move_to(&mut crate::arrangement::Mac, side)
     }
 }
 

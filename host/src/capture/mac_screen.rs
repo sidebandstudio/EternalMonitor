@@ -167,7 +167,30 @@ fn live_client(shared: &SharedControl, profiles: &ProfileView) -> Option<LiveCli
         client,
         device_name: info.device_name,
         saved: profiles.get(client.device_id),
+        side: shared.desk.chosen(client.device_id),
     })
+}
+
+/// The device whose second screen is up, by the id it sent.
+pub(crate) fn device_on_second_screen(shared: &SharedControl) -> Option<u64> {
+    matches!(
+        *shared.mac_second_screen.lock(),
+        SecondScreenStatus::Active(_)
+    )
+    .then(|| live_info(shared))
+    .flatten()
+    .map(|info| info.device_id)
+}
+
+/// The user put the device on `side` of the Mac's screens, while its second
+/// screen is up. Returns at once; the display owner moves the screen.
+pub(crate) fn put_device(shared: &SharedControl, side: crate::arrangement::Side) {
+    if device_on_second_screen(shared).is_some() {
+        shared.desk.ask(side);
+        if let Some(Some(owner)) = OWNER.get() {
+            owner.arrange(shared.desk.clone());
+        }
+    }
 }
 
 /// The host is quitting: remove the display rather than leave it to the
@@ -679,6 +702,12 @@ pub(crate) mod tests {
                 display: &VirtualDisplay,
             ) -> Option<crate::input::mac::display::DisplayBounds> {
                 self.0.bounds(display)
+            }
+            fn move_to(
+                &mut self,
+                side: crate::arrangement::Side,
+            ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
+                self.0.move_to(side)
             }
         }
         let during_create: Box<dyn Fn() + Send> = Box::new(during_create);

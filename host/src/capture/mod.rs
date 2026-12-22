@@ -28,6 +28,8 @@ mod mac_message;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_screen;
 #[cfg(target_os = "macos")]
+pub(crate) use mac_screen::{device_on_second_screen, put_device};
+#[cfg(target_os = "macos")]
 pub use mac_screen::{
     release_at_quit as release_second_screen_at_quit, second_screen_switched,
     second_screen_switched_off, stream_stopped,

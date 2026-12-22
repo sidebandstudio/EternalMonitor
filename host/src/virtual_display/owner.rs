@@ -7,10 +7,11 @@
 //! turns out to need a restartable helper process to own displays, the same
 //! requests go over a pipe to it instead of a channel to this thread.
 
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use super::{DisplayError, Keeper, LiveClient, VirtualDisplay, VirtualDisplayManager, Want};
+use crate::arrangement::{Desk, NotMoved};
 use crate::display_profile::DisplayProfile;
 
 /// Covers a recreation: removal (2 s) and creation (3 s) with margin.
@@ -34,6 +35,8 @@ enum Request {
         current: Box<dyn FnOnce() -> bool + Send>,
         reply: mpsc::Sender<Result<bool, DisplayError>>,
     },
+    /// The user moved the device on the desk.
+    Arrange { desk: Arc<Desk> },
 }
 
 pub struct DisplayOwner {
@@ -120,6 +123,9 @@ impl DisplayOwner {
                             };
                             let _ = reply.send(result);
                         }
+                        Some(Request::Arrange { desk }) => {
+                            arrange(&desk, keeper.as_mut().ok(), session.as_ref(), &mut live);
+                        }
                         Some(Request::Release { reply }) => {
                             let result = match &mut keeper {
                                 Ok(keeper) => keeper.release(),
@@ -176,10 +182,42 @@ impl DisplayOwner {
         })
     }
 
+    /// Move the display to the side the user last asked `desk` for. Returns
+    /// at once; how it went is in `desk`.
+    pub fn arrange(&self, desk: Arc<Desk>) {
+        let _ = self.requests.send(Request::Arrange { desk });
+    }
+
     /// Removes the display now: the host is quitting.
     pub fn release(&self) -> Result<(), DisplayError> {
         self.ask(|reply| Request::Release { reply })
     }
+}
+
+/// [`Request::Arrange`]: the last side asked for. A failed move leaves the
+/// screens as they were, and the home page says so.
+fn arrange<M: VirtualDisplayManager>(
+    desk: &Desk,
+    keeper: Option<&mut Keeper<M>>,
+    session: Option<&LiveClient>,
+    live: &mut impl FnMut() -> Option<LiveClient>,
+) {
+    let Some(side) = desk.asked() else {
+        return;
+    };
+    let result = keeper.map_or(Err(NotMoved::NotExtended), |keeper| {
+        keeper.move_to(side, session)
+    });
+    match &result {
+        Ok(_) => tracing::info!(?side, "Moved the second screen beside the Mac's screens"),
+        Err(error) => tracing::warn!(?side, ?error, "Could not move the second screen"),
+    }
+    let id = |client: &LiveClient| client.client.device_id;
+    // Gone meanwhile, it can't have moved.
+    let still_there = session
+        .map(id)
+        .filter(|_| result.is_ok() || live().is_some());
+    desk.done(still_there, side, &result);
 }
 
 #[cfg(test)]
@@ -200,6 +238,7 @@ mod tests {
             },
             device_name: "Duo".into(),
             saved: None,
+            side: None,
         }
     }
 
@@ -238,6 +277,12 @@ mod tests {
             display: &VirtualDisplay,
         ) -> Option<crate::input::mac::display::DisplayBounds> {
             self.0.bounds(display)
+        }
+        fn move_to(
+            &mut self,
+            side: crate::arrangement::Side,
+        ) -> Result<Vec<crate::arrangement::Screen>, NotMoved> {
+            self.0.move_to(side)
         }
     }
 
@@ -479,5 +524,49 @@ mod tests {
         }
         assert_eq!(owner.want(want(false, Duration::from_secs(60))), Ok(None));
         assert_eq!(owner.release(), Ok(()));
+    }
+
+    /// What the window does when the user drags the device: the last side
+    /// asked for is applied, remembered, and named when macOS refuses.
+    #[test]
+    fn the_owner_moves_the_display_to_the_last_side_asked_for() {
+        use crate::arrangement::Side;
+        for refuses_moves in [false, true] {
+            let session = Arc::new(Mutex::new(Some(duo())));
+            let live = session.clone();
+            let owner = DisplayOwner::spawn(
+                move || {
+                    Ok(FakeDisplays {
+                        refuses_moves,
+                        ..Default::default()
+                    })
+                },
+                move || live.lock().unwrap().clone(),
+                |_, _| {},
+            )
+            .unwrap();
+            let grace = Duration::from_secs(60);
+            owner.want(want(true, grace)).unwrap();
+            let desk = Arc::new(Desk::default());
+            desk.ask(Side::Left);
+            desk.ask(Side::Below);
+            owner.arrange(desk.clone());
+            owner.arrange(desk.clone());
+            // Answered after both.
+            let display = owner.want(want(true, grace)).unwrap().unwrap();
+            assert_eq!(desk.asked(), None);
+            assert_eq!(desk.failed(), refuses_moves);
+            assert_eq!(desk.chosen(DUO), (!refuses_moves).then_some(Side::Below));
+            assert_eq!(display.bounds.y == 1440.0, !refuses_moves);
+
+            // It left before the move: nothing to say, nothing remembered.
+            *session.lock().unwrap() = None;
+            desk.connected();
+            desk.ask(Side::Above);
+            owner.arrange(desk.clone());
+            owner.want(want(true, grace)).unwrap();
+            assert_eq!((desk.asked(), desk.failed()), (None, false));
+            assert_ne!(desk.chosen(DUO), Some(Side::Above));
+        }
     }
 }

@@ -26,6 +26,7 @@ pub mod owner;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::arrangement::{NotMoved, Screen, Side};
 use crate::display_profile::{profile_for, ClientScreen, DisplayProfile};
 use crate::input::mac::display::DisplayBounds;
 
@@ -98,6 +99,9 @@ pub trait VirtualDisplayManager {
     /// The display's bounds now; the user may have moved it. `None` once it
     /// is gone.
     fn bounds(&self, display: &VirtualDisplay) -> Option<DisplayBounds>;
+    /// Move this host's display to `side` of the Mac's own screens
+    /// ([`crate::arrangement::move_to`]).
+    fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved>;
 }
 
 /// A stable, non-zero serial for a device.
@@ -122,6 +126,9 @@ pub fn display_name(device_name: &str) -> String {
 pub struct SecondScreen<M: VirtualDisplayManager> {
     manager: M,
     active: Option<(u64, VirtualDisplay)>,
+    /// The active display was made since [`Self::stand`] last ran: macOS
+    /// chose where it stands.
+    unplaced: bool,
 }
 
 impl<M: VirtualDisplayManager> SecondScreen<M> {
@@ -129,6 +136,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         Self {
             manager,
             active: None,
+            unplaced: false,
         }
     }
 
@@ -162,6 +170,7 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
                 let display = if display.profile == profile {
                     display
                 } else {
+                    self.unplaced = true;
                     self.manager.change_mode(&display, profile)?
                 };
                 let display = VirtualDisplay {
@@ -179,7 +188,32 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
             profile,
         })?;
         self.active = Some((client.device_id, display));
+        self.unplaced = true;
         Ok(display)
+    }
+
+    /// Put a display that was just made on the side the user gave its
+    /// device, if they ever moved it. Otherwise it stays where macOS has it.
+    pub fn stand(&mut self, side: Option<Side>) {
+        if !std::mem::take(&mut self.unplaced) {
+            return;
+        }
+        if let Some(Err(error)) = side.map(|side| self.move_to(side)) {
+            tracing::warn!(
+                ?side,
+                ?error,
+                "Could not put the second screen back on its side"
+            );
+        }
+    }
+
+    pub fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+        let (_, display) = self.active.as_mut().ok_or(NotMoved::NotExtended)?;
+        let result = self.manager.move_to(side);
+        if let Some(bounds) = self.manager.bounds(display) {
+            display.bounds = bounds;
+        }
+        result
     }
 
     /// Remove the display, when its client is gone for good or the host
@@ -219,6 +253,8 @@ pub struct LiveClient {
     pub client: ClientScreen,
     pub device_name: String,
     pub saved: Option<DisplayProfile>,
+    /// The side of the Mac's screens the user put it on, if they ever did.
+    pub side: Option<Side>,
 }
 
 /// A capture pass asking for "the display for the current session, or
@@ -352,9 +388,10 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         let current = self.screen.active_for();
         match live {
             Some(live) if want.device == Some(live.client.device_id) => {
-                let display = self
-                    .screen
+                self.screen
                     .ensure(live.client, &live.device_name, live.saved)?;
+                self.screen.stand(live.side);
+                let display = *self.screen.active().expect("just made or kept");
                 self.gone_since = None;
                 if live.saved.is_none() {
                     self.unsaved = Some((live.client.device_id, display.profile));
@@ -374,6 +411,19 @@ impl<M: VirtualDisplayManager> Keeper<M> {
             }
             None => Ok(current.map(|(_, display)| display)),
         }
+    }
+
+    /// The user put the live session's device on `side`.
+    pub fn move_to(
+        &mut self,
+        side: Side,
+        live: Option<&LiveClient>,
+    ) -> Result<Vec<Screen>, NotMoved> {
+        let active = self.screen.active_for().map(|(device_id, _)| device_id);
+        if active.is_none() || active != live.map(|live| live.client.device_id) {
+            return Err(NotMoved::NotExtended);
+        }
+        self.screen.move_to(side)
     }
 
     /// Saves the profile a matching request marked, after the owner has
@@ -461,6 +511,58 @@ pub(crate) mod fake {
         pub fail_remove: bool,
         /// Change mode by destroying and recreating, as macOS 26 needs.
         pub recreate_on_change: bool,
+        /// macOS takes no new arrangement.
+        pub refuses_moves: bool,
+    }
+
+    /// Beside a 3440 by 1440 pt main display.
+    impl crate::arrangement::Displays for FakeDisplays {
+        type Layout = Vec<Screen>;
+
+        fn read(&mut self) -> Option<(Vec<Screen>, Vec<Screen>)> {
+            let mut screens = vec![Screen {
+                id: (0, 1),
+                ipad: false,
+                left: 0,
+                top: 0,
+                width: 3440,
+                height: 1440,
+            }];
+            screens.extend(self.online.iter().map(|display| Screen {
+                id: (0, display.id),
+                ipad: true,
+                left: display.bounds.x as i32,
+                top: display.bounds.y as i32,
+                width: display.bounds.width as i32,
+                height: display.bounds.height as i32,
+            }));
+            Some((screens.clone(), screens))
+        }
+
+        fn moved(&self, layout: &Vec<Screen>, at: (i32, i32)) -> Vec<Screen> {
+            let mut layout = layout.clone();
+            for screen in layout.iter_mut().filter(|screen| screen.ipad) {
+                (screen.left, screen.top) = at;
+            }
+            layout
+        }
+
+        fn check(&mut self, _: &Vec<Screen>) -> Result<(), i32> {
+            Ok(())
+        }
+
+        fn apply(&mut self, layout: &Vec<Screen>, _: bool) -> Result<(), i32> {
+            if self.refuses_moves {
+                return Err(1000);
+            }
+            for display in &mut self.online {
+                if let Some(screen) = layout.iter().find(|screen| screen.id.1 == display.id) {
+                    display.bounds.x = screen.left.into();
+                    display.bounds.y = screen.top.into();
+                }
+            }
+            Ok(())
+        }
     }
 
     impl FakeDisplays {
@@ -527,6 +629,10 @@ pub(crate) mod fake {
                 .iter()
                 .find(|online| online.id == display.id)
                 .map(|online| online.bounds)
+        }
+
+        fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+            crate::arrangement::move_to(self, side)
         }
     }
 }
@@ -684,6 +790,7 @@ mod tests {
             client,
             device_name: "Duo".into(),
             saved: None,
+            side: None,
         }
     }
 
@@ -1233,5 +1340,102 @@ mod tests {
         assert_eq!(serial_for(0), 1);
         assert_eq!(serial_for(0x0000_0001_0000_0001), 1);
         assert_eq!(display_name("  "), "EternalMonitor");
+    }
+
+    fn on(side: Side, client: ClientScreen) -> LiveClient {
+        LiveClient {
+            side: Some(side),
+            ..live(client)
+        }
+    }
+
+    /// The side of the main display a display stands on.
+    fn side_of(display: VirtualDisplay) -> Option<Side> {
+        let mut displays = FakeDisplays {
+            online: vec![display],
+            ..Default::default()
+        };
+        let (screens, _) = crate::arrangement::Displays::read(&mut displays)?;
+        crate::arrangement::side_now(&screens)
+    }
+
+    /// The device goes, its display goes with it, and the next one is back
+    /// on the side the user chose, wherever macOS puts a new one.
+    #[test]
+    fn a_device_comes_back_on_the_side_the_user_put_it() {
+        let duo = client(DUO, (2670, 1878));
+        let mut keeper = Keeper::new(FakeDisplays::default());
+        let now = Instant::now();
+        let mut ask = |live: &LiveClient| {
+            keeper
+                .serve(Some(live), Some(saw(Some(&duo), GRACE)), now)
+                .unwrap()
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(side_of(ask(&live(duo))), Some(Side::Right), "macOS' own");
+        // Only a display that was just made is put anywhere: the user may
+        // have moved this one in System Settings since.
+        assert_eq!(side_of(ask(&on(Side::Left, duo))), Some(Side::Right));
+
+        keeper.release().unwrap();
+        for side in [Side::Left, Side::Above, Side::Below] {
+            let mut keeper = Keeper::new(FakeDisplays::default());
+            let display = keeper
+                .serve(Some(&on(side, duo)), Some(saw(Some(&duo), GRACE)), now)
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(side_of(display), Some(side));
+        }
+    }
+
+    /// Another refresh rate makes a new display on macOS, too.
+    #[test]
+    fn a_display_made_again_for_another_mode_stands_where_it_did() {
+        let duo = client(DUO, (2670, 1878));
+        let mut keeper = Keeper::new(FakeDisplays {
+            recreate_on_change: true,
+            ..Default::default()
+        });
+        let mut ask = |live: &LiveClient| {
+            keeper
+                .serve(Some(live), Some(saw(Some(&duo), GRACE)), Instant::now())
+                .unwrap()
+                .unwrap()
+                .unwrap()
+        };
+        let first = ask(&on(Side::Above, duo));
+        let second = ask(&LiveClient {
+            saved: Some(DisplayProfile {
+                refresh_hz: 60,
+                ..first.profile
+            }),
+            ..on(Side::Above, duo)
+        });
+        assert_ne!(second.id, first.id);
+        assert_eq!(side_of(second), Some(Side::Above));
+    }
+
+    #[test]
+    fn only_the_live_device_s_display_moves() {
+        let duo = client(DUO, (2670, 1878));
+        let mut keeper = Keeper::new(FakeDisplays::default());
+        assert_eq!(
+            keeper.move_to(Side::Left, Some(&live(duo))),
+            Err(NotMoved::NotExtended),
+            "it has none yet"
+        );
+        let want = saw(Some(&duo), GRACE);
+        keeper.serve(Some(&live(duo)), Some(want), Instant::now());
+        for other in [None, Some(live(client(IPAD, (2420, 1668))))] {
+            assert_eq!(
+                keeper.move_to(Side::Left, other.as_ref()),
+                Err(NotMoved::NotExtended)
+            );
+        }
+        let screens = keeper.move_to(Side::Left, Some(&live(duo))).unwrap();
+        assert_eq!(crate::arrangement::side_now(&screens), Some(Side::Left));
+        assert_eq!(side_of(*keeper.screen.active().unwrap()), Some(Side::Left));
     }
 }
