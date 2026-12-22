@@ -3,11 +3,13 @@ import XCTest
 /// The handle and the panel over a made-up PC that answers what is asked
 /// (`EM_UI_PREVIEW=second|mirror|draw`), or one too old for it (`display`).
 final class ControlPanelTests: UITestCase {
-    private func launch(_ preview: String, _ environment: [String: String] = [:], _ arguments: [String] = []) -> XCUIApplication {
+    /// `handle`: where it sits. Fixed for the whole run: with nil it can move.
+    private func launch(_ preview: String, _ environment: [String: String] = [:], _ arguments: [String] = [],
+                        handle: String? = "0.5") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-pictureFit", "fit",
-                               "-controlPC", "YES", "-controlsFound", "YES", "-controls.handle", "0.5"] + arguments
+                               "-controlPC", "YES", "-controlsFound", "YES"] + (handle.map { ["-controls.handle", $0] } ?? []) + arguments
         app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
         launchCleanly(app)
@@ -94,14 +96,15 @@ final class ControlPanelTests: UITestCase {
     /// opens the panel. Neither it nor the strip beside it is dead for the
     /// PC's picture: beside the handle, touches go to the picture.
     func testTheHandleSlidesAndPullsDown() {
-        let app = launch("second")
+        let app = launch("second", handle: nil)
         let start = app.controlsHandle.frame
-        XCTAssertEqual(start.midX, app.frame.midX, accuracy: 2)
+        // An earlier run may have left it on the other side.
+        let by: CGFloat = start.midX < app.frame.midX - 2 ? 200 : -200
         XCTAssertGreaterThan(start.minY, 0, "the very edge is iPadOS' own")
         let handle = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: -200, dy: 0)))
+        handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: by, dy: 0)))
         XCTAssertFalse(app.controlPanel.exists)
-        XCTAssertEqual(app.controlsHandle.frame.midX, start.midX - 200, accuracy: 20)
+        XCTAssertEqual(app.controlsHandle.frame.midX, start.midX + by, accuracy: 20)
         let moved = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         moved.press(forDuration: 0.05, thenDragTo: moved.withOffset(CGVector(dx: 0, dy: 90)))
         XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 5))

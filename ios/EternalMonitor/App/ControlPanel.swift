@@ -145,7 +145,7 @@ struct ControlPanel: View, Equatable {
             tile(.position, L("Position"), screen.side?.words ?? " ", "rectangle.on.rectangle",
                  changing: screen.isChanging(.side), enabled: screen.can(.side) && !comes, id: "display.position")
         } else {
-            tile(.fit, L("Fit"), facts.fills ? L("Fill the screen") : L("Show everything"),
+            tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
                  facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
                  on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
             tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
@@ -155,7 +155,7 @@ struct ControlPanel: View, Equatable {
 
     @ViewBuilder private var tabletTiles: some View {
         tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
-             facts.tool == .pencil ? "applepencil" : "hand.point.up.left", id: "tablet.tool")
+             facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
         tile(.area, L("Drawing area"), facts.area == TabletLayout() ? L("Whole iPad") : L("Changed"), "crop",
              id: "tablet.area")
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
@@ -163,14 +163,14 @@ struct ControlPanel: View, Equatable {
              on: facts.moveOnly, id: "tablet.moveOnly")
     }
 
-    private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false,
+    private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
                       changing: Bool = false, enabled: Bool = true, id: String) -> some View {
         Button { act(action) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 ZStack(alignment: .leading) {
                     Image(systemName: symbol)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(on ? Theme.accent : Theme.textMuted)
+                        .foregroundStyle(on || lit ? Theme.accent : Theme.textMuted)
                         .opacity(changing ? 0 : 1)
                     if changing { ProgressView().controlSize(.small).tint(Theme.accent) }
                 }
@@ -189,10 +189,9 @@ struct ControlPanel: View, Equatable {
         }
         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus == action))
         .disabled(!enabled)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(changing ? L("Changing…") : detail)
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
         .panelItem(action, frames)
     }
@@ -385,6 +384,8 @@ struct ControlPanel: View, Equatable {
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14, focused: focus == .resetArea))
                     .accessibilityIdentifier("tablet.reset")
                     .panelItem(.resetArea, frames)
+                    // In line with the text above it.
+                    .padding(.leading, -17)
                 Spacer(minLength: 0)
                 done
             }
@@ -401,7 +402,8 @@ struct ControlPanel: View, Equatable {
                     .font(.appMono(14)).foregroundStyle(Theme.textMuted)
             }
             .accessibilityHidden(true)
-            SwiftUI.Slider(value: .init { value } set: { slide(slider, $0) }, in: slider.range, step: 0.01) { Text(title) }
+            // Rounded here: a `step` draws a dot for each on newer iPadOS.
+            SwiftUI.Slider(value: .init { value } set: { slide(slider, ($0 * 100).rounded() / 100) }, in: slider.range) { Text(title) }
                 .accessibilityValue(Text(value, format: .percent.precision(.fractionLength(0))))
         }
         .panelFocus(focus == .slider(slider))
@@ -531,10 +533,9 @@ private struct ModeCard: View {
         .buttonStyle(PanelButtonStyle(fill: selected ? Color(hex: 0x1D1F12) : Theme.surface,
                                       border: selected ? Theme.accent : Theme.border, focused: focused))
         .disabled(!enabled)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(mode.title)
         .accessibilityHint(mode.detail)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("display.mode.\(mode.rawValue)")
     }
 }
