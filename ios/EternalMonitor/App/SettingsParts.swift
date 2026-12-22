@@ -109,6 +109,8 @@ struct SettingsLabel: View {
 struct SettingsRow<Trailing: View>: View {
     let title: String
     var detail: String?
+    /// VoiceOver hears the title and the detail from the control instead.
+    var controlSpeaks = false
     @ViewBuilder let trailing: Trailing
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -116,7 +118,7 @@ struct SettingsRow<Trailing: View>: View {
         let layout = textSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
         layout {
-            SettingsLabel(title: title, detail: detail)
+            SettingsLabel(title: title, detail: detail).accessibilityHidden(controlSpeaks)
             trailing
         }
         .modifier(SettingsRowSpace())
@@ -148,7 +150,7 @@ struct SettingsMenu<Value: Hashable, Options: View>: View {
     @ViewBuilder let options: Options
 
     var body: some View {
-        SettingsRow(title: title, detail: detail) {
+        SettingsRow(title: title, detail: detail, controlSpeaks: true) {
             Menu {
                 Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
             } label: {
@@ -160,6 +162,7 @@ struct SettingsMenu<Value: Hashable, Options: View>: View {
             }
             .accessibilityLabel(title)
             .accessibilityValue(value)
+            .accessibilityHint(detail ?? "")
             .accessibilityIdentifier(id)
         }
     }

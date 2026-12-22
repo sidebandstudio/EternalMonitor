@@ -162,14 +162,16 @@ struct SettingsView: View {
             SettingsLine()
             SettingsSwitch(title: L("Resume after switching apps"), isOn: $settings.autoResumeOnForeground, id: "settings.resume")
             SettingsLine()
-            SettingsRow(title: L("Forget paired PCs"), detail: L("Each one asks for its code again")) {
+            SettingsRow(title: L("Forget paired PCs"), detail: L("Each one asks for its code again"), controlSpeaks: true) {
                 Button(forgot ? L("Forgotten") : L("Forget")) {
                     connectionManager.forgetPairedHosts()
                     forgot = true
                 }
                 .buttonStyle(SettingsButtonStyle())
                 .disabled(forgot)
-                .accessibilityLabel(forgot ? L("Forgotten") : L("Forget paired PCs"))
+                .accessibilityLabel(L("Forget paired PCs"))
+                .accessibilityValue(forgot ? L("Forgotten") : "")
+                .accessibilityHint(L("Each one asks for its code again"))
                 .accessibilityIdentifier("settings.forgetPairings")
             }
             if let runSetup {
