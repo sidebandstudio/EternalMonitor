@@ -97,19 +97,25 @@ final class SupportDiagnostics: @unchecked Sendable {
     }
 
     /// File names are fixed and bounded. Export never reads settings, Keychain or media.
-    func report() async -> String {
+    /// `leavingOutNames` takes the PC names this iPad knows and every address out of it.
+    func report(leavingOutNames: Bool = false) async -> String {
         let uploadStatus = await upload.status()
         return await withCheckedContinuation { continuation in
             queue.async {
                 self.lossLock.lock(); let dropped = self.dropped; self.lossLock.unlock()
-                var report = "EternalMonitor iPad support report, schema 1\nSupport ID: \(self.upload.installationID)\nLaunch: \(self.launchID)\nAutomatic upload: \(uploadStatus)\nOutput queue dropped events: \(dropped)\nStorage error: \(self.storageError ?? "none")\nLogs may contain PC names and local network addresses.\n\n--- Startup evidence ---\n\(self.startup.joined())"
+                var report = "EternalMonitor iPad support report, schema 1\nSupport ID: \(self.upload.installationID)\nLaunch: \(self.launchID)\nAutomatic upload: \(uploadStatus)\nOutput queue dropped events: \(dropped)\nStorage error: \(self.storageError ?? "none")\nLogs may contain PC names and local network addresses\(leavingOutNames ? ", replaced here" : "").\n\n--- Startup evidence ---\n\(self.startup.joined())"
                 for suffix in [".2", ".1", ""] {
                     if let text = try? String(contentsOf: self.url(suffix), encoding: .utf8) {
                         report += "\n--- Log\(suffix) ---\n\(text)"
                     }
                 }
                 report += "\n--- Recent memory log ---\n\(self.recent.joined())"
-                continuation.resume(returning: Self.redact(report))
+                report = Self.redact(report)
+                if leavingOutNames {
+                    report = report.split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { Self.leavingOutNames(String($0)) }.joined(separator: "\n")
+                }
+                continuation.resume(returning: report)
             }
         }
     }
@@ -222,6 +228,26 @@ final class SupportDiagnostics: @unchecked Sendable {
             text = result as String
         }
         return text
+    }
+
+    private static let addressPattern = try! NSRegularExpression(
+        pattern: #"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"#
+            + #"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}"#
+            + #"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f:]*|(?<![\w:])::[0-9A-Fa-f:]+"#)
+
+    /// A line of the report without PC names and addresses.
+    static func leavingOutNames(_ line: String) -> String {
+        let text = addressPattern.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line),
+                                                           withTemplate: "%ADDRESS%")
+        return redactForUpload(text, category: "")
+    }
+
+    /// The PCs this iPad knows from before, which older log lines may name.
+    @MainActor static func noteSavedPCs() {
+        for pc in RecentConnectionStore.shared.connections {
+            noteTypedAddress(pc.host)
+            if let name = pc.name { notePCName(name) }
+        }
     }
 
     @MainActor

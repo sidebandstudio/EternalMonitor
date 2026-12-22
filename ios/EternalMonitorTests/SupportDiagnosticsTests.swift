@@ -32,6 +32,21 @@ final class SupportDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains(line) && report.contains(connected), report)
     }
 
+    func testAReportCanLeaveOutPCNamesAndAddresses() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        SupportDiagnostics.notePCName("ROSA-TOWER")
+        let store = SupportDiagnostics(directory: directory)
+        store.record("info", "connection", "Starting connection to 192.168.4.27:9876 for ROSA-TOWER")
+        store.record("info", "connection", "Looking at [fe80::1c2d:3e4f] and 2001:db8:0:1:2:3:4:5 app=0.3.7 at 12:30:45")
+        let full = await store.report()
+        for kept in ["192.168.4.27", "ROSA-TOWER", "fe80::1c2d:3e4f"] { XCTAssertTrue(full.contains(kept), kept) }
+        let report = await store.report(leavingOutNames: true)
+        for secret in ["192.168.4.27", "ROSA-TOWER", "fe80", "2001:db8"] { XCTAssertFalse(report.contains(secret), "\(secret) in \(report)") }
+        XCTAssertTrue(report.contains(":9876 for %COMPUTERNAME%"), report)
+        XCTAssertTrue(report.contains("app=0.3.7 at 12:30:45"), "versions and times stay: \(report)")
+    }
+
     func testASeenPCNameLeavesEveryUploadedLine() {
         let name = #"Zoë's "Big" PC (2)"#
         SupportDiagnostics.notePCName(name)

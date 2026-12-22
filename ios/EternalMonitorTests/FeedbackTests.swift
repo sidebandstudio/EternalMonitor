@@ -54,27 +54,29 @@ final class FeedbackTests: XCTestCase {
     }
 
     func testAProblemCardNamesItsProblem() {
-        let body = Feedback.body(.problem(ConnectionProblem.noReply(usb: false).title), context)
+        let body = Feedback.body(.problem("Your PC didn't answer"), context)
         XCTAssertTrue(body.contains("--\nProblem: Your PC didn't answer\nApp:"), body)
     }
 
-    func testReportThisProblemOnlyShowsForFailures() {
-        let informational: [ConnectionProblem] = [
-            .reconnecting(attempt: 1, of: 3), .pcUpdating(.reconnecting), .pcUpdating(.manual),
-            .lost(.cableUnplugged), .lost(.usbTurnedOff), .pcBusy, .pairingCodeAsAddress,
-        ]
-        for problem in informational {
-            XCTAssertFalse(problem.canReport, problem.title)
+    func testTheAnswersFromGetHelpGoFirst() {
+        let answers = Feedback.Answers(goal: "Draw with the pencil", comment: " It lags behind my hand. \n")
+        let body = Feedback.body(.general, context, answers: answers)
+        XCTAssertTrue(body.hasPrefix("It lags behind my hand.\n"), body)
+        XCTAssertTrue(body.contains("--\nTrying to: Draw with the pencil\n"), body)
+        XCTAssertFalse(Feedback.body(.general, context).contains("Trying to:"))
+    }
+
+    /// What people read before sending is what goes.
+    func testThePreviewIsTheWholeMessage() {
+        var request = FeedbackRequest(kind: .problem("Your PC didn't answer"), context: context,
+                                      answers: .init(goal: "Mirror my PC", comment: "Black screen"), route: .mail,
+                                      attachment: Data("the report".utf8))
+        for part in ["Black screen", "Mirror my PC", "iPad16,3", "the report", Feedback.attachmentNotice] {
+            XCTAssertTrue(request.preview.contains(part), part)
         }
-        let failures: [ConnectionProblem] = [
-            .noReply(usb: false), .noReply(usb: true), .noPicture, .receiverNotReady, .badAddress("pc"),
-            .routerAddress, .noNetwork, .wifiOff, .localNetworkBlocked, .couldNotConnect, .usbFailed,
-            .lost(.pcStoppedResponding), .reconnectFailed, .pcEndedSession, .pcEndedSessionOnError,
-            .pcUpdating(.notBack),
-        ]
-        for problem in failures {
-            XCTAssertTrue(problem.canReport, problem.title)
-        }
+        // With names left out, nothing says they are in it.
+        request.leavesOutNames = true
+        XCTAssertFalse(request.mailBody.contains(Feedback.attachmentNotice))
     }
 
     func testMailSaysTheDiagnosticsAreAttachedAndHowToRemoveThem() {

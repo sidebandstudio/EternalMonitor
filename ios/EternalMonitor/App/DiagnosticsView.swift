@@ -92,6 +92,7 @@ struct DiagnosticsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.canvas.ignoresSafeArea())
+        .tint(Theme.accent)
         .task {
             while !Task.isCancelled {
                 uploadStatus = await DiagnosticsUpload.shared.status()
