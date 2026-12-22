@@ -121,6 +121,8 @@ pub struct SharedControl {
     /// Wakes the transport to send a goodbye the PC going down left, and
     /// counts the goodbyes it sent (`crate::power`).
     pub power: Arc<crate::power::Signal>,
+    /// The USB cables that are in, and whether the PC dials the iPads there.
+    pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
     #[cfg(feature = "browser-viewer")]
     pub browsers: Arc<crate::transport::browser::BrowserLinks>,
@@ -264,6 +266,7 @@ impl SharedControl {
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
             transport_beat: Default::default(),
             power: Default::default(),
+            cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
@@ -336,9 +339,11 @@ impl SharedControl {
         session.is_active() && !session.on_hold()
     }
 
-    /// Disconnect on the home page: the iPad's session ends and it is told
-    /// why. The stream stays ready for the next one.
-    pub(crate) fn disconnect_ipad(&self) {
+    /// Disconnect on the home page: the iPad's session ends, it is told why,
+    /// and the PC doesn't call it back over a cable. The stream stays ready
+    /// for the next one.
+    pub fn disconnect_ipad(&self) {
+        self.cables.leave_alone();
         if self.session.lock().disconnect(std::time::Instant::now()) {
             tracing::info!("Disconnected from the PC");
             self.power.wake();

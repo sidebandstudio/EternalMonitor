@@ -573,7 +573,7 @@ pub async fn start_sender(
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
-    let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+    let mut links = TransportLinks::new(socket, &shared);
     #[cfg(feature = "browser-viewer")]
     links.serve_browsers(&shared.browsers);
     if resume_session(&shared, &mut state.abr) {
@@ -1545,6 +1545,10 @@ async fn execute_actions(
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
         *shared.target_addr.lock() = target;
+        if target.link == LinkId::Udp {
+            // Its user came back over Wi-Fi: a cable that is in may take over.
+            shared.cables.connect();
+        }
         {
             let mut stats = PIPELINE_STATS.lock();
             stats.set_target_addr(target.to_string());
@@ -1706,7 +1710,7 @@ mod tests {
                 second_screen::next_step(&shared, Instant::now() - second_screen::RELEASE_GRACE),
                 second_screen::Step::Nothing
             );
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            let links = TransportLinks::new(socket, &shared);
             let (supervisor_tx, supervisor_rx) = std_mpsc::channel();
             let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst) + 1000;
             let supervisor = StreamSupervisor {
@@ -1748,7 +1752,7 @@ mod tests {
             // Streaming the virtual display already, so the session's pass has
             // nothing to start.
             *shared.vdd_status.lock() = VddStatus::Active;
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            let links = TransportLinks::new(socket, &shared);
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
@@ -1898,7 +1902,7 @@ mod tests {
                 pen_available: false,
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            let links = TransportLinks::new(socket, &shared);
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
@@ -1998,7 +2002,7 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let links = TransportLinks::new(socket, &shared);
         let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor {
             tx: supervisor_tx,
@@ -2174,7 +2178,7 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let mut links = TransportLinks::new(socket, &shared);
         let cable = PeerId::usb(5);
         let (host_end, mut ipad_end) = tokio::io::duplex(4096);
         let link = link::FramedLink::connect(
@@ -2301,7 +2305,7 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let links = TransportLinks::new(socket, &shared);
         let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor {
             tx: supervisor_tx,
@@ -2472,8 +2476,7 @@ mod tests {
                     pen_available: false,
                     listen: SocketAddr::from(([127, 0, 0, 1], 0)),
                 };
-                let links =
-                    TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+                let links = TransportLinks::new(socket, &shared);
                 let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
                 let supervisor = StreamSupervisor {
                     tx: supervisor_tx,
