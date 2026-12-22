@@ -690,17 +690,20 @@ impl VtSession {
                     ffi::kVTCompressionPropertyKey_ExpectedFrameRate,
                     int(i64::from(plan.encode_fps)),
                 ),
+                // No key picture of its own accord: a device asks for one
+                // whenever it needs it. On a still desktop each regular one
+                // was half a second's bitrate at once. 0 frames would leave
+                // the interval to VideoToolbox, which then adds more of
+                // them; 0 seconds is no limit (`hardware_tests`).
                 (
                     "MaxKeyFrameInterval",
                     ffi::kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                    int(i64::from(config::max_keyframe_interval_frames(
-                        plan.encode_fps,
-                    ))),
+                    int(i64::from(i32::MAX)),
                 ),
                 (
                     "MaxKeyFrameIntervalDuration",
                     ffi::kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-                    int(i64::from(config::KEYFRAME_INTERVAL_SECONDS)),
+                    int(0),
                 ),
                 // BT.709 video range, matching the 420v input and what the
                 // iPad's NV12 shader assumes by default.
@@ -891,28 +894,16 @@ impl VtSession {
         Ok(())
     }
 
-    /// Changes `ExpectedFrameRate` (and the keyframe interval in frames)
-    /// within what the session's level carries; see `config::plan_change`.
+    /// Changes `ExpectedFrameRate` within what the session's level carries;
+    /// see `config::plan_change`.
     pub fn set_frame_rate(&mut self, fps: u32) -> Result<(), VtError> {
         let fps = fps.max(1);
-        for (name, key, value) in unsafe {
-            [
-                (
-                    "ExpectedFrameRate",
-                    ffi::kVTCompressionPropertyKey_ExpectedFrameRate,
-                    i64::from(fps),
-                ),
-                (
-                    "MaxKeyFrameInterval",
-                    ffi::kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                    i64::from(config::max_keyframe_interval_frames(fps)),
-                ),
-            ]
-        } {
-            let status = self.set(key, &CFNumber::from(value).as_CFType());
-            if status != 0 {
-                return Err(VtError::from_status(name, status));
-            }
+        let status = self.set(
+            unsafe { ffi::kVTCompressionPropertyKey_ExpectedFrameRate },
+            &CFNumber::from(i64::from(fps)).as_CFType(),
+        );
+        if status != 0 {
+            return Err(VtError::from_status("ExpectedFrameRate", status));
         }
         info!(
             from = self.live_fps,

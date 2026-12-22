@@ -403,6 +403,17 @@ pub(super) fn run_encode_loop(
                 session = None;
             }
         }
+        // A needed key picture comes from a new session. One that has settled
+        // on a still desktop spends half a second's bitrate on it at once; a
+        // new one starts at half that or less and gets sharp over the next
+        // frames.
+        if pending_keyframe
+            && session
+                .as_ref()
+                .is_some_and(|open| open.emitted_level().is_some())
+        {
+            session = None;
+        }
         let change = session
             .as_ref()
             .map(|open| plan_change(open.plan(), open.live_fps(), &plan));
@@ -490,6 +501,9 @@ pub(super) fn run_encode_loop(
 
         let force_keyframe = std::mem::take(&mut pending_keyframe);
         if force_keyframe {
+            shared
+                .key_picture_ms
+                .store(crate::clock::host_now_us() / 1000, Ordering::SeqCst);
             info!(
                 encoder = codec.display_name(),
                 frame = raw_frame.frame_number,

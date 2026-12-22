@@ -16,11 +16,13 @@
 
 pub mod stream;
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::recovery::{CaptureBlock, CaptureUnavailable};
-use super::{FrameUse, IdleGate, IDLE_KEEPALIVE};
+use super::{FrameUse, IdleGate, IDLE_KEEPALIVE, KEYFRAME_RESEND};
+use crate::control::SharedControl;
 use crate::input::mac::display::DisplayBounds;
 
 /// `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`: what the direct
@@ -195,6 +197,35 @@ pub fn is_from_display(screen_rect: DisplayBounds, bounds: DisplayBounds) -> boo
         && (screen_rect.height - bounds.height).abs() <= SLOP
 }
 
+/// After a needed key picture, which starts coarse, a still desktop is sent
+/// this often for this long: about the 20 frames the encoder takes to make
+/// it sharp.
+const SETTLE_EVERY: Duration = Duration::from_millis(25);
+const SETTLE_FOR: Duration = Duration::from_millis(600);
+
+/// Where the stream stands with its last needed key picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyPicture {
+    /// A device waits for one.
+    Wanted,
+    /// It went out a moment ago.
+    Settling,
+    Settled,
+}
+
+impl KeyPicture {
+    pub fn of(shared: &SharedControl, now_ms: u64) -> Self {
+        let made = shared.key_picture_ms.load(Ordering::SeqCst);
+        if shared.force_next_idr.load(Ordering::SeqCst) {
+            Self::Wanted
+        } else if now_ms.saturating_sub(made) < SETTLE_FOR.as_millis() as u64 {
+            Self::Settling
+        } else {
+            Self::Settled
+        }
+    }
+}
+
 /// What the capture loop does with each delivery and each quiet moment.
 pub(crate) struct SparsePacing {
     gate: IdleGate,
@@ -230,12 +261,23 @@ impl SparsePacing {
 
     /// How long until the cached picture is due again; `None` when no
     /// resend should happen (nobody watching, or nothing cached yet).
-    pub fn keepalive_in(&self, watching: bool, have_frame: bool, now: Instant) -> Option<Duration> {
+    pub fn keepalive_in(
+        &self,
+        watching: bool,
+        have_frame: bool,
+        key: KeyPicture,
+        now: Instant,
+    ) -> Option<Duration> {
         if !watching || !have_frame {
             return None;
         }
+        let every = match key {
+            KeyPicture::Wanted => KEYFRAME_RESEND,
+            KeyPicture::Settling => SETTLE_EVERY,
+            KeyPicture::Settled => IDLE_KEEPALIVE,
+        };
         Some(match self.last_sent {
-            Some(sent) => (sent + IDLE_KEEPALIVE).saturating_duration_since(now),
+            Some(sent) => (sent + every).saturating_duration_since(now),
             // A viewer arrived while the display sat still: send at once.
             None => Duration::ZERO,
         })
@@ -911,13 +953,56 @@ mod tests {
         while t < start + Duration::from_secs(10) {
             t += Duration::from_micros(8_333);
             assert_eq!(pacing.on_frame(FrameStatus::Idle, true, t), None);
-            if pacing.keepalive_in(true, true, t) == Some(Duration::ZERO) {
+            if pacing.keepalive_in(true, true, KeyPicture::Settled, t) == Some(Duration::ZERO) {
                 pacing.resent(t);
                 sent += 1;
             }
         }
         assert_eq!(sent, 13, "one every 750 ms");
-        assert!(pacing.keepalive_in(true, true, t).unwrap() <= IDLE_KEEPALIVE);
+        assert!(
+            pacing
+                .keepalive_in(true, true, KeyPicture::Settled, t)
+                .unwrap()
+                <= IDLE_KEEPALIVE
+        );
+    }
+
+    #[test]
+    fn a_still_display_answers_a_key_picture_at_once_and_gets_sharp_after_it() {
+        let shared = SharedControl::new(0, 1_000_000);
+        let start = Instant::now();
+        let mut pacing = SparsePacing::new();
+        pacing.resent(start);
+        let due = |pacing: &SparsePacing, key, at| pacing.keepalive_in(true, true, key, at);
+
+        // Asked for, it doesn't wait for the next keepalive.
+        shared.force_next_idr.store(true, Ordering::SeqCst);
+        let key = KeyPicture::of(&shared, 5_000);
+        assert_eq!(key, KeyPicture::Wanted);
+        assert_eq!(due(&pacing, key, start + 200 * MS), Some(Duration::ZERO));
+
+        // The encoder makes it at 5.0 s: the same picture follows quickly
+        // for a moment, then only at the keepalive.
+        shared.force_next_idr.store(false, Ordering::SeqCst);
+        shared.key_picture_ms.store(5_000, Ordering::SeqCst);
+        let (mut sent, mut last) = (0, 0);
+        for ms in 0..2_000u32 {
+            let at = start + (200 + ms) * MS;
+            let key = KeyPicture::of(&shared, 5_000 + u64::from(ms));
+            if due(&pacing, key, at) == Some(Duration::ZERO) {
+                pacing.resent(at);
+                if ms < 700 {
+                    (sent, last) = (sent + 1, ms);
+                }
+            }
+        }
+        assert!((20..=25).contains(&sent), "{sent}");
+        assert!((500..=600).contains(&last), "{last}");
+        assert_eq!(
+            KeyPicture::of(&shared, 5_600),
+            KeyPicture::Settled,
+            "no constant repeats"
+        );
     }
 
     #[test]
@@ -933,7 +1018,7 @@ mod tests {
         // Moving content keeps resetting the keepalive.
         let last = start + 119 * 8 * MS;
         assert_eq!(
-            pacing.keepalive_in(true, true, last + 100 * MS),
+            pacing.keepalive_in(true, true, KeyPicture::Settled, last + 100 * MS),
             Some(IDLE_KEEPALIVE - 100 * MS)
         );
         // Nobody watching: pictures are cached, not encoded, and nothing is
@@ -943,14 +1028,20 @@ mod tests {
             pacing.on_frame(FrameStatus::Complete, false, last + 200 * MS),
             Some(FrameUse::Cache)
         );
-        assert_eq!(pacing.keepalive_in(false, true, last + 5_000 * MS), None);
+        assert_eq!(
+            pacing.keepalive_in(false, true, KeyPicture::Settled, last + 5_000 * MS),
+            None
+        );
         // A viewer arriving at a still display gets the cached picture now.
         assert_eq!(
-            pacing.keepalive_in(true, true, last + 5_000 * MS),
+            pacing.keepalive_in(true, true, KeyPicture::Settled, last + 5_000 * MS),
             Some(Duration::ZERO)
         );
         // Without a cached picture there is nothing to resend.
-        assert_eq!(SparsePacing::new().keepalive_in(true, false, start), None);
+        assert_eq!(
+            SparsePacing::new().keepalive_in(true, false, KeyPicture::Settled, start),
+            None
+        );
     }
 
     /// A 420v buffer of one colour, as ScreenCaptureKit delivers.

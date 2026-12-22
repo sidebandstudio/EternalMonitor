@@ -539,21 +539,10 @@ pub fn h264_profile_level_name(level: Level) -> Option<&'static str> {
 pub const MIN_BITRATE_BPS: u32 = 500_000;
 
 /// `DataRateLimits` as (bytes, seconds), when enabled (`Tuning`): at most
-/// 1.5x the average over any one-second window. It caps bursts without
-/// starving a requested IDR, which is under a tenth of a second's budget at
-/// full size.
+/// 1.5x the average over any one-second window.
 pub fn data_rate_limit(bitrate_bps: u32) -> (i64, f64) {
     let bps = i64::from(bitrate_bps.max(MIN_BITRATE_BPS));
     (bps * 3 / 2 / 8, 1.0)
-}
-
-/// Seconds between IDRs the encoder inserts on its own. Clients ask for a
-/// keyframe whenever they lose sync (`KEYFRAME_REQUEST`), so this is only a
-/// safety net; the old 30-frame GOP spent 12-13% of the bitrate on IDRs.
-pub const KEYFRAME_INTERVAL_SECONDS: u32 = 5;
-
-pub fn max_keyframe_interval_frames(encode_fps: u32) -> i32 {
-    i32::try_from(encode_fps.max(1) * KEYFRAME_INTERVAL_SECONDS).unwrap_or(i32::MAX)
 }
 
 /// How the encode loop treats a VideoToolbox status.
@@ -950,8 +939,6 @@ mod tests {
     fn rate_limit_allows_one_and_a_half_times_the_average() {
         assert_eq!(data_rate_limit(15_000_000), (2_812_500, 1.0));
         assert_eq!(data_rate_limit(0), (93_750, 1.0));
-        assert_eq!(max_keyframe_interval_frames(120), 600);
-        assert_eq!(max_keyframe_interval_frames(0), 5);
     }
 
     #[test]

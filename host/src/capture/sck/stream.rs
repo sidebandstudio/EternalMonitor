@@ -31,8 +31,8 @@ use tracing::{info, warn};
 
 use super::{
     classify_error, is_from_display, mailbox, next_step, resolve_start, CaptureFailure, Delivery,
-    DisplayChoice, FrameStatus, Inbox, Mailbox, Snapshot, SparsePacing, Step, StreamSettings,
-    Surface, Worker, HEARTBEAT_SLICE, STARTUP_WAIT,
+    DisplayChoice, FrameStatus, Inbox, KeyPicture, Mailbox, Snapshot, SparsePacing, Step,
+    StreamSettings, Surface, Worker, HEARTBEAT_SLICE, STARTUP_WAIT,
 };
 use crate::capture::{heartbeat, idle_heartbeat, FrameSlot, FrameUse, RawFrame};
 use crate::control::SharedControl;
@@ -477,7 +477,12 @@ pub(crate) fn capture_from(
             }
             let now = Instant::now();
             let wait = pacing
-                .keepalive_in(watching, cached.is_some(), now)
+                .keepalive_in(
+                    watching,
+                    cached.is_some(),
+                    KeyPicture::of(shared, crate::clock::host_now_us() / 1000),
+                    now,
+                )
                 .map_or(POLL, |due| due.min(POLL));
             match next_step(stream.deliveries(), wait.is_zero()) {
                 Step::Fail(failure) => {

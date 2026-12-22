@@ -1144,23 +1144,16 @@ fn tuning_matrix_at_full_size_120() {
     eprintln!("TUNING {table:?}");
 }
 
-/// Runs the real encode loop on the synthetic pattern at `size` and `fps`
-/// for `seconds`. Halfway through, the user's ceiling and the ABR's pick
-/// both rise from `from` to `to`, and a few frames later a keyframe is
-/// requested, so the stream's next parameter sets show the level the
-/// session declares after the change. Returns every access unit and the
-/// frame number the change came at.
-fn run_loop_with_bitrate_increase(
+/// What the encode loop reads for a stream of this kind.
+fn loop_control(
     codec: Codec,
     size: (u32, u32),
     fps: u32,
-    seconds: f64,
-    from: u32,
-    to: u32,
-) -> (Vec<super::NALUnit>, u64, crate::control::SharedControl) {
+    bitrate: u32,
+) -> crate::control::SharedControl {
     use std::sync::atomic::Ordering;
 
-    let shared = crate::control::SharedControl::new(0, from);
+    let shared = crate::control::SharedControl::new(0, bitrate);
     shared.running.store(true, Ordering::SeqCst);
     shared.target_fps.store(fps, Ordering::SeqCst);
     shared
@@ -1212,6 +1205,26 @@ fn run_loop_with_bitrate_increase(
         );
         assert!(shared.session.lock().client_supports_hevc());
     }
+    shared
+}
+
+/// Runs the real encode loop on the synthetic pattern at `size` and `fps`
+/// for `seconds`. Halfway through, the user's ceiling and the ABR's pick
+/// both rise from `from` to `to`, and a few frames later a keyframe is
+/// requested, so the stream's next parameter sets show the level the
+/// session declares after the change. Returns every access unit and the
+/// frame number the change came at.
+fn run_loop_with_bitrate_increase(
+    codec: Codec,
+    size: (u32, u32),
+    fps: u32,
+    seconds: f64,
+    from: u32,
+    to: u32,
+) -> (Vec<super::NALUnit>, u64, crate::control::SharedControl) {
+    use std::sync::atomic::Ordering;
+
+    let shared = loop_control(codec, size, fps, from);
     let (producer, consumer) = crate::capture::frame_slot();
     let (tx, mut rx) = tokio::sync::mpsc::channel(4096);
     let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
@@ -1546,4 +1559,161 @@ fn hevc_auto_level_survey() {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+/// Two windows of made-up text on a grey desktop, scrolled up by `scroll`
+/// rows, as BGRA.
+fn text_page((width, height): (u32, u32), scroll: usize) -> Vec<u8> {
+    let mix = |a: usize, b: usize| {
+        let x = (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u64 + 1) << 32;
+        let x = (x ^ x >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        (x ^ x >> 32) as usize
+    };
+    let mut page = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as usize {
+        let (line, row) = ((y + scroll) / 28, (y + scroll) % 28 / 2);
+        for x in 0..width as usize {
+            let (cell, column) = (x / 14, x % 14 / 2);
+            let letter = mix(line, cell) % 48;
+            let grey = if y / 450 % 2 == 1 || x % 890 > 600 {
+                240
+            } else if row < 9 && column < 5 && letter > 8 && mix(letter, row * 5 + column) % 5 < 2 {
+                20
+            } else {
+                255
+            };
+            page.extend([grey, grey, grey, 255]);
+        }
+    }
+    page
+}
+
+/// How close the decoded picture is to `page`: the peak signal-to-noise
+/// ratio of its brightness, in dB.
+fn sharpness(decoder: &mut ffmpeg_next::decoder::Video, unit: &[u8], page: &[u8]) -> f64 {
+    decoder
+        .send_packet(&ffmpeg_next::Packet::copy(unit))
+        .unwrap();
+    let mut frame = ffmpeg_next::frame::Video::empty();
+    decoder.receive_frame(&mut frame).unwrap();
+    let (luma, stride, width) = (frame.data(0), frame.stride(0), frame.width() as usize);
+    let error: f64 = page
+        .chunks_exact(4)
+        .enumerate()
+        .map(|(at, pixel)| {
+            let want = 16.0 + 219.0 * f64::from(pixel[0]) / 255.0;
+            (f64::from(luma[at / width * stride + at % width]) - want).powi(2)
+        })
+        .sum();
+    10.0 * (255f64.powi(2) * (page.len() / 4) as f64 / error).log10()
+}
+
+/// A quarter of an hour of a still desktop at the keepalive, then 20 s at
+/// 60 fps: the only key picture is the first.
+#[test]
+#[ignore = "needs a hardware VideoToolbox encoder"]
+fn no_key_picture_comes_of_its_own_accord() {
+    let page = text_page(OUTER, 0);
+    for codec in [Codec::Hevc, Codec::H264] {
+        let plan = plan_session(codec, OUTER.0, OUTER.1, 60, 15_000_000, Limits::default());
+        let output = OutputQueue::new();
+        let mut session =
+            VtSession::new(plan.unwrap(), 15_000_000, Tuning::default(), output.clone()).unwrap();
+        let mut captured = Instant::now();
+        let mut keys = Vec::new();
+        for frame_number in 0..2_400u64 {
+            session
+                .encode_bgra(
+                    &page,
+                    OUTER.0 as usize * 4,
+                    FrameInfo {
+                        captured,
+                        frame_number,
+                    },
+                    false,
+                )
+                .unwrap();
+            let made = output.pop_timeout(Duration::from_secs(2)).expect("a frame");
+            if made.keyframe {
+                keys.push(frame_number);
+            }
+            captured += Duration::from_millis(if frame_number < 1_200 { 750 } else { 17 });
+        }
+        assert_eq!(keys, [0], "{codec:?}");
+    }
+}
+
+/// A device asks for a key picture after a while on a still desktop: it is
+/// far smaller than one the settled session makes, and the text is sharp
+/// again within the frames capture sends after it.
+#[test]
+#[ignore = "needs a hardware VideoToolbox encoder"]
+fn a_needed_key_picture_is_small_and_gets_sharp() {
+    use std::sync::atomic::Ordering;
+
+    for codec in [Codec::Hevc, Codec::H264] {
+        let shared = loop_control(codec, FULL, 60, 15_000_000);
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4096);
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        crate::stats::PIPELINE_STATS.lock().mark_pipeline_started();
+        let loop_shared = shared.clone();
+        let encoder = std::thread::spawn(move || {
+            let gpu = crate::gpu::GpuInfo::detect();
+            super::run_encode_loop(consumer, tx, loop_shared, &gpu, generation)
+                .map_err(|e| e.to_string())
+        });
+        let id = match codec {
+            Codec::Hevc => ffmpeg_next::codec::Id::HEVC,
+            Codec::H264 => ffmpeg_next::codec::Id::H264,
+        };
+        ffmpeg_next::init().unwrap();
+        let mut context =
+            ffmpeg_next::codec::Context::new_with_codec(ffmpeg_next::decoder::find(id).unwrap());
+        // One picture out for each one in.
+        context.set_threading(ffmpeg_next::threading::Config {
+            kind: ffmpeg_next::threading::Type::Slice,
+            count: 0,
+        });
+        let mut decoder = context.decoder().video().unwrap();
+
+        // Size, whether it is a key picture, and how sharp it looks.
+        let (mut captured, mut frame_number) = (Instant::now(), 0);
+        let mut show = |page: &Vec<u8>, after_ms: u64| {
+            captured += Duration::from_millis(after_ms);
+            frame_number += 1;
+            producer.publish(crate::capture::RawFrame {
+                frame_number,
+                timestamp: captured,
+                data: Arc::new(page.clone()),
+                width: FULL.0,
+                height: FULL.1,
+                cached: false,
+                surface: None,
+            });
+            let unit = rx.blocking_recv().expect("an encoded picture");
+            let psnr = sharpness(&mut decoder, &unit.data, page);
+            (unit.data.len(), unit.is_keyframe, psnr)
+        };
+
+        let first = show(&text_page(FULL, 0), 17);
+        for i in 1..60 {
+            show(&text_page(FULL, i * 6), 17);
+        }
+        let page = text_page(FULL, 59 * 6);
+        let still = (0..12).map(|_| show(&page, 750)).last().unwrap();
+        shared.force_next_idr.store(true, Ordering::SeqCst);
+        let key = show(&page, 100);
+        let after: Vec<_> = (0..22).map(|_| show(&page, 25)).collect();
+        eprintln!("KEY {codec:?} first={first:?} still={still:?} needed={key:?} after={after:?}");
+        producer.close();
+        encoder.join().unwrap().unwrap();
+
+        assert!(key.1, "a key picture");
+        assert!(after.iter().all(|shot| !shot.1), "only one");
+        // The settled session made one of about a megabyte.
+        assert!(key.0 < 600_000, "{} bytes", key.0);
+        let sharp = after.last().unwrap().2;
+        assert!(sharp > 45.0 && sharp > key.2, "{} to {sharp}", key.2);
+    }
 }
