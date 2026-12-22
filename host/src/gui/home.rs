@@ -22,6 +22,7 @@ use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
+use crate::arrangement::Failed;
 use crate::control::VddStatus;
 use crate::fix::Problem;
 use crate::i18n::{tr, trf};
@@ -359,7 +360,7 @@ impl AnalyzerApp {
             .unwrap_or(0);
         let upright = mode == ScreenMode::Second
             && self.settings_vdd_match
-            && self.settings_vdd_orientation == Orientation::Portrait;
+            && crate::capture::stands_upright(&shared);
         let shape = connected.map_or(IPAD_SHAPE, |info| {
             let (w, h) = (f32::from(info.screen_px.0), f32::from(info.screen_px.1));
             if w.min(h) > 0.0 {
@@ -818,7 +819,7 @@ impl AnalyzerApp {
     ) {
         let shared = self.control.shared.clone();
         let sound = shared.audio_enabled.load(Ordering::SeqCst);
-        let upright = self.settings_vdd_orientation == Orientation::Portrait;
+        let upright = crate::capture::stands_upright(&shared);
         // Both belong to a second screen in the iPad's own shape.
         let shapes = self.second_screen_shapes();
         ui.horizontal_wrapped(|ui| {
@@ -897,11 +898,19 @@ impl AnalyzerApp {
         // Reads when the cable went in, whatever is said below.
         let arriving = self.cable_arriving(snap, client, now);
         let unused = self.home.cable_since.is_some() && !arriving;
-        if mode == ScreenMode::Second && self.control.shared.desk.failed() {
+        let failed = self.control.shared.desk.failed();
+        if let Some(failed) = failed.filter(|_| mode == ScreenMode::Second) {
             self.foot(ui, |_, ui| {
                 foot_text(
                     ui,
-                    tr("Windows didn't move the screen, so it stays where it was."),
+                    match failed {
+                        Failed::Move => {
+                            tr("Windows didn't move the screen, so it stays where it was.")
+                        }
+                        Failed::Size => {
+                            tr("Windows didn't change the screen, so it stays as it was.")
+                        }
+                    },
                 );
                 if widgets::quiet_link(ui, tr("Arrange it in Windows")).clicked() {
                     open_windows_page("ms-settings:display");

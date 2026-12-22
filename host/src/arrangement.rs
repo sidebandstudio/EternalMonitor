@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::vdd_settings::RecordSaver;
 
-/// How long the home page says that a move didn't work.
+/// How long the home page says that a move or a change of size didn't work.
 const FAILED_FOR: Duration = Duration::from_secs(10);
 
 /// Counts the times this app changed Windows' arrangement.
@@ -145,6 +145,11 @@ fn touch(a: &Screen, b: &Screen) -> bool {
     beside || stacked
 }
 
+/// They share a piece of the desktop.
+fn covers(a: &Screen, b: &Screen) -> bool {
+    a.left < b.right() && b.left < a.right() && a.top < b.bottom() && b.top < a.bottom()
+}
+
 /// The PC's screens as they stand without the iPad. Between two of them, it
 /// holds them apart, and Windows allows no gap: those beyond it move up to
 /// the primary's. `None` when that doesn't bring them together.
@@ -218,6 +223,91 @@ fn spot(screens: &[Screen], side: Side) -> Option<(i32, i32)> {
     })
 }
 
+/// Where the iPad's corner goes when its screen becomes `width` by `height`,
+/// for it to stay on its side: it grows and shrinks away from the PC's
+/// screens. In the same change as the size, so that Windows never finds two
+/// screens on top of each other and moves one of the PC's. `None` when the
+/// corner stays, and between two of the PC's screens, where Windows decides.
+pub fn corner_for(screens: &[Screen], (width, height): (i32, i32)) -> Option<(i32, i32)> {
+    let side = side_now(screens)?;
+    if between(screens) {
+        return None;
+    }
+    let mut resized = screens.to_vec();
+    let ipad = resized.iter_mut().find(|screen| screen.ipad)?;
+    let before = *ipad;
+    (ipad.width, ipad.height) = (width, height);
+    match side {
+        Side::Left => ipad.left = before.right() - width,
+        Side::Above => ipad.top = before.bottom() - height,
+        Side::Right | Side::Below => {}
+    }
+    let ipad = *ipad;
+    let mut own = screens.iter().filter(|screen| !screen.ipad);
+    let fits = own.clone().any(|s| touch(&ipad, s)) && !own.any(|s| covers(&ipad, s));
+    let corner = if fits {
+        (ipad.left, ipad.top)
+    } else {
+        spot(&resized, side)?
+    };
+    (corner != (before.left, before.top)).then_some(corner)
+}
+
+/// The arrangement once the iPad's screen is `size`: the PC's screens as
+/// they stand. Between two of them it stays against the primary's, and those
+/// beyond it follow its edge, as Windows allows neither a gap nor two
+/// screens on top of each other. `None` when that leaves either.
+fn resized(screens: &[Screen], (width, height): (i32, i32)) -> Option<Vec<Screen>> {
+    let old = *screens.iter().find(|screen| screen.ipad)?;
+    let mut ipad = Screen {
+        width,
+        height,
+        ..old
+    };
+    let mut apart = own(screens);
+    let mut after = Vec::new();
+    if between(screens) {
+        let primary = apart.iter().position(Screen::primary)?;
+        after = with_neighbours(&mut apart, primary);
+        let (left, top, ..) = bounds(&after)?;
+        if old.right() <= left {
+            ipad.left = old.right() - width;
+        } else if old.bottom() <= top {
+            ipad.top = old.bottom() - height;
+        }
+        while !apart.is_empty() {
+            let mut group = with_neighbours(&mut apart, 0);
+            let (left, top, right, bottom) = bounds(&group)?;
+            let (x, y) = if left >= old.right() {
+                (ipad.right() - old.right(), 0)
+            } else if right <= old.left {
+                (ipad.left - old.left, 0)
+            } else if top >= old.bottom() {
+                (0, ipad.bottom() - old.bottom())
+            } else if bottom <= old.top {
+                (0, ipad.top - old.top)
+            } else {
+                (0, 0)
+            };
+            for screen in &mut group {
+                screen.left += x;
+                screen.top += y;
+            }
+            after.append(&mut group);
+        }
+    } else if let Some(corner) = corner_for(screens, (width, height)) {
+        (ipad.left, ipad.top) = corner;
+    }
+    after.append(&mut apart);
+    after.push(ipad);
+    let covered = after
+        .iter()
+        .enumerate()
+        .any(|(at, a)| after[..at].iter().any(|b| covers(a, b)));
+    let together = with_neighbours(&mut after.clone(), 0).len() == after.len();
+    (together && !covered).then_some(after)
+}
+
 /// What a move needs from Windows.
 pub trait Displays {
     /// An arrangement as Windows gave it, with what it needs to apply it.
@@ -246,6 +336,9 @@ pub enum NotMoved {
     PutBack,
     /// As [`Self::PutBack`], and Windows refused the old arrangement too.
     Stuck(i32),
+    /// Another screen came on meanwhile, or Windows couldn't say which are
+    /// on. The arrangement would leave it out, so it was not applied.
+    OtherScreens,
 }
 
 /// The PC's screens in one order, to compare two reads.
@@ -253,6 +346,46 @@ fn own(screens: &[Screen]) -> Vec<Screen> {
     let mut own: Vec<Screen> = screens.iter().filter(|s| !s.ipad).copied().collect();
     own.sort_by_key(|screen| screen.id);
     own
+}
+
+/// Every change Windows is asked for goes through here: an arrangement for
+/// `screens` turns off a screen it leaves out, and with `keep` for good. So
+/// it is never applied while one is on that it doesn't have.
+fn apply<D: Displays>(
+    displays: &mut D,
+    screens: &[Screen],
+    layout: &D::Layout,
+    keep: bool,
+) -> Result<(), NotMoved> {
+    let has = |now: &Screen| screens.iter().any(|screen| screen.id == now.id);
+    if !displays.read().is_some_and(|(now, _)| now.iter().all(has)) {
+        return Err(NotMoved::OtherScreens);
+    }
+    displays.apply(layout, keep).map_err(NotMoved::Refused)
+}
+
+/// Put `before` back, the arrangement for `screens`. Why nothing moved.
+fn put_back<D: Displays>(
+    displays: &mut D,
+    screens: &[Screen],
+    before: &D::Layout,
+    keep: bool,
+) -> NotMoved {
+    match apply(displays, screens, before, keep) {
+        Ok(()) => NotMoved::PutBack,
+        Err(NotMoved::Refused(code)) => NotMoved::Stuck(code),
+        Err(error) => error,
+    }
+}
+
+/// Whether two reads show the same screens.
+fn same_screens(before: &[Screen], after: &[Screen]) -> bool {
+    let ids = |screens: &[Screen]| {
+        let mut ids: Vec<_> = screens.iter().map(|screen| screen.id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    ids(before) == ids(after)
 }
 
 /// Whether two reads show the same screens, each at the same size.
@@ -265,22 +398,84 @@ fn same_sizes(before: &[Screen], after: &[Screen]) -> bool {
     sizes(before) == sizes(after)
 }
 
-/// Move the iPad to `side`. Already there, it stays exactly where it is,
-/// unless it stands between two of the PC's screens.
-/// The screens as they are afterwards.
-pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
-    let (screens, before) = displays.read().ok_or(NotMoved::NotExtended)?;
-    let pc = own(&screens);
-    // The primary display must be the PC's own, and no screen a copy of
-    // another: anything else is not ours to rearrange.
+/// Whether the desktop is the PC's screens with the iPad beside them: the
+/// primary display is the PC's own, and no screen a copy of another.
+/// Anything else is not ours to rearrange.
+fn extended(screens: &[Screen]) -> bool {
     let copies = screens.iter().enumerate().any(|(at, a)| {
         screens[..at]
             .iter()
             .any(|b| (a.left, a.top) == (b.left, b.top))
     });
-    if screens.len() != pc.len() + 1 || copies || !pc.iter().any(Screen::primary) {
+    let pc = own(screens);
+    screens.len() == pc.len() + 1 && !copies && pc.iter().any(Screen::primary)
+}
+
+/// The iPad's screen changed its size, and Windows saved that. It was
+/// `before`, when the PC's screens stood as they should: where Windows moved
+/// one of them for it, they are put back. Whether they had to be. On an
+/// error the change itself is undone, with everything as in `before`.
+/// With another screen on by now, or one of them gone, nothing is touched:
+/// what is right for these screens is Windows' to say.
+pub fn keep_own<D: Displays>(
+    displays: &mut D,
+    before: &(Vec<Screen>, D::Layout),
+) -> Result<bool, NotMoved> {
+    let (screens, layout) = before;
+    if !extended(screens) {
+        return Ok(false);
+    }
+    let same = |now: &[Screen]| same_screens(screens, now);
+    if let Some((now, current)) = displays.read().filter(|(now, _)| same(now)) {
+        let size = now.iter().find(|s| s.ipad).map(|s| (s.width, s.height));
+        let wanted = size.and_then(|size| resized(screens, size));
+        let pc = own(wanted.as_ref().unwrap_or(screens));
+        if size.is_some() && own(&now) == pc {
+            return Ok(false);
+        }
+        let corners =
+            |screens: &[Screen]| -> Vec<_> { screens.iter().map(|s| (s.left, s.top)).collect() };
+        tracing::info!(
+            before = ?corners(&own(screens)),
+            now = ?corners(&own(&now)),
+            wanted = ?corners(&pc),
+            "Windows moved the PC's own screens for the second screen's new size"
+        );
+        if let Some(wanted) = wanted {
+            let after = displays.moved(&current, &wanted);
+            let applied =
+                displays.check(&after).is_ok() && apply(displays, screens, &after, false).is_ok();
+            let stands = applied
+                && displays
+                    .read()
+                    .is_some_and(|(now, _)| same(&now) && own(&now) == pc);
+            if stands {
+                let _ = apply(displays, screens, &after, true);
+                return Ok(true);
+            }
+        }
+        if displays.read().is_some_and(|(now, _)| same(&now)) {
+            return match put_back(displays, screens, layout, true) {
+                NotMoved::OtherScreens => Ok(false),
+                error => Err(error),
+            };
+        }
+    }
+    tracing::info!(
+        "Other screens are on after the second screen's change: leaving them as they are"
+    );
+    Ok(false)
+}
+
+/// Move the iPad to `side`. Already there, it stays exactly where it is,
+/// unless it stands between two of the PC's screens.
+/// The screens as they are afterwards.
+pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
+    let (screens, before) = displays.read().ok_or(NotMoved::NotExtended)?;
+    if !extended(&screens) {
         return Err(NotMoved::NotExtended);
     }
+    let pc = own(&screens);
     // Screens that wouldn't come together are left to Windows.
     let pc = without_ipad(&screens).map_or(pc.clone(), |closed| own(&closed));
     if side_now(&screens) == Some(side) && pc == own(&screens) {
@@ -294,18 +489,17 @@ pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>,
     }
     let after = displays.moved(&before, &wanted);
     displays.check(&after).map_err(NotMoved::Refused)?;
-    displays.apply(&after, false).map_err(NotMoved::Refused)?;
+    apply(displays, &screens, &after, false)?;
     let now = displays.read().map(|(screens, _)| screens);
     if let Some(now) = now
         .filter(|now| own(now) == pc && now.len() == screens.len() && side_now(now) == Some(side))
     {
         // Windows shows it already; refusing to save it only means it starts
         // from its old place next time, when this puts it back.
-        let _ = displays.apply(&after, true);
+        let _ = apply(displays, &screens, &after, true);
         return Ok(now);
     }
-    displays.apply(&before, false).map_err(NotMoved::Stuck)?;
-    Err(NotMoved::PutBack)
+    Err(put_back(displays, &screens, &before, false))
 }
 
 /// The side each iPad was put on, by the id it sends when it connects.
@@ -349,6 +543,14 @@ fn load(path: &Path) -> BTreeMap<u64, Side> {
         .collect()
 }
 
+/// What the user asked for just now and Windows didn't do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failed {
+    Move,
+    /// A turn, or another text size.
+    Size,
+}
+
 /// The desk as the home page shows it, and what the user asked of it.
 #[derive(Debug, Default)]
 pub struct Desk(Mutex<State>);
@@ -363,7 +565,7 @@ struct State {
     moves: u64,
     /// The side the user asked for, until Windows has it.
     asked: Option<Side>,
-    failed: Option<Instant>,
+    failed: Option<(Failed, Instant)>,
     /// The iPad whose side was last looked up for its screen.
     placed: Option<u64>,
     sides: Sides,
@@ -391,10 +593,15 @@ impl Desk {
             .unwrap_or(Side::Right)
     }
 
-    /// A move the user asked for just now didn't work.
-    pub fn failed(&self) -> bool {
-        let failed = self.0.lock().failed;
-        failed.is_some_and(|at| at.elapsed() < FAILED_FOR)
+    /// What the user asked for just now and didn't get.
+    pub fn failed(&self) -> Option<Failed> {
+        let (failed, at) = self.0.lock().failed?;
+        (at.elapsed() < FAILED_FOR).then_some(failed)
+    }
+
+    /// How a change of size the user asked for went.
+    pub(crate) fn resized(&self, done: bool) {
+        self.0.lock().failed = (!done).then(|| (Failed::Size, Instant::now()));
     }
 
     /// An iPad connected: what happened before it no longer matters.
@@ -447,7 +654,7 @@ impl Desk {
             if let Some(ipad) = ipad {
                 match result {
                     Ok(_) => state.sides.set(ipad, side),
-                    Err(_) => state.failed = Some(Instant::now()),
+                    Err(_) => state.failed = Some((Failed::Move, Instant::now())),
                 }
             }
         }
@@ -688,7 +895,13 @@ mod tests {
         saved: Vec<Screen>,
         refuses: bool,
         twist: Option<fn(&mut Vec<Screen>)>,
+        /// A monitor comes on after this many more reads.
+        wakes: Option<(usize, Screen)>,
+        /// Windows can't say after this many more reads.
+        blind: Option<usize>,
         applied: usize,
+        /// A screen that was on wasn't in what was applied.
+        left_out: bool,
     }
 
     impl Fake {
@@ -698,7 +911,10 @@ mod tests {
                 saved: screens.to_vec(),
                 refuses: false,
                 twist: None,
+                wakes: None,
+                blind: None,
                 applied: 0,
+                left_out: false,
             }
         }
     }
@@ -707,6 +923,15 @@ mod tests {
         type Layout = Vec<Screen>;
 
         fn read(&mut self) -> Option<(Vec<Screen>, Vec<Screen>)> {
+            if let Some((left, monitor)) = self.wakes.take() {
+                match left.checked_sub(1) {
+                    Some(left) => self.wakes = Some((left, monitor)),
+                    None => self.now.push(monitor),
+                }
+            }
+            if let Some(left) = &mut self.blind {
+                *left = left.checked_sub(1)?;
+            }
             Some((self.now.clone(), self.now.clone()))
         }
 
@@ -728,6 +953,8 @@ mod tests {
 
         fn apply(&mut self, layout: &Vec<Screen>, keep: bool) -> Result<(), i32> {
             self.applied += 1;
+            let has = |now: &Screen| layout.iter().any(|screen| screen.id == now.id);
+            self.left_out |= !self.now.iter().all(has);
             self.now = layout.clone();
             if keep {
                 self.saved = layout.clone();
@@ -832,6 +1059,258 @@ mod tests {
         }
         for desk in desks() {
             assert!(!between(&desk), "{desk:?}");
+        }
+    }
+
+    /// Turned, the iPad's screen stays on its side, against the PC's screens
+    /// and over none of them, and turned back it is where it was.
+    #[test]
+    fn a_turned_ipad_stays_on_its_side_and_covers_nothing() {
+        let turn = |desk: &[Screen]| {
+            let mut after = desk.to_vec();
+            let ipad = after.iter_mut().find(|screen| screen.ipad).unwrap();
+            let size = (ipad.height, ipad.width);
+            (ipad.left, ipad.top) = corner_for(desk, size).unwrap_or((ipad.left, ipad.top));
+            (ipad.width, ipad.height) = size;
+            after
+        };
+        for desk in desks() {
+            for side in SIDES {
+                let stands = move_to(&mut Fake::new(&desk), side).unwrap();
+                let turned = turn(&stands);
+                let ipad = *turned.iter().find(|screen| screen.ipad).unwrap();
+                assert_eq!(side_now(&turned), Some(side), "{stands:?}");
+                let pc = own(&turned);
+                assert!(pc.iter().any(|s| touch(&ipad, s)), "{turned:?}");
+                assert!(!pc.iter().any(|s| covers(&ipad, s)), "{turned:?}");
+                assert_eq!(turn(&turned), stands, "and back");
+            }
+        }
+    }
+
+    /// Beside a screen, and growing into another: it goes past that one.
+    /// Between two of the PC's, Windows closes or widens the gap itself.
+    #[test]
+    fn a_growing_ipad_makes_room_or_leaves_it_to_windows() {
+        let main = screen(1, 0, 0, 3440, 1440);
+        let tall = Screen {
+            ipad: true,
+            ..screen(99, 3440, 0, 1668, 2420)
+        };
+        let desk = [
+            main,
+            tall,
+            screen(2, 0, 1440, 1920, 980),
+            screen(3, 1000, 2420, 3440, 1440),
+        ];
+        let (left, top) = corner_for(&desk, (2420, 2600)).unwrap();
+        let ipad = Screen {
+            left,
+            top,
+            width: 2420,
+            height: 2600,
+            ..tall
+        };
+        assert!(!own(&desk).iter().any(|s| covers(&ipad, s)), "{ipad:?}");
+        assert!(own(&desk).iter().any(|s| touch(&ipad, s)), "{ipad:?}");
+
+        let between_two = [main, tall, screen(2, 5108, 0, 1920, 1080)];
+        assert_eq!(corner_for(&between_two, (2420, 1668)), None);
+    }
+
+    /// Between two of the PC's screens those beyond it follow its edge, and
+    /// everywhere else none of them moves.
+    #[test]
+    fn the_pcs_screens_have_one_right_place_for_each_size() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let other = |left, top| screen(2, left, top, 1920, 1080);
+        // Turned from 2420x1668.
+        for (stands, turned) in [
+            // Right of the primary, then left of it, below it and above it.
+            (
+                [main, ipad(1920, 0), other(4340, 0)],
+                [(1920, 0), (3588, 0)],
+            ),
+            (
+                [main, ipad(-2420, 0), other(-4340, 0)],
+                [(-1668, 0), (-3588, 0)],
+            ),
+            (
+                [main, ipad(0, 1080), other(0, 2748)],
+                [(0, 1080), (0, 3500)],
+            ),
+            (
+                [main, ipad(0, -1668), other(0, -2748)],
+                [(0, -2420), (0, -3500)],
+            ),
+            // At the edge of both: nobody makes room.
+            (
+                [main, ipad(1920, 0), other(-1920, 0)],
+                [(1920, 0), (-1920, 0)],
+            ),
+        ] {
+            let after = resized(&stands, (1668, 2420)).unwrap();
+            assert_eq!(own(&after)[0], main);
+            let corner = |ipad| {
+                let screen = after.iter().find(|s| s.id.1 == ipad).unwrap();
+                (screen.left, screen.top)
+            };
+            assert_eq!([corner(99), corner(2)], turned, "{stands:?}");
+            // And back.
+            let mut back = resized(&after, (2420, 1668)).unwrap();
+            back.sort_by_key(|screen| (!screen.primary(), !screen.ipad));
+            assert_eq!(back, stands);
+        }
+        // Beside its lower end only, the other would stand alone.
+        let low = [
+            main,
+            Screen {
+                ipad: true,
+                ..screen(99, 1920, 0, 1668, 2420)
+            },
+            other(3588, 1700),
+        ];
+        assert_eq!(resized(&low, (2420, 1668)), None);
+    }
+
+    /// Windows moved one of the PC's screens for the iPad's new size: it is
+    /// put back, or else the size with it, and Windows has that saved.
+    #[test]
+    fn a_new_size_leaves_the_pcs_screens_where_they_were() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let upright = |left, top| Screen {
+            ipad: true,
+            ..screen(99, left, top, 1668, 2420)
+        };
+        let beside = [main, screen(2, -1920, 0, 1920, 1080), ipad(1920, 0)];
+        let between = [main, screen(2, 4340, 0, 1920, 1080), ipad(1920, 0)];
+        // What Windows made of the turn, and where the second one belongs.
+        for (before, now, belongs) in [
+            (beside, [main, beside[1], upright(1920, 0)], -1920),
+            (
+                beside,
+                [main, screen(2, -1920, 40, 1920, 1080), upright(1920, 0)],
+                -1920,
+            ),
+            (
+                between,
+                [main, screen(2, 3588, 0, 1920, 1080), upright(1920, 0)],
+                3588,
+            ),
+            // The iPad pushed to the far end.
+            (
+                between,
+                [main, screen(2, 1920, 0, 1920, 1080), upright(3840, 0)],
+                3588,
+            ),
+        ] {
+            let there = now[1] == screen(2, belongs, 0, 1920, 1080);
+            let stood = (before.to_vec(), before.to_vec());
+            let mut fake = Fake::new(&now);
+            assert_eq!(keep_own(&mut fake, &stood), Ok(!there), "{now:?}");
+            assert_eq!(fake.applied, if there { 0 } else { 2 });
+            let right = [main, screen(2, belongs, 0, 1920, 1080), upright(1920, 0)];
+            assert_eq!((&fake.now[..], &fake.saved[..]), (&right[..], &right[..]));
+
+            if there {
+                continue;
+            }
+            // Refused, or it moves them all the same: undone.
+            let mut fake = Fake::new(&now);
+            fake.refuses = true;
+            assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
+            assert_eq!((&fake.now, &fake.saved), (&stood.0, &stood.0));
+            let mut fake = Fake::new(&now);
+            fake.twist = Some(|now| {
+                if now[2].height == 2420 {
+                    now[1].top += 40;
+                }
+            });
+            assert_eq!(keep_own(&mut fake, &stood), Err(NotMoved::PutBack));
+            assert_eq!((&fake.now, &fake.saved), (&stood.0, &stood.0));
+        }
+        // One of them gone: nothing is tried.
+        let mut fake = Fake::new(&[main, upright(1920, 0)]);
+        let stood = (beside.to_vec(), beside.to_vec());
+        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!(fake.applied, 0);
+        // One of them goes while it is put back: nothing more is tried.
+        let mut fake = Fake::new(&[main, screen(2, 3688, 0, 1920, 1080), upright(1920, 0)]);
+        fake.twist = Some(|now| {
+            now.remove(1);
+        });
+        assert_eq!(keep_own(&mut fake, &stood), Ok(false));
+        assert_eq!((fake.applied, fake.now.len()), (1, 2));
+    }
+
+    const WAKES: Screen = Screen {
+        id: (1, 3),
+        ipad: false,
+        left: -1920,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    /// It came on after `reads` more reads, or not at all: on, it stays on.
+    /// Nothing that was applied left out a screen that was on.
+    fn stays_on(fake: &Fake, what: &str) {
+        let awake = fake.wakes.is_none();
+        assert_eq!(fake.now.contains(&WAKES), awake, "{what}: {:?}", fake.now);
+        assert!(!fake.left_out, "{what}");
+    }
+
+    /// Windows moves the second screen again after it was put back.
+    const STUBBORN: fn(&mut Vec<Screen>) = |now| now[1].top += 40;
+
+    /// A monitor of the PC wakes at any moment while the iPad's screen
+    /// turns, or Windows can't say which screens are on.
+    #[test]
+    fn a_monitor_that_wakes_during_a_turn_stays_on() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let right = |left| screen(2, left, 0, 1920, 1080);
+        let before = vec![main, right(4340), ipad(1920, 0)];
+        let upright = Screen {
+            ipad: true,
+            ..screen(99, 1920, 0, 1668, 2420)
+        };
+        for reads in 0..8 {
+            // Where Windows leaves the right one: at its place, or not, and
+            // then it is put back, refused, or moved again.
+            for case in 0..4 {
+                let mut fake = Fake::new(&[main, right(3588 + 100 * case.min(1)), upright]);
+                fake.refuses = case == 2;
+                fake.twist = (case == 3).then_some(STUBBORN);
+                fake.wakes = Some((reads, WAKES));
+                let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+                stays_on(&fake, &format!("case {case}, {reads} reads"));
+                assert!(reads > 0 || fake.applied == 0, "left alone");
+            }
+
+            let mut fake = Fake::new(&[main, right(3688), upright]);
+            fake.blind = Some(reads);
+            fake.twist = Some(STUBBORN);
+            let _ = keep_own(&mut fake, &(before.clone(), before.clone()));
+            assert!(fake.applied < reads.max(1), "{reads}: not without looking");
+        }
+    }
+
+    #[test]
+    fn a_monitor_that_wakes_during_a_move_stays_on() {
+        let desk = [
+            screen(1, 0, 0, 1920, 1080),
+            screen(2, 1920, 0, 1920, 1080),
+            ipad(3840, 0),
+        ];
+        // After the first read, which the move starts from.
+        for reads in 1..6 {
+            for twist in [None, Some(STUBBORN)] {
+                let mut fake = Fake::new(&desk);
+                fake.twist = twist;
+                fake.wakes = Some((reads, WAKES));
+                let _ = move_to(&mut fake, Side::Above);
+                stays_on(&fake, &format!("{reads} reads, {}", twist.is_some()));
+            }
         }
     }
 
@@ -971,22 +1450,23 @@ mod tests {
             let desk = Desk::default();
             desk.ask(Side::Above);
             desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
-            assert!(desk.failed());
+            assert_eq!(desk.failed(), Some(Failed::Move));
             desk
         };
         let desk = failed();
-        desk.0.lock().failed = Instant::now().checked_sub(FAILED_FOR);
-        assert!(!desk.failed(), "after a while");
+        let long_ago = Instant::now().checked_sub(FAILED_FOR).unwrap();
+        desk.0.lock().failed = Some((Failed::Move, long_ago));
+        assert_eq!(desk.failed(), None, "after a while");
         let desk = failed();
         desk.connected();
-        assert!(!desk.failed(), "at the next connection");
+        assert_eq!(desk.failed(), None, "at the next connection");
         let desk = failed();
         desk.ask(Side::Left);
-        assert!(!desk.failed(), "at the next move");
+        assert_eq!(desk.failed(), None, "at the next move");
 
         // The iPad left before the move: nothing to say.
         desk.done(None, Side::Left, &Err(NotMoved::NotExtended));
-        assert!(!desk.failed());
+        assert_eq!(desk.failed(), None);
         assert_eq!(desk.asked(), None);
     }
 
