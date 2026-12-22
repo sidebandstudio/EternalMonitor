@@ -729,6 +729,16 @@ fn restarted() {
     CURRENT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// The second screen started with the iPad's own sizes, so it can be turned.
+fn has_the_ipads_sizes(shared: &SharedControl) {
+    let (device, modes) = eternal_host::capture::connected_vdd_modes(shared).unwrap();
+    *shared.vdd_prepared.lock() = Some(eternal_host::capture::PreparedModes {
+        device,
+        modes,
+        choice: None,
+    });
+}
+
 fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults) {
     pc.save(mirror());
     let shared = shared();
@@ -778,12 +788,7 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
     assert_eq!((ipad.hears().turn, ipad.hears().busy), (TURN_SIDEWAYS, 0));
-    let (device, modes) = eternal_host::capture::connected_vdd_modes(&shared).unwrap();
-    *shared.vdd_prepared.lock() = Some(eternal_host::capture::PreparedModes {
-        device,
-        modes,
-        choice: None,
-    });
+    has_the_ipads_sizes(&shared);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
     assert!(turning(&ipad));
@@ -881,6 +886,7 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
 
     // It comes, but not back once it is turned: nothing says upright then.
     eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    has_the_ipads_sizes(&shared);
     home.run_steps(4);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
