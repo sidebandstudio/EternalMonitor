@@ -1055,13 +1055,14 @@ fn feedback_details_leave_out_names_and_addresses() {
         report: None,
         capture_block: None,
     };
-    let details = super::feedback_panel::details(super::ScreenMode::Second, &client);
+    let details =
+        super::feedback_panel::details(Platform::Windows, super::ScreenMode::Second, &client);
     let text = body(Kind::Problem, "It froze", Some(&details));
     assert!(
         text.contains("Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"),
         "{text}"
     );
-    let (url, _) = mailto(Kind::Problem, "It froze", Some(&details));
+    let (url, _) = mailto(Platform::Windows, Kind::Problem, "It froze", Some(&details));
     let mut private = vec![
         "Jane".to_string(),
         "iPad Pro".to_string(),
@@ -1084,9 +1085,11 @@ fn feedback_details_leave_out_names_and_addresses() {
         assert!(!url.contains(secret.as_str()), "{secret} in {url}");
     }
     // Disconnected: no iPad line at all.
-    let tablet = super::feedback_panel::details(super::ScreenMode::Tablet, &client);
+    let tablet =
+        super::feedback_panel::details(Platform::Windows, super::ScreenMode::Tablet, &client);
     assert!(body(Kind::Idea, "", Some(&tablet)).contains("Setup: Graphics tablet, "));
     let idle = super::feedback_panel::details(
+        Platform::Windows,
         super::ScreenMode::Mirror,
         &ClientSnapshot {
             info: None,

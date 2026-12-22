@@ -16,7 +16,7 @@ use tracing::info;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
+use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
 use crate::transport::link::LinkId;
 
@@ -68,8 +68,13 @@ fn windows() -> Option<String> {
 
 /// What "Include app and PC details" adds. The iPad is described by its
 /// screen; its name, the PC's name and every address stay out.
-pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::Details {
+pub(super) fn details(
+    platform: Platform,
+    mode: ScreenMode,
+    client: &ClientSnapshot,
+) -> feedback::Details {
     feedback::Details {
+        platform,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         windows: windows(),
         graphics: graphics().to_vec(),
@@ -150,7 +155,7 @@ impl AnalyzerApp {
         let platform = self.platform;
         let details_label =
             platform.says("Include app and PC details", "Include app and Mac details");
-        let details = details(self.screen_mode(), client);
+        let details = details(self.platform, self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))
@@ -309,9 +314,15 @@ impl AnalyzerApp {
         let include = (!draft.exclude_details).then_some(&details);
         match action {
             Some(Action::Email) => {
-                let (url, shortened) = feedback::mailto(draft.kind, &draft.message, include);
+                let (url, shortened) =
+                    feedback::mailto(self.platform, draft.kind, &draft.message, include);
                 if shortened {
-                    ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                    ctx.copy_text(feedback::full_text(
+                        self.platform,
+                        draft.kind,
+                        &draft.message,
+                        include,
+                    ));
                 }
                 open_email(ctx, &url);
                 draft.note = Some(if shortened {
@@ -322,12 +333,18 @@ impl AnalyzerApp {
                 self.finish_feedback_ask();
             }
             Some(Action::CopyMessage) => {
-                ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                ctx.copy_text(feedback::full_text(
+                    self.platform,
+                    draft.kind,
+                    &draft.message,
+                    include,
+                ));
                 draft.note = Some(Note::Copied);
                 self.finish_feedback_ask();
             }
             Some(Action::CopyWithLogs) => {
-                let message = feedback::full_text(draft.kind, &draft.message, include);
+                let message =
+                    feedback::full_text(self.platform, draft.kind, &draft.message, include);
                 draft.note = Some(match crate::logging::session_log_text() {
                     Some(logs) => {
                         ctx.copy_text(feedback::with_logs(&message, &logs));

@@ -93,7 +93,7 @@ impl Platform {
     /// The window's words on this host: `windows` exactly as the Windows
     /// window has always said it, or the Mac window's, which names this Mac
     /// and the iPhone or iPad.
-    fn says(self, windows: &'static str, mac: &'static str) -> &'static str {
+    pub(crate) fn says(self, windows: &'static str, mac: &'static str) -> &'static str {
         match self {
             Self::Windows => windows,
             Self::Mac => mac,
