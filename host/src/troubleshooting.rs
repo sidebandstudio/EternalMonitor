@@ -145,7 +145,10 @@ impl Overrides {
                 value: value == "1",
                 source: Source::Environment(HEVC_ENV),
             },
-            None => saved(saved_file.hevc_enabled, false),
+            None => saved(
+                saved_file.hevc_enabled,
+                crate::settings::default_hevc_enabled(),
+            ),
         };
         let clamp = |bytes: u16| bytes.clamp(576, FULL_PACKET);
         let max_dgram = match set(PACKET_ENV).and_then(|value| value.parse::<u16>().ok()) {
@@ -267,7 +270,7 @@ mod tests {
         let overrides = Overrides::resolve(&SettingsFile::default(), env(&[])).unwrap();
         assert_eq!(overrides.encoder.value, None);
         assert_eq!(overrides.encoder_input.value, EncoderInput::Automatic);
-        assert!(!overrides.hevc.value);
+        assert_eq!(overrides.hevc.value, cfg!(target_os = "macos"));
         assert_eq!(overrides.max_dgram.value, 1400);
         assert_eq!(overrides.target_fps.value, 60);
         assert_eq!(overrides.window.value, WindowDrawing::Automatic);

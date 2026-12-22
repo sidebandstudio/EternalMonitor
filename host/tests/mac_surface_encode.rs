@@ -14,6 +14,7 @@ use eternal_host::capture::{frame_slot, RawFrame};
 use eternal_host::control::SharedControl;
 use eternal_host::encoder::{run_encode_stage, NAL_CHANNEL_CAPACITY};
 use eternal_host::gpu::GpuInfo;
+use eternal_host::stats::PIPELINE_STATS;
 
 const SIZE: (u32, u32) = (640, 360);
 const FRAMES: u64 = 30;
@@ -25,6 +26,7 @@ fn surface_only_frames_are_encoded_on_the_ffmpeg_path() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(NAL_CHANNEL_CAPACITY);
     let shared = SharedControl::new(0, 8_000_000);
     shared.running.store(true, Ordering::SeqCst);
+    PIPELINE_STATS.lock().mark_pipeline_started();
     // libx264 is an FFmpeg encoder, so the direct VideoToolbox backend is
     // not selected.
     let gpu = GpuInfo {
