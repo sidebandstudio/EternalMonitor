@@ -127,7 +127,7 @@ impl TraySnapshot {
     /// Across from the iPad's name.
     pub fn status(&self) -> &'static str {
         match self.now {
-            Now::Connected(true) => label(tr("Cable")),
+            Now::Connected(true) => label(tr("USB cable")),
             // The same word in every language.
             Now::Connected(false) => "Wi-Fi",
             Now::Fallback => label(tr("Mirroring for now")),
@@ -274,7 +274,7 @@ mod tests {
             (view.title().to_string(), view.status(), view.dot())
         };
         let sam = || "Sam's iPad".to_string();
-        assert_eq!(line(Now::Connected(true)), (sam(), "Cable", Dot::Good));
+        assert_eq!(line(Now::Connected(true)), (sam(), "USB cable", Dot::Good));
         assert_eq!(line(Now::Connected(false)), (sam(), "Wi-Fi", Dot::Good));
         assert_eq!(line(Now::Paused), (sam(), "Paused", Dot::Problem));
         assert_eq!(
@@ -309,7 +309,7 @@ mod tests {
         let mut view = snapshot(Now::Connected(true));
         assert_eq!(
             view.window_name(),
-            "EternalMonitor · Sam's iPad · Cable · Second screen"
+            "EternalMonitor · Sam's iPad · USB cable · Second screen"
         );
         view.mode = ScreenMode::Tablet;
         assert!(view.window_name().ends_with("Graphics tablet"));

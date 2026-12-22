@@ -209,7 +209,6 @@
   "Beta fixes": "Beta fixes",
   "Beta {version} may help. Betas can have bugs.": "Beta {version} may help. Betas can have bugs.",
   "Built by Sideband Studio": "Built by Sideband Studio",
-  "Cable": "Cable",
   "Can't check for updates. Is this PC online?": "Can't check for updates. Is this PC online?",
   "Check again": "Check again",
   "Check for a fix": "Check for a fix",
@@ -221,7 +220,6 @@
   "Choose Match the iPad above to use this.": "Choose Match the iPad above to use this.",
   "Choose Smaller if the picture breaks up over a VPN or a phone's hotspot.": "Choose Smaller if the picture breaks up over a VPN or a phone's hotspot.",
   "Choose another only if the colors are wrong or the picture stays away.": "Choose another only if the colors are wrong or the picture stays away.",
-  "Choose another only if the picture stays away or looks broken. In use: {encoder}.": "Choose another only if the picture stays away or looks broken. In use: {encoder}.",
   "Choose another only if this window stays blank or closes as it opens.": "Choose another only if this window stays blank or closes as it opens.",
   "Choose it in Windows Settings, under System, Display, Graphics.": "Choose it in Windows Settings, under System, Display, Graphics.",
   "Chosen in Windows Settings": "Chosen in Windows Settings",
@@ -263,7 +261,6 @@
   "EternalMonitor is restarting.": "EternalMonitor is restarting.",
   "EternalMonitor opens again in a moment.": "EternalMonitor opens again in a moment.",
   "EternalMonitor runs on the {card} now.": "EternalMonitor runs on the {card} now.",
-  "EternalMonitor update queued on this PC": "EternalMonitor update queued on this PC",
   "EternalMonitor updated, but the virtual display driver couldn't be repaired. Second screen may not work. Reinstall from the website to fix it.": "EternalMonitor updated, but the virtual display driver couldn't be repaired. Second screen may not work. Reinstall from the website to fix it.",
   "EternalMonitor {version} for Windows is available": "EternalMonitor {version} for Windows is available",
   "EternalMonitor {version} is ready": "EternalMonitor {version} is ready",
@@ -285,7 +282,6 @@
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.",
   "If it doesn't connect and both are on the same network, use {address}.": "If it doesn't connect and both are on the same network, use {address}.",
   "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.",
-  "In use: {backend}.": "In use: {backend}.",
   "Include app and PC details": "Include app and PC details",
   "Installing EternalMonitor {version}": "Installing EternalMonitor {version}",
   "It didn't start. Click Done to see what to do.": "It didn't start. Click Done to see what to do.",
@@ -513,5 +509,8 @@
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} didn't start last time, so EternalMonitor chose by itself.",
   "{number} fps": "{number} fps",
   "{percent}% downloaded.": "{percent}% downloaded.",
-  "{screen} is connected to the {card}.": "{screen} is connected to the {card}."
+  "{screen} is connected to the {card}.": "{screen} is connected to the {card}.",
+  "Choose another only if the picture stays away or looks broken.": "Choose another only if the picture stays away or looks broken.",
+  "EternalMonitor updates when you stop streaming": "EternalMonitor updates when you stop streaming",
+  "In use: {name}.": "In use: {name}."
 }

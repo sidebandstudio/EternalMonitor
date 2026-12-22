@@ -149,7 +149,10 @@ fn help(harness: &mut Harness<'_, AnalyzerApp>, item: &str) {
 /// Settings from the home page, with Advanced open.
 fn advanced(harness: &mut Harness<'_, AnalyzerApp>) {
     press(harness, "Settings");
-    fold(harness);
+    // It stays as it was left.
+    if harness.query_by_label("Encoder input").is_none() {
+        fold(harness);
+    }
 }
 
 /// Opens or closes Advanced and waits until it has.
@@ -527,9 +530,10 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(!SettingsFile::load().tablet_mode);
 
     press(&mut harness, "Settings");
-    snapshot(&mut harness, &shared, "settings");
-    // Advanced is closed until clicked.
+    fold(&mut harness);
     assert!(harness.query_by_label("Encoder input").is_none());
+    show(&mut harness, "Settings");
+    snapshot(&mut harness, &shared, "settings");
     fold(&mut harness);
     pick(&mut harness, "Frame rate", "120 fps");
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 120);
@@ -1714,7 +1718,7 @@ fn popup_waits_while_the_ipad_has_a_session(
         window.run_steps(4);
         window.get_by_label("Update after streaming").click();
         window.run_steps(4);
-        window.get_by_label("EternalMonitor update queued on this PC");
+        window.get_by_label("EternalMonitor updates when you stop streaming");
         window.get_by_label("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.");
         window.get_by_label("Stop and update");
         window.get_by_label("Cancel").click();

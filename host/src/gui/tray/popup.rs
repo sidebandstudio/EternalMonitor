@@ -736,7 +736,7 @@ mod tests {
                 ("second", Now::Connected(false), ScreenMode::Second),
                 ("mirror", Now::Connected(true), ScreenMode::Mirror),
                 ("tablet", Now::Connected(true), ScreenMode::Tablet),
-                ("for-now", Now::MirroringForNow, ScreenMode::Second),
+                ("for-now", Now::Fallback, ScreenMode::Second),
                 ("ready", Now::Ready, ScreenMode::Second),
                 ("disconnected", Now::Disconnected, ScreenMode::Second),
                 (

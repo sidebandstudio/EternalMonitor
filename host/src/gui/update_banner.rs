@@ -234,7 +234,7 @@ impl AnalyzerApp {
                     ui,
                     ACCENT,
                     Icon::Download,
-                    tr("EternalMonitor update queued on this PC"),
+                    tr("EternalMonitor updates when you stop streaming"),
                     tr("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now."),
                     width,
                     |ui| {

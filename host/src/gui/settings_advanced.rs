@@ -19,7 +19,7 @@ use super::{
 };
 use crate::encoder::input::EncoderInput;
 use crate::gpu_preference::{Change, GpuFacts, Preference};
-use crate::i18n::{tr, trf};
+use crate::i18n::{join, tr, trf};
 use crate::network::ListenOn;
 use crate::picture::Picture;
 use crate::troubleshooting::{WindowDrawing, FULL_PACKET, SMALL_PACKET};
@@ -363,14 +363,13 @@ impl AnalyzerApp {
         widgets::rule(ui);
 
         let fixed = self.overrides.encoder.env();
-        let now = friendly_codec(&snap.codec_name);
-        let text = env_or(
-            fixed,
-            &trf(
-                "Choose another only if the picture stays away or looks broken. In use: {encoder}.",
-                &[("encoder", &now)],
-            ),
-        );
+        let mut text =
+            tr("Choose another only if the picture stays away or looks broken.").to_string();
+        if !snap.codec_name.is_empty() {
+            let now = trf("In use: {name}.", &[("name", &friendly_codec(&snap.codec_name))]);
+            text = join(&[&text, &now]);
+        }
+        let text = env_or(fixed, &text);
         let title = tr("Video encoder");
         let mut picked = None;
         widgets::setting_row(ui, title, &text, CHOICE, |ui| {
@@ -1246,7 +1245,7 @@ pub(super) fn window_drawing_label(drawing: WindowDrawing) -> &'static str {
 pub(super) fn drawing_status_lines(status: &renderer::Status, saved: WindowDrawing) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(backend) = &status.backend {
-        lines.push(trf("In use: {backend}.", &[("backend", backend)]));
+        lines.push(trf("In use: {name}.", &[("name", backend)]));
     }
     if status.chosen_failed && saved == status.choice {
         lines.push(trf(

@@ -447,7 +447,7 @@ fn advanced_opens_without_moving_the_rows_above() {
             assert_eq!(places(&window), before, "frame {frame} of {frames}");
         }
     }
-    window.get_by_label("Quality limit");
+    window.get(menu("Quality limit"));
 }
 
 fn a_stream_restart_is_offered_at_the_foot_of_the_window() {

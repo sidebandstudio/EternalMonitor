@@ -135,6 +135,8 @@ fn languages_home_and_settings() {
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
     typed_text_stays_as_typed(&shared);
+    help_fits_in_every_language(&shared, &mut results);
+    nothing_stays_english(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
@@ -805,4 +807,118 @@ fn typed_text_stays_as_typed(shared: &SharedControl) {
             assert_eq!(field.value().as_deref(), Some(typed.as_str()), "{code}");
         }
     }
+}
+
+/// Check connection and Send feedback in every language, as wide as the
+/// smallest window: every text and button inside it, none under another.
+fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(shared, egui::vec2(SMALLEST.x, 1100.0));
+        open_check(&mut h);
+        dialog_fits(&h, "Check again", &format!("{code}, Check connection"));
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut h, shared, &format!("lang-{code}-connection-check"));
+            results.extend_harness(&mut h);
+        }
+        click(&mut h, Role::Button, "Done");
+        open_feedback(&mut h);
+        dialog_fits(&h, "Copy with logs", &format!("{code}, Send feedback"));
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
+            results.extend_harness(&mut h);
+        }
+    }
+}
+
+/// Opens Check connection and waits for what it reads.
+fn open_check(h: &mut Harness<'_, AnalyzerApp>) {
+    click(h, Role::Button, "Help");
+    click(h, Role::Button, "Check connection");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.query(id("Checking")).is_some() {
+        assert!(std::time::Instant::now() < until, "still checking");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(2);
+    }
+    h.run_steps(4);
+}
+
+/// As [`nothing_is_covered`] for the dialog with the button `landmark`,
+/// which lies over its page.
+fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, place: &str) {
+    let dialog = h
+        .query_all_by_role(Role::Dialog)
+        .find(|dialog| dialog.query(id(landmark)).is_some())
+        .unwrap_or_else(|| panic!("{place}: no dialog"));
+    let frame = dialog.rect();
+    let shown: Vec<_> = dialog
+        .children_recursive()
+        .filter(|node| {
+            matches!(
+                node.accesskit_node().role(),
+                Role::Label | Role::Button | Role::Link | Role::CheckBox
+            )
+        })
+        .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
+        .filter(|(_, rect)| rect.is_positive())
+        .collect();
+    assert!(shown.len() > 5, "{place}: {shown:?}");
+    for (n, (name, rect)) in shown.iter().enumerate() {
+        assert!(
+            frame.contains_rect(*rect),
+            "{place}: {name:?} at {rect:?} is outside {frame:?}"
+        );
+        for (other, under) in &shown[n + 1..] {
+            assert!(
+                !rect.intersects(*under) || rect.contains_rect(*under),
+                "{place}: {name:?} at {rect:?} and {other:?} at {under:?}"
+            );
+        }
+    }
+}
+
+/// In German, whatever Home, Settings, Check connection and Send feedback
+/// show is translated, apart from names, numbers and addresses. A text in no
+/// table has no id.
+fn nothing_stays_english(shared: &SharedControl) {
+    save_language(Some("de"));
+    let mut h = harness(shared, egui::vec2(820.0, 3000.0));
+    let stays = |text: &str| {
+        let names = [
+            "EternalMonitor", "DESK-PC", "sideband.studio", "Deutsch", "HEVC", "H.264",
+            "DirectX 12", "Vulkan", "DISPLAY1", "Mbps", "fps", "ms", "min", "NVIDIA", "Intel",
+            "AMD", "iPad", "Pro", "Test", "USB", "Wi-Fi",
+        ];
+        let mut left = text.to_string();
+        for name in names {
+            left = left.replace(name, "");
+        }
+        !left.chars().any(char::is_alphabetic)
+    };
+    let check = |h: &Harness<'_, AnalyzerApp>, place: &str| {
+        for node in h.root().children_recursive() {
+            let node = node.accesskit_node();
+            if !matches!(
+                node.role(),
+                Role::Label | Role::Button | Role::Link | Role::CheckBox | Role::ComboBox
+            ) || node.author_id().is_some()
+            {
+                continue;
+            }
+            let text = name_of(&node).unwrap_or_default();
+            assert!(stays(&text), "{place}: {text:?} is English in German");
+        }
+    };
+    check(&h, "Home");
+    open_check(&mut h);
+    check(&h, "Check connection");
+    click(&mut h, Role::Button, "Done");
+    open_feedback(&mut h);
+    check(&h, "Send feedback");
+    h.get(id("Close").role(Role::Button)).click();
+    h.run_steps(4);
+    open_settings(&mut h, true);
+    check(&h, "Settings");
 }
