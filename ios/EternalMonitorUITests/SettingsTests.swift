@@ -48,6 +48,8 @@ final class SettingsTests: UITestCase {
         for id in rows + switches { XCTAssertFalse(app.descendants(matching: .any)[id].exists, id) }
         XCTAssertTrue(app.openAdvanced())
         XCTAssertEqual(advanced.value as? String, "Open")
+        // It moved up, so what was folded away is on screen.
+        XCTAssertTrue(app.buttons["settings.typeAddress"].isHittable)
         capture("settings-advanced", app)
         for id in rows { XCTAssertTrue(app.buttons[id].exists, id) }
         for id in switches { XCTAssertTrue(app.switches[id].exists, id) }

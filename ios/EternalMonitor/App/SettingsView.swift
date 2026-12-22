@@ -13,6 +13,7 @@ struct SettingsView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openHelp) private var openHelp
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
@@ -98,10 +99,12 @@ struct SettingsView: View {
     private func advanced(_ proxy: ScrollViewProxy) -> some View {
         SettingsCard {
             Button {
-                withAnimation(Motion.fade) {
-                    showsAdvanced.toggle()
-                    // It is near the end of the page, where opening it would show nothing.
-                    if showsAdvanced { proxy.scrollTo("advanced", anchor: .top) }
+                withAnimation(Motion.fade) { showsAdvanced.toggle() }
+                guard showsAdvanced else { return }
+                // It is near the end of the page, where opening it shows
+                // little. The page can only move once the rows are there.
+                DispatchQueue.main.async {
+                    withAnimation(reduceMotion ? nil : Motion.screen) { proxy.scrollTo("advanced", anchor: .top) }
                 }
             } label: {
                 HStack(spacing: 16) {
