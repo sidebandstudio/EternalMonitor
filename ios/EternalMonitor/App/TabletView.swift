@@ -184,7 +184,7 @@ struct TabletView: View {
             Text(connection.signalLost ? L("Reconnecting to your PC…") : L("Waiting for a display"))
                 .font(.app(20, .semibold))
             Text(connection.signalLost ? L("Input is paused until the connection returns.")
-                 : L("On your PC, open Stream and choose a connected display under Map to."))
+                 : L("In EternalMonitor on the PC, choose a connected display under Map to."))
                 .font(.app(15))
                 .foregroundStyle(Theme.textMuted)
         }

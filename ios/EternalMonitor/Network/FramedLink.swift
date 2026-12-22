@@ -25,6 +25,7 @@ final class FramedLink: MediaLink {
     private let record: (_ level: String, _ category: String, _ message: String) -> Void
 
     var controlQueue: DispatchQueue { queue }
+    var isOpen: Bool { onQueue { connection != nil } }
 
     init(connection: NWConnection,
          record: @escaping (String, String, String) -> Void = { SupportDiagnostics.shared.record($0, $1, $2) }) {

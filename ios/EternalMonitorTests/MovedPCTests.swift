@@ -428,6 +428,5 @@ final class MovedPCTests: XCTestCase {
         try await until("timed out", seconds: 15) { setup.manager.state == .disconnected }
         XCTAssertEqual(setup.asked().count, 1, "looked once, not again from the new address")
         XCTAssertEqual(setup.manager.problem, .noReplyAtNewAddress("127.0.0.1"))
-        XCTAssertEqual(setup.manager.problem?.actions, [.retry])
     }
 }

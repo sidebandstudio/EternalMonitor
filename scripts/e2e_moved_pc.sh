@@ -190,8 +190,8 @@ frames=[i for i,l in enumerate(lines) if 'E2E_FIRST_FRAME' in l]
 old=int(pathlib.Path(count).read_text())
 host=pathlib.Path(host_log).read_text(errors='replace')
 errors=[]
-if port not in starts: errors.append('never retried the saved address')
-if old==0: errors.append('the saved address got no HELLO2')
+# A PC that proved its pairing before is asked to again, not dialled.
+if old==0: errors.append('never tried the saved address')
 if expect=='move':
     before=[m.group(1) for l in lines[:frames[0]] if (m:=re.search(r'Starting connection attempt=\S+ transport=WiFi to \S+:(\d+) ', l))] if frames else []
     if not frames: errors.append('no stream after the move')

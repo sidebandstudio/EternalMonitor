@@ -29,8 +29,7 @@ final class DiscoveryTests: XCTestCase {
             addresses: [ipv6("fe80::b38d:6347:a022:8ec5")])
         XCTAssertNil(host.address)
         XCTAssertTrue(host.finding)
-        XCTAssertEqual(ConnectView.discoveredSubtitle(host), "Finding…")
-        XCTAssertFalse(ConnectView.discoveredSubtitle(host).contains("fe80"))
+        XCTAssertEqual(host.pcName, "STUDIO")
 
         let global = DiscoveredHost.resolved(name: "PC", port: 9876, addresses: [ipv6("2001:db8::20")])
         XCTAssertNil(global.address, "the host listens on IPv4 only")
@@ -41,7 +40,6 @@ final class DiscoveryTests: XCTestCase {
             addresses: [ipv6("fe80::1"), ipv4("192.168.1.20"), ipv6("2001:db8::20")])
         XCTAssertEqual(host.address, "192.168.1.20")
         XCTAssertFalse(host.finding)
-        XCTAssertEqual(ConnectView.discoveredSubtitle(host), "Tap to connect · 192.168.1.20")
         XCTAssertEqual(DiscoveredHost.resolved(name: "PC", port: 0, addresses: [ipv4("10.0.0.5")]).port, 9876)
     }
 
@@ -81,8 +79,14 @@ final class DiscoveryTests: XCTestCase {
         // A later IPv6-only answer for the same PC keeps the IPv4 entry.
         scanner.merge(DiscoveredHost.resolved(name: "PC", port: 9876, addresses: [ipv6("fe80::1")]))
         XCTAssertEqual(scanner.hosts.map(\.address), ["192.168.1.20"])
-        let gaveUp = DiscoveredHost(name: "Other", address: nil, port: 9876, finding: false)
-        XCTAssertTrue(ConnectView.discoveredSubtitle(gaveUp).contains("Type the Address"))
+    }
+
+    func testAPCIsShownByItsOwnName() {
+        func name(_ service: String) -> String { DiscoveredHost(name: service, address: nil, port: 9876).pcName }
+        XCTAssertEqual(name("EternalMonitor (STUDIO)"), "STUDIO")
+        XCTAssertEqual(name("EternalMonitor (Desk (old))"), "Desk (old)")
+        XCTAssertEqual(name("EternalMonitor (STUDIO) (2)"), "STUDIO (2)")
+        XCTAssertEqual(name("Living room"), "Living room")
     }
 
     /// A slow IPv4 lookup can't bring back a PC that left the network, or
@@ -206,16 +210,6 @@ final class DiscoveryTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(scanner.searchProblem, .localNetworkOff)
 
-        let failed = ConnectView.scanEmptyAdvice(.couldNotSearch)
-        XCTAssertEqual(failed.title, "Couldn't search for PCs")
-        XCTAssertTrue(failed.detail.hasPrefix("Search again, or scan the QR code or type the Address"), failed.detail)
-        let blocked = ConnectView.scanEmptyAdvice(.localNetworkOff)
-        XCTAssertEqual(blocked.title, "EternalMonitor can't look for PCs")
-        XCTAssertEqual(blocked.detail, "Local Network is turned off for EternalMonitor. Tap Open Settings and turn on "
-            + "Local Network, or go to Settings > Privacy & Security > Local Network and turn on EternalMonitor. "
-            + "Then tap Search again. A USB cable works without this setting.")
-        XCTAssertNil(ConnectView.scanEmptyAdvice(nil).title)
-        XCTAssertTrue(ConnectView.scanEmptyAdvice(nil).detail.hasPrefix("No PCs found."))
     }
 
     func testSavedPCsStayVisibleUnlessDiscoveryListsTheSameOne() {

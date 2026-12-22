@@ -48,7 +48,10 @@ final class ConnectionHelpTests: XCTestCase {
         _ = watch.heard([])
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path))
         XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path), .otherNetwork)
-        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: .init(kind: "cellular", route: local)))
+        // Mobile data can't reach a home network. Over a VPN it may.
+        let mobile = MovedPC.Path(kind: "cellular", route: local)
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: mobile), .mobileData)
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: "100.101.102.103", port: 9876, path: mobile))
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: nil))
         watch.couldNotSearch()
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
@@ -71,7 +74,7 @@ final class ConnectionHelpTests: XCTestCase {
         context.help = .visible
         context.attempts = 3
         context.attemptedTransport = "Wi-Fi"
-        let kind = Feedback.Kind.problem(ConnectionHelp.visible.title)
+        let kind = Feedback.Kind.problem("Your PC is on, but it isn't answering")
         XCTAssertTrue(Feedback.subject(kind, context).contains("pc_visible"))
         let message = Feedback.body(kind, context)
         XCTAssertTrue(message.contains(ConnectionHelp.visible.evidence))
