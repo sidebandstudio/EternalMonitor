@@ -204,6 +204,8 @@ final class ConnectionManager: ObservableObject {
     /// toggle, latched at HELLO2 time — mid-session flips need a reconnect).
     @Published private(set) var sessionWantsInput = false
     @Published private(set) var sessionDrawingMode = false
+    /// The chosen frame rate the PC heard of when this session started.
+    @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
     @Published private(set) var audioStats = AudioStats()
     /// The host's HELLO_ACK identity (name, negotiated timing) for Settings.
@@ -395,6 +397,8 @@ final class ConnectionManager: ObservableObject {
     /// Where the iPad sends to reach a PC address it was given. Tests on
     /// loopback point the addresses a fake signs at other fakes.
     var dialAddress: (String, UInt16) -> (host: String, port: UInt16) = { ($0, $1) }
+    /// How many pictures a second the screen can show. Tests replace it.
+    var maximumFPS: (UIScreen) -> Int = { $0.maximumFramesPerSecond }
     /// "host:port" of each address picked from Bonjour's list in this
     /// launch. Saved entries keep the mark once they show a picture.
     private var foundAddresses = Set<String>()
@@ -1365,6 +1369,7 @@ final class ConnectionManager: ObservableObject {
         let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
         let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        sessionFrameRate = UserDefaults.standard.frameRatePreference()
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
         debugState = ConnectionDebugState(host: normalizedHost, port: port)
@@ -1894,11 +1899,11 @@ final class ConnectionManager: ObservableObject {
             screenPxH: UInt16(clamping: Int(screen.nativeBounds.height)),
             screenPtW: UInt16(clamping: Int(screen.bounds.width)),
             screenPtH: UInt16(clamping: Int(screen.bounds.height)),
-            refreshHz: UInt8(clamping: screen.maximumFramesPerSecond),
+            refreshHz: UInt8(clamping: maximumFPS(screen)),
             decoderCaps: Hello2.capDecodeH264 | Hello2.capDecodeHEVC,
             featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
             deviceId: DeviceIdentity.load(),
-            preferredFPS: drawing.preferredFPS(UserDefaults.standard.frameRatePreference(), maximum: screen.maximumFramesPerSecond),
+            preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
             authToken: pairingToken
         )
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")

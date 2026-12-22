@@ -52,4 +52,23 @@ final class FrameRateTests: XCTestCase {
             manager.cancel()
         }
     }
+
+    /// The same on a screen that shows 120 pictures a second. A choice made
+    /// while connected waits for the next session.
+    func testAutomaticAsksAFastScreensPCForAllOfThem() async throws {
+        for (choice, expected) in [(nil, 120), (60, 60)] as [(Int?, UInt8)] {
+            UserDefaults.standard.set(choice, forKey: "targetFPS")
+            let host = FakeUDPHost()
+            let manager = ConnectionManager()
+            manager.maximumFPS = { _ in 120 }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession() }.value
+            XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+            XCTAssertEqual(host.lastHello?.preferredFPS, expected)
+            XCTAssertEqual(host.lastHello?.refreshHz, 120)
+            AppSettings().targetFPS = 30
+            XCTAssertEqual(manager.sessionFrameRate, choice ?? FrameRate.automatic)
+            manager.cancel()
+        }
+    }
 }

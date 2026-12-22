@@ -141,7 +141,7 @@ struct SettingsView: View {
     private var advancedRows: some View {
         VStack(spacing: 0) {
             SettingsLine()
-            SettingsMenu(title: L("Frame rate"), detail: connectionManager.state == .connected ? nextConnection : L("Automatic follows your PC"),
+            SettingsMenu(title: L("Frame rate"), detail: frameRateWaits ? nextConnection : L("Automatic follows your PC"),
                          selection: $settings.targetFPS,
                          value: settings.targetFPS == FrameRate.automatic ? L("Automatic") : "\(settings.targetFPS) fps",
                          id: "settings.targetFPS") {
@@ -219,6 +219,11 @@ struct PencilSettings: View {
     var body: some View {
         SettingsPage(title: "Apple Pencil", done: done) {
             SettingsCard {
+
+    /// The same for the frame rate.
+    private var frameRateWaits: Bool {
+        connectionManager.state == .connected && connectionManager.sessionFrameRate != settings.targetFPS
+    }
                 SettingsSwitch(title: L("Drawing mode"), detail: L("Draw in Windows apps, with pressure and tilt"),
                                isOn: $settings.drawingMode, id: "settings.drawingMode")
                     .onChange(of: settings.drawingMode) { _, enabled in
