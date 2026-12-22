@@ -65,6 +65,8 @@ struct PairingScreen: View {
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 16)
+        // The keys and the digits keep their own names.
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var title: some View {
@@ -163,7 +165,7 @@ struct PairingScreen: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.app(word ? 16 : 22, .medium, relativeTo: .title3))
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(word && DeviceNoun.isPhone ? 0.4 : 0.6)
                 .lineLimit(1)
                 .foregroundStyle(word ? Theme.textMuted : Theme.text)
                 .padding(.horizontal, 6)
