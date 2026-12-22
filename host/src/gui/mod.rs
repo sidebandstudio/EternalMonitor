@@ -229,7 +229,6 @@ impl ClientSnapshot {
     fn take(control: &GuiControl) -> Self {
         let capture_block = *control.shared.capture_block.lock();
         #[cfg(target_os = "macos")]
-        #[cfg(target_os = "macos")]
         let input_blocked = *control.shared.input_blocked.lock();
         let session = control.shared.session.lock();
         #[cfg(target_os = "macos")]

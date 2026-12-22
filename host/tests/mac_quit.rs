@@ -5,6 +5,7 @@
 #![cfg(target_os = "macos")]
 
 use std::net::UdpSocket;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,22 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The running app. A failed test shows its log and leaves no app behind.
+struct Host {
+    app: Child,
+    log: PathBuf,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.app.kill();
+            let log = std::fs::read_to_string(&self.log);
+            eprintln!("{}", log.as_deref().unwrap_or("no log"));
+        }
     }
 }
 
@@ -67,7 +84,7 @@ fn every_quit_runs_the_whole_teardown() {
             .local_addr()
             .unwrap()
             .port();
-        let mut host = Command::new(env!("CARGO_BIN_EXE_eternal-host"))
+        let app = Command::new(env!("CARGO_BIN_EXE_eternal-host"))
             .arg(port.to_string())
             .env("APPDATA", &dir)
             .env("ETERNAL_CAPTURE", "synthetic")
@@ -78,6 +95,10 @@ fn every_quit_runs_the_whole_teardown() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        let mut host = Host {
+            app,
+            log: log.clone(),
+        };
         wait("the window is there", || says("Window language"));
 
         let device = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -107,26 +128,35 @@ fn every_quit_runs_the_whole_teardown() {
             }),
         );
         let mut packet = [0u8; 2048];
+        // The picture keeps arriving, so this reads on until there is a gap:
+        // a full socket buffer would lose the goodbye.
         let mut hears = |wanted: fn(&ControlMessage) -> bool| {
-            device.recv(&mut packet).is_ok_and(|len| {
-                parse_control(&packet[..len]).is_ok_and(|(_, message)| wanted(&message))
-            })
+            for _ in 0..500 {
+                let Ok(len) = device.recv(&mut packet) else {
+                    return false;
+                };
+                if parse_control(&packet[..len]).is_ok_and(|(_, message)| wanted(&message)) {
+                    return true;
+                }
+            }
+            false
         };
         wait("the device connects", || {
             device.send_to(&hello, ("127.0.0.1", port)).unwrap();
             hears(|message| matches!(message, ControlMessage::HelloAck(_)))
         });
 
-        quit(&host);
+        quit(&host.app);
         wait("the device hears goodbye", || {
             hears(|message| matches!(message, ControlMessage::Bye(_)))
         });
         let mut ended = None;
         wait("the app ends", || {
-            ended = host.try_wait().unwrap();
+            ended = host.app.try_wait().unwrap();
             ended.is_some()
         });
         assert!(says("EternalMonitor shutting down"), "{name}: {ended:?}");
+        assert!(!says("The window did not close"), "{name}");
         assert_eq!(ended.unwrap().code(), Some(0), "{name}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
