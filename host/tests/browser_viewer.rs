@@ -462,10 +462,16 @@ impl Browser {
         sent.unwrap_or(false)
     }
 
-    /// Whether the network loses this packet: some of the video, never the
-    /// connection's own.
+    /// Whether the network loses this packet: some of the video the first time
+    /// it is sent. Repairs get through: this peer forgets a gap within 100
+    /// packets, before it would ask again. scripts/browser_viewer_check.js
+    /// loses those too.
     fn loses(&mut self, packet: &[u8]) -> bool {
-        let video = packet.len() > 300 && (128..192).contains(&packet[0]);
+        let rtp = packet.len() > 1 && packet[0] >> 6 == 2;
+        let video = rtp
+            && self
+                .video_types
+                .is_some_and(|(pt, _)| packet[1] & 0x7f == pt);
         let Some(one_in) = self.lose_one_in.filter(|_| video) else {
             return false;
         };
@@ -1162,7 +1168,8 @@ fn losses_on_the_way_lower_the_bitrate() {
     let keyframes = browser.keyframes;
     let from = browser.pictures.len();
     browser.run_for(Duration::from_secs(4));
-    assert!(browser.pictures.len() > from + 40, "the picture goes on");
+    let pictures = browser.pictures.len() - from;
+    assert!(pictures > 40, "the picture goes on: {pictures}");
     assert!(
         browser.keyframes - keyframes <= 8 + 8,
         "at most two asked for a second, and the encoder's own: {}",
@@ -1171,8 +1178,7 @@ fn losses_on_the_way_lower_the_bitrate() {
     let report = host.shared.session.lock().last_report().unwrap();
     assert!(report.frags_repaired > 0, "{report:?}");
     eprintln!(
-        "LOSS pictures={} keyframes={} {report:?}",
-        browser.pictures.len() - from,
+        "LOSS pictures={pictures} keyframes={} {report:?}",
         browser.keyframes - keyframes
     );
 }
