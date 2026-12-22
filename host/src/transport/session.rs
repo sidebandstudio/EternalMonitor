@@ -7335,7 +7335,7 @@ mod tests {
         let ipad = PeerId::udp("192.0.2.7:50000".parse().unwrap());
         let other = PeerId::udp("192.0.2.8:50000".parse().unwrap());
         let mut session = Session::new(1);
-        let mut ask = |session: &mut Session, peer, id| {
+        let ask = |session: &mut Session, peer, id| {
             session
                 .handle_control(peer, id, screen_ask(), &TestConfig, now)
                 .screen_ask
