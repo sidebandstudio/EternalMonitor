@@ -17,7 +17,7 @@ use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{msg_send, sel};
 use objc2_core_foundation::CGSize;
-use objc2_core_graphics::{CGDisplayBounds, CGDisplayIsOnline};
+use objc2_core_graphics::{CGDisplayBounds, CGError, CGGetOnlineDisplayList};
 use objc2_foundation::{NSArray, NSString};
 
 use super::{
@@ -31,6 +31,9 @@ use crate::input::mac::display::DisplayBounds;
 /// go away (the probe's limits).
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+/// A display can be off macOS' list for a moment while the screens are
+/// rearranged. One gone this long was taken away.
+const BACK_BY: Duration = Duration::from_millis(500);
 /// About a phone panel's density. Only HiDPI mode selection depends on it.
 const PIXELS_PER_INCH: f64 = 413.0;
 
@@ -172,6 +175,17 @@ impl CgVirtualDisplays {
     }
 }
 
+/// Whether macOS has the display now. `CGDisplayIsOnline` can't say: for a
+/// display that is gone it answers -1, which reads as yes.
+fn online(id: u32) -> bool {
+    // More displays than a Mac has.
+    let (mut ids, mut count) = ([0; 32], 0);
+    // SAFETY: `ids` has the room it is said to have, and both live through
+    // the call.
+    let read = unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    read == CGError::Success && ids.iter().take(count as usize).any(|online| *online == id)
+}
+
 fn wait_until(timeout: Duration, condition: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
@@ -220,7 +234,7 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         let id: u32 = unsafe { msg_send![&*display, displayID] };
         // Dropping `display` on any failure below removes it again.
         self.apply(&display, profile)?;
-        if !wait_until(ONLINE_TIMEOUT, || CGDisplayIsOnline(id)) {
+        if !wait_until(ONLINE_TIMEOUT, || online(id)) {
             return Err(DisplayError::NotOnline(id));
         }
         self.displays.push((id, display, spec.name.clone()));
@@ -267,7 +281,7 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         };
         drop(object);
         let id = display.id;
-        if wait_until(REMOVE_TIMEOUT, || !CGDisplayIsOnline(id)) {
+        if wait_until(REMOVE_TIMEOUT, || !online(id)) {
             tracing::info!(id, "Virtual display removed");
             Ok(())
         } else {
@@ -276,7 +290,7 @@ impl VirtualDisplayManager for CgVirtualDisplays {
     }
 
     fn bounds(&self, display: &VirtualDisplay) -> Option<DisplayBounds> {
-        CGDisplayIsOnline(display.id).then(|| CGDisplayBounds(display.id).into())
+        wait_until(BACK_BY, || online(display.id)).then(|| CGDisplayBounds(display.id).into())
     }
 
     fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
@@ -304,6 +318,13 @@ mod tests {
             Err(DisplayError::Unavailable(why)) if why.contains("eternalMonitorNoSuchSelector")
         ));
         assert!(class(c"NSObject", &[sel!(description)]).is_ok());
+    }
+
+    /// macOS answers -1 for a display it doesn't have. Read as yes, a
+    /// removed display never went away, and quitting waited for it.
+    #[test]
+    fn a_display_that_is_gone_is_not_online() {
+        assert!(!online(0x7fff_fff0));
     }
 
     #[test]
