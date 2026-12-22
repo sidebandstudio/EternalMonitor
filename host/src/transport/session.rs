@@ -167,7 +167,8 @@ pub struct Actions {
     /// The media target changed (new session or takeover): update
     /// `SharedControl::target_addr` and reset connection stats.
     pub new_target: Option<PeerId>,
-    /// The current session learned its local reply address.
+    /// The current session learned its local reply address, or its client
+    /// moved to another one.
     pub(super) updated_route: Option<PeerId>,
     /// Ask the encoder for an IDR (new/superseded session, keyframe request,
     /// a client heard again after a hold).
@@ -359,6 +360,10 @@ struct ActiveSession {
     ack: Vec<u8>,
     auth_token: [u8; 16],
     peer: PeerId,
+    /// The host address a repeat of the accepted HELLO2 arrived on, when it
+    /// isn't the session's. A repeat carries no session id, so the next
+    /// packet that does decides (see [`ActiveSession::learn_local_ip`]).
+    offered_ip: Option<std::net::Ipv4Addr>,
     info: ClientInfo,
     liveness_deadline: Instant,
     /// When the client was last heard, and what it sent.
@@ -1319,7 +1324,7 @@ impl Session {
             {
                 // Exact replay of an accepted handshake. In particular, losing the
                 // first code-based ACK must not require the now-rotated code.
-                let updated_route = session.learn_local_ip(source);
+                let updated_route = session.offer_local_ip(source);
                 source.local_ip = source.local_ip.or(session.peer.local_ip);
                 if let Some(Closed::NotStreaming(state)) = closed {
                     drop(pairing);
@@ -1465,6 +1470,7 @@ impl Session {
             ack: Vec::new(),
             auth_token: grant.token,
             peer: source,
+            offered_ip: None,
             info: ClientInfo {
                 device_name: hello.device_name.clone(),
                 device_id: hello.device_id,
@@ -2397,12 +2403,33 @@ impl ActiveSession {
         }
     }
 
-    fn learn_local_ip(&mut self, source: PeerId) -> Option<PeerId> {
+    /// A repeat of the accepted HELLO2 arrived: the client missed the ACK and
+    /// may be trying another of the PC's addresses. The first address known
+    /// is taken at once. Another one only waits for the client to prove
+    /// itself there.
+    fn offer_local_ip(&mut self, source: PeerId) -> Option<PeerId> {
         if self.peer.local_ip.is_none() {
-            self.peer.local_ip = Some(source.local_ip?);
-            return Some(self.media_target());
+            return self.move_to_local_ip(source.local_ip?);
+        }
+        self.offered_ip = source.local_ip.filter(|_| source != self.peer);
+        None
+    }
+
+    /// A packet with the session's id arrived from its client. It settles
+    /// where an offered address leaves the session.
+    fn learn_local_ip(&mut self, source: PeerId) -> Option<PeerId> {
+        let local_ip = source.local_ip?;
+        let offered = self.offered_ip.take() == Some(local_ip);
+        if offered || self.peer.local_ip.is_none() {
+            return self.move_to_local_ip(local_ip);
         }
         None
+    }
+
+    /// Answers and media leave from `local_ip` from now on.
+    fn move_to_local_ip(&mut self, local_ip: std::net::Ipv4Addr) -> Option<PeerId> {
+        self.peer.local_ip = Some(local_ip);
+        Some(self.media_target())
     }
 
     fn media_target(&self) -> PeerId {
@@ -4653,6 +4680,92 @@ mod tests {
         assert_eq!(missing.replies[0].0, routed);
         assert!(missing.updated_route.is_none());
         assert_eq!(session.peer(), Some(routed));
+    }
+
+    /// The ACK got lost and the client repeats its HELLO2 to another address
+    /// of the PC. The picture follows once a packet with the session's id
+    /// arrives there, not before.
+    #[test]
+    fn a_repeated_hello_moves_the_route_once_the_session_answers_there() {
+        let now = Instant::now();
+        let first = PeerId {
+            local_ip: Some([192, 0, 2, 2].into()),
+            ..addr([192, 0, 2, 1], 50001)
+        };
+        let second = PeerId {
+            local_ip: Some([192, 0, 2, 3].into()),
+            ..first
+        };
+        let mut session = Session::new(1234);
+        let opened = datagram(&mut session, first, 0, identified_hello(1, 77), now);
+        let id = session.session_id().unwrap();
+        let media = opened.new_target.unwrap();
+        assert_ne!(media.addr, first.addr);
+
+        let replay = datagram(&mut session, second, 0, identified_hello(1, 77), now);
+        assert_eq!(replay.replies, vec![(second, opened.replies[0].1.clone())]);
+        assert!(replay.updated_route.is_none() && replay.new_target.is_none());
+        assert_eq!(session.peer(), Some(first));
+
+        // Neither a wrong id nor another port is the session's.
+        let other_port = PeerId {
+            addr: Some(([192, 0, 2, 1], 50009).into()),
+            ..second
+        };
+        for (source, session_id) in [(second, id ^ 1), (other_port, id)] {
+            let stray = datagram(&mut session, source, session_id, ping(), now);
+            assert!(stray.replies.is_empty() && stray.updated_route.is_none());
+            assert_eq!(session.peer(), Some(first));
+        }
+
+        let answered = datagram(&mut session, second, id, ping(), now);
+        assert_eq!(answered.replies[0].0, second);
+        assert_eq!(
+            answered.updated_route,
+            Some(PeerId {
+                local_ip: second.local_ip,
+                ..media
+            })
+        );
+        assert!(answered.new_target.is_none());
+        assert_eq!(session.session_id(), Some(id));
+        assert_eq!(session.tick(&TestConfig, true, now).replies[0].0, second);
+
+        // Settled: a late packet on the first address changes nothing.
+        let late = datagram(&mut session, first, id, ping(), now);
+        assert_eq!(late.replies[0].0, second);
+        assert!(late.updated_route.is_none());
+    }
+
+    #[test]
+    fn a_repeated_hello_moves_nothing_when_the_session_goes_on_where_it_was() {
+        let now = Instant::now();
+        let first = PeerId {
+            local_ip: Some([192, 0, 2, 2].into()),
+            ..addr([192, 0, 2, 1], 50001)
+        };
+        let second = PeerId {
+            local_ip: Some([192, 0, 2, 3].into()),
+            ..first
+        };
+        // The client is heard on its own address, or repeats its HELLO2
+        // there, after the repeat on the other one.
+        for goes_on in [ping(), identified_hello(1, 77)] {
+            let mut session = Session::new(1234);
+            datagram(&mut session, first, 0, identified_hello(1, 77), now);
+            let id = session.session_id().unwrap();
+            datagram(&mut session, second, 0, identified_hello(1, 77), now);
+            let header_id = if matches!(goes_on, ControlMessage::Hello2(_)) {
+                0
+            } else {
+                id
+            };
+            datagram(&mut session, first, header_id, goes_on, now);
+            let late = datagram(&mut session, second, id, ping(), now);
+            assert_eq!(late.replies[0].0, first);
+            assert!(late.updated_route.is_none());
+            assert_eq!(session.peer(), Some(first));
+        }
     }
 
     #[test]
