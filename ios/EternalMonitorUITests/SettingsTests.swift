@@ -46,7 +46,9 @@ final class SettingsTests: UITestCase {
         let advanced = app.buttons["settings.advanced"]
         XCTAssertTrue(app.switches["settings.connectByItself"].waitForExistence(timeout: 15))
         capture("settings", app)
-        XCTAssertTrue(app.switches["settings.controlPC"].exists)
+        let everyday = ["settings.connectByItself", "settings.keepScreenAwake", "settings.controlPC"].map { app.switches[$0].frame.minY }
+        XCTAssertEqual(everyday, everyday.sorted())
+        XCTAssertGreaterThan(everyday[0], 0)
         XCTAssertTrue(app.buttons["settings.language"].exists)
         XCTAssertEqual(advanced.value as? String, "Closed")
         let rows = ["settings.targetFPS", "settings.commandMapping", "settings.typeAddress", "settings.forgetPairings",
@@ -118,6 +120,25 @@ final class SettingsTests: UITestCase {
         capture("settings-help-stream", app)
         app.buttons["help.cancel"].tap()
         app.tapControl("display.settings", until: app.buttons["settings.done"])
+    }
+
+    /// One setting with a switch in both places.
+    func testKeepTheScreenOnIsTheSameInTheControls() {
+        let app = launch("mirror")
+        let tile = app.buttons["display.stayAwake"], row = app.switches["settings.keepScreenAwake"]
+        for (inSettings, inControls) in [("0", "Off"), ("1", "On")] {
+            app.tapControl("display.settings", until: row)
+            press(row, until: inSettings)
+            app.buttons["settings.done"].tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+            app.openControls()
+            XCTAssertEqual(tile.value as? String, inControls)
+        }
+        tile.tap()
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Off"), object: tile)
+        XCTAssertEqual(XCTWaiter().wait(for: [off], timeout: 5), .completed)
+        app.tapControl("display.settings", until: row)
+        XCTAssertEqual(row.value as? String, "0")
     }
 
     func testTypeAnAddressFromSettings() {

@@ -86,8 +86,8 @@ The iPad reconnects by itself.
 - To change the picture, open Settings in this window. "Automatic" picks the
   best for your Wi-Fi or cable. "Sharper" makes text crisper, "Smoother"
   makes video and games move more steadily.
-- Sound plays on the iPad when this window says "Sound on iPad" and
-  "Play PC audio" is on in the iPad app's settings.
+- Sound plays on the iPad when this window says "Sound on iPad" and "Sound"
+  in the iPad's controls says "On this iPad".
 - To stop, click "Disconnect" in this window. A cable then stays quiet until
   you click "Connect again", or unplug the cable and plug it in again.
 - To only watch, turn off "Touch controls the PC" in the iPad app's

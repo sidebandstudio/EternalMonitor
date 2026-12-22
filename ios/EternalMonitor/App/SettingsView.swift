@@ -29,7 +29,6 @@ struct SettingsView: View {
             ScrollViewReader { proxy in
                 SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                     everyday
-                    SettingsForControls()
                     SettingsCard {
                         NavigationLink { PencilSettings(done: { dismiss() }) } label: {
                             SettingsAction(title: "Apple Pencil", detail: L("Draw with pressure and tilt"))
@@ -62,6 +61,10 @@ struct SettingsView: View {
             SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
                            isOn: .init { settings.autoReconnect } set: { settings.autoReconnect = $0; settings.autoResumeOnForeground = $0 },
                            id: "settings.connectByItself")
+            SettingsLine()
+            // The controls over the picture have it too.
+            SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your PC"),
+                           isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
             SettingsLine()
             SettingsSwitch(title: L("Touch controls the PC"),
                            detail: touchWaits ? nextConnection : L("Tap to click, drag to move, hold to right-click, two fingers to scroll"),

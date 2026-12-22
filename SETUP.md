@@ -260,7 +260,7 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
   iPad gets **Automatic** for a while. You can change this while you're
   connected.
 - **Sound:** PC audio plays on the iPad when the PC window says **Sound on
-  iPad** and **Play PC audio** is on in the app's settings on the iPad.
+  iPad** and **Sound** in the controls on the iPad says **On this iPad**.
 - **Only watch, don't control:** turn off **Touch controls the PC** in the
   app's settings on the iPad.
 - **Keyboard:** a keyboard attached to the iPad types on the PC. The ⌘ key
