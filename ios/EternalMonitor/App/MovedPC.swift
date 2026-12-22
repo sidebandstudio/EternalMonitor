@@ -146,19 +146,21 @@ enum MovedPC {
             connection.start(queue: queue)
         }
         guard let path else { return nil }
-        var interface = path.availableInterfaces.first?.name
-        var direct = (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
+        let interface = path.availableInterfaces.first?.name
+        let direct = (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
             && !path.usesInterfaceType(.other) && !path.usesInterfaceType(.cellular)
-        if interface != nil, path.usesInterfaceType(.loopback), let stand = E2E.loopbackRouteInterface {
-            interface = stand
-            direct = true
-        }
         let kind = path.usesInterfaceType(.other) ? "other" : path.usesInterfaceType(.wifi) ? "wifi"
             : path.usesInterfaceType(.wiredEthernet) ? "wired" : path.usesInterfaceType(.cellular) ? "cellular" : "other"
         var local: String?
         if case .hostPort(.ipv4(let address), _)? = path.localEndpoint {
             local = address.rawValue.map { String($0) }.joined(separator: ".")
         }
+        #if targetEnvironment(simulator)
+        if path.usesInterfaceType(.loopback), let stand = E2E.loopbackRoute {
+            return Self.path(kind: "wifi", interface: stand.interface, direct: true, localIPv4: stand.address ?? local,
+                             netmask: { netmask(interface: $0, address: $1) })
+        }
+        #endif
         return Self.path(kind: kind, interface: interface, direct: direct, localIPv4: local,
                          netmask: { netmask(interface: $0, address: $1) })
     }

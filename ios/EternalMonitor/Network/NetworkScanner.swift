@@ -22,11 +22,11 @@ struct DiscoveredHost: Identifiable, Equatable {
         self.version = version
     }
 
-    /// The service as far as it has resolved: its first IPv4 address, or a
+    /// The service as far as it has resolved: its first usable IPv4 address, or a
     /// PC still being found when only IPv6 (or nothing usable) came back.
     static func resolved(name: String, port: Int, addresses: [Data], version: String? = nil) -> DiscoveredHost {
         let port = port > 0 ? UInt16(clamping: port) : 9876
-        let ipv4 = addresses.lazy.compactMap { NetworkScanner.ipAddress(from: $0, family: AF_INET) }.first
+        let ipv4 = addresses.lazy.compactMap { NetworkScanner.pcAddress(from: $0) }.first
         return DiscoveredHost(name: name, address: ipv4, port: port, finding: ipv4 == nil, version: version)
     }
 }
@@ -252,7 +252,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
                 resolvingServices.removeValue(forKey: key)
                 sender.stop()
             } else if let hostName = sender.hostName {
-                // Only IPv6 so far. Keep the resolve running for more answers,
+                // No usable IPv4 yet. Keep the resolve running for more answers,
                 // and ask for the name's IPv4 address directly as well.
                 lookUpIPv4(hostName: hostName, service: host)
             }
@@ -265,7 +265,11 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         if host.address == nil, hosts.contains(where: { $0.name == host.name && $0.address != nil }) { return }
         // A lookup still running would answer with an older address.
         if host.address != nil { ipv4Lookups.removeValue(forKey: host.name) }
-        hosts.removeAll { $0.name == host.name || (host.address != nil && $0.address == host.address) }
+        // Two services on one IP can have different ports. Resolving one
+        // must not discard the other while a saved PC is being looked up.
+        hosts.removeAll {
+            $0.name == host.name || (host.address != nil && $0.address == host.address && $0.port == host.port)
+        }
         hosts.append(host)
         // Resolve the local subnet ONCE per sort — the old comparator called
         // getifaddrs() for every comparison, a syscall storm on the MainActor.
@@ -302,8 +306,21 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         var result: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(hostName, nil, &hints, &result) == 0, let first = result else { return nil }
         defer { freeaddrinfo(first) }
-        guard let address = first.pointee.ai_addr else { return nil }
-        return ipAddress(from: Data(bytes: address, count: Int(first.pointee.ai_addrlen)), family: AF_INET)
+        for entry in sequence(first: first, next: { $0.pointee.ai_next }) {
+            guard let address = entry.pointee.ai_addr else { continue }
+            let data = Data(bytes: address, count: Int(entry.pointee.ai_addrlen))
+            if let ip = pcAddress(from: data) { return ip }
+        }
+        return nil
+    }
+
+    /// Bonjour can return a PC's loopback record before its LAN address.
+    /// Dialing that record would reach the iPad itself. Keep resolving when
+    /// it is the only answer, just as we do for an IPv6-only result.
+    nonisolated static func pcAddress(from data: Data) -> String? {
+        guard let ip = ipAddress(from: data, family: AF_INET),
+              !ip.hasPrefix("127."), ip != "0.0.0.0" else { return nil }
+        return ip
     }
 
     /// Prefer IPv4 over IPv6, then prefer same-subnet over different-subnet, then alpha by name.
@@ -401,9 +418,8 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
 
     nonisolated static func ipAddress(from data: Data, family expectedFamily: Int32? = nil) -> String? {
         data.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress else { return nil }
-            let sockaddr = base.assumingMemoryBound(to: sockaddr.self)
-            let family = Int32(sockaddr.pointee.sa_family)
+            guard rawBuffer.count >= MemoryLayout<sockaddr>.size else { return nil }
+            let family = Int32(rawBuffer.loadUnaligned(as: sockaddr.self).sa_family)
 
             if let expectedFamily, family != expectedFamily {
                 return nil
@@ -411,14 +427,16 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
 
             switch family {
             case AF_INET:
-                var addr = base.assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr
+                guard rawBuffer.count >= MemoryLayout<sockaddr_in>.size else { return nil }
+                var addr = rawBuffer.loadUnaligned(as: sockaddr_in.self).sin_addr
                 var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 guard inet_ntop(AF_INET, &addr, &buffer, socklen_t(buffer.count)) != nil else {
                     return nil
                 }
                 return String(cString: buffer)
             case AF_INET6:
-                var addr = base.assumingMemoryBound(to: sockaddr_in6.self).pointee.sin6_addr
+                guard rawBuffer.count >= MemoryLayout<sockaddr_in6>.size else { return nil }
+                var addr = rawBuffer.loadUnaligned(as: sockaddr_in6.self).sin6_addr
                 var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
                 guard inet_ntop(AF_INET6, &addr, &buffer, socklen_t(buffer.count)) != nil else {
                     return nil

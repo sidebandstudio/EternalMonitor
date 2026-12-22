@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 private final class FakePCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
-    var onSearchFailed: (() -> Void)?
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     /// What Bonjour has now.
     var current: [DiscoveredHost] = []
     private(set) var starts = 0
@@ -23,7 +23,7 @@ private final class FakePCBrowser: PCBrowser {
         onHosts?(hosts)
     }
     /// Bonjour can't search, as with Local Network off.
-    func fail() { onSearchFailed?() }
+    func fail(_ problem: NetworkScanner.SearchProblem = .localNetworkOff) { onSearchFailed?(problem) }
 }
 
 /// The iPad shows "didn't answer" because the PC app wasn't running yet.
@@ -282,6 +282,7 @@ final class PCReturnTests: XCTestCase {
             .map { ($0, UserDefaults.standard.object(forKey: $0)) }
         // No cable listener in these tests.
         UserDefaults.standard.set(false, forKey: "allowUSB")
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in defaults { UserDefaults.standard.set(value, forKey: key) }
@@ -522,6 +523,25 @@ final class PCReturnTests: XCTestCase {
         XCTAssertTrue(setup.lines.contains("pc_return result=expired"))
     }
 
+    /// The time limit passes during the watch's own try: no second watch.
+    func testTheTimeLimitHoldsDuringATry() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        setup.manager.timing.pcReturnLimitSeconds = 3
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        _ = await Task.detached { [host = setup.host] in host.helloAttempts(within: 0.4) }.value
+        setup.browser.list([setup.listing])
+        let proved = await Task.detached { [host = setup.host] in host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(proved)
+        try await until("its try", seconds: 15) { setup.tries == 1 && setup.manager.state == .connecting }
+        try await until("expired", seconds: 15) { setup.lines.contains("pc_return result=expired") }
+        XCTAssertEqual(setup.manager.state, .connecting, "the limit passed during the try")
+        try await until("didn't answer again", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertFalse(setup.browser.running)
+    }
+
     /// Nothing starts in the background. Back in the foreground, a PC that
     /// showed up meanwhile gets its try.
     func testNoTryInTheBackground() async throws {
@@ -563,6 +583,235 @@ final class PCReturnTests: XCTestCase {
         try await until("timeout facts", seconds: 15) { !setup.facts("timeout").isEmpty }
         XCTAssertEqual(setup.facts("timeout"),
                        ["no_reply_facts when=timeout listed=yes listed_at_tried=yes same_subnet=yes path=wifi"])
+        XCTAssertEqual(setup.manager.connectionHelp, .visible)
+        XCTAssertEqual(setup.manager.feedbackContext.help, .visible)
+        XCTAssertEqual(setup.manager.feedbackContext.attempts, 1)
+    }
+
+    func testNoReplyKeepsDiagnosticsWithoutConnectingWhenReconnectIsOff() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("timeout facts", seconds: 15) { !setup.facts("timeout").isEmpty }
+        XCTAssertEqual(setup.manager.connectionHelp, .visible)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.attempts, 1)
+        XCTAssertFalse(setup.lines.contains("pc_return result=watching"))
+    }
+
+    func testTurningOffReconnectCancelsNoReplySearchRetry() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.browser.fail(.couldNotSearch)
+        let starts = setup.browser.starts
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.browser.current = [setup.listing]
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts)
+        XCTAssertEqual(setup.manager.problem, .noReply(usb: false))
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertTrue(setup.manager.watchingForPC)
+        try await stream(setup, from: setup.host)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
+    func testTurningOffReconnectStopsATryUnderWay() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.browser.list([setup.listing])
+        let proved = await Task.detached { [host = setup.host] in host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(proved)
+        try await until("its try", seconds: 15) { setup.tries == 1 && setup.manager.state == .connecting }
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertEqual(setup.manager.problem, .noReply(usb: false))
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertFalse(setup.browser.running)
+    }
+
+    /// The QR scanner is open: the watched PC doesn't take over meanwhile.
+    func testNoTryWhileAnotherPCIsBeingPicked() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.manager.choosingPC = true
+        setup.browser.list([setup.listing])
+        let asked = await Task.detached { [host = setup.host] in host.received(within: 1.5) }.value
+        XCTAssertEqual(asked, [], "the PC is not even asked")
+        XCTAssertEqual(setup.tries, 0)
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        setup.manager.choosingPC = false
+        try await stream(setup, from: setup.host)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
+    /// A stream that starts with the scanner open takes the screen away.
+    /// The next card watches again.
+    func testAStreamEndsPicking() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.manager.choosingPC = true
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        let accepted = await Task.detached { [host = setup.host] in
+            host.acceptSession(authToken: Data(repeating: 0, count: 16))
+        }.value
+        XCTAssertTrue(accepted)
+        try await until("handshake", seconds: 15) { setup.manager.hostInfo != nil }
+        setup.host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: 30) { setup.manager.state == .connected }
+        XCTAssertFalse(setup.manager.choosingPC)
+    }
+
+    /// The watch's try got no reply and moved to where Bonjour has the PC:
+    /// turning reconnect off stops it there too.
+    func testTurningOffReconnectStopsATryThatMoved() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        let moved = FakeUDPHost()
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "127.0.0.1", port: setup.host.port, lastUsed: .now, isUSB: false,
+                             name: "Test PC", found: true),
+        ]
+        let found = pc(port: moved.port)
+        setup.manager.findPCs = { _ in [found] }
+        setup.browser.list([setup.listing])
+        let proved = await Task.detached { [host = setup.host] in host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(proved)
+        let provedThere = await Task.detached { moved.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(provedThere)
+        try await until("moved", seconds: 15) { setup.attempts == 3 && setup.manager.state == .connecting }
+        XCTAssertEqual(setup.tries, 1)
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertFalse(setup.browser.running)
+    }
+
+    func testReconnectTurnedBackOnDuringAnAttemptStillWatches() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertFalse(setup.browser.running, "off, nothing is looked for")
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        XCTAssertTrue(setup.manager.watchingForPC)
+        _ = await Task.detached { [host = setup.host] in host.helloAttempts(within: 0.4) }.value
+        setup.browser.list([setup.listing])
+        try await stream(setup, from: setup.host)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
+    func testNoReplyChecksTheSettingBeforeAskingForProof() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        // The new setting is saved before SwiftUI delivers onChange.
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.browser.list([setup.listing])
+        let packets = await Task.detached { [host = setup.host] in host.received(within: 1) }.value
+        XCTAssertEqual(packets, [])
+        XCTAssertEqual(setup.tries, 0)
+    }
+
+    func testOfflinePairedPCReturnsOnlyAfterProofAndOnlyWhileCardIsVisible() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "autoReconnect")
+        defer { defaults.set(previous, forKey: "autoReconnect") }
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        setup.manager.disconnect(.noNetwork)
+        defaults.set(false, forKey: "autoReconnect")
+        setup.manager.problem = .wifiOff
+        XCTAssertFalse(setup.manager.watchingForPC)
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertEqual(setup.manager.connectionHelp, .offline)
+        XCTAssertTrue(setup.manager.watchingForPC)
+        setup.browser.fail(.couldNotSearch)
+        defaults.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        let starts = setup.browser.starts
+        XCTAssertFalse(setup.manager.watchingForPC)
+        XCTAssertEqual(setup.manager.connectionHelp, .offline)
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts)
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertTrue(setup.manager.watchingForPC)
+        setup.manager.problem = nil
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.manager.problem = .wifiOff
+        setup.browser.list([setup.listing])
+        try await stream(setup, from: setup.host)
+        XCTAssertNil(setup.manager.connectionHelp)
+        XCTAssertFalse(setup.manager.watchingForPC)
+    }
+
+    func testOfflineDiscoveryRetriesTransientFailureButNotDeniedPermission() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey: "autoReconnect")
+        defer { defaults.set(old, forKey: "autoReconnect") }
+        defaults.set(true, forKey: "autoReconnect")
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        setup.manager.disconnect(.noNetwork)
+        setup.manager.problem = .wifiOff
+        let starts = setup.browser.starts
+        setup.browser.fail(.couldNotSearch)
+        XCTAssertFalse(setup.browser.running)
+        try await until("restart discovery", seconds: 3) { setup.browser.starts > starts }
+        XCTAssertTrue(setup.manager.watchingForPC)
+        XCTAssertEqual(setup.browser.starts, starts + 1)
+        setup.browser.fail(.localNetworkOff)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        try await settle(0.8)
+        XCTAssertFalse(setup.browser.running)
+        XCTAssertEqual(setup.browser.starts, starts + 1)
+    }
+
+    func testInvalidScannedCodeReplacesTimeoutAndCancelsDiscoveryRetry() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        let starts = setup.browser.starts
+        setup.browser.fail(.couldNotSearch)
+        setup.manager.reportQRFailure(.wrongScheme)
+        XCTAssertNil(setup.manager.problem)
+        XCTAssertNil(setup.manager.connectionHelp)
+        XCTAssertTrue(setup.manager.connectionError?.contains("isn't from EternalMonitor") == true)
+        XCTAssertFalse(setup.manager.watchingForPC)
+        setup.manager.reportQRFailure(.missingOrInvalidPort)
+        XCTAssertTrue(setup.manager.connectionError?.contains("couldn't be read") == true)
+        try await settle(0.8)
+        XCTAssertEqual(setup.browser.starts, starts)
+        XCTAssertFalse(setup.browser.running)
+    }
+
+    func testDismissingACardInvalidatesItsSlowRouteLookup() async throws {
+        let setup = try paired()
+        defer { setup.manager.cancel() }
+        let path = setup.manager.logPath
+        setup.manager.logPath = { host, port in
+            try? await Task.sleep(for: .milliseconds(300))
+            return await path(host, port)
+        }
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        try await until("timeout", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        setup.manager.problem = .localNetworkBlocked
+        try await until("timeout facts", seconds: 5) { !setup.facts("timeout").isEmpty }
+        XCTAssertEqual(setup.manager.connectionHelp, .localNetwork)
     }
 
     func testTheNoReplyRecordsAListingAtAnotherAddress() async throws {

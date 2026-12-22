@@ -19,6 +19,7 @@
 //! `author_id`, see `widgets::automation_id`): scripts and tests find them by
 //! that id first, then by name, so the same name works in every language.
 
+mod connection_check;
 mod driver_wait;
 mod feedback_panel;
 mod fonts;
@@ -357,6 +358,9 @@ pub struct AnalyzerApp {
     update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
+    /// A restarted update waits for decoded video even after its banner is dismissed.
+    update_video: update_banner::UpdateVideo,
+    connection_check: Option<connection_check::Check>,
     /// When an iPad last had a session, for the popup's quiet period. Starts
     /// at launch: after a login start, a USB iPad connects within seconds.
     ipad_last_seen: Option<Instant>,
@@ -567,8 +571,10 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             update_notices,
+            update_video: update_banner::UpdateVideo::new(updates.just_installed()),
             updates,
             update_popup_open: false,
+            connection_check: None,
             ipad_last_seen: Some(popup_now()),
             popup_quiet: popup_quiet(),
             ipad_notice_dismissed: false,
@@ -1349,8 +1355,8 @@ impl eframe::App for AnalyzerApp {
                                 ui.set_opacity(shown);
                                 ui.set_max_width(ui.available_width().min(980.0));
                                 ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &snap, &client);
-                                self.update_banner(ui, &snap, &client);
+                                self.tick_updates(ui.ctx(), &client);
+                                self.update_banner(ui, &client);
                                 self.restart_banner(ui);
                                 match self.page {
                                     Page::Stream => self.stream_page(ui, &snap, &client),
@@ -1364,6 +1370,7 @@ impl eframe::App for AnalyzerApp {
         if self.show_qr_modal {
             self.draw_qr_modal(&ctx, &snap);
         }
+        self.draw_connection_check(&ctx, &snap, &client);
         self.draw_setup(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
@@ -1398,7 +1405,7 @@ impl eframe::App for AnalyzerApp {
         #[cfg(windows)]
         self.tray_controls(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
-            self.tick_updates(ctx, &StatsSnapshot::take(), &client);
+            self.tick_updates(ctx, &client);
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
@@ -1523,7 +1530,7 @@ impl AnalyzerApp {
         };
         let mut shown = false;
         let output = offscreen.run_ui(input, |ui| {
-            self.update_banner(ui, &snap, &client);
+            self.update_banner(ui, &client);
             self.restart_banner(ui);
             self.notices(ui, &snap, &client);
             shown = widgets::warning_shown(ui.ctx());

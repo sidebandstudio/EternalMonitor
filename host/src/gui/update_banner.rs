@@ -9,10 +9,74 @@ use eframe::egui::{self, vec2, Color32, Frame, Margin, Rect, Sense, Stroke, Ui};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, StatsSnapshot, StreamState};
+use super::{update_toast, AnalyzerApp, ClientSnapshot, Page};
 use crate::handoff::Handoff;
 use crate::i18n::{tr, trf};
 use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum UpdateVideo {
+    NotExpected,
+    Waiting,
+    /// The first confirmation has been logged. Keep the banner's evidence
+    /// only for the session that actually received video.
+    Reported(Option<u32>),
+}
+
+impl UpdateVideo {
+    pub(super) fn new(just_installed: bool) -> Self {
+        if just_installed {
+            Self::Waiting
+        } else {
+            Self::NotExpected
+        }
+    }
+
+    /// Only the first successful session after Setup emits a diagnostic.
+    fn observe(&mut self, session_id: Option<u32>, report: Option<super::ReceiverReport>) -> bool {
+        let confirmed = session_id
+            .filter(|_| report.is_some_and(|r| r.frames_complete > 0 && r.decode_fps_x10 > 0));
+        match self {
+            Self::Waiting if confirmed.is_some() => {
+                *self = Self::Reported(confirmed);
+                return true;
+            }
+            // A pause in the same session keeps its confirmation. A new
+            // session has to confirm for itself, even on the same cable.
+            Self::Reported(previous) if *previous != session_id => *previous = confirmed,
+            _ => {}
+        }
+        false
+    }
+
+    fn confirmed_for(&self, session_id: Option<u32>) -> bool {
+        session_id.is_some() && *self == Self::Reported(session_id)
+    }
+}
+
+fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static str, String) {
+    let (button, detail) = if !managed {
+        (
+            "Update now",
+            "Update now opens the download page. Run the Windows installer when you're ready.",
+        )
+    } else if queued {
+        (
+            "Update after streaming",
+            "Your iPad stays connected. When you stop streaming, Windows will ask for permission to install the update.",
+        )
+    } else {
+        (
+            "Update now",
+            "Windows will ask for permission, then EternalMonitor restarts.",
+        )
+    };
+    let detail = match note {
+        Some(note) => format!("{note} {detail}"),
+        None => detail.to_owned(),
+    };
+    (button, detail)
+}
 
 /// The popup's last line: what Update now does from here.
 pub(super) fn popup_hint(installs_in_place: bool) -> &'static str {
@@ -76,15 +140,23 @@ impl PopupGate {
 }
 
 impl AnalyzerApp {
+    /// Exercise the installed-copy controls in the offline GUI harness.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn preview_setup_copy(&mut self) {
+        self.updates.preview_setup_copy();
+    }
+
     /// A queued update starts once streaming stops; the window closes for
     /// Setup.
-    pub(super) fn tick_updates(
-        &mut self,
-        ctx: &egui::Context,
-        snap: &StatsSnapshot,
-        client: &ClientSnapshot,
-    ) {
-        let streaming = StreamState::of(snap, client) == StreamState::Streaming;
+    pub(super) fn tick_updates(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
+        // Capture can pause during a lock screen or a display change. The
+        // update must wait for the session to end, even then.
+        let streaming = client.info.is_some();
+        if self.update_video.observe(client.session_id, client.report) {
+            // The diagnostics batch already includes the running version.
+            tracing::info!("post_update result=ipad_received_video");
+        }
         if self.updates.tick(streaming) {
             // Setup is waiting for this process to exit. Close the normal way
             // so the stream, virtual display and mDNS shut down cleanly.
@@ -93,14 +165,8 @@ impl AnalyzerApp {
         }
     }
 
-    pub(super) fn update_banner(
-        &mut self,
-        ui: &mut Ui,
-        snap: &StatsSnapshot,
-        client: &ClientSnapshot,
-    ) {
-        let streaming = StreamState::of(snap, client) == StreamState::Streaming;
-        if streaming {
+    pub(super) fn update_banner(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
+        if client.info.is_some() {
             // A connected iPad means the versions work together.
             crate::updates::clear_mismatch();
         } else if let Some(side) = crate::updates::recent_mismatch() {
@@ -111,32 +177,36 @@ impl AnalyzerApp {
         };
         let mut action = None;
         match &notice {
-            Notice::Available(version) => widgets::banner(
-                ui,
-                ACCENT,
-                Icon::Download,
-                &format!("EternalMonitor {version} is available"),
-                if self.updates.installs_in_place() {
-                    "Windows will ask for permission, then EternalMonitor restarts. Update the iPad app too."
-                } else {
-                    "Update now opens the download page. Install the new version, then open EternalMonitor again. Update the iPad app too."
-                },
-                190.0,
-                |ui| {
-                    if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
-                        action = Some(Action::Later);
-                    }
-                    if widgets::button(ui, Tone::Primary, None, "Update now").clicked() {
-                        action = Some(Action::UpdateNow);
-                    }
-                },
-            ),
+            Notice::Available(version) => {
+                let queued = self.updates.will_queue();
+                let (button, detail) = update_prompt(
+                    queued,
+                    self.updates.installs_in_place(),
+                    self.updates.note_for(version).as_deref(),
+                );
+                widgets::banner(
+                    ui,
+                    ACCENT,
+                    Icon::Download,
+                    &format!("EternalMonitor {version} for Windows is available"),
+                    &detail,
+                    if queued { 258.0 } else { 190.0 },
+                    |ui| {
+                        if widgets::button(ui, Tone::Ghost, None, "Later").clicked() {
+                            action = Some(Action::Later);
+                        }
+                        if widgets::button(ui, Tone::Primary, None, button).clicked() {
+                            action = Some(Action::UpdateNow);
+                        }
+                    },
+                );
+            }
             Notice::Queued(_) => widgets::banner(
                 ui,
                 ACCENT,
                 Icon::Download,
-                "The update will install when you stop streaming",
-                "Your iPad stays connected until then. Stop and update closes the stream now.",
+                "EternalMonitor update queued on this PC",
+                "When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.",
                 230.0,
                 |ui| {
                     if widgets::button(ui, Tone::Ghost, None, "Cancel").clicked() {
@@ -231,8 +301,17 @@ impl AnalyzerApp {
                 ui,
                 ACCENT,
                 Icon::Check,
-                &format!("EternalMonitor is updated to {version}"),
-                "If the iPad app asks for an update, update it in the App Store, or in TestFlight if you're in the beta.",
+                &format!("EternalMonitor for Windows is now on {version}"),
+                if self.update_video.confirmed_for(client.session_id) {
+                    "Your iPad received video after the update."
+                } else if client.peer.is_some() && self.tablet_mode() {
+                    // A graphics tablet gets no video to confirm.
+                    "Your iPad connected after the update."
+                } else if client.peer.is_some() {
+                    "Your iPad connected. Waiting for it to confirm video."
+                } else {
+                    "Connect your iPad to check the picture. Only update the iPad app if it asks."
+                },
                 60.0,
                 |ui| {
                     if widgets::button(ui, Tone::Secondary, None, "OK").clicked() {
@@ -276,6 +355,7 @@ impl AnalyzerApp {
             return;
         };
         let other = self.show_qr_modal
+            || self.connection_check.is_some()
             || self.setup.is_some()
             || self.feedback.is_some()
             || self.feedback_ask.due(client.info.is_some())
@@ -486,9 +566,10 @@ impl AnalyzerApp {
         }
         let status = self.updates.check_status();
         let available = self.updates.available_version();
+        let queued = self.updates.will_queue() && available.is_some();
         let description = match (status, &available) {
             (CheckStatus::Checking, _) => "Checking for updates…".to_string(),
-            (_, Some(version)) => format!("Version {version} is ready to install."),
+            (_, Some(version)) => format!("Windows {version} is available."),
             (CheckStatus::UpToDate, None) => "You have the latest version.".to_string(),
             (CheckStatus::Failed, None) => {
                 "Could not check for updates. Check your internet connection.".to_string()
@@ -503,9 +584,11 @@ impl AnalyzerApp {
                 &[("version", env!("CARGO_PKG_VERSION"))],
             ),
             &description,
-            110.0,
+            if queued { 200.0 } else { 110.0 },
             |ui| {
-                let label = if available.is_some() {
+                let label = if queued {
+                    "Update after streaming"
+                } else if available.is_some() {
                     tr("Update now")
                 } else {
                     tr("Check now")
@@ -536,4 +619,63 @@ enum Action {
     Force,
     Cancel,
     Later,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{update_prompt, UpdateVideo};
+    use crate::gui::ReceiverReport;
+
+    #[test]
+    fn post_update_waits_for_decoded_video_and_records_it_only_once() {
+        let mut status = UpdateVideo::new(true);
+        let mut report = ReceiverReport {
+            frames_complete: 12,
+            ..Default::default()
+        };
+        assert!(!status.observe(Some(1), None));
+        assert!(!status.observe(Some(1), Some(report)));
+        assert_eq!(status, UpdateVideo::Waiting);
+        report.decode_fps_x10 = 300;
+        assert!(!status.observe(None, Some(report)));
+        assert!(status.observe(Some(1), Some(report)));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.observe(Some(1), Some(report)));
+        assert!(!UpdateVideo::new(false).observe(Some(1), Some(report)));
+    }
+
+    #[test]
+    fn post_update_confirmation_belongs_only_to_the_session_that_received_video() {
+        let mut status = UpdateVideo::new(true);
+        let video = ReceiverReport {
+            frames_complete: 1,
+            decode_fps_x10: 300,
+            ..Default::default()
+        };
+        assert!(status.observe(Some(1), Some(video)));
+        assert!(!status.observe(Some(1), None));
+        assert!(status.confirmed_for(Some(1)));
+        assert!(!status.confirmed_for(Some(2)));
+
+        // The window can miss the disconnect while minimized.
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
+        assert!(!status.observe(Some(2), Some(video)));
+        assert!(status.confirmed_for(Some(2)));
+        assert!(!status.observe(None, None));
+        assert!(!status.confirmed_for(None));
+        assert!(!status.observe(Some(2), None));
+        assert!(!status.confirmed_for(Some(2)));
+    }
+
+    #[test]
+    fn prompt_explains_what_the_button_will_do() {
+        let (label, text) = update_prompt(true, true, Some("Fixes a missing screen."));
+        assert_eq!(label, "Update after streaming");
+        assert!(text.contains("Fixes a missing screen."));
+        assert!(text.contains("stays connected"));
+        assert!(!text.contains("Update the iPad"));
+        assert_eq!(update_prompt(false, true, None).0, "Update now");
+        assert!(update_prompt(true, false, None).1.contains("download page"));
+    }
 }

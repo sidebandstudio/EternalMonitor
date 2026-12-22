@@ -74,12 +74,14 @@ enum E2E {
         return 9877
     }
 
-    /// Simulator builds: `EM_ROUTE_INTERFACE=en0` stands that interface in
-    /// for the loopback path to a PC on the simulator's own Mac, which no
-    /// iPad has (see `MovedPC.route`).
-    static var loopbackRouteInterface: String? {
+    /// A simulated iPad reaches every address of its own Mac over loopback.
+    /// Use the selected LAN interface's source address even when Bonjour
+    /// returned another one of the Mac's adapters.
+    static var loopbackRoute: (interface: String, address: String?)? {
         #if targetEnvironment(simulator)
-        return ProcessInfo.processInfo.environment["EM_ROUTE_INTERFACE"].flatMap { $0.isEmpty ? nil : $0 }
+        let env = ProcessInfo.processInfo.environment
+        guard let name = env["EM_ROUTE_INTERFACE"], !name.isEmpty else { return nil }
+        return (name, env["EM_ROUTE_ADDRESS"])
         #else
         return nil
         #endif

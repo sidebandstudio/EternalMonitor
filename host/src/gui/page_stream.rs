@@ -785,6 +785,20 @@ impl AnalyzerApp {
             let response = ui.label(muted(note));
             widgets::automation_id(&response, note);
         }
+        ui.add_space(4.0);
+        if widgets::button(
+            ui,
+            Tone::Secondary,
+            Some(Icon::Activity),
+            tr("Check connection"),
+        )
+        .clicked()
+        {
+            self.connection_check = Some(super::connection_check::Check::start(
+                snap,
+                &self.control.shared.listen_on.lock(),
+            ));
+        }
         if copy && online {
             self.copy(ui.ctx(), Copied::Address, snap.listen_addr.clone());
         }
@@ -1267,7 +1281,7 @@ pub(super) const WINDOWS_10_NOTE: &str =
     "Second screen needs Windows 11, so the iPad shows your main screen instead.";
 pub(super) const SECOND_SCREEN_FAILED_TITLE: &str =
     "The second screen couldn't start, so your main screen is mirrored";
-const INSTALLER_URL: &str = "https://eternalmonitor.dev/download.html";
+pub(super) const INSTALLER_URL: &str = "https://eternalmonitor.dev/download.html";
 
 /// Debug builds only, for screenshots: `ETERNAL_SIMULATE_PROBLEM` names one
 /// problem for the Stream page to show without it happening.
@@ -1795,7 +1809,7 @@ pub(super) struct UsbSummary {
 }
 
 /// Opens Apple Devices when it is installed, otherwise links to its Store page.
-fn apple_devices_action(ui: &mut Ui, installed: bool) {
+pub(super) fn apple_devices_action(ui: &mut Ui, installed: bool) {
     if installed {
         if widgets::button(ui, Tone::Primary, None, tr("Open Apple Devices")).clicked() {
             crate::transport::apple_usb::open_apple_devices();
@@ -1845,7 +1859,7 @@ pub(super) fn firewall_fix_offered(report: Option<&crate::firewall::Report>) -> 
 }
 
 /// Runs the fix; it asks Windows for administrator rights once.
-fn firewall_fix_action(ui: &mut Ui, progress: crate::firewall_fix::Progress, port: u16) {
+pub(super) fn firewall_fix_action(ui: &mut Ui, progress: crate::firewall_fix::Progress, port: u16) {
     let running = progress == crate::firewall_fix::Progress::Running;
     let clicked = ui
         .add_enabled_ui(!running, |ui| {
@@ -1941,7 +1955,8 @@ pub(super) fn usb_summary(
             "Connected",
         ),
         "Waiting for the iPad app" => (
-            "iPad plugged in. Open EternalMonitor on it to connect.".to_string(),
+            "iPad plugged in. Open EternalMonitor on it. If USB is paused, tap Connect USB."
+                .to_string(),
             "Ready",
         ),
         "Waiting for an iPad" => (
