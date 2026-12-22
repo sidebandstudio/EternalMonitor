@@ -6,6 +6,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +18,7 @@ use egui_kittest::{
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::capture::{SECOND_SCREEN_SWITCHED_OFF, SECOND_SCREEN_TRIED_AGAIN};
-use eternal_host::control::{GuiControl, SharedControl};
+use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand};
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
 use eternal_host::pairing::Pairing;
@@ -225,7 +226,17 @@ fn window_of(
     size: Vec2,
     made: impl FnOnce(AnalyzerApp) -> AnalyzerApp,
 ) -> Harness<'static, AnalyzerApp> {
-    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
+    window_asking(shared, size, std::sync::mpsc::channel().0, made)
+}
+
+/// [`window_of`], with what it asks the stream's supervisor for sent to
+/// `supervisor_tx`.
+fn window_asking(
+    shared: &SharedControl,
+    size: Vec2,
+    supervisor_tx: Sender<SupervisorCommand>,
+    made: impl FnOnce(AnalyzerApp) -> AnalyzerApp,
+) -> Harness<'static, AnalyzerApp> {
     let control = GuiControl {
         shared: shared.clone(),
         supervisor_tx,
@@ -582,7 +593,8 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     live(&shared, wifi());
     PIPELINE_STATS.lock().usb_devices = 1;
     PIPELINE_STATS.lock().usb_ipads = 1;
-    let mut home = window(&shared, OPENS);
+    let (supervisor_tx, asked) = std::sync::mpsc::channel();
+    let mut home = window_asking(&shared, OPENS, supervisor_tx, |app| app);
     home.run_steps(24);
     assert!(shows(
         &home,
@@ -622,6 +634,15 @@ fn what_is_in_the_way_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert!(shows(&home, "The picture keeps stopping"));
     assert_eq!(buttons(&home, "Try again"), 1);
     snapshot(&mut home, "mac-keeps-stopping");
+    assert_eq!(asked.try_iter().count(), 0, "nobody has clicked yet");
+    press(&mut home, "Try again");
+    assert!(
+        matches!(
+            asked.try_recv(),
+            Ok(SupervisorCommand::StartFromHeader { restart: true, .. })
+        ),
+        "the button starts the stream again at once"
+    );
     shared.waits_a_minute.store(false, Ordering::SeqCst);
     results.extend_harness(&mut home);
     mac.afresh();
