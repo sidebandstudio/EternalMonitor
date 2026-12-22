@@ -2,6 +2,7 @@
 //! Windows controls with real names, focus and keyboard activation. The
 //! hidden host is allowed to stay minimized while the menu is open.
 use super::menu::{place_popup, reopens, Bounds, Button, TrayAction, TraySnapshot};
+use crate::gui::update_toast::imp as icons;
 use crate::i18n;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -113,7 +114,7 @@ struct Panel {
     rtl: bool,
     fonts: Vec<HANDLE>,
     /// The icon it was opened from, and the room around it.
-    anchor: POINT,
+    icon: Bounds,
     work: Bounds,
     /// Where it stands once it has risen.
     place: Cell<(i32, i32)>,
@@ -187,14 +188,8 @@ impl Panel {
     unsafe fn arrange(&self) {
         let (width, height) = (self.px(self.width), self.px(self.height()));
         let margin = self.px(MARGIN);
-        self.place.set(place_popup(
-            self.anchor.x,
-            self.anchor.y,
-            width,
-            height,
-            self.work,
-            margin,
-        ));
+        self.place
+            .set(place_popup(self.icon, width, height, self.work, margin));
         for button in Button::ALL {
             let Ok(child) = GetDlgItem(self.hwnd, button.id()) else {
                 continue;
@@ -351,6 +346,24 @@ unsafe fn anchor(location: WPARAM) -> Result<POINT> {
     Ok(point)
 }
 
+/// The icon that was used at `point`, or that point alone: Windows can't name
+/// the place of every icon, and may name the arrow that the icon is behind.
+fn icon_at(point: POINT, icon: Option<RECT>) -> Bounds {
+    let (x, y) = (point.x, point.y);
+    let near = |r: &RECT| {
+        let (width, height) = (r.right - r.left, r.bottom - r.top);
+        (r.left - width..=r.right + width).contains(&x)
+            && (r.top - height..=r.bottom + height).contains(&y)
+    };
+    let icon = icon.filter(near);
+    Bounds {
+        left: icon.map_or(x, |r| r.left.min(x)),
+        top: icon.map_or(y, |r| r.top.min(y)),
+        right: icon.map_or(x, |r| r.right.max(x)),
+        bottom: icon.map_or(y, |r| r.bottom.max(y)),
+    }
+}
+
 /// The click that asks to open it has just closed it, or it is open.
 pub(super) fn just_closed() -> bool {
     is_open() || !reopens(CLOSED.get().map(|at| at.elapsed()))
@@ -408,7 +421,7 @@ pub(super) fn show(location: WPARAM, view: TraySnapshot) -> Result<()> {
             width: width(),
             rtl: i18n::is_rtl(),
             fonts: paint::load_fonts(),
-            anchor: point,
+            icon: icon_at(point, icons::tray_icon_rect()),
             work: Bounds {
                 left: work.left,
                 top: work.top,
@@ -439,6 +452,7 @@ pub(super) fn show(location: WPARAM, view: TraySnapshot) -> Result<()> {
                 LPARAM(0),
             );
             panel.arrange();
+            icons::set_tray_tooltip(false);
             SetTimer(hwnd, RISE_TIMER, 10, None);
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
@@ -566,6 +580,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_NCDESTROY => {
             CLOSED.set(Some(Instant::now()));
             ACTIVE.take();
+            icons::set_tray_tooltip(true);
             DefWindowProcW(hwnd, msg, w, l)
         }
         _ => DefWindowProcW(hwnd, msg, w, l),
@@ -598,13 +613,8 @@ mod tests {
             rtl: i18n::is_rtl(),
             fonts: paint::load_fonts(),
             view: RefCell::new(view.clone()),
-            anchor: POINT::default(),
-            work: Bounds {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
+            icon: icon_at(POINT::default(), None),
+            work: icon_at(POINT::default(), None),
             place: Cell::default(),
             opened: Instant::now(),
         };
@@ -721,6 +731,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn it_opens_from_the_icon_or_from_where_the_click_was() {
+        let at = |x, y| POINT { x, y };
+        let icon = RECT {
+            left: 1684,
+            top: 1036,
+            right: 1716,
+            bottom: 1076,
+        };
+        let sides = |b: Bounds| (b.left, b.top, b.right, b.bottom);
+        let whole = (1684, 1036, 1716, 1076);
+        assert_eq!(sides(icon_at(at(1700, 1070), Some(icon))), whole);
+        // Beside the picture, still on its button.
+        let beside = sides(icon_at(at(1700, 1030), Some(icon)));
+        assert_eq!(beside, (1684, 1030, 1716, 1076));
+        // Another icon, or none.
+        let click = (1700, 900, 1700, 900);
+        assert_eq!(sides(icon_at(at(1700, 900), Some(icon))), click);
+        assert_eq!(sides(icon_at(at(1700, 900), None)), click);
     }
 
     /// A word drawn from two fonts looks broken, so one font has it all.

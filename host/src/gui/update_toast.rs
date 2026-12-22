@@ -28,13 +28,13 @@ pub(super) mod imp {
     use eframe::egui;
     use parking_lot::Mutex;
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_SHOWTIP, NIF_TIP,
-        NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-        NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
-        NOTIFY_ICON_DATA_FLAGS,
+        Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME,
+        NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD,
+        NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW,
+        NOTIFYICONIDENTIFIER, NOTIFYICON_VERSION_4, NOTIFY_ICON_DATA_FLAGS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadIconW,
@@ -48,6 +48,7 @@ pub(super) mod imp {
     /// `NIN_SELECT | NINF_KEY`: Enter or Space on the icon.
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const ICON_ID: u32 = 1;
+    const TOOLTIP: &str = "EternalMonitor";
     static CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
     // Take or publish window handles here, then call the shell outside the lock.
     static ICONS: Mutex<Icons> = parking_lot::const_mutex(Icons {
@@ -211,9 +212,7 @@ pub(super) mod imp {
             }
             icons.last_tray_attempt = Some(now);
         }
-        if let Err(error) =
-            unsafe { add_icon(hwnd, callback, "EternalMonitor", NIF_TIP | NIF_SHOWTIP) }
-        {
+        if let Err(error) = unsafe { add_icon(hwnd, callback, TOOLTIP, NIF_TIP | NIF_SHOWTIP) } {
             tracing::warn!(%error, "Could not add the system tray icon");
             return IconStatus::Missing;
         }
@@ -237,21 +236,45 @@ pub(super) mod imp {
     }
 
     pub(in crate::gui) fn has_tray_icon() -> bool {
+        tray_icon().is_some()
+    }
+
+    fn tray_icon() -> Option<HWND> {
         let icons = ICONS.lock();
-        !icons.shutdown && icons.tray.is_some()
+        icons
+            .tray
+            .filter(|_| !icons.shutdown)
+            .map(|hwnd| HWND(hwnd as _))
+    }
+
+    /// Where the icon is, in physical pixels.
+    pub(in crate::gui) fn tray_icon_rect() -> Option<RECT> {
+        let icon = NOTIFYICONIDENTIFIER {
+            cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: tray_icon()?,
+            uID: ICON_ID,
+            ..Default::default()
+        };
+        unsafe { Shell_NotifyIconGetRect(&icon) }.ok()
+    }
+
+    /// Windows shows the icon's tooltip above everything, also above the
+    /// small window that a click on the icon opens.
+    pub(in crate::gui) fn set_tray_tooltip(on: bool) {
+        let Some(hwnd) = tray_icon() else { return };
+        let mut data = icon_data(hwnd);
+        data.uFlags = NIF_TIP;
+        if on {
+            data.uFlags |= NIF_SHOWTIP;
+            copy(&mut data.szTip, TOOLTIP);
+        }
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+            tracing::warn!(on, "Could not switch the system tray tooltip");
+        }
     }
 
     pub(in crate::gui) fn show_tray_hint(title: &str, body: &str) {
-        let hwnd = {
-            let icons = ICONS.lock();
-            if icons.shutdown {
-                return;
-            }
-            let Some(hwnd) = icons.tray else {
-                return;
-            };
-            HWND(hwnd as _)
-        };
+        let Some(hwnd) = tray_icon() else { return };
         match unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) } {
             // The hint took the place of an update notice still on screen.
             Ok(true) => ICONS.lock().update_balloon = false,

@@ -189,28 +189,29 @@ pub(super) struct Bounds {
     pub bottom: i32,
 }
 
-/// Where a window of `width` × `height` goes for the icon at `(x, y)`: over
-/// it, or under it on a taskbar at the top, and inside `work`.
+/// Where a window of `width` × `height` goes for `icon`: `margin` over it, or
+/// under it in the upper half of the screen, and inside `work`, which puts it
+/// beside a taskbar at the side.
 pub(super) fn place_popup(
-    x: i32,
-    y: i32,
+    icon: Bounds,
     width: i32,
     height: i32,
     work: Bounds,
     margin: i32,
 ) -> (i32, i32) {
-    let above = y >= work.top + (work.bottom - work.top) / 2;
+    let middle = |low: i32, high: i32| low + (high - low) / 2;
+    let x = middle(icon.left, icon.right) - width / 2;
+    let y = if middle(icon.top, icon.bottom) >= middle(work.top, work.bottom) {
+        icon.top - margin - height
+    } else {
+        icon.bottom + margin
+    };
     let fit = |at: i32, low: i32, high: i32, size: i32| {
         at.clamp(low + margin, (high - size - margin).max(low + margin))
     };
     (
-        fit(x - width / 2, work.left, work.right, width),
-        fit(
-            if above { y - height } else { y },
-            work.top,
-            work.bottom,
-            height,
-        ),
+        fit(x, work.left, work.right, width),
+        fit(y, work.top, work.bottom, height),
     )
 }
 
@@ -324,16 +325,20 @@ mod tests {
         assert!(reopens(Some(Duration::from_millis(500))));
     }
 
+    fn icon(left: i32, top: i32, width: i32, height: i32) -> Bounds {
+        Bounds {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
     #[test]
     fn popup_placement_on_a_monitor_left_of_the_main_screen() {
-        let work = Bounds {
-            left: -1920,
-            top: -120,
-            right: 0,
-            bottom: 920,
-        };
+        let work = icon(-1920, -120, 1920, 1040);
         for (x, y) in [(-1890, -110), (-16, 914), (-680, 510)] {
-            let (x, y) = place_popup(x, y, 668, 636, work, 12);
+            let (x, y) = place_popup(icon(x, y, 0, 0), 668, 636, work, 12);
             assert!((work.left + 12..=work.right - 668 - 12).contains(&x));
             assert!((work.top + 12..=work.bottom - 636 - 12).contains(&y));
         }
@@ -341,26 +346,69 @@ mod tests {
 
     #[test]
     fn popup_placement_stays_by_the_icon_and_inside_the_work_area() {
-        let work = Bounds {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1032,
-        };
-        // An icon on the taskbar: over the taskbar, in the middle of the icon.
-        let at = place_popup(1700, 1056, 344, 206, work, 12);
+        let work = icon(0, 0, 1920, 1032);
+        let on_the_taskbar = icon(1684, 1036, 32, 40);
+        let at = place_popup(on_the_taskbar, 344, 206, work, 12);
         assert_eq!(at, (1700 - 172, 1032 - 206 - 12));
         // A taller window for the same icon keeps its foot where it was.
-        let (_, y) = place_popup(1700, 1056, 344, 300, work, 12);
+        let (_, y) = place_popup(on_the_taskbar, 344, 300, work, 12);
         assert_eq!(y + 300, at.1 + 206);
         // By the edge of the screen.
-        let (x, _) = place_popup(1900, 1056, 344, 206, work, 12);
+        let (x, _) = place_popup(icon(1884, 1036, 32, 40), 344, 206, work, 12);
         assert_eq!(x, 1920 - 344 - 12);
-        // Among the hidden icons, over the icon.
-        let (_, y) = place_popup(1700, 940, 344, 206, work, 12);
-        assert_eq!(y, 940 - 206);
-        // A taskbar at the top.
-        let (x, y) = place_popup(10, 10, 344, 206, work, 12);
-        assert_eq!((x, y), (12, 12));
+    }
+
+    #[test]
+    fn popup_placement_leaves_the_icon_in_sight_on_every_side() {
+        let screen = icon(0, 0, 1920, 1080);
+        let side = |change: fn(&mut Bounds)| {
+            let mut work = screen;
+            change(&mut work);
+            work
+        };
+        for (what, icon, work) in [
+            (
+                "bottom",
+                icon(1684, 1036, 32, 40),
+                side(|w| w.bottom = 1032),
+            ),
+            (
+                "hidden icons",
+                icon(1680, 920, 40, 40),
+                side(|w| w.bottom = 1032),
+            ),
+            (
+                "bottom, out of sight until used",
+                icon(1684, 1036, 32, 40),
+                screen,
+            ),
+            ("top", icon(1684, 4, 32, 40), side(|w| w.top = 48)),
+            (
+                "top, hidden icons",
+                icon(1680, 100, 40, 40),
+                side(|w| w.top = 48),
+            ),
+            ("left", icon(15, 1000, 32, 32), side(|w| w.left = 62)),
+            ("right", icon(1873, 1000, 32, 32), side(|w| w.right = 1858)),
+        ] {
+            for (width, height) in [(344, 138), (388, 204)] {
+                let (x, y) = place_popup(icon, width, height, work, 12);
+                assert!(
+                    x + width <= icon.left
+                        || icon.right <= x
+                        || y + height <= icon.top
+                        || icon.bottom <= y,
+                    "{what}: the window at {x}, {y} is on the icon"
+                );
+                assert!(
+                    x >= work.left + 12 && x + width <= work.right - 12,
+                    "{what}"
+                );
+                assert!(
+                    y >= work.top + 12 && y + height <= work.bottom - 12,
+                    "{what}"
+                );
+            }
+        }
     }
 }
