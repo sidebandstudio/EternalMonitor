@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="UTF-8">
+  <script>document.documentElement.className = 'js';</script>
+  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    /* The language, before anything shows. English needs nothing more; another
+       language starts loading here and the page waits for it, at most 3 s.
+       docs/i18n.js explains; every page has this same script. */
+    (function () {
+      var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
+      var match = function (tag) {
+        var p = String(tag || '').toLowerCase().split(/[-_]/);
+        // Traditional Chinese has no translation: null means English.
+        if (p[0] === 'zh') return p.indexOf('hans') < 0 && (p.indexOf('hant') > 0 || /^(tw|hk|mo)$/.test(p[1] || '')) ? null : 'zh-Hans';
+        if (p[0] === 'pt') return 'pt-BR';
+        return /^(en|es|ar|hi|ru|ja|fr|de|ko)$/.test(p[0]) ? p[0] : '';
+      };
+      var lang = match(new URLSearchParams(location.search).get('lang'));
+      try {
+        if (lang) localStorage.setItem('em-lang', lang);
+        else lang = match(localStorage.getItem('em-lang'));
+      } catch (e) {}
+      var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+      for (var i = 0; !lang && i < list.length; i++) {
+        lang = match(list[i]);
+        if (lang === null) lang = 'en';
+      }
+      var boot = window.emLang = { lang: lang || 'en', translated: document.currentScript.hasAttribute('data-translated') };
+      if (boot.lang === 'en') return;
+      root.classList.add('not-english', 'i18n-wait');
+      if (boot.translated) { root.lang = boot.lang; root.dir = boot.lang === 'ar' ? 'rtl' : 'ltr'; }
+      // Too slow or no strings: English (docs/i18n.js does it once it runs).
+      var english = function () {
+        // Once only: a download that fails after the timeout must not undo a
+        // language the visitor has chosen since.
+        if (boot.done) return;
+        boot.done = true;
+        clearTimeout(boot.timer);
+        if (boot.fail) return boot.fail();
+        boot.lang = 'en';
+        boot.strings = null;
+        root.classList.remove('not-english', 'i18n-wait');
+        root.lang = 'en';
+        root.dir = 'ltr';
+      };
+      boot.timer = setTimeout(english, 3000);
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings.catch(english);
+    })();
+  </script>
+  <script src="i18n.js" async></script>
+  <title>Privacy | EternalMonitor</title>
+  <meta name="description" content="What the EternalMonitor apps send, why, how long it is kept and how to turn it off.">
+  <link rel="canonical" href="https://eternalmonitor.dev/privacy.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="EternalMonitor">
+  <meta property="og:title" content="Privacy | EternalMonitor">
+  <meta property="og:description" content="What the EternalMonitor apps send, why, how long it is kept and how to turn it off.">
+  <meta property="og:url" content="https://eternalmonitor.dev/privacy.html">
+  <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Privacy | EternalMonitor">
+  <meta name="twitter:description" content="What the EternalMonitor apps send, why, how long it is kept and how to turn it off.">
+  <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
+  <meta name="author" content="Sideband Studio">
+  <meta name="theme-color" content="#0a0a0b">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <nav class="container nav-inner" aria-label="Main">
+      <a href="./" class="brand" aria-label="EternalMonitor home">
+        <img src="assets/icon.png" alt="" width="26" height="26">
+        <span>EternalMonitor</span>
+      </a>
+      <div class="nav-links">
+        <a href="./#how" class="nav-link hide-sm">How it works</a>
+        <a href="updates.html" class="nav-link hide-sm">Updates</a>
+        <a href="known-issues.html" class="nav-link hide-sm">Known issues</a>
+        <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="Star on GitHub">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span aria-hidden="true">GitHub</span>
+          <span class="visually-hidden">Star on GitHub</span>
+          <span class="count" data-stars></span>
+        </a>
+        <a href="https://discord.gg/Xc7NykBZ6z" class="nav-link" target="_blank" rel="noopener" aria-label="Sideband Studio on Discord">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+          <span>Discord</span>
+        </a>
+        <div class="lang" data-lang>
+          <button type="button" class="nav-link lang-button" aria-expanded="false" aria-controls="lang-menu">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M1.6 8h12.8M8 1.6c1.7 1.8 2.5 3.9 2.5 6.4S9.7 12.6 8 14.4M8 1.6C6.3 3.4 5.5 5.5 5.5 8s.8 4.6 2.5 6.4"/></svg>
+            <span class="visually-hidden" data-i18n="lang.label">Language</span>
+            <span class="lang-name" data-lang-name>English</span>
+          </button>
+          <ul class="lang-menu" id="lang-menu" hidden></ul>
+        </div>
+        <a href="?lang=en" class="nav-link lang-english" lang="en" hreflang="en" data-lang-english hidden>English</a>
+        <a href="download.html" class="btn btn-primary btn-sm"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg><span>Download</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <aside class="mac-notice" aria-label="Note for Mac visitors">
+    <div class="container mac-notice-inner">
+      <p><strong>On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <section class="page-head">
+      <div class="container">
+        <h1>Privacy</h1>
+        <p class="lead">What the EternalMonitor apps send, why, and how to turn it off.</p>
+      </div>
+    </section>
+
+    <section class="container posts policy">
+      <article class="post" id="what-is-sent" aria-labelledby="what-is-sent-title">
+        <h2 id="what-is-sent-title">What the apps send</h2>
+        <p>Automatic sharing is on by default in both the Windows app and the iPad app. While the apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
+        <ul class="post-list">
+          <li>Device details, such as app version, iPad model, Windows version and graphics hardware.</li>
+          <li>Session and connection attempt summaries, including whether a picture appeared, how long it took, and why a connection ended. After a timeout, the iPad can report the connection type, whether it found the PC and whether the address looked local. After a Windows update, the PC can report when the iPad first confirms it received video.</li>
+          <li>Warnings and errors. Routine logs stay on the device in current builds. Older builds may still send them.</li>
+          <li>Reports of crashes, hangs and unexpected exits: where in the app it happened, with device details.</li>
+          <li>Names and addresses that appear in these logs: the names of graphics cards and displays, and local network addresses. From version 0.3.4, the Windows app removes your PC's name, your Windows user name, your user folder, your iPad's name and the names of your audio devices before sending, and sends only each audio device's kind, such as headphones. The iPad app removes your PC's name. Earlier versions send them.</li>
+          <li>A random installation ID each app creates the first time it runs, so we can find your diagnostics. The PC and the iPad each have their own.</li>
+        </ul>
+      </article>
+
+      <article class="post" id="why" aria-labelledby="why-title">
+        <h2 id="why-title">Why</h2>
+        <p>To find out why a connection or the picture fails, and to make the apps more reliable. The apps work the same with sharing off.</p>
+      </article>
+
+      <article class="post" id="not-sent" aria-labelledby="not-sent-title">
+        <h2 id="not-sent-title">What is never sent</h2>
+        <ul class="post-list">
+          <li>What's on your screen.</li>
+          <li>Audio.</li>
+          <li>Pairing codes and tokens. They are removed before anything is saved or sent.</li>
+        </ul>
+      </article>
+
+      <article class="post" id="where" aria-labelledby="where-title">
+        <h2 id="where-title">Where it is stored</h2>
+        <p>Uploads use encrypted HTTPS. They pass through Cloudflare or Vercel during the transition and are stored in a Supabase database in the US East region.</p>
+      </article>
+
+      <article class="post" id="how-long" aria-labelledby="how-long-title">
+        <h2 id="how-long-title">How long</h2>
+        <p>Diagnostics are kept for up to 30 days and may be removed sooner when storage limits are reached. Deleted or expired diagnostics can remain in daily backups for up to 7 more days.</p>
+      </article>
+
+      <article class="post" id="turn-off" aria-labelledby="turn-off-title">
+        <h2 id="turn-off-title">Turn sharing off</h2>
+        <div class="post-update">
+          <dl>
+            <div><dt>Windows</dt><dd>Open <strong>Settings</strong>. Under <strong>Support diagnostics</strong>, turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+            <div><dt>iPad</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, and turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+          </dl>
+        </div>
+        <p>Turning it off clears anything waiting to upload. Diagnostics already sent are deleted on the schedule above. You can still export or copy a report yourself, and it only reaches us if you send it.</p>
+      </article>
+
+      <article class="post" id="delete" aria-labelledby="delete-title">
+        <h2 id="delete-title">Ask us to delete your diagnostics</h2>
+        <p>First turn sharing off on every device whose diagnostics you want deleted, as above. Otherwise uploads waiting to retry can send new diagnostics after we delete the old ones.</p>
+        <p>Then find each device's ID. The PC and the iPad each have their own, so send both to delete both.</p>
+        <div class="post-update">
+          <dl>
+            <div><dt>Windows</dt><dd>In <strong>Settings</strong>, under <strong>Automatically share diagnostics</strong>, write down the 32-character value after <strong>installation_id=</strong>. Or click <strong>Send feedback</strong>, then <strong>Copy with logs</strong>: the copied text includes it.</dd></div>
+            <div><dt>iPad</dt><dd>Copy the <strong>Support ID</strong> in <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, in versions that show it. Otherwise tap <strong>Copy diagnostics</strong> there and send that.</dd></div>
+          </dl>
+        </div>
+        <p>Email the IDs to <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>. We'll delete everything stored under them. Copies in backups are gone within 7 days.</p>
+      </article>
+
+      <article class="post" id="contact" aria-labelledby="contact-title">
+        <h2 id="contact-title">Contact</h2>
+        <p>Questions about this page: <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>.</p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p class="footer-copy">Built by <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a>. Open source under MIT.</p>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="./">Home</a>
+        <a href="download.html">Download</a>
+        <a href="known-issues.html">Known issues</a>
+        <a href="updates.html">Updates</a>
+        <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
+        <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
+        <a href="ipad-drawing-tablet-windows.html">Drawing guide</a>
+        <a href="sidecar-for-windows.html">Sidecar alternative</a>
+        <a href="compatibility.html">Compatibility</a>
+        <a href="alternatives.html">Alternatives</a>
+        <a href="press.html">Press kit</a>
+        <a href="privacy.html" aria-current="page">Privacy</a>
+        <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
+        <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>

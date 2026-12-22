@@ -39,18 +39,18 @@ final class DuoUpdateTests: XCTestCase {
     func testTheTestAppsVersionMismatchNamesItsOwnBuild() {
         let noun = DeviceNoun.current
         let older = VersionMismatch.iPadOlder
-        XCTAssertEqual(older.message(publicApp: false),
+        XCTAssertEqual(older.message(for: .testFlight, publicApp: false),
                        "This \(noun) app is older than EternalMonitor on your PC, so they can't connect. "
                        + "Install the newest build of this test app from TestFlight.")
-        XCTAssertFalse(older.message(publicApp: false).contains("tap Update"))
-        XCTAssertEqual(older.message(publicApp: true),
+        XCTAssertFalse(older.message(for: .testFlight, publicApp: false).contains("tap Update"))
+        XCTAssertEqual(older.message(for: .testFlight, publicApp: true),
                        "This \(noun) app is older than EternalMonitor on your PC, so they can't connect. "
                        + "Update the \(noun) app: open TestFlight and tap Update.")
         // This test bundle runs inside the public app.
-        XCTAssertEqual(older.message, older.message(publicApp: true))
+        XCTAssertEqual(older.message, older.message(for: .testFlight, publicApp: true))
         for pc in [VersionMismatch.pcOlder, .pcLegacy] {
-            XCTAssertEqual(pc.message(publicApp: false), pc.message(publicApp: true))
-            XCTAssertEqual(pc.message, pc.message(publicApp: true))
+            XCTAssertEqual(pc.message(for: .testFlight, publicApp: false), pc.message(for: .testFlight, publicApp: true))
+            XCTAssertEqual(pc.message, pc.message(for: .testFlight, publicApp: true))
         }
     }
 

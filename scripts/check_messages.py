@@ -9,9 +9,10 @@ literal as the app renders it, or literals the source joins into one message
 quote is not a whole message but starts one, the error names that message. A
 placeholder such as {version} or \\(host) in the source is written as an
 ellipsis (…), except that the iOS app's \\(DeviceNoun.current) reads as
-"iPad": the guides quote the iPad wording, which an iPhone shows with
-"iPhone". Runs of whitespace compare as one space. QUICKSTART.txt is
-ASCII, so there it is "..." and apostrophes are straight.
+"iPad" and \\(DeviceNoun.system) as "iPadOS": the guides quote the iPad
+wording, which an iPhone shows with "iPhone" and "iOS". Runs of whitespace
+compare as one space. QUICKSTART.txt is ASCII, so there it is "..." and
+apostrophes are straight.
 
 This is a drift detector, not a compiler. A source file it can't read is
 skipped with a warning instead of failing the check. Forms it doesn't read:
@@ -29,11 +30,12 @@ CHECKED_TABLES = ("### Messages on the iPad", "### Messages on the PC")
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 RUST_RAW = re.compile(r'b?r(#*)"')
 RUST_CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
-# The format string is a macro's first argument, or its second after a writer.
-RUST_FORMAT_CALL = re.compile(r"\w!\(\s*(?:[^,()\"]+,\s*)?$")
+# The format string is a macro's first argument, or its second after a writer,
+# or the host's translated text with placeholders (`trf("… {name} …", …)`).
+RUST_FORMAT_CALL = re.compile(r"(?:\w!|\btrf)\(\s*(?:[^,()\"]+,\s*)?$")
 SWIFT_OPEN = re.compile(r'(#*)("""|")')
 # Swift placeholders the guides quote as a word, not an ellipsis.
-SWIFT_WORDS = {"DeviceNoun.current": "iPad"}
+SWIFT_WORDS = {"DeviceNoun.current": "iPad", "DeviceNoun.system": "iPadOS"}
 
 
 class LexError(ValueError):

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PairingSheet: View {
     @ObservedObject var model: PairingSheetModel
+    @ObservedObject private var language = LanguageStore.shared
     let submit: () -> Void
     let cancel: () -> Void
     @FocusState private var focused: Bool
@@ -34,7 +35,7 @@ struct PairingSheet: View {
                         .accessibilityHidden(true)
 
                     VStack(spacing: 8) {
-                        Text("Pair with your PC")
+                        Text(L("Pair with your PC"))
                             .font(.app(24, .semibold, relativeTo: .title2))
                             .foregroundStyle(Theme.text)
                         // Below the field is under the number pad, so an
@@ -42,7 +43,7 @@ struct PairingSheet: View {
                         if compact, let error = model.error {
                             errorRow(error)
                         } else {
-                            Text("Enter the 6-digit code shown in EternalMonitor on your PC. You only need to do this once.")
+                            Text(L("Enter the 6-digit code shown in EternalMonitor on your PC. You only need to do this once."))
                                 .font(.app(15, relativeTo: .body))
                                 .foregroundStyle(Theme.textMuted)
                                 .multilineTextAlignment(.center)
@@ -75,8 +76,19 @@ struct PairingSheet: View {
                             // Digits only, at most six.
                             let digits = String(code.filter(\.isNumber).prefix(6))
                             if digits != code { model.code = digits }
+                            else if model.codeIsDue() { submit() }
                         }
-                        .accessibilityLabel("Pairing code")
+                        // A code completed while another was checked, or
+                        // during the wait, goes when that ends.
+                        .onChange(of: model.submitting) { _, submitting in
+                            if !submitting && model.codeIsDue() { submit() }
+                        }
+                        .task(id: model.blockedUntil) {
+                            guard let blockedUntil = model.blockedUntil else { return }
+                            try? await Task.sleep(for: .seconds(max(0, blockedUntil.timeIntervalSinceNow)))
+                            if !Task.isCancelled && model.codeIsDue() { submit() }
+                        }
+                        .accessibilityLabel(L("Pairing code"))
                         .accessibilityIdentifier("pairing.code")
 
                     if !compact, let error = model.error {
@@ -90,7 +102,7 @@ struct PairingSheet: View {
                                 if model.submitting {
                                     ProgressView().tint(Theme.onAccent)
                                 }
-                                Text(remaining > 0 ? "Try again in \(remaining) s" : "Pair \(DeviceNoun.current)")
+                                Text(remaining > 0 ? L("Try again in \(remaining) s") : DeviceNoun.worded(L("Pair iPad")))
                             }
                         }
                         .buttonStyle(PrimaryButtonStyle())
@@ -121,12 +133,12 @@ struct PairingSheet: View {
                 }
             }
             .background(Theme.canvas.ignoresSafeArea())
-            .navigationTitle("Pair with PC")
+            .navigationTitle(L("Pair with PC"))
             .navigationBarTitleDisplayMode(.inline)
             .keepsNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
+                    Button(L("Cancel"), action: cancel)
                         .foregroundStyle(Theme.text)
                         .accessibilityIdentifier("pairing.cancel")
                 }

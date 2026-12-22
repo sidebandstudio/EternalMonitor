@@ -17,6 +17,10 @@ pub struct SharedControl {
     /// always <= `bitrate_bps`. The encoder reopens its session when this
     /// changes for hardware encoders. libx264 reconfigures the open context.
     pub abr_current_bps: Arc<AtomicU32>,
+    /// The open encoder session takes a new bitrate only by reopening (AMF,
+    /// libx265, or a session that refused a change in place), which costs a
+    /// stutter and an IDR, so ABR steps up less often for it.
+    pub encoder_reopens_for_bitrate: Arc<AtomicBool>,
     pub target_fps: Arc<AtomicU32>,
     pub client_preferred_fps: Arc<AtomicU32>,
     pub encoder_input: Arc<Mutex<crate::encoder::input::EncoderInput>>,
@@ -30,32 +34,102 @@ pub struct SharedControl {
     /// Encoder name override from the Settings tab, applied on next pipeline restart.
     /// `None` means use auto-detected encoder from GpuInfo.
     pub encoder_override: Arc<Mutex<Option<String>>>,
+    /// The DXGI adapter of the encoder that streams, for waking it when an
+    /// iPad looks for PCs (see `gpu_wake`): set at each encoder open and
+    /// when a late detection is adopted, None for a CPU encoder or one on
+    /// a card detection didn't choose.
+    pub wake_adapter: Arc<Mutex<Option<u32>>>,
     /// Which display output the capture loop should duplicate, applied on next pipeline
     /// restart. `PrimaryAuto` mirrors the primary monitor (today's behavior).
     pub capture_target: Arc<Mutex<CaptureTarget>>,
+    /// The UI can request a switch, but only a new generation can change
+    /// the kind of session this transport accepts.
+    pub tablet_requested: Arc<AtomicBool>,
+    /// The display a graphics tablet maps to. Apart from `capture_target`:
+    /// choosing where to draw must not change which screen is shared.
+    pub tablet_target: Arc<Mutex<CaptureTarget>>,
+    /// Numbers each mapping the tablet gets, across stream restarts.
+    pub(crate) tablet_mapping: Arc<AtomicU32>,
+    pub(crate) tablet_mode: bool,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
     pub vdd_status: Arc<Mutex<VddStatus>>,
+    /// Why the second screen did not appear, when Windows said, so the GUI
+    /// can say what to do. Cleared at each attempt.
+    pub vdd_problem: Arc<Mutex<Option<crate::vdd_device::VddProblem>>>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
     /// it will not duplicate); the GUI explains it instead of a frozen picture.
     pub capture_block: Arc<Mutex<Option<crate::capture::recovery::CaptureBlock>>>,
-    /// Serialize driver reconciliation across retiring capture generations.
-    #[cfg(windows)]
-    pub(crate) vdd_lifecycle: Arc<Mutex<()>>,
+    /// Since when the heartbeats have seen Windows refuse the screen from
+    /// this graphics card, for their notice (`recovery::heartbeat_notice`).
+    pub gpu_refused_since: Arc<Mutex<Option<std::time::Instant>>>,
+    /// The stream port between two owners (a generation's transport and the
+    /// standby responder), bound and with its queue, so a HELLO2 sent while
+    /// it changes hands waits for the next one. The supervisor closes it
+    /// when it shuts down.
+    pub stream_socket: Arc<Mutex<Option<std::net::UdpSocket>>>,
+    /// With `UnsupportedOnThisGpu`: the card the captured screen is wired to
+    /// and the switch that would move EternalMonitor onto it.
+    pub gpu_diagnosis: Arc<Mutex<Option<crate::gpu_preference::Diagnosis>>>,
+    /// Which card the mirrored screen is on, as captures find it, to tell
+    /// when Windows moves it to another card while the app runs.
+    pub screen_watch: Arc<Mutex<crate::gpu_preference::ScreenWatch>>,
+    /// A switch made from that notice, as saved in settings. Capture
+    /// records its outcome here; the GUI saves it.
+    pub gpu_switch: Arc<Mutex<Option<crate::gpu_preference::SwitchRecord>>>,
+    /// This process saved a graphics card change. Windows applies it only
+    /// when EternalMonitor starts, so this process's own captures say
+    /// nothing about whether it helped (a restart that didn't happen, or
+    /// the moments before this process leaves). Set and read under
+    /// `gpu_switch`'s lock (`capture::recovery::save_gpu_switch`).
+    pub gpu_changed_here: Arc<std::sync::atomic::AtomicBool>,
+    /// The graphics cards and screens, for Settings > Troubleshooting. The
+    /// GUI reads them on Windows when the section opens.
+    pub gpu_facts: Arc<Mutex<Option<crate::gpu_preference::GpuFacts>>>,
+    /// An update or a restart handing over to another copy (one at a time).
+    pub handoff: crate::handoff::Gate,
+    /// The one thread that turns the virtual display on and off, and its
+    /// queue.
+    pub(crate) vdd_worker: Arc<crate::capture::second_screen::Worker>,
     /// Output owned by the enabled driver, retained across pipeline restarts.
-    #[cfg(windows)]
     pub(crate) vdd_output: Arc<Mutex<Option<String>>>,
+    /// The second screen's size chosen for each iPad, as saved in the app
+    /// data folder (`vdd_settings::RESOLUTION_RECORD`).
+    pub vdd_resolutions: Arc<Mutex<crate::vdd_settings::ResolutionMemory>>,
+    /// Which way up the second screen stands (Settings > Display), for the
+    /// modes written for the driver.
+    pub vdd_orientation: Arc<Mutex<crate::vdd_settings::Orientation>>,
+    /// The modes last written for the driver, and for which iPad; none when
+    /// the driver's own modes apply.
+    pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
+    /// The second screen's size as last seen: the size the app shows.
+    pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
+    /// Second screen timing across pipeline restarts: the pending switch onto
+    /// it, the grace period after its viewer left, the last driver change.
+    pub(crate) second_screen: Arc<Mutex<crate::capture::second_screen::State>>,
     /// Watchdog heartbeats (ms on the process clock, relaxed): the capture
     /// loop's aliveness, the last produced frame, and the last encoded frame.
     /// The supervisor detects wedged/starved stages from these.
     pub hb_capture_loop_ms: Arc<AtomicU64>,
     pub hb_capture_frame_ms: Arc<AtomicU64>,
     pub hb_encode_frame_ms: Arc<AtomicU64>,
+    /// The transport loop's heartbeat and the step it was taking, which the
+    /// supervisor watches (`transport::beat`).
+    pub transport_beat: Arc<crate::transport::beat::Beat>,
+    /// Wakes the transport to send a goodbye the PC going down left, and
+    /// counts the goodbyes it sent (`crate::power`).
+    pub power: Arc<crate::power::Signal>,
+    /// The links of browsers viewing this PC (`transport::browser`).
+    #[cfg(feature = "browser-viewer")]
+    pub browsers: Arc<crate::transport::browser::BrowserLinks>,
     /// Desktop-space rectangle of the output currently being captured, set by
     /// the capture stage at (re)init. The input relay maps the client's
     /// normalized touch coordinates onto this rect. `None` until the first
     /// capture stage comes up.
     pub capture_geometry: Arc<Mutex<Option<crate::input::CaptureGeometry>>>,
+    /// The one thread that hands iPad input to Windows, for every stream
+    /// generation of this app.
+    pub input: Arc<crate::input::InputThread>,
     /// The user's "prefer HEVC" setting. The encoder switches to an H.265
     /// session only when this is on AND the connected client advertised HEVC
     /// decode in its HELLO2.
@@ -73,6 +147,13 @@ pub struct SharedControl {
     /// resets the client's reassembly.
     pub session: Arc<Mutex<crate::transport::session::Session>>,
     pub pairing: Arc<Mutex<crate::pairing::Pairing>>,
+    /// Which network the next stream listens on.
+    pub listen_on: Arc<Mutex<crate::network::ListenOn>>,
+    /// The pointer for an iPad that draws it (see `capture::pointer`).
+    pub pointer: Arc<crate::capture::pointer::PointerFeed>,
+    /// The session whose iPad reported it holds the pointer image whole
+    /// (see [`SharedControl::client_draws_pointer`]).
+    pub(crate) pointer_confirmed: Arc<AtomicU32>,
 }
 
 /// Runtime state of the managed virtual extended display.
@@ -83,14 +164,15 @@ pub enum VddStatus {
     /// Virtual display requested but not yet active because no iPad has connected. The driver
     /// is deliberately left off until a receiver registers, so an idle PC shows no phantom monitor.
     WaitingForClient,
-    /// The first registration has claimed startup; reconnects must not restart it.
+    /// The display is being turned on while the iPad gets the mirror.
+    /// Reconnects and disconnects leave the start alone.
     Attaching,
     /// Virtual display enabled and being captured.
     Active,
-    /// Virtual display was requested but could not be enabled/attached — capture fell back to
-    /// the primary display.
+    /// Virtual display was requested but did not attach — capture fell back to the primary
+    /// display. Later connections mirror too, until the user tries again or changes the mode.
     Failed,
-    /// The installer-owned task itself failed to execute.
+    /// The installer-owned task itself failed to execute. Remembered like `Failed`.
     TaskFailed,
 }
 
@@ -133,9 +215,13 @@ impl SharedControl {
                 )
                 .expect("OS entropy for pairing code"),
             )),
+            listen_on: Arc::new(Mutex::new(Default::default())),
+            pointer: Arc::new(Default::default()),
+            pointer_confirmed: Arc::new(AtomicU32::new(0)),
             running: Arc::new(AtomicBool::new(false)),
             bitrate_bps: Arc::new(AtomicU32::new(initial_bitrate_bps)),
             abr_current_bps: Arc::new(AtomicU32::new(initial_bitrate_bps)),
+            encoder_reopens_for_bitrate: Arc::new(AtomicBool::new(false)),
             target_fps: Arc::new(AtomicU32::new(DEFAULT_TARGET_FPS)),
             client_preferred_fps: Arc::new(AtomicU32::new(0)),
             encoder_input: Arc::new(Mutex::new(Default::default())),
@@ -146,17 +232,39 @@ impl SharedControl {
             ))))),
             force_next_idr: Arc::new(AtomicBool::new(false)),
             encoder_override: Arc::new(Mutex::new(None)),
+            wake_adapter: Arc::new(Mutex::new(None)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_requested: Arc::new(AtomicBool::new(false)),
+            tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
+            tablet_mapping: Arc::new(AtomicU32::new(0)),
+            tablet_mode: false,
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
+            vdd_problem: Arc::new(Mutex::new(None)),
             capture_block: Arc::new(Mutex::new(None)),
-            #[cfg(windows)]
-            vdd_lifecycle: Arc::new(Mutex::new(())),
-            #[cfg(windows)]
+            gpu_refused_since: Arc::new(Mutex::new(None)),
+            stream_socket: Arc::new(Mutex::new(None)),
+            gpu_diagnosis: Arc::new(Mutex::new(None)),
+            screen_watch: Arc::new(Mutex::new(crate::gpu_preference::ScreenWatch::new())),
+            gpu_switch: Arc::new(Mutex::new(None)),
+            gpu_changed_here: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            gpu_facts: Arc::new(Mutex::new(None)),
+            handoff: Default::default(),
+            vdd_worker: Arc::new(Default::default()),
             vdd_output: Arc::new(Mutex::new(None)),
+            vdd_resolutions: Arc::new(Mutex::new(Default::default())),
+            vdd_orientation: Arc::new(Mutex::new(Default::default())),
+            vdd_prepared: Arc::new(Mutex::new(None)),
+            vdd_live: Arc::default(),
+            second_screen: Arc::new(Mutex::new(Default::default())),
             hb_capture_loop_ms: Arc::new(AtomicU64::new(0)),
             hb_capture_frame_ms: Arc::new(AtomicU64::new(0)),
             hb_encode_frame_ms: Arc::new(AtomicU64::new(0)),
+            transport_beat: Default::default(),
+            power: Default::default(),
+            #[cfg(feature = "browser-viewer")]
+            browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
+            input: Arc::default(),
             hevc_enabled: Arc::new(AtomicBool::new(false)),
             audio_enabled: Arc::new(AtomicBool::new(true)),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
@@ -180,6 +288,13 @@ impl SharedControl {
         )
     }
 
+    /// Second screen is the chosen mode. `capture_target` alone doesn't say
+    /// so: it keeps the last streaming choice while the iPad is a tablet.
+    pub(crate) fn second_screen_chosen(&self) -> bool {
+        *self.capture_target.lock() == CaptureTarget::VirtualExtended
+            && !self.tablet_requested.load(Ordering::SeqCst)
+    }
+
     /// Is a client actually watching? Protocol v2 makes the session the only
     /// truth: media needs a session id, so a target address on its own (a
     /// persisted `target_ip`, a stale value from a previous client) must never
@@ -190,17 +305,38 @@ impl SharedControl {
         self.session.lock().is_active()
     }
 
-    /// Claim the single restart needed when a viewer arrives after idle capture.
-    pub(crate) fn begin_virtual_display_attach(&self) -> bool {
-        if *self.capture_target.lock() != CaptureTarget::VirtualExtended {
-            return false;
+    /// A client is connected and heard from: one whose session is on hold
+    /// after a silence counts as gone for the second screen, so its display
+    /// still goes the same time after the iPad's last packet.
+    /// The connected iPad draws the pointer, so capture leaves it out of
+    /// the video. From when its reports say it holds the current pointer
+    /// image whole: until then it has nothing to draw, so the pointer stays
+    /// in the video and the positions sent say hidden.
+    pub fn client_draws_pointer(&self) -> bool {
+        let session = self.session.lock().pointer_session_id();
+        session.is_some_and(|id| self.pointer_confirmed.load(Ordering::Relaxed) == id)
+    }
+
+    /// A receiver report named the pointer image its iPad holds.
+    pub(crate) fn note_pointer_report(&self, shape_id: u32) {
+        let Some(session) = self.session.lock().pointer_session_id() else {
+            return;
+        };
+        let current = self.pointer.latest().0.map(|shape| shape.id);
+        if shape_id != 0 && current == Some(shape_id) {
+            self.pointer_confirmed.store(session, Ordering::Relaxed);
         }
-        let mut status = self.vdd_status.lock();
-        if *status != VddStatus::WaitingForClient {
-            return false;
-        }
-        *status = VddStatus::Attaching;
-        true
+    }
+
+    pub(crate) fn client_heard(&self) -> bool {
+        let session = self.session.lock();
+        session.is_active() && !session.on_hold()
+    }
+
+    /// The user asked to try again: a second screen that failed to start is
+    /// tried once more at the next connection.
+    pub(crate) fn retry_second_screen(&self) {
+        crate::capture::second_screen::retry(self);
     }
 }
 
@@ -216,10 +352,27 @@ pub fn merge_fps(host: u32, client: u32) -> u32 {
 pub enum SupervisorCommand {
     /// Tear the current pipeline down and start a fresh generation.
     Restart,
+    /// [`Self::Restart`] for a changed setting, only while streaming is on
+    /// (running, backing off or waiting for the port): a stream the user
+    /// stopped, or one that failed, stays off and uses it when it starts.
+    RestartIfOn,
+    /// The stream of `generation` asks to start again: its chosen network
+    /// changed, or its virtual display has to go. Only while that stream
+    /// still runs: one the user stopped, or one a newer stream replaced,
+    /// stays as it is.
+    RestartStream {
+        generation: u64,
+    },
     /// Stop streaming (pipeline down, GUI stays). `Start` resumes.
     Stop,
     /// Start a fresh pipeline from Stopped/Failed.
     Start,
+    /// Start only if no start attempt or Stop has superseded the click.
+    /// A superseded Restart still resets the failure budget.
+    StartFromHeader {
+        restart: bool,
+        attempt: u64,
+    },
     Shutdown,
 }
 
@@ -231,8 +384,13 @@ pub struct GuiControl {
 
 impl GuiControl {
     pub fn request_restart(&self) {
-        crate::vdd::recheck_tasks();
-        if let Err(error) = self.supervisor_tx.send(SupervisorCommand::Restart) {
+        self.request_pipeline_start(SupervisorCommand::Restart);
+    }
+
+    /// Restarts the stream for a changed setting if it is on; see
+    /// [`SupervisorCommand::RestartIfOn`].
+    pub fn request_restart_if_on(&self) {
+        if let Err(error) = self.supervisor_tx.send(SupervisorCommand::RestartIfOn) {
             warn!(error = %error, "Failed to send restart command");
         }
     }
@@ -244,9 +402,14 @@ impl GuiControl {
     }
 
     pub fn request_start(&self) {
+        self.request_pipeline_start(SupervisorCommand::Start);
+    }
+
+    pub(crate) fn request_pipeline_start(&self, command: SupervisorCommand) {
         crate::vdd::recheck_tasks();
-        if let Err(error) = self.supervisor_tx.send(SupervisorCommand::Start) {
-            warn!(error = %error, "Failed to send start command");
+        self.shared.retry_second_screen();
+        if let Err(error) = self.supervisor_tx.send(command) {
+            warn!(error = %error, "Failed to send pipeline start command");
         }
     }
 
@@ -262,23 +425,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn usb_reconnects_claim_only_one_virtual_display_start() {
-        let shared = SharedControl::new(9876, 15_000_000);
-        *shared.capture_target.lock() = CaptureTarget::VirtualExtended;
-        *shared.vdd_status.lock() = VddStatus::WaitingForClient;
-        assert!(shared.begin_virtual_display_attach());
-        assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
-        for _ in 0..50 {
-            assert!(!shared.begin_virtual_display_attach());
-        }
-        *shared.vdd_status.lock() = VddStatus::Active;
-        assert!(!shared.begin_virtual_display_attach());
-        *shared.vdd_status.lock() = VddStatus::WaitingForClient;
-        *shared.capture_target.lock() = CaptureTarget::PrimaryAuto;
-        assert!(!shared.begin_virtual_display_attach());
-    }
-
-    #[test]
     fn client_fps_caps_the_host_without_overwriting_its_preference() {
         let shared = SharedControl::new(9876, 15_000_000);
         for (host, client, expected) in [
@@ -292,6 +438,79 @@ mod tests {
             shared.client_preferred_fps.store(client, Ordering::SeqCst);
             assert_eq!(shared.effective_fps(), expected);
             assert_eq!(shared.target_fps.load(Ordering::SeqCst), host);
+        }
+    }
+
+    /// Capture asks this before leaving the pointer out of the video.
+    #[test]
+    fn capture_draws_the_pointer_unless_the_connected_ipad_does() {
+        use eternal_wire::v2::control::{ControlMessage, Hello2, FEATURE_DRAWS_POINTER};
+        let shared = SharedControl::new(9876, 15_000_000);
+        assert!(!shared.client_draws_pointer(), "nobody connected");
+        for (nonce, caps, draws) in [(1, 0, false), (2, FEATURE_DRAWS_POINTER, true)] {
+            let hello = ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: nonce,
+                listen_port: 50000,
+                decoder_caps: 1,
+                feature_caps: caps,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "Test iPad".into(),
+                device_id: 0,
+                preferred_fps: 0,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            });
+            struct Config;
+            impl crate::transport::session::ConfigSource for Config {
+                fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
+                    Default::default()
+                }
+                fn host_name(&self) -> String {
+                    "TEST".into()
+                }
+            }
+            shared.session.lock().handle_control(
+                PeerId::udp("10.0.0.5:50000".parse().unwrap()),
+                0,
+                hello,
+                &Config,
+                std::time::Instant::now(),
+            );
+            assert!(shared.client_connected());
+            assert!(!shared.client_draws_pointer(), "not before it answers");
+            let session_id = shared.session.lock().session_id().unwrap();
+            shared.session.lock().handle_control(
+                PeerId::udp("10.0.0.5:50000".parse().unwrap()),
+                session_id,
+                ControlMessage::ReceiverReport(Default::default()),
+                &Config,
+                std::time::Instant::now(),
+            );
+            assert!(
+                !shared.client_draws_pointer(),
+                "not before it holds the image"
+            );
+            shared
+                .pointer
+                .set_shape(crate::capture::pointer::PointerImage {
+                    source_type: 2,
+                    flags: 0,
+                    width: 1,
+                    height: 1,
+                    hot: (0, 0),
+                    bytes: vec![nonce as u8; 4],
+                });
+            let current = shared.pointer.latest().0.unwrap().id;
+            shared.note_pointer_report(current + 1);
+            assert!(!shared.client_draws_pointer(), "another image");
+            shared.note_pointer_report(current);
+            assert_eq!(shared.client_draws_pointer(), draws, "caps {caps:#x}");
         }
     }
 

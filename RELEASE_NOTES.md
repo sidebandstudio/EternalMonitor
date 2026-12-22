@@ -1,3 +1,352 @@
+## Unreleased
+
+### Find out why a connection stopped
+
+- On Windows, open **Stream** and choose **Check connection** to check the
+  network, firewall, USB connection, Second screen and app compatibility.
+  You can review a short summary before sending it with **Get help**.
+- On iPad, the next step depends on what the app could check. If the PC was
+  visible but didn't answer, look for a warning on Windows. If the address
+  looks like it belongs to another network, join the PC's network and scan
+  its QR code. For USB, check whether Apple Devices can see your iPad.
+- Paste a PC address and port together. If you entered a different port,
+  the iPad asks which one to use.
+- If a paired PC doesn't answer, turning off **Reconnect automatically** on
+  the iPad now stops pending retries. Tap **Try again** when you're ready.
+
+### Update without interrupting your stream
+
+- The banner identifies the device that needs updating and shows what's
+  changed when release notes are available. On Windows, **Update after
+  streaming** keeps your session open until you stop.
+- After the Windows update, reconnect your iPad to check that it's receiving
+  video. You can also check for an optional Beta for a specific problem.
+  You choose whether to try it.
+
+## EternalMonitor v0.3.8
+
+Released December 21, 2026.
+
+### Windows fixes for Second screen
+
+- Clicking **Stop** in the app or tray now removes the virtual monitor even
+  when EternalMonitor stays open. The monitor also disappears if the
+  stream fails and needs a manual restart.
+- If a connection drops briefly, the iPad still has 10 seconds to reconnect
+  without moving your windows.
+- Second screen can start on PCs where Windows PowerShell is missing from
+  the system search path.
+
+Install this update on the PC. Your current iPad app keeps working.
+
+## EternalMonitor v0.3.7
+
+Released December 18, 2026.
+
+Windows 0.3.7 works with the free iPad app on the App Store, including
+version 0.3.6. If you already have it, you can keep using it.
+
+### Control the stream from the Windows tray
+
+- Close the window and your iPad stays connected. Click the EternalMonitor
+  icon near the clock to reopen the window. If you don't see it, click
+  the up arrow first.
+- Right-click the icon to see which iPad is connected, switch between
+  **Mirror my screen** and **Second screen**, or restart the stream.
+  If Windows can't start the second screen, the menu tells you that
+  your iPad is mirroring.
+- **Stop** disconnects the iPad and leaves the app open. **Start** lets
+  it connect again. **Quit** exits the app.
+- Prefer to exit when you close the window? Turn off **Keep running in
+  the system tray** in Settings.
+
+### Connections and displays
+
+- PCs with several network adapters now reply from the address the
+  iPad contacted. This helps when Ethernet, Wi-Fi and a VPN are active
+  at the same time.
+- Picture quality recovers more reliably after a slow connection or a
+  switch between Wi-Fi and USB. Old stream workers can no longer stop
+  their replacements.
+- Setup removes extra copies of EternalMonitor's virtual display device.
+  The Windows app gives clearer advice when an NVIDIA driver needs an
+  update or the card can't encode video.
+- Windows keeps your paired iPads and other settings when it encounters
+  an option saved by a newer version that it doesn't recognize.
+- A discovery fix reduces unnecessary CPU use while waiting for an iPad.
+
+### iPad
+
+- The App Store build directs you to the App Store for updates.
+  The beta continues to use TestFlight.
+
+### Known issues
+
+- Second screen works best on Windows 11. On Windows 10, the virtual
+  display may fail to start. You can still mirror your PC.
+- If Windows is set to **PC screen only**, press Win+P and choose
+  **Extend** to use the iPad as a second screen.
+
+Thanks to Mankirat Singh for the tray controls and discovery fix (#314)
+and to Kivan12 for preserving pairing and settings (#315).
+
+## EternalMonitor v0.3.6
+
+Released November 25, 2026.
+Windows and iPad versions listed on the download page work together.
+Each 0.3.6 app works with the other app on 0.3.5, 0.3.4 and 0.3.3.
+
+### Second screen
+
+- Portrait for the second screen: Settings > Display > Orientation makes
+  it a tall screen, for a chat or a long page with the iPad held upright.
+  Mirroring a screen turned to Portrait in Windows now shows a picture
+  instead of none.
+
+### Diagnostics
+
+- Automatic diagnostics go to EternalMonitor's new support address.
+  Update both apps so we keep receiving reports when something goes wrong.
+- Routine log lines stay on your device. The apps send warnings, errors,
+  crash reports and a short summary of each session and connection
+  attempt. The privacy policy lists what is sent.
+
+### Known issues
+
+- If Windows has set the virtual display to **PC screen only**, Second
+  screen shows the PC's own screen. Press Win+P and choose **Extend** once.
+
+## EternalMonitor v0.3.5
+
+Released November 20, 2026.
+Windows and iPad versions listed on the download page work together.
+Each 0.3.5 app works with the other app on 0.3.4 and 0.3.3.
+
+This release fixes the problems reported with 0.3.4.
+
+### Problems you reported
+
+- Second screen can now start when Windows already shows the virtual
+  display beside your screen, instead of showing the PC's own screen.
+- On laptops, Second screen's background tasks can now run on battery.
+  Updating repairs them on existing installs.
+- With **Match the iPad's resolution** on, the Windows app's Settings >
+  Display has a Resolution choice for each iPad's second screen. Connect the
+  iPad to choose. A smaller size can make text larger and motion smoother.
+- When Windows starts EternalMonitor at sign-in, the window minimises
+  shortly after it opens. It stays open when it needs your attention.
+- If a Windows Firewall rule blocks EternalMonitor, the PC says so and can
+  remove it in one click. Setup removes a block left by a dismissed
+  firewall prompt. If Windows blocks all incoming connections, the PC says
+  how to let iPads in.
+- On Windows 10, when Second screen can't start, the PC says so and can
+  mirror your screen instead.
+- Screens with an odd width or height now stream.
+
+### On the iPad
+
+These need the 0.3.5 iPad app, and most also need the 0.3.5 PC app.
+
+- When a paired PC that didn't answer shows up on your network again, the
+  iPad connects by itself. It can also find a saved PC again when its
+  address on your network changes.
+- The iPad says when the PC is locked, restarting its stream, stopped for
+  good, out of date, or unable to capture from its graphics card.
+- The iPad says when Wi-Fi is off. If the PC couldn't reach Apple's USB
+  service during a recent session, it suggests checking Apple Devices on
+  the PC.
+- When both apps support it, the iPad draws the pointer apart from the
+  video, so it can move while the desktop is still.
+- On lossy Wi-Fi, the iPad keeps repairing a keyframe for longer, and asks
+  for a new one when a first picture never completes.
+- If no video arrives over Wi-Fi, the iPad can ask the PC for smaller
+  packets or try the PC's other address on your network.
+- When the PC sleeps, shuts down or signs out, the iPad is told at once
+  instead of waiting.
+- When a PC doesn't answer over Wi-Fi, the iPad's diagnostics record
+  whether it was seen at the address tried.
+
+### Reliability
+
+- If a hardware video encoder is slow to open, video starts on the
+  processor and switches over if the encoder opens in time.
+- Supported NVIDIA and Intel Quick Sync encoders change quality without
+  restarting.
+- PC audio comes back when another app lets go of the output.
+- Capture recovers after sleep, a lost display and repeated access loss.
+  Losing the window's graphics device no longer stops the window or the
+  stream.
+- If a graphics driver stalls the window at start, the app says so.
+- A still mirror can show its first picture before the desktop changes.
+- Second screen retries after unlock when locking the PC interrupted it,
+  and reads settings saved in another code page. On a laptop with two
+  graphics cards, if turning on the virtual display takes the laptop's own
+  panel away, the app keeps the virtual display on and asks you to restart.
+- The iPad's session stays up while the PC restarts its stream, for up to
+  20 seconds after the last frame.
+- Input from the iPad is handed to Windows off the PC's network loop, so it
+  can't hold the connection up.
+- On a laptop, the graphics card that encodes video can be woken when an
+  iPad looks for PCs, which can shorten the wait for the first picture.
+
+### Known issues
+
+- If Windows has set the virtual display to **PC screen only**, Second
+  screen shows the PC's own screen. Press Win+P and choose **Extend** once.
+
+## EternalMonitor v0.3.4
+
+Released November 3, 2026.
+Windows and iPad versions listed on the download page work together.
+Each 0.3.4 app works with the other app on 0.3.3.
+
+This release fixes the problems reported with 0.3.3.
+
+### Problems you reported
+
+- EternalMonitor no longer closes at start on PCs with AMD graphics, or
+  crashes on some with Intel graphics.
+- On laptops with two graphics cards and no picture, the PC spots the wrong
+  card and fixes it in one click. If the screen moves cards, the second
+  screen is retried.
+- Over USB on slower PCs, a big screen change lowers quality instead of
+  freezing the picture.
+- After a lost frame on Wi-Fi, the iPad keeps the last clear picture, not
+  smeared blocks or error -12909, and says **Restoring the picture…**.
+- If EternalMonitor can't start and a newer version is out, it offers the
+  download page. When an update doesn't finish, the PC says why.
+- If another program holds port 9876, the Stream page names it. Streaming
+  starts once it's free.
+- With the lid closed, the PC says **No display is on** and how to keep
+  streaming, and resumes when a screen is back.
+- If the PC's address belongs to a VPN or virtual adapter, it also shows its
+  home network address.
+
+### Settings
+
+- Both apps come in 11 languages, picked in setup or Settings. Messages and
+  diagnostics stay in English.
+- A new **Troubleshooting** section has the graphics card, window drawing,
+  video encoder and VPN packet size.
+- Pairing and input handling are stricter. **Listen on** in Troubleshooting
+  limits iPads to one network.
+
+### Reliability
+
+- On NVIDIA graphics, an iPad Pro's full-size second screen gets nearly
+  every frame with **Encoder input** on Automatic, up from about 91%.
+- If the second screen can't start, the PC mirrors and retries later, even
+  after a restart, or at once after a driver, Windows or app update.
+- A stuck graphics driver no longer freezes a session: video uses the
+  processor until it answers.
+- On a slow disk, falling back from the second screen no longer pauses the
+  stream.
+- If Wi-Fi briefly cuts the iPad off, the PC streams on for up to 10
+  seconds. When the PC ends a session, the iPad reconnects at once.
+- On Wi-Fi a still desktop flashes less, and short PC stalls end without an
+  extra freeze.
+- After a stall, Apple Pencil strokes no longer lose points.
+- If iPadOS blocks Local Network access, the iPad offers **Open Settings**
+  and says USB still works.
+- Pulling the USB cable no longer leaves a key or mouse button held down.
+- PC audio comes back after iPadOS resets its media services.
+- The pairing code goes once you type the sixth digit.
+- With the on-screen keyboard up, a hardware keyboard no longer drops keys.
+- After a stream restart, the iPad no longer shows an old frame.
+- A rare iPad crash when the picture closes is fixed.
+
+### Diagnostics and privacy
+
+- Diagnostics now remove your PC's, iPad's and audio devices' names, and
+  your Windows user name and folder. **Copy logs** and the iPad's Copy and
+  Export keep them.
+- If you share diagnostics, the iPad reports crashes, hangs and unexpected
+  exits: app and system details only.
+- Settings says whether sharing is on and when diagnostics were last sent.
+
+### Known issues
+
+- If your PC's screen stays black after installing or after Second screen,
+  press Win+P and choose **PC screen only**, or restart the PC.
+
+### What to test
+
+Over Wi-Fi far from the router, move windows on the PC: the picture should
+never smear and recover after **Restoring the picture…**. A busy PC may
+pause it briefly.
+
+Turn off EternalMonitor in iPad Settings > Privacy & Security > Local
+Network: the iPad should offer **Open Settings**, and USB should still
+connect.
+
+Keep **Automatically share diagnostics** on. If the app crashes or freezes,
+send us the **Support ID** from Settings > Support > Diagnostics with the
+time. Copy and Export should stay put while the status loads.
+
+## EternalMonitor v0.3.3
+
+Released October 27, 2026. Windows and iPad versions listed on the download page
+work together. Each 0.3.3 app still works with the other on 0.3.1 or 0.3.2.
+
+This release fixes **Second screen** on PCs where it didn't start, most often
+laptops with Intel and NVIDIA graphics. The iPad then said **Your PC answered,
+but no picture arrived**, and over USB the PC's screen blinked and Windows
+played its connect and disconnect sounds every few seconds until the cable was
+unplugged. Choosing **Mirror my screen** on the PC was the way around it.
+
+### What changed
+
+- The iPad shows the PC's main screen as soon as it connects, while the second
+  screen starts. Once Windows adds it, the PC switches to it; if it shows no
+  picture within 5 seconds, the iPad goes back to the mirror. Windows now gets
+  up to 30 seconds to add it, not 10; if it never does, the mirror stays. Either way the PC says the second screen
+  didn't start, and later connections mirror until you click **Try again**,
+  restart the stream or change the mode.
+- The PC turns the second screen on or off at most once every 10 seconds and
+  keeps it on for 10 seconds after the iPad leaves, so a quick reconnect reuses
+  it. The screen no longer blinks in a loop.
+- The PC tries to start the second screen on the graphics card that drives the
+  main screen. Before, the driver chose the card with the most memory, which on
+  Intel + NVIDIA laptops drives no screen. This should help those laptops; if
+  the second screen still doesn't start, **Mirror my screen** works. The driver
+  still chooses when two cards share a name, when the PC can't write the
+  driver's settings, or when another app installed the driver and chose a card.
+- With **Match the iPad's resolution** on, as it is by default, the second
+  screen starts at the iPad's resolution instead of a small, blurry 800×600.
+  When the driver doesn't offer that size, it uses the largest one that fits.
+- When the second screen doesn't appear, the PC's Stream page says why and what
+  to do: run Setup again, restart the PC, or choose Extend with Windows key + P.
+  Running Setup again repairs a display driver Setup installed whose device
+  was removed or stopped working.
+- The first picture arrives sooner on NVIDIA and Intel graphics, especially on
+  a still second screen. **Mirror my screen** no longer waits
+  for the second screen to turn off at startup.
+- After two attempts in a row where the PC answered but sent no picture, the
+  iPad stops reconnecting and says to choose **Mirror my screen** on the PC
+  (**Main display (mirror)** in 0.3.1). **Try again** starts over. This also
+  ends the blinking with PCs still on 0.3.1 or 0.3.2.
+- The iPad shows a **Support ID** in Settings > Diagnostics, with **Copy
+  Support ID**, and feedback emails include it. PC Settings says **Match the
+  iPad's resolution** applies the next time the second screen starts.
+- After a failed attempt, the support diagnostics and **Copy logs** hold a
+  display snapshot: why the second screen didn't start, and the graphics cards
+  and displays Windows reports. The snapshot leaves out the PC's name and the
+  user's name; the rest of the log still contains them. Diagnostics name
+  Windows 11 correctly.
+
+### What to test
+
+On a laptop with Intel and NVIDIA graphics, choose **Second screen** and connect
+the iPad over Wi-Fi, then over USB. The PC's screen should appear at once, then
+the second screen a few seconds later, at the iPad's resolution (or the largest
+size that fits) while **Match the iPad's resolution** is on. If the second
+screen doesn't come up, the iPad should keep the PC's screen with no blinking or
+connect sounds, and the PC should say why. Send the PC's **Copy logs** text with
+the time; it includes the PC's name.
+
+With the iPad on 0.3.3 and a PC on 0.3.2 whose second screen fails, the iPad
+should stop after two tries and say to choose **Mirror my screen**.
+
 ## EternalMonitor v0.3.2
 
 Released October 22, 2026. Install the Windows and iPad 0.3.2 updates together;

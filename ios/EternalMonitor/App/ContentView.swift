@@ -9,14 +9,16 @@ struct ContentView: View {
             case .disconnected, .connecting:
                 ConnectView()
             case .connected:
-                DisplayView()
+                if connectionManager.sessionTabletMode {
+                    TabletView()
+                } else {
+                    DisplayView()
+                }
             }
         }
+        .appLanguage()
         #if DEBUG
-        // UI tests only: an overlay takes no space, so nothing moves.
-        .overlay(alignment: .topLeading) {
-            if UITestHooks.enabled { SignalHistoryProbe() }
-        }
+        .overlay(alignment: .topLeading) { UITestProbe.Element() }
         #endif
     }
 }

@@ -1,13 +1,14 @@
 {
   "schema": 1,
   "windows": {
-    "version": "0.3.2",
-    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.2/EternalMonitor-Setup.exe",
-    "sha256": "0c55e07884405cc32a660c7c657e745adbbc9bc429837cd989c0c818625d54a9"
+    "version": "0.3.8",
+    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.8/EternalMonitor-Setup.exe",
+    "sha256": "2bbbfede96a2ab6bf83ce5b6a35d39b386089daa30e2e22094e3f63e4e13d10a",
+    "note": "Clicking Stop now removes the iPad's virtual monitor even when EternalMonitor stays open. Second screen also starts on PCs where PowerShell is missing from the search path."
   },
   "ipad": {
-    "version": "0.3.2",
-    "build": 316,
+    "version": "0.3.7",
+    "build": 1129,
     "testflight": "https://testflight.apple.com/join/ppc9QfXc"
   }
 }

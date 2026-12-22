@@ -3,8 +3,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use tracing::{debug, warn};
-use windows::Win32::Foundation::{ERROR_NOT_READY, POINT, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Foundation::{BOOL, ERROR_NOT_READY, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::UI::Controls::{
     CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
     POINTER_FEEDBACK_NONE, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
@@ -33,9 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
-use super::pen_contact::{pointer_flag, NotReadyRetry, Outcome, PointerFrame, PointerKind};
+use super::pen_contact::{
+    pointer_flag, NotReadyRetry, Outcome, PointerFrame, PointerKind, RefusalLog,
+};
 use super::pen_device::PenApi;
-use super::{CaptureGeometry, Injection, PenSample, VirtualScreen};
+use super::{CaptureGeometry, Injection, Monitors, PenSample, VirtualScreen};
 
 // Frames are built, and tested, without the SDK.
 const _: () = {
@@ -52,8 +54,9 @@ const _: () = {
 /// The Win32 calls behind the native pen device.
 #[derive(Debug, Default)]
 pub(crate) struct Win32Pen {
-    /// Error codes already logged, so a repeated refusal logs once.
-    warned: Vec<windows::core::HRESULT>,
+    /// Refusals by error code, so a repeated one logs at its 1st, 10th,
+    /// 100th... time.
+    warned: RefusalLog<windows::core::HRESULT>,
     retry: NotReadyRetry,
 }
 
@@ -78,6 +81,10 @@ impl PenApi for Win32Pen {
 
     fn screen(&self) -> VirtualScreen {
         virtual_screen()
+    }
+
+    fn now(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 
     fn inject(
@@ -142,7 +149,7 @@ impl Default for PenDevice {
     }
 }
 
-/// Where a frame was aimed, for the once-per-error warning.
+/// Where a frame was aimed, for the first warning of each error.
 #[derive(Clone, Copy)]
 struct FrameContext {
     screen: VirtualScreen,
@@ -154,7 +161,7 @@ fn inject_frame(
     frame: PenSample,
     from: PointerKind,
     context: FrameContext,
-    warned: &mut Vec<windows::core::HRESULT>,
+    warned: &mut RefusalLog<windows::core::HRESULT>,
     retry: &mut NotReadyRetry,
 ) -> Outcome {
     let screen = context.screen;
@@ -192,8 +199,8 @@ fn inject_frame(
         }
         Err(error) => error,
     };
-    if !warned.contains(&error.code()) {
-        warned.push(error.code());
+    let count = warned.note(error.code());
+    if count == Some(1) {
         // E_ACCESSDENIED: the secure desktop or an elevated window has focus;
         // SendInput is blocked there too, so there is no useful fallback.
         // Other codes point at the frame, its starting state or the geometry.
@@ -223,6 +230,14 @@ fn inject_frame(
             dpi_awareness = dpi_awareness(),
             "Windows rejected native pen input"
         );
+    } else if let Some(count) = count {
+        // Later refusals say how often, without the frame.
+        warn!(
+            %error,
+            hresult = format_args!("{:#010x}", error.code().0),
+            count,
+            "Windows keeps rejecting native pen input"
+        );
     }
     if error.code() == not_ready {
         Outcome::NotReady
@@ -242,6 +257,37 @@ pub fn virtual_screen() -> VirtualScreen {
             height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32,
         }
     }
+}
+
+/// [`super::monitors`], from the window manager's own list.
+pub(super) fn monitors() -> Monitors {
+    unsafe extern "system" fn add(
+        monitor: HMONITOR,
+        _: HDC,
+        rect: *mut RECT,
+        list: LPARAM,
+    ) -> BOOL {
+        // SAFETY: Windows passes a valid rectangle, and `list` is the
+        // `Monitors` below, which outlives this synchronous enumeration.
+        let (rect, list) = unsafe { (*rect, &mut *(list.0 as *mut Monitors)) };
+        list.0.push((
+            monitor.0 as isize,
+            [rect.left, rect.top, rect.right, rect.bottom],
+        ));
+        true.into()
+    }
+    let mut list = Monitors::default();
+    // A failed call leaves the list short, which reads as a change: input
+    // pauses until the next listing agrees.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add),
+            LPARAM(std::ptr::from_mut(&mut list) as isize),
+        )
+    };
+    list
 }
 
 fn keyboard_input(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {

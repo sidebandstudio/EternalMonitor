@@ -18,6 +18,8 @@ struct DiagnosticsView: View {
     @State private var preparing = false
     @State private var error: String?
     @State private var copied = false
+    @State private var supportIDCopied = false
+    private let supportID = DiagnosticsUpload.shared.installationID
     @AppStorage(DiagnosticsUpload.enabledKey) private var uploadEnabled = true
     @State private var uploadStatus = "Checking automatic upload"
 
@@ -25,12 +27,21 @@ struct DiagnosticsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Automatically share diagnostics", isOn: $uploadEnabled)
-                    .accessibilityIdentifier("diagnostics.automaticUpload")
-                    .onChange(of: uploadEnabled) { _, enabled in DiagnosticsUpload.shared.setEnabled(enabled) }
-                Text(uploadStatus).font(.footnote)
+                LabeledContent("Support ID") {
+                    Text(supportID)
+                        .font(.footnote.monospaced())
+                        .textSelection(.enabled)
+                }
+                .accessibilityIdentifier("diagnostics.supportID")
+                Button {
+                    UIPasteboard.general.string = supportID
+                    supportIDCopied = true
+                } label: {
+                    Label(supportIDCopied ? "Support ID copied" : "Copy Support ID", systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("diagnostics.copySupportID")
             } footer: {
-                Text("Device details, app errors and stream statistics are sent to EternalMonitor support while the app runs. Offline events retry automatically. Reports include PC names and network addresses. Screen content, audio and pairing credentials are excluded.")
+                Text("Include this ID when you write to us, so we can find the diagnostics this iPad shared.")
             }
             .listRowBackground(Theme.surfaceRaised)
 
@@ -62,7 +73,20 @@ struct DiagnosticsView: View {
                 .accessibilityIdentifier("diagnostics.copy")
                 if let error { Text("Could not export diagnostics: \(error)") }
             } footer: {
-                Text("Reports include local network addresses and PC names. Pairing codes and tokens are removed.")
+                Text("Reports include the name and address of the PC you connect to. Pairing codes and tokens are removed.")
+            }
+            .listRowBackground(Theme.surfaceRaised)
+
+            // Below the action rows: the status line grows from one line to
+            // several when it loads, and above them it moved Copy and Export
+            // down under a finger about to tap them.
+            Section {
+                Toggle("Automatically share diagnostics", isOn: $uploadEnabled)
+                    .accessibilityIdentifier("diagnostics.automaticUpload")
+                    .onChange(of: uploadEnabled) { _, enabled in DiagnosticsUpload.shared.setEnabled(enabled) }
+                Text(uploadStatus).font(.footnote)
+            } footer: {
+                Text("Device details, app errors and stream statistics are sent to EternalMonitor support while the app runs. Offline events retry automatically. Reports include the PC address you connect to. Screen content, audio and pairing credentials are excluded.")
             }
             .listRowBackground(Theme.surfaceRaised)
         }

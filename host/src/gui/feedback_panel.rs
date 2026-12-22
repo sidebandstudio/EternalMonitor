@@ -16,7 +16,7 @@ use tracing::info;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, CAPTURE_VIRTUAL_SENTINEL};
+use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
 use crate::transport::link::LinkId;
 
@@ -67,12 +67,16 @@ fn windows() -> Option<String> {
 
 /// What "Include app and PC details" adds. The iPad is described by its
 /// screen; its name, the PC's name and every address stay out.
-pub(super) fn details(second_screen: bool, client: &ClientSnapshot) -> feedback::Details {
+pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::Details {
     feedback::Details {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         windows: windows(),
         graphics: graphics().to_vec(),
-        second_screen,
+        mode: match mode {
+            ScreenMode::Mirror => "Mirror",
+            ScreenMode::Second => "Second screen",
+            ScreenMode::Tablet => "Graphics tablet",
+        },
         ipad: client.info.as_ref().map(|info| feedback::Ipad {
             usb: client
                 .peer
@@ -85,7 +89,15 @@ pub(super) fn details(second_screen: bool, client: &ClientSnapshot) -> feedback:
 
 impl AnalyzerApp {
     pub(super) fn open_feedback(&mut self) {
-        self.feedback = Some(Draft::default());
+        self.open_check_feedback(String::new());
+    }
+
+    /// Visible and editable before the user chooses to share anything.
+    pub(super) fn open_check_feedback(&mut self, message: String) {
+        self.feedback = Some(Draft {
+            message,
+            ..Draft::default()
+        });
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
@@ -133,10 +145,7 @@ impl AnalyzerApp {
         let Some(mut draft) = self.feedback.take() else {
             return;
         };
-        let details = details(
-            self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL,
-            client,
-        );
+        let details = details(self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))
@@ -184,6 +193,7 @@ impl AnalyzerApp {
                         let before = draft.kind;
                         widgets::segmented(
                             ui,
+                            "feedback-kind",
                             &mut draft.kind,
                             &[
                                 (Kind::Problem, Kind::Problem.label()),
@@ -213,7 +223,7 @@ impl AnalyzerApp {
                         }
                         widgets::paragraph(
                             ui,
-                            faint("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name and network addresses."),
+                            faint("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
                         );
                     });
                 ui.add_space(10.0);
@@ -413,6 +423,7 @@ fn open_email(ctx: &egui::Context, url: &str) {
 pub(super) fn sidebar_action(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    super::widgets::automation_id(&response, label);
     let hover =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);

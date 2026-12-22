@@ -168,7 +168,7 @@ import plistlib,sys
 print(plistlib.loads(open(sys.argv[1],'rb').read())['provisioningProfiles'][sys.argv[2]])
 PY
 )
-        ARCHIVE_ARGS+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "DUO_PROFILE_SPECIFIER=$PROFILE_UUID")
+        ARCHIVE_ARGS+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "ETERNAL_PROFILE_SPECIFIER=$PROFILE_UUID")
     else
         ARCHIVE_ARGS+=("${AUTH[@]}")
     fi

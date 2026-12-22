@@ -63,6 +63,7 @@
     </array>
     <key>DiagnosticsEndpoint</key><string>$(ETERNAL_DIAGNOSTICS_ENDPOINT)</string>
     <key>DiagnosticsIngestKey</key><string>$(ETERNAL_DIAGNOSTICS_INGEST_KEY)</string>
+    <key>EMDistribution</key><string>$(ETERNAL_DISTRIBUTION)</string>
     <key>NSCameraUsageDescription</key>
     <string>Scan the QR code shown in EternalMonitor on your PC to connect without typing its address.</string>
 </dict>

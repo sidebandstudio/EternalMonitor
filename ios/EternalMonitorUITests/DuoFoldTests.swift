@@ -4,7 +4,7 @@ import XCTest
 /// inner screen while open. Folding moves the running app between the two,
 /// so the picture, its bars and where a touch lands on the PC must follow
 /// every fold, in Fit and in Fill.
-final class DuoFoldTests: XCTestCase {
+final class DuoFoldTests: UITestCase {
     private enum Screen: String {
         case outer, inner
     }
@@ -23,6 +23,7 @@ final class DuoFoldTests: XCTestCase {
         // Every other test expects the folded, iPhone-sized screen.
         if EMHingeAvailable() { _ = EMSetHingeAngle(0, 5, nil) }
         _ = EMSkipSpringBoardAnimationWait(false, nil)
+        super.tearDown()
     }
 
     func testConnectAndPairOnBothScreens() throws {
@@ -34,8 +35,7 @@ final class DuoFoldTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
                                "-playPCaudio", "NO", "-pictureFit", "fit", "-lastHost", host[0], "-lastPort", host[1]]
-        app.launch()
-        defer { app.terminate() }
+        launchCleanly(app)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))
@@ -82,13 +82,12 @@ final class DuoFoldTests: XCTestCase {
         fold(to: 0)
         let app = XCUIApplication()
         // Touches go to the PC; a three-finger tap brings the HUD back.
-        // -EMUITest shows the app's own signal history to the test.
+        // -uiTestProbe shows the app's own signal history to the test.
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES",
-                               "-playPCaudio", "NO", "-pictureFit", "fit", "-EMUITest", "YES"]
+                               "-playPCaudio", "NO", "-pictureFit", "fit", "-uiTestProbe", "YES"]
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         let logStart = (try? Data(contentsOf: URL(fileURLWithPath: log)).count) ?? 0
-        app.launch()
-        defer { app.terminate() }
+        launchCleanly(app)
         XCTAssertTrue(app.buttons["display.disconnect"].waitForExistence(timeout: 15))
         let stream = try hostSession(app: app, log: log, after: logStart)
         waitUntil(app, isOn: .outer, stream: stream)
@@ -195,17 +194,21 @@ final class DuoFoldTests: XCTestCase {
     /// came back leaves its trace in the host's log even when the picture
     /// looks fine again: a second session, or the first one ending. A
     /// signal lost and regained within the session shows only in the app's
-    /// own history, which counts every loss, recovery, reconnect and connect.
+    /// own probe, which counts every loss, reconnect and connect.
     private struct Stream {
         let app: XCUIApplication
         let log: String
         let offset: Int
         let sessionID: String
-        let history: XCUIElement
     }
 
     /// One connect and nothing lost: the history a stream must keep.
-    private let cleanHistory = "connects=1 lost=0 recovered=0 reconnects=0"
+    private let cleanHistory = "connects=1 lost=0 reconnects=0"
+
+    private func history(_ app: XCUIApplication) -> String {
+        guard let probe = app.probe() else { return "no probe; was it launched with -uiTestProbe?" }
+        return "connects=\(probe.connects) lost=\(probe.signalLosses) reconnects=\(probe.reconnects)"
+    }
 
     private func hostSession(app: XCUIApplication, log: String, after offset: Int,
                              file: StaticString = #filePath, line: UInt = #line) throws -> Stream {
@@ -217,12 +220,8 @@ final class DuoFoldTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.25)
         } while Date() < deadline
         XCTAssertEqual(sessions.count, 1, "The host started sessions \(sessions) for one connect", file: file, line: line)
-        let history = app.descendants(matching: .any)["uitest.signalHistory"]
-        XCTAssertTrue(history.waitForExistence(timeout: 5), "The app shows no signal history; was it launched with -EMUITest?",
-                      file: file, line: line)
-        XCTAssertEqual(history.value as? String, cleanHistory, "The stream started unsteadily", file: file, line: line)
-        return Stream(app: app, log: log, offset: offset, sessionID: try XCTUnwrap(sessions.first, file: file, line: line),
-                      history: history)
+        XCTAssertEqual(history(app), cleanHistory, "The stream started unsteadily", file: file, line: line)
+        return Stream(app: app, log: log, offset: offset, sessionID: try XCTUnwrap(sessions.first, file: file, line: line))
     }
 
     /// Fails at once, without waiting for a recovery, if the app lost the
@@ -230,7 +229,7 @@ final class DuoFoldTests: XCTestCase {
     /// between two checks, shows a problem, is back on the connect screen,
     /// or the host saw a new HELLO or the session end.
     private func assertUnbroken(_ stream: Stream, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(stream.history.value as? String, cleanHistory, "\(step): the app's signal history changed",
+        XCTAssertEqual(history(stream.app), cleanHistory, "\(step): the app's signal history changed",
                        file: file, line: line)
         let broken = stream.app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] 'reconnecting' OR identifier IN %@",

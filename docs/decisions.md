@@ -119,11 +119,29 @@ registers two SYSTEM scheduled tasks (enable/disable) that the host
 triggers via `schtasks`, avoiding a per-toggle UAC prompt.
 
 - Enabled only while an iPad is connected. Disabled on exit, target change,
-  startup, panic, and on client loss (the v2 liveness signal finally made
-  idle teardown possible).
+  startup, panic, and 10 s after client loss (the v2 liveness signal finally
+  made idle teardown possible; the grace period lets a quick reconnect keep it).
+- The iPad mirrors the primary display while the virtual display starts, and
+  the stream restarts onto it once it attaches. That capture must deliver a
+  real image within 5 s; a display that fails to duplicate or only times out
+  goes back to the mirror and counts as a failed start. The 5 s run from the
+  switch, across any pipeline restart meanwhile. Capture never waits for the
+  driver: one worker thread makes every change, in order, and quitting stops
+  it before its final Disable. The iPad gives up 10 s after
+  the handshake without a frame, which a slow Enable task plus the attach wait
+  could exceed. With the mirror showing meanwhile, the display has 30 s to
+  attach after the Enable instead of 10 s. A start that fails is remembered
+  until the user clicks Try again, restarts the stream or changes the mode,
+  so reconnects mirror instead of toggling the driver again. The host changes the driver at most
+  once per 10 s on its own.
 - Before enabling, the host writes `vdd_settings.xml` so the virtual
   display offers the iPad's native landscape resolution and refresh. There
-  is an opt-out in Settings.
+  is an opt-out in Settings. The worker also names the main screen's
+  graphics card there just before each Enable, the driver's only way to pick
+  a card, and replaces only a name it may: on a driver Setup installed, an
+  empty or `default` one, or its own last one. A start that fails, and a
+  second screen that shows no picture, log a display snapshot while the
+  display is still on, with the card the driver rendered on.
 - A first-party signed display driver remains a long-term goal.
 
 ## Input relay
@@ -207,6 +225,64 @@ such frames then completed from late or repaired fragments. The iPad now
 requests a wide gap in several NACKs and asks for a keyframe only when a frame
 is dropped. Evidence: `EternalMonitor-Handoff/evidence/rc-hardware-20260924/`.
 
+### Repair a keyframe until it completes
+
+On WiFi with 4-22% loss, iPads held a frozen picture for 1-4 s and then
+reconnected. The PC answered every keyframe request at once, but each
+replacement keyframe arrived incomplete. A keyframe at 1080p is 80-300
+fragments, so at 10% loss one round of requests and repairs leaves some
+missing. The iPad asked again once, and dropped the keyframe at its 25 ms
+deadline because the small frames sent after it were already complete. Those
+frames need the keyframe, so the decoder held the picture and asked for
+another, which failed the same way.
+
+A keyframe now keeps its place while the frames after it complete. At its
+deadline it is held, like a frame with nothing behind it, until it completes,
+a newer keyframe completes, a second has passed, or the 32 frames the
+assembler holds are full. The hold only moves its deadline. The keyframe's
+requests follow one schedule: after its first retry it asks again every RTT +
+5 ms, sooner than which no repair can return, and only once something has
+arrived since its last request. The repair simulation
+(`proto/tests/wifi_repair_sim.rs`, 10% loss each way, 150-fragment keyframes
+at 60 fps) completed 148 of 390 keyframes before, with 35 freezes over a
+second and the longest 3.4 s. After, it completes 394 of 399, the longest
+freeze is 0.61 s, and no freeze lasts a second. The 1% loss rows also lost
+fewer frames.
+
+Delta frames keep the 25 ms rule and their single retry. Holding them too,
+for at most 100 ms, with every frame asking again, removed nearly every
+remaining drop in the simulation, but raised the p50 latency at 10% loss from
+6.6 to 10.7 ms. It would also undo the repair-window rules above, which were
+tuned on a physical iPad, so it waits for a device run.
+
+### Answer a loss after a recovery at once
+
+With keyframes repaired, the first run on real encoders under loss (NVENC and
+AMF, headless hosts with synthetic capture and the fake iPad, 1-10% loss and
+300 ms outages) put the longest recoveries somewhere else. The PC's IDR began
+to arrive 15-130 ms after a request (medians), AMF's reopen included. But at
+10% loss the next frame was often lost within half a second of a recovery
+landing. The iPad sends one keyframe request per 500 ms and the PC grants one
+per 500 ms, so that loss waited for the decoder's next try 600 ms later. Most
+recoveries over half a second began that way. Keyframe size was not the cause:
+a P-frame was 20-30 KB, an IDR 30-100 KB, sent within one frame interval.
+
+A loss after a recovery now gets its own IDR at once. When a keyframe has
+arrived since the iPad's last request, its next GapLoss request goes inside
+the 500 ms spacing, once per keyframe, without moving that spacing. The PC
+grants it inside its own window when the frame the request names is at or
+past the first keyframe the PC sent since its last grant, because then the
+iPad already had that recovery. That grant doesn't move the window either. A
+request that names an older frame, or none, as the decoder's requests do,
+waits as before, so one loss still gets one IDR. A PC that does this sets
+`HOSTCAP_KEYFRAME_PER_LOSS`, and the iPad asks early only such a PC. An older
+PC moves its window for any grant, so an early request it granted could push
+the iPad's next one out of its window.
+
+AMF still reopens for each forced keyframe, at most once per 500 ms, so on
+AMF the IDR for such a loss can still wait for that limit. The 300 ms outage
+rows, which end with one request after the outage, are unchanged.
+
 ### Use Apple's usbmuxd tunnel for USB
 
 Apple's installed device service handles the cable/trust relationship. EMLINK
@@ -268,6 +344,31 @@ Auto and BGRA remain opt-in because the required native BGRA gate did not
 pass on both GPUs. Private campaign evidence is in
 `EternalMonitor-Handoff/evidence/windows-colors-a0823cc/`.
 
+### Give NVIDIA's encoders BGRA by default
+
+NVIDIA's encoders take BGRA under Encoder input's new Automatic. With
+YUV420P input, the Windows host copied every captured frame and converted it
+with single-threaded swscale before NVENC. At an iPad Pro 12.9-inch's
+2732x2048 Second screen that took about 10 ms of each 16.7 ms frame on the
+development Mac, and about 9% of captured frames never reached the encoder
+on the reference PC. With BGRA, NVENC converts on the graphics card. NVIDIA
+BGRA already passed the 2026-09-23 comparison above. AMD, Quick Sync and x264
+keep YUV420P (NV12 on Quick Sync), because AMD's encoder takes no BGRA in the
+pinned SDK. A BGRA open that fails opens YUV420P at once. YUV420, Auto and
+BGRA stay available, and a picked one wins.
+
+Automatic applies to fresh settings and to a pick. Every earlier version saved
+yuv420 whether or not anyone picked it, so a saved yuv420 can't tell a
+default from a choice made to fix wrong colours. Working PCs keep today's
+behaviour, so settings from an earlier version keep the input they name, and
+Troubleshooting says Automatic is faster on NVIDIA. Automatic is saved as
+`yuv420` with `encoder_input_automatic`. After a downgrade, 0.3.2 and 0.3.3
+ignore the marker and stream their default YUV420, instead of resetting every
+setting or reading Auto, which gives BGRA to any encoder that advertises it,
+Quick Sync HEVC included, with no fallback. Their save drops the marker, so
+the PC stays on YUV420 after the next upgrade. A picked Auto is saved as plain
+`auto`.
+
 ### Gate streaming FPS on reference hardware, not hosted VMs
 
 GitHub's free three-vCPU macOS VM cannot run the software x264/x265 encoder and
@@ -286,6 +387,100 @@ secrets. Signed runs use a team API key and an optional temporary distribution
 keychain. Build numbers increase with workflow runs; tags must match the marketing
 version. External-group setup, Beta App Review and the public link remain manual
 App Store Connect steps. A dry archive is not an installable TestFlight build.
+
+## v0.3.4 decisions
+
+### Hold a silent client's session, and say goodbye when the host ends it
+
+A Wi-Fi uplink can stall for seconds while the downlink still works: the iPad
+keeps decoding, but the PC hears nothing from it. Ending the session 3 s into
+such a silence cut the picture of an iPad that was fine, and because the host
+said nothing, the iPad only reconnected once its own check gave up, about 8 s
+later.
+
+After 3 s of silence (`LIVENESS_TIMEOUT`), a client that had a picture now
+keeps its session and its stream: video, audio and heartbeats go on. Its held
+keys, mouse buttons and pen are released then, and another iPad may take the
+slot, as when the session ended. Anything from the client before 10 s
+(`HOLD_LIMIT`) carries the session on, with one IDR under the usual keyframe
+limit. At 10 s, or when another iPad takes the slot, the session ends with
+`end=liveness` and the host sends `BYE(error)`. Late packets of that session get
+it again, at most once a second for a minute. Every 0.3.x iPad reconnects at
+once on `error`, and ignores a BYE for a session id that isn't its own.
+
+- HELLO_ACK still advertises 3000 ms. Every iPad's own check of the PC runs on
+  it, so a larger value would slow down noticing a PC that is really gone.
+- A client that never counted a frame still ends at 3 s, so startup failures
+  keep their `no_video` diagnostics.
+- The second screen counts a held session as gone, so the virtual display still
+  goes 13 s after the iPad's last packet.
+- The stream goes on during the hold rather than pausing, because a pause would
+  freeze an iPad whose downlink is fine. For an iPad that is really gone, that
+  costs up to 7 s of video sent to nowhere.
+- Input that waited in a stalled uplink is dropped rather than landing seconds
+  late, perhaps in another window. Every 0.3.x iPad stamps input and pings with
+  one monotonic clock (`client_time_us`, `t1_us`). The session keeps the
+  smallest difference between host time and that stamp: the clocks' offset plus
+  the quickest trip, allowed to rise 1 ms a second so a slow iPad clock never
+  looks late. Input over 1 s (`INPUT_LATE`) past it is late. The relay drops it,
+  except a release of a key, button or Pencil contact the PC still holds, which
+  lands where the PC last saw it. A dropped press also drops its release, and a
+  Pencil stroke whose start was dropped is dropped to its end. Unstamped input
+  is never late.
+- Logs: `Client silent — holding the session` (WARN), `Client heard again —
+  session kept` (INFO, with `silent_ms`, `held_ms` and `heard`), and `Dropped
+  input that arrived late` (INFO, `late_input` and `max_late_ms`, a second after
+  a burst of late input ends). The expiry WARN adds `silent_ms`, `held_ms`,
+  `last_heard` and the session's `late_input`. The `session_summary` line is
+  unchanged.
+- With auto-reconnect off, an iPad whose session ends this way says the PC
+  ended the session, and its own summary says `end=goodbye`.
+
+Rejected: a longer liveness timeout, because held input and the device slot
+would wait for it too, and pausing the stream during the hold.
+
+## Browser viewer decisions
+
+### `str0m` for WebRTC, `hyper` for the page
+
+The host needs one direction of video and audio and two data channels.
+`str0m` is a plain value: no tasks, sockets or clock of its own. One task owns one
+browser, dropping it frees everything, and time comes from outside, as in the
+rest of the transport. It also packetizes H.264, answers NACKs and sends the
+playout delay hint, which the first version did by hand.
+
+Compared in December 2026, by crates added to `Cargo.lock` and by the size of a
+release binary that only answers an offer (0.6 MB without WebRTC):
+
+| | Crates | Size | |
+| --- | --- | --- | --- |
+| `webrtc` 0.17.4 and `axum` | 148 | 9.1 MB | The previous API, kept for fixes; tasks and callbacks |
+| `webrtc` 0.21.4 and `hyper` | 87 | not measured | A new API since 0.20 |
+| `str0m` 0.26 and `hyper` | 64 | 5.4 MB | Monthly releases |
+
+All are MIT or Apache-2.0. `str0m` uses `aws-lc-rs` on every platform, so the tests
+on a Mac run the cryptography Windows does. `hyper` alone serves the page: six
+files and one request need no framework, and its connection builder has the time
+limits.
+
+Rejected: staying on `webrtc`, where 0.21 would be as much of a rewrite.
+
+### A link in the process, not a loopback socket
+
+A browser's bridge could speak the UDP protocol to the host over 127.0.0.1. It
+would then look like an iPad at a local address, share the UDP path's pacing
+and jitter rules without a network behind it, and cut each picture up only to
+put it together again. `LinkId::Browser` is a third kind of link beside UDP and USB.
+The transport loop has one place that knows it: it hands the picture over whole.
+
+### Reports from the browser's own statistics
+
+RTCP receiver reports count a lost packet whether or not a repair brought it, and
+the library does not say when one came that shows nothing new. The page reads the
+browser's statistics instead, twice a second: packets received, lost and repaired.
+So the host learns of a stall, credits a repair only when the browser has it, and
+can tell where a new stream begins. A browser that does not count repairs gets no
+credit for them.
 
 ## Deferred
 

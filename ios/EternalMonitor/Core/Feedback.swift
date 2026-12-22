@@ -32,6 +32,11 @@ enum Feedback {
         var pcVersion: String?
         /// "USB" or "Wi-Fi" while connected.
         var connection: String?
+        /// The diagnostics upload ID, which finds this iPad's rows.
+        var supportID: String? = nil
+        var help: ConnectionHelp?
+        var attempts = 0
+        var attemptedTransport: String?
 
         @MainActor static func current(pcVersion: String?, connection: String?) -> Context {
             let info = Bundle.main.infoDictionary
@@ -41,7 +46,8 @@ enum Feedback {
                 systemVersion: UIDevice.current.systemVersion,
                 model: modelIdentifier(),
                 pcVersion: pcVersion,
-                connection: connection
+                connection: connection,
+                supportID: DiagnosticsUpload.shared.installationID
             )
         }
 
@@ -69,21 +75,29 @@ enum Feedback {
 
     /// "EternalMonitor 0.3.2 (7) for iPad: Problem", so the studio can sort mail.
     static func subject(_ kind: Kind, _ context: Context) -> String {
-        "EternalMonitor \(context.appVersion) (\(context.build)) for \(context.device): \(kind.label)"
+        let base = "EternalMonitor \(context.appVersion) (\(context.build)) for \(context.device): \(kind.label)"
+        guard case .problem = kind, let help = context.help else { return base }
+        return base + " [" + help.rawValue + "]"
     }
 
     /// Said first in Mail whenever the Diagnostics report is attached, since
-    /// the report can name the PC and iPad.
+    /// the report can hold the PC's name and address.
     static let attachmentNotice = "We attached a diagnostics report to help us look into it. "
-        + "It can include your PC's and \(DeviceNoun.current)'s names and local network addresses. "
+        + "It can include your PC's name and local network address. "
         + "Remove it before sending if you'd rather not share it."
 
     /// Room to write, then the details in short lines. With the Diagnostics
     /// report attached, the email says so first.
     static func body(_ kind: Kind, _ context: Context, attachesDiagnostics: Bool = false) -> String {
         var lines: [String] = []
+        if let supportID = context.supportID {
+            lines.append("Support ID: \(supportID)")
+        }
         if case .problem(let title) = kind {
             lines.append("Problem: \(title)")
+            if let help = context.help { lines.append("Evidence: \(help.evidence)") }
+            if let transport = context.attemptedTransport { lines.append("Last attempt: \(transport)") }
+            if context.attempts > 0 { lines.append("Attempts: \(context.attempts)") }
         }
         lines.append("App: EternalMonitor \(context.appVersion) (\(context.build)) for \(context.device)")
         lines.append("\(context.device == "iPhone" ? "iOS" : "iPadOS"): \(context.systemVersion)")
@@ -145,6 +159,40 @@ struct FeedbackAsk {
     }
 }
 
+/// The GitHub star card on the Connect screen, like the PC app's. It shows
+/// after a session of five minutes or more, never while streaming and
+/// never next to the feedback ask or the update banner. A tap opens the
+/// repository and turns it into a thank-you, which stays until closed;
+/// closing retires it for good.
+struct StarAsk {
+    static let tappedKey = "starCardTapped"
+    static let closedKey = "starCardClosed"
+
+    private(set) var tapped: Bool
+    private(set) var closed: Bool
+
+    init(defaults: UserDefaults = .standard) {
+        tapped = defaults.bool(forKey: Self.tappedKey)
+        closed = defaults.bool(forKey: Self.closedKey)
+    }
+
+    /// `ask` counts the long sessions, and wins while it is due. So does
+    /// the update banner.
+    func shown(_ ask: FeedbackAsk, streaming: Bool, updateBanner: Bool) -> Bool {
+        !closed && !streaming && !updateBanner && ask.longSessions >= 1 && !ask.due(streaming: streaming)
+    }
+
+    mutating func tap(defaults: UserDefaults = .standard) {
+        tapped = true
+        defaults.set(true, forKey: Self.tappedKey)
+    }
+
+    mutating func close(defaults: UserDefaults = .standard) {
+        closed = true
+        defaults.set(true, forKey: Self.closedKey)
+    }
+}
+
 /// EternalMonitor versions PCs announce over Bonjour, by address and name.
 @MainActor
 enum PCVersions {
@@ -159,6 +207,13 @@ enum PCVersions {
     static func version(address: String?, name: String?) -> String? {
         address.flatMap { byKey[$0] } ?? name.flatMap { byKey[$0] }
     }
+
+    #if DEBUG
+    static func forget(name: String, address: String?) {
+        byKey[name] = nil
+        if let address { byKey[address] = nil }
+    }
+    #endif
 
     /// The `version` entry of a Bonjour TXT record.
     nonisolated static func version(fromTXT data: Data?) -> String? {

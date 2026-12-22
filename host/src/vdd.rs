@@ -32,7 +32,7 @@ pub enum VddTaskHealth {
 /// After a task times out, requests fall back to mirroring at once for this
 /// long instead of each one waiting out the same hung task again.
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
-const STUCK_COOLDOWN: Duration = Duration::from_secs(60);
+pub(crate) const STUCK_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// Why a driver task is requested. The gate throttles the pipeline's own
 /// attempts; cleanup (at startup, at quit and after a panic) always tries
@@ -58,19 +58,57 @@ enum Gate {
 enum TaskOutcome {
     Done,
     TimedOut,
+    Queued,
     Missing,
-    Failed,
+    /// The requested registration was missing before Task Scheduler's Run.
+    MissingBeforeRun,
+    /// This request was refused before launch, or the Disable task
+    /// finished and reported an error. It cannot turn the display off later.
+    Rejected,
+    /// With the device state the Enable task found, when it said.
+    Failed(Option<crate::vdd_device::DeviceState>),
 }
+
+/// What a failed Enable can tell about the device: the state the task
+/// found, or why there is none.
+pub(crate) type EnableReport = Result<crate::vdd_device::DeviceState, &'static str>;
 
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
 impl TaskOutcome {
+    /// For an Enable task that ran and did not succeed.
+    fn report(self) -> EnableReport {
+        match self {
+            Self::Failed(Some(state)) => Ok(state),
+            Self::Rejected | Self::Failed(None) => Err("display task failed"),
+            Self::TimedOut => Err("display task timed out"),
+            Self::Queued => Err("display task queued"),
+            Self::Missing | Self::MissingBeforeRun => Err("display tasks missing"),
+            Self::Done => Err("display task finished"),
+        }
+    }
+
+    fn from_failure(task: &str, code: Option<i32>, stderr: &str) -> Self {
+        match (task, code) {
+            // vdd_task.ps1 found the task disabled or idle after a failure.
+            // On Enable keep the device-specific failure from stderr.
+            (TASK_DISABLE, Some(2)) => Self::Rejected,
+            // A missing result *after* Run can have the same HRESULT.
+            (_, Some(3)) => Self::MissingBeforeRun,
+            _ => Self::from_stderr(stderr),
+        }
+    }
+
     fn from_stderr(stderr: &str) -> Self {
         if stderr.contains("timed out") {
-            Self::TimedOut
+            if stderr.trim_end().ends_with(" (queued)") {
+                Self::Queued
+            } else {
+                Self::TimedOut
+            }
         } else if stderr.contains("0x80070002") {
             Self::Missing
         } else {
-            Self::Failed
+            Self::Failed(crate::vdd_device::from_task_stderr(stderr))
         }
     }
 }
@@ -138,7 +176,12 @@ impl TaskGate {
 
     fn after(&mut self, enabled: bool, outcome: TaskOutcome, now: Instant) {
         self.known_enabled = None;
-        if enabled && outcome != TaskOutcome::Missing {
+        if enabled
+            && !matches!(
+                outcome,
+                TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
+            )
+        {
             self.enable_ran = true;
         }
         if !enabled && outcome == TaskOutcome::Done {
@@ -150,12 +193,14 @@ impl TaskGate {
                 self.health = VddTaskHealth::Ok;
                 self.stuck = None;
             }
-            TaskOutcome::TimedOut => {
+            TaskOutcome::TimedOut | TaskOutcome::Queued => {
                 self.health = VddTaskHealth::NotResponding;
                 self.stuck = Some((now, enabled));
             }
-            TaskOutcome::Missing => self.health = VddTaskHealth::TasksMissing,
-            TaskOutcome::Failed => {}
+            TaskOutcome::Missing | TaskOutcome::MissingBeforeRun => {
+                self.health = VddTaskHealth::TasksMissing
+            }
+            TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
         }
     }
 }
@@ -178,6 +223,10 @@ pub fn recheck_tasks() {
 struct DriverTasks {
     serial: parking_lot::Mutex<()>,
     gate: parking_lot::Mutex<TaskGate>,
+    /// Disables running or waiting for their turn. A pipeline's own Disable
+    /// does not queue behind one. The display worker keeps the cleanup
+    /// pending without delaying the Mirror stream's first frame.
+    disabling: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
@@ -186,6 +235,7 @@ impl DriverTasks {
         Self {
             serial: parking_lot::Mutex::new(()),
             gate: parking_lot::Mutex::new(TaskGate::new()),
+            disabling: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -193,34 +243,119 @@ impl DriverTasks {
         self.gate.lock().health
     }
 
+    /// The Disable at startup and at quit: on its own turn, no task runs
+    /// when this host has nothing recorded (the state is unknown, and no
+    /// Enable ran since the last completed Disable) and `already_off` then
+    /// says the display is off. The skip records nothing, so the state stays
+    /// unknown and the next Disable decides afresh. After an Enable, even
+    /// one that timed out and may still be running, the Disable always runs.
+    fn disable_unless_off(
+        &self,
+        on_turn: impl FnOnce(),
+        already_off: impl FnOnce() -> bool,
+        run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
+    ) -> bool {
+        let skip = || {
+            let idle = {
+                let gate = self.gate.lock();
+                gate.known_enabled.is_none() && !gate.enable_ran
+            };
+            idle && already_off()
+        };
+        self.set_enabled_unless(false, Purpose::Cleanup, || {}, on_turn, skip, run)
+            .is_ok()
+    }
+
+    #[cfg(test)]
     fn set_enabled(
         &self,
         enabled: bool,
         purpose: Purpose,
-        mut progress: impl FnMut(),
+        progress: impl FnMut(),
         run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
     ) -> bool {
+        self.set_enabled_on_turn(enabled, purpose, progress, || {}, run)
+            .is_ok()
+    }
+
+    /// As `set_enabled`, calling `on_turn` once this request holds the turn:
+    /// every request made after that queues behind it.
+    fn set_enabled_on_turn(
+        &self,
+        enabled: bool,
+        purpose: Purpose,
+        progress: impl FnMut(),
+        on_turn: impl FnOnce(),
+        run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
+    ) -> Result<(), TaskFailure> {
+        self.set_enabled_unless(enabled, purpose, progress, on_turn, || false, run)
+    }
+
+    /// As `set_enabled_on_turn`, succeeding without running or recording
+    /// anything when `skip`, asked on the turn, says so.
+    fn set_enabled_unless(
+        &self,
+        enabled: bool,
+        purpose: Purpose,
+        mut progress: impl FnMut(),
+        on_turn: impl FnOnce(),
+        skip: impl FnOnce() -> bool,
+        run: impl FnOnce(bool, &mut dyn FnMut()) -> TaskOutcome,
+    ) -> Result<(), TaskFailure> {
+        use std::sync::atomic::Ordering::SeqCst;
+        struct Pending<'a>(Option<&'a std::sync::atomic::AtomicUsize>);
+        impl Drop for Pending<'_> {
+            fn drop(&mut self) {
+                if let Some(count) = self.0 {
+                    count.fetch_sub(1, SeqCst);
+                }
+            }
+        }
+        if !enabled {
+            if purpose == Purpose::Attempt && self.disabling.load(SeqCst) > 0 {
+                tracing::debug!("A Disable is already pending; not waiting for it");
+                // The other request can still fail. Only a confirmed
+                // Disable lets the caller forget the display.
+                return Err(TaskFailure::Unknown);
+            }
+            self.disabling.fetch_add(1, SeqCst);
+        }
+        let _pending = Pending((!enabled).then_some(&self.disabling));
         let _serial = loop {
             if let Some(guard) = self.serial.try_lock_for(Duration::from_millis(50)) {
                 break guard;
             }
             progress();
         };
-        // The gate guard ends with this statement. Logging below reads the
-        // health through the same mutex, which deadlocked when the guard
-        // lived through the whole match.
-        let decision = self.gate.lock().before(enabled, purpose, Instant::now());
+        on_turn();
+        if skip() {
+            return Ok(());
+        }
+        let (decision, health) = {
+            let gate = self.gate.lock();
+            (gate.before(enabled, purpose, Instant::now()), gate.health)
+        };
         match decision {
-            Gate::AlreadyDone => return true,
+            Gate::AlreadyDone => return Ok(()),
             Gate::Refuse => {
-                tracing::debug!(enabled, health = ?self.health(), "Skipping VDD task");
-                return false;
+                tracing::debug!(enabled, ?health, "Skipping VDD task");
+                // A retry skipped for a missing registration didn't launch.
+                // A cooldown can still have work pending in Task Scheduler.
+                return Err(if health == VddTaskHealth::TasksMissing {
+                    TaskFailure::Rejected
+                } else {
+                    TaskFailure::Unknown
+                });
             }
             Gate::Run => {}
         }
         let outcome = run(enabled, &mut progress);
         self.gate.lock().after(enabled, outcome, Instant::now());
-        outcome == TaskOutcome::Done
+        match outcome {
+            TaskOutcome::Done => Ok(()),
+            TaskOutcome::Rejected | TaskOutcome::MissingBeforeRun => Err(TaskFailure::Rejected),
+            _ => Err(TaskFailure::Unknown),
+        }
     }
 }
 
@@ -228,12 +363,53 @@ impl DriverTasks {
 pub const TASK_ENABLE: &str = "EternalMonitor VDD Enable";
 pub const TASK_DISABLE: &str = "EternalMonitor VDD Disable";
 
+// Windows PowerShell can be installed and usable even when its directory is
+// missing from PATH. Use the same system copy as Setup and the scheduled tasks.
+#[cfg(windows)]
+fn task_command(script: &str) -> std::io::Result<Command> {
+    use std::ffi::OsString;
+    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
+    use std::path::PathBuf;
+    use windows::Win32::Foundation::MAX_PATH;
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut system = [0; MAX_PATH as usize];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+    if len == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if len >= system.len() {
+        return Err(std::io::Error::other(
+            "Windows system directory path is too long",
+        ));
+    }
+    let system = PathBuf::from(OsString::from_wide(&system[..len]));
+    let mut command = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok(command)
+}
+
 /// Trigger a pre-registered scheduled task by name. Returns true on success. Missing tasks
 /// (e.g. a build installed without the VDD feature) just log a warning and return false —
 /// the caller falls back to the primary display.
 #[cfg(windows)]
 fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
-    use std::os::windows::process::CommandExt;
+    #[cfg(debug_assertions)]
+    if let Some(outcome) = simulated_enable_failure(task) {
+        warn!(task, ?outcome, "Simulating a failed VDD task");
+        return outcome;
+    }
     let started = Instant::now();
     // An Enable that timed out here can still be running in Task Scheduler;
     // each direction waits for the other first, so the last request wins.
@@ -248,28 +424,19 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
         task,
         other
     );
-    let mut command = Command::new("powershell.exe");
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(0x0800_0000)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
+    let mut child = match task_command(&script).and_then(|mut command| command.spawn()) {
         Ok(child) => child,
         Err(error) => {
-            warn!(task, %error, "Failed to invoke the VDD task");
-            return TaskOutcome::Failed;
+            warn!(task, %error, "Failed to start Windows PowerShell for the VDD task");
+            return TaskOutcome::Rejected;
         }
     };
-    // vdd_task.ps1 waits up to 10 s for an earlier instance and 15 s for its own.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let call = if task == TASK_ENABLE {
+        crate::stall::Call::VddEnable
+    } else {
+        crate::stall::Call::VddDisable
+    };
+    let deadline = Instant::now() + call.limits().limit;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -278,13 +445,18 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
                 std::thread::sleep(Duration::from_millis(50));
             }
             result => {
-                warn!(task, ?result, "VDD task runner failed or timed out");
+                if let Err(error) = result {
+                    warn!(task, %error, "VDD task runner failed");
+                } else {
+                    crate::stall::log_timed_out(call, call.limits(), started.elapsed());
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return TaskOutcome::TimedOut;
             }
         }
     }
+    crate::stall::note_finished(call, call.limits(), started.elapsed());
 
     match child.wait_with_output() {
         Ok(out) if out.status.success() => {
@@ -305,46 +477,278 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
                 stdout = %String::from_utf8_lossy(&out.stdout).trim_end(),
                 "VDD scheduled task failed"
             );
-            TaskOutcome::from_stderr(&stderr)
+            TaskOutcome::from_failure(task, out.status.code(), &stderr)
         }
         Err(error) => {
             warn!(task, error = %error, "Failed to read the VDD task result");
-            TaskOutcome::Failed
+            TaskOutcome::Failed(None)
         }
+    }
+}
+
+/// Debug builds only, to check the failure paths on a PC whose tasks work:
+/// `ETERNAL_SIMULATE_ENABLE_FAILURE=missing|timeout|failed` makes the Enable
+/// task report that without running.
+#[cfg(all(windows, debug_assertions))]
+fn simulated_enable_failure(task: &str) -> Option<TaskOutcome> {
+    if task != TASK_ENABLE {
+        return None;
+    }
+    match std::env::var("ETERNAL_SIMULATE_ENABLE_FAILURE")
+        .ok()?
+        .as_str()
+    {
+        "missing" => Some(TaskOutcome::Missing),
+        "timeout" => Some(TaskOutcome::TimedOut),
+        "failed" => Some(TaskOutcome::Failed(None)),
+        _ => None,
     }
 }
 
 /// Complete one installer-owned driver action while capture reports startup progress.
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 pub(crate) fn set_enabled(enabled: bool, progress: impl FnMut()) -> bool {
-    request(enabled, Purpose::Attempt, progress)
+    request(enabled, Purpose::Attempt, progress, &mut None)
 }
 
-fn request(enabled: bool, purpose: Purpose, progress: impl FnMut()) -> bool {
+/// Whether a failed request can still change the Windows desktop.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskFailure {
+    /// No outstanding work from this request. Recheck the display itself.
+    Rejected,
+    /// Timed out, pending, or no reliable result.
+    Unknown,
+}
+
+#[cfg(windows)]
+pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
+    TASKS.set_enabled_on_turn(
+        false,
+        Purpose::Attempt,
+        || {},
+        || {},
+        |enabled, progress| run_on_turn(enabled, Purpose::Attempt, progress),
+    )
+}
+
+/// Why an Enable the gate did not run failed.
+#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
+fn refused(health: VddTaskHealth) -> EnableReport {
+    Err(match health {
+        VddTaskHealth::TasksMissing => "display tasks missing",
+        VddTaskHealth::NotResponding => "display task not responding",
+        VddTaskHealth::Ok => "display task not run",
+    })
+}
+
+/// Task Scheduler can finish these after the host stopped waiting. A
+/// request refused during the cooldown did not start another task.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn enable_may_finish(report: EnableReport) -> bool {
+    report == TaskOutcome::TimedOut.report() || report == TaskOutcome::Queued.report()
+}
+
+/// Why an Enable failed, for its log line's `reason=`: `task_missing` (the
+/// installer's tasks are gone), `task_failed` (the task ran and failed; the
+/// device state it found, when it said, is in the report), `task_queued` (the
+/// wrapper timed out with an instance still queued), `timeout` (any other
+/// timeout or cooldown), or `other`.
+#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
+pub(crate) fn enable_failure_reason(report: EnableReport) -> &'static str {
+    match report {
+        Ok(_) | Err("display task failed") => "task_failed",
+        Err("display tasks missing") => "task_missing",
+        Err("display task queued") => "task_queued",
+        Err("display task timed out" | "display task not responding") => "timeout",
+        Err(_) => "other",
+    }
+}
+
+/// Turn the virtual display on. On failure, what the Enable task found
+/// wrong with the device, or why it could not say.
+#[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
+pub(crate) fn enable(progress: impl FnMut()) -> Result<(), EnableReport> {
+    let mut ran = None;
+    if request(true, Purpose::Attempt, progress, &mut ran) {
+        Ok(())
+    } else {
+        Err(ran.map_or_else(|| refused(task_health()), TaskOutcome::report))
+    }
+}
+
+fn request(
+    enabled: bool,
+    purpose: Purpose,
+    progress: impl FnMut(),
+    ran: &mut Option<TaskOutcome>,
+) -> bool {
+    request_on_turn(enabled, purpose, progress, || {}, ran)
+}
+
+fn request_on_turn(
+    enabled: bool,
+    purpose: Purpose,
+    progress: impl FnMut(),
+    on_turn: impl FnOnce(),
+    ran: &mut Option<TaskOutcome>,
+) -> bool {
     #[cfg(windows)]
     {
-        TASKS.set_enabled(enabled, purpose, progress, |enabled, progress| {
-            let mut outcome = TaskOutcome::Failed;
-            crate::startup::display::change(enabled, progress, |progress| {
-                outcome = run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress);
-                outcome == TaskOutcome::Done
-            });
-            outcome
-        })
+        TASKS
+            .set_enabled_on_turn(enabled, purpose, progress, on_turn, |enabled, progress| {
+                let outcome = run_on_turn(enabled, purpose, progress);
+                *ran = Some(outcome);
+                outcome
+            })
+            .is_ok()
     }
     #[cfg(not(windows))]
     {
-        let _ = (enabled, purpose, progress);
+        let _ = (enabled, purpose, progress, ran);
+        on_turn();
         false
     }
+}
+
+/// Run the driver task for `enabled`, once the gate let a request run.
+#[cfg(windows)]
+fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> TaskOutcome {
+    let mut outcome = TaskOutcome::Failed(None);
+    // Read here, after the gate decided and before the task runs.
+    let display_off = TASKS.gate.lock().known_enabled == Some(false);
+    crate::startup::display::change(enabled, progress, |progress| {
+        let change = crate::display_guard::Change {
+            enabled,
+            owner: crate::startup::ProcessId::current(),
+            log: log_screens,
+            display_off,
+            // Start-up, quit and panics: nothing streams it after.
+            cleanup: !enabled && purpose == Purpose::Cleanup,
+        };
+        outcome = crate::display_guard::around(
+            change,
+            || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
+            |outcome| *outcome == TaskOutcome::Done,
+            // Left on: the next turn off tries again.
+            || TaskOutcome::Rejected,
+        );
+        outcome == TaskOutcome::Done
+    });
+    outcome
+}
+
+/// `run_on_turn` for the Disable at startup, at quit and in a panic.
+#[cfg(windows)]
+fn run_cleanup(enabled: bool, progress: &mut dyn FnMut()) -> TaskOutcome {
+    run_on_turn(enabled, Purpose::Cleanup, progress)
 }
 
 /// Disable the virtual display device (best effort — failures are non-fatal).
 /// For startup, quit and panics: a hung or refused earlier task does not stop
 /// it, and it waits for an Enable still running, within the task's bounds.
-/// True when the display is known to be off.
+/// A host that never turned the display on runs no task when Windows reports
+/// it disabled, so an idle quit doesn't wait on Task Scheduler. True when the
+/// display is known or read to be off.
 pub fn disable() -> bool {
-    request(false, Purpose::Cleanup, || {})
+    #[cfg(windows)]
+    {
+        TASKS.disable_unless_off(|| {}, device_off, run_cleanup)
+    }
+    #[cfg(not(windows))]
+    {
+        request(false, Purpose::Cleanup, || {}, &mut None)
+    }
+}
+
+/// `disable` at startup, without holding up the first frame: the Disable
+/// runs on its own thread, and this returns once it holds the turn, so
+/// every later request (an Enable, the quit's Disable) still runs after it.
+/// A hung task no longer keeps a Mirror stream black for up to 30 s.
+///
+/// A display Windows already reports disabled, as at almost every start,
+/// runs no task, and its state stays unknown. That Disable was the task that
+/// hung most often in the field, and every later request waited behind it
+/// and failed.
+pub fn disable_in_background() {
+    let (held, turn) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("vdd-startup-off".into())
+        .spawn(move || {
+            let on_turn = move || {
+                let _ = held.send(());
+            };
+            #[cfg(windows)]
+            TASKS.disable_unless_off(on_turn, device_off, run_cleanup);
+            #[cfg(not(windows))]
+            request_on_turn(false, Purpose::Cleanup, || {}, on_turn, &mut None);
+        });
+    match spawned {
+        Ok(_) => {
+            let _ = turn.recv();
+        }
+        Err(_) => {
+            disable();
+        }
+    }
+}
+
+/// How long the Disable at startup, at quit or in a panic waits for
+/// Configuration Manager's read of the device before it runs the task.
+#[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
+const DEVICE_READ_LIMIT: Duration = Duration::from_secs(2);
+
+/// Whether Configuration Manager reads the device disabled, or confirms
+/// there is none, said in the log.
+#[cfg(windows)]
+fn device_off() -> bool {
+    off_within(crate::vdd_device::query_confirmed, DEVICE_READ_LIMIT)
+}
+
+/// Whether `query`, run on its own thread, reads the device disabled, or
+/// confirms there is no device (`Missing`), within `limit`. A read that isn't
+/// certain (`None`), doesn't answer in time, or whose thread can't start
+/// counts as not disabled, so the Disable task runs under its own limit; a
+/// late answer is dropped.
+#[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
+fn off_within(
+    query: impl FnOnce() -> Option<crate::vdd_device::DeviceState> + Send + 'static,
+    limit: Duration,
+) -> bool {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("vdd-device-read".into())
+        .spawn(move || {
+            let _ = answer.send(query());
+        });
+    match spawned.ok().map(|_| answered.recv_timeout(limit)) {
+        Some(Ok(Some(crate::vdd_device::DeviceState::Missing))) => {
+            tracing::info!("No virtual display device — not running the Disable task");
+            true
+        }
+        Some(Ok(Some(device))) => {
+            let off = reports_disabled(device);
+            if off {
+                tracing::info!("Virtual display already off — not running the Disable task");
+            }
+            off
+        }
+        Some(Ok(None)) => false,
+        _ => {
+            tracing::warn!(
+                limit_ms = limit.as_millis() as u64,
+                "Could not read the virtual display's state in time — running the Disable task"
+            );
+            false
+        }
+    }
+}
+
+/// Whether the device reads disabled (problem 22): a Disable has nothing to
+/// turn off.
+#[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
+fn reports_disabled(device: crate::vdd_device::DeviceState) -> bool {
+    device == crate::vdd_device::DeviceState::Problem(22)
 }
 
 /// Disable the virtual display after `host` ended abnormally, if it owned the
@@ -357,13 +761,50 @@ pub(crate) fn disable_for_ended(
     crate::startup::display::disable_for_ended(
         host,
         || crate::startup::display::other_host(host, reporters),
-        || run_task(TASK_DISABLE, &mut || {}) == TaskOutcome::Done,
+        || {
+            // The host's layout from before its turn on, which it kept on disk.
+            let change = crate::display_guard::Change {
+                enabled: false,
+                owner: host,
+                log: crate::startup::reporter_log,
+                // Only for a turn on.
+                display_off: false,
+                // The host ended.
+                cleanup: true,
+            };
+            crate::display_guard::around(
+                change,
+                || run_task(TASK_DISABLE, &mut || {}),
+                |outcome| *outcome == TaskOutcome::Done,
+                || TaskOutcome::Failed(None),
+            ) == TaskOutcome::Done
+        },
     )
+}
+
+/// The display guard's lines in this host's log.
+#[cfg(windows)]
+fn log_screens(warn: bool, text: &str) {
+    if warn {
+        warn!("{text}");
+    } else {
+        info!("{text}");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn task_runner_uses_system_powershell_without_path() {
+        let mut command = task_command("exit 0").unwrap();
+        let program = std::path::Path::new(command.get_program());
+        assert!(program.is_absolute());
+        assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
+        assert!(command.env_remove("PATH").status().unwrap().success());
+    }
 
     #[test]
     fn a_device_already_off_is_not_disabled_again() {
@@ -377,6 +818,263 @@ mod tests {
         gate.after(true, TaskOutcome::Done, now);
         assert_eq!(gate.before(true, Purpose::Attempt, now), Gate::AlreadyDone);
         assert_eq!(gate.before(false, Purpose::Attempt, now), Gate::Run);
+    }
+
+    #[test]
+    fn a_display_windows_reports_disabled_at_startup_runs_no_disable_task() {
+        use crate::vdd_device::DeviceState;
+        use std::cell::Cell;
+        let tasks = DriverTasks::new();
+        let off = || reports_disabled(DeviceState::Problem(22));
+        assert!(tasks.disable_unless_off(
+            || {},
+            off,
+            |_, _| { panic!("ran the Disable task for a display that is off") }
+        ));
+        // Nothing is recorded: the state stays unknown.
+        {
+            let gate = tasks.gate.lock();
+            assert_eq!(gate.known_enabled, None);
+            assert!(!gate.enable_ran);
+            assert_eq!(gate.health, VddTaskHealth::Ok);
+        }
+        // An unknown state never holds up an Enable: it runs at once, and
+        // the Disable after it runs too.
+        let ran = Cell::new(Vec::new());
+        let run = |enabled: bool, _: &mut dyn FnMut()| {
+            let mut calls = ran.take();
+            calls.push(enabled);
+            ran.set(calls);
+            TaskOutcome::Done
+        };
+        assert!(tasks.set_enabled(true, Purpose::Attempt, || {}, run));
+        assert!(tasks.set_enabled(false, Purpose::Cleanup, || {}, run));
+        assert_eq!(ran.take(), vec![true, false]);
+
+        // Any other state may be a display left on, or is unknown: the
+        // Disable runs as before.
+        for device in [
+            DeviceState::Ready,
+            DeviceState::NoMonitor,
+            DeviceState::NotStarted,
+            DeviceState::Problem(43),
+            DeviceState::NoDriver,
+            DeviceState::Missing,
+        ] {
+            let tasks = DriverTasks::new();
+            let ran = Cell::new(false);
+            tasks.disable_unless_off(
+                || {},
+                || reports_disabled(device),
+                |_, _| {
+                    ran.set(true);
+                    TaskOutcome::Done
+                },
+            );
+            assert!(ran.get(), "no Disable for {device:?}");
+        }
+    }
+
+    /// Review r1: an Enable task the previous host gave up on can still be
+    /// running, or not yet started, while the device reads disabled.
+    /// Recording "off" then let it add the monitor, and every later Disable,
+    /// the quit's too, found the display "already off": a phantom monitor
+    /// stayed. The startup skip now records nothing.
+    #[test]
+    fn an_enable_left_running_by_the_previous_host_is_turned_off_at_quit() {
+        use crate::vdd_device::DeviceState;
+        use std::cell::Cell;
+        let tasks = DriverTasks::new();
+        // The Enable is still on its way, and Windows has not added the
+        // display yet.
+        let enable_running = Cell::new(true);
+        let display_on = Cell::new(false);
+        let device = || {
+            if display_on.get() {
+                DeviceState::Ready
+            } else {
+                DeviceState::Problem(22)
+            }
+        };
+        assert!(tasks.disable_unless_off(
+            || {},
+            || reports_disabled(device()),
+            |_, _| { panic!("ran the startup Disable for a display that reads disabled") }
+        ));
+        // The surviving Enable ends whenever it ends; then the host quits,
+        // and the quit reads the device as `disable` does.
+        if enable_running.replace(false) {
+            display_on.set(true);
+        }
+        let disabled = tasks.disable_unless_off(
+            || {},
+            || reports_disabled(device()),
+            |enabled, _| {
+                assert!(!enabled);
+                display_on.set(false);
+                TaskOutcome::Done
+            },
+        );
+        assert!(disabled);
+        assert!(!display_on.get(), "a phantom monitor stayed after quit");
+    }
+
+    /// Review r3: with the startup skip recording nothing, an idle quit ran
+    /// a Disable task, up to the task's 30 s limit when Task Scheduler
+    /// stalled, holding up exit and the update helper.
+    #[test]
+    fn an_idle_quit_runs_the_disable_task_only_when_the_display_is_on() {
+        use crate::vdd_device::DeviceState;
+        use std::cell::Cell;
+        let never = |_: bool, _: &mut dyn FnMut()| -> TaskOutcome {
+            panic!("ran the Disable task for a display that reads disabled")
+        };
+        // Started and quit without a second screen: the device reads
+        // disabled both times, and no task runs.
+        let tasks = DriverTasks::new();
+        assert!(tasks.disable_unless_off(
+            || {},
+            || reports_disabled(DeviceState::Problem(22)),
+            never
+        ));
+        assert!(tasks.disable_unless_off(
+            || {},
+            || reports_disabled(DeviceState::Problem(22)),
+            never
+        ));
+        assert_eq!(tasks.gate.lock().known_enabled, None);
+
+        // A display that is on, or unreadable, is turned off as before.
+        for device in [
+            DeviceState::Ready,
+            DeviceState::NoMonitor,
+            DeviceState::Missing,
+        ] {
+            let tasks = DriverTasks::new();
+            let ran = Cell::new(false);
+            tasks.disable_unless_off(
+                || {},
+                || reports_disabled(device),
+                |enabled, _| {
+                    assert!(!enabled);
+                    ran.set(true);
+                    TaskOutcome::Done
+                },
+            );
+            assert!(ran.get(), "no Disable at quit for {device:?}");
+        }
+
+        // After an Enable this host ran, completed or timed out, the device
+        // may read disabled while the display is still coming: the Disable
+        // runs whatever it reads.
+        for enable in [TaskOutcome::Done, TaskOutcome::TimedOut] {
+            let tasks = DriverTasks::new();
+            tasks.set_enabled(true, Purpose::Attempt, || {}, |_, _| enable);
+            let ran = Cell::new(false);
+            let read = Cell::new(false);
+            tasks.disable_unless_off(
+                || {},
+                || {
+                    read.set(true);
+                    reports_disabled(DeviceState::Problem(22))
+                },
+                |_, _| {
+                    ran.set(true);
+                    TaskOutcome::Done
+                },
+            );
+            assert!(
+                ran.get(),
+                "no Disable at quit after an Enable that {enable:?}"
+            );
+            assert!(
+                !read.get(),
+                "read the device after an Enable that {enable:?}"
+            );
+        }
+    }
+
+    /// Configuration Manager's read of the device had no limit: a read that
+    /// hung held the startup, quit and panic Disables, and every request
+    /// behind them, for as long as it hung.
+    #[test]
+    fn a_device_read_that_hangs_runs_the_disable_task_after_its_limit() {
+        use crate::vdd_device::DeviceState;
+        use std::cell::Cell;
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (done, finished) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            let tasks = DriverTasks::new();
+            let ran = Cell::new(false);
+            let hung = move || {
+                let _ = held.recv();
+                Some(DeviceState::Problem(22))
+            };
+            tasks.disable_unless_off(
+                || {},
+                || off_within(hung, DEVICE_READ_LIMIT),
+                |enabled, _| {
+                    assert!(!enabled);
+                    ran.set(true);
+                    TaskOutcome::Done
+                },
+            );
+            let _ = done.send(ran.get());
+        });
+        let ran = finished
+            .recv_timeout(DEVICE_READ_LIMIT + Duration::from_secs(5))
+            .expect("the Disable waited on a hung device read past its limit");
+        assert!(ran, "a hung device read skipped the Disable task");
+        assert!(started.elapsed() >= DEVICE_READ_LIMIT);
+        // The read answers late; nothing waits for it.
+        let _ = release.send(());
+    }
+
+    #[test]
+    fn a_device_read_that_answers_disabled_at_once_keeps_the_skip() {
+        use crate::vdd_device::DeviceState;
+        let tasks = DriverTasks::new();
+        let started = Instant::now();
+        assert!(tasks.disable_unless_off(
+            || {},
+            || off_within(|| Some(DeviceState::Problem(22)), DEVICE_READ_LIMIT),
+            |_, _| panic!("ran the Disable task for a display that reads disabled")
+        ));
+        assert!(started.elapsed() < DEVICE_READ_LIMIT);
+        for device in [Some(DeviceState::Ready), None] {
+            assert!(!off_within(move || device, DEVICE_READ_LIMIT), "{device:?}");
+        }
+    }
+
+    /// Windows 10, where Setup installs no driver: Windows confirms there is
+    /// no device (`Missing`), so the Disable at startup and quit runs no
+    /// task, and no missing task is logged at every launch. A read that isn't
+    /// certain (`None`) still runs it.
+    #[test]
+    fn a_confirmed_absent_device_runs_no_disable_task() {
+        use crate::vdd_device::DeviceState;
+        use std::cell::Cell;
+        let tasks = DriverTasks::new();
+        assert!(tasks.disable_unless_off(
+            || {},
+            || off_within(|| Some(DeviceState::Missing), DEVICE_READ_LIMIT),
+            |_, _| panic!("ran the Disable task with no device to turn off")
+        ));
+        let ran = Cell::new(false);
+        tasks.disable_unless_off(
+            || {},
+            || off_within(|| None, DEVICE_READ_LIMIT),
+            |_, _| {
+                ran.set(true);
+                TaskOutcome::Missing
+            },
+        );
+        assert!(
+            ran.get(),
+            "an uncertain device read skipped the Disable task"
+        );
+        assert_eq!(tasks.health(), VddTaskHealth::TasksMissing);
     }
 
     #[test]
@@ -493,7 +1191,7 @@ mod tests {
         let mut gate = TaskGate::new();
         let now = Instant::now();
         gate.after(false, TaskOutcome::Done, now);
-        gate.after(true, TaskOutcome::Failed, now);
+        gate.after(true, TaskOutcome::Failed(None), now);
         // A failed task leaves the device state unknown, so disable runs again.
         assert_eq!(gate.before(false, Purpose::Attempt, now), Gate::Run);
         gate.after(false, TaskOutcome::Missing, now);
@@ -554,8 +1252,63 @@ mod tests {
         // A failed Disable leaves the state unknown, so quit tries again.
         let mut gate = TaskGate::new();
         gate.after(true, TaskOutcome::Done, now);
-        gate.after(false, TaskOutcome::Failed, now);
+        gate.after(false, TaskOutcome::Failed(None), now);
         assert_eq!(gate.before(false, Purpose::Cleanup, now), Gate::Run);
+    }
+
+    #[test]
+    fn a_missing_disable_registration_and_a_missing_result_have_different_outcomes() {
+        let missing = "Exception from HRESULT: 0x80070002";
+        for (code, expected) in [(3, TaskFailure::Rejected), (1, TaskFailure::Unknown)] {
+            let tasks = DriverTasks::new();
+            let result = tasks.set_enabled_on_turn(
+                false,
+                Purpose::Attempt,
+                || {},
+                || {},
+                |_, _| TaskOutcome::from_failure(TASK_DISABLE, Some(code), missing),
+            );
+            assert_eq!(result, Err(expected));
+            assert_eq!(tasks.health(), VddTaskHealth::TasksMissing);
+            // The worker remembers any unknown result across a refused retry.
+            let retry = || {
+                tasks.set_enabled_on_turn(
+                    false,
+                    Purpose::Attempt,
+                    || {},
+                    || {},
+                    |_, _| panic!("the gate should skip missing tasks"),
+                )
+            };
+            assert_eq!(retry(), Err(TaskFailure::Rejected));
+            // Another Disable in flight takes precedence over cached health.
+            tasks
+                .disabling
+                .store(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(retry(), Err(TaskFailure::Unknown));
+        }
+        assert_eq!(
+            TaskOutcome::from_failure(TASK_ENABLE, Some(3), missing).report(),
+            Err("display tasks missing")
+        );
+    }
+
+    #[test]
+    fn a_disable_timeout_and_its_cooldown_leave_cleanup_unconfirmed() {
+        let tasks = DriverTasks::new();
+        for attempt in 0..2 {
+            let result = tasks.set_enabled_on_turn(
+                false,
+                Purpose::Attempt,
+                || {},
+                || {},
+                |_, _| {
+                    assert_eq!(attempt, 0, "ran during cooldown");
+                    TaskOutcome::TimedOut
+                },
+            );
+            assert_eq!(result, Err(TaskFailure::Unknown));
+        }
     }
 
     #[test]
@@ -626,6 +1379,7 @@ mod tests {
                 .with_max_level(tracing::Level::DEBUG)
                 .with_writer(std::io::sink)
                 .finish();
+            crate::logging::prepare_log_capture();
             let ran = tracing::subscriber::with_default(subscriber, || {
                 tasks.set_enabled(
                     true,
@@ -710,7 +1464,149 @@ mod tests {
     }
 
     #[test]
+    fn enable_failures_without_a_device_state_say_why() {
+        use crate::vdd_device::DeviceState;
+        assert_eq!(
+            TaskOutcome::Failed(Some(DeviceState::Problem(43))).report(),
+            Ok(DeviceState::Problem(43))
+        );
+        assert_eq!(
+            TaskOutcome::Failed(None).report(),
+            Err("display task failed")
+        );
+        assert_eq!(
+            TaskOutcome::TimedOut.report(),
+            Err("display task timed out")
+        );
+        assert_eq!(TaskOutcome::Missing.report(), Err("display tasks missing"));
+        // The log line's reason for each.
+        for (outcome, reason) in [
+            (
+                TaskOutcome::Failed(Some(DeviceState::Problem(43))),
+                "task_failed",
+            ),
+            (TaskOutcome::Failed(None), "task_failed"),
+            (TaskOutcome::TimedOut, "timeout"),
+            (TaskOutcome::Queued, "task_queued"),
+            (TaskOutcome::Missing, "task_missing"),
+            (TaskOutcome::Done, "other"),
+        ] {
+            assert_eq!(
+                enable_failure_reason(outcome.report()),
+                reason,
+                "{outcome:?}"
+            );
+        }
+        for (health, reason) in [
+            (VddTaskHealth::TasksMissing, "task_missing"),
+            (VddTaskHealth::NotResponding, "timeout"),
+            (VddTaskHealth::Ok, "other"),
+        ] {
+            assert_eq!(enable_failure_reason(refused(health)), reason, "{health:?}");
+        }
+        // The gate refused to run the task at all.
+        assert_eq!(
+            refused(VddTaskHealth::TasksMissing),
+            Err("display tasks missing")
+        );
+        assert_eq!(
+            refused(VddTaskHealth::NotResponding),
+            Err("display task not responding")
+        );
+        assert_eq!(refused(VddTaskHealth::Ok), Err("display task not run"));
+    }
+
+    /// Runs `set_enabled` on a thread; `None` if it has not returned in 2 s.
+    fn returns_within(
+        tasks: &std::sync::Arc<DriverTasks>,
+        enabled: bool,
+        purpose: Purpose,
+        runs: std::sync::Arc<std::sync::Mutex<Vec<bool>>>,
+    ) -> Option<bool> {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let tasks = std::sync::Arc::clone(tasks);
+        std::thread::spawn(move || {
+            let ran = tasks.set_enabled(
+                enabled,
+                purpose,
+                || {},
+                |e, _| {
+                    runs.lock().unwrap().push(e);
+                    TaskOutcome::Done
+                },
+            );
+            let _ = done_tx.send(ran);
+        });
+        done_rx.recv_timeout(Duration::from_secs(2)).ok()
+    }
+
+    #[test]
+    fn a_mirror_start_does_not_wait_behind_the_startup_disable() {
+        use std::sync::mpsc::channel;
+        use std::sync::{Arc, Mutex};
+        let tasks = Arc::new(DriverTasks::new());
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        // The startup Disable holds the turn: its task is hung.
+        let (started_tx, started_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let startup = {
+            let tasks = Arc::clone(&tasks);
+            std::thread::spawn(move || {
+                tasks.set_enabled(
+                    false,
+                    Purpose::Cleanup,
+                    || {},
+                    |_, _| {
+                        started_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        TaskOutcome::Done
+                    },
+                )
+            })
+        };
+        started_rx.recv().unwrap();
+        // Return without waiting or claiming the unknown result as success.
+        assert_eq!(
+            returns_within(&tasks, false, Purpose::Attempt, Arc::clone(&runs)),
+            Some(false),
+            "the pipeline waited for or assumed success of the startup Disable"
+        );
+        // An Enable still waits its turn, then runs after the Disable.
+        let (enable_tx, enable_rx) = channel();
+        {
+            let (tasks, runs) = (Arc::clone(&tasks), Arc::clone(&runs));
+            std::thread::spawn(move || {
+                let _ = enable_tx.send(returns_within(&tasks, true, Purpose::Attempt, runs));
+            });
+        }
+        assert!(
+            enable_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the Enable did not wait"
+        );
+        release_tx.send(()).unwrap();
+        assert!(startup.join().unwrap());
+        assert_eq!(enable_rx.recv().unwrap(), Some(true));
+        assert_eq!(*runs.lock().unwrap(), vec![true]);
+        // With nothing pending, a pipeline Disable runs again.
+        assert_eq!(
+            returns_within(&tasks, false, Purpose::Attempt, Arc::clone(&runs)),
+            Some(true)
+        );
+        assert_eq!(*runs.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
     fn task_errors_are_classified_from_the_script_output() {
+        for stderr in [
+            "VDD task timed out: EternalMonitor VDD Enable (queued)\r\n",
+            "Previous VDD task timed out: EternalMonitor VDD Disable (queued)",
+        ] {
+            assert_eq!(TaskOutcome::from_stderr(stderr), TaskOutcome::Queued);
+        }
+        assert_eq!(
+            TaskOutcome::from_stderr("VDD task timed out: EternalMonitor VDD Enable (in progress)"),
+            TaskOutcome::TimedOut
+        );
         assert_eq!(
             TaskOutcome::from_stderr("Previous VDD task timed out: EternalMonitor VDD Disable"),
             TaskOutcome::TimedOut
@@ -723,7 +1619,12 @@ mod tests {
         );
         assert_eq!(
             TaskOutcome::from_stderr("VDD task failed: x, result=1"),
-            TaskOutcome::Failed
+            TaskOutcome::Failed(None)
+        );
+        // The Enable task says what it found wrong with the device.
+        assert_eq!(
+            TaskOutcome::from_stderr("VDD task failed: EternalMonitor VDD Enable, result=5"),
+            TaskOutcome::Failed(Some(crate::vdd_device::DeviceState::NoMonitor))
         );
     }
 }

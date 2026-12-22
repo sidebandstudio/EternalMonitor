@@ -16,18 +16,18 @@ enum VersionMismatch: Equatable {
         return nil
     }
 
-    var message: String {
-        message(publicApp: InstalledApp.current.receivesPublicUpdates)
-    }
+    var message: String { message(for: .current) }
 
     /// A test app, under another bundle ID, updates from its own TestFlight
-    /// build, never the public app's Update.
-    func message(publicApp: Bool) -> String {
+    /// build, never from the public app's pages.
+    func message(for distribution: Distribution, publicApp: Bool = InstalledApp.current.receivesPublicUpdates) -> String {
         switch self {
+        case .iPadOlder where !publicApp:
+            return "This \(DeviceNoun.current) app is older than EternalMonitor on your PC, so they can't connect. Install the newest build of this test app from TestFlight."
+        case .iPadOlder where distribution == .appStore:
+            return "This \(DeviceNoun.current) app is older than EternalMonitor on your PC, so they can't connect. Update the \(DeviceNoun.current) app: open the App Store and tap Update."
         case .iPadOlder:
-            return publicApp
-                ? "This \(DeviceNoun.current) app is older than EternalMonitor on your PC, so they can't connect. Update the \(DeviceNoun.current) app: open TestFlight and tap Update."
-                : "This \(DeviceNoun.current) app is older than EternalMonitor on your PC, so they can't connect. Install the newest build of this test app from TestFlight."
+            return "This \(DeviceNoun.current) app is older than EternalMonitor on your PC, so they can't connect. Update the \(DeviceNoun.current) app: open TestFlight and tap Update."
         case .pcOlder:
             return "EternalMonitor on your PC is older than this \(DeviceNoun.current) app, so they can't connect. Update EternalMonitor on your PC: click Update now on the PC, or download it from eternalmonitor.dev."
         case .pcLegacy:
@@ -36,7 +36,7 @@ enum VersionMismatch: Equatable {
     }
 
     /// Only the iPad side can act here; the PC side has its own Update now.
-    var opensTestFlight: Bool { self == .iPadOlder }
+    var opensIPadUpdate: Bool { self == .iPadOlder }
 
     /// Used when the host gave no usable version.
     static let unknownMessage = "This app and EternalMonitor on your PC are different versions. Update both, then try again."

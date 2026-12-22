@@ -31,15 +31,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_XR: "NO"
-        MARKETING_VERSION: "0.3.2"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.3.8"
+        CURRENT_PROJECT_VERSION: "8"
         DEVELOPMENT_TEAM: "9X79V37Q89"
         CODE_SIGN_STYLE: Automatic
-        # Empty except in the Duo upload, which signs manually with its App
-        # Store profile (scripts/duo-testflight.sh).
-        PROVISIONING_PROFILE_SPECIFIER: "$(DUO_PROFILE_SPECIFIER)"
+        # Empty except in an upload, which signs manually with its App Store
+        # profile (scripts/testflight-local.sh, scripts/duo-testflight.sh).
+        PROVISIONING_PROFILE_SPECIFIER: "$(ETERNAL_PROFILE_SPECIFIER)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Resources/Localizable.xcstrings holds only the translated basics.
+        # Off, so a build never adds the English-only strings (errors,
+        # troubleshooting, support) to it.
+        SWIFT_EMIT_LOC_STRINGS: NO
       configs:
         # Shader source and Metal debug info belong in local builds only —
         # under `base` this shipped inside every TestFlight/App Store build.

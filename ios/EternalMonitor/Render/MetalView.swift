@@ -31,6 +31,7 @@ struct MetalView: UIViewRepresentable {
         renderer.pictureFit = settings.pictureFit
         context.coordinator.renderer = renderer
         context.coordinator.frameSlot = connectionManager.frameSlot
+        context.coordinator.pointer = connectionManager.pointerOverlay
         context.coordinator.attach(view: view)
         view.delegate = context.coordinator
 
@@ -59,8 +60,11 @@ struct MetalView: UIViewRepresentable {
         var renderer: MetalRenderer?
         /// Direct reference to the shared FrameSlot — avoids crossing @MainActor boundary on the render thread.
         var frameSlot: FrameSlot?
+        /// The PC's pointer when this app draws it; each move redraws.
+        var pointer: PointerOverlay?
 
         private weak var view: MTKView?
+        private var memoryWarning: NSObjectProtocol?
         /// Coalesces redraw requests: many decoded frames between two main-loop
         /// turns become one setNeedsDisplay.
         private let redrawPending = OSAllocatedUnfairLock(initialState: false)
@@ -70,11 +74,25 @@ struct MetalView: UIViewRepresentable {
             frameSlot?.onFrameStored = { [weak self] in
                 self?.scheduleRedraw()
             }
+            pointer?.onChange = { [weak self] in
+                self?.scheduleRedraw()
+            }
+            // The next decoded frame redraws within a frame period, or the
+            // PC's idle keepalive; the screen keeps showing the last one.
+            memoryWarning = NotificationCenter.default.addObserver(
+                // UIKit posts this on the main thread, where draws run.
+                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+            ) { [weak self] _ in
+                self?.renderer?.releaseCachedFrame()
+            }
         }
 
         func detach() {
             frameSlot?.onFrameStored = nil
+            pointer?.onChange = nil
             view = nil
+            if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
+            memoryWarning = nil
         }
 
         /// Called from the VideoToolbox callback thread on every stored frame.
@@ -100,7 +118,7 @@ struct MetalView: UIViewRepresentable {
         func draw(in view: MTKView) {
             guard let renderer else { return }
             let pixelBuffer = frameSlot?.take()
-            renderer.draw(in: view, pixelBuffer: pixelBuffer)
+            renderer.draw(in: view, pixelBuffer: pixelBuffer, pointer: pointer)
         }
     }
 }
@@ -124,6 +142,34 @@ private struct FrameTextures {
     let matrixIndex: UInt32
 }
 
+/// One draw's textures, held by its command buffer's completion handler
+/// together with the texture cache that made them. A CVMetalTexture doesn't
+/// keep its cache alive, and CoreVideo crashes if the cache is destroyed
+/// while a completion handler is still releasing its textures, as when the
+/// picture closes with GPU work outstanding. So the textures go first.
+private final class InFlightFrame {
+    private var frame: FrameTextures?
+    private let cache: CVMetalTextureCache?
+
+    init(_ frame: FrameTextures, cache: CVMetalTextureCache?) {
+        self.frame = frame
+        self.cache = cache
+    }
+
+    deinit { frame = nil }
+}
+
+private struct PointerUniforms {
+    var rect: SIMD4<Float>
+}
+
+/// The current pointer image's textures, made once per image.
+private struct PointerTextures {
+    let id: UInt32
+    let image: MTLTexture
+    let invertMask: MTLTexture?
+}
+
 private struct DisplayUniforms {
     var scale: SIMD2<Float>
     var matrixIndex: UInt32
@@ -135,10 +181,18 @@ final class MetalRenderer {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let pipelineState: MTLRenderPipelineState
-    private var textureCache: CVMetalTextureCache?
+    private let pointerPipeline: MTLRenderPipelineState
+    private let pointerInvertPipeline: MTLRenderPipelineState
+    private var pointerTextures: PointerTextures?
+    private(set) var textureCache: CVMetalTextureCache?
     private var currentFrame: FrameTextures?
     /// Read on the main thread, where the paused MTKView draws.
     var pictureFit: PictureFit = .fit
+    #if DEBUG
+    /// Tests: runs at the start of each later draw's completion handler, on
+    /// Metal's thread, to hold the handler past the renderer's teardown.
+    var completedHandlerGate: (() -> Void)?
+    #endif
 
     init(device: MTLDevice, view: MTKView) {
         self.device = device
@@ -163,6 +217,10 @@ final class MetalRenderer {
 
         do {
             pipelineState = try device.makeRenderPipelineState(descriptor: pipelineDescriptor)
+            pointerPipeline = try device.makeRenderPipelineState(
+                descriptor: Self.pointerDescriptor(library, fragment: "pointer_fragment", view: view, invert: false))
+            pointerInvertPipeline = try device.makeRenderPipelineState(
+                descriptor: Self.pointerDescriptor(library, fragment: "pointer_invert_fragment", view: view, invert: true))
         } catch {
             fatalError("Failed to create pipeline state: \(error)")
         }
@@ -173,7 +231,30 @@ final class MetalRenderer {
         textureCache = cache
     }
 
-    func draw(in view: MTKView, pixelBuffer: CVPixelBuffer?) {
+    // The held frame's textures go before the cache that made them.
+    deinit { currentFrame = nil }
+
+    /// Over: source + destination x (1 - source alpha). Invert: source
+    /// x (1 - destination) + destination x (1 - source), so white inverts
+    /// and black leaves the picture alone.
+    private static func pointerDescriptor(_ library: MTLLibrary, fragment: String, view: MTKView,
+                                          invert: Bool) -> MTLRenderPipelineDescriptor {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "pointer_vertex")
+        descriptor.fragmentFunction = library.makeFunction(name: fragment)
+        let color = descriptor.colorAttachments[0]!
+        color.pixelFormat = view.colorPixelFormat
+        color.isBlendingEnabled = true
+        color.rgbBlendOperation = .add
+        color.alphaBlendOperation = .add
+        color.sourceRGBBlendFactor = invert ? .oneMinusDestinationColor : .one
+        color.destinationRGBBlendFactor = invert ? .oneMinusSourceColor : .oneMinusSourceAlpha
+        color.sourceAlphaBlendFactor = .zero
+        color.destinationAlphaBlendFactor = .one
+        return descriptor
+    }
+
+    func draw(in view: MTKView, pixelBuffer: CVPixelBuffer?, pointer: PointerOverlay? = nil) {
         if let pixelBuffer, let frame = makeFrameTextures(from: pixelBuffer) {
             currentFrame = frame
             // Let the cache recycle textures released by completed draws.
@@ -207,16 +288,81 @@ final class MetalRenderer {
         encoder.setFragmentTexture(frame.luma, index: 0)
         encoder.setFragmentTexture(frame.chroma, index: 1)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        if let pointer {
+            drawPointer(pointer, encoder: encoder, video: CGSize(width: frame.width, height: frame.height),
+                        drawable: view.drawableSize)
+        }
         encoder.endEncoding()
 
         // Keep the pixel buffer + texture wrappers alive until the GPU is done
-        // sampling them.
+        // sampling them, and their cache alive until they are released.
+        let inFlight = InFlightFrame(frame, cache: textureCache)
+        #if DEBUG
+        let gate = completedHandlerGate
+        #endif
         commandBuffer.addCompletedHandler { _ in
-            _ = frame
+            #if DEBUG
+            gate?()
+            #endif
+            _ = inFlight
         }
 
         commandBuffer.present(drawable)
         commandBuffer.commit()
+    }
+
+    private func drawPointer(_ pointer: PointerOverlay, encoder: MTLRenderCommandEncoder, video: CGSize,
+                             drawable: CGSize) {
+        let snapshot = pointer.snapshot()
+        guard snapshot.visible, let image = snapshot.image, let textures = textures(for: image),
+              let clip = PointerGeometry.clip(video: video, view: drawable, fit: pictureFit)
+        else { return }
+        let rect = PointerGeometry.rect(x: snapshot.x, y: snapshot.y, width: image.width, height: image.height,
+                                        video: video, view: drawable, fit: pictureFit)
+        var uniforms = PointerUniforms(rect: PointerGeometry.ndc(rect, view: drawable))
+        // Both passes stay on the picture, out of the letterbox bars.
+        encoder.setScissorRect(MTLScissorRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height))
+        encoder.setRenderPipelineState(pointerPipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<PointerUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(textures.image, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        if let mask = textures.invertMask {
+            encoder.setRenderPipelineState(pointerInvertPipeline)
+            encoder.setFragmentTexture(mask, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        pointer.noteDrawn(x: snapshot.x, y: snapshot.y)
+    }
+
+    private func textures(for image: PointerOverlay.Image) -> PointerTextures? {
+        if let cached = pointerTextures, cached.id == image.id { return cached }
+        func texture(_ format: MTLPixelFormat, bytes: Data, bytesPerPixel: Int) -> MTLTexture? {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: format, width: image.width, height: image.height, mipmapped: false)
+            descriptor.usage = .shaderRead
+            guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+            bytes.withUnsafeBytes { raw in
+                texture.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
+                                withBytes: raw.baseAddress!, bytesPerRow: image.width * bytesPerPixel)
+            }
+            return texture
+        }
+        guard let color = texture(.bgra8Unorm, bytes: image.pixels, bytesPerPixel: 4) else { return nil }
+        let mask = image.invertMask.flatMap { texture(.r8Unorm, bytes: $0, bytesPerPixel: 1) }
+        pointerTextures = PointerTextures(id: image.id, image: color, invertMask: mask)
+        return pointerTextures
+    }
+
+    /// Whether a decoded frame is held for redraws (resize, rotation).
+    var holdsFrame: Bool { currentFrame != nil }
+
+    /// Memory warning: drop the held frame and the texture cache's recycled
+    /// textures. At 1440p and up each held frame is several megabytes.
+    func releaseCachedFrame() {
+        currentFrame = nil
+        if let cache = textureCache {
+            CVMetalTextureCacheFlush(cache, 0)
+        }
     }
 
     /// Scale that fits `video` inside `drawable` preserving aspect ratio

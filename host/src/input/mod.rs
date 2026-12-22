@@ -10,6 +10,11 @@ use eternal_wire::v2::control::InputEvent;
 mod hid;
 pub use hid::hid_to_scancode;
 
+mod injector;
+#[cfg(test)]
+pub(crate) use injector::Sink;
+pub use injector::{Injector, InputThread};
+
 #[cfg(windows)]
 pub mod windows_inject;
 
@@ -136,6 +141,12 @@ pub struct PenSample {
 /// Map a wire-normalized point (0..65535 over the displayed video, which the
 /// client letterbox-corrects before sending) to a desktop pixel on the
 /// captured output.
+///
+/// `output` is the whole capture, also when the video leaves out its odd
+/// last column or row ([`crate::encoder::encoded_size`]): the video's `n`
+/// pixels then span `n` steps of this mapping, so each one's centre lands
+/// on its own desktop pixel, and the picture's far edge on the pixel left
+/// out, which stays reachable.
 pub fn norm_to_output_pixel(x_norm: u16, y_norm: u16, output: CaptureGeometry) -> (i32, i32) {
     let x = output.left
         + ((u64::from(x_norm) * u64::from(output.width.saturating_sub(1))) / 65_535) as i32;
@@ -361,8 +372,9 @@ pub fn resolve(
 pub mod recorder {
     use super::Injection;
 
-    /// The end-to-end tests record on the transport's thread and read on
-    /// their own. Unit tests run in parallel, so each keeps its own record.
+    /// The end-to-end tests record on the input thread and read on their
+    /// own. Unit tests run in parallel, so each keeps its own record, which
+    /// the input threads it starts write to.
     fn recorded<R>(f: impl FnOnce(&mut Vec<Injection>) -> R) -> R {
         #[cfg(not(test))]
         {
@@ -371,12 +383,37 @@ pub mod recorder {
         }
         #[cfg(test)]
         {
-            thread_local! {
-                static RECORDED: std::cell::RefCell<Vec<Injection>> =
-                    const { std::cell::RefCell::new(Vec::new()) };
-            }
-            RECORDED.with_borrow_mut(f)
+            current().with(f)
         }
+    }
+
+    /// A unit test's own record, which the threads it starts share.
+    #[cfg(test)]
+    #[derive(Debug, Clone, Default)]
+    pub struct Record(std::sync::Arc<std::sync::Mutex<Vec<Injection>>>);
+
+    #[cfg(test)]
+    impl Record {
+        fn with<R>(&self, f: impl FnOnce(&mut Vec<Injection>) -> R) -> R {
+            f(&mut self.0.lock().unwrap())
+        }
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static RECORD: std::cell::RefCell<Record> = std::cell::RefCell::default();
+    }
+
+    /// This thread's record, for a thread it starts to [`adopt`].
+    #[cfg(test)]
+    pub fn current() -> Record {
+        RECORD.with_borrow(Record::clone)
+    }
+
+    /// Record on this thread into `record`.
+    #[cfg(test)]
+    pub fn adopt(record: Record) {
+        RECORD.set(record);
     }
 
     pub fn record(injections: &[Injection]) {
@@ -389,6 +426,144 @@ pub mod recorder {
 
     pub fn peek() -> Vec<Injection> {
         recorded(|recorded| recorded.clone())
+    }
+}
+
+/// Off Windows, a test can give every relay on its thread a native pen
+/// device that accepts every frame on the real clock, so the transport loop
+/// spaces and flushes pen frames as it does on Windows.
+#[cfg(all(test, not(windows)))]
+pub(crate) mod native_pen {
+    use super::pen_contact::{Outcome, PointerKind};
+    use super::pen_device::{PenApi, PenDevice};
+    use super::{CaptureGeometry, Injection, PenSample, VirtualScreen};
+    use parking_lot::Mutex;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    pub(crate) const SCREEN: VirtualScreen = VirtualScreen {
+        left: 0,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    /// Frames Windows took, with when.
+    pub(crate) type Taken = Arc<Mutex<Vec<(PenSample, Instant)>>>;
+
+    #[derive(Debug)]
+    pub(crate) struct Windows(Taken);
+
+    impl PenApi for Windows {
+        type Handle = ();
+        type Error = &'static str;
+        fn create(&mut self) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn destroy(&mut self, _: ()) {}
+        fn screen(&self) -> VirtualScreen {
+            SCREEN
+        }
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+        fn inject(
+            &mut self,
+            _: (),
+            frame: PenSample,
+            _: PointerKind,
+            _: VirtualScreen,
+            _: Option<CaptureGeometry>,
+        ) -> Outcome {
+            self.0.lock().push((frame, Instant::now()));
+            Outcome::Injected
+        }
+        fn send_mouse(&mut self, inputs: &[Injection]) -> usize {
+            inputs.len()
+        }
+        fn owe_release(&mut self, _: (i32, i32)) {}
+        fn take_owed_release(&mut self) -> Option<(i32, i32)> {
+            None
+        }
+    }
+
+    thread_local! {
+        static DEVICE: RefCell<Option<PenDevice<Windows>>> = const { RefCell::new(None) };
+    }
+
+    /// Give this thread's relays a device, and return what Windows takes.
+    pub(crate) fn install() -> Taken {
+        let taken = Taken::default();
+        DEVICE.set(Some(PenDevice::new(Windows(Arc::clone(&taken)))));
+        taken
+    }
+
+    /// The installed device, if any.
+    pub(crate) fn with<R>(f: impl FnOnce(&mut PenDevice<Windows>) -> R) -> Option<R> {
+        DEVICE.with_borrow_mut(|device| device.as_mut().map(f))
+    }
+}
+
+/// Lets an end-to-end test hold every injection where Windows' calls would
+/// be, as Windows held them while it reconfigured displays.
+#[cfg(feature = "test-hooks")]
+pub mod hold {
+    use parking_lot::{Condvar, Mutex};
+
+    #[derive(Default)]
+    struct Held {
+        on: bool,
+        /// Only the first injection waits; later ones pass, as on a thread
+        /// Windows is not holding.
+        first_only: bool,
+        waiting: usize,
+    }
+
+    static HELD: Mutex<Held> = Mutex::new(Held {
+        on: false,
+        first_only: false,
+        waiting: 0,
+    });
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Every injection waits until [`release`].
+    pub fn hold() {
+        *HELD.lock() = Held {
+            on: true,
+            ..Held::default()
+        };
+    }
+
+    /// The next injection waits until [`release`]; the rest pass.
+    pub fn hold_next() {
+        *HELD.lock() = Held {
+            on: true,
+            first_only: true,
+            waiting: 0,
+        };
+    }
+
+    pub fn release() {
+        HELD.lock().on = false;
+        RELEASED.notify_all();
+    }
+
+    /// Injections waiting now.
+    pub fn waiting() -> usize {
+        HELD.lock().waiting
+    }
+
+    pub(super) fn pass() {
+        let mut held = HELD.lock();
+        if !held.on || (held.first_only && held.waiting > 0) {
+            return;
+        }
+        held.waiting += 1;
+        while held.on {
+            RELEASED.wait(&mut held);
+        }
+        held.waiting -= 1;
     }
 }
 
@@ -407,6 +582,7 @@ fn log_injections(injections: &[Injection]) {
 pub struct InputRelay {
     session: Option<(u32, EventDeduper)>,
     held: HeldInputs,
+    dropped: DroppedPresses,
     pen_sequence: Option<u32>,
     last_pen_input: Option<std::time::Instant>,
     /// The capture rect the last batch was mapped onto.
@@ -424,7 +600,112 @@ struct HeldInputs {
     pen: Option<PenSample>,
 }
 
+/// Presses dropped because they arrived late, whose releases are dropped
+/// too: the PC never saw them go down.
+#[derive(Debug, Default)]
+struct DroppedPresses {
+    keys: std::collections::BTreeSet<(u16, bool)>,
+    buttons: u8,
+    /// A Pencil stroke whose start was dropped, to its end.
+    pen: bool,
+}
+
+/// The [`HeldInputs`] bit of a mouse button injection, and whether it is
+/// the press.
+fn button_edge(injection: &Injection) -> Option<(u8, bool)> {
+    Some(match injection {
+        Injection::LeftDown { .. } => (1, true),
+        Injection::LeftUp { .. } => (1, false),
+        Injection::RightDown { .. } => (2, true),
+        Injection::RightUp { .. } => (2, false),
+        Injection::MiddleDown { .. } => (4, true),
+        Injection::MiddleUp { .. } => (4, false),
+        _ => return None,
+    })
+}
+
 impl HeldInputs {
+    /// Keeps of `injections` what may land: all of fresh input but the
+    /// release of a press dropped before, and of late input only what
+    /// releases a key, button or Pencil contact the PC holds, where it was
+    /// last seen. Nothing is left held that the iPad has released.
+    fn drop_late(&self, dropped: &mut DroppedPresses, injections: &mut Vec<Injection>, late: bool) {
+        let pen_contact = self
+            .pen
+            .is_some_and(|pen| matches!(pen.phase, PenPhase::Down | PenPhase::Move));
+        injections.retain_mut(|injection| {
+            if let Some((bit, press)) = button_edge(injection) {
+                let held = self.buttons & bit != 0;
+                if press {
+                    if late && !held {
+                        dropped.buttons |= bit;
+                    } else if !late {
+                        dropped.buttons &= !bit;
+                    }
+                    return !late;
+                }
+                let pressed_late = dropped.buttons & bit != 0;
+                dropped.buttons &= !bit;
+                if held && late {
+                    let (x, y) = self.pointer;
+                    match injection {
+                        Injection::LeftUp { x: at_x, y: at_y }
+                        | Injection::RightUp { x: at_x, y: at_y }
+                        | Injection::MiddleUp { x: at_x, y: at_y } => (*at_x, *at_y) = (x, y),
+                        _ => {}
+                    }
+                }
+                return held || (!late && !pressed_late);
+            }
+            match injection {
+                Injection::KeyDown { scan, extended } => {
+                    let key = (*scan, *extended);
+                    if !late {
+                        dropped.keys.remove(&key);
+                    } else if !self.keys.contains(&key) {
+                        dropped.keys.insert(key);
+                    }
+                    !late
+                }
+                Injection::KeyUp { scan, extended } => {
+                    let key = (*scan, *extended);
+                    let pressed_late = dropped.keys.remove(&key);
+                    self.keys.contains(&key) || (!late && !pressed_late)
+                }
+                Injection::Pen(sample) => match sample.phase {
+                    PenPhase::Down => {
+                        if !late {
+                            dropped.pen = false;
+                        } else if !pen_contact {
+                            dropped.pen = true;
+                        }
+                        !late
+                    }
+                    PenPhase::Move => !late && !(dropped.pen && !pen_contact),
+                    PenPhase::Hover => {
+                        if !late {
+                            dropped.pen = false;
+                        }
+                        !late
+                    }
+                    PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
+                        let stroke_dropped = std::mem::take(&mut dropped.pen);
+                        match self.pen {
+                            Some(held) if late => {
+                                (sample.x, sample.y) = (held.x, held.y);
+                                (sample.x_norm, sample.y_norm) = (held.x_norm, held.y_norm);
+                                true
+                            }
+                            Some(_) => true,
+                            None => !late && !stroke_dropped,
+                        }
+                    }
+                },
+                _ => !late,
+            }
+        });
+    }
+
     fn record(&mut self, injections: &[Injection]) {
         for injection in injections {
             match *injection {
@@ -504,9 +785,31 @@ impl InputRelay {
         {
             self.pen_device.available() || self.pen_device.mouse_waiting()
         }
-        #[cfg(not(windows))]
+        #[cfg(all(test, not(windows)))]
+        {
+            native_pen::with(|device| device.available() || device.mouse_waiting()).unwrap_or(false)
+        }
+        #[cfg(all(not(test), not(windows)))]
         {
             false
+        }
+    }
+
+    /// When the transport should call `keep_pen_alive` for a pen frame held
+    /// back to keep frames `FRAME_SPACING` apart, which a backlog of samples
+    /// needs. Waiting for it never blocks the transport.
+    pub fn pen_spaced_until(&self) -> Option<std::time::Instant> {
+        #[cfg(windows)]
+        {
+            self.pen_device.spaced_until()
+        }
+        #[cfg(all(test, not(windows)))]
+        {
+            native_pen::with(|device| device.spaced_until()).flatten()
+        }
+        #[cfg(all(not(test), not(windows)))]
+        {
+            None
         }
     }
 
@@ -523,6 +826,8 @@ impl InputRelay {
     }
 
     fn inject(&mut self, injections: &[Injection]) {
+        #[cfg(feature = "test-hooks")]
+        hold::pass();
         #[cfg(windows)]
         windows_inject::inject(injections, &mut self.pen_device, self.output);
         #[cfg(not(windows))]
@@ -547,6 +852,7 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
+        self.dropped = DroppedPresses::default();
         self.session = None;
         self.pen_sequence = None;
         self.last_pen_input = None;
@@ -591,11 +897,14 @@ impl InputRelay {
     /// Windows expires stationary synthetic contacts unless they are refreshed.
     /// Real samples always win; never keep a released or disconnected tip down.
     /// `output` is the current capture rect: a held contact follows it if the
-    /// display moved or changed mode since the Pencil last moved.
+    /// display moved or changed mode since the Pencil last moved. Also sends
+    /// frames held back for their spacing.
     pub fn keep_pen_alive(&mut self, output: Option<CaptureGeometry>) {
         #[cfg(windows)]
         self.pen_device
             .flush(output.or(self.output), std::time::Instant::now());
+        #[cfg(all(test, not(windows)))]
+        native_pen::with(|device| device.flush(output.or(self.output), std::time::Instant::now()));
         let Some(output) = output else {
             return;
         };
@@ -633,6 +942,23 @@ impl InputRelay {
 
     /// Dedupe, map, and inject one session-validated event.
     pub fn relay(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry) {
+        self.relay_event(session_id, event, output, false);
+    }
+
+    /// [`Self::relay`] for an event that arrived late (see
+    /// `transport::session::INPUT_LATE`): only a release of what the PC holds
+    /// lands.
+    pub fn relay_late(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry) {
+        self.relay_event(session_id, event, output, true);
+    }
+
+    fn relay_event(
+        &mut self,
+        session_id: u32,
+        event: &InputEvent,
+        output: CaptureGeometry,
+        late: bool,
+    ) {
         match &self.session {
             Some((id, _)) if *id == session_id => {}
             _ => {
@@ -662,6 +988,12 @@ impl InputRelay {
         self.log_mapping(session_id, output, screen);
         self.output = Some(output);
         let mut injections = resolve(event, output, screen);
+        let resolved = injections.len();
+        self.held
+            .drop_late(&mut self.dropped, &mut injections, late);
+        if resolved > 0 && injections.is_empty() {
+            return;
+        }
         if let Some(Injection::Pen(sample)) = injections.first().copied() {
             let held = self
                 .held
@@ -743,6 +1075,38 @@ fn current_virtual_screen(output: CaptureGeometry) -> VirtualScreen {
     }
 }
 
+/// Every monitor Windows has now, by handle and position. Quick enough to ask
+/// for each input event, unlike listing displays through the graphics
+/// driver, and different as soon as one is unplugged, added or moved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Monitors(pub(crate) Vec<(isize, [i32; 4])>);
+
+pub(crate) fn monitors() -> Monitors {
+    #[cfg(test)]
+    {
+        let fake = TEST_MONITORS.with_borrow(Clone::clone);
+        if TEST_MONITORS_SET.get() || !fake.0.is_empty() {
+            TEST_MONITORS_SET.set(true);
+            return fake;
+        }
+    }
+    #[cfg(windows)]
+    {
+        windows_inject::monitors()
+    }
+    #[cfg(not(windows))]
+    Monitors::default()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`monitors`] says on this thread, once a test has set any.
+    pub(crate) static TEST_MONITORS: std::cell::RefCell<Monitors> = const {
+        std::cell::RefCell::new(Monitors(Vec::new()))
+    };
+    static TEST_MONITORS_SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,6 +1131,26 @@ mod tests {
         }
     }
 
+    /// Asked for each tablet event: the same until something changes, and
+    /// every monitor lies on the desktop injections are measured over.
+    #[cfg(windows)]
+    #[test]
+    fn the_monitor_list_is_steady_and_quick() {
+        let first = monitors();
+        let screen = windows_inject::virtual_screen();
+        for (_, [left, top, right, bottom]) in &first.0 {
+            assert!(left < right && top < bottom, "{first:?}");
+            assert!(*left >= screen.left && *top >= screen.top, "{first:?}");
+        }
+        let started = std::time::Instant::now();
+        for _ in 0..200 {
+            assert_eq!(monitors(), first);
+        }
+        let each = started.elapsed() / 200;
+        println!("{} monitors, {each:?} each", first.0.len());
+        assert!(each < std::time::Duration::from_millis(1), "{each:?}");
+    }
+
     const OUTPUT: CaptureGeometry = CaptureGeometry {
         left: 0,
         top: 0,
@@ -787,6 +1171,42 @@ mod tests {
         let (cx, cy) = norm_to_output_pixel(32_768, 32_768, OUTPUT);
         assert!((cx - 960).abs() <= 1, "center x {cx}");
         assert!((cy - 540).abs() <= 1, "center y {cy}");
+    }
+
+    /// A 1365x945 screen streams 1364x944. A touch on the centre of any
+    /// pixel of that picture, normalized as the iPad does, lands on that
+    /// pixel, and the picture's far edge on the column and row left out.
+    #[test]
+    fn a_cropped_picture_maps_each_pixel_onto_itself() {
+        let output = CaptureGeometry {
+            left: -1365,
+            top: 0,
+            width: 1365,
+            height: 945,
+        };
+        let (width, height) = crate::encoder::encoded_size(output.width, output.height);
+        assert_eq!((width, height), (1364, 944));
+        // TouchRelay.swift: the touch's fraction of the picture, rounded.
+        let norm = |pixel: u32, pixels: u32| {
+            ((f64::from(pixel) + 0.5) / f64::from(pixels) * 65_535.0).round() as u16
+        };
+        for x in 0..width {
+            for y in [0, height / 2, height - 1] {
+                assert_eq!(
+                    norm_to_output_pixel(norm(x, width), norm(y, height), output),
+                    (output.left + x as i32, y as i32),
+                    "pixel {x},{y}"
+                );
+            }
+        }
+        for y in 0..height {
+            assert_eq!(
+                norm_to_output_pixel(norm(width - 1, width), norm(y, height), output),
+                (-2, y as i32),
+                "row {y}"
+            );
+        }
+        assert_eq!(norm_to_output_pixel(65_535, 65_535, output), (-1, 944));
     }
 
     #[test]
@@ -917,6 +1337,114 @@ mod tests {
             ),
             (-2560, -200)
         );
+    }
+
+    /// Input that arrived late never presses anything, and the release of
+    /// a press it dropped is dropped too, fresh or late; a late release of
+    /// what the PC holds still lands, where the PC last saw it. Keys, the
+    /// mouse and the Pencil alike, and nothing is left held.
+    #[cfg(not(windows))]
+    #[test]
+    fn late_input_never_leaves_a_press_held() {
+        let mut relay = InputRelay::default();
+        let mut next_id = 0;
+        let mut send = |relay: &mut InputRelay, mut event: InputEvent, late: bool| {
+            next_id += 1;
+            event.event_id = next_id;
+            if late {
+                relay.relay_late(7, &event, OUTPUT);
+            } else {
+                relay.relay(7, &event, OUTPUT);
+            }
+            recorder::take()
+        };
+        let key = |keycode, phase| InputEvent {
+            keycode,
+            ..event(KIND_KEY, phase, 0, 0)
+        };
+        let a = Injection::KeyDown {
+            scan: hid_to_scancode(0x04).unwrap().0,
+            extended: false,
+        };
+        let Injection::KeyDown { scan: a_scan, .. } = a else {
+            unreachable!()
+        };
+
+        // A late press, then its release fresh or late: nothing lands.
+        for late_release in [false, true] {
+            assert!(send(&mut relay, key(0x04, PHASE_BEGAN), true).is_empty());
+            assert!(send(&mut relay, key(0x04, PHASE_ENDED), late_release).is_empty());
+        }
+        // A fresh press lands, and its late release releases it.
+        assert_eq!(send(&mut relay, key(0x04, PHASE_BEGAN), false), [a]);
+        assert_eq!(
+            send(&mut relay, key(0x04, PHASE_ENDED), true),
+            [Injection::KeyUp {
+                scan: a_scan,
+                extended: false
+            }]
+        );
+        // A release with no press dropped lands as before.
+        assert_eq!(send(&mut relay, key(0x05, PHASE_ENDED), false).len(), 1);
+
+        // A late touch: no button goes down, a fresh drag only moves the
+        // pointer, and its fresh release lands nothing.
+        assert!(send(&mut relay, event(KIND_TOUCH, PHASE_BEGAN, 10, 10), true).is_empty());
+        let moved = send(&mut relay, event(KIND_TOUCH, PHASE_MOVED, 20, 20), false);
+        assert!(matches!(moved.as_slice(), [Injection::MoveAbs { .. }]));
+        let ended = send(&mut relay, event(KIND_TOUCH, PHASE_ENDED, 30, 30), false);
+        assert!(ended.iter().all(|i| button_edge(i).is_none()), "{ended:?}");
+        // A fresh press, then late moves and a late release far away: the
+        // button comes up where the PC last saw the pointer.
+        let pressed = send(&mut relay, event(KIND_TOUCH, PHASE_BEGAN, 100, 100), false);
+        let Some(&Injection::MoveAbs { x, y }) = pressed.first() else {
+            panic!("{pressed:?}")
+        };
+        assert!(send(
+            &mut relay,
+            event(KIND_TOUCH, PHASE_MOVED, 60_000, 60_000),
+            true
+        )
+        .is_empty());
+        assert_eq!(
+            send(
+                &mut relay,
+                event(KIND_TOUCH, PHASE_ENDED, 60_000, 60_000),
+                true
+            ),
+            [Injection::LeftUp { x, y }]
+        );
+
+        // A Pencil stroke that started late is dropped to its end.
+        let pen = |phase, x| InputEvent {
+            input_ver: 2,
+            pressure_x1000: 500,
+            ..event(KIND_PENCIL, phase, x, 100)
+        };
+        assert!(send(&mut relay, pen(PHASE_BEGAN, 100), true).is_empty());
+        for x in [200, 300] {
+            assert!(send(&mut relay, pen(PHASE_MOVED, x), false).is_empty());
+        }
+        assert!(send(&mut relay, pen(PHASE_ENDED, 300), false).is_empty());
+        // A fresh stroke lands; late samples don't, and its late end lifts
+        // the tip where it last was.
+        let down = send(&mut relay, pen(PHASE_BEGAN, 400), false);
+        let [Injection::Pen(down)] = down.as_slice() else {
+            panic!("{down:?}")
+        };
+        assert!(send(&mut relay, pen(PHASE_MOVED, 900), true).is_empty());
+        let up = send(&mut relay, pen(PHASE_ENDED, 900), true);
+        let [Injection::Pen(up)] = up.as_slice() else {
+            panic!("{up:?}")
+        };
+        assert_eq!(
+            (up.phase, up.x, up.y, up.x_norm),
+            (PenPhase::Up, down.x, down.y, down.x_norm)
+        );
+
+        // Nothing is held: dropping the relay releases nothing.
+        drop(relay);
+        assert!(recorder::take().is_empty());
     }
 
     #[cfg(not(windows))]
@@ -1545,9 +2073,23 @@ mod tests {
     }
 
     #[cfg(not(windows))]
+    thread_local! {
+        /// The time for every `RecordingTarget`, so frames stay spaced
+        /// across batches.
+        static CLOCK: std::cell::Cell<std::time::Instant> =
+            std::cell::Cell::new(std::time::Instant::now());
+    }
+
+    #[cfg(not(windows))]
     impl pen_contact::PenTarget for RecordingTarget {
         fn screen(&self) -> VirtualScreen {
             self.screen
+        }
+
+        /// Frames here are never close enough to be held back for their
+        /// spacing: each takes `FRAME_SPACING`.
+        fn now(&self) -> std::time::Instant {
+            CLOCK.get()
         }
 
         fn inject(
@@ -1555,6 +2097,7 @@ mod tests {
             frame: PenSample,
             _: pen_contact::PointerKind,
         ) -> pen_contact::Outcome {
+            CLOCK.set(CLOCK.get() + pen_contact::FRAME_SPACING);
             self.frames
                 .push(pen_contact::PointerFrame::new(frame, self.screen));
             self.outcome

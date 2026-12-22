@@ -30,7 +30,7 @@ if not re.fullmatch(r"\d+\.\d+\.\d+", version):
 print(f"Release version: {version}")
 
 # docs/latest.json tells both apps about updates. It must name exactly what
-# docs/download.html offers, so the publish-after-TestFlight PR updates both.
+# docs/download.html offers. Update both files for each published platform.
 import json
 
 def fail(message):
@@ -63,8 +63,8 @@ checks = {
     "Windows version": (f"v{published}", element(html, "release-version")),
     "installer URL": (windows.get("installer"), installer),
     "download button": (windows.get("installer"), element(html, "download-btn", "href")),
+    "beta fallback": (windows.get("installer"), element(html, "beta-stable-btn", "href")),
     "SHA-256": (windows.get("sha256"), element(html, "sha256-value")),
-    "iPad version": (ipad.get("version"), published),
     "TestFlight link": (ipad.get("testflight"), element(html, "testflight-link", "href")),
 }
 build = re.search(r'data-release="[^"]*\bbuild (\d+)', html)
@@ -72,15 +72,36 @@ checks["TestFlight build"] = (ipad.get("build"), int(build[1]) if build else Non
 for name, (have, want) in checks.items():
     if have != want:
         fail(f"{name} is {have!r}; docs/download.html says {want!r}")
+# The iPad entry may trail Windows while its TestFlight build awaits Apple's
+# approval, but never lead it.
+ipad_version = ipad.get("version", "")
+if not re.fullmatch(r"\d+\.\d+\.\d+", ipad_version):
+    fail(f"invalid iPad version {ipad_version!r}")
+if tuple(map(int, ipad_version.split("."))) > tuple(map(int, published.split("."))):
+    fail(f"iPad {ipad_version} is newer than Windows {published}")
+shown = re.search(r"data-ipad-version>([^<]*)<", html)
+if not shown or shown[1] != f"v{ipad_version}, build {ipad.get('build')}":
+    fail(f"iPad {ipad_version} build {ipad.get('build')}; docs/download.html says {shown and shown[1]!r}")
 if not re.fullmatch(r"[0-9a-f]{64}", windows["sha256"]):
     fail("SHA-256 must be 64 lowercase hex digits")
+
+# The optional fields both apps read (docs/remote-config.md), checked by the
+# same code latest_json.py uses. The apps fall back to their defaults on a
+# bad value; this check keeps one from being published at all.
+sys.path.insert(0, str(root / "scripts"))
+import manifest_fields
+
+try:
+    manifest_fields.check(windows, ipad)
+except ValueError as error:
+    fail(str(error))
 # The download page's script must take the release from latest.json, not a
 # tag of its own, or the page could offer another version than this check saw.
 script = (root / "docs/script.js").read_text()
-if "fetch('latest.json'" not in script:
+if "fetch('/latest.json'" not in script:
     fail("docs/script.js must read latest.json")
 pinned = re.findall(r"releases/(?:tags|download)/v\d+\.\d+\.\d+|['\"]v\d+\.\d+\.\d+['\"]", script)
 if pinned:
     fail(f"docs/script.js pins a release ({pinned[0]}); derive it from latest.json")
-print(f"Published update: Windows {published}, iPad {published} build {ipad['build']}")
+print(f"Published update: Windows {published}, iPad {ipad_version} build {ipad['build']}")
 PY
