@@ -126,7 +126,7 @@ impl AnalyzerApp {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "The last change didn't help: another app is probably choosing the card. See the message on the Stream page.",
+                        "The last change didn't help: another app is probably choosing the card. See the message on the home page.",
                     )
                     .size(SMALL)
                     .color(WARNING),

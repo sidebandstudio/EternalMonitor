@@ -318,7 +318,8 @@ fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option
     }
 }
 
-fn hostname() -> Option<String> {
+/// This PC's name in Windows, as iPads list it.
+pub fn hostname() -> Option<String> {
     std::env::var("COMPUTERNAME")
         .ok()
         .or_else(|| std::env::var("HOSTNAME").ok())

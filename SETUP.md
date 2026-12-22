@@ -10,8 +10,8 @@ iPad. Then you connect them over Wi-Fi or with a USB cable.
 ## What you need
 
 - A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring
-  works on Windows 10. Second screen is built for Windows 11 and only works on
-  some Windows 10 PCs.
+  works on Windows 10. Second screen is made for Windows 11 and works on some
+  Windows 10 PCs. If it doesn't on yours, write to us and we'll help.
 - An NVIDIA, AMD or Intel graphics card. Without one that can encode video,
   the picture uses the processor and may lag.
 - An iPad with iPadOS 17 or later.
@@ -49,30 +49,18 @@ These versions work together even when their version numbers differ.
 7. On the last page, leave **Launch EternalMonitor now** ticked and click
    **Finish**.
 
-The first time, the EternalMonitor window opens with a short setup:
+The EternalMonitor window opens with a QR code and three ways to connect your
+iPad. There is nothing to set up first. **Language**, sound and everything else
+are in **Settings**, at the top right.
 
-- **Welcome to EternalMonitor**: your language.
-- **Starting EternalMonitor**: whether to **Start with Windows**.
-- **How will your iPad connect?**: **Wi-Fi**, **USB** or **Both**. For USB it
-  checks for Apple's Apple Devices app and offers **Get Apple Devices** if it
-  is missing.
-- **What should the iPad show?**: **Mirror my screen** or **Second screen**,
-  and **Play PC audio**.
-- **Connect your iPad**: the QR code and pairing code you use in Step 3. Click
-  **Done**.
-
-Click **Next** to go on, or **Skip setup** to keep the usual settings. To see
-it again, click **Run setup again** in **Settings**. **Language** in
-**Settings** changes the language at any time.
-
-The window then says **Ready for your iPad**. Keep EternalMonitor running while
-you use the iPad. You can close the window and keep your iPad connected.
+Keep EternalMonitor running while you use the iPad. You can close the window
+and keep your iPad connected.
 
 ### Windows tray
 
 Click the EternalMonitor icon near the clock to reopen the window. If the
 icon is hidden, click the up arrow first. Right-click the icon to switch
-between **Mirror my screen** and **Second screen**, or to restart the stream.
+between **Mirror** and **Second screen**, or to restart the stream.
 
 <img src="docs/assets/windows-tray.png" width="334" alt="The Windows tray shows a connected iPad, Second screen selected and a separate Stop button.">
 
@@ -108,21 +96,21 @@ on your iPad. Tap **Accept**, then **Install**.
    app's settings.
 3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
    **My PC isn't here** for the other ways to connect:
-   - **Scan the code.** On the PC, click **QR code**. On the iPad, tap
-     **Scan the code**, allow the camera, and point it at the code on the PC.
+   - **Scan the code.** On the iPad, tap **Scan the code**, allow the
+     camera, and point it at the code in the PC window.
    - **Use a cable.** See Step 4.
-   - **Type an address.** Type the **Address** shown in the PC window into
-     the iPad, then tap **Connect**.
-4. The first time, the iPad asks for the six-digit **Pairing code** from the
-   PC window. Type it; it goes by itself with the last digit. Scanning the QR
-   code skips this step. You only do this once; after that the iPad remembers
-   your PC.
+   - **Type an address.** On the PC, open **Settings** and find **Address**
+     under **Connection**. Type it into the iPad, then tap **Connect**.
+4. The first time, the iPad asks for the six-digit code from the PC window.
+   Type it; it goes by itself with the last digit. Scanning the QR code skips
+   this step. You only do this once; after that the iPad remembers your PC.
+
+Your PC now appears on the iPad, and the PC window shows your iPad next to your
+screen. The first time, it asks whether to open EternalMonitor when Windows
+starts.
 
 The next time you open EternalMonitor, it connects to the same PC by itself.
 Turn off **Reconnect automatically** in the app's settings to choose each time.
-
-Your PC's screen now appears on the iPad. On the PC, the top of the window
-says **Streaming to** followed by your iPad's name.
 
 If Windows shows a **Windows Security Alert** about EternalMonitor, tick
 **Private networks** and click **Allow access**. On Windows 11 the prompt is
@@ -157,9 +145,9 @@ the cable in while you're on Wi-Fi: it takes over by itself, and the iPad says
 **If the PC says Apple Devices is missing or closed.** EternalMonitor checks
 for this whenever an iPad is plugged in:
 
-- **Your iPad is plugged in, but Apple Devices is not running.** Click
+- **Open Apple Devices to use the cable.** Click
   **Open Apple Devices** and leave it open.
-- **Your iPad is plugged in, but Apple Devices is not installed.** Click
+- **Your cable needs one free app.** Click
   **Get Apple Devices**, install it from the Microsoft Store, open it and
   leave it open.
 
@@ -175,23 +163,26 @@ After **Disconnect** on the iPad, the cable waits for you: tap
 
 ## Step 5: Use the iPad as a second screen (optional)
 
-At first the iPad mirrors your main screen. To use it as an extra screen
-instead:
+On Windows 11 a new install starts with the iPad as a second screen. On
+Windows 10 it starts by mirroring, because second screens don't work on every
+PC there. To switch at any time, click **Second screen** or **Mirror** in the PC
+window while the iPad is connected. The iPad reconnects by itself after a
+moment. This works over Wi-Fi and USB.
 
-1. At the top of the **Stream** page in the PC window, next to
-   **Use the iPad as**, click **Second screen**. This works over Wi-Fi and USB.
-2. If the iPad is connected, the stream restarts and the iPad reconnects by
-   itself after a moment. If it isn't, the second screen appears as soon as it
-   connects.
-3. Drag a window past the edge of your main screen and it moves onto the iPad.
+- **Move windows onto it:** drag a window past the edge of your main screen.
+- **Choose its side:** in the picture of your desk, drag the iPad to where it
+  sits, or select it and press the arrow keys. Windows follows, and
+  EternalMonitor remembers the side for that iPad.
+- **Text size** makes everything on the iPad larger or fits more on it.
+  **Turn upright** makes it a tall screen.
 
-To choose which side of your main screen the iPad is on, click
-**Arrange screens** next to the choice. Windows opens **Display** settings;
-drag the screens into place. The extra screen exists only while the iPad is
-connected. It goes away when you disconnect.
+The extra screen exists only while the iPad is connected. It goes away when you
+click **Disconnect**. The iPad then stays disconnected, on a cable too, until
+you click **Connect again**, plug the cable in again, or tap your PC on the
+iPad.
 
-To mirror again, click **Mirror my screen**. To mirror one particular monitor,
-open **Settings** and choose it under **How the iPad shows your PC**.
+To mirror one particular monitor, open **Settings** and choose it under **How the
+iPad shows your PC**.
 
 The iPad app's settings explain this under **Second screen or mirror**. The
 choice is always made on the PC.
@@ -223,10 +214,10 @@ Both apps need a build with **Graphics tablet** support.
 
 1. On the iPad, open **Settings** and turn on **Control PC**. **Drawing mode**
    also allows input.
-2. On Windows, open **Stream**. Under **Use the iPad as**, choose
-   **Graphics tablet**. Under **Map to**, choose **Main display** or a
-   specific monitor. Connect the iPad again if it doesn't reconnect.
-   This doesn't change which monitor **Mirror my screen** shows.
+2. In the PC window, with the iPad connected, click **Graphics tablet**. To
+   draw on another monitor, open **Settings** and choose it under **Map tablet
+   to**. Connect the iPad again if it doesn't reconnect. This doesn't change
+   which monitor **Mirror** shows.
 3. On the iPad, tap **Active area**. Choose **Apple Pencil** to rest your hand
    on the iPad while drawing. Choose **Finger** to tap and drag with a finger.
    Turn on **Move without clicking** to aim with the pointer and click with your
@@ -240,9 +231,9 @@ same place. Tap the top edge to bring the controls back. **Reset area** returns
 the pad to its full, centered size.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
-choose another one under **Map to**. Click **Refresh displays** if the list
-is out of date. To see the PC on the iPad again, choose **Mirror my screen**
-or **Second screen** on the PC.
+choose another one under **Map tablet to**. Click **Refresh displays** if the list
+is out of date. To see the PC on the iPad again, choose **Mirror** or
+**Second screen** on the PC.
 
 ## Using EternalMonitor
 
@@ -251,8 +242,8 @@ or **Second screen** on the PC.
 - **Show the controls:** tap with **three fingers**. With **Control PC** off,
   a single tap works. The controls have **Keyboard**, a gear button for settings
   and **Disconnect**.
-- **Sound:** PC audio plays on the iPad when **Stream PC audio** is on in the
-  PC window and **Play PC audio** is on in the app's settings on the iPad.
+- **Sound:** PC audio plays on the iPad when the PC window says **Sound on
+  iPad** and **Play PC audio** is on in the app's settings on the iPad.
 - **Only watch, don't control:** turn off **Control PC** in the app's settings
   on the iPad.
 - **Keyboard:** a keyboard attached to the iPad types on the PC. The ⌘ key
@@ -300,7 +291,7 @@ about you or your devices.
 
 ## If something goes wrong
 
-On the PC, open **Stream** and click **Check connection**. Check the network,
+On the PC, click **Help**, then **Check connection**. Check the network,
 Windows Firewall, USB, Second screen and app compatibility in one place.
 USB is optional when you're using Wi-Fi. A check that couldn't finish
 doesn't prove anything is broken. Use **Check again** after making a change.
@@ -327,13 +318,13 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | --- | --- | --- |
 | **Open EternalMonitor on your PC** | The iPad looked on its network and no PC with EternalMonitor open answered. It keeps looking. | Check that EternalMonitor is open on the PC and both are on the same Wi-Fi, not a guest network. If your PC still doesn't show up, tap **Scan the code**, **Use a cable** or **Type an address**. |
 | **One switch is off** | The iPad isn't allowed to use your local network, so it can't find or reach the PC over Wi-Fi. | Tap **Open Settings** and turn on **Local Network**, or go to **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**. Then come back to the app. A USB cable works without this setting. |
-| **We can't get its address. Scan the code it shows instead.** under a found PC | The iPad saw the PC's name but not its address. | Scan the **QR code** from the PC window, or type its **Address**. |
+| **We can't get its address. Scan the code it shows instead.** under a found PC | The iPad saw the PC's name but not its address. | Scan the QR code in the PC window, or type the **Address** from its **Settings**. |
 | **Your PC isn't answering** | The iPad got no reply where the PC was. | Wake your PC and check that EternalMonitor is open. With **Reconnect automatically** on, the iPad connects by itself when a PC you paired is back. Otherwise tap **Try again**. |
-| **We can't reach that PC** | Nothing answered at the address you typed. | Check the **Address** in the PC window, and that EternalMonitor is open there. |
-| **Your PC is on, but it isn't answering** | The PC appeared at that address on the same network, but gave no reply. | On the PC, open **Stream**, select **Check connection** and look for a firewall warning. Then try again. |
+| **We can't reach that PC** | Nothing answered at the address you typed. | Check the **Address** in **Settings** on the PC, and that EternalMonitor is open there. |
+| **Your PC is on, but it isn't answering** | The PC appeared at that address on the same network, but gave no reply. | If the PC window warns about the firewall, click **Fix it** there. Otherwise click **Help**, then **Check connection**. Then try again. |
 | **You're on a different Wi-Fi** or **That PC is on a different network** | The PC's address belongs to another network than the one your iPad is on. | Join the PC's network, then come back to the app. |
 | **This iPad isn't on Wi-Fi** | Your iPad has no network, or uses mobile data, which can't reach a PC at home. | Connect to Wi-Fi or use a USB cable. |
-| **Your PC answered, but no picture came** | The iPad didn't receive a complete picture. | Open **Stream** in EternalMonitor on the PC. If you're using Second screen, choose **Mirror my screen** (**Main display (mirror)** in 0.3.1). If you're already mirroring, click **Restart** on **Stream**. Tap **Try again** on the iPad. If it happens again, close EternalMonitor on the PC and open it again. After two attempts without a picture, the iPad pauses automatic retries until you retry. |
+| **Your PC answered, but no picture came** | The iPad didn't receive a complete picture. | Open EternalMonitor on the PC. If you're using Second screen, choose **Mirror** (**Main display (mirror)** in 0.3.1). If you're already mirroring, click **Restart** in **Settings**, under **Connection**. Tap **Try again** on the iPad. If it happens again, close EternalMonitor on the PC and open it again. After two attempts without a picture, the iPad pauses automatic retries until you retry. |
 | **Your PC can't share its screen yet** or **The second screen didn't start** | On PCs with two graphics chips, often laptops, Windows only shares the screen from the chip it's connected to. | Look at EternalMonitor on the PC. It shows how to choose the other graphics card. |
 | **That's the code, not the address** | A six-digit number was typed where the address goes. | Type the **Address** from the PC window, for example 192.168.1.20. The iPad asks for the code after it connects. |
 | **That looks like your router** | Nothing answered at an address ending in .1, which is usually the Wi-Fi router. | Type the **Address** shown in the PC window. |
@@ -344,9 +335,9 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **We couldn't connect** | The connection failed for another reason. | Check that both are on the same Wi-Fi and that EternalMonitor is open on the PC, then tap **Try again**. |
 | **Something went wrong on this iPad** | Something on the iPad side didn't start. | Close EternalMonitor on the iPad and open it again. |
 | **That isn't the code. Try again.** | The code typed isn't the one the PC shows now. | Type the six digits currently shown on the PC. The code changes when someone clicks **New code** on the PC. |
-| **Too many tries. Try again in … s.** | The PC stops accepting codes from an iPad for a minute after five wrong ones. After ten wrong codes from any iPads in ten minutes, it pauses code pairing for ten minutes and changes the code. | Wait until the button counts down, then enter the code again. If the PC's Stream page says code pairing is paused, scan the QR code, use a USB cable, or click **Resume code pairing** on the PC and type the new code. |
+| **Too many tries. Try again in … s.** | The PC stops accepting codes from an iPad for a minute after five wrong ones. After ten wrong codes from any iPads in ten minutes, it pauses code pairing for ten minutes and changes the code. | Wait until the button counts down, then enter the code again. If the PC says **Too many wrong codes**, scan the QR code, use a USB cable, or click **Show a new code** on the PC and type that one. |
 | **Lost your PC. Checking why** | The PC stopped responding during the stream. The iPad is finding out what happened. | Wait a moment. It then says what to do. |
-| **It was stopped on your PC** | Someone clicked **Stop** on the PC, or closed EternalMonitor. | Tap **Try again** when the PC says **Ready for your iPad**. On a cable, connect again on the PC, or unplug the cable and plug it in again. |
+| **It was stopped on your PC** | Someone clicked **Disconnect** or **Stop** on the PC, or closed EternalMonitor. | Tap **Try again** when the PC says **Ready for your iPad**. On a cable, click **Connect again** on the PC, or unplug the cable and plug it in again. |
 | **Your PC isn't sharing its screen** | EternalMonitor is open on the PC, but streaming is off. | Click **Start streaming** on the PC. The iPad connects by itself. |
 | **Your PC had to stop sharing its screen** | The PC ran into a problem while streaming. The line below says which. | Start streaming again on the PC. The iPad connects by itself. |
 | **The connection ended** | The connection dropped, for example in a Wi-Fi stall, or EternalMonitor restarted itself on the PC. | Tap **Try again**. With **Reconnect automatically** on, the iPad tries again by itself first. |
@@ -361,19 +352,19 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **A new version is ready in TestFlight** | A newer iPad app is available. TestFlight builds only. | Tap **Open TestFlight**, then **Update**. |
 | **A new version of EternalMonitor is ready** | A newer TestFlight build is available, and updating is recommended. | Tap **Open TestFlight**, then **Update**. **Later** asks again in three days. |
 | **Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later.** | The PC has an older EternalMonitor, or Windows 10 older than version 1809. | Update EternalMonitor on the PC, and update Windows. |
-| **That code isn't from EternalMonitor. Scan the one your PC shows.** or **That code couldn't be read. Scan it again, or type the address.** | The camera read a different code, or couldn't read it. | Scan the code from **QR code** on the PC's Stream page, or type the address instead. |
+| **That code isn't from EternalMonitor. Scan the one your PC shows.** or **That code couldn't be read. Scan it again, or type the address.** | The camera read a different code, or couldn't read it. | Scan the code in the PC window, or type the address instead. |
 
 ### Messages on the PC
 
 | What the PC window says | What it means | What to do |
 | --- | --- | --- |
 | **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**. |
-| **No network found. Connect this PC to Wi-Fi or Ethernet, or use a USB cable.** under **Address** | The PC isn't connected to Wi-Fi or Ethernet. | Connect the PC to your network, or use a USB cable. |
-| **Your iPad is plugged in, but Apple Devices is not running** | Windows can only reach the iPad over the cable while Apple Devices is open. | Click **Open Apple Devices** and leave it open. It can stay minimized. |
-| **Your iPad is plugged in, but Apple Devices is not installed** | Apple's free Apple Devices app is missing. | Click **Get Apple Devices**, install it from the Microsoft Store, open it and leave it open. |
+| **This PC isn't on a network** | The PC isn't connected to Wi-Fi or Ethernet. | Connect the PC to your network, or use a USB cable. |
+| **Open Apple Devices to use the cable** | Windows can only reach the iPad over the cable while Apple Devices is open. | Click **Open Apple Devices** and leave it open. It can stay minimized. |
+| **Your cable needs one free app** | Apple's free Apple Devices app is missing. | Click **Get Apple Devices**, install it from the Microsoft Store, open it and leave it open. |
 | **Video is using the processor instead of the graphics card** | The graphics card couldn't encode the video, so the picture may lag and the PC may run hot. | If the message has **Use recommended settings**, click it. Otherwise update the graphics driver from NVIDIA, AMD or Intel, then click **Restart**. Some graphics cards can't encode video at all. |
-| **The second screen couldn't start, so your main screen is mirrored** | The iPad couldn't become a second screen, so it shows your main screen instead. The line below the title says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run EternalMonitor-Setup.exe, then click **Try again**. **Windows didn't add the second screen in time…** Click **Try again**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Try again** to try now. |
-| **Streaming to … is paused** | Your iPad is connected, but Windows stopped sharing the screen. The message above it on the Stream page says why. The iPad keeps the last picture. | Follow that message. The picture comes back by itself once Windows allows it. |
+| **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run EternalMonitor-Setup.exe, then click **Try again**. **Windows didn't add the second screen in time…** Click **Try again**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Try again** to try now. |
+| **Paused** | Your iPad is connected, but Windows stopped sharing the screen. The message at the top of the window says why. The iPad keeps the last picture. | Follow that message. The picture comes back by itself once Windows allows it. |
 | **Your PC is showing the lock screen or a permission prompt** | Windows hides the screen from apps while it's locked or asking for permission. The iPad keeps the last picture. | Unlock the PC or answer the prompt. The picture comes back by itself. |
 | **Windows is changing the display** | The resolution changed, or a full-screen game or app started. | Wait. The picture comes back by itself. |
 | **Windows won't share this screen from the graphics card EternalMonitor uses** | On PCs with two graphics chips, often laptops, Windows only shares the screen from the chip it's connected to. | Open Windows **Settings**, **System**, **Display**, **Graphics**, choose EternalMonitor and pick the graphics card your screen is connected to (on a laptop, usually **Power saving**). Quit EternalMonitor and open it again. |
@@ -388,7 +379,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **EternalMonitor update queued on this PC** | The update is waiting for the stream to end. | Choose **Cancel** to remove it or **Stop and update** to end the stream now. Windows will ask for permission to install. |
 | **The update did not finish** | The update couldn't download or install. You still have the old version. | Click **Try again**. If it fails again, click **Download from the website** and run the installer. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
-| **Audio unavailable: …. Video continues. Turn Stream PC audio off and on to retry.** (… is the reason) | The PC's sound couldn't be captured. Video keeps working. | Turn **Stream PC audio** off and on again on the **Stream** page. |
+| **Audio unavailable: …. Video continues. Turn Stream PC audio off and on to retry.** (… is the reason) | The PC's sound couldn't be captured. Video keeps working. | Turn **Stream PC audio** off and on again in **Settings**, under **PC audio**. |
 
 ### Messages from Windows, and problems without a message
 
@@ -427,8 +418,9 @@ keeps three files up to 2 MiB each; iPad keeps three up to 1 MiB each.
 
 Pairing codes and tokens are redacted from saved support logs and exports.
 Reports still contain PC/device names and local network addresses. Review
-them before posting publicly. Keep the QR code private because anyone who
-scans it can connect.
+them before posting publicly. Keep the QR code private while it's on the
+screen, because anyone who scans it can connect. It changes after each use
+and every ten minutes, so an old picture of it stops working.
 
 Pairing keeps other people on your network from connecting, but the stream
 itself is not encrypted. Use EternalMonitor on networks you trust, such as

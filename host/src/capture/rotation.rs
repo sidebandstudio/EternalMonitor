@@ -16,6 +16,8 @@
 //! 90 degrees puts the image's (x, y) at (W - 1 - y, x), 180 at
 //! (W - 1 - x, H - 1 - y), 270 at (y, H - 1 - x).
 
+use parking_lot::Mutex;
+
 /// How the desktop is turned on the image Desktop Duplication gives.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Rotation {
@@ -27,9 +29,19 @@ pub enum Rotation {
     Rotate270,
 }
 
-/// Square tiles for the quarter-turn copy, so reads and writes both stay
-/// within a few cache lines at a time.
-const TILE: usize = 64;
+/// Pixels in a cache line. Turned images are written a whole line at a
+/// time, so quarter turns go in tiles this size.
+const LINE: usize = 16;
+
+/// Upright rows a thread turns at a time.
+const BAND: usize = 8 * LINE;
+
+/// From this many pixels on, an image is turned on several threads and
+/// written past the processor's cache, which it does not fit in: an ordinary
+/// write first reads the memory it is about to replace. Below, 1920x1080
+/// included, one thread and ordinary writes are as fast or faster (measured
+/// on a Ryzen 7 7735HS, December 2026).
+const LARGE_IMAGE: usize = 3_000_000;
 
 impl Rotation {
     /// From a `DXGI_MODE_ROTATION` value: 2, 3 and 4 are 90, 180 and 270
@@ -62,6 +74,7 @@ impl Rotation {
 
     /// Where the upright pixel (`x`, `y`) of an image whose duplicated size
     /// is `source` lies in the duplicated image.
+    #[inline]
     fn source_of(self, (x, y): (usize, usize), (width, height): (usize, usize)) -> (usize, usize) {
         match self {
             Self::Identity => (x, y),
@@ -79,10 +92,11 @@ impl Rotation {
 /// `source_row(y)` is the duplicated image's row `y`, at least `size.0`
 /// pixels: rows are read one at a time, never across the padding a mapped
 /// texture's pitch may leave between them. Upright, each row is one copy,
-/// as before rotation was handled.
+/// as before rotation was handled. A large image is turned on up to four
+/// threads (see [`LARGE_IMAGE`]).
 pub fn copy_upright<'a>(
     rotation: Rotation,
-    source_row: impl Fn(usize) -> &'a [u8],
+    source_row: impl Fn(usize) -> &'a [u8] + Sync,
     size: (u32, u32),
     target: &mut [u8],
     target_row_bytes: usize,
@@ -106,17 +120,190 @@ pub fn copy_upright<'a>(
         }
         return;
     }
-    for tile_y in (0..out_height).step_by(TILE) {
-        for tile_x in (0..out_width).step_by(TILE) {
-            for y in tile_y..(tile_y + TILE).min(out_height) {
-                let row = &mut target[y * target_row_bytes..][..out_width * 4];
-                for x in tile_x..(tile_x + TILE).min(out_width) {
-                    let (sx, sy) = rotation.source_of((x, y), (width, height));
-                    row[x * 4..x * 4 + 4].copy_from_slice(&source_row(sy)[sx * 4..sx * 4 + 4]);
+    // The next band waits for whichever thread is free. If no thread
+    // starts, this one turns them all.
+    let target = &mut target[..target_row_bytes * (out_height - 1) + out_width * 4];
+    let large = width * height >= LARGE_IMAGE;
+    let bands = Mutex::new(target.chunks_mut(BAND * target_row_bytes).enumerate());
+    let work = || {
+        loop {
+            let next = bands.lock().next();
+            let Some((index, band)) = next else { break };
+            let mut rows = band.chunks_mut(target_row_bytes).collect::<Vec<_>>();
+            turn_rows(
+                rotation,
+                &source_row,
+                (width, height),
+                index * BAND,
+                &mut rows,
+                large,
+            );
+        }
+        lines::finish();
+    };
+    let threads = if large {
+        crate::encoder::input::scaler_threads()
+    } else {
+        1
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            let _ = std::thread::Builder::new()
+                .name("rotate".into())
+                .spawn_scoped(scope, work);
+        }
+        work();
+    });
+}
+
+/// Turns the upright rows from `first` on into `rows`, past the cache if
+/// `large`.
+fn turn_rows<'a>(
+    rotation: Rotation,
+    source_row: &impl Fn(usize) -> &'a [u8],
+    (width, height): (usize, usize),
+    first: usize,
+    rows: &mut [&mut [u8]],
+    large: bool,
+) {
+    let out_width = match rotation {
+        Rotation::Rotate90 | Rotation::Rotate270 => height,
+        Rotation::Identity | Rotation::Rotate180 => width,
+    };
+    let copy_pixels = |rows: &mut [&mut [u8]], y: usize, xs: std::ops::Range<usize>| {
+        for x in xs {
+            let (sx, sy) = rotation.source_of((x, first + y), (width, height));
+            rows[y][x * 4..][..4].copy_from_slice(&source_row(sy)[sx * 4..][..4]);
+        }
+    };
+    let whole = out_width - out_width % LINE;
+    if rotation == Rotation::Rotate180 {
+        for y in 0..rows.len() {
+            let source = source_row(height - 1 - first - y);
+            for x in (0..whole).step_by(LINE) {
+                let mut line = pixels(source, width - x - LINE);
+                line.reverse();
+                lines::write(rows[y], x, &line, large);
+            }
+            copy_pixels(rows, y, whole..out_width);
+        }
+        return;
+    }
+    let tiled = rows.len() - rows.len() % LINE;
+    for top in (0..tiled).step_by(LINE) {
+        for left in (0..whole).step_by(LINE) {
+            // The tile's column x is one source row, read down (90 degrees)
+            // or up (270).
+            let mut tile = [[0u32; LINE]; LINE];
+            for x in (0..LINE).step_by(4) {
+                let columns: [[u32; LINE]; 4] = std::array::from_fn(|i| {
+                    let at = (left + x + i, first + top);
+                    let (sx, sy) = rotation.source_of(at, (width, height));
+                    if rotation == Rotation::Rotate90 {
+                        pixels(source_row(sy), sx)
+                    } else {
+                        pixels(source_row(sy), sx + 1 - LINE)
+                    }
+                });
+                for y in (0..LINE).step_by(4) {
+                    let block = columns.map(|column| *column[y..].first_chunk::<4>().unwrap());
+                    for (i, four) in lines::transposed(block).into_iter().enumerate() {
+                        let row = if rotation == Rotation::Rotate90 {
+                            y + i
+                        } else {
+                            LINE - 1 - y - i
+                        };
+                        tile[row][x..x + 4].copy_from_slice(&four);
+                    }
+                }
+            }
+            for (y, line) in tile.iter().enumerate() {
+                lines::write(rows[top + y], left, line, large);
+            }
+        }
+        for y in top..top + LINE {
+            copy_pixels(rows, y, whole..out_width);
+        }
+    }
+    for y in tiled..rows.len() {
+        copy_pixels(rows, y, 0..out_width);
+    }
+}
+
+/// `row`'s [`LINE`] pixels from `x` on, whole.
+#[inline]
+fn pixels(row: &[u8], x: usize) -> [u32; LINE] {
+    let (pixels, _) = row[x * 4..][..LINE * 4].as_chunks::<4>();
+    std::array::from_fn(|i| u32::from_ne_bytes(pixels[i]))
+}
+
+/// SSE2, which every x86-64 processor has.
+#[cfg(target_arch = "x86_64")]
+mod lines {
+    use super::LINE;
+    use std::arch::x86_64::*;
+
+    /// Rows for columns.
+    #[inline]
+    pub fn transposed(columns: [[u32; 4]; 4]) -> [[u32; 4]; 4] {
+        // SAFETY: SSE2 is there, and four pixels are one vector.
+        unsafe {
+            let [a, b, c, d] = columns.map(|column| _mm_loadu_si128(column.as_ptr().cast()));
+            let (ab, cd) = (_mm_unpacklo_epi32(a, b), _mm_unpacklo_epi32(c, d));
+            let (ab_high, cd_high) = (_mm_unpackhi_epi32(a, b), _mm_unpackhi_epi32(c, d));
+            std::mem::transmute([
+                _mm_unpacklo_epi64(ab, cd),
+                _mm_unpackhi_epi64(ab, cd),
+                _mm_unpacklo_epi64(ab_high, cd_high),
+                _mm_unpackhi_epi64(ab_high, cd_high),
+            ])
+        }
+    }
+
+    /// Writes [`LINE`] pixels at `x`, `past_cache` if the row's alignment
+    /// allows it.
+    #[inline]
+    pub fn write(row: &mut [u8], x: usize, line: &[u32; LINE], past_cache: bool) {
+        let target = row[x * 4..][..LINE * 4].as_mut_ptr().cast::<__m128i>();
+        let past_cache = past_cache && target.is_aligned();
+        for (i, four) in line.as_chunks::<4>().0.iter().enumerate() {
+            // SAFETY: `target` holds the whole line, four pixels to a
+            // vector, and is aligned for the streaming write.
+            unsafe {
+                let four = _mm_loadu_si128(four.as_ptr().cast());
+                if past_cache {
+                    _mm_stream_si128(target.add(i), four);
+                } else {
+                    _mm_storeu_si128(target.add(i), four);
                 }
             }
         }
     }
+
+    /// Writes past the cache are weakly ordered: this puts a thread's own
+    /// before whatever tells another thread that they are there.
+    pub fn finish() {
+        // SAFETY: SSE is there.
+        unsafe { _mm_sfence() }
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+mod lines {
+    use super::LINE;
+
+    pub fn transposed(columns: [[u32; 4]; 4]) -> [[u32; 4]; 4] {
+        std::array::from_fn(|y| std::array::from_fn(|x| columns[x][y]))
+    }
+
+    pub fn write(row: &mut [u8], x: usize, line: &[u32; LINE], _past_cache: bool) {
+        let target = row[x * 4..][..LINE * 4].as_chunks_mut::<4>().0;
+        for (target, pixel) in target.iter_mut().zip(line) {
+            *target = pixel.to_ne_bytes();
+        }
+    }
+
+    pub fn finish() {}
 }
 
 #[cfg(test)]
@@ -216,6 +403,45 @@ mod tests {
                         .all(|&b| b == 0xAB),
                     "{rotation:?}: row {y} padding untouched"
                 );
+            }
+        }
+    }
+
+    /// A large image is turned on several threads, a band of rows at a time,
+    /// and written past the cache where rows are aligned for it. Every pixel
+    /// ends up where the mapping puts it, also at sizes that leave part of
+    /// a band, a tile and a cache line.
+    #[test]
+    fn a_large_image_is_turned_like_a_small_one() {
+        let (width, height) = (2571usize, 1203usize);
+        assert!(width * height >= LARGE_IMAGE);
+        let source: Vec<u8> = (0..(width * height) as u32)
+            .flat_map(u32::to_ne_bytes)
+            .collect();
+        for rotation in [Rotation::Rotate90, Rotation::Rotate180, Rotation::Rotate270] {
+            let (out_w, out_h) = rotation.upright((width as u32, height as u32));
+            let (out_w, out_h) = (out_w as usize, out_h as usize);
+            for padding in [0, 4, 4 * (LINE - out_w % LINE)] {
+                let row_bytes = out_w * 4 + padding;
+                let mut target = vec![0xAB; row_bytes * out_h];
+                copy_upright(
+                    rotation,
+                    |y| &source[y * width * 4..][..width * 4],
+                    (width as u32, height as u32),
+                    &mut target,
+                    row_bytes,
+                );
+                for (y, row) in target.chunks_exact(row_bytes).enumerate() {
+                    for (x, pixel) in row[..out_w * 4].as_chunks::<4>().0.iter().enumerate() {
+                        let (sx, sy) = rotation.source_of((x, y), (width, height));
+                        assert_eq!(
+                            *pixel,
+                            ((sy * width + sx) as u32).to_ne_bytes(),
+                            "{rotation:?}, {padding} bytes apart: ({x}, {y})"
+                        );
+                    }
+                    assert!(row[out_w * 4..].iter().all(|&byte| byte == 0xAB));
+                }
             }
         }
     }

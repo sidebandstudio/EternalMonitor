@@ -1,4 +1,4 @@
-//! Tray controls use the same stream state and command rules as the Stream page.
+//! Tray controls use the same stream state and command rules as the home page.
 //! Coordinates are physical pixels, including on displays left of the primary.
 use super::super::StreamState;
 use crate::control::{SupervisorCommand, VddStatus};
@@ -77,7 +77,7 @@ impl TraySnapshot {
             Button::Open => "Open",
             Button::Power if self.state == StreamState::Off => "Start",
             Button::Power => "Stop",
-            Button::Mirror => "Mirror my screen",
+            Button::Mirror => "Mirror",
             Button::Extend => "Second screen",
             Button::Restart => "Restart stream",
             Button::Quit => "Quit",
@@ -167,7 +167,7 @@ impl TraySnapshot {
             let mode = if matches!(self.state, StreamState::Streaming | StreamState::Paused) {
                 label("Mirroring")
             } else {
-                label("Mirror my screen")
+                label("Mirror")
             };
             format!("{mode} · {output}")
         }
@@ -275,7 +275,7 @@ mod tests {
             view.vdd = vdd;
             assert!(view.mirroring_instead());
             assert_eq!(view.checked_mode(), Button::Mirror);
-            assert!(view.window_name().contains("Mirror my screen"));
+            assert!(view.window_name().contains("Mirror"));
             assert_eq!(view.hint(), "Second screen unavailable. Mirroring instead.");
         }
         view.vdd = VddStatus::Attaching;

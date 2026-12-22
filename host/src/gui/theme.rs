@@ -14,7 +14,6 @@ use crate::i18n::Lang;
 
 // ── Surfaces ────────────────────────────────────────────────────────────────
 pub const CANVAS: Color32 = Color32::from_rgb(10, 10, 11);
-pub const SIDEBAR: Color32 = Color32::from_rgb(14, 14, 16);
 pub const SURFACE: Color32 = Color32::from_rgb(18, 18, 20);
 pub const SURFACE_RAISED: Color32 = Color32::from_rgb(26, 26, 29);
 pub const SURFACE_HOVER: Color32 = Color32::from_rgb(33, 33, 37);

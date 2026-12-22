@@ -202,7 +202,7 @@ pub enum SupervisorState {
     ShutDown,
 }
 
-/// The supervisor's status for the Stream page.
+/// The supervisor's status for the home page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamStatus {
     Running,
