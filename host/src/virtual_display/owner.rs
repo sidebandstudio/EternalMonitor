@@ -3,9 +3,9 @@
 //! Displays outlive pipeline generations (a codec or settings change
 //! restarts capture, not the display), and the private API's objects are
 //! not thread-safe, so one long-lived thread holds the [`SecondScreen`] and
-//! capture asks it for a display. The requests are plain messages: if spike
-//! c shows macOS 26 needs a restartable helper process to own displays, the
-//! same requests go over a pipe to it instead of a channel to this thread.
+//! capture asks it for a display. The requests are plain messages: if macOS 26
+//! turns out to need a restartable helper process to own displays, the same
+//! requests go over a pipe to it instead of a channel to this thread.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

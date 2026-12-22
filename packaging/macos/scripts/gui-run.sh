@@ -5,8 +5,7 @@
 # the keychain search list in the System preference domain, so codesign
 # cannot find a user-keychain identity there, and `launchctl asuser` needs
 # root. A one-shot LaunchAgent bootstrapped into gui/<uid> runs in Aqua,
-# where the user search list and its unlock state apply. Copied from the
-# Mac probe (spikes/mac-host/probe/scripts/). See ../README.md.
+# where the user search list and its unlock state apply. See ../README.md.
 #
 #   gui-run.sh [--timeout SECONDS] -- command [args...]
 #

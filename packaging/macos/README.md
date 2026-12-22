@@ -17,9 +17,9 @@ Homebrew's FFmpeg is built with `--enable-gpl --enable-version3` and links x264,
 
 The certificate is "Apple Development: Created via API (4Z7KFJ8DWZ)", team 9X79V37Q89, in its own keychain (`~/Library/Keychains/em-mac-dev.keychain-db`). Its password is read from a file by `scripts/keychain-unlock.c`, so it never appears in any process's arguments or environment.
 
-Shells started by launchd's Background session can't sign: there, the Security framework looks only at the System keychain domain, and codesign's trusted-identity search fails. `scripts/gui-run.sh` runs a command in the GUI (Aqua) session as a one-shot LaunchAgent and waits for it. `scripts/sign-in-session.sh` runs there: it unlocks the keychain, signs, verifies and locks the keychain again when it ends. `build-app.sh` also locks it again from its own exit trap, after success, failure or interruption. Both scripts are copied from the Mac probe (`spikes/mac-host/probe/scripts/`).
+Shells started by launchd's Background session can't sign: there, the Security framework looks only at the System keychain domain, and codesign's trusted-identity search fails. `scripts/gui-run.sh` runs a command in the GUI (Aqua) session as a one-shot LaunchAgent and waits for it. `scripts/sign-in-session.sh` runs there: it unlocks the keychain, signs, verifies and locks the keychain again when it ends. `build-app.sh` also locks it again from its own exit trap, after success, failure or interruption.
 
-The designated requirement pins the bundle ID and this certificate, so Screen Recording and Local Network permissions survive rebuilds. They are separate from the probe's, which has another bundle ID.
+The designated requirement pins the bundle ID and this certificate, so the Screen Recording, Accessibility and Local Network permissions survive rebuilds.
 
 ## Running it
 

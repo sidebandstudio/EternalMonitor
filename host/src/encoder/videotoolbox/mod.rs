@@ -4,7 +4,7 @@
 //! size), never sets `ExpectedFrameRate` (so its auto level is too low at
 //! 120 fps), and must reopen to change bitrate. A session of our own holds
 //! 2-5 frames, emits a legal level, and changes bitrate live
-//! (`spikes/mac-host/RESULTS.md`).
+//! (`docs/decisions.md`).
 //!
 //! The encode loop mirrors `run_encode_loop` in the parent module: it takes
 //! BGRA frames from the capture slot, honours keyframe requests, follows the

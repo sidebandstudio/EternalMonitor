@@ -176,7 +176,7 @@ pub const MAX_H264_LEVEL_IDC: u8 = 52;
 
 /// The fastest H.264 the host plans. On an M1 Max the hardware H.264 encoder
 /// managed only 38-62 fps at 2034x1398 and 85 fps at 2670x1878 when asked
-/// for 120, although level 5.2 allows the former (`hardware_tests`, spike a).
+/// for 120, although level 5.2 allows the former (`hardware_tests`).
 /// H.264 is only for clients without HEVC decode, so it runs at up to 60.
 pub const MAX_H264_FPS: u32 = 60;
 

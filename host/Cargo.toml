@@ -88,11 +88,10 @@ cc = "1"
 pkg-config = "0.3"
 
 # Direct VideoToolbox encoder (encoder/videotoolbox): CF types for its FFI.
-# Same version as the Mac spikes, so the lockfile carries one copy.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 # CGEvent input (input/mac/cg.rs) and the private CGVirtualDisplay
-# (virtual_display/mac.rs). Same versions as the Mac spikes.
+# (virtual_display/mac.rs).
 objc2 = "0.6"
 block2 = "0.6"
 dispatch2 = "0.3"

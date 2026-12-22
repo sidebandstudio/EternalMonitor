@@ -482,10 +482,72 @@ So the host learns of a stall, credits a repair only when the browser has it, an
 can tell where a new stream begins. A browser that does not count repairs gets no
 credit for them.
 
+## v0.4 decisions: the Mac host
+
+### Promise only what works
+
+The host names what it can do in the HELLO_ACK (`host_caps`). On a Mac those
+things come and go: Accessibility is needed for touch, Pencil and keyboard,
+Screen Recording for a picture at all, and there is no sound yet. So a Mac names
+only what works at that moment, and an iPad that sets `FEATURE_LIVE_HOST_CAPS`
+also gets the current set in every heartbeat, so its controls appear and go away
+during a session. An older iPad reads them when it connects, and learns of a
+change at its next connection. `HOSTCAP_MAC` lets the iPad name the keys as a Mac
+does and send Command as Command.
+
+Without Screen Recording the host streams a still picture of one sentence that
+says what to do. It is ordinary video, so every iPad version shows it, and nobody
+sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
+
+A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
+macOS decides what input the lock screen takes, which is none from here.
+
+### Our own VideoToolbox session, not FFmpeg's
+
+Measured in October 2026 on an M1 Max with macOS 15.7, at 2670x1878:
+
+| | FFmpeg | Own `VTCompressionSession` |
+| --- | --- | --- |
+| Frames held in the encoder | 4-15 | 2-5 |
+| Encode latency, HEVC at 60 fps (median) | 134 ms | 35-40 ms |
+| HEVC level at 120 fps | 5.1, one too low | 5.2, legal |
+| Changing the bitrate | reopen: 60-150 ms without packets | one property, under 1 ms, no gap |
+| ScreenCaptureKit's surfaces | copied | taken as they are |
+
+Low-latency rate control stays off: at this size it drops every frame that
+arrives while it is busy. `RealTime=false` through FFmpeg stalled for up to 33 s
+under load. H.264 stops at 60 fps, since full size at 120 has no legal level
+below 6.0 and the hardware reaches about 85.
+
+### What CGEvent needs
+
+Read back field by field from built events, without posting any:
+
+- A tablet event's subtype is set before its other fields. Set later, it wipes
+  them; without it they are not stored.
+- Device IDs are 16-bit. Mouse pressure is 8-bit and tablet pressure about
+  16-bit, so both are set: some apps read one, some the other.
+- Tilt runs from -1 to 1 for 60 degrees either way.
+- Modifiers and Caps Lock are "flags changed" events, not key down and up, and
+  events from a private source carry no flags unless the host sets them.
+- Text comes one UTF-16 unit at a time. The first half of a pair waits for the
+  second, and both go out as one event.
+- Key codes name positions, not letters, as USB's do. A hardware keyboard types
+  its own labels when the Mac uses the same layout. A shortcut from the on-screen
+  keyboard is sent as the key's US position, so on a layout that moves the letter
+  it reaches another key. Windows has the same limit.
+
+### Virtual displays are not reused across modes
+
+macOS 26 reportedly can't remove a display whose mode was changed, until the
+process that made it exits. So a new size makes a new display. This still needs a
+check on a real macOS 26; if a display stays behind there, a small helper process
+that owns them is the way out.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
 - FEC, encryption, zero-copy GPU capture and dirty-rectangle encoding.
-- Native macOS screen capture via ScreenCaptureKit; macOS currently supplies synthetic capture.
+- On a Mac: sound, updates, a Mirror choice of its own, and signing for downloads.
 - A first-party signed display driver.
 - Public App Store distribution; testers use TestFlight or source builds.

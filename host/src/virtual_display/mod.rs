@@ -12,9 +12,9 @@
 //! The trait is also the seam for a display-owner helper process. macOS
 //! removes a virtual display when the process that made it exits, and on
 //! macOS 26 a display whose mode changed is reported to go away only that
-//! way. If the phase 0 gate (spike c) confirms it, a restartable helper
-//! owns the displays and an implementation of this trait forwards each call
-//! to it; nothing above the trait changes. The Windows host's virtual
+//! way. If a real macOS 26 confirms it, a restartable helper owns the
+//! displays and an implementation of this trait forwards each call to it;
+//! nothing above the trait changes. The Windows host's virtual
 //! display (`vdd.rs`) is a driver that is switched on and then found among
 //! the outputs, with no display ID or mode at creation, so it stays on its
 //! own path.
