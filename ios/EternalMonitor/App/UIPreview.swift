@@ -13,8 +13,9 @@ import SwiftUI
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
-/// Launch with `-allowUSB NO` to keep the USB listener off. For `cable`, use
-/// `-allowUSB YES` and `EM_USB_PORT=0` so it listens on a free port.
+/// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
+/// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
+/// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
     static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" }
@@ -91,6 +92,7 @@ enum UIPreview {
         case "checking":
             var lost = LostPC()
             lost.onNetwork = true
+            lost.network = "wifi"
             manager.preview(lost: lost)
         case "silent": manager.preview(lost: LostPC(reason: .lost(.pcStoppedResponding)))
         case "silent-old": manager.preview(problem: .noReply(usb: false))

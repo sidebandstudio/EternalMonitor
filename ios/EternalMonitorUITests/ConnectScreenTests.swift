@@ -8,11 +8,17 @@ final class ConnectScreenTests: UITestCase {
     private let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>",
                              "-feedbackLongSessions", "0"]
 
-    private func launch(_ mode: String = "", _ more: [String] = []) -> XCUIApplication {
+    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
+        if cable {
+            // The cable is on, and its listener on a free port.
+            app.launchEnvironment["EM_USB_PORT"] = "0"
+            app.launchArguments = arguments.map { $0 == "NO" ? "YES" : $0 } + more
+        } else {
+            app.launchArguments = arguments + more
+        }
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-        app.launchArguments = arguments + more
         launchCleanly(app)
         return app
     }
@@ -166,7 +172,7 @@ final class ConnectScreenTests: UITestCase {
     /// A cable that is in and paused is one tap away on every first screen.
     func testAPausedCableIsOneTapAway() {
         for mode in ["looking-cable", "found-cable", "none-cable"] {
-            let app = launch(mode)
+            let app = launch(mode, cable: true)
             let cable = app.buttons["connect.useCable"]
             XCTAssertTrue(cable.waitForExistence(timeout: 12), mode)
             XCTAssertTrue(cable.isHittable, mode)

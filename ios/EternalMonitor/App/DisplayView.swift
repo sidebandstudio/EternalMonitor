@@ -488,6 +488,7 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 10)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
         .accessibilityElement(children: .ignore)
