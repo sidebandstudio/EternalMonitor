@@ -276,7 +276,8 @@ private struct ControlsHandle: View {
     let hint: Bool
     let open: () -> Void
 
-    static let size = CGSize(width: 96, height: 30)
+    /// An iPhone is worked with the thumb of the hand that holds it.
+    static let size = CGSize(width: 96, height: DeviceNoun.isPhone ? 44 : 30)
     /// Where it sits, as a part of the edge's width.
     @AppStorage("controls.handle") private var place = 0.5
     @GestureState private var pull: CGFloat = 0
@@ -305,9 +306,20 @@ private struct ControlsHandle: View {
                     .accessibilityIdentifier("display.handle")
                     .position(x: x, y: top + Self.size.height / 2)
                 if hint {
-                    HandleHint(open: open)
-                        .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
-                        .transition(.opacity)
+                    Group {
+                        if DeviceNoun.isPhone {
+                            // It wraps, so it hangs from the handle.
+                            HandleHint(open: open)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 340)
+                                .frame(height: 0, alignment: .top)
+                                .position(x: min(max(x, 184), max(184, geometry.size.width - 184)), y: top + Self.size.height + 2)
+                        } else {
+                            HandleHint(open: open)
+                                .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
         }
@@ -315,7 +327,8 @@ private struct ControlsHandle: View {
         .opacity(away ? 0 : 1)
         .offset(y: away && !reduceMotion ? -24 : 0)
         .allowsHitTesting(!away)
-        .ignoresSafeArea(edges: [.horizontal, .bottom])
+        // On a closed iPhone Duo the camera takes one side of the screen.
+        .ignoresSafeArea(edges: DeviceNoun.isPhone ? .bottom : [.horizontal, .bottom])
     }
 
     private func drag(_ width: CGFloat) -> some Gesture {
@@ -335,7 +348,8 @@ private struct ControlsHandle: View {
 
     /// The top 32 points are iPadOS' own, even where it reports no safe area:
     /// its three dots take the taps, and since iPadOS 26 a drag moves the window.
-    static func top(_ safeArea: CGFloat) -> CGFloat { 5 + max(0, 32 - safeArea) }
+    /// An iPhone pulls Notification Center down from its top edge.
+    static func top(_ safeArea: CGFloat) -> CGFloat { DeviceNoun.isPhone ? max(0, 30 - safeArea) : 5 + max(0, 32 - safeArea) }
 
     /// Clear of the corners, where iPadOS has its own controls.
     static func x(_ place: Double, _ pull: CGFloat, _ width: CGFloat) -> CGFloat {
@@ -362,7 +376,7 @@ private struct HandleHint: View {
                 }
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: !DeviceNoun.isPhone, vertical: true)
         // The handle itself says it.
         .accessibilityHidden(true)
     }
