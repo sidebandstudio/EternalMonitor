@@ -2402,6 +2402,18 @@ mod tests {
         assert_eq!(shared.effective_fps(), 60);
         assert_eq!(config.stream_config().fps, 60);
 
+        // The connection has been good again for more than a minute.
+        {
+            let mut picture = shared.picture.lock();
+            picture.ipad_connected(ago(120));
+            for (bitrate, seconds) in [(12, 100), (15, 95), (12, 90), (15, 85)] {
+                picture.adapted(bitrate * 1_000_000, ago(seconds));
+            }
+        }
+        assert_eq!(shared.effective_fps(), 60);
+        hears(&mut state, report(200, 50)).await;
+        assert_eq!(shared.effective_fps(), 120);
+
         // Sharper: the step to 20 Mbps fails.
         shared.target_fps.store(60, Ordering::SeqCst);
         shared.bitrate_bps.store(30_000_000, Ordering::SeqCst);

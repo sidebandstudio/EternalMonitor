@@ -16,7 +16,7 @@ use eternal_host::control::{
 };
 use eternal_host::gui::AnalyzerApp;
 use eternal_host::pairing::Pairing;
-use eternal_host::picture::Picture;
+use eternal_host::picture::{Instead, Picture};
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
@@ -398,6 +398,12 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
     window.run_steps(4);
     window.get_by_label("Steadier movement for video and games.");
     assert_eq!(shared.host_fps(), 120);
+
+    // A choice from before the app's start holds too.
+    let (shared, _window) = settings(smoother, OPENS);
+    shared.picture.lock().screen_shows(60);
+    let instead = shared.picture.lock().instead();
+    assert_eq!(instead, Some(Instead::Screen(60)));
 }
 
 fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
