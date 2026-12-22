@@ -483,15 +483,16 @@ struct DisplayView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Second screen needs Windows 11. Showing your PC's screen instead."))
+            Text(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 10)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Second screen needs Windows 11. Showing your PC's screen instead."))
+        .accessibilityLabel(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
         .accessibilityIdentifier("display.needsWindows11")
     }
 

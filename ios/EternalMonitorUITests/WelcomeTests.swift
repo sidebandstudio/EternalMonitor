@@ -1,7 +1,7 @@
 import XCTest
 
-/// First-run setup and the in-app language choice.
-final class SetupTests: UITestCase {
+/// The first launch and the in-app language choice.
+final class WelcomeTests: UITestCase {
     /// The language follows the device (English on CI's simulator), and
     /// the USB listener stays off. Launch arguments are never saved, so they
     /// don't make an install look used.
@@ -27,55 +27,28 @@ final class SetupTests: UITestCase {
         add(shot)
     }
 
-    /// Setup opens on a fresh install, a language applies at once to the
-    /// screen already showing, every step can be skipped, and setup is not
-    /// shown again.
-    func testFreshInstallShowsSetupAndLanguageAppliesAtOnce() {
+    /// A fresh install opens with the welcome screen, which asks for one
+    /// thing and searches only once it is tapped. It isn't shown again.
+    func testAFreshInstallStartsWithOneButton() {
         let app = XCUIApplication()
         forgetPairings(app)
         launchFresh(app)
-        let title = app.staticTexts["setup.step.language"]
-        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(title.label, "Language")
-        // The connect screen is under the cover, not in front of it.
-        XCTAssertFalse(app.textFields["connect.host"].isHittable, "the connect screen showed before setup")
-        let next = app.buttons["setup.next"]
-
-        app.buttons["setup.language.de"].tap()
-        XCTAssertTrue(waitForLabel(title, "Sprache"), title.label)
-        XCTAssertEqual(next.label, "Weiter")
-        capture("setup-language-de", app)
-        app.buttons["setup.language.ar"].tap()
-        XCTAssertTrue(waitForLabel(title, "اللغة"), title.label)
-        // Right to left: Skip setup moves to the left edge.
-        let skip = app.buttons["setup.skip"]
-        XCTAssertLessThan(skip.frame.midX, app.frame.midX, "Arabic did not mirror the layout")
-        capture("setup-language-ar", app)
-        app.buttons["setup.language.system"].tap()
-        XCTAssertTrue(waitForLabel(title, "Language"), title.label)
-        XCTAssertGreaterThan(skip.frame.midX, app.frame.midX)
-
-        next.tap()
-        let network = app.staticTexts["setup.step.network"]
-        XCTAssertTrue(network.waitForExistence(timeout: 5))
-        XCTAssertEqual(network.label, "Local network")
-        app.buttons["setup.network.skip"].tap()
-        XCTAssertTrue(app.staticTexts["setup.step.connect"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["setup.connect.qr"].exists)
-        XCTAssertTrue(app.buttons["setup.connect.usb"].exists)
-        app.buttons["setup.done"].tap()
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 10))
-
-        // Finished, so the next launch goes straight to the connect screen.
+        let find = app.buttons["welcome.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(app.buttons.count, 1, "nothing else to decide")
+        XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists, "searching before the button")
+        capture("welcome", app)
+        find.tap()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.launchArguments = arguments
         launchCleanly(app)
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.staticTexts["setup.step.language"].exists)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+        XCTAssertFalse(find.exists)
     }
 
     /// Someone updating who only ever changed a setting (never connected,
-    /// never closed the old tips card) skips setup and keeps the setting.
-    func testUpgraderWithAChangedSettingSkipsSetup() {
+    /// never closed the old tips card) skips the welcome screen and keeps the setting.
+    func testUpgraderWithAChangedSettingSkipsTheWelcomeScreen() {
         let app = XCUIApplication()
         forgetPairings(app)
         // The earlier version: nothing saved, then Play PC audio turned off.
@@ -95,8 +68,8 @@ final class SetupTests: UITestCase {
         // The update: nothing in the launch arguments says it was used.
         app.launchArguments = arguments
         launchCleanly(app)
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.staticTexts["setup.step.language"].exists)
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["welcome.find"].exists)
         settings.tap()
         XCTAssertTrue(audio.waitForExistence(timeout: 5))
         XCTAssertEqual(audio.value as? String, "0")
@@ -105,35 +78,16 @@ final class SetupTests: UITestCase {
         app.buttons["settings.done"].tap()
     }
 
-    /// Local Network turned off: the step says how to turn it on and opens
-    /// the app's Settings page. Choosing Scan QR code opens the scanner.
-    func testBlockedLocalNetworkOffersSettings() {
-        let app = XCUIApplication()
-        app.launchEnvironment["EM_UI_PREVIEW"] = "setup-blocked"
-        launchFresh(app)
-        XCTAssertTrue(app.buttons["setup.next"].waitForExistence(timeout: 15))
-        app.buttons["setup.next"].tap()
-        let allow = app.buttons["setup.network.allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 5))
-        allow.tap()
-        XCTAssertTrue(app.staticTexts["setup.network.blocked"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["setup.network.openSettings"].isHittable)
-        capture("setup-network-blocked", app)
-        // Scan QR code ends setup and opens the scanner.
-        app.buttons["setup.next"].tap()
-        let qr = app.buttons["setup.connect.qr"]
-        XCTAssertTrue(qr.waitForExistence(timeout: 5))
-        qr.tap()
-        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["setup.step.connect"].exists)
-    }
-
     /// Settings switches the language for the screen it is on and the one
-    /// under it, without a relaunch, and Run setup again opens setup.
+    /// under it, without a relaunch, and Run setup again opens the welcome screen.
     func testSettingsLanguageAppliesAtOnceAndRunsSetupAgain() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-appLanguage", ""]
+        app.launchArguments = arguments
         launchCleanly(app)
+        // Passed by hand: a launch argument would win over what Run setup
+        // again saves.
+        let find = app.buttons["welcome.find"]
+        if find.waitForExistence(timeout: 5) { find.tap() }
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -146,9 +100,9 @@ final class SetupTests: UITestCase {
         XCTAssertEqual(app.buttons["settings.done"].label, "完了")
         capture("settings-ja", app)
         app.buttons["settings.done"].tap()
-        let connect = app.buttons["connect.button"]
-        XCTAssertTrue(connect.waitForExistence(timeout: 10))
-        XCTAssertEqual(connect.label, "PC に接続")
+        let title = app.staticTexts["connect.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertNotNil(title.label.rangeOfCharacter(from: CharacterSet(charactersIn: "\u{3040}"..."\u{30FF}")), title.label)
 
         settings.tap()
         XCTAssertTrue(picker.waitForExistence(timeout: 5) || app.swipeUp(toReveal: picker))
@@ -159,10 +113,9 @@ final class SetupTests: UITestCase {
         let runSetup = app.buttons["settings.runSetup"]
         XCTAssertTrue(app.swipeUp(toReveal: runSetup))
         runSetup.tap()
-        XCTAssertTrue(app.staticTexts["setup.step.language"].waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["setup.skip"].tap()
-        XCTAssertTrue(app.buttons["connect.button"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.buttons["connect.button"].label, "Connect to PC")
+        XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
+        find.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
     }
 
     /// Pairings live in the Keychain, which outlives the app, and the unit
@@ -191,14 +144,5 @@ final class SetupTests: UITestCase {
             while Date() < deadline && element.value as? String != value { Thread.sleep(forTimeInterval: 0.1) }
         }
         return element.value as? String == value
-    }
-
-    private func waitForLabel(_ element: XCUIElement, _ label: String) -> Bool {
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            if element.exists && element.label == label { return true }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        return false
     }
 }

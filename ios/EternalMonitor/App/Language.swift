@@ -2,12 +2,11 @@ import SwiftUI
 
 // MARK: - Language
 //
-// The app's own language, chosen in setup or Settings, or the device's when
+// The app's own language, chosen in Settings, or the device's when
 // it is one of these. Strings come from that language's .lproj in
 // Localizable.xcstrings, so a change redraws every screen at once, without
-// a relaunch. Only the basics are translated (titles, buttons, setting names
-// and values, short status words, setup); errors, troubleshooting, support
-// and update text stay English and are not in the catalog.
+// a relaunch. The support log and what a report says about a problem stay
+// English, as do the parts of Settings that aren't in the catalog yet.
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case en, es, ar
@@ -70,6 +69,9 @@ final class LanguageStore: ObservableObject, @unchecked Sendable {
             resolve()
         }
     }
+
+    /// The English strings, for what support reads.
+    static let english: Bundle = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
 
     /// The language on screen.
     private(set) var current: AppLanguage = .en

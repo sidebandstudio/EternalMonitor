@@ -21,6 +21,15 @@ struct EternalMonitorApp: App {
         CrashReporting.shared.start()
     }
 
+    /// Not while a unit test or a preview has the app.
+    private var returnsAtLaunch: Bool {
+        #if DEBUG
+        return UIPreview.mode.isEmpty && ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil
+        #else
+        return true
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -35,6 +44,8 @@ struct EternalMonitorApp: App {
                     if let target = E2E.autoconnectTarget {
                         connectionManager.connect(host: target.host, port: target.port, token: target.token,
                                                   found: target.found)
+                    } else if returnsAtLaunch {
+                        connectionManager.returnToLastPC()
                     }
                     #if DEBUG
                     UIPreview.apply(to: connectionManager)

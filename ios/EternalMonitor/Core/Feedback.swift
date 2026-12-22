@@ -64,6 +64,13 @@ enum Feedback {
         }
     }
 
+    /// What the person answered in Get help.
+    struct Answers: Equatable {
+        /// What they were trying to do, in English.
+        var goal: String?
+        var comment = ""
+    }
+
     /// "EternalMonitor 0.3.2 (7) for iPad: Problem", so the studio can sort mail.
     static func subject(_ kind: Kind, _ context: Context) -> String {
         let base = "EternalMonitor \(context.appVersion) (\(context.build)) for iPad: \(kind.label)"
@@ -79,8 +86,9 @@ enum Feedback {
 
     /// Room to write, then the details in short lines. With the Diagnostics
     /// report attached, the email says so first.
-    static func body(_ kind: Kind, _ context: Context, attachesDiagnostics: Bool = false) -> String {
+    static func body(_ kind: Kind, _ context: Context, answers: Answers = Answers(), attachesDiagnostics: Bool = false) -> String {
         var lines: [String] = []
+        if let goal = answers.goal { lines.append("Trying to: \(goal)") }
         if let supportID = context.supportID {
             lines.append("Support ID: \(supportID)")
         }
@@ -96,12 +104,12 @@ enum Feedback {
         lines.append("PC app: \(context.pcVersion.map { "EternalMonitor \($0)" } ?? "unknown")")
         lines.append("Connection: \(context.connection ?? "not connected")")
         let notice = attachesDiagnostics ? attachmentNotice + "\n" : ""
-        return notice + "\n\n\n--\n" + lines.joined(separator: "\n")
+        return notice + answers.comment.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n\n--\n" + lines.joined(separator: "\n")
     }
 
     /// The whole message for Copy message, with where it goes.
-    static func fullText(_ kind: Kind, _ context: Context) -> String {
-        "To: \(email)\nSubject: \(subject(kind, context))\n\(body(kind, context))"
+    static func fullText(_ kind: Kind, _ context: Context, answers: Answers = Answers()) -> String {
+        "To: \(email)\nSubject: \(subject(kind, context))\n\(body(kind, context, answers: answers))"
     }
 
     /// Mail when it is set up; otherwise the sheet to copy from.
