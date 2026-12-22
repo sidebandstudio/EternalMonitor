@@ -350,7 +350,7 @@ pub const SAVE_RETRY: Duration = Duration::from_secs(5);
 /// The pauses before a display that could not be made, or that macOS took
 /// away, is made again. The Mac's screens can go dark for a moment each
 /// time, so after the last one it is left alone until the user asks again or
-/// the device connects again.
+/// the device comes back after a [`BREAK`].
 pub const MAKE_PAUSES: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -358,8 +358,15 @@ pub const MAKE_PAUSES: [Duration; 3] = [
 ];
 /// A display that stood this long was fine: losing it starts the count anew.
 pub const STEADY: Duration = Duration::from_secs(60);
+/// A device that was gone this long starts the count anew when it comes back.
+/// A shorter gap is its connection breaking off, which can go on for hours.
+pub const BREAK: Duration = Duration::from_secs(60);
+/// The most failures in an hour, however often the count starts anew: two
+/// full rounds. After that only the user starts another.
+pub const MOST_IN_AN_HOUR: usize = 2 * (MAKE_PAUSES.len() + 1);
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
-/// What went wrong with the live device's display since it connected.
+/// What went wrong with the live device's display since the count started.
 #[derive(Debug)]
 struct Failures {
     device_id: u64,
@@ -381,7 +388,8 @@ struct Failures {
 /// - the host quits (`release`).
 ///
 /// A display that can't be made, or that macOS takes away, is made again
-/// after each of the [`MAKE_PAUSES`], and then no more.
+/// after each of the [`MAKE_PAUSES`], and then no more, and at most
+/// [`MOST_IN_AN_HOUR`] times.
 ///
 /// A client that reconnects within the grace period gets the same display,
 /// so its windows stay where they were.
@@ -400,6 +408,10 @@ pub struct Keeper<M: VirtualDisplayManager> {
     /// When each device's first-time save may next be tried.
     next_save: BTreeMap<u64, Instant>,
     failures: Option<Failures>,
+    /// When each display failed, for the last hour.
+    failed_at: Vec<Instant>,
+    /// When the session was first seen gone, with or without a display.
+    left_at: Option<Instant>,
     /// When the active display was made.
     made_at: Option<Instant>,
 }
@@ -414,6 +426,8 @@ impl<M: VirtualDisplayManager> Keeper<M> {
             unsaved: None,
             next_save: BTreeMap::new(),
             failures: None,
+            failed_at: Vec::new(),
+            left_at: None,
             made_at: None,
         }
     }
@@ -463,13 +477,31 @@ impl<M: VirtualDisplayManager> Keeper<M> {
     /// The user wants the second screen tried again.
     pub fn try_again(&mut self) {
         self.failures = None;
+        self.failed_at.clear();
+    }
+
+    /// Whether the last hour has room for another try.
+    fn may_try(&mut self, now: Instant) -> bool {
+        self.failed_at.retain(|at| now.duration_since(*at) < HOUR);
+        self.failed_at.len() < MOST_IN_AN_HOUR
+    }
+
+    /// Something that isn't the user starts the count anew, if it may.
+    fn start_anew(&mut self, now: Instant) {
+        if self.may_try(now) {
+            self.failures = None;
+        }
     }
 
     /// Notes that the display for `device_id` failed, and says whether it is
     /// tried again.
     fn failed(&mut self, device_id: u64, error: DisplayError, now: Instant) -> DisplayError {
         let count = self.failures.as_ref().map_or(0, |before| before.count);
-        let again = MAKE_PAUSES.get(count).map(|pause| now + *pause);
+        self.failed_at.push(now);
+        let again = MAKE_PAUSES
+            .get(count)
+            .filter(|_| self.may_try(now))
+            .map(|pause| now + *pause);
         match again {
             Some(_) => tracing::warn!(
                 %error,
@@ -509,11 +541,11 @@ impl<M: VirtualDisplayManager> Keeper<M> {
             .as_ref()
             .is_some_and(|f| f.device_id != device_id)
         {
-            self.failures = None;
+            self.start_anew(now);
         }
         if let Some(id) = self.screen.taken_away() {
             if self.made_at.is_some_and(|at| now - at >= STEADY) {
-                self.failures = None;
+                self.start_anew(now);
             }
             // Nothing is online any more; this only lets go of it.
             let _ = self.screen.release();
@@ -645,10 +677,13 @@ impl<M: VirtualDisplayManager> Keeper<M> {
     pub fn observe(&mut self, session_active: bool, now: Instant) {
         if session_active {
             self.gone_since = None;
+            let left = self.left_at.take();
+            if left.is_some_and(|at| now.duration_since(at) >= BREAK) {
+                self.start_anew(now);
+            }
             return;
         }
-        // The next connection starts afresh.
-        self.failures = None;
+        self.left_at.get_or_insert(now);
         if self.screen.active().is_some() && self.gone_since.is_none() {
             tracing::info!(grace = ?self.grace, "Second-screen session gone; keeping its display for the grace period");
             self.gone_since = Some(now);
@@ -662,7 +697,8 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         match self.expires_at() {
             Some(at) if now >= at => {
                 tracing::info!(grace = ?self.grace, "Client gone for the grace period; removing its display");
-                self.release()
+                self.gone_since = None;
+                self.screen.release()
             }
             _ => Ok(()),
         }
@@ -675,9 +711,10 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         self.gone_since.map(|at| at + self.grace)
     }
 
+    /// The user turned the second screen or streaming off, or quits.
     pub fn release(&mut self) -> Result<(), DisplayError> {
         self.gone_since = None;
-        self.failures = None;
+        self.try_again();
         self.screen.release()
     }
 }
@@ -1589,7 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_connection_and_another_device_start_the_tries_afresh() {
+    fn a_device_that_comes_back_and_another_one_start_the_tries_afresh() {
         let start = Instant::now();
         let mut keeper = Keeper::new(FakeDisplays {
             fail_create: Some(DisplayError::NotOnline(9)),
@@ -1598,18 +1635,71 @@ mod tests {
         let duo = live(client(DUO, (2670, 1878)));
         let ipad = live(client(IPAD, (1668, 2420)));
         let minute = Duration::from_secs(60);
-        assert_eq!(ask_for(&mut keeper, &duo, start, minute).0.len(), 4);
-        keeper.serve(None, None, start + minute);
-        assert_eq!(
-            ask_for(&mut keeper, &duo, start + minute, minute).0.len(),
-            4
-        );
-        assert_eq!(
-            ask_for(&mut keeper, &ipad, start + minute * 2, minute)
+        let tries = |keeper: &mut Keeper<FakeDisplays>, device, from: u32| {
+            ask_for(keeper, device, start + minute * from, minute)
                 .0
-                .len(),
-            4
-        );
+                .len()
+        };
+        assert_eq!(tries(&mut keeper, &duo, 0), 4);
+        // Gone for a moment, it is the same visit.
+        keeper.serve(None, None, start + minute);
+        assert_eq!(tries(&mut keeper, &duo, 1), 0);
+        keeper.serve(None, None, start + minute * 2);
+        assert_eq!(tries(&mut keeper, &duo, 3), 4);
+        // The hour is used up, for every device, until the user asks.
+        assert_eq!(tries(&mut keeper, &ipad, 4), 0);
+        keeper.serve(None, None, start + minute * 5);
+        assert_eq!(tries(&mut keeper, &duo, 7), 0);
+        keeper.try_again();
+        assert_eq!(tries(&mut keeper, &duo, 8), 4);
+        // Another device, once there is room again.
+        assert_eq!(tries(&mut keeper, &ipad, 69), 4);
+    }
+
+    /// Each try can make every screen of the Mac blink, so whatever goes
+    /// wrong, an hour of it has two rounds of four.
+    #[test]
+    fn the_screens_never_blink_for_hours() {
+        let start = Instant::now();
+        let duo = live(client(DUO, (2670, 1878)));
+        let hour =
+            |keeper: &mut Keeper<FakeDisplays>,
+             each: &mut dyn FnMut(&mut Keeper<FakeDisplays>, u64) -> bool| {
+                for s in 0..3600 {
+                    let now = start + Duration::from_secs(s);
+                    if each(keeper, s) {
+                        let _ = turn(keeper, Some(&duo), saw(Some(&duo.client), GRACE), now);
+                    } else {
+                        keeper.serve(None, None, now);
+                    }
+                }
+                creates(keeper)
+            };
+        // The connection breaks off for a second, again and again.
+        for every in [20, 40, 120] {
+            let mut keeper = Keeper::new(FakeDisplays {
+                fail_create: Some(DisplayError::NotOnline(9)),
+                ..Default::default()
+            });
+            let made = hour(&mut keeper, &mut |_, s| s % every != every - 1);
+            assert_eq!(made, 4, "a break every {every} s");
+        }
+        // macOS takes the display away each time it has stood for a while.
+        for stands in [30, 61, 65] {
+            let mut keeper = Keeper::new(FakeDisplays::default());
+            let mut up = None;
+            let made = hour(&mut keeper, &mut |keeper, s| {
+                let online = &mut keeper.screen.manager.online;
+                if online.is_empty() {
+                    up = None;
+                } else if s - *up.get_or_insert(s) >= stands {
+                    online.clear();
+                }
+                true
+            });
+            assert!(made <= MOST_IN_AN_HOUR, "{made} for {stands} s");
+            assert!(made >= 4, "{made} for {stands} s");
+        }
     }
 
     #[test]
