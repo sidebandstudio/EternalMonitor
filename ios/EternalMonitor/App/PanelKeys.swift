@@ -72,7 +72,15 @@ struct PanelKeys: UIViewRepresentable {
         }
 
         private func take() {
-            if active, window != nil { becomeFirstResponder() } else { resignFirstResponder() }
+            guard active else {
+                if isFirstResponder { resignFirstResponder() }
+                return
+            }
+            // The picture gives the keys up in this same update. Taken before
+            // that, they would be gone again.
+            DispatchQueue.main.async { [self] in
+                if active, window != nil { becomeFirstResponder() }
+            }
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
