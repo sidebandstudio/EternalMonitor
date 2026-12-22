@@ -102,8 +102,11 @@ fn mouse(
     kind: CGEventType,
     at: Point,
     button: CGMouseButton,
+    flags: u64,
 ) -> Option<CFRetained<CGEvent>> {
-    CGEvent::new_mouse_event(Some(source), kind, cg_point(at), button)
+    let event = CGEvent::new_mouse_event(Some(source), kind, cg_point(at), button)?;
+    CGEvent::set_flags(Some(&event), CGEventFlags(flags));
+    Some(event)
 }
 
 fn keyboard(
@@ -122,39 +125,55 @@ fn keyboard(
 pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<CGEvent>>> {
     let one = |event: Option<CFRetained<CGEvent>>| event.map(|event| vec![event]);
     match event {
-        MacEvent::MouseMoved { at } => one(mouse(
+        MacEvent::MouseMoved { at, flags } => one(mouse(
             source,
             CGEventType::MouseMoved,
             *at,
             CGMouseButton::Left,
+            *flags,
         )),
-        MacEvent::MouseDragged { button, at } => one(mouse(
+        MacEvent::MouseDragged { button, at, flags } => one(mouse(
             source,
             mouse_type(*button, MouseKind::Dragged),
             *at,
             cg_button(*button),
+            *flags,
         )),
-        MacEvent::MouseDown { button, at, clicks } | MacEvent::MouseUp { button, at, clicks } => {
+        MacEvent::MouseDown {
+            button,
+            at,
+            clicks,
+            flags,
+        }
+        | MacEvent::MouseUp {
+            button,
+            at,
+            clicks,
+            flags,
+        } => {
             let kind = if matches!(event, MacEvent::MouseDown { .. }) {
                 MouseKind::Down
             } else {
                 MouseKind::Up
             };
-            let built = mouse(source, mouse_type(*button, kind), *at, cg_button(*button))?;
+            let kind = mouse_type(*button, kind);
+            let built = mouse(source, kind, *at, cg_button(*button), *flags)?;
             set_int(&built, CGEventField::MouseEventClickState, *clicks);
             Some(vec![built])
         }
-        MacEvent::ScrollPixels { dx, dy } => {
+        MacEvent::ScrollPixels { dx, dy, flags } => {
             // Pixel units make a continuous, phaseless scroll, as a
             // trackpad's momentum-free deltas look to apps.
-            one(CGEvent::new_scroll_wheel_event2(
+            let built = CGEvent::new_scroll_wheel_event2(
                 Some(source),
                 CGScrollEventUnit::Pixel,
                 2,
                 *dy,
                 *dx,
                 0,
-            ))
+            )?;
+            CGEvent::set_flags(Some(&built), CGEventFlags(*flags));
+            Some(vec![built])
         }
         MacEvent::Key { kvk, down, flags } | MacEvent::FlagsChanged { kvk, down, flags } => {
             // CGEventCreateKeyboardEvent already types modifier and Caps
@@ -213,6 +232,7 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
             pressure,
             tilt,
             clicks,
+            flags,
         } => {
             let (kind, buttons) = match stroke {
                 PenStroke::Hover => (CGEventType::MouseMoved, 0),
@@ -220,7 +240,7 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
                 PenStroke::Drag => (CGEventType::LeftMouseDragged, 1),
                 PenStroke::Up => (CGEventType::LeftMouseUp, 0),
             };
-            let built = mouse(source, kind, *at, CGMouseButton::Left)?;
+            let built = mouse(source, kind, *at, CGMouseButton::Left, *flags)?;
             // The subtype goes first: setting it later wipes the tablet
             // fields, and without it they are not stored at all.
             set_int(
@@ -368,6 +388,10 @@ mod tests {
         CGEvent::double_value_field(Some(event), field)
     }
 
+    fn flags(event: &CGEvent) -> u64 {
+        CGEvent::flags(Some(event)).0
+    }
+
     fn built(event: MacEvent) -> Vec<CFRetained<CGEvent>> {
         build(&event, &source()).expect("built")
     }
@@ -414,6 +438,7 @@ mod tests {
                         button,
                         at: AT,
                         clicks: 2,
+                        flags: FLAG_COMMAND,
                     },
                     down,
                     2,
@@ -423,14 +448,24 @@ mod tests {
                         button,
                         at: AT,
                         clicks: 2,
+                        flags: FLAG_COMMAND,
                     },
                     up,
                     2,
                 ),
-                (MacEvent::MouseDragged { button, at: AT }, dragged, 0),
+                (
+                    MacEvent::MouseDragged {
+                        button,
+                        at: AT,
+                        flags: FLAG_COMMAND,
+                    },
+                    dragged,
+                    0,
+                ),
             ] {
                 let event = only(event);
                 assert_eq!(CGEvent::r#type(Some(&event)), kind);
+                assert_eq!(flags(&event), FLAG_COMMAND);
                 let at = CGEvent::location(Some(&event));
                 assert_eq!((at.x, at.y), (AT.x, AT.y));
                 assert_eq!(int(&event, CGEventField::MouseEventButtonNumber), number);
@@ -439,13 +474,22 @@ mod tests {
                 }
             }
         }
-        let moved = only(MacEvent::MouseMoved { at: AT });
+        let moved = only(MacEvent::MouseMoved {
+            at: AT,
+            flags: FLAG_SHIFT,
+        });
+        assert_eq!(flags(&moved), FLAG_SHIFT);
         assert_eq!(CGEvent::r#type(Some(&moved)), CGEventType::MouseMoved);
     }
 
     #[test]
     fn pixel_scroll_is_continuous_with_both_axes() {
-        let event = only(MacEvent::ScrollPixels { dx: 10, dy: -40 });
+        let event = only(MacEvent::ScrollPixels {
+            dx: 10,
+            dy: -40,
+            flags: FLAG_COMMAND,
+        });
+        assert_eq!(flags(&event), FLAG_COMMAND);
         assert_eq!(CGEvent::r#type(Some(&event)), CGEventType::ScrollWheel);
         assert_eq!(
             int(&event, CGEventField::ScrollWheelEventPointDeltaAxis1),
@@ -548,7 +592,9 @@ mod tests {
                 pressure: 0.734,
                 tilt: (0.5, -1.0),
                 clicks,
+                flags: FLAG_SHIFT,
             });
+            assert_eq!(flags(&event), FLAG_SHIFT);
             assert_eq!(CGEvent::r#type(Some(&event)), kind);
             if clicks != 0 {
                 assert_eq!(int(&event, CGEventField::MouseEventClickState), clicks);

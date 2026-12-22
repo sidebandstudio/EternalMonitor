@@ -67,32 +67,39 @@ pub enum PenStroke {
     Up,
 }
 
-/// One event to post, in CGEvent terms but without CoreGraphics.
+/// One event to post, in CGEvent terms but without CoreGraphics. `flags` are
+/// the modifiers held at that moment: an app reads Cmd-click, Shift-drag or
+/// Control-scroll from the pointer's own event.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MacEvent {
     MouseMoved {
         at: Point,
+        flags: u64,
     },
     MouseDragged {
         button: Button,
         at: Point,
+        flags: u64,
     },
     /// `clicks` is `kCGMouseEventClickState`: 2 makes a double click.
     MouseDown {
         button: Button,
         at: Point,
         clicks: i64,
+        flags: u64,
     },
     MouseUp {
         button: Button,
         at: Point,
         clicks: i64,
+        flags: u64,
     },
     /// Continuous, phaseless pixel scrolling at the pointer, in CGEvent's
     /// signs: positive `dy` scrolls up, positive `dx` scrolls left.
     ScrollPixels {
         dx: i32,
         dy: i32,
+        flags: u64,
     },
     Key {
         kvk: u16,
@@ -124,6 +131,7 @@ pub enum MacEvent {
         pressure: f64,
         tilt: (f64, f64),
         clicks: i64,
+        flags: u64,
     },
 }
 
@@ -383,6 +391,7 @@ impl MacInput {
                 button,
                 at,
                 clicks: self.clicks.release(),
+                flags: self.held_flags(),
             });
         }
     }
@@ -442,7 +451,12 @@ impl MacInput {
                 self.pointer = Some(at);
                 let clicks = self.clicks.press(button, at, now);
                 self.buttons.insert(button);
-                out.push(MacEvent::MouseDown { button, at, clicks });
+                out.push(MacEvent::MouseDown {
+                    button,
+                    at,
+                    clicks,
+                    flags: self.held_flags(),
+                });
             }
             InputIntent::ButtonUp { button, at } => {
                 let at = target.point(at);
@@ -466,7 +480,11 @@ impl MacInput {
                     // The wire follows Windows: positive dy away from the
                     // user (scroll up) and positive dx scrolls right.
                     // CGEvent's wheel 2 is positive to the left.
-                    out.push(MacEvent::ScrollPixels { dx: -dx, dy });
+                    out.push(MacEvent::ScrollPixels {
+                        dx: -dx,
+                        dy,
+                        flags: self.held_flags(),
+                    });
                 }
             }
             InputIntent::Key { usage, down, typed } => match (typed, down) {
@@ -512,7 +530,7 @@ impl MacInput {
     /// If none does, it is the one in the same place, but never a letter for
     /// a sign: Cmd+` must not close a window where W sits there.
     fn typed_key(&self, usage: u16, layout: Option<&KeyLayout>) -> Option<TypedKey> {
-        let held = self.modifiers.flags_for(0);
+        let held = self.held_flags();
         let command = held & keys::FLAG_COMMAND != 0;
         let us = TypedKey {
             kvk: hid_to_kvk(usage)?,
@@ -567,11 +585,17 @@ impl MacInput {
         }
     }
 
+    /// The modifiers a pointer event carries.
+    fn held_flags(&self) -> u64 {
+        self.modifiers.flags_for(0)
+    }
+
     fn move_pointer(&mut self, at: Point, out: &mut Vec<MacEvent>) {
         self.pointer = Some(at);
+        let flags = self.held_flags();
         out.push(match self.buttons.first() {
-            Some(&button) => MacEvent::MouseDragged { button, at },
-            None => MacEvent::MouseMoved { at },
+            Some(&button) => MacEvent::MouseDragged { button, at, flags },
+            None => MacEvent::MouseMoved { at, flags },
         });
     }
 
@@ -624,6 +648,7 @@ impl MacInput {
                     pressure: 0.0,
                     tilt,
                     clicks: 0,
+                    flags: self.held_flags(),
                 });
             }
             // A lost down recovers at the first sample of the stroke.
@@ -636,6 +661,7 @@ impl MacInput {
                     pressure,
                     tilt,
                     clicks: self.clicks.press(Button::Left, at, now),
+                    flags: self.held_flags(),
                 });
             }
             PenPhase::Down => {
@@ -651,6 +677,7 @@ impl MacInput {
                     pressure,
                     tilt,
                     clicks: 0,
+                    flags: self.held_flags(),
                 });
             }
             PenPhase::Up => {
@@ -681,6 +708,7 @@ impl MacInput {
                 pressure: 0.0,
                 tilt,
                 clicks: self.clicks.release(),
+                flags: self.held_flags(),
             });
         }
         if std::mem::take(&mut self.pen.in_range) {
@@ -828,7 +856,7 @@ mod tests {
             for phase in [PHASE_BEGAN, PHASE_MOVED, PHASE_ENDED] {
                 for event in s.send(&event(KIND_TOUCH, phase, x, y)) {
                     let at = match event {
-                        MacEvent::MouseMoved { at }
+                        MacEvent::MouseMoved { at, .. }
                         | MacEvent::MouseDragged { at, .. }
                         | MacEvent::MouseDown { at, .. }
                         | MacEvent::MouseUp { at, .. } => at,
@@ -840,7 +868,8 @@ mod tests {
         }
         // Full scale stays on the virtual display, short of whatever is to
         // its right, and is in points (1335 wide), not pixels (2670).
-        let [MacEvent::MouseMoved { at }] = s.send(&event(KIND_HOVER, PHASE_MOVED, 65_535, 0))[..]
+        let [MacEvent::MouseMoved { at, .. }] =
+            s.send(&event(KIND_HOVER, PHASE_MOVED, 65_535, 0))[..]
         else {
             panic!()
         };
@@ -855,11 +884,12 @@ mod tests {
         assert_eq!(
             down,
             [
-                MacEvent::MouseMoved { at },
+                MacEvent::MouseMoved { at, flags: 0 },
                 MacEvent::MouseDown {
                     button: Button::Left,
                     at,
-                    clicks: 1
+                    clicks: 1,
+                    flags: 0
                 }
             ]
         );
@@ -919,7 +949,14 @@ mod tests {
         let out = s.send(&e);
         assert!(matches!(out[0], MacEvent::MouseMoved { .. }));
         // Points, at two captured pixels each.
-        assert_eq!(out[1], MacEvent::ScrollPixels { dx: -5, dy: -20 });
+        assert_eq!(
+            out[1],
+            MacEvent::ScrollPixels {
+                dx: -5,
+                dy: -20,
+                flags: 0
+            }
+        );
         e.scroll_dx = 0;
         e.scroll_dy = 0;
         assert_eq!(s.send(&e).len(), 1);
@@ -1021,6 +1058,7 @@ mod tests {
             pressure,
             tilt,
             clicks: 1,
+            flags: 0,
         }] = down[..]
         else {
             panic!("{down:?}")
@@ -1110,6 +1148,63 @@ mod tests {
             [MacEvent::TabletProximity { enter: false, .. }]
         ));
         assert!(s.send(&pen(PHASE_CANCELLED, 0, 900, 0)).is_empty());
+    }
+
+    /// The flags of each event, by kind.
+    fn pointer_flags(events: &[MacEvent]) -> Vec<u64> {
+        events
+            .iter()
+            .filter_map(|event| match *event {
+                MacEvent::MouseMoved { flags, .. }
+                | MacEvent::MouseDragged { flags, .. }
+                | MacEvent::MouseDown { flags, .. }
+                | MacEvent::MouseUp { flags, .. }
+                | MacEvent::ScrollPixels { flags, .. }
+                | MacEvent::Pen { flags, .. } => Some(flags),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_held_modifier_counts_for_clicks_drags_scrolling_and_the_pen() {
+        for (usage, flag) in [
+            (0xe0, keys::FLAG_CONTROL | 0x1),
+            (0xe1, FLAG_SHIFT | 0x2),
+            (0xe2, keys::FLAG_ALTERNATE | 0x20),
+            (0xe3, FLAG_COMMAND | 0x8),
+        ] {
+            let mut s = Session::new();
+            let everything = |s: &mut Session| {
+                let mut scroll = event(KIND_SCROLL, PHASE_MOVED, 100, 100);
+                scroll.scroll_dy = 40;
+                let mut all = Vec::new();
+                for e in [
+                    event(KIND_HOVER, PHASE_MOVED, 90, 90),
+                    event(KIND_TOUCH, PHASE_BEGAN, 100, 100),
+                    event(KIND_TOUCH, PHASE_MOVED, 900, 100),
+                    event(KIND_TOUCH, PHASE_ENDED, 900, 100),
+                    scroll,
+                    pen(PHASE_MOVED, 0, 100, 0),
+                    pen(PHASE_BEGAN, 1, 100, 500),
+                    pen(PHASE_MOVED, 1, 200, 500),
+                    pen(PHASE_ENDED, 1, 200, 0),
+                ] {
+                    all.extend(s.send(&e));
+                }
+                pointer_flags(&all)
+            };
+            s.key(usage, true);
+            let held = everything(&mut s);
+            assert!(held.len() >= 9, "{held:?}");
+            assert!(
+                held.iter().all(|flags| *flags == flag),
+                "{usage:#x}: {held:x?}"
+            );
+            s.key(usage, false);
+            let after = everything(&mut s);
+            assert!(after.iter().all(|flags| *flags == 0), "{after:x?}");
+        }
     }
 
     #[test]

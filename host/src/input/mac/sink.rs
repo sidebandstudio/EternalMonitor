@@ -277,14 +277,14 @@ mod tests {
         let mut f = Fixture::on(SECOND);
         let second = f.send(&event(KIND_TOUCH, PHASE_MOVED, 1));
         assert!(
-            matches!(second[..], [MacEvent::MouseMoved { at }] if at.x > 3199.0 && at.x < 3201.0),
+            matches!(second[..], [MacEvent::MouseMoved { at, .. }] if at.x > 3199.0 && at.x < 3201.0),
             "{second:?}"
         );
         // Mirroring: the same touch, on the main display.
         f.display.set(MAIN);
         let main = f.send(&event(KIND_TOUCH, PHASE_MOVED, 2));
         assert!(
-            matches!(main[..], [MacEvent::MouseMoved { at }] if at.x > 1279.0 && at.x < 1281.0),
+            matches!(main[..], [MacEvent::MouseMoved { at, .. }] if at.x > 1279.0 && at.x < 1281.0),
             "{main:?}"
         );
     }
@@ -382,13 +382,24 @@ mod tests {
         e.scroll_dy = 40;
         assert_eq!(
             f.send(&e)[1],
-            MacEvent::ScrollPixels { dx: 0, dy: 20 },
+            MacEvent::ScrollPixels {
+                dx: 0,
+                dy: 20,
+                flags: 0
+            },
             "half the pixels"
         );
         // A slow scroll adds up instead of vanishing.
         e.scroll_dy = 1;
         assert_eq!(f.send(&e).len(), 1);
-        assert_eq!(f.send(&e)[1], MacEvent::ScrollPixels { dx: 0, dy: 1 });
+        assert_eq!(
+            f.send(&e)[1],
+            MacEvent::ScrollPixels {
+                dx: 0,
+                dy: 1,
+                flags: 0
+            }
+        );
     }
 
     /// Waits for the input thread's tick to notice a change.

@@ -529,7 +529,9 @@ Read back field by field from built events, without posting any:
   16-bit, so both are set: some apps read one, some the other.
 - Tilt runs from -1 to 1 for 60 degrees either way.
 - Modifiers and Caps Lock are "flags changed" events, not key down and up, and
-  events from a private source carry no flags unless the host sets them.
+  events from a private source carry no flags unless the host sets them. That
+  goes for the pointer's events too: an app reads Cmd-click, Shift-drag and
+  Control-scroll from the click, the drag and the scroll themselves.
 - Text comes one UTF-16 unit at a time. The first half of a pair waits for the
   second, and both go out as one event.
 - Key codes name positions, not letters, as USB's do. A hardware keyboard types
