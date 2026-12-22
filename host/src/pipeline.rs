@@ -165,7 +165,7 @@ mod tests {
         let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         let mut running = stats::PipelineStats::default();
         running.mark_pipeline_started();
-        running.note_encoder_opened("h264_qsv", true);
+        running.note_encoder_opened("h264_qsv");
         let stats = parking_lot::Mutex::new(running);
 
         note_pipeline_stopped(&stats, generation.wrapping_sub(1));

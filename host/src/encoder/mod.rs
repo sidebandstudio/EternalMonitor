@@ -17,7 +17,7 @@ use eternal_wire::h264::{
 use crate::capture::{FrameSlot, RawFrame, Taken};
 use crate::control::SharedControl;
 use crate::gpu::{GpuInfo, GpuVendor};
-use crate::stats::{PipelineStats, PIPELINE_STATS};
+use crate::supervisor::Publisher;
 
 pub mod input;
 use input::{select_input, EncoderInput};
@@ -61,6 +61,8 @@ pub fn run_encode_stage(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "macos")]
     crate::capture::timing::set_stream_qos();
+    let resets = LAUNCH_FAILURES.lock().resets;
+    let opens_for = shared.clone();
     let result = run_encode_loop(
         frames,
         tx,
@@ -69,7 +71,8 @@ pub fn run_encode_stage(
         generation,
         |name, width, height, bitrate, fps, input, how, progress| {
             open_session(
-                &LAUNCH_FAILURES,
+                Publisher::new(&opens_for, generation),
+                (&LAUNCH_FAILURES, resets),
                 name,
                 width,
                 height,
@@ -163,15 +166,16 @@ fn run_encode_loop(
     // The processor encodes only because startup's GPU detection did not
     // return in time, and no override chose the encoder.
     let detection_stalled = gpu.detection_stalled && shared.encoder_override.lock().is_none();
-    let current = || crate::supervisor::generation_is_current(generation);
+    let publisher = Publisher::new(&shared, generation);
     note_encoder_starting(
-        &PIPELINE_STATS,
-        current,
+        publisher,
         &encoder_name,
         &codec_display_name,
         overridden,
         detection_stalled,
     );
+    // Failed opens count for the launch until Restart forgets them.
+    let resets = LAUNCH_FAILURES.lock().resets;
 
     let mut encoder_state: Option<EncoderState> = None;
     // Automatic's BGRA can give way to YUV420 for the rest of the pipeline
@@ -287,7 +291,7 @@ fn run_encode_loop(
             Some(owed) => match owed.next(&frames) {
                 Next::Frame(frame) => (frame, false),
                 Next::Again(frame) => {
-                    PIPELINE_STATS.lock().keyframe_resubmits += 1;
+                    publisher.publish(|stats| stats.keyframe_resubmits += 1);
                     (frame, true)
                 }
                 Next::Closed => break,
@@ -441,14 +445,7 @@ fn run_encode_loop(
                     let software_fallback = (stall_recovery.opened(&desired_encoder, &preferred)
                         && desired_encoder != "libx265")
                         .then_some(false);
-                    if !note_encoder_opened(
-                        &PIPELINE_STATS,
-                        &shared,
-                        &desired_encoder,
-                        &gpu,
-                        current,
-                        software_fallback,
-                    ) {
+                    if !note_encoder_opened(publisher, &desired_encoder, &gpu, software_fallback) {
                         return Ok(());
                     }
                 }
@@ -476,14 +473,8 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(
-                        &PIPELINE_STATS,
-                        &shared,
-                        "libx264",
-                        &gpu,
-                        current,
-                        Some(encoder_name != "libx264"),
-                    ) {
+                    let software_fallback = Some(encoder_name != "libx264");
+                    if !note_encoder_opened(publisher, "libx264", &gpu, software_fallback) {
                         return Ok(());
                     }
                 }
@@ -554,14 +545,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(
-                        &PIPELINE_STATS,
-                        &shared,
-                        name,
-                        &gpu,
-                        current,
-                        Some(name == "libx264"),
-                    ) {
+                    if !note_encoder_opened(publisher, name, &gpu, Some(name == "libx264")) {
                         return Ok(());
                     }
                 }
@@ -571,8 +555,9 @@ fn run_encode_loop(
             // A reopen this frame: the open that went on in the background,
             // once it returned, or a new one.
             let reopened = if let Some(result) = background.as_mut().and_then(|behind| {
-                behind.open.poll(&mut input_mode, |args| {
+                behind.open.poll(publisher, &mut input_mode, |args| {
                     EncoderState::new(
+                        publisher,
                         &args.encoder_name,
                         args.size.0,
                         args.size.1,
@@ -587,10 +572,12 @@ fn run_encode_loop(
                 let behind = background.take().expect("it was just polled");
                 if let Err(error) = &result {
                     note_open_failure(
-                        &LAUNCH_FAILURES,
+                        publisher,
+                        (&LAUNCH_FAILURES, resets),
                         behind.open.encoder(),
                         behind.open.args.size,
                         error.as_ref(),
+                        crate::gpu::vendors_present,
                     );
                 }
                 Some((result, behind.reopen))
@@ -714,14 +701,7 @@ fn run_encode_loop(
                     let software_fallback = (stall_recovery.opened(&reopen.encoder, &preferred)
                         && reopen.encoder != "libx265")
                         .then_some(false);
-                    if !note_encoder_opened(
-                        &PIPELINE_STATS,
-                        &shared,
-                        &reopen.encoder,
-                        &gpu,
-                        current,
-                        software_fallback,
-                    ) {
+                    if !note_encoder_opened(publisher, &reopen.encoder, &gpu, software_fallback) {
                         return Ok(());
                     }
                 }
@@ -802,10 +782,8 @@ fn run_encode_loop(
             .expect("Encoder state must be initialized");
         let current_bitrate = encoder.opened_bitrate;
         let opened_is_hevc = is_hevc_encoder(&encoder.opened_encoder);
-        shared.encoder_reopens_for_bitrate.store(
-            !takes_bitrate_in_place(&encoder.opened_encoder, refused_this_launch),
-            Ordering::Relaxed,
-        );
+        let reopens_for_bitrate =
+            !takes_bitrate_in_place(&encoder.opened_encoder, refused_this_launch);
 
         let convert_start = Instant::now();
         encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
@@ -817,9 +795,17 @@ fn run_encode_loop(
         // Conversion finished synchronously. Recycle capture's buffer before
         // the codec or sender can block, including on the direct macOS path.
         drop(raw_frame.data);
-        PIPELINE_STATS
-            .lock()
-            .record_convert(convert_start.elapsed().as_micros());
+        // A reopen can wait on the driver until this pipeline is over.
+        let live = publisher.publish(|stats| {
+            stats.record_convert(convert_start.elapsed().as_micros());
+            shared
+                .encoder_reopens_for_bitrate
+                .store(reopens_for_bitrate, Ordering::Relaxed);
+        });
+        if live.is_none() {
+            info!("Encoder loop stopping (stop requested or generation superseded)");
+            break;
+        }
         let pts = encoder.next_pts(raw_frame.timestamp, raw_frame.frame_number);
         encoder.frame.set_pts(Some(pts));
         let force_idr = take_keyframe_request(
@@ -935,10 +921,14 @@ fn run_encode_loop(
                         shared.force_next_idr.store(true, Ordering::SeqCst);
                     }
 
-                    PIPELINE_STATS
-                        .lock()
-                        .record_encode(encode_us, nal_data.len(), current_bitrate);
-                    crate::capture::heartbeat(&shared.hb_encode_frame_ms);
+                    let live = publisher.publish(|stats| {
+                        stats.record_encode(encode_us, nal_data.len(), current_bitrate);
+                        crate::capture::heartbeat(&shared.hb_encode_frame_ms);
+                    });
+                    if live.is_none() {
+                        info!("Encoder loop stopping (stop requested or generation superseded)");
+                        return Ok(());
+                    }
 
                     debug!(
                         frame = raw_frame.frame_number,
@@ -1189,6 +1179,7 @@ impl EncoderState {
     /// at their [`encoded_size`].
     #[allow(clippy::too_many_arguments)]
     fn new(
+        publisher: Publisher,
         encoder_name: &str,
         capture_width: u32,
         capture_height: u32,
@@ -1224,6 +1215,7 @@ impl EncoderState {
         info!(encoder = encoder_name, advertised_formats = ?supported, input = ?input_mode, "Encoder advertised input formats");
         let opened = open_at_input(input_mode, encoder_name, &supported, |pixel_format| {
             Self::open_at(
+                publisher,
                 codec,
                 encoder_name,
                 (width, height),
@@ -1247,6 +1239,7 @@ impl EncoderState {
 
     #[allow(clippy::too_many_arguments)]
     fn open_at(
+        publisher: Publisher,
         codec: ffmpeg_next::Codec,
         encoder_name: &str,
         (width, height): (u32, u32),
@@ -1294,7 +1287,7 @@ impl EncoderState {
             legacy_pts,
         };
         match open_encoder(encoder, encoder_name, opening, progress) {
-            Opened::Now(result) => Self::opened(result, &args),
+            Opened::Now(result) => Self::opened(publisher, result, &args),
             Opened::Behind(pending) => Err(Box::new(StillOpening(
                 encoder_name.to_string(),
                 parking_lot::Mutex::new(Some(BackgroundOpen {
@@ -1308,17 +1301,18 @@ impl EncoderState {
 
     /// The session from an open that returned with `result`, or its error.
     fn opened(
+        publisher: Publisher,
         result: OpenResult,
         args: &SessionArgs,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::opened_with(result, args, crate::gpu::nvidia_adapters, &PIPELINE_STATS)
+        Self::opened_with(publisher, result, args, crate::gpu::nvidia_adapters)
     }
 
     fn opened_with(
+        publisher: Publisher,
         result: OpenResult,
         args: &SessionArgs,
         read_adapters: impl FnOnce() -> Vec<NvidiaAdapter>,
-        stats: &parking_lot::Mutex<PipelineStats>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let SessionArgs {
             ref encoder_name,
@@ -1332,7 +1326,7 @@ impl EncoderState {
         let encoder = match result {
             Ok(Ok(encoder)) => encoder,
             Ok(Err(error)) => {
-                note_nvidia_driver(encoder_name, error, read_adapters, stats);
+                note_nvidia_driver(publisher, encoder_name, error, read_adapters);
                 let code: i32 = error.into();
                 return Err(format!("{encoder_name} open failed: FFmpeg code={code} error={error}; {width}x{height} input={pixel_format:?} bitrate={bitrate_bps} fps={target_fps}").into());
             }
@@ -1755,6 +1749,7 @@ impl BackgroundOpen {
     /// the launch.
     fn poll(
         &mut self,
+        publisher: Publisher,
         input: &mut EncoderInput,
         retry_yuv: impl FnOnce(
             &SessionArgs,
@@ -1762,7 +1757,7 @@ impl BackgroundOpen {
             -> Result<EncoderState, Box<dyn std::error::Error + Send + Sync>>,
     ) -> Option<Result<EncoderState, Box<dyn std::error::Error + Send + Sync>>> {
         let result = self.pending.poll()?;
-        let opened = EncoderState::opened(result, &self.args);
+        let opened = EncoderState::opened(publisher, result, &self.args);
         let Err(error) = &opened else {
             return Some(opened);
         };
@@ -2005,10 +2000,10 @@ fn nvidia_notice(
 /// assessment even if a card changes. The GUI's Restart clears the cache
 /// so the next NVENC open can reassess the adapters.
 fn note_nvidia_driver(
+    publisher: Publisher,
     encoder_name: &str,
     error: ffmpeg_next::Error,
     read_adapters: impl FnOnce() -> Vec<NvidiaAdapter>,
-    stats: &parking_lot::Mutex<PipelineStats>,
 ) {
     let ffmpeg_next::Error::Other { errno } = error else {
         return;
@@ -2022,7 +2017,11 @@ fn note_nvidia_driver(
         .filter_map(|adapter| adapter.driver_version.map(nvidia_release))
         .max();
     let notice = nvidia_notice(nvidia_card(&adapters), errno, newest_driver);
-    let previous = std::mem::replace(&mut stats.lock().nvidia_driver_notice, notice);
+    let Some(previous) =
+        publisher.publish(|stats| std::mem::replace(&mut stats.nvidia_driver_notice, notice))
+    else {
+        return;
+    };
     let Some(notice) = notice.filter(|&notice| Some(notice) != previous) else {
         return;
     };
@@ -2060,12 +2059,16 @@ pub(crate) struct LaunchFailures {
     /// AMD and Intel cards whose encoder failed to open: the fallback
     /// notice asks for their driver update.
     vendors: Vec<GpuVendor>,
+    /// Times this was forgotten. A pipeline from before the last one adds
+    /// nothing: the user may have updated the driver since.
+    resets: u64,
 }
 
 static LAUNCH_FAILURES: parking_lot::Mutex<LaunchFailures> =
     parking_lot::Mutex::new(LaunchFailures {
         opens: Vec::new(),
         vendors: Vec::new(),
+        resets: 0,
     });
 
 impl LaunchFailures {
@@ -2087,37 +2090,16 @@ impl LaunchFailures {
         self.opens.iter().any(|(name, _)| name.ends_with(suffix))
     }
 
-    /// `encoder` failed to open at `size`, for a reason of its own. When it
-    /// is AMD's or Intel's, and `vendors_present` (read only then) lists
-    /// that vendor's card, that card's driver could not start it.
-    fn failed(
-        &mut self,
-        encoder: &str,
-        size: (u32, u32),
-        vendors_present: impl FnOnce() -> Option<Vec<GpuVendor>>,
-    ) {
-        if !is_hardware_encoder(encoder) || self.earlier(encoder, size).is_some() {
-            return;
+    /// `encoder` failed to open at `size`, for a reason of its own, and its
+    /// `card` is on this PC: that card's driver could not start it. True
+    /// when that is news.
+    fn failed(&mut self, encoder: &str, size: (u32, u32), card: Option<GpuVendor>) -> bool {
+        if self.earlier(encoder, size).is_none() {
+            self.opens.push((encoder.to_string(), size));
         }
-        self.opens.push((encoder.to_string(), size));
-        let vendor = if encoder.ends_with("_amf") {
-            GpuVendor::Amd
-        } else if encoder.ends_with("_qsv") {
-            GpuVendor::Intel
-        } else {
-            return;
-        };
-        if self.vendors.contains(&vendor)
-            || !vendors_present().is_some_and(|present| present.contains(&vendor))
-        {
-            return;
-        }
-        warn!(
-            %vendor,
-            encoder,
-            "The graphics driver could not start video encoding on this card; video is encoded on the processor unless another graphics card can, and updating the driver may enable hardware encoding"
-        );
-        self.vendors.push(vendor);
+        let news = card.filter(|card| !self.vendors.contains(card));
+        self.vendors.extend(news);
+        news.is_some()
     }
 }
 
@@ -2131,7 +2113,17 @@ fn is_hardware_encoder(encoder_name: &str) -> bool {
 /// pipeline tries every encoder again: the user clicked Restart, maybe
 /// after a driver update.
 pub fn forget_launch_failures() {
-    let forgotten = std::mem::take(&mut *LAUNCH_FAILURES.lock());
+    let forgotten = {
+        let mut failures = LAUNCH_FAILURES.lock();
+        let resets = failures.resets + 1;
+        std::mem::replace(
+            &mut *failures,
+            LaunchFailures {
+                resets,
+                ..Default::default()
+            },
+        )
+    };
     if !forgotten.opens.is_empty() {
         info!(
             encoders = forgotten.opens.len(),
@@ -2142,10 +2134,11 @@ pub fn forget_launch_failures() {
 
 /// Opens a session as [`EncoderState::new`] does, unless `encoder_name`
 /// failed to open at this size earlier in this launch, and remembers a
-/// hardware encoder's own failure in `failures`.
+/// hardware encoder's own failure in `failures` (see [`note_open_failure`]).
 #[allow(clippy::too_many_arguments)]
 fn open_session(
-    failures: &parking_lot::Mutex<LaunchFailures>,
+    publisher: Publisher,
+    (failures, resets): (&parking_lot::Mutex<LaunchFailures>, u64),
     encoder_name: &str,
     capture_width: u32,
     capture_height: u32,
@@ -2160,6 +2153,7 @@ fn open_session(
         return Err(why.into());
     }
     let opened = EncoderState::new(
+        publisher,
         encoder_name,
         capture_width,
         capture_height,
@@ -2170,28 +2164,61 @@ fn open_session(
         progress,
     );
     if let Err(error) = &opened {
-        note_open_failure(failures, encoder_name, size, error.as_ref());
+        note_open_failure(
+            publisher,
+            (failures, resets),
+            encoder_name,
+            size,
+            error.as_ref(),
+            crate::gpu::vendors_present,
+        );
     }
     opened
 }
 
 /// Remembers a hardware encoder's own failure to open at `size`, and shows
-/// its driver note on the Stream page.
+/// its driver note on the Stream page. Not once the pipeline is over, nor
+/// when the failures were forgotten since it started (`resets`): the next
+/// pipeline tries every encoder for itself.
 fn note_open_failure(
-    failures: &parking_lot::Mutex<LaunchFailures>,
+    publisher: Publisher,
+    (failures, resets): (&parking_lot::Mutex<LaunchFailures>, u64),
     encoder_name: &str,
     size: (u32, u32),
     error: &(dyn std::error::Error + Send + Sync + 'static),
+    vendors_present: impl FnOnce() -> Option<Vec<GpuVendor>>,
 ) {
-    if is_open_stall(error) {
+    if is_open_stall(error) || !is_hardware_encoder(encoder_name) {
         return;
     }
-    let vendors = {
-        let mut failures = failures.lock();
-        failures.failed(encoder_name, size, crate::gpu::vendors_present);
-        failures.vendors.clone()
+    let vendor = if encoder_name.ends_with("_amf") {
+        Some(GpuVendor::Amd)
+    } else if encoder_name.ends_with("_qsv") {
+        Some(GpuVendor::Intel)
+    } else {
+        None
     };
-    PIPELINE_STATS.lock().driver_update_vendors = vendors;
+    // Listing the cards can stall in DXGI, and the window locks `failures`
+    // on Restart: no lock is held meanwhile.
+    let card = vendor
+        .filter(|vendor| !failures.lock().vendors.contains(vendor))
+        .filter(|vendor| vendors_present().is_some_and(|present| present.contains(vendor)));
+    let news = publisher.publish(|stats| {
+        let mut failures = failures.lock();
+        if failures.resets != resets {
+            return false;
+        }
+        let news = failures.failed(encoder_name, size, card);
+        stats.driver_update_vendors.clone_from(&failures.vendors);
+        news
+    });
+    if let (Some(true), Some(vendor)) = (news, card) {
+        warn!(
+            %vendor,
+            encoder = encoder_name,
+            "The graphics driver could not start video encoding on this card; video is encoded on the processor unless another graphics card can, and updating the driver may enable hardware encoding"
+        );
+    }
 }
 
 /// An encoder open that its time limit gave up on, or refused while an
@@ -2902,39 +2929,36 @@ fn codec_display_name_for(encoder_name: &str) -> &str {
 }
 
 /// Records the starting encoder's settings while its pipeline is live.
-pub(crate) fn note_encoder_starting(
-    stats: &parking_lot::Mutex<crate::stats::PipelineStats>,
-    current: impl FnOnce() -> bool,
+fn note_encoder_starting(
+    publisher: Publisher,
     encoder_name: &str,
     codec_display_name: &str,
     overridden: bool,
     detection_stalled: bool,
 ) {
-    let (nvenc_failed, vendors) = {
+    publisher.publish(|stats| {
+        if !stats.pipeline_running {
+            return;
+        }
+        stats.set_codec_name(codec_display_name);
+        stats.encoder_override = if overridden {
+            encoder_name.to_string()
+        } else {
+            String::new()
+        };
+        stats.active_encoder.clear();
+        // A software override is a choice. A stalled detection is a fallback
+        // from the start.
+        stats.set_software_fallback(detection_stalled);
+        stats.gpu_detection_stalled = detection_stalled;
+        // A driver note stays while the failure that gave it is remembered,
+        // as that encoder is not tried again to give it anew.
         let failures = LAUNCH_FAILURES.lock();
-        (failures.any("_nvenc"), failures.vendors.clone())
-    };
-    let mut stats = stats.lock();
-    if !stats.pipeline_running || !current() {
-        return;
-    }
-    stats.set_codec_name(codec_display_name);
-    stats.encoder_override = if overridden {
-        encoder_name.to_string()
-    } else {
-        String::new()
-    };
-    stats.active_encoder.clear();
-    // A software override is a choice. A stalled detection is a fallback
-    // from the start.
-    stats.set_software_fallback(detection_stalled);
-    stats.gpu_detection_stalled = detection_stalled;
-    // A driver note stays while the failure that gave it is remembered,
-    // as that encoder is not tried again to give it anew.
-    if !nvenc_failed {
-        stats.nvidia_driver_notice = None;
-    }
-    stats.driver_update_vendors = vendors;
+        if !failures.any("_nvenc") {
+            stats.nvidia_driver_notice = None;
+        }
+        stats.driver_update_vendors.clone_from(&failures.vendors);
+    });
 }
 
 /// Reports a running pipeline's encoder on the wire and in the GUI,
@@ -2942,29 +2966,30 @@ pub(crate) fn note_encoder_starting(
 /// An absent fallback value keeps the current setting. Returns whether the
 /// pipeline accepted the open. Only an accepted encoder may send video.
 pub(crate) fn note_encoder_opened(
-    stats: &parking_lot::Mutex<crate::stats::PipelineStats>,
-    shared: &SharedControl,
+    publisher: Publisher,
     encoder_name: &str,
     gpu: &GpuInfo,
-    current: impl FnOnce() -> bool,
     software_fallback: Option<bool>,
 ) -> bool {
-    let mut stats = stats.lock();
-    if !stats.note_encoder_opened(encoder_name, current()) {
-        return false;
-    }
-    *shared.wake_adapter.lock() = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
+    let shared = publisher.shared;
     let codec = if is_hevc_encoder(encoder_name) {
         eternal_wire::v2::control::CODEC_HEVC
     } else {
         eternal_wire::v2::control::CODEC_H264
     };
-    shared.active_codec.store(codec, Ordering::SeqCst);
-    if let Some(software_fallback) = software_fallback {
-        stats.set_software_fallback(software_fallback);
-    }
-    stats.set_codec_name(codec_display_name_for(encoder_name));
-    true
+    let accepted = publisher.publish(|stats| {
+        if !stats.note_encoder_opened(encoder_name) {
+            return false;
+        }
+        *shared.wake_adapter.lock() = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
+        shared.active_codec.store(codec, Ordering::SeqCst);
+        if let Some(software_fallback) = software_fallback {
+            stats.set_software_fallback(software_fallback);
+        }
+        stats.set_codec_name(codec_display_name_for(encoder_name));
+        true
+    });
+    accepted == Some(true)
 }
 
 fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
@@ -3552,6 +3577,13 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::stats::PIPELINE_STATS;
+
+    /// A running pipeline's, for a test that reads nothing it shares.
+    fn a_publisher() -> Publisher<'static> {
+        Publisher::live(Box::leak(Box::new(SharedControl::new(0, 8_000_000))))
+    }
 
     #[test]
     fn a_delayed_packet_keeps_the_capture_time_of_its_own_frame() {
@@ -3581,6 +3613,7 @@ mod tests {
         let at = |n: u64| start + std::time::Duration::from_micros(n * 1_000_000 / 60);
         let open = || {
             EncoderState::new(
+                a_publisher(),
                 "libx264",
                 640,
                 360,
@@ -3623,6 +3656,7 @@ mod tests {
 
     fn libx264_at(width: u32, height: u32) -> EncoderState {
         EncoderState::new(
+            a_publisher(),
             "libx264",
             width,
             height,
@@ -3906,6 +3940,7 @@ mod tests {
         let mut tested = Vec::new();
         for name in ["h264_nvenc", "h264_qsv", "libx264"] {
             let Ok(mut state) = EncoderState::new(
+                a_publisher(),
                 name,
                 1280,
                 720,
@@ -4412,23 +4447,21 @@ mod tests {
     #[test]
     fn only_nvenc_driver_errors_read_nvidia_adapters() {
         use ffmpeg_next::Error;
-        let stats = parking_lot::Mutex::new(PipelineStats::default());
+        let publisher = a_publisher();
         note_nvidia_driver(
+            publisher,
             "h264_amf",
             Error::Other {
                 errno: libc::ENOSYS,
             },
             || panic!("read adapters for AMF"),
-            &stats,
         );
-        note_nvidia_driver(
-            "h264_nvenc",
-            Error::External,
-            || panic!("read adapters for an unrelated NVENC error"),
-            &stats,
-        );
+        note_nvidia_driver(publisher, "h264_nvenc", Error::External, || {
+            panic!("read adapters for an unrelated NVENC error")
+        });
 
         note_nvidia_driver(
+            publisher,
             "h264_nvenc",
             Error::Other {
                 errno: libc::ENOSYS,
@@ -4445,35 +4478,31 @@ mod tests {
                     },
                 ]
             },
-            &stats,
         );
-        assert_eq!(stats.lock().nvidia_driver_update(), None);
+        assert_eq!(publisher.stats.lock().nvidia_driver_update(), None);
     }
 
     #[test]
     fn a_fresh_read_with_a_supported_card_clears_the_old_card_notice() {
-        let stats = parking_lot::Mutex::new(PipelineStats::default());
+        let publisher = a_publisher();
         let error = ffmpeg_next::Error::Other {
             errno: libc::ENOSYS,
         };
-        note_nvidia_driver("h264_nvenc", error, || vec![nvidia_adapter(0x1180)], &stats);
+        note_nvidia_driver(publisher, "h264_nvenc", error, || {
+            vec![nvidia_adapter(0x1180)]
+        });
         assert_eq!(
-            stats.lock().nvidia_driver_update(),
+            publisher.stats.lock().nvidia_driver_update(),
             Some(NvidiaDriverUpdate::Unsupported)
         );
 
-        note_nvidia_driver(
-            "h264_nvenc",
-            error,
-            || {
-                vec![NvidiaAdapter {
-                    device_id: 0x1380,
-                    driver_version: Some(15 << 16 | 7000),
-                }]
-            },
-            &stats,
-        );
-        assert_eq!(stats.lock().nvidia_driver_update(), None);
+        note_nvidia_driver(publisher, "h264_nvenc", error, || {
+            vec![NvidiaAdapter {
+                device_id: 0x1380,
+                driver_version: Some(15 << 16 | 7000),
+            }]
+        });
+        assert_eq!(publisher.stats.lock().nvidia_driver_update(), None);
     }
 
     #[test]
@@ -4523,7 +4552,7 @@ mod tests {
     #[test]
     fn the_nvenc_open_error_records_the_notice_before_the_yuv_retry_can_stall() {
         use ffmpeg_next::format::Pixel;
-        let stats = parking_lot::Mutex::new(PipelineStats::default());
+        let publisher = a_publisher();
         let mut input = EncoderInput::Automatic;
         let result = open_at_input(
             &mut input,
@@ -4532,12 +4561,13 @@ mod tests {
             |pixel_format| {
                 if pixel_format == Pixel::YUV420P {
                     assert_eq!(
-                        stats.lock().nvidia_driver_update(),
+                        publisher.stats.lock().nvidia_driver_update(),
                         Some(NvidiaDriverUpdate::Unsupported)
                     );
                     return Err(Box::new(OpenStalled("YUV420 open timed out".into())));
                 }
                 EncoderState::opened_with(
+                    publisher,
                     Ok(Err(ffmpeg_next::Error::from(-1))),
                     &SessionArgs {
                         encoder_name: "h264_nvenc".into(),
@@ -4548,7 +4578,6 @@ mod tests {
                         legacy_pts: false,
                     },
                     || vec![nvidia_adapter(0x0649)],
-                    &stats,
                 )
             },
         );
@@ -5031,6 +5060,7 @@ mod tests {
         ffmpeg_next::init().unwrap();
         // A real FFmpeg failure is not a stall.
         let error = EncoderState::new(
+            a_publisher(),
             "libx264",
             0,
             0,
@@ -6016,44 +6046,60 @@ mod tests {
     fn a_hardware_encoder_that_failed_is_remembered_at_its_size_for_the_launch() {
         use GpuVendor::{Amd, Intel, Nvidia};
         let hd = (1920, 1080);
-        let mut failures = LaunchFailures::default();
-        failures.failed("h264_nvenc", hd, || panic!("NVENC never reads the cards"));
-        assert!(failures.earlier("h264_nvenc", hd).is_some());
+        let publisher = a_publisher();
+        let remembered = parking_lot::Mutex::new(LaunchFailures::default());
+        let fail = |name: &str, size, cards: fn() -> Option<Vec<GpuVendor>>| {
+            let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+            note_open_failure(
+                publisher,
+                (&remembered, 0),
+                name,
+                size,
+                error.as_ref(),
+                cards,
+            );
+        };
+        fail("h264_nvenc", hd, || panic!("NVENC never reads the cards"));
+        assert!(remembered.lock().earlier("h264_nvenc", hd).is_some());
         // Another size, another encoder: tried.
-        assert!(failures.earlier("h264_nvenc", (2732, 2048)).is_none());
-        assert!(failures.earlier("hevc_nvenc", hd).is_none());
-        assert!(failures.any("_nvenc"));
-        assert!(!failures.any("_amf"));
+        assert!(remembered
+            .lock()
+            .earlier("h264_nvenc", (2732, 2048))
+            .is_none());
+        assert!(remembered.lock().earlier("hevc_nvenc", hd).is_none());
+        assert!(remembered.lock().any("_nvenc"));
+        assert!(!remembered.lock().any("_amf"));
         // Software encoders are never left out.
-        failures.failed("libx264", hd, || panic!("read"));
-        failures.failed("libx265", hd, || panic!("read"));
-        assert!(failures.earlier("libx264", hd).is_none());
-        assert!(failures.earlier("libx265", hd).is_none());
+        fail("libx264", hd, || panic!("read"));
+        fail("libx265", hd, || panic!("read"));
+        assert!(remembered.lock().earlier("libx264", hd).is_none());
+        assert!(remembered.lock().earlier("libx265", hd).is_none());
         // AMF on a PC with an AMD card: its driver gets the note.
-        failures.failed("h264_amf", hd, || Some(vec![Nvidia, Amd]));
-        assert_eq!(failures.vendors, [Amd]);
+        fail("h264_amf", hd, || Some(vec![Nvidia, Amd]));
+        assert_eq!(remembered.lock().vendors, [Amd]);
         // Quick Sync on a PC without an Intel card: no note, as that
         // failure is expected there. Still remembered.
-        failures.failed("h264_qsv", hd, || Some(vec![Nvidia, Amd]));
-        assert_eq!(failures.vendors, [Amd]);
-        assert!(failures.earlier("h264_qsv", hd).is_some());
+        fail("h264_qsv", hd, || Some(vec![Nvidia, Amd]));
+        assert_eq!(remembered.lock().vendors, [Amd]);
+        assert!(remembered.lock().earlier("h264_qsv", hd).is_some());
         // Unknown cards (DXGI listed some, not all): no note.
-        failures.failed("hevc_qsv", hd, || None);
-        assert_eq!(failures.vendors, [Amd]);
-        failures.failed("h264_qsv", (1280, 720), || Some(vec![Intel]));
-        assert_eq!(failures.vendors, [Amd, Intel]);
+        fail("hevc_qsv", hd, || None);
+        assert_eq!(remembered.lock().vendors, [Amd]);
+        fail("h264_qsv", (1280, 720), || Some(vec![Intel]));
+        assert_eq!(remembered.lock().vendors, [Amd, Intel]);
         // Each failure is kept once, and the cards are read once a vendor.
-        failures.failed("hevc_amf", hd, || panic!("read again"));
-        failures.failed("h264_nvenc", hd, || panic!("read"));
+        fail("hevc_amf", hd, || panic!("read again"));
+        fail("h264_nvenc", hd, || panic!("read"));
         assert_eq!(
-            failures
+            remembered
+                .lock()
                 .opens
                 .iter()
                 .filter(|(name, size)| name == "h264_nvenc" && *size == hd)
                 .count(),
             1
         );
-        let why = failures.earlier("h264_amf", hd).unwrap();
+        let why = remembered.lock().earlier("h264_amf", hd).unwrap();
         assert!(
             why.contains("h264_amf failed to open at 1920x1080 earlier in this launch"),
             "{why}"
@@ -6072,7 +6118,8 @@ mod tests {
         let open = |failures: &parking_lot::Mutex<LaunchFailures>| {
             logged(|| {
                 open_session(
-                    failures,
+                    a_publisher(),
+                    (failures, 0),
                     "h264_qsv",
                     1280,
                     720,
@@ -6113,7 +6160,8 @@ mod tests {
         );
         // libx264 is never held back, and a Restart tries Quick Sync again.
         assert!(open_session(
-            &failures,
+            a_publisher(),
+            (&failures, 0),
             "libx264",
             1280,
             720,
@@ -6224,8 +6272,17 @@ mod tests {
                     return Err("test encoder could not open".into());
                 }
                 assert_eq!(name, "libx264");
-                let state =
-                    EncoderState::new(name, width, height, bitrate, fps, input, how, progress)?;
+                let state = EncoderState::new(
+                    a_publisher(),
+                    name,
+                    width,
+                    height,
+                    bitrate,
+                    fps,
+                    input,
+                    how,
+                    progress,
+                )?;
                 before_publication.take().expect("the fallback opens once")();
                 Ok(state)
             },
@@ -6270,7 +6327,9 @@ mod tests {
         open.yuv_retry = true;
         let mut input = EncoderInput::Automatic;
         assert!(open
-            .poll(&mut input, |_| panic!("tried again before it failed"))
+            .poll(a_publisher(), &mut input, |_| panic!(
+                "tried again before it failed"
+            ))
             .is_none());
         release.send(()).unwrap();
         wait_for_clear_lane(lanes);
@@ -6278,7 +6337,7 @@ mod tests {
         // keeps it; the BGRA failure is not handed back to be remembered.
         let mut retried_at = None;
         let mut yuv_release = None;
-        let polled = open.poll(&mut input, |args| {
+        let polled = open.poll(a_publisher(), &mut input, |args| {
             retried_at = Some((args.encoder_name.clone(), args.size, args.bitrate_bps));
             let (release, yuv) =
                 parked_background_open(lanes, &args.encoder_name, Pixel::YUV420P, real_yuv_encoder);
@@ -6296,13 +6355,17 @@ mod tests {
         assert_eq!(input, EncoderInput::Yuv420);
         assert_eq!(open.args.pixel_format, Pixel::YUV420P);
         assert!(open
-            .poll(&mut input, |_| panic!("tried again while YUV420 opens"))
+            .poll(a_publisher(), &mut input, |_| panic!(
+                "tried again while YUV420 opens"
+            ))
             .is_none());
         // It opens: the stream takes that session.
         yuv_release.unwrap().send(()).unwrap();
         wait_for_clear_lane(lanes);
         let state = open
-            .poll(&mut input, |_| panic!("YUV420 is tried once"))
+            .poll(a_publisher(), &mut input, |_| {
+                panic!("YUV420 is tried once")
+            })
             .expect("returned")
             .expect("the YUV420 open failed");
         assert_eq!(state.opened_encoder, "h264_nvenc");
@@ -6315,7 +6378,7 @@ mod tests {
         let mut input = EncoderInput::Automatic;
         release.send(()).unwrap();
         wait_for_clear_lane(lanes);
-        let failed = open.poll(&mut input, |_| {
+        let failed = open.poll(a_publisher(), &mut input, |_| {
             Err("h264_nvenc open failed at YUV420".into())
         });
         let error = failed.expect("returned").err().expect("it opened");
@@ -6329,7 +6392,9 @@ mod tests {
         let mut input = EncoderInput::Bgra;
         release.send(()).unwrap();
         wait_for_clear_lane(lanes);
-        let failed = open.poll(&mut input, |_| panic!("a picked BGRA was tried again"));
+        let failed = open.poll(a_publisher(), &mut input, |_| {
+            panic!("a picked BGRA was tried again")
+        });
         assert!(failed.expect("returned").is_err());
         assert_eq!(input, EncoderInput::Bgra);
     }
@@ -6390,7 +6455,9 @@ mod tests {
             .as_mut()
             .unwrap()
             .open
-            .poll(&mut EncoderInput::Yuv420, |_| panic!("tried again"))
+            .poll(a_publisher(), &mut EncoderInput::Yuv420, |_| {
+                panic!("tried again")
+            })
             .expect("returned")
             .expect("opened");
         assert_eq!(state.opened_encoder, hevc);
@@ -6790,6 +6857,7 @@ mod tests {
     fn nvenc_changes_its_bitrate_on_the_open_session() {
         ffmpeg_next::init().unwrap();
         let Ok(mut state) = EncoderState::new(
+            a_publisher(),
             "h264_nvenc",
             1280,
             720,
@@ -6891,6 +6959,7 @@ mod tests {
     fn software_bitrate_changes_preserve_decoding_and_reduce_packet_size() {
         ffmpeg_next::init().unwrap();
         let mut state = EncoderState::new(
+            a_publisher(),
             "libx264",
             640,
             360,
@@ -7019,48 +7088,137 @@ mod tests {
     /// NVIDIA card detection chose is unused and is not woken for iPads.
     #[test]
     fn an_encoder_open_publishes_the_card_to_wake() {
-        let stats = parking_lot::Mutex::new(crate::stats::PipelineStats::default());
-        stats.lock().mark_pipeline_started();
         let shared = SharedControl::new(0, 8_000_000);
+        let publisher = Publisher::live(&shared);
         let gpu = GpuInfo {
             encoder_name: "h264_nvenc".to_string(),
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
-        note_encoder_opened(&stats, &shared, "h264_nvenc", &gpu, || true, None);
+        note_encoder_opened(publisher, "h264_nvenc", &gpu, None);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        note_encoder_opened(&stats, &shared, "h264_qsv", &gpu, || true, None);
+        note_encoder_opened(publisher, "h264_qsv", &gpu, None);
         assert_eq!(*shared.wake_adapter.lock(), None, "a cross-vendor fallback");
-        note_encoder_opened(&stats, &shared, "libx264", &gpu, || true, Some(true));
+        note_encoder_opened(publisher, "libx264", &gpu, Some(true));
         assert_eq!(*shared.wake_adapter.lock(), None, "the CPU");
-        assert!(stats.lock().using_software_fallback);
-        note_encoder_opened(&stats, &shared, "hevc_nvenc", &gpu, || true, Some(false));
+        assert!(publisher.stats.lock().using_software_fallback);
+        note_encoder_opened(publisher, "hevc_nvenc", &gpu, Some(false));
         assert_eq!(*shared.wake_adapter.lock(), Some(1), "back on the card");
-        assert!(!stats.lock().using_software_fallback);
+        assert!(!publisher.stats.lock().using_software_fallback);
     }
 
     #[test]
     fn a_stale_encoder_open_cannot_replace_the_live_codec_or_wake_adapter() {
         use eternal_wire::v2::control::CODEC_HEVC;
 
-        let stats = parking_lot::Mutex::new(crate::stats::PipelineStats::default());
-        stats.lock().mark_pipeline_started();
         let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
         let gpu = GpuInfo {
             encoder_name: "h264_nvenc".to_string(),
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
 
-        note_encoder_opened(&stats, &shared, "hevc_nvenc", &gpu, || true, Some(false));
-        note_encoder_opened(&stats, &shared, "libx264", &gpu, || false, Some(true));
+        note_encoder_opened(live, "hevc_nvenc", &gpu, Some(false));
+        note_encoder_opened(live.replaced(), "libx264", &gpu, Some(true));
 
         assert_eq!(shared.active_codec.load(Ordering::SeqCst), CODEC_HEVC);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        let stats = stats.lock();
+        let stats = live.stats.lock();
         assert_eq!(stats.codec_name, "HEVC (NVENC)");
         assert_eq!(stats.active_encoder, "hevc_nvenc");
         assert!(!stats.using_software_fallback);
+    }
+
+    /// The driver takes seconds to refuse an NVENC open, and the pipeline
+    /// it was for is over by then: the notice belongs to the next one.
+    #[test]
+    fn a_retired_nvenc_open_leaves_the_live_notice_alone() {
+        let live = a_publisher();
+        let error = ffmpeg_next::Error::Other {
+            errno: libc::ENOSYS,
+        };
+        let old_card = || vec![nvidia_adapter(0x1180)];
+        note_nvidia_driver(live.replaced(), "h264_nvenc", error, old_card);
+        assert_eq!(live.stats.lock().nvidia_driver_update(), None);
+
+        note_nvidia_driver(live, "h264_nvenc", error, old_card);
+        let shown = Some(NvidiaDriverUpdate::Unsupported);
+        assert_eq!(live.stats.lock().nvidia_driver_update(), shown);
+        let updated = || {
+            vec![NvidiaAdapter {
+                device_id: 0x1380,
+                driver_version: Some(15 << 16 | 7000),
+            }]
+        };
+        note_nvidia_driver(live.replaced(), "h264_nvenc", error, updated);
+        assert_eq!(live.stats.lock().nvidia_driver_update(), shown);
+    }
+
+    /// Restart forgets the encoders that failed, as the driver may have been
+    /// updated. An open that began before it and fails after it would keep
+    /// the next pipeline from trying that encoder, with the old driver note.
+    #[test]
+    fn an_open_that_fails_after_a_restart_is_not_remembered() {
+        let live = a_publisher();
+        let size = (1920, 1080);
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let fail = |publisher: Publisher, resets: u64, during: &dyn Fn()| {
+            let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+            note_open_failure(
+                publisher,
+                (&failures, resets),
+                "h264_amf",
+                size,
+                error.as_ref(),
+                || {
+                    during();
+                    Some(vec![GpuVendor::Amd])
+                },
+            );
+        };
+        let nothing_kept = |when: &str| {
+            assert!(failures.lock().opens.is_empty(), "{when}");
+            assert!(failures.lock().vendors.is_empty(), "{when}");
+            assert!(live.stats.lock().driver_update_vendors.is_empty(), "{when}");
+        };
+        fail(live.replaced(), 0, &|| {});
+        nothing_kept("replaced before it failed");
+        // Restart forgets while the cards are listed, before the old
+        // pipeline is told to stop.
+        fail(live, 0, &|| {
+            failures.try_lock().expect("locked").resets += 1;
+        });
+        nothing_kept("forgotten while it failed");
+        // The next pipeline's own failure counts.
+        fail(live, 1, &|| {});
+        assert!(failures.lock().earlier("h264_amf", size).is_some());
+        assert_eq!(live.stats.lock().driver_update_vendors, [GpuVendor::Amd]);
+    }
+
+    /// Restart in the window locks the remembered failures. Listing the
+    /// graphics cards can hang in the driver, and the window with it.
+    #[test]
+    fn no_lock_is_held_while_the_graphics_cards_are_listed() {
+        let publisher = a_publisher();
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+        let mut listed = false;
+        note_open_failure(
+            publisher,
+            (&failures, 0),
+            "h264_amf",
+            (1920, 1080),
+            error.as_ref(),
+            || {
+                listed = true;
+                assert!(failures.try_lock().is_some(), "the failures are locked");
+                assert!(publisher.stats.try_lock().is_some(), "the stats are locked");
+                Some(vec![GpuVendor::Amd])
+            },
+        );
+        assert!(listed);
+        assert_eq!(failures.lock().vendors, [GpuVendor::Amd]);
     }
 
     /// An override FFmpeg lacks (VideoToolbox on Windows) starts the

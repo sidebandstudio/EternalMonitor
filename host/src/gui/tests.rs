@@ -675,21 +675,21 @@ fn the_nvidia_driver_notice_follows_the_open_encoder() {
     let mut stats = crate::stats::PipelineStats::default();
     stats.nvidia_driver_outdated = true;
     stats.mark_pipeline_started();
-    stats.note_encoder_opened("h264_qsv", true);
+    stats.note_encoder_opened("h264_qsv");
     assert!(notice(&stats));
     // A session dropped to reopen (Quick Sync refusing a bitrate on the
     // open session) keeps the notice until the reopen returns: on Quick
     // Sync again, or on the processor while it opens in the background.
-    stats.note_encoder_opened("h264_qsv", true);
+    stats.note_encoder_opened("h264_qsv");
     assert!(notice(&stats));
-    stats.note_encoder_opened("libx264", true);
+    stats.note_encoder_opened("libx264");
     assert!(!notice(&stats));
-    stats.note_encoder_opened("h264_qsv", true);
+    stats.note_encoder_opened("h264_qsv");
     assert!(notice(&stats));
     // Stopped, then the open still going on returns.
     stats.mark_pipeline_stopped();
     assert!(!notice(&stats));
-    stats.note_encoder_opened("h264_qsv", true);
+    stats.note_encoder_opened("h264_qsv");
     assert!(!notice(&stats));
 }
 

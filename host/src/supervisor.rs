@@ -37,8 +37,67 @@ pub fn generation_is_current(generation: u64) -> bool {
     CURRENT_GENERATION.load(Ordering::SeqCst) == generation
 }
 
+/// How a pipeline writes what outlives it: the stats, and the shared state
+/// the window, the iPad and the next pipeline read. A stage can sit in a
+/// driver call until long after its pipeline stopped or was replaced, and
+/// must not write what it comes back with. [`Self::publish`] checks that
+/// under the stats lock, which [`advance_generation`] takes too, so a write
+/// lands before the next pipeline starts or not at all.
+#[derive(Clone, Copy)]
+pub(crate) struct Publisher<'a> {
+    pub(crate) shared: &'a SharedControl,
+    pub(crate) generation: u64,
+    pub(crate) stats: &'a parking_lot::Mutex<PipelineStats>,
+}
+
+impl<'a> Publisher<'a> {
+    pub(crate) fn new(shared: &'a SharedControl, generation: u64) -> Self {
+        Self {
+            shared,
+            generation,
+            stats: &PIPELINE_STATS,
+        }
+    }
+
+    /// Runs `write` while the pipeline runs; None, and nothing written, once
+    /// it is over. The window and every stage wait on this lock, so `write`
+    /// makes no driver call and logs nothing. It never locks the session,
+    /// which is locked before the stats.
+    pub(crate) fn publish<R>(&self, write: impl FnOnce(&mut PipelineStats) -> R) -> Option<R> {
+        let mut stats = self.stats.lock();
+        let live =
+            self.shared.running.load(Ordering::SeqCst) && generation_is_current(self.generation);
+        live.then(|| write(&mut stats))
+    }
+}
+
+#[cfg(test)]
+impl<'a> Publisher<'a> {
+    /// A running pipeline's, with stats of its own.
+    pub(crate) fn live(shared: &'a SharedControl) -> Self {
+        shared.running.store(true, Ordering::SeqCst);
+        let stats = Box::leak(Box::new(parking_lot::Mutex::new(PipelineStats::default())));
+        stats.lock().mark_pipeline_started();
+        Self {
+            shared,
+            generation: CURRENT_GENERATION.load(Ordering::SeqCst),
+            stats,
+        }
+    }
+
+    /// The same pipeline once another one replaced it: `running` is on
+    /// again, for that one.
+    pub(crate) fn replaced(self) -> Self {
+        Self {
+            generation: self.generation.wrapping_sub(1),
+            ..self
+        }
+    }
+}
+
 fn advance_generation() -> u64 {
-    // Pipeline and encoder state writes check the generation under this lock.
+    // Every write of a pipeline checks the generation under this lock (see
+    // `Publisher`).
     let _stats = PIPELINE_STATS.lock();
     CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
 }
@@ -1040,6 +1099,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_publishes_nothing_once_it_is_stopped_or_replaced() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let codec = |publisher: Publisher, name: &str| {
+            publisher
+                .publish(|stats| stats.set_codec_name(name))
+                .is_some()
+        };
+        assert!(codec(live, "live"));
+        assert!(!codec(live.replaced(), "replaced"));
+        assert_eq!(live.stats.lock().codec_name, "live");
+        // Stopped, and no other pipeline started yet.
+        shared.running.store(false, Ordering::SeqCst);
+        assert!(!codec(live, "stopped"));
+        assert_eq!(live.stats.lock().codec_name, "live");
+    }
+
+    #[test]
     fn a_late_fallback_cannot_publish_while_the_supervisor_waits_for_the_session() {
         use crate::encoder::{note_encoder_opened, run_delayed_fallback};
         use crate::transport::test_stream_config;
@@ -1078,11 +1155,9 @@ mod tests {
                 });
                 opening.recv_timeout(Duration::from_secs(5)).unwrap();
                 note_encoder_opened(
-                    stats,
-                    &shared,
+                    Publisher::new(&shared, generation),
                     "hevc_nvenc",
                     &gpu,
-                    || generation_is_current(generation),
                     Some(false),
                 );
                 let expected_status = match stop {
