@@ -28,8 +28,17 @@ struct DisplayView: View {
                     MetalView()
                         .ignoresSafeArea()
                         .opacity(appeared ? 1 : 0)
-                    TouchRelayView(keyboardVisible: $showKeyboard, active: !showSettings && !connectionManager.signalLost, onToggleHUD: { toggleHUD() })
-                        .ignoresSafeArea()
+                    if connectionManager.sessionHasControl {
+                        TouchRelayView(keyboardVisible: $showKeyboard, active: !showSettings && !connectionManager.signalLost, onToggleHUD: { toggleHUD() })
+                            .ignoresSafeArea()
+                    } else {
+                        // A Mac that can't be controlled now: a tap shows
+                        // the HUD, as it does without control.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .ignoresSafeArea()
+                            .onTapGesture { toggleHUD() }
+                    }
                 } else {
                     // One gesture, one meaning: tap toggles the HUD.
                     MetalView()
@@ -55,6 +64,13 @@ struct DisplayView: View {
                 pcLockedPill
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            } else if connectionManager.macNeedsScreenRecording {
+                // The picture itself says this.
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(L("Your Mac can't share its screen yet. On your Mac, open EternalMonitor and click Open System Settings."))
+                    .accessibilityIdentifier("display.macNeedsScreenRecording")
             } else if connectionManager.pcNoDisplay {
                 noDisplayPill
                     .transition(.opacity)
@@ -105,8 +121,11 @@ struct DisplayView: View {
                 .padding(.top, 12)
                 .padding(.trailing, 16)
 
-                if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen {
-                    Text("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later.")
+                if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
+                    && !connectionManager.macNeedsScreenRecording {
+                    Text(connectionManager.sessionHostIsMac
+                        ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
+                        : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
                         .font(.app(14, relativeTo: .footnote))
                         .foregroundStyle(Theme.text)
                         .padding(12)
@@ -161,6 +180,9 @@ struct DisplayView: View {
             if presented { hudDismissTask?.cancel(); showHUD = true }
             else { scheduleHUDDismiss() }
         }
+        .onChange(of: connectionManager.sessionHasKeyboard) { _, available in
+            if !available { showKeyboard = false }
+        }
         .onChange(of: showSettings) { _, presented in
             if presented { showKeyboard = false; hudDismissTask?.cancel() }
             else { scheduleHUDDismiss() }
@@ -203,9 +225,11 @@ struct DisplayView: View {
                 Text(transportName)
                     .font(.app(13, .medium, relativeTo: .footnote))
                     .foregroundStyle(Theme.text)
-                Image(systemName: audioPlaying ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(audioPlaying ? Theme.text : Theme.textFaint)
+                if connectionManager.sessionHasAudio {
+                    Image(systemName: audioPlaying ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(audioPlaying ? Theme.text : Theme.textFaint)
+                }
                 qualityBars
             }
             .padding(.horizontal, 14)
@@ -435,6 +459,11 @@ struct DisplayView: View {
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
     }
 
+    private var pcLockedText: String {
+        connectionManager.sessionHostIsMac ? L("Your Mac is locked. Unlock it to continue.")
+            : L("Your PC is locked. Unlock it to continue.")
+    }
+
     /// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
     private var pcLockedPill: some View {
@@ -443,7 +472,7 @@ struct DisplayView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC is locked. Unlock it to continue."))
+            Text(pcLockedText)
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -451,7 +480,7 @@ struct DisplayView: View {
         .frame(minHeight: 44)
         .background(glass(Capsule()))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC is locked. Unlock it to continue."))
+        .accessibilityLabel(pcLockedText)
         .accessibilityIdentifier("display.pcLocked")
     }
 

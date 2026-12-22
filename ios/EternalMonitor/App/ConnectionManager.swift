@@ -110,7 +110,7 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -129,6 +129,8 @@ final class ConnectionManager: ObservableObject {
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
+    /// The Mac isn't allowed to show its screen yet; its picture says so.
+    @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
     /// the picture is held. Its heartbeats say so until one comes back.
     @Published var pcNoDisplay = false
@@ -490,10 +492,10 @@ final class ConnectionManager: ObservableObject {
     /// own queue; dropped silently when no session is up).
     private var inputSequence = InputEventSequencer()
     #if DEBUG
-    func previewTablet(display: StreamConfig) {
-        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
+    func previewSession(hostName: String, hostCaps: UInt16, display: StreamConfig = .init()) {
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: hostName,
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
-            streamConfig: display, hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen, authToken: Data())
+            streamConfig: display, hostCaps: hostCaps, authToken: Data())
         hostStreamConfig = display
         sessionWantsInput = true
         transportMode = "USB"
@@ -506,6 +508,18 @@ final class ConnectionManager: ObservableObject {
     }
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
+    }
+    /// The host is a Mac, whose keys have other names.
+    var sessionHostIsMac: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
+    }
+    /// Touches control the computer. A Mac says when they can't.
+    var sessionHasControl: Bool {
+        sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+    }
+    /// The computer's sound can come along.
+    var sessionHasAudio: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
@@ -743,6 +757,7 @@ final class ConnectionManager: ObservableObject {
         versionMismatch = nil
         signalLost = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         pcSentVideo = false
@@ -1200,6 +1215,10 @@ final class ConnectionManager: ObservableObject {
                     return
                 }
                 self.hostStreamConfig = heartbeat.streamConfig
+                if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
+                    self.hostInfo?.hostCaps = caps
+                    self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
+                }
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }
@@ -1213,6 +1232,11 @@ final class ConnectionManager: ObservableObject {
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
+                }
+                let recordingOff = heartbeat.notice == Heartbeat.noticeScreenRecordingOff
+                if recordingOff != self.macNeedsScreenRecording {
+                    self.macNeedsScreenRecording = recordingOff
+                    self.record(.info, "ctrl", recordingOff ? "Mac needs Screen Recording" : "Mac may show its screen")
                 }
                 let noDisplay = heartbeat.notice == Heartbeat.noticeNoDisplay
                 if noDisplay != self.pcNoDisplay {
@@ -2384,6 +2408,7 @@ final class ConnectionManager: ObservableObject {
         signalLost = false
         pictureRestoring = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         clearRestartNotice()

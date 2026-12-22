@@ -10,12 +10,14 @@ import SwiftUI
 /// Local Network were off.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
+/// `mac` is a session with a Mac, `mac-locked` a locked one, and
+/// `mac-no-control` one without Accessibility.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For usb-paused,
 /// use `-allowUSB YES` and `EM_USB_PORT=0` so it can resume on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode.hasPrefix("mac") }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-about" }
     /// Scrolls Settings to Support and About.
@@ -42,7 +44,14 @@ enum UIPreview {
     @MainActor static func apply(to manager: ConnectionManager) {
         switch mode {
         case "tablet", "tablet-missing":
-            manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
+            manager.previewSession(hostName: "Studio PC", hostCaps: HelloAck.hostCapTablet | HelloAck.hostCapPen,
+                                   display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
+        case "mac", "mac-locked":
+            manager.previewSession(hostName: "Studio Mac",
+                                   hostCaps: HelloAck.hostCapMac | HelloAck.hostCapKeyboard | HelloAck.hostCapPen)
+            manager.pcLocked = mode == "mac-locked"
+        case "mac-no-control":
+            manager.previewSession(hostName: "Studio Mac", hostCaps: HelloAck.hostCapMac)
         case "display", "quality":
             manager.fps = 60
             manager.transportMode = "USB"

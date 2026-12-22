@@ -287,6 +287,78 @@
         }
       }
     },
+    "Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac." : {
+      "comment" : "In drawing mode, while the Mac may not be controlled. Accessibility is the page in macOS System Settings",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يستطيع Apple Pencil الرسم على هذا الـ Mac بعد. فعّل إمكانية الوصول لتطبيق EternalMonitor على الـ Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil kann auf diesem Mac noch nicht zeichnen. Schalte auf dem Mac die Bedienungshilfen für EternalMonitor ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil aún no puede dibujar en esta Mac. Activa Accesibilidad para EternalMonitor en la Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil ne peut pas encore dessiner sur ce Mac. Activez Accessibilité pour EternalMonitor sur le Mac."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil अभी इस Mac पर ड्रॉ नहीं कर सकता। Mac पर EternalMonitor के लिए ऐक्सेसिबिलिटी चालू करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil はまだこの Mac で描けません。Mac で EternalMonitor のアクセシビリティをオンにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil로 아직 이 Mac에 그릴 수 없습니다. Mac에서 EternalMonitor의 손쉬운 사용을 켜세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Apple Pencil ainda não pode desenhar neste Mac. Ative a Acessibilidade para o EternalMonitor no Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil пока не может рисовать на этом Mac. Включите «Универсальный доступ» для EternalMonitor на Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil 还不能在这台 Mac 上绘图。请在 Mac 上为 EternalMonitor 打开“辅助功能”。"
+          }
+        }
+      }
+    },
     "Audio" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9326,6 +9398,150 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你也可以在连接屏幕上输入电脑的地址。"
+          }
+        }
+      }
+    },
+    "Your Mac can't share its screen yet. On your Mac, open EternalMonitor and click Open System Settings." : {
+      "comment" : "For VoiceOver, while the Mac may not show its screen. The picture says the same. The button's name must match the Mac's window",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يستطيع الـ Mac مشاركة شاشته بعد. على الـ Mac، افتح EternalMonitor وانقر على \"فتح إعدادات النظام\"."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Mac kann seinen Bildschirm noch nicht teilen. Öffne EternalMonitor auf deinem Mac und klicke auf „Systemeinstellungen öffnen“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac can't share its screen yet. On your Mac, open EternalMonitor and click Open System Settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Mac aún no puede compartir su pantalla. En tu Mac, abre EternalMonitor y haz clic en Abrir Ajustes del Sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Mac ne peut pas encore partager son écran. Sur votre Mac, ouvrez EternalMonitor et cliquez sur Ouvrir Réglages Système."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपका Mac अभी अपनी स्क्रीन शेयर नहीं कर सकता। अपने Mac पर EternalMonitor खोलें और \"सिस्टम सेटिंग्स खोलें\" पर क्लिक करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac はまだ画面を共有できません。Mac で EternalMonitor を開き、「システム設定を開く」をクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac에서 아직 화면을 공유할 수 없습니다. Mac에서 EternalMonitor를 열고 시스템 설정 열기를 클릭하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu Mac ainda não pode compartilhar a tela. No seu Mac, abra o EternalMonitor e clique em Abrir Ajustes do Sistema."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш Mac пока не может показать свой экран. На Mac откройте EternalMonitor и нажмите «Открыть Системные настройки»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Mac 还不能共享屏幕。在 Mac 上打开 EternalMonitor，然后点击“打开系统设置”。"
+          }
+        }
+      }
+    },
+    "Your Mac is locked. Unlock it to continue." : {
+      "comment" : "Over the held picture while the Mac is locked",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز Mac مقفل. افتح قفله للمتابعة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Mac ist gesperrt. Entsperre ihn, um fortzufahren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac is locked. Unlock it to continue."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Mac está bloqueada. Desbloquéala para continuar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Mac est verrouillé. Déverrouillez-le pour continuer."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपका Mac लॉक है। जारी रखने के लिए उसे अनलॉक करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac がロックされています。続行するにはロックを解除してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac이 잠겨 있습니다. 계속하려면 잠금을 해제하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu Mac está bloqueado. Desbloqueie-o para continuar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac заблокирован. Разблокируйте его, чтобы продолжить."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 已锁定。解锁后即可继续。"
           }
         }
       }

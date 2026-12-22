@@ -15,6 +15,24 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     override var canBecomeFirstResponder: Bool { true }
     override var inputAccessoryView: UIView? { accessory }
     private var modifierButtons: [UInt16: UIButton] = [:]
+    /// Names Alt and Windows as a Mac's keyboard does. Same keys either way.
+    var macKeys = false {
+        didSet {
+            for (usage, button) in modifierButtons {
+                let name = Self.modifierName(usage, mac: macKeys)
+                button.configuration?.title = name.title
+                button.accessibilityLabel = name.label
+            }
+        }
+    }
+
+    static func modifierName(_ usage: UInt16, mac: Bool) -> (title: String, label: String) {
+        switch usage {
+        case 0xe2: mac ? ("Option", "Option") : ("Alt", "Alt")
+        case 0xe3: mac ? ("Cmd", "Command") : ("Win", "Windows")
+        default: ("Ctrl", "Control")
+        }
+    }
     private weak var doneButton: UIButton?
 
     override func resignFirstResponder() -> Bool {
@@ -101,9 +119,13 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
             stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor, constant: -8)
         ])
+        let modifiers = [0xe0, 0xe2, 0xe3].map { (usage: UInt16) -> (String, String, UInt16) in
+            let name = Self.modifierName(usage, mac: macKeys)
+            return (name.title, name.label, usage)
+        }
         let keys: [(String, String, UInt16)] = [
-            ("Esc", "Escape", 0x29), ("Tab", "Tab", 0x2b),
-            ("Ctrl", "Control", 0xe0), ("Alt", "Alt", 0xe2), ("Win", "Windows", 0xe3),
+            ("Esc", "Escape", 0x29), ("Tab", "Tab", 0x2b)
+        ] + modifiers + [
             ("←", "Left arrow", 0x50), ("↑", "Up arrow", 0x52),
             ("↓", "Down arrow", 0x51), ("→", "Right arrow", 0x4f),
             ("Home", "Home", 0x4a), ("End", "End", 0x4d), ("Del", "Delete", 0x4c)

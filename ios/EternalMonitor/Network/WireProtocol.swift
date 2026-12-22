@@ -278,6 +278,9 @@ struct Hello2: Equatable {
     static let featurePowerBye: UInt16 = 1 << 7
     /// Understands input-only sessions. Input still requires featureWantsInput.
     static let featureTablet: UInt16 = 1 << 8
+    /// This app follows `Heartbeat.hostCaps`, so its controls come and go
+    /// with what the computer can do at that moment.
+    static let featureLiveHostCaps: UInt16 = 1 << 9
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -340,6 +343,9 @@ struct HelloAck: Equatable {
     static let hostCapKeyframePerLoss: UInt16 = 1 << 8
     /// Input only. The stream dimensions describe the mapped monitor.
     static let hostCapTablet: UInt16 = 1 << 9
+    /// The computer is a Mac. It names Pencil and keyboard only while it
+    /// can be controlled at all, by touch too.
+    static let hostCapMac: UInt16 = 1 << 10
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
@@ -382,10 +388,17 @@ struct Heartbeat: Equatable {
     /// Second screen needs Windows 11, so the PC shows its main screen
     /// instead. Sent for a few seconds, over a picture that works.
     static let noticeSecondScreenNeedsWindows11: UInt8 = 6
+    /// The Mac may not see its screen yet. The picture it sends says what to
+    /// do; this is for who can't see it.
+    static let noticeScreenRecordingOff: UInt8 = 7
     /// The video frames the PC sent this session, from a PC that offered
-    /// `HelloAck.hostCapMediaSize`; nil from others. Appended after
-    /// `notice`, which is then always written.
+    /// `HelloAck.hostCapMediaSize` or sends `hostCaps`; nil from others.
+    /// Appended after `notice`, which is then always written.
     var framesSent: UInt32?
+    /// What works right now, as `HelloAck.hostCaps` said at the start. Only
+    /// to an iPad that sets `Hello2.featureLiveHostCaps`. Appended after
+    /// `framesSent`, and written only with it.
+    var hostCaps: UInt16?
 }
 
 enum ByeReason: UInt8 {
@@ -651,7 +664,10 @@ extension Wire {
             body.appendLE(hb.hostTimeUs)
             hb.streamConfig.encode(into: &body)
             if hb.notice != Heartbeat.noticeNone || hb.framesSent != nil { body.append(hb.notice) }
-            if let frames = hb.framesSent { body.appendLE(frames) }
+            if let frames = hb.framesSent {
+                body.appendLE(frames)
+                if let caps = hb.hostCaps { body.appendLE(caps) }
+            }
         case .bye(let reason):
             body.append(reason.rawValue)
         case .keyframeRequest(let k):
@@ -800,7 +816,8 @@ extension Wire {
                   let cfg = StreamConfig.decode(&r) else { return nil }
             message = .heartbeat(Heartbeat(hostTimeUs: hostTimeUs, streamConfig: cfg,
                                            notice: r.readU8() ?? Heartbeat.noticeNone,
-                                           framesSent: r.remaining >= 4 ? r.readU32() : nil))
+                                           framesSent: r.remaining >= 4 ? r.readU32() : nil,
+                                           hostCaps: r.remaining >= 2 ? r.readU16() : nil))
         case .bye:
             guard let raw = r.readU8(), let reason = ByeReason(rawValue: raw) else { return nil }
             message = .bye(reason)

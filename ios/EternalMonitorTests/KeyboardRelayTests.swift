@@ -13,6 +13,32 @@ final class KeyboardRelayTests: XCTestCase {
         XCTAssertEqual(KeyboardRelayMachine.mappedUsage(0x04, commandAsControl: true), 0x04)
     }
 
+    /// The bar over the keyboard uses the computer's own names, for the
+    /// same keys.
+    @MainActor
+    func testTheBarNamesAMacsKeys() throws {
+        let view = RelayKeyboardInputView()
+        func titles() throws -> [String?] {
+            let bar = try XCTUnwrap(view.inputAccessoryView)
+            func button(_ usage: Int, in view: UIView) -> UIButton? {
+                if view.accessibilityIdentifier == "keyboard.key.\(usage)" { return view as? UIButton }
+                return view.subviews.lazy.compactMap { button(usage, in: $0) }.first
+            }
+            return [0xe0, 0xe2, 0xe3].flatMap { usage -> [String?] in
+                let key = button(usage, in: bar)
+                return [key?.configuration?.title, key?.accessibilityLabel]
+            }
+        }
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
+        view.macKeys = true
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Option", "Option", "Cmd", "Command"])
+        let fresh = RelayKeyboardInputView()
+        fresh.macKeys = true
+        XCTAssertNotNil(fresh.inputAccessoryView)
+        view.macKeys = false
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
+    }
+
     func testHardwareChordsSynthesiseFlagsAndReleaseAfterMappingChanges() {
         var machine = KeyboardRelayMachine()
         let down = machine.hardware(usage: 0x06, down: true, modifiers: 8, commandAsControl: true)
