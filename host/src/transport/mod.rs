@@ -1545,6 +1545,7 @@ async fn execute_actions(
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
         *shared.target_addr.lock() = target;
+        shared.desk.connected();
         if target.link == LinkId::Udp {
             // Its user came back over Wi-Fi: a cable that is in may take over.
             shared.cables.connect();
@@ -1784,11 +1785,14 @@ mod tests {
                 pairing_code: 0,
             });
             let now = Instant::now();
+            shared.cables.plug_in_for_test(7);
+            shared.cables.leave_alone();
             let accepted = shared
                 .session
                 .lock()
                 .handle_control(peer, 0, hello, &config, now);
             execute_actions(accepted, &links, &shared, &supervisor).await;
+            assert!(!shared.cables.left_alone(), "its user came back over Wi-Fi");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);

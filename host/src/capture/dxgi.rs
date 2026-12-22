@@ -359,6 +359,7 @@ fn run_active_capture_loop(
     // (not ModeDesc) is authoritative — under DPI virtualization the two can
     // differ, and injected coordinates live in desktop space. On a turned
     // screen both are the upright desktop's size (measured on an RTX 5080).
+    let mut desk_changes = crate::arrangement::changes();
     publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
@@ -442,6 +443,12 @@ fn run_active_capture_loop(
             break;
         }
         heartbeat(&shared.hb_capture_loop_ms);
+        // Windows doesn't interrupt capture for every move of a screen.
+        let changes = crate::arrangement::changes();
+        if changes != desk_changes {
+            desk_changes = changes;
+            publish_capture_geometry(&output1, publisher);
+        }
         if picture.held_too_long(Instant::now(), second_screen) {
             info!(
                 device = %chosen.device_name,
@@ -1398,8 +1405,19 @@ fn unavailable_or_error(
 /// Push the captured output's desktop-space rect into shared state so the
 /// input relay maps the client's normalized touches onto the right monitor.
 fn publish_capture_geometry(output: &IDXGIOutput1, publisher: Publisher) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     if let Ok(desc) = unsafe { output.GetDesc() } {
-        let r = desc.DesktopCoordinates;
+        // The output keeps the place it had when DXGI listed it. Windows
+        // knows where the monitor stands now.
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let r = if unsafe { GetMonitorInfoW(desc.Monitor, &mut info) }.as_bool() {
+            info.rcMonitor
+        } else {
+            desc.DesktopCoordinates
+        };
         let geometry = crate::input::CaptureGeometry {
             left: r.left,
             top: r.top,

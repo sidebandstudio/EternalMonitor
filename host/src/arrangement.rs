@@ -20,12 +20,29 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::vdd_settings::RecordSaver;
+
+/// How long the home page says that a move didn't work.
+const FAILED_FOR: Duration = Duration::from_secs(10);
+
+/// Counts the times this app changed Windows' arrangement.
+#[cfg(windows)]
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Goes up when this app has moved a screen: capture then looks again where
+/// the screen it shows stands, for touches to land there.
+#[cfg(windows)]
+pub(crate) fn changes() -> u64 {
+    CHANGES.load(Ordering::Relaxed)
+}
 
 /// In the app data folder: the side each iPad was put on.
 pub const SIDE_RECORD: &str = "ipad-sides.json";
@@ -175,6 +192,16 @@ fn own(screens: &[Screen]) -> Vec<Screen> {
     own
 }
 
+/// Whether two reads show the same screens, each at the same size.
+fn same_sizes(before: &[Screen], after: &[Screen]) -> bool {
+    let sizes = |screens: &[Screen]| {
+        let mut sizes: Vec<_> = screens.iter().map(|s| (s.id, s.width, s.height)).collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    sizes(before) == sizes(after)
+}
+
 /// Move the iPad to `side`. Already there, it stays exactly where it is.
 /// The screens as they are afterwards.
 pub fn move_to<D: Displays>(displays: &mut D, side: Side) -> Result<Vec<Screen>, NotMoved> {
@@ -258,12 +285,16 @@ pub struct Desk(Mutex<State>);
 #[derive(Debug, Default)]
 struct State {
     screens: Vec<Screen>,
+    /// The iPad they were read with.
+    ipad: Option<u64>,
     /// Counts the moves asked for and done, so a read that began before one
     /// doesn't bring the old picture back after it.
     moves: u64,
     /// The side the user asked for, until Windows has it.
     asked: Option<Side>,
-    failed: bool,
+    failed: Option<Instant>,
+    /// The iPad whose side was last looked up for its screen.
+    placed: Option<u64>,
     sides: Sides,
 }
 
@@ -289,22 +320,36 @@ impl Desk {
             .unwrap_or(Side::Right)
     }
 
-    /// The last move the user asked for didn't work.
+    /// A move the user asked for just now didn't work.
     pub fn failed(&self) -> bool {
-        self.0.lock().failed
+        let failed = self.0.lock().failed;
+        failed.is_some_and(|at| at.elapsed() < FAILED_FOR)
+    }
+
+    /// An iPad connected: what happened before it no longer matters.
+    pub(crate) fn connected(&self) {
+        self.0.lock().failed = None;
     }
 
     /// The side to give `ipad` when its screen comes up: only one the user
     /// moved it to.
     pub(crate) fn remembered(&self, ipad: u64) -> Option<Side> {
-        self.0.lock().sides.chosen.get(&ipad).copied()
+        let mut state = self.0.lock();
+        state.placed = Some(ipad);
+        state.sides.chosen.get(&ipad).copied()
+    }
+
+    /// Whether the screen stands where `ipad`'s was put. Another iPad's may
+    /// be somewhere else.
+    pub(crate) fn placed_for(&self, ipad: u64) -> bool {
+        self.0.lock().placed == Some(ipad)
     }
 
     /// The user put the iPad on `side`.
     pub(crate) fn ask(&self, side: Side) {
         let mut state = self.0.lock();
         state.asked = Some(side);
-        state.failed = false;
+        state.failed = None;
         state.moves += 1;
     }
 
@@ -312,8 +357,14 @@ impl Desk {
         self.0.lock().asked
     }
 
-    /// How moving `ipad` to `side` went.
-    pub(crate) fn done(&self, ipad: u64, side: Side, result: &Result<Vec<Screen>, NotMoved>) {
+    /// How moving `ipad` to `side` went. `None` once it left: nobody waits
+    /// for the move any more.
+    pub(crate) fn done(
+        &self,
+        ipad: Option<u64>,
+        side: Side,
+        result: &Result<Vec<Screen>, NotMoved>,
+    ) {
         let mut state = self.0.lock();
         state.moves += 1;
         if let Ok(screens) = result {
@@ -322,9 +373,11 @@ impl Desk {
         // The user may have moved it on meanwhile: that move decides.
         if state.asked == Some(side) {
             state.asked = None;
-            state.failed = result.is_err();
-            if result.is_ok() {
-                state.sides.set(ipad, side);
+            if let Some(ipad) = ipad {
+                match result {
+                    Ok(_) => state.sides.set(ipad, side),
+                    Err(_) => state.failed = Some(Instant::now()),
+                }
             }
         }
     }
@@ -335,22 +388,29 @@ impl Desk {
 
     /// What a read that began at `moves` saw. `ipad` is the one whose screen
     /// is up: once the user has moved it, a side it was given in Windows'
-    /// own settings replaces the remembered one.
+    /// own settings replaces the remembered one. Only then has it moved
+    /// while every screen kept its size: after a change of size, Windows
+    /// puts it where it fits.
     pub fn seen(&self, moves: u64, screens: Vec<Screen>, ipad: Option<u64>) {
         let mut state = self.0.lock();
         if state.moves != moves || state.asked.is_some() {
             return;
         }
-        if let (Some(ipad), Some(side)) = (ipad, side_now(&screens)) {
-            if state.sides.chosen.contains_key(&ipad) {
+        let side = side_now(&screens);
+        if let (Some(ipad), Some(side)) = (ipad, side) {
+            let moved = state.ipad == Some(ipad)
+                && same_sizes(&state.screens, &screens)
+                && side_now(&state.screens) != Some(side);
+            if moved && state.sides.chosen.contains_key(&ipad) {
                 state.sides.set(ipad, side);
             }
         }
         state.screens = screens;
+        state.ipad = ipad;
     }
 
     /// Whether the remembered sides are on disk, waiting up to `wait`.
-    pub(crate) fn flush(&self, wait: std::time::Duration) -> bool {
+    pub(crate) fn flush(&self, wait: Duration) -> bool {
         let saver = self.0.lock().sides.saver.clone();
         saver.flush(wait)
     }
@@ -361,7 +421,7 @@ impl Desk {
 pub fn refresh(shared: &crate::control::SharedControl) {
     #[cfg(windows)]
     {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::AtomicBool;
         static READING: AtomicBool = AtomicBool::new(false);
         if READING.swap(true, Ordering::SeqCst) {
             return;
@@ -511,7 +571,9 @@ mod windows_impl {
             if keep {
                 flags |= SDC_SAVE_TO_DATABASE;
             }
-            set(layout, flags)
+            let result = set(layout, flags);
+            super::CHANGES.fetch_add(1, super::Ordering::Relaxed);
+            result
         }
     }
 }
@@ -742,7 +804,8 @@ mod tests {
         desk.ask(Side::Left);
         assert_eq!(desk.side(7), Side::Left, "shown at once");
         let moved = vec![screens[0], ipad(-2420, 0)];
-        desk.done(7, Side::Left, &Ok(moved.clone()));
+        desk.done(Some(7), Side::Left, &Ok(moved.clone()));
+        desk.seen(desk.moves(), moved, Some(7));
         assert_eq!(desk.remembered(7), Some(Side::Left));
         assert_eq!(desk.remembered(8), None);
 
@@ -751,10 +814,63 @@ mod tests {
         assert_eq!(desk.remembered(7), Some(Side::Below));
 
         desk.ask(Side::Above);
-        desk.done(7, Side::Above, &Err(NotMoved::PutBack));
-        assert!(desk.failed());
+        desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
         assert_eq!(desk.remembered(7), Some(Side::Below));
         assert_eq!(desk.side(7), Side::Below);
+    }
+
+    #[test]
+    fn a_side_windows_made_up_is_not_remembered() {
+        let main = screen(1, 0, 0, 1920, 1080);
+        let above = vec![main, ipad(0, -1668)];
+        let desk = Desk::default();
+        desk.ask(Side::Above);
+        desk.done(Some(7), Side::Above, &Ok(above.clone()));
+        desk.seen(desk.moves(), above.clone(), Some(7));
+        // Smaller, and somewhere else: read once, and again a second later.
+        let mut smaller = ipad(1920, 0);
+        (smaller.width, smaller.height) = (1612, 1112);
+        for _ in 0..2 {
+            desk.seen(desk.moves(), vec![main, smaller], Some(7));
+            assert_eq!(desk.remembered(7), Some(Side::Above));
+        }
+        // Gone, and back at the place Windows gives a new screen.
+        for (screens, who) in [(vec![main], None), (vec![main, ipad(1920, 0)], Some(7))] {
+            desk.seen(desk.moves(), screens, who);
+        }
+        assert_eq!(desk.remembered(7), Some(Side::Above));
+
+        // The screen of another iPad, still where the first one's was.
+        desk.ask(Side::Left);
+        desk.done(Some(8), Side::Left, &Ok(above.clone()));
+        desk.seen(desk.moves(), above, Some(7));
+        desk.seen(desk.moves(), vec![main, ipad(1920, 0)], Some(8));
+        assert_eq!(desk.remembered(8), Some(Side::Left));
+    }
+
+    #[test]
+    fn a_move_that_failed_is_named_for_a_moment() {
+        let failed = || {
+            let desk = Desk::default();
+            desk.ask(Side::Above);
+            desk.done(Some(7), Side::Above, &Err(NotMoved::PutBack));
+            assert!(desk.failed());
+            desk
+        };
+        let desk = failed();
+        desk.0.lock().failed = Instant::now().checked_sub(FAILED_FOR);
+        assert!(!desk.failed(), "after a while");
+        let desk = failed();
+        desk.connected();
+        assert!(!desk.failed(), "at the next connection");
+        let desk = failed();
+        desk.ask(Side::Left);
+        assert!(!desk.failed(), "at the next move");
+
+        // The iPad left before the move: nothing to say.
+        desk.done(None, Side::Left, &Err(NotMoved::NotExtended));
+        assert!(!desk.failed());
+        assert_eq!(desk.asked(), None);
     }
 
     #[test]
@@ -765,7 +881,7 @@ mod tests {
         desk.ask(Side::Left);
         desk.seen(before, screens.clone(), Some(7));
         assert_eq!(desk.side(7), Side::Left);
-        desk.done(7, Side::Left, &Ok(vec![screens[0], ipad(-2420, 0)]));
+        desk.done(Some(7), Side::Left, &Ok(vec![screens[0], ipad(-2420, 0)]));
         desk.seen(before, screens, Some(7));
         assert_eq!(desk.side(7), Side::Left);
         assert_eq!(desk.remembered(7), Some(Side::Left));
@@ -778,10 +894,10 @@ mod tests {
         let main = screen(1, 0, 0, 1920, 1080);
         desk.ask(Side::Left);
         desk.ask(Side::Above);
-        desk.done(7, Side::Left, &Ok(vec![main, ipad(-2420, 0)]));
+        desk.done(Some(7), Side::Left, &Ok(vec![main, ipad(-2420, 0)]));
         assert_eq!(desk.asked(), Some(Side::Above));
         assert_eq!(desk.remembered(7), None);
-        desk.done(7, Side::Above, &Ok(vec![main, ipad(0, -1668)]));
+        desk.done(Some(7), Side::Above, &Ok(vec![main, ipad(0, -1668)]));
         assert_eq!(desk.remembered(7), Some(Side::Above));
     }
 
@@ -792,7 +908,7 @@ mod tests {
         let desk = Desk::default();
         desk.open(&dir);
         desk.ask(Side::Above);
-        desk.done(7, Side::Above, &Ok(Vec::new()));
+        desk.done(Some(7), Side::Above, &Ok(Vec::new()));
         assert!(desk.flush(std::time::Duration::from_secs(10)));
         let again = Desk::default();
         again.open(&dir);
