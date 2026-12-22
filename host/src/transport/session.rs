@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
-    KeyframeRequest, Nack, ReceiverReport, StreamConfig, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE,
-    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    KeyframeRequest, Nack, ReceiverReport, StreamConfig, FEATURE_LIVE_HOST_CAPS,
+    FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK,
+    FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
+    HOSTCAP_NACK, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
 };
 use tracing::{info, warn};
 
@@ -1732,8 +1733,10 @@ impl Session {
         if send_heartbeat {
             let peer = session.peer;
             let session_id = session.session_id;
-            let frames_sent = (session.info.feature_caps & FEATURE_MEDIA_SIZE != 0)
-                .then_some(session.frames_sent);
+            let live_caps = session.info.feature_caps & FEATURE_LIVE_HOST_CAPS != 0;
+            let media_size = session.info.feature_caps & FEATURE_MEDIA_SIZE != 0;
+            // The capabilities come after the frame count, so they bring it.
+            let frames_sent = (media_size || live_caps).then_some(session.frames_sent);
             // Held through a restart, until the first new frame: an iPad
             // that understands it says the picture comes back by itself,
             // unless the capture has more to say (a locked PC, no display).
@@ -1766,6 +1769,7 @@ impl Session {
                 stream_config,
                 notice,
                 frames_sent,
+                host_caps: live_caps.then(|| self.session_caps(config, media_size)),
             });
             actions.replies.push((
                 peer,
@@ -2085,20 +2089,24 @@ impl Session {
             stream_config: self.negotiated_config(config),
             host_name: config.host_name(),
             auth_token,
-            host_caps: if config.tablet_mode() {
-                if status == HelloStatus::Ok {
-                    config.host_caps() | HOSTCAP_TABLET
-                } else {
-                    0
-                }
+            host_caps: if config.tablet_mode() && status != HelloStatus::Ok {
+                0
             } else {
-                HOSTCAP_NACK
-                    | HOSTCAP_KEYFRAME_PER_LOSS
-                    | config.host_caps()
-                    | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
+                self.session_caps(config, media_size)
             },
             reason: reason.to_string(),
         }
+    }
+
+    /// What the host does for an accepted session, right now.
+    fn session_caps(&self, config: &impl ConfigSource, media_size: bool) -> u16 {
+        if config.tablet_mode() {
+            return config.host_caps() | HOSTCAP_TABLET;
+        }
+        HOSTCAP_NACK
+            | HOSTCAP_KEYFRAME_PER_LOSS
+            | config.host_caps()
+            | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
     }
 
     fn negotiated_config(&self, source: &impl ConfigSource) -> StreamConfig {
@@ -3856,6 +3864,50 @@ mod tests {
         let ack = parse_ack(&refused.replies[0].1);
         assert_eq!(ack.status, HelloStatus::Busy);
         assert_eq!(ack.host_caps & HOSTCAP_MEDIA_SIZE, 0);
+    }
+
+    /// An iPad that follows them gets what works now in every heartbeat, on
+    /// USB too, where no smaller size is offered. An older one, which reads
+    /// them in the reply alone, gets the heartbeat it always did.
+    #[test]
+    fn heartbeats_carry_what_works_now_to_an_ipad_that_follows_it() {
+        struct Changing(std::cell::Cell<u16>);
+        impl ConfigSource for Changing {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn host_caps(&self) -> u16 {
+                self.0.get()
+            }
+        }
+        use eternal_wire::v2::control::{HOSTCAP_KEYBOARD, HOSTCAP_MAC};
+        let peer = addr([10, 0, 0, 5], 50000);
+        for (feature_caps, follows, sized) in [
+            (FEATURE_LIVE_HOST_CAPS, true, false),
+            (FEATURE_LIVE_HOST_CAPS | FEATURE_MEDIA_SIZE, true, true),
+            (FEATURE_MEDIA_SIZE, false, true),
+            (0, false, false),
+        ] {
+            let mut now = Instant::now();
+            let mut session = Session::new(1234);
+            let config = Changing(std::cell::Cell::new(HOSTCAP_MAC));
+            let accepted =
+                session.handle_control(peer, 0, media_size_hello(1, feature_caps), &config, now);
+            let mut caps = parse_ack(&accepted.replies[0].1).host_caps;
+            assert_eq!(caps & (HOSTCAP_MAC | HOSTCAP_KEYBOARD), HOSTCAP_MAC);
+            assert_eq!(caps & HOSTCAP_MEDIA_SIZE != 0, sized);
+            for now_works in [HOSTCAP_MAC | HOSTCAP_KEYBOARD, HOSTCAP_MAC] {
+                config.0.set(now_works);
+                caps = caps & !HOSTCAP_KEYBOARD | now_works;
+                now += Duration::from_millis(100);
+                let heartbeat = heartbeat_of(&session.tick(&config, true, now));
+                assert_eq!(heartbeat.host_caps, follows.then_some(caps));
+                assert_eq!(heartbeat.frames_sent.is_some(), follows || sized);
+            }
+        }
     }
 
     /// A smaller size restarts the picture at once, inside the keyframe
