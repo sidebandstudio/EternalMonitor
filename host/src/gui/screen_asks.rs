@@ -25,6 +25,9 @@ use crate::vdd_settings::Orientation;
 const RESTART_BY: Duration = Duration::from_secs(20);
 /// Windows had this long to change the second screen's size.
 const RESIZED_BY: Duration = Duration::from_secs(8);
+/// The same to turn it, which can take a restart of the stream and of the
+/// second screen.
+const TURNED_BY: Duration = Duration::from_secs(40);
 /// How often Windows' arrangement is read for an iPad that shows its side.
 const READ_DESK_EVERY: Duration = Duration::from_secs(1);
 
@@ -33,6 +36,7 @@ pub(super) struct ScreenAsks {
     /// The stream that a change of mode or rotation replaces, and since when.
     replacing: Option<(u64, Instant)>,
     resizing: Option<Instant>,
+    turning: Option<Instant>,
     desk_read: Option<Instant>,
 }
 
@@ -41,6 +45,11 @@ impl ScreenAsks {
     pub(super) fn restarts(&mut self) {
         let generation = CURRENT_GENERATION.load(Ordering::SeqCst);
         self.replacing = Some((generation, Instant::now()));
+    }
+
+    /// The second screen is to stand the other way.
+    pub(super) fn turns(&mut self) {
+        self.turning = Some(Instant::now());
     }
 
     /// That restart is still to come.
@@ -119,7 +128,9 @@ impl AnalyzerApp {
                 } else {
                     Orientation::Landscape
                 };
-                if orientation != self.settings_vdd_orientation {
+                // Also once more, if Windows left the screen as it was.
+                let set = self.settings_vdd_orientation;
+                if orientation != set || orientation != self.stands() {
                     self.set_vdd_orientation(orientation);
                 }
             }
@@ -186,10 +197,19 @@ impl AnalyzerApp {
             return state;
         }
         state.can |= 1 << SCREEN_TURN;
-        state.turn = match self.settings_vdd_orientation {
+        let stands = self.stands();
+        state.turn = match stands {
             Orientation::Landscape => TURN_SIDEWAYS,
             Orientation::Portrait => TURN_UPRIGHT,
         };
+        // The setting changes at once, the screen doesn't.
+        self.asks.turning = self.asks.turning.filter(|since| {
+            since.elapsed() < TURNED_BY
+                && (restarting || coming || stands != self.settings_vdd_orientation)
+        });
+        if self.asks.turning.is_some() {
+            state.busy |= 1 << SCREEN_TURN;
+        }
         let menu = crate::capture::vdd_resolution_menu(&shared);
         if let Some((menu, sizes)) = menu.and_then(|menu| {
             let sizes = menu.text_sizes()?;
@@ -209,6 +229,17 @@ impl AnalyzerApp {
             }
         }
         state
+    }
+
+    /// How the second screen stands in Windows, or will once it is on.
+    fn stands(&self) -> Orientation {
+        let live = self.control.shared.vdd_live.lock().size;
+        let on = *self.control.shared.vdd_status.lock() == VddStatus::Active;
+        match live.filter(|_| on) {
+            Some((width, height)) if width < height => Orientation::Portrait,
+            Some(_) => Orientation::Landscape,
+            None => self.settings_vdd_orientation,
+        }
     }
 
     /// Turning and text size belong to a second screen in the iPad's own

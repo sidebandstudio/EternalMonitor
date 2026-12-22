@@ -791,12 +791,24 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     assert_eq!(menu.saved, menu.text_sizes().unwrap()[2]);
     assert_eq!(ipad.hears().text, TEXT_BIGGER);
 
+    // Turned once the screen is, not when it was asked to.
+    let turning = |ipad: &Tapper| ipad.hears().busy & 1 << SCREEN_TURN != 0;
+    shared.vdd_live.lock().size = Some(menu.saved);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
-    assert_eq!(ipad.hears().turn, TURN_UPRIGHT);
+    assert!(turning(&ipad));
     assert!(shows(&home, "Turn sideways"));
     assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
     restarted();
+    home.run_steps(4);
+    assert!(turning(&ipad), "it stands as before");
+    *shared.vdd_status.lock() = VddStatus::Attaching;
+    home.run_steps(4);
+    assert!(turning(&ipad), "it is off");
+    shared.vdd_live.lock().size = Some((menu.saved.1, menu.saved.0));
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    assert_eq!((ipad.hears().turn, ipad.hears().busy), (TURN_UPRIGHT, 0));
 
     ipad.tap(SCREEN_SIDE, SIDE_ABOVE);
     home.run_steps(4);
@@ -876,6 +888,18 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
     assert_eq!(commands.try_iter().count(), 1);
     assert_ne!(ipad.hears().busy, 0);
     restarted();
+
+    // It comes, but not back once it is turned: nothing says upright then.
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
+    home.run_steps(4);
+    assert_ne!(ipad.hears().busy & 1 << SCREEN_TURN, 0);
+    restarted();
+    *shared.vdd_status.lock() = VddStatus::Failed;
+    home.run_steps(4);
+    let now = ipad.hears();
+    assert_eq!((now.mode, now.turn, now.busy), (MODE_MIRROR, 0, 0));
 
     // An iPad that may only watch isn't offered the tablet.
     let hello = hello_with(13, TOKEN, FEATURE_SCREEN_CONTROLS);

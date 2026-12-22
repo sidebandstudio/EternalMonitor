@@ -958,6 +958,7 @@ impl AnalyzerApp {
             "Second screen orientation changed"
         );
         self.persist_settings();
+        self.asks.turns();
         if live {
             // Not `restart_stream`, which forgets the encoders that failed
             // this launch (a turn says nothing about their drivers) and
