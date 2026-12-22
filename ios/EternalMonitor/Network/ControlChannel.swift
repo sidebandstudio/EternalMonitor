@@ -36,6 +36,9 @@ final class ControlChannel {
     /// Out-of-band stream-parameter change (bitrate, codec, resolution).
     var onStreamConfig: ((StreamConfig) -> Void)?
     var onBye: ((ByeReason) -> Void)?
+    /// How the screen is, from a PC with `HelloAck.hostCapScreenControls`,
+    /// and the message's number.
+    var onScreenState: ((ScreenState, UInt32) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -255,6 +258,10 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapPointer != 0 else { return }
             pointer?.handle(state, msgSeq: header.msgSeq)
+        case .screenState(let state):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
+            onScreenState?(state, header.msgSeq)
         default:
             break
         }
@@ -331,6 +338,13 @@ final class ControlChannel {
         queue.async { [self] in
             guard sessionId != 0, hostCaps & HelloAck.hostCapNack != 0, nack.isValid else { return }
             sendMessage(.nack(nack))
+        }
+    }
+
+    func sendScreenAsk(_ ask: ScreenAsk) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
+            sendMessage(.screenAsk(ask))
         }
     }
 

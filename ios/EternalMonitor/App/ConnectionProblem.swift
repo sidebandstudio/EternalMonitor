@@ -190,7 +190,7 @@ enum ConnectionProblem: Equatable {
         switch reason {
         case .hostShuttingDown: return .pcUpdating(.reconnecting)
         case .error: return .pcEndedSessionOnError
-        case .userDisconnect, .superseded, .appBackground: return .pcEndedSession
+        case .userDisconnect, .hostDisconnected, .superseded, .appBackground: return .pcEndedSession
         case .hostSleeping: return .pcAsleep
         case .hostPoweringOff: return .pcPoweringOff
         }
