@@ -92,6 +92,14 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
     }
 
+    /// `openControls` tries again. A person shouldn't have to: nothing of
+    /// iPadOS' own may lie over the handle.
+    func testOneTapOnTheHandleIsEnough() {
+        let app = launch("second")
+        app.touch(app.controlsHandle)
+        XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 5))
+    }
+
     /// The handle slides out of the way and stays there. Pulled down it
     /// opens the panel. Neither it nor the strip beside it is dead for the
     /// PC's picture: beside the handle, touches go to the picture.

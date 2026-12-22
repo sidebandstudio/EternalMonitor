@@ -254,7 +254,6 @@ private struct ControlsHandle: View {
     let open: () -> Void
 
     static let size = CGSize(width: 96, height: 30)
-    static let top: CGFloat = 5
     /// Where it sits, as a part of the edge's width.
     @AppStorage("controls.handle") private var place = 0.5
     @GestureState private var pull: CGFloat = 0
@@ -263,6 +262,7 @@ private struct ControlsHandle: View {
     var body: some View {
         GeometryReader { geometry in
             let x = Self.x(place, pull, geometry.size.width)
+            let top = Self.top(geometry.safeAreaInsets.top)
             ZStack(alignment: .top) {
                 Capsule()
                     .fill(Color.white.opacity(faint ? 0.3 : 0.72))
@@ -280,10 +280,10 @@ private struct ControlsHandle: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, open)
                     .accessibilityIdentifier("display.handle")
-                    .position(x: x, y: Self.top + Self.size.height / 2)
+                    .position(x: x, y: top + Self.size.height / 2)
                 if hint {
                     HandleHint(open: open)
-                        .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: Self.top + Self.size.height + 28)
+                        .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
                         .transition(.opacity)
                 }
             }
@@ -298,7 +298,8 @@ private struct ControlsHandle: View {
     }
 
     private func drag(_ width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10)
+        // The handle moves along, so not in its own coordinates.
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($pull) { value, pull, _ in
                 if abs(value.translation.width) > abs(value.translation.height) || pull != 0 { pull = value.translation.width }
             }
@@ -309,6 +310,13 @@ private struct ControlsHandle: View {
                     place = Self.x(place, value.translation.width, width) / max(1, width)
                 }
             }
+    }
+
+    /// Below the safe area's top. Before iPadOS 26 the system's three dots sit
+    /// there and take the taps, on an iPad without a safe area too.
+    static func top(_ safeArea: CGFloat) -> CGFloat {
+        if #available(iOS 26, *) { return 5 }
+        return 5 + max(0, 24 - safeArea)
     }
 
     /// Clear of the corners, where iPadOS has its own controls.
