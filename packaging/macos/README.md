@@ -1,6 +1,6 @@
 # EternalMonitor for Mac: the app bundle
 
-`build-app.sh` builds `target/macos/EternalMonitor.app` (bundle ID `com.sidebandstudio.eternalmonitor.machost`) from the release host, then checks it with `verify-app.sh`. `run-app.sh start|stop|status` runs it in the logged-in GUI session. This is a development build of the Mac host: signed with an Apple Development certificate, not notarized, and not for distribution.
+`build-app.sh` builds `target/macos/EternalMonitor.app` (bundle ID `com.sidebandstudio.eternalmonitor.machost`) from the release host, then checks it with `verify-app.sh`. `run-app.sh` runs it in the logged-in GUI session: `run-app.sh try` builds and starts it, and `run-app.sh quit` quits it and says whether everything it made is gone. This is a development build of the Mac host: signed with an Apple Development certificate, not notarized, and not for distribution.
 
 ## What the build does
 
@@ -23,15 +23,16 @@ The designated requirement pins the bundle ID and this certificate, so the Scree
 
 ## Running it
 
-`run-app.sh start` opens the app with `open` in the GUI session, so macOS attributes its permissions to the app itself. `run-app.sh stop` sends SIGTERM: the window closes and the host's usual teardown runs (the second screen's display is removed, mDNS says goodbye). Settings and logs are in `~/Library/Application Support/EternalMonitor/`.
+`run-app.sh start` opens the app with `open` in the GUI session, so macOS attributes its permissions to the app itself. `run-app.sh stop` sends SIGTERM: the window closes and the host's usual teardown runs (held keys go up, the device hears goodbye, the second screen's display is removed, mDNS says goodbye). Cmd+Q, Quit in the Dock, closing the window, signing out and shutting down run the same teardown. `run-app.sh gone` checks after any of them that nothing is left. Settings and logs are in `~/Library/Application Support/EternalMonitor/`.
 
 The Mac host has no updates yet: it never checks for, downloads or installs one, and Settings shows only its version. Rebuild to update it.
 
 Second screen is on by default: a connected device gets a display of its own. The switch at the top of Stream writes `mac_second_screen` in `settings.json`; while it's off, the device shows the main display. A settings file saved by an earlier build that never named it stays off.
 
-The app needs two permissions, both in System Settings > Privacy & Security. The window says which one is missing in one sentence, with a button that opens its page, and the sentence goes away by itself once the permission is there. Nothing else ever asks macOS for them.
+The app needs three permissions, all in System Settings > Privacy & Security. The window says which one is missing in one sentence, with a button that opens its page, and the sentence goes away by itself once the permission is there. macOS asks its own question the first time each button is clicked. It asks about Local Network by itself, the first time the app announces the Mac there.
 
-- **Screen Recording**, to see the screen. Until it is on, the device shows a sentence that says what to do on the Mac. macOS may ask to quit and reopen EternalMonitor.
+- **Screen Recording**, to see the screen. Until it is on, the device shows a sentence that says what to do on the Mac. macOS tells the app only when it opens again, so after a visit to System Settings the button is Reopen EternalMonitor. Newer macOS versions ask again from time to time.
+- **Local Network** (macOS 15 and later), so a device finds the Mac. The app sends nothing there before Screen Recording is on. A cable works without it.
 - **Accessibility**, so touch, Pencil and keyboard control the Mac. Streaming works without it, and the device then hides those controls.
 
 Automation streams a test picture instead: `ETERNAL_CAPTURE=synthetic` captures nothing, controls nothing and creates no display.

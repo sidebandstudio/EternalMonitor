@@ -14,8 +14,7 @@
     signed by the same team as the app, so library validation passes.
   - com.apple.security.cs.allow-jit / allow-unsigned-executable-memory: no
     code is generated at run time (FFmpeg, egui and wgpu don't).
-  - Accessibility, for posting input: a privacy grant too, and input is not
-    wired on the Mac yet.
+  - Accessibility, for posting input: a privacy grant too.
 -->
 <plist version="1.0">
 <dict/>

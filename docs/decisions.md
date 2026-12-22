@@ -554,6 +554,65 @@ process that made it exits. So a new size makes a new display. This still needs 
 check on a real macOS 26; if a display stays behind there, a small helper process
 that owns them is the way out.
 
+### What the second screen leaves behind
+
+Nothing of its arrangement is saved. The app remembers which side of the Mac each
+device stands on (`ipad-sides.json`) and puts the new display there each time. It
+moves only that display, for the login session, never permanently. macOS keeps one
+arrangement for each set of screens, so the one with only the Mac's own screens
+isn't touched and is back as soon as the second screen is gone. When macOS moves
+the display while the screens settle, the side is asked for again a few times, for
+about 12 seconds. Once it has stood there, a move is the user's, made in System
+Settings, and is kept.
+
+### Trying again, and when to stop
+
+A second screen that macOS doesn't make, or takes away again, is tried four times
+with growing pauses (2, 5 and 15 s), because each try makes every screen blink.
+The device mirrors the main screen meanwhile. Then the window says so and offers
+Try again. A display that stood for a minute counts as good, and starts afresh.
+
+A pause that macOS makes in capture (locked, asleep, another user) is waited out.
+Stop Sharing in macOS' own menu is the user's wish: streaming stops, and only
+Start brings it back.
+
+With no device connected nothing is captured, so macOS shows no recording sign.
+While one is connected the app opts out of App Nap. The display and the Mac still
+go to sleep as the user set them, which is what the Windows host does.
+
+### Every quit is the same
+
+After Cmd+Q, Quit in the Dock, a sign-out and a shutdown, macOS ends the process
+itself and never comes back to `main`. So on a Mac the teardown runs from
+`eframe`'s `on_exit`, which all of them reach. A termination signal closes the
+window first, and runs the teardown without it if it doesn't close in 5 seconds.
+
+### Joining the screen controls (`feat/0.4-controls`)
+
+Both branches add to the protocol, and nothing is used twice:
+
+| | Mac host | Screen controls |
+| --- | --- | --- |
+| HELLO feature bit | 9, `FEATURE_LIVE_HOST_CAPS` | 10, `FEATURE_SCREEN_CONTROLS` |
+| Host capability bit | 10, `HOSTCAP_MAC` | 11, `HOSTCAP_SCREEN_CONTROLS` |
+| Messages | none | 0x1E, 0x1F and 0x21 |
+| Heartbeat | two more bytes at the end: the capabilities now | none |
+| Heartbeat notice | 7 | none |
+| Goodbye reason | none | 7, `HostDisconnected` |
+
+What whoever merges second has to do:
+
+- The heartbeat's two bytes replace the set from the HELLO_ACK. So
+  `session_caps()` in `transport/session.rs` must name `HOSTCAP_SCREEN_CONTROLS`
+  too, or the first heartbeat takes the panel away.
+- `gui/screen_asks.rs` moves and switches the screen through Windows' code
+  (`put_ipad`, `vdd_status`). On a Mac it needs `capture::put_device`,
+  `mac_second_screen` and the window's own `set_screen_mode`.
+- A Mac offers second screen and mirror only: no tablet, turning or text size.
+  The state it sends must say so.
+- Stop Sharing, a sign-out and a quit end the session as before. Only Disconnect
+  in the window is reason 7.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
