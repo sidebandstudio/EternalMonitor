@@ -36,12 +36,15 @@ final class DuoFoldTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
                                "-playPCaudio", "NO", "-pictureFit", "fit", "-lastPort", host[1]]
         app.launchEnvironment["EM_UI_PREVIEW"] = "address"
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         let hostField = app.textFields["connect.host"]
         let connect = app.buttons["connect.button"]
         XCTAssertTrue(hostField.waitForExistence(timeout: 15))
         waitUntil(app, isOn: .outer)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        // The screen puts the cursor in the address by itself, a moment after the keyboard shows.
+        let focused = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: hostField)
+        XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 15), .completed, "The address has no cursor")
         hostField.typeText(String(host[0].prefix(4)))
         assertAboveTheKeyboard([hostField, connect], app, on: .outer)
         capture("address", on: .outer, app: app)
@@ -176,9 +179,11 @@ final class DuoFoldTests: UITestCase {
 
     private func launchPreview(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-allowUSB", "NO",
+        app.launchArguments = ["-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-allowUSB", mode == "cable" ? "YES" : "NO",
                                "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0"]
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
+        // An earlier test's PC would change what is found.
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         return app
     }
