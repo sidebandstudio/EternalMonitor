@@ -221,10 +221,12 @@ final class ScannerOverlayView: UIView {
             windowLayoutGuide.centerYAnchor.constraint(equalTo: centerYAnchor),
             windowLayoutGuide.heightAnchor.constraint(equalTo: windowLayoutGuide.widthAnchor),
             windowLayoutGuide.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.7),
-            // Room for the hint above and Cancel below on a phone in landscape.
-            windowLayoutGuide.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -240),
             side,
         ])
+        if DeviceNoun.isPhone {
+            // Room for the hint above and Cancel below in landscape.
+            windowLayoutGuide.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -240).isActive = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
