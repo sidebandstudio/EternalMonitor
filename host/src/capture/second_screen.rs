@@ -3356,7 +3356,8 @@ impl Driver for WindowsDriver<'_> {
     }
 
     fn offers(&self, display: &OutputInfo, mode: VddMode) -> bool {
-        crate::vdd_device::offered_modes(&display.device_name).contains(&(mode.width, mode.height))
+        let offered = crate::vdd_device::offered_modes(&display.device_name);
+        crate::vdd_settings::sizes(&offered).contains(&(mode.width, mode.height))
     }
 
     fn move_to(&self, side: Side) -> Result<Vec<Screen>, NotMoved> {

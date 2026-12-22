@@ -416,6 +416,7 @@
   "The processor encodes it instead, so the picture may lag and the PC may run hot.": "Stattdessen kodiert der Prozessor, deshalb kann das Bild verzögert sein und der PC heiß werden.",
   "The screen of this iPad can't show it, so it looks like Automatic.": "Der Bildschirm dieses iPad kann es nicht zeigen, deshalb sieht es aus wie „Automatisch“.",
   "Your monitor shows {count} pictures a second, so your iPad can't show more.": "Dein Monitor zeigt {count} Bilder pro Sekunde, mehr kann dein iPad nicht zeigen.",
+  "Your second screen shows {count} pictures a second, so your iPad can't show more.": "Dein zweiter Bildschirm zeigt {count} Bilder pro Sekunde, mehr kann dein iPad nicht zeigen.",
   "Your PC has fewer pictures to show right now, so it looks like Automatic.": "Dein PC hat gerade weniger Bilder zu zeigen, deshalb sieht es aus wie „Automatisch“.",
   "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Fix it.": "Der zweite Bildschirm ist nicht installiert. Lade EternalMonitor-Setup.exe herunter und starte es noch einmal, um ihn hinzuzufügen. Klicke dann auf „Reparieren“.",
   "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Fix it.": "Der Treiber für den zweiten Bildschirm ist nicht installiert. Lade EternalMonitor-Setup.exe herunter und starte es noch einmal, um ihn neu zu installieren. Klicke dann auf „Reparieren“.",

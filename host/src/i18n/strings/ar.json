@@ -416,6 +416,7 @@
   "The processor encodes it instead, so the picture may lag and the PC may run hot.": "يرمّزه المعالج بدلاً منها، لذلك قد تتأخر الصورة وقد يسخن الكمبيوتر.",
   "The screen of this iPad can't show it, so it looks like Automatic.": "لا يمكن لشاشة iPad هذا عرضه، لذلك يبدو مثل «تلقائي».",
   "Your monitor shows {count} pictures a second, so your iPad can't show more.": "تعرض شاشة الكمبيوتر {count} صورة في الثانية، لذلك لا يمكن لجهاز iPad عرض المزيد.",
+  "Your second screen shows {count} pictures a second, so your iPad can't show more.": "تعرض الشاشة الثانية {count} صورة في الثانية، لذلك لا يمكن لجهاز iPad عرض المزيد.",
   "Your PC has fewer pictures to show right now, so it looks like Automatic.": "لدى الكمبيوتر صور أقل ليعرضها الآن، لذلك يبدو مثل «تلقائي».",
   "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Fix it.": "الشاشة الثانية غير مثبتة. نزّل EternalMonitor-Setup.exe وشغّله مرة أخرى لإضافتها، ثم انقر على «إصلاح».",
   "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Fix it.": "برنامج تشغيل الشاشة الثانية غير مثبت. نزّل EternalMonitor-Setup.exe وشغّله مرة أخرى لإعادة تثبيته، ثم انقر على «إصلاح».",

@@ -8,6 +8,7 @@ use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot};
+use crate::control::VddStatus;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::picture::{Instead, Picture};
 use crate::transport::session::ClientInfo;
@@ -122,7 +123,8 @@ impl AnalyzerApp {
         let fixed = self.overrides.target_fps.env();
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
-        let text = picture_text(current, client.info.as_ref(), instead);
+        let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
+        let text = picture_text(current, client.info.as_ref(), instead, second);
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
             (Some(Picture::Sharper), tr("Sharper")),
@@ -248,11 +250,12 @@ impl AnalyzerApp {
 pub(super) const NO_CODE_WARNING: &str = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
 
 /// What the chosen picture does, and what keeps the connected iPad from
-/// showing it.
+/// showing it. `second`: it shows the second screen, not one of the PC's.
 fn picture_text(
     picture: Option<Picture>,
     ipad: Option<&ClientInfo>,
     instead: Option<Instead>,
+    second: bool,
 ) -> String {
     let instead = instead.filter(|_| ipad.is_some());
     let text = match picture {
@@ -274,10 +277,19 @@ fn picture_text(
         Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
         Some(Picture::Smoother) => match instead {
             Some(Instead::Screen(hz)) => {
-                return trf(
-                    "Your monitor shows {count} pictures a second, so your iPad can't show more.",
-                    &[("count", &hz.to_string())],
-                );
+                let hz = hz.to_string();
+                let count = [("count", hz.as_str())];
+                return if second {
+                    trf(
+                        "Your second screen shows {count} pictures a second, so your iPad can't show more.",
+                        &count,
+                    )
+                } else {
+                    trf(
+                        "Your monitor shows {count} pictures a second, so your iPad can't show more.",
+                        &count,
+                    )
+                };
             }
             Some(Instead::FewPictures) => {
                 tr("Your PC has fewer pictures to show right now, so it looks like Automatic.")
