@@ -387,6 +387,14 @@ pub fn keep_own<D: Displays>(
         if size.is_some() && own(&now) == pc {
             return Ok(false);
         }
+        let corners =
+            |screens: &[Screen]| -> Vec<_> { screens.iter().map(|s| (s.left, s.top)).collect() };
+        tracing::info!(
+            before = ?corners(&own(screens)),
+            now = ?corners(&own(&now)),
+            wanted = ?corners(&pc),
+            "Windows moved the PC's own screens for the second screen's new size"
+        );
         if let Some(wanted) = wanted.filter(|_| now.len() == screens.len()) {
             let after = displays.moved(&current, &wanted);
             let applied = displays.check(&after).is_ok() && displays.apply(&after, false).is_ok();
