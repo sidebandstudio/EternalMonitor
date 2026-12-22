@@ -130,26 +130,92 @@ pub(super) fn list_outputs(factory: &IDXGIFactory1, _: Judged) -> (Vec<Listed>, 
     (outputs, adapter_index)
 }
 
+const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
+
+enum ActiveExit {
+    Stop,
+    Idle,
+}
+
 /// Enumerate adapters, select the output to duplicate, create duplication,
-/// and pull frames at the target fps. Runs on a blocking thread — never call from async context.
+/// and pull frames at the target fps. Waits without allocating D3D11/DXGI
+/// resources while no iPad is connected, and releases them after an idle
+/// grace once the iPad leaves. Runs on a blocking thread — never call from async context.
 pub fn run_capture_loop(
     slot: &FrameSlot,
     shared: SharedControl,
     generation: u64,
     frame_number: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Capture the target once for this generation so an idle teardown/reopen
+    // never silently switches to a pending Settings change without a restart.
+    let requested_target = shared.capture_target.lock().clone();
+    // Reconcile once before the idle wait so a stuck second screen is cleaned
+    // up without waiting for an iPad to connect.
+    if reconcile_virtual_display(&requested_target, &shared, generation).is_none() {
+        return Ok(());
+    }
+    loop {
+        while super::capture_is_current(&shared, generation)
+            && !client_connected(&shared)
+            && shared.vdd_output.lock().is_none()
+        {
+            idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !super::capture_is_current(&shared, generation) {
+            return Ok(());
+        }
+        match run_active_capture_loop(
+            slot,
+            shared.clone(),
+            generation,
+            frame_number,
+            &requested_target,
+        )? {
+            ActiveExit::Stop => return Ok(()),
+            ActiveExit::Idle => {
+                info!("Released idle DXGI capture device (no client connected)");
+            }
+        }
+    }
+}
+
+fn run_active_capture_loop(
+    slot: &FrameSlot,
+    shared: SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+    requested_target: &CaptureTarget,
+) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     // The capture adapter FOLLOWS the chosen output (which may differ from the
     // encoder-detection adapter on a multi-GPU system); the encoder stays vendor-based
     // and independent.
-    let requested_target = shared.capture_target.lock().clone();
     // Turn the virtual display on/off to match the request before enumerating, so the
     // managed virtual output only exists while we're capturing it (and only while an iPad
     // is connected).
-    let Some(target) = reconcile_virtual_display(&requested_target, &shared, generation) else {
-        return Ok(());
+    let Some(target) = reconcile_virtual_display(requested_target, &shared, generation) else {
+        return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
         if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    if !client_connected(&shared) && !second_screen {
+        // Wait without allocating D3D11/DXGI or waking the encoder while the
+        // virtual display finishes turning off in the background.
+        while super::capture_is_current(&shared, generation)
+            && !client_connected(&shared)
+            && shared.vdd_output.lock().is_some()
+        {
+            idle_heartbeat(&shared, crate::clock::host_now_us() / 1000);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !super::capture_is_current(&shared, generation) {
+            return Ok(ActiveExit::Stop);
+        }
+        if !client_connected(&shared) {
+            return Ok(ActiveExit::Idle);
+        }
+    }
     // DXGI factories snapshot adapters at creation. Enable the driver first,
     // then enumerate and open the chosen output from the same fresh factory.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
@@ -325,6 +391,7 @@ pub fn run_capture_loop(
     let mut recovery = LossRecovery::default();
     let mut resumed = false;
     let mut idle = IdleGate::new();
+    let mut idle_since: Option<Instant> = None;
     let mut picture = Picture::default();
     let mut start_picture = StartPicture::new(Instant::now());
     // ACCESS_LOST from a call after the acquire (ReleaseFrame, the staging
@@ -381,6 +448,15 @@ pub fn run_capture_loop(
                     chosen.device_name
                 ),
             }));
+        }
+
+        if client_connected(&shared) {
+            idle_since = None;
+        } else {
+            let since = *idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= IDLE_TEARDOWN_DELAY && shared.vdd_output.lock().is_none() {
+                return Ok(ActiveExit::Idle);
+            }
         }
 
         let wait = idle.wait_before_acquire(client_connected(&shared), Instant::now());
@@ -901,7 +977,7 @@ pub fn run_capture_loop(
                         if !shared.running.load(Ordering::SeqCst)
                             || !crate::supervisor::generation_is_current(generation)
                         {
-                            return Ok(());
+                            return Ok(ActiveExit::Stop);
                         }
                         warn_if_overdue(&mut recovery);
                         keep_picture_alive(
@@ -1065,7 +1141,7 @@ pub fn run_capture_loop(
         }
     }
 
-    Ok(())
+    Ok(ActiveExit::Stop)
 }
 
 /// D3D11CreateDevice under its time limit; see [`crate::stall`].
