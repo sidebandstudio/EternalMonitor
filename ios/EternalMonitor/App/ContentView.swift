@@ -16,9 +16,36 @@ struct ContentView: View {
                 }
             }
         }
+        .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG
         .overlay(alignment: .topLeading) { UITestProbe.Element() }
         #endif
+    }
+}
+
+/// The cable took over from Wi-Fi. Says so for a moment and takes no taps.
+private struct CableNotice: View {
+    let shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if shown {
+                Label(L("Now using the cable"), systemImage: "cable.connector")
+                    .font(.app(17, .medium, relativeTo: .body))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 50)
+                    .background(Capsule().fill(Theme.surfaceRaised))
+                    .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
+                    .padding(.top, 20)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
+                    .onAppear { AccessibilityNotification.Announcement(L("Now using the cable")).post() }
+                    .accessibilityIdentifier("cable.notice")
+            }
+        }
+        .animation(Motion.screen, value: shown)
+        .allowsHitTesting(false)
     }
 }

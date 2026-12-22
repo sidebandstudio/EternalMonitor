@@ -4,25 +4,44 @@ import SwiftUI
 /// Debug builds only: put the UI in a state that normally needs a live PC,
 /// for screenshots and design review. Never opens a connection.
 ///
-/// `EM_UI_PREVIEW=display|quality|restoring|needs-windows-11|connecting|error|error-visible|error-network|usb-paused|error-no-picture|error-pairing-code|error-router|error-updating|error-local-network|error-wifi-off|mismatch|pairing|settings|settings-about|feedback|recent|old-pc|searchFailed|searchBlocked|setup|setup-blocked`.
-/// `setup` opens first-run setup whatever the saved state (launch with
-/// `-didSeeOnboarding NO`); `setup-blocked` also fails its search as if
-/// Local Network were off.
+/// `EM_UI_PREVIEW=` for the connect screens: `welcome|looking|found|two|three|saved|none|searchFailed|searchBlocked|address|cable
+/// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|asleep
+/// |went-to-sleep|other-network|error|error-visible|error-network|error-no-picture|error-pairing-code|error-router|error-updating
+/// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
+/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-about`.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
-/// Launch with `-allowUSB NO` to keep the USB listener off. For usb-paused,
-/// use `-allowUSB YES` and `EM_USB_PORT=0` so it can resume on a free port.
+/// Launch with `-allowUSB NO` to keep the USB listener off. For `cable`, use
+/// `-allowUSB YES` and `EM_USB_PORT=0` so it listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-about" }
     /// Scrolls Settings to Support and About.
     static var scrollsToAbout: Bool { mode == "settings-about" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
     static var opensFeedback: Bool { mode == "feedback" }
-    static var opensSetup: Bool { mode == "setup" || mode == "setup-blocked" }
+    static var opensHelp: Bool { mode == "help" }
+    static var opensWelcome: Bool { mode == "welcome" }
+    /// The screen the user opened over the PCs.
+    static var page: String? { mode == "address" ? "address" : mode == "cable" ? "cable" : nil }
+    /// What every search finds, instead of searching. The screens over the
+    /// PCs keep it empty.
+    static var hosts: [DiscoveredHost]? {
+        let all = ["STUDIO-PC", "LIVING-ROOM", "WORKSHOP"].enumerated().map {
+            DiscoveredHost(name: "EternalMonitor (\($0.element))", address: "192.0.2.\($0.offset + 20)", port: 9876)
+        }
+        switch mode {
+        case "found": return Array(all.prefix(1))
+        case "two": return Array(all.prefix(2))
+        case "three": return all
+        case "": return nil
+        default: return showsBackdrop ? nil : []
+        }
+    }
+    static var findsNoPC: Bool { mode == "none" || mode == "old-pc" }
     /// `EM_FEEDBACK_PREPARE_MS` stretches the wait before the feedback sheet,
     /// as collecting diagnostics for Mail can on a real iPad.
     static func feedbackPreparation() async {
@@ -34,7 +53,7 @@ enum UIPreview {
     static var searchErrorCode: Int? {
         switch mode {
         case "searchFailed": return -72000
-        case "searchBlocked", "setup-blocked": return -65570
+        case "searchBlocked": return -65570
         default: return nil
         }
     }
@@ -63,16 +82,30 @@ enum UIPreview {
             manager.transportMode = "WiFi"
             manager.state = .connected
             manager.secondScreenNeedsWindows11 = true
-        case "connecting":
-            manager.state = .connecting
+        case "cable-notice":
+            manager.preview(.connected, cable: true)
+        case "connecting": manager.preview(.connecting)
+        case "connecting-found": manager.preview(.connecting, seen: true)
+        case "connecting-answered": manager.preview(.connecting, seen: true, answered: true)
+        case "connecting-slow": manager.preview(.connecting, seen: true, answered: true, slow: true)
+        case "returning": manager.preview(.connecting, seen: true, returning: true)
+        case "checking":
+            var lost = LostPC()
+            lost.onNetwork = true
+            manager.preview(lost: lost)
+        case "asleep": manager.preview(lost: LostPC(reason: .lost(.pcStoppedResponding)))
+        case "went-to-sleep": manager.preview(problem: .pcAsleep, watching: true)
+        case "other-network": manager.preview(lost: LostPC(reason: .otherNetwork))
+        case "not-streaming": manager.preview(.connecting, problem: .pcNotStreaming(.stopped))
+        case "saved":
+            RecentConnectionStore.shared.connections = [
+                RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "STUDIO-PC", found: true)]
         case "error":
-            manager.problem = .noReply(usb: false)
+            manager.preview(pc: nil, problem: .noReply(usb: false))
         case "error-visible":
             manager.previewTimeout(.visible)
         case "error-network":
             manager.previewTimeout(.otherNetwork)
-        case "usb-paused":
-            manager.previewPausedCable()
         case "error-no-picture":
             manager.problem = .noPicture
         case "error-pairing-code":
@@ -81,20 +114,28 @@ enum UIPreview {
             manager.problem = .routerAddress
         case "error-updating":
             manager.problem = .pcUpdating(.reconnecting)
-        case "error-local-network":
-            manager.problem = .localNetworkBlocked
         case "error-wifi-off":
             manager.problem = .wifiOff
         case "mismatch":
             manager.versionMismatch = .iPadOlder
             manager.connectionError = VersionMismatch.iPadOlder.message
-        case "pairing":
-            manager.pairingPrompt = PairingSheetModel()
+        case "pairing", "pairing-wrong":
+            manager.preview(.connecting)
+            let model = PairingModel()
+            manager.pairingPrompt = model
+            guard mode == "pairing-wrong" else { break }
+            // The PC says no a moment after each code.
+            Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    if model.submit() != nil {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        model.reject(.unauthorized)
+                    }
+                }
+            }
         case "old-pc":
             OldPCPrompt.shared.preview(OldPCPrompt.Card(key: "preview", pc: "Studio PC", version: "0.3.2"))
-        case "recent":
-            RecentConnectionStore.shared.add(host: "192.168.1.20", port: 9876, isUSB: false)
-            RecentConnectionStore.shared.add(host: "Studio PC", port: 9877, isUSB: true)
         default:
             break
         }

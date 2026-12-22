@@ -138,23 +138,6 @@ enum Theme {
 
 // MARK: - Surfaces
 
-/// The app background: canvas with a faint glow of the logo's lime.
-struct AppBackground: View {
-    var body: some View {
-        ZStack {
-            Theme.canvas
-            RadialGradient(
-                colors: [Theme.accent.opacity(0.07), .clear],
-                center: .init(x: 0.5, y: -0.05),
-                startRadius: 0,
-                endRadius: 520
-            )
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}
-
 struct CardModifier: ViewModifier {
     var padding: CGFloat = 20
     var tint: Color?
@@ -177,28 +160,6 @@ struct CardModifier: ViewModifier {
 extension View {
     func card(padding: CGFloat = 20, tint: Color? = nil) -> some View {
         modifier(CardModifier(padding: padding, tint: tint))
-    }
-}
-
-/// Small uppercase label above a group.
-struct SectionHeader: View {
-    let title: String
-    var trailing: String? = nil
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title.uppercased())
-                .font(.app(11.5, .medium, relativeTo: .caption))
-                .tracking(1.1)
-                .foregroundStyle(Theme.textFaint)
-            Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing)
-                    .font(.app(12, relativeTo: .caption))
-                    .foregroundStyle(Theme.textFaint)
-            }
-        }
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -340,27 +301,8 @@ enum Motion {
     static let gentle = Animation.spring(response: 0.5, dampingFraction: 0.86)
     /// Colour and opacity changes.
     static let fade = Animation.easeInOut(duration: 0.22)
-}
-
-/// Rises and fades in once `shown` turns true, `delay` seconds later. Used
-/// to stagger the connect screen on launch.
-struct Entrance: ViewModifier {
-    var shown: Bool
-    var delay: Double = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 14)
-            .animation(reduceMotion ? nil : Motion.gentle.delay(delay), value: shown)
-    }
-}
-
-extension View {
-    func entrance(_ shown: Bool, delay: Double = 0) -> some View {
-        modifier(Entrance(shown: shown, delay: delay))
-    }
+    /// One connect screen giving way to the next.
+    static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
 }
 
 /// Rings that expand and fade from a dot while the app waits for the PC.

@@ -1,0 +1,157 @@
+import SwiftUI
+
+/// Text for a screen: in the app's language, or in English for a report.
+struct Phrase: Equatable {
+    let key: String.LocalizationValue
+    init(_ key: String.LocalizationValue) { self.key = key }
+    var text: String { L(key) }
+    var english: String {
+        String(localized: key, bundle: LanguageStore.english, locale: Locale(identifier: "en"))
+    }
+}
+
+/// What a connect screen says when something is in the way: what happened,
+/// then one thing to do.
+struct Trouble: Equatable {
+    enum Action: Equatable {
+        case retry, openSettings, editAddress, updateThisApp
+    }
+
+    let symbol: String
+    let title: Phrase
+    let detail: Phrase
+    /// What this iPad is waiting for, while it connects by itself.
+    var waiting: Phrase?
+    /// The one main button. None while nothing but waiting helps.
+    var action: Action?
+
+    private init(_ symbol: String, _ title: String.LocalizationValue, _ detail: String.LocalizationValue,
+                 waiting: String.LocalizationValue? = nil, action: Action? = .retry) {
+        self.symbol = symbol
+        self.title = Phrase(title)
+        self.detail = Phrase(detail)
+        self.waiting = waiting.map(Phrase.init)
+        self.action = action
+    }
+
+    /// `help`: what this iPad found out about a PC that didn't answer. `pc`:
+    /// its name. `known`: it was used before. `comesBack`: this iPad
+    /// connects by itself once the PC is there, so no Try again is needed.
+    init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: String? = nil, known: Bool = true,
+         comesBack: Bool = false) {
+        let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0)" } ?? "Waiting for your PC"
+        let retry: Action? = comesBack ? nil : .retry
+        switch problem {
+        case .noReply(usb: false) where help == .otherNetwork, .otherNetwork:
+            self.init("wifi", known ? "You're on a different Wi-Fi" : "That PC is on a different network",
+                      "Join the Wi-Fi your PC is on. Then come back here.", waiting: waiting, action: .openSettings)
+        case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
+            self.init("desktopcomputer.trianglebadge.exclamationmark", "Your PC is on, but it isn't answering",
+                      "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it.",
+                      waiting: waiting, action: retry)
+        case .noReply(usb: false) where !known:
+            self.init("desktopcomputer.trianglebadge.exclamationmark", "We can't reach that PC",
+                      "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
+        case .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
+            self.init("moon.zzz", "Your PC seems to be asleep",
+                      comesBack ? "Press a key on it. We'll connect as soon as it wakes." : "Press a key on it, then try again.",
+                      waiting: waiting, action: retry)
+        case .pcAsleep:
+            self.init("moon.zzz", "Your PC went to sleep",
+                      comesBack ? "Press a key on it. We'll connect as soon as it wakes." : "Press a key on it, then try again.",
+                      waiting: waiting, action: retry)
+        case .pcPoweringOff:
+            self.init("power", "Your PC is shutting down",
+                      comesBack ? "We'll connect once it's back and EternalMonitor is open."
+                          : "Turn it on and open EternalMonitor, then try again.",
+                      waiting: waiting, action: retry)
+        case .wifiOff, .noNetwork:
+            self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
+                      waiting: waiting, action: .openSettings)
+        case .localNetworkBlocked:
+            self.init("gearshape", "One switch is off",
+                      "In Settings, turn on Local Network for EternalMonitor. Then come back here.", action: .openSettings)
+        case .noReply(usb: true), .usbFailed:
+            self.init("cable.connector", "The cable isn't working yet",
+                      "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again.",
+                      waiting: waiting, action: retry)
+        case .lost(.cableUnplugged):
+            self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",
+                      waiting: waiting, action: retry)
+        case .lost(.usbTurnedOff):
+            self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
+                      waiting: waiting, action: retry)
+        case .noPicture:
+            self.init("rectangle.slash", "Your PC answered, but no picture came",
+                      "On your PC, open EternalMonitor and choose Mirror my screen. Then try again.")
+        case .pcGraphicsCard(.screen):
+            self.init("rectangle.slash", "Your PC can't share its screen yet",
+                      "Windows won't share it from this graphics card. EternalMonitor on the PC shows how to change it.")
+        case .pcGraphicsCard(.secondScreen):
+            self.init("rectangle.slash", "The second screen didn't start",
+                      "Windows won't share the PC's screen from this graphics card. EternalMonitor on the PC shows how to change it.")
+        case .receiverNotReady:
+            self.init("exclamationmark.triangle", "Something went wrong on this iPad",
+                      "Close EternalMonitor here and open it again.", action: nil)
+        case .badAddress(let address):
+            self.init("questionmark.circle", "We can't find that address",
+                      "Check \(address) against the address on your PC.", action: .editAddress)
+        case .pairingCodeAsAddress:
+            self.init("questionmark.circle", "That's the code, not the address",
+                      "Type the address your PC shows, like 192.168.1.20. We'll ask for the code after that.", action: .editAddress)
+        case .routerAddress:
+            self.init("questionmark.circle", "That looks like your router",
+                      "Type the address your PC shows, like 192.168.1.20.", action: .editAddress)
+        case .couldNotConnect:
+            self.init("exclamationmark.triangle", "We couldn't connect",
+                      "Open EternalMonitor on your PC, then try again.")
+        case .pcEndedSession:
+            self.init("stop.circle", "It was stopped on your PC", "Try again when you want your screen back.")
+        case .pcEndedSessionOnError:
+            self.init("exclamationmark.triangle", "The connection ended", "Try again to carry on where you were.")
+        case .pcBusy:
+            self.init("rectangle.on.rectangle", "Your PC is busy with another screen",
+                      "Disconnect that one first, then try again.")
+        case .pcUpdating(.reconnecting):
+            self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
+                      "We'll connect as soon as it's back.", waiting: waiting, action: retry)
+        case .pcUpdating(.manual):
+            self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
+                      "Try again once EternalMonitor is open on it.")
+        case .pcUpdating(.notBack):
+            self.init("arrow.triangle.2.circlepath", "Your PC isn't back from its update yet",
+                      "See if the PC is asking you to allow it, then try again.")
+        case .pcNotStreaming(.stopped):
+            self.init("play.circle", "Your PC isn't sharing its screen",
+                      "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.", waiting: waiting, action: nil)
+        case .pcNotStreaming(.restarting):
+            self.init("arrow.triangle.2.circlepath", "Your PC is starting again",
+                      "We'll connect as soon as it's back.", waiting: waiting, action: nil)
+        case .pcNotStreaming(.failed(let token)):
+            let reason = ConnectionProblem.StreamWait.failedReason(token).map { L($0) }
+            self.init("exclamationmark.triangle", "Your PC had to stop sharing its screen",
+                      reason.map { "\($0) Start it again in EternalMonitor on the PC." }
+                          ?? "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.",
+                      waiting: waiting, action: nil)
+        }
+    }
+
+    /// The PC and this app are different versions.
+    init(_ mismatch: VersionMismatch) {
+        switch mismatch {
+        case .iPadOlder:
+            self.init("arrow.up.circle", "This app needs an update", "Update it here, then connect again.", action: .updateThisApp)
+        case .pcOlder:
+            self.init("arrow.up.circle", "Your PC needs an update",
+                      "Click Update now in EternalMonitor on the PC. You can also get it from eternalmonitor.dev.")
+        case .pcLegacy:
+            self.init("arrow.up.circle", "Your PC needs an update",
+                      "On the PC, download the new version from eternalmonitor.dev.")
+        }
+    }
+
+    /// Anything else that ended a connection, in the words it came with.
+    init(message: String) {
+        self.init("exclamationmark.triangle", "We couldn't connect", "\(message)")
+    }
+}
