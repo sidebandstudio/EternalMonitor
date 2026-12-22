@@ -40,6 +40,10 @@ use crate::input::mac::display::DisplayBounds;
 /// go away (the probe's limits).
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a new display's modes may take to be readable. A program sees
+/// them once it has heard from the window server about the display, which can
+/// be after the display is there.
+const LISTED_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long macOS may take to show a display in a mode it was given.
 const MODE_TIMEOUT: Duration = Duration::from_secs(2);
 /// A display can be off macOS' list for a moment while the screens are
@@ -256,6 +260,17 @@ fn modes_of(id: u32) -> Vec<CFRetained<CGDisplayMode>> {
     }
 }
 
+/// The modes of a display as they can be compared, and the one it is in.
+fn offered(id: u32) -> (Vec<CFRetained<CGDisplayMode>>, Vec<Offered>) {
+    let modes = modes_of(id);
+    let offered = modes.iter().map(|mode| Offered::of(mode)).collect();
+    (modes, offered)
+}
+
+fn mode_now(id: u32) -> Option<Offered> {
+    CGDisplayCopyDisplayMode(id).map(|mode| Offered::of(&mode))
+}
+
 /// Gives the display this mode, for as long as the user is signed in.
 fn show_in(id: u32, mode: &CGDisplayMode) -> Result<(), CGError> {
     let done = |error| match error {
@@ -322,11 +337,16 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         // SAFETY: a live CGVirtualDisplay; selector checked.
         let id: u32 = unsafe { msg_send![&*display, displayID] };
         // Dropping `display` on any failure below removes it again.
+        let asked = Instant::now();
         self.apply(&display, spec)?;
         if !wait_until(ONLINE_TIMEOUT, || online(id)) {
             return Err(DisplayError::NotOnline(id));
         }
+        let online_after = asked.elapsed();
         self.displays.push((id, display));
+        let listed = wait_until(LISTED_TIMEOUT, || {
+            mode_now(id).is_some() && !modes_of(id).is_empty()
+        });
         tracing::info!(
             id,
             name = %spec.name,
@@ -334,7 +354,17 @@ impl VirtualDisplayManager for CgVirtualDisplays {
             ?profile,
             sizes = ?spec.sizes,
             plain = spec.plain,
+            ?online_after,
             "Virtual display created"
+        );
+        tracing::info!(
+            id,
+            listed,
+            after = ?asked.elapsed(),
+            starts_in = ?mode_now(id),
+            bounds = ?CGDisplayBounds(id),
+            offers = ?offered(id).1,
+            "What macOS made of it"
         );
         Ok(VirtualDisplay {
             id,
@@ -357,23 +387,39 @@ impl VirtualDisplayManager for CgVirtualDisplays {
 
     fn set_size(&mut self, display: &VirtualDisplay, size: (u32, u32)) -> Result<(), DisplayError> {
         let id = display.id;
-        let modes = modes_of(id);
-        let offered: Vec<Offered> = modes.iter().map(|mode| Offered::of(mode)).collect();
+        let (modes, offered) = offered(id);
         let refused = |why: String| DisplayError::ModeRejected(format!("{size:?}: {why}"));
         let best = best_mode(&offered, size, display.profile.scale(size))
             .ok_or_else(|| refused(format!("not among {offered:?}")))?;
-        let now = || CGDisplayCopyDisplayMode(id).map(|mode| Offered::of(&mode));
-        if now() == Some(offered[best]) {
+        let (from, before) = (mode_now(id), CGDisplayBounds(id));
+        if from == Some(offered[best]) {
             return Ok(());
         }
         let asked = Instant::now();
-        show_in(id, &modes[best]).map_err(|error| refused(format!("{error:?}")))?;
-        let there = || now() == Some(offered[best]) && size_of(CGDisplayBounds(id).into()) == size;
-        if !wait_until(MODE_TIMEOUT, there) {
-            return Err(refused(format!("macOS shows {:?}", now())));
+        let answer = show_in(id, &modes[best]);
+        let answered = asked.elapsed();
+        let has_it =
+            || mode_now(id) == Some(offered[best]) && size_of(CGDisplayBounds(id).into()) == size;
+        let done = answer.is_ok() && wait_until(MODE_TIMEOUT, has_it);
+        tracing::info!(
+            id,
+            done,
+            wanted = ?offered[best],
+            ?from,
+            now = ?mode_now(id),
+            ?answer,
+            ?answered,
+            took = ?asked.elapsed(),
+            ?before,
+            after = ?CGDisplayBounds(id),
+            online = online(id),
+            "Changed the size of the virtual display"
+        );
+        match answer {
+            Err(error) => Err(refused(format!("{error:?}"))),
+            Ok(()) if !done => Err(refused(format!("macOS shows {:?}", mode_now(id)))),
+            Ok(()) => Ok(()),
         }
-        tracing::info!(id, mode = ?offered[best], took = ?asked.elapsed(), "Virtual display has its size");
-        Ok(())
     }
 
     fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError> {
@@ -387,6 +433,7 @@ impl VirtualDisplayManager for CgVirtualDisplays {
             tracing::info!(id, took = ?asked.elapsed(), "Virtual display removed");
             Ok(())
         } else {
+            tracing::warn!(id, waited = ?asked.elapsed(), "Virtual display is still there");
             Err(DisplayError::StillOnline(id))
         }
     }
