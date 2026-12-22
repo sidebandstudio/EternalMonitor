@@ -1796,19 +1796,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_chosen_size_holds_when_the_ipad_is_turned() {
-        let modes = modes_for_client(2420, 1668, 60);
-        let upright = turned(modes.clone(), Orientation::Portrait);
-        let size = sizes(&modes)[3];
-        let on = |modes: &[VddMode]| {
-            let mode = requested_mode(modes, Some(size)).unwrap();
-            (mode.width, mode.height)
-        };
-        assert_eq!(on(&modes), size);
-        assert_eq!(on(&upright), (size.1, size.0));
-    }
-
-    #[test]
     fn ipad_portrait_panel_becomes_landscape_lead_mode() {
         // iPad Pro 11" M4: 1668x2420 portrait native, 120 Hz.
         let modes = modes_for_client(1668, 2420, 120);
@@ -2357,9 +2344,9 @@ mod tests {
     }
 
     /// A portrait choice is saved and asked for like a landscape one, and
-    /// one saved in the other orientation gives way to the iPad's own size.
+    /// turning the iPad keeps the size chosen for it, turned with it.
     #[test]
-    fn a_portrait_choice_is_kept_and_a_landscape_one_gives_way() {
+    fn a_chosen_size_is_kept_when_the_ipad_is_turned() {
         let portrait = turned(modes_for_client(1488, 2266, 60), Orientation::Portrait);
         let smaller = (portrait[2].width, portrait[2].height);
         let mut choices = ResolutionChoices::default();
@@ -2370,8 +2357,8 @@ mod tests {
         );
         let landscape = modes_for_client(1488, 2266, 60);
         assert_eq!(
-            requested_mode(&landscape, choices.chosen(7)),
-            Some(landscape[0])
+            requested_mode(&landscape, choices.chosen(7)).map(|m| (m.width, m.height)),
+            Some((smaller.1, smaller.0))
         );
         let dir = temp_dir("vdd-resolutions-portrait-test");
         std::fs::create_dir_all(&dir).unwrap();
