@@ -981,11 +981,36 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
     assert_eq!(minimised.state().restore_asks, 1);
     assert!(!minimised.state().minimised);
     minimised.get_by_label("Another program is in the way");
-    assert_eq!(taken.state().restore_asks, 0);
-    assert!(taken.state().minimised);
+
+    // What only the home page says counts too, but not a network that may
+    // still be coming up.
     drop(holder);
     assert!(port::check(held));
-    PIPELINE_STATS.lock().pipeline_running = true;
+    let address = {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.pipeline_running = true;
+        std::mem::replace(&mut stats.listen_addr, "unknown:9876".into())
+    };
+    let mut cabled = window(shared, Some(Box::new(|| false)), false);
+    assert_eq!(cabled.state().minimise_asks, 1);
+    follow(&mut cabled);
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 0);
+    let before = {
+        let mut stats = PIPELINE_STATS.lock();
+        let before = (stats.usb_cabled_devices, stats.usb_service_reachable);
+        (stats.usb_cabled_devices, stats.usb_service_reachable) = (1, false);
+        before
+    };
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 1);
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        (stats.usb_cabled_devices, stats.usb_service_reachable) = before;
+        stats.listen_addr = address;
+    }
+    assert_eq!(taken.state().restore_asks, 0);
+    assert!(taken.state().minimised);
 }
 
 /// Minimised, the window runs no UI pass, but what must go on does.

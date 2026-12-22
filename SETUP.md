@@ -10,8 +10,8 @@ iPad. Then you connect them over Wi-Fi or with a USB cable.
 ## What you need
 
 - A 64-bit PC with Windows 10 version 1809 or later, or Windows 11. Mirroring
-  works on Windows 10. Second screen is built for Windows 11 and only works on
-  some Windows 10 PCs.
+  works on Windows 10. Second screen is made for Windows 11 and works on some
+  Windows 10 PCs. If it doesn't on yours, write to us and we'll help.
 - An NVIDIA, AMD or Intel graphics card. Without one that can encode video,
   the picture uses the processor and may lag.
 - An iPad with iPadOS 17 or later.
@@ -112,7 +112,8 @@ on your iPad. Tap **Accept**, then **Install**.
 
 Your PC now appears on the iPad, and the PC window shows your iPad next to your
 screen. The first time, it asks whether to open EternalMonitor when Windows
-starts. Next time, open the app on the iPad and it connects by itself.
+starts. Next time, open the app on the iPad. If it doesn't connect by itself,
+tap your PC there.
 
 If Windows shows a **Windows Security Alert** about EternalMonitor, tick
 **Private networks** and click **Allow access**. On Windows 11 the prompt is
@@ -174,7 +175,9 @@ moment. This works over Wi-Fi and USB.
   **Turn upright** makes it a tall screen.
 
 The extra screen exists only while the iPad is connected. It goes away when you
-click **Disconnect**.
+click **Disconnect**. The iPad then stays disconnected, on a cable too, until
+you click **Connect again**, plug the cable in again, or tap your PC on the
+iPad.
 
 To mirror one particular monitor, open **Settings** and choose it under **How the
 iPad shows your PC**.

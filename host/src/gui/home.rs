@@ -2,6 +2,7 @@
 //! now. While the PC waits, that is how to connect; once an iPad shows a
 //! picture, what it does.
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -20,13 +21,14 @@ use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
+use crate::control::VddStatus;
 use crate::i18n::{tr, trf};
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
 
 /// Windows usually has the second screen up well before this.
-const LATE: Duration = Duration::from_secs(6);
+const LATE: f64 = 6.0;
 /// The first picture is on the iPad for this long before the one question.
 const ASK_AFTER: f64 = 1.2;
 /// An iPad that comes back this soon never left: it moved to the cable, or
@@ -48,14 +50,22 @@ pub(super) struct Home {
     another: bool,
     /// An unused cable has been in since.
     cable_since: Option<f64>,
+    /// The first picture, or a second screen, has been on its way since.
+    starting_since: Option<f64>,
     /// "What happened" about the second screen is open.
     explain: bool,
+    /// Windows refused to open the app when it starts.
+    start_refused: bool,
+    /// A new pairing code couldn't be made.
+    code_failed: bool,
     desk_read: Option<f64>,
     qr: Option<(String, QrCode)>,
 }
 
 struct Live {
     ipad: u64,
+    /// The connection that has shown a picture.
+    connected_at: Instant,
     since: f64,
     seen: f64,
 }
@@ -66,43 +76,68 @@ enum Stage {
     Waiting,
     /// This device asked to connect without the code.
     Pairing(String),
-    /// Connected, no picture yet; `true` once that takes long.
+    /// Connected, without a picture or its second screen yet; `true` once
+    /// that takes long.
     Starting(bool),
     Live,
 }
 
+/// The connected iPad.
+struct Connected<'a> {
+    info: &'a ClientInfo,
+    /// It has shown a picture.
+    picture: bool,
+    /// What the chosen mode needs is there: a second screen once Windows has
+    /// it, or has failed to add it.
+    ready: bool,
+}
+
 impl Home {
-    fn stage(
-        &mut self,
-        ipad: Option<(&ClientInfo, bool)>,
-        asking: Option<&str>,
-        now: f64,
-    ) -> Stage {
-        let Some((info, picture)) = ipad else {
+    fn stage(&mut self, ipad: Option<Connected>, asking: Option<&str>, now: f64) -> Stage {
+        let Some(Connected {
+            info,
+            picture,
+            ready,
+        }) = ipad
+        else {
+            self.starting_since = None;
             return match asking {
                 Some(name) => Stage::Pairing(name.to_string()),
                 None => Stage::Waiting,
             };
         };
         self.another = false;
-        let back = self
+        self.code_failed = false;
+        self.live = self
             .live
-            .as_ref()
-            .is_some_and(|live| live.ipad == info.device_id && now - live.seen < SAME_VISIT);
-        if !back && !picture {
-            self.live = None;
-            return Stage::Starting(info.connected_at.elapsed() >= LATE);
+            .take()
+            .filter(|live| live.ipad == info.device_id && now - live.seen < SAME_VISIT);
+        if let Some(live) = &mut self.live {
+            live.seen = now;
         }
-        match &mut self.live {
-            Some(live) if back => live.seen = now,
-            live => {
-                *live = Some(Live {
-                    ipad: info.device_id,
-                    since: now,
-                    seen: now,
-                })
-            }
+        // A change of size or mode counts its pictures afresh, but the iPad
+        // is still there.
+        let shown = picture
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.connected_at == info.connected_at);
+        if !shown || !ready {
+            let since = *self.starting_since.get_or_insert(match &self.live {
+                Some(_) => now,
+                None => now - info.connected_at.elapsed().as_secs_f64(),
+            });
+            return Stage::Starting(now - since >= LATE);
         }
+        self.starting_since = None;
+        self.live
+            .get_or_insert(Live {
+                ipad: info.device_id,
+                connected_at: info.connected_at,
+                since: now,
+                seen: now,
+            })
+            .connected_at = info.connected_at;
         Stage::Live
     }
 
@@ -162,13 +197,19 @@ impl AnalyzerApp {
             .lock()
             .asking_for_code(Instant::now())
             .map(str::to_string);
-        let was_live = self.home.live.is_some();
+        let ready = self.screen_mode() != ScreenMode::Second
+            || *self.control.shared.vdd_status.lock() == VddStatus::Active
+            || self.second_screen_problem().is_some();
         let stage = self.home.stage(
-            client.info.as_ref().map(|info| (info, picture)),
+            client.info.as_ref().map(|info| Connected {
+                info,
+                picture,
+                ready,
+            }),
             asking.as_deref(),
             now,
         );
-        if let (Stage::Live, false, Some(info)) = (&stage, was_live, &client.info) {
+        if let Some(info) = &client.info {
             self.remember_ipad(info);
         }
 
@@ -186,7 +227,7 @@ impl AnalyzerApp {
             ui.spacing_mut().item_spacing.y = 0.0;
             match &stage {
                 Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
-                Stage::Pairing(name) => self.pairing(ui, name),
+                Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
                 Stage::Starting(late) => self.starting(ui, *late),
                 Stage::Live => {
                     if let Some(info) = &client.info {
@@ -239,22 +280,22 @@ impl AnalyzerApp {
         let mode = self.screen_mode();
         let failed = mode == ScreenMode::Second && self.second_screen_problem().is_some();
         let extended = mode == ScreenMode::Second && !failed;
-        let up = *shared.vdd_status.lock() == crate::control::VddStatus::Active;
         let expected = self.expected_ipad().cloned();
+        let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
+        let outline = expected.is_some() || disconnected;
         let blocked = way.filter(|way| !way.cable_only);
-        if *stage == Stage::Waiting && blocked.is_none() && expected.is_none() {
+        if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
         }
 
         let now = ui.input(|input| input.time);
         let arriving = *stage == Stage::Live && self.cable_arriving(snap, client, now);
         let shows = match stage {
-            Stage::Waiting if expected.is_some() => Shows::Outline,
+            Stage::Waiting if outline => Shows::Outline,
             Stage::Waiting if blocked.is_some() => Shows::Dark,
             Stage::Waiting => Shows::Code(self.home.qr.as_ref().map(|(_, code)| code)),
             Stage::Pairing(_) | Stage::Starting(_) => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
-            Stage::Live if extended && !up => Shows::Dark,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
                     let own = menu.sizes.first().map_or(1, |size| size.0);
@@ -269,7 +310,7 @@ impl AnalyzerApp {
             (Stage::Pairing(name), ..) => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
-            _ if blocked.is_some() => tr("Your iPad").to_string(),
+            _ if blocked.is_some() || disconnected => tr("Your iPad").to_string(),
             _ => tr("Your iPad goes here").to_string(),
         };
         let id = connected
@@ -299,6 +340,7 @@ impl AnalyzerApp {
             Stage::Pairing(_) => (tr("Waiting for the code"), ACCENT, Dot::Ready),
             Stage::Waiting => match way {
                 Some(way) => (way.status, WARNING, Dot::Idle),
+                None if disconnected => (tr("Disconnected"), TEXT_MUTED, Dot::Idle),
                 None if state != StreamState::Ready => (tr("Starting"), WARNING, Dot::Idle),
                 None => (tr("Ready for your iPad"), ACCENT, Dot::Ready),
             },
@@ -314,7 +356,7 @@ impl AnalyzerApp {
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
                 side: shared.desk.side(id),
-                movable: *stage == Stage::Live && extended && up,
+                movable: *stage == Stage::Live && extended,
                 live: *stage == Stage::Live,
                 status,
                 status_color,
@@ -373,8 +415,15 @@ impl AnalyzerApp {
 
     // ── Waiting ─────────────────────────────────────────────────────────────
 
+    /// The user disconnected the iPad here, and its cable is still in: it
+    /// comes back over it once they say so.
+    pub(super) fn disconnected(&self, snap: &StatsSnapshot) -> bool {
+        !self.home.another && snap.usb_service_reachable && self.control.shared.cables.left_alone()
+    }
+
     fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
         let blocked = way.is_some_and(|way| !way.cable_only);
+        let disconnected = self.disconnected(snap);
         if let Some(way) = way {
             ui.add_space(8.0);
             problem_card(ui, &way.title, &way.body, |ui| {
@@ -383,13 +432,23 @@ impl AnalyzerApp {
             ui.add_space(12.0);
         }
         let expected = self.expected_ipad().map(|known| known.name.clone());
-        if !blocked {
+        if disconnected && !blocked {
+            let device = expected.as_deref().unwrap_or(tr("Your iPad"));
+            headline(
+                ui,
+                &trf("{device} is disconnected", &[("device", device)]),
+                tr("It stays that way until you connect it again."),
+            );
+            if widgets::button(ui, Tone::Primary, None, tr("Connect again")).clicked() {
+                self.control.shared.cables.connect();
+            }
+        } else if !blocked {
             if way.is_none() {
                 let (title, body) = match &expected {
                     Some(name) => (
                         tr("Ready when you are").to_string(),
                         trf(
-                            "Open EternalMonitor on {device}. It connects by itself.",
+                            "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
                             &[("device", name)],
                         ),
                     ),
@@ -416,16 +475,18 @@ impl AnalyzerApp {
             if widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked() {
                 app.check_connection(snap);
             }
-            let Some(known) = app.last_ipad.clone() else {
-                return;
-            };
             if app.home.another {
-                let back = trf("Back to {device}", &[("device", &known.name)]);
-                if widgets::quiet_link(ui, &back).clicked() {
+                let back = app
+                    .last_ipad
+                    .as_ref()
+                    .map(|known| trf("Back to {device}", &[("device", &known.name)]));
+                if back.is_some_and(|back| widgets::quiet_link(ui, &back).clicked()) {
                     app.home.another = false;
                 }
-            } else if !blocked && widgets::quiet_link(ui, tr("Connect another iPad")).clicked() {
-                app.refresh_listen_addr();
+            } else if (disconnected || app.last_ipad.is_some())
+                && !blocked
+                && widgets::quiet_link(ui, tr("Connect another iPad")).clicked()
+            {
                 app.home.another = true;
             }
         });
@@ -436,12 +497,12 @@ impl AnalyzerApp {
         if std::env::var("ETERNAL_SIMULATE_PROBLEM").is_ok_and(|name| name == "windows-10") {
             return true;
         }
-        crate::capture::second_screen::windows_unsupported(&self.control.shared)
+        crate::capture::second_screen::on_windows_10(&self.control.shared)
     }
 
     // ── Connecting ──────────────────────────────────────────────────────────
 
-    fn pairing(&mut self, ui: &mut Ui, device: &str) {
+    fn pairing(&mut self, ui: &mut Ui, device: &str, cable_works: bool) {
         let (code, paused) = {
             let pairing = self.control.shared.pairing.lock();
             (
@@ -455,7 +516,7 @@ impl AnalyzerApp {
             if let Some(left) = paused {
                 widgets::wrapped(ui, tr("Too many wrong codes"), title);
                 ui.add_space(6.0);
-                widgets::wrapped(ui, &code_pairing_paused_text(left), muted);
+                widgets::wrapped(ui, &code_pairing_paused_text(left, cable_works), muted);
                 ui.add_space(14.0);
                 resume = widgets::button(ui, Tone::Primary, None, tr("Show a new code")).clicked();
             } else {
@@ -477,14 +538,20 @@ impl AnalyzerApp {
             }
             ui.add_space(8.0);
             not_mine = widgets::button(ui, Tone::Ghost, None, tr("That's not my iPad")).clicked();
+            if self.home.code_failed {
+                ui.add_space(6.0);
+                widgets::wrapped(ui, tr("There is no new code yet. Try again."), warning);
+            }
         });
         if resume {
-            self.resume_code_pairing();
+            self.home.code_failed = !self.resume_code_pairing();
         }
         if not_mine {
             // Whoever asked may have seen the code: the next one is new.
-            self.control.shared.session.lock().dismiss_asking();
-            self.new_pairing_code();
+            self.home.code_failed = !self.new_pairing_code();
+            if !self.home.code_failed {
+                self.control.shared.session.lock().dismiss_asking();
+            }
         }
     }
 
@@ -564,19 +631,19 @@ impl AnalyzerApp {
         let wait = ASK_AFTER - self.home.live_for(now);
         if self.ask_start_on_boot && wait <= 0.0 {
             self.start_on_boot_question(ui);
-            return;
-        }
-        if self.ask_start_on_boot {
+            ui.add_space(12.0);
+        } else if self.ask_start_on_boot {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
         }
-        self.everyday_controls(ui, mode);
+        let silent = silence(snap, self.stream_audio(mode)).is_some();
+        self.everyday_controls(ui, mode, silent);
         self.live_foot(ui, snap, client, mode, now);
     }
 
     fn mode_cards(&mut self, ui: &mut Ui, mode: ScreenMode, running: bool) {
         let second = if self.windows_10() {
-            tr("Hit or miss on Windows 10")
+            tr("Works on some Windows 10 PCs")
         } else {
             tr("More room for your windows")
         };
@@ -612,7 +679,7 @@ impl AnalyzerApp {
 
     /// Sound, turning and text size, on as many rows as they need in this
     /// language, and Disconnect across from them.
-    fn everyday_controls(&mut self, ui: &mut Ui, mode: ScreenMode) {
+    fn everyday_controls(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
         let disconnect = tr("Disconnect");
         let width = widgets::button_width(ui, None, disconnect);
         let mut leave = false;
@@ -621,7 +688,7 @@ impl AnalyzerApp {
             let room = ui.available_width() - width - 14.0;
             ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(room);
-                self.picture_and_sound(ui, mode);
+                self.picture_and_sound(ui, mode, silent);
             });
             leave = widgets::button(ui, Tone::Danger, None, disconnect).clicked();
         });
@@ -630,11 +697,14 @@ impl AnalyzerApp {
         }
     }
 
-    fn picture_and_sound(&mut self, ui: &mut Ui, mode: ScreenMode) {
+    /// The PC's sound is meant for the iPad.
+    fn stream_audio(&self, mode: ScreenMode) -> bool {
+        mode != ScreenMode::Tablet && self.control.shared.audio_enabled.load(Ordering::SeqCst)
+    }
+
+    fn picture_and_sound(&mut self, ui: &mut Ui, mode: ScreenMode, silent: bool) {
         let shared = self.control.shared.clone();
-        let sound = shared
-            .audio_enabled
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let sound = shared.audio_enabled.load(Ordering::SeqCst);
         let upright = self.settings_vdd_orientation == Orientation::Portrait;
         // Both belong to a second screen in the iPad's own shape.
         let shapes = mode == ScreenMode::Second
@@ -642,15 +712,13 @@ impl AnalyzerApp {
             && self.second_screen_problem().is_none();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-            let label = if sound {
-                tr("Sound on iPad")
-            } else {
-                tr("Sound on PC")
+            let (icon, label) = match (sound, silent) {
+                (true, true) => (Icon::Warning, tr("No sound on iPad")),
+                (true, false) => (Icon::Speaker, tr("Sound on iPad")),
+                (false, _) => (Icon::Speaker, tr("Sound on PC")),
             };
             let hears = mode != ScreenMode::Tablet;
-            if widgets::button_ex(ui, Tone::Secondary, Some(Icon::Speaker), label, hears, 0.0)
-                .clicked()
-            {
+            if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
                 self.set_stream_audio(!sound);
             }
             let label = if upright {
@@ -707,6 +775,11 @@ impl AnalyzerApp {
                     open_windows_page("ms-settings:display");
                 }
             });
+        } else if let Some(why) = silence(snap, self.stream_audio(mode)) {
+            self.foot(ui, |_, ui| {
+                foot_dot(ui, WARNING);
+                foot_text(ui, why);
+            });
         } else if unused {
             self.foot(ui, |app, ui| {
                 foot_dot(ui, WARNING);
@@ -737,6 +810,7 @@ impl AnalyzerApp {
 
     fn start_on_boot_question(&mut self, ui: &mut Ui) {
         let mut answer = None;
+        let refused = self.home.start_refused;
         raised_card(ui, "start-on-boot", |ui| {
             let yes = tr("Yes");
             let not_now = tr("Not now");
@@ -748,7 +822,16 @@ impl AnalyzerApp {
                 buttons,
                 |ui| {
                     widgets::wrapped(ui, tr("Open EternalMonitor when Windows starts?"), strong);
-                    widgets::wrapped(ui, tr("Next time, just open the app on your iPad."), muted);
+                    if refused {
+                        let why = tr(
+                            "Windows didn't allow it. You can try again now, or later in Settings.",
+                        );
+                        widgets::wrapped(ui, why, warning);
+                    } else {
+                        let then =
+                            tr("Then this PC is ready whenever you open the app on your iPad.");
+                        widgets::wrapped(ui, then, muted);
+                    }
                 },
                 |ui| {
                     if widgets::button(ui, Tone::Primary, None, yes).clicked() {
@@ -765,12 +848,13 @@ impl AnalyzerApp {
         }
     }
 
+    /// The question stays while Windows refuses.
     fn answer_start_on_boot(&mut self, yes: bool) {
-        self.ask_start_on_boot = false;
-        if yes {
-            self.set_start_on_boot(true);
+        self.home.start_refused = yes && !self.set_start_on_boot(true);
+        if !self.home.start_refused {
+            self.ask_start_on_boot = false;
+            self.persist_settings();
         }
-        self.persist_settings();
     }
 
     /// The second screen isn't there, so the iPad mirrors: one way to try
@@ -846,12 +930,42 @@ fn stage_id(stage: &Stage) -> u8 {
 }
 
 /// Why no code is shown, for how long, and what still works.
-pub(super) fn code_pairing_paused_text(left: Duration) -> String {
-    let minutes = left.as_secs().div_ceil(60).max(1);
-    trf(
-        "No code works for the next {minutes} min. The QR code and a cable still do.",
-        &[("minutes", &minutes.to_string())],
-    )
+pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> String {
+    let minutes = left.as_secs().div_ceil(60).max(1).to_string();
+    let minutes = [("minutes", minutes.as_str())];
+    if cable_works {
+        trf(
+            "No code works for the next {minutes} min. The QR code and a cable still do.",
+            &minutes,
+        )
+    } else {
+        trf(
+            "No code works for the next {minutes} min. The QR code still does.",
+            &minutes,
+        )
+    }
+}
+
+/// Why the iPad plays no sound though it should (`wanted`), if something
+/// keeps it from that.
+fn silence(snap: &StatsSnapshot, wanted: bool) -> Option<&'static str> {
+    if !wanted {
+        None
+    } else if snap.audio.status == crate::audio::DEVICE_IN_USE_STATUS {
+        Some(tr(
+            "Another app is using your speakers. The sound comes back when it lets go.",
+        ))
+    } else if snap.audio.error.is_some() {
+        Some(tr(
+            "The sound stopped working. Click its button twice to try again.",
+        ))
+    } else {
+        None
+    }
+}
+
+fn warning(text: String) -> RichText {
+    RichText::new(text).size(SMALL).color(WARNING)
 }
 
 fn title(text: String) -> RichText {
@@ -1050,6 +1164,17 @@ mod tests {
         }
     }
 
+    /// [`Home::stage`] for a connected iPad.
+    fn stage(home: &mut Home, info: &ClientInfo, picture: bool, ready: bool, now: f64) -> Stage {
+        let ipad = Connected {
+            info,
+            picture,
+            ready,
+        };
+        // Asking for the code no longer matters once it is in.
+        home.stage(Some(ipad), Some("Test iPad"), now)
+    }
+
     #[test]
     fn an_ipad_is_live_from_its_first_picture() {
         let mut home = Home::default();
@@ -1059,46 +1184,61 @@ mod tests {
             home.stage(None, Some("Test iPad"), 1.0),
             Stage::Pairing("Test iPad".into())
         );
-        let connected = |home: &mut Home, info, picture, now| {
-            // Asking for the code no longer matters once it is in.
-            home.stage(Some((info, picture)), Some("Test iPad"), now)
-        };
         assert_eq!(
-            connected(&mut home, &info, false, 2.0),
+            stage(&mut home, &info, false, true, 2.0),
             Stage::Starting(false)
         );
-        assert_eq!(connected(&mut home, &info, true, 3.0), Stage::Live);
-        // A mode change restarts the stream and its count of pictures.
-        assert_eq!(connected(&mut home, &info, false, 4.0), Stage::Live);
+        assert_eq!(stage(&mut home, &info, true, true, 3.0), Stage::Live);
+        // Another size restarts the stream and its count of pictures.
+        assert_eq!(stage(&mut home, &info, false, true, 4.0), Stage::Live);
         assert_eq!(home.live_for(4.0), 1.0);
         let slow = ClientInfo {
-            connected_at: Instant::now() - LATE,
+            connected_at: Instant::now() - Duration::from_secs_f64(LATE),
             ..ipad(9)
         };
         assert_eq!(
-            connected(&mut home, &slow, false, 5.0),
+            stage(&mut home, &slow, false, true, 5.0),
             Stage::Starting(true)
         );
     }
 
-    /// The cable takes over with a session of its own, and Wi-Fi that drops
-    /// for a moment comes back the same way.
+    /// A picture of the main screen is not the second screen, neither at the
+    /// start nor when the user changes to it later.
+    #[test]
+    fn an_ipad_is_no_second_screen_before_windows_has_one() {
+        let mut home = Home::default();
+        let info = ipad(7);
+        let mut at = |ready, now| stage(&mut home, &info, true, ready, now);
+        assert_eq!(at(false, 1.0), Stage::Starting(false));
+        assert_eq!(at(true, 2.0), Stage::Live);
+        // It takes its time from the click, however long the iPad is in.
+        assert_eq!(at(false, 100.0), Stage::Starting(false));
+        assert_eq!(at(false, 103.0), Stage::Starting(false));
+        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(true));
+        assert_eq!(at(true, 107.0), Stage::Live);
+        assert_eq!(at(false, 200.0), Stage::Starting(false));
+    }
+
+    /// The cable takes over with a connection of its own, and Wi-Fi that
+    /// drops for a moment comes back the same way.
     #[test]
     fn an_ipad_back_within_moments_goes_on_where_it_was() {
         let mut home = Home::default();
-        home.stage(Some((&ipad(7), true)), None, 10.0);
+        stage(&mut home, &ipad(7), true, true, 10.0);
         assert_eq!(home.stage(None, None, 11.0), Stage::Waiting);
-        assert_eq!(home.stage(Some((&ipad(7), false)), None, 12.0), Stage::Live);
+        // Nothing is claimed until its new picture, and the visit goes on.
+        let back = ipad(7);
+        assert_eq!(
+            stage(&mut home, &back, false, true, 12.0),
+            Stage::Starting(false)
+        );
+        assert_eq!(stage(&mut home, &back, true, true, 13.0), Stage::Live);
+        assert_eq!(home.live_for(13.0), 3.0);
         // Another iPad, or the same one much later, starts afresh.
-        assert_eq!(
-            home.stage(Some((&ipad(8), false)), None, 13.0),
-            Stage::Starting(false)
-        );
-        home.stage(Some((&ipad(7), true)), None, 14.0);
-        assert_eq!(
-            home.stage(Some((&ipad(7), false)), None, 60.0),
-            Stage::Starting(false)
-        );
+        assert_eq!(stage(&mut home, &ipad(8), true, true, 14.0), Stage::Live);
+        assert_eq!(home.live_for(14.0), 0.0);
+        stage(&mut home, &ipad(8), true, true, 60.0);
+        assert_eq!(home.live_for(60.0), 0.0);
     }
 
     #[test]
@@ -1109,7 +1249,7 @@ mod tests {
         };
         home.stage(None, None, 0.0);
         assert!(home.another);
-        home.stage(Some((&ipad(8), false)), None, 1.0);
+        stage(&mut home, &ipad(8), false, true, 1.0);
         assert!(!home.another);
     }
 

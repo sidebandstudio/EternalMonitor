@@ -128,19 +128,22 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
         &[allow.clone(), block(PUBLIC)],
         true,
     );
-    let (_, body) = firewall_notice(Some(&blocked), false).unwrap();
+    let (_, body) = firewall_notice(Some(&blocked), true).unwrap();
     assert!(body.contains("is blocking EternalMonitor"), "{body}");
     // This exe's own Block rule: "Fix it" removes it.
     assert!(firewall_fix_offered(Some(&blocked)));
     assert!(body.contains("A cable still works."), "{body}");
-    // Any connected iPad, over Wi-Fi or the cable, hides it.
-    assert_eq!(firewall_notice(Some(&blocked), true), None);
+    // Not while Apple Devices is closed or missing.
+    let (_, body) = firewall_notice(Some(&blocked), false).unwrap();
+    assert!(!body.contains("cable"), "{body}");
     // No reading, or the last read failed.
-    assert_eq!(firewall_notice(None, false), None);
+    assert_eq!(firewall_notice(None, true), None);
 
     let shields = report(&[profile(PUBLIC, true)], std::slice::from_ref(&allow), true);
-    let (_, body) = firewall_notice(Some(&shields), false).unwrap();
+    let (_, body) = firewall_notice(Some(&shields), true).unwrap();
     assert!(body.contains("all incoming connections"), "{body}");
+    let (_, body) = firewall_notice(Some(&shields), false).unwrap();
+    assert!(!body.contains("cable"), "{body}");
     // Only the user's switch turns that off: no button.
     assert!(!firewall_fix_offered(Some(&shields)));
     assert!(!firewall_fix_offered(None));
@@ -152,7 +155,7 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
     );
     // One thing at a time: the rule first, which has the button. The switch
     // is named once the rule is gone.
-    let (_, body) = firewall_notice(Some(&both), false).unwrap();
+    let (_, body) = firewall_notice(Some(&both), true).unwrap();
     assert!(body.contains("is blocking EternalMonitor"), "{body}");
     assert!(firewall_fix_offered(Some(&both)));
 
@@ -163,20 +166,20 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
         &[allow.clone(), Rule::unscoped("", false, PUBLIC)],
         true,
     );
-    assert_eq!(firewall_notice(Some(&everyone), false), None);
+    assert_eq!(firewall_notice(Some(&everyone), true), None);
     let mine_too = report(
         &[profile(PUBLIC, false)],
         &[block(PUBLIC), Rule::unscoped("", false, PUBLIC)],
         true,
     );
-    assert_eq!(firewall_notice(Some(&mine_too), false), None);
+    assert_eq!(firewall_notice(Some(&mine_too), true), None);
     // An Allow rule that asks for IPsec may let traffic past: not shown.
     let bypass = Rule {
         secure_flags: Some(2),
         ..allow.clone()
     };
     let maybe = report(&[profile(PUBLIC, false)], &[bypass, block(PUBLIC)], true);
-    assert_eq!(firewall_notice(Some(&maybe), false), None);
+    assert_eq!(firewall_notice(Some(&maybe), true), None);
 
     // Not certain for the network an iPad uses: logged, not shown.
     let one_of_two = report(
@@ -184,7 +187,7 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
         &[allow.clone(), block(PUBLIC)],
         true,
     );
-    assert_eq!(firewall_notice(Some(&one_of_two), false), None);
+    assert_eq!(firewall_notice(Some(&one_of_two), true), None);
     let scoped = Rule {
         remote_addresses: Some("LocalSubnet".into()),
         ..block(PUBLIC)
@@ -192,21 +195,21 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
     assert_eq!(
         firewall_notice(
             Some(&report(&[profile(PUBLIC, false)], &[scoped], true)),
-            false
+            true
         ),
         None
     );
     let no_lan = report(&[profile(PUBLIC, false)], &[block(PUBLIC)], false);
-    assert_eq!(firewall_notice(Some(&no_lan), false), None);
+    assert_eq!(firewall_notice(Some(&no_lan), true), None);
     assert_eq!(
         firewall_notice(
             Some(&report(&[profile(PUBLIC, false)], &[allow], true)),
-            false
+            true
         ),
         None
     );
     assert_eq!(
-        firewall_notice(Some(&report(&[profile(PUBLIC, false)], &[], true)), false),
+        firewall_notice(Some(&report(&[profile(PUBLIC, false)], &[], true)), true),
         None
     );
 }
@@ -1093,9 +1096,9 @@ fn a_lost_built_in_screen_from_before_the_restart_only_says_it_is_paused() {
 /// driver tasks stop responding or go missing, or the device names a
 /// problem) removes every "needs Windows 11" text at once: the notice is
 /// the one 0.3.4 gave that failure, and neither the home page's note,
-/// Settings nor the iPad says Windows 11. Until then all four do.
+/// Settings nor the iPad says Windows 10. Until then all four do.
 #[test]
-fn a_cause_found_after_a_windows_10_failure_removes_every_windows_11_text() {
+fn a_cause_found_after_a_windows_10_failure_removes_every_windows_10_text() {
     use super::notices::WINDOWS_10_NOTE;
     use super::page_settings::display_description;
     use crate::capture::second_screen::{
@@ -1129,29 +1132,30 @@ fn a_cause_found_after_a_windows_10_failure_removes_every_windows_11_text() {
             };
             let (notice, settings, ipad) = texts(VddTaskHealth::Ok, None);
             assert!(notice.body.starts_with(WINDOWS_10_NOTE), "{case}");
-            assert!(settings.contains("needs Windows 11"), "{case}");
+            assert!(settings.contains("Windows 10"), "{case}");
             assert!(ipad, "{case}");
 
             *shared.vdd_problem.lock() = problem;
             set_task_health(&shared, health);
             let (notice, settings, ipad) = texts(health, problem);
-            assert!(!notice.body.contains("Windows 11"), "{case}");
+            assert!(!notice.body.contains("Windows 10"), "{case}");
             assert_eq!(
                 Some(notice),
                 second_screen_notice(status, health, problem, Some(reason)),
                 "{case}"
             );
-            assert!(!settings.contains("Windows 11"), "{case}");
+            assert!(!settings.contains("Windows 10"), "{case}");
             assert!(!ipad, "{case}");
         }
     }
 }
 
 /// On Windows 10 without the driver Second screen isn't tried: the notice
-/// and Settings say it needs Windows 11, with no Try again. After a start
-/// that failed with the driver, the notice says the same with Try again.
+/// and Settings say it works on some of these PCs, with no Try again. After
+/// a start that failed with the driver, the notice says the same with Try
+/// again.
 #[test]
-fn windows_10_says_second_screen_needs_windows_11() {
+fn windows_10_says_second_screen_works_on_some_pcs() {
     use super::notices::{add_later_retry, WINDOWS_10_NOTE};
     use super::page_settings::display_description;
     use crate::control::VddStatus;
@@ -1168,16 +1172,14 @@ fn windows_10_says_second_screen_needs_windows_11() {
             assert_eq!(notice.body, before);
         }
     }
-    assert!(WINDOWS_10_NOTE.contains("needs Windows 11"));
+    assert!(WINDOWS_10_NOTE.contains("works on some Windows 10 PCs"));
     // A start that failed on Windows 10 with the driver: the same words,
     // with Try again, and that it tries again by itself after a saved one.
     let failed = Some(crate::capture::second_screen::WINDOWS_10_FAILED);
     for status in [VddStatus::Failed, VddStatus::TaskFailed] {
         let mut notice = second_screen_notice(status, VddTaskHealth::Ok, None, failed).unwrap();
-        assert_eq!(
-            notice.body,
-            format!("{WINDOWS_10_NOTE} Mirror works as usual.")
-        );
+        assert!(notice.body.starts_with(WINDOWS_10_NOTE), "{}", notice.body);
+        assert!(notice.body.contains("Write to us"), "{}", notice.body);
         assert!(notice.retry && !notice.installer);
         add_later_retry(&mut notice, true);
         assert!(notice.body.ends_with("tries again by itself later."));
@@ -1213,13 +1215,13 @@ fn windows_10_says_second_screen_needs_windows_11() {
                 second_screen_notice(status, health, problem, Some(reason)),
                 "{status:?} {health:?} {problem:?}"
             );
-            assert!(!notice.unwrap().body.contains("Windows 11"));
+            assert!(!notice.unwrap().body.contains("Windows 10"));
         }
     }
 
-    assert!(display_description(true).contains("Second screen needs Windows 11"));
+    assert!(display_description(true).contains("works on some Windows 10 PCs"));
 
-    // Windows 11 reads as before.
+    // Nothing of it on Windows 11.
     assert!(!display_description(false).contains("Windows"));
     let attach = second_screen_notice(
         VddStatus::Failed,
@@ -1228,7 +1230,7 @@ fn windows_10_says_second_screen_needs_windows_11() {
         Some("attach_timeout"),
     )
     .unwrap();
-    assert!(!attach.body.contains("Windows 11") && attach.retry);
+    assert!(!attach.body.contains("Windows 10") && attach.retry);
 }
 
 /// A second screen failure remembered for this PC is tried again later by

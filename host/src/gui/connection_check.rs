@@ -168,6 +168,37 @@ fn replacement(
     Some(detect(port)).filter(|next| next != previous)
 }
 
+/// Work the shown address out again on a thread of its own: the network may
+/// come up, or be another one, after the stream started.
+pub(super) fn refresh_address(shared: &crate::control::SharedControl) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static READING: AtomicBool = AtomicBool::new(false);
+    // The transport follows a chosen network by itself.
+    if *shared.listen_on.lock() != ListenOn::All || READING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let shared = shared.clone();
+    let spawned = std::thread::Builder::new()
+        .name("address-read".into())
+        .spawn(move || {
+            let previous = super::PIPELINE_STATS.lock().listen_addr.clone();
+            let updated = crate::network::listed()
+                .and_then(|adapters| replacement(&adapters, &previous, super::detect_local_ip));
+            if let Some(address) = updated {
+                let mut readings = Readings {
+                    address_update: Some((previous, address)),
+                    ..Default::default()
+                };
+                let choice = shared.listen_on.lock().clone();
+                readings.apply_address(&choice, &mut super::PIPELINE_STATS.lock().listen_addr);
+            }
+            READING.store(false, Ordering::SeqCst);
+        });
+    if spawned.is_err() {
+        READING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// How the connected iPad reaches this PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Link {
@@ -375,7 +406,10 @@ fn display(
         return row(Good, "Windows is using the virtual display.");
     }
     if unsupported {
-        return row(Waiting, "Use Mirror on this version of Windows.");
+        return row(
+            Waiting,
+            "Second screen works on some Windows 10 PCs, but not on this one. Use Mirror.",
+        );
     }
     if status == Attaching {
         return row(Checking, "Windows is starting the display…");
@@ -488,9 +522,14 @@ fn in_the_way(
     let network = network(stream, true, Some(online), false, false);
     let firewall = firewall_row(report, false, Link::None);
     let cable = cable(false, false, cabled > 0, reachable, installed);
-    let row = [network, firewall, cable]
-        .into_iter()
-        .find(|row| row.state == State::Attention)?;
+    let wrong = |row: &Row| row.state == State::Attention;
+    // Without the stream nothing works. Then the cable, when the user has
+    // plugged one in.
+    let row = if matches!(network.action, Action::Start | Action::Retry) {
+        network
+    } else {
+        [cable, network, firewall].into_iter().find(wrong)?
+    };
     let way = |status, (title, body): (&str, &str)| InTheWay {
         status,
         title: title.into(),
@@ -515,14 +554,19 @@ fn in_the_way(
             tr("No network"),
             (
                 tr("This PC isn't on a network"),
-                tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable."),
+                if cabled > 0 {
+                    tr("Your cable works without one: open EternalMonitor on your iPad.")
+                } else {
+                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable.")
+                },
             ),
         ),
-        Action::Firewall(_) | Action::Security => {
-            way(tr("Can't reach your iPad"), firewall_notice(report, false)?)
-        }
+        Action::Firewall(_) | Action::Security => way(
+            tr("Can't reach your iPad"),
+            firewall_notice(report, reachable)?,
+        ),
         Action::Apple(installed) => InTheWay {
-            cable_only: true,
+            cable_only: !wrong(&network) && !wrong(&firewall),
             ..way(
                 tr("The cable isn't ready"),
                 usb_cable_notice(reachable, cabled, installed, false)?,
@@ -554,7 +598,7 @@ impl AnalyzerApp {
         if client.peer.is_some() {
             return None;
         }
-        in_the_way(
+        let way = in_the_way(
             StreamState::of(snap, client),
             snap.online(),
             crate::startup::port::held()
@@ -566,7 +610,11 @@ impl AnalyzerApp {
                 snap.usb_cabled_devices,
                 snap.apple_devices_installed,
             ),
-        )
+        );
+        // One click brings a disconnected iPad back over its cable.
+        way.filter(|way| {
+            matches!(way.action, Action::Start | Action::Retry) || !self.disconnected(snap)
+        })
     }
 
     pub(super) fn check_connection(&mut self, snap: &StatsSnapshot) {
@@ -999,11 +1047,19 @@ mod tests {
             (Action::Apple(false), true)
         );
         assert_eq!(ready(true, (false, 0, false)), None, "nothing plugged in");
-        // One thing at a time, what stops Wi-Fi too first.
+        // One thing at a time: the cable the user has plugged in first, and
+        // then nothing says that Wi-Fi works meanwhile.
+        let cable = ready(false, (false, 1, true)).unwrap();
         assert_eq!(
-            ready(false, (false, 1, true)).unwrap().action,
-            Action::Network
+            (cable.action, cable.cable_only),
+            (Action::Apple(true), false)
         );
+        let off = in_the_way(StreamState::Off, true, None, None, (false, 1, true)).unwrap();
+        assert_eq!(off.action, Action::Start);
+        // Nobody is told to plug in a cable that is in and works.
+        let plugged = ready(false, (true, 1, true)).unwrap();
+        assert_eq!(plugged.action, Action::Network);
+        assert_ne!(plugged.body, ready(false, fine).unwrap().body);
         // The port is named once something certainly holds it.
         let waiting = |port| in_the_way(StreamState::WaitingForPort, true, port, None, fine);
         assert_eq!(waiting(None), None);

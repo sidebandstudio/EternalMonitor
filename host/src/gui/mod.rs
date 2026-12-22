@@ -294,6 +294,10 @@ struct History {
     last_sample: Option<Instant>,
 }
 
+/// This PC's address is worked out again this often while no iPad is
+/// connected, in the window's own seconds.
+const READ_ADDRESS_EVERY: f64 = 3.0;
+
 /// The window as it first opens.
 const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
 /// Pages grow with the window up to this.
@@ -367,6 +371,7 @@ pub struct AnalyzerApp {
     /// Last settings error worth showing (the autostart registry write or a
     /// pairing reset).
     settings_error: Option<String>,
+    address_read: Option<f64>,
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
     ask_start_on_boot: bool,
@@ -582,6 +587,7 @@ impl AnalyzerApp {
             settings_bitrate_mbps: bitrate_mbps,
             settings_fps_target: fps_target,
             settings_error: None,
+            address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
@@ -963,14 +969,19 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn set_start_on_boot(&mut self, enabled: bool) {
+    /// False when Windows refused.
+    fn set_start_on_boot(&mut self, enabled: bool) -> bool {
         match set_startup_registry(enabled) {
             Ok(()) => {
                 self.settings_start_on_boot = enabled;
                 self.settings_error = None;
                 self.persist_settings();
+                true
             }
-            Err(error) => self.settings_error = Some(error),
+            Err(error) => {
+                self.settings_error = Some(error);
+                false
+            }
         }
     }
 
@@ -1023,18 +1034,23 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn new_pairing_code(&mut self) {
+    /// False when there is no new code.
+    fn new_pairing_code(&mut self) -> bool {
         let result = self.control.shared.pairing.lock().rotate_code();
-        if let Err(error) = result {
-            self.settings_error = Some(format!("Could not create a pairing code: {error}"));
-        }
+        self.code_made(result)
     }
 
-    fn resume_code_pairing(&mut self) {
+    /// False when there is no new code.
+    fn resume_code_pairing(&mut self) -> bool {
         let result = self.control.shared.pairing.lock().resume_code_pairing();
-        if let Err(error) = result {
+        self.code_made(result)
+    }
+
+    fn code_made(&mut self, result: Result<(), getrandom::Error>) -> bool {
+        if let Err(error) = &result {
             self.settings_error = Some(format!("Could not create a pairing code: {error}"));
         }
+        result.is_ok()
     }
 
     fn forget_all_ipads(&mut self) {
@@ -1338,6 +1354,16 @@ impl eframe::App for AnalyzerApp {
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             // Changed in Windows' settings meanwhile, perhaps.
             widgets::set_reduced_motion(&ctx, reduced_motion());
+        }
+
+        let time = ctx.input(|i| i.time);
+        if client.peer.is_none()
+            && self
+                .address_read
+                .is_none_or(|read| time - read >= READ_ADDRESS_EVERY)
+        {
+            self.address_read = Some(time);
+            connection_check::refresh_address(&self.control.shared);
         }
 
         self.draw_bar(ui, &snap);
@@ -1911,6 +1937,11 @@ fn value_or_unknown(value: &str) -> &str {
 }
 
 pub fn detect_local_ip(listen_port: u16) -> String {
+    #[cfg(debug_assertions)]
+    if let Some(ip) = crate::network::test_address() {
+        let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
+        return format!("{ip}:{listen_port}");
+    }
     // Primary: ask the OS which local interface would route toward a public address. This is the
     // happy path on any machine with a normal default route.
     if let Ok(addr) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {

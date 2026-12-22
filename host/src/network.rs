@@ -642,7 +642,17 @@ pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
     HOME.clear();
 }
 
-fn listed() -> Option<Vec<Adapter>> {
+/// Debug builds only: the address of the first network the test's adapters
+/// lead to, if a test set any.
+#[cfg(debug_assertions)]
+pub(crate) fn test_address() -> Option<Option<Ipv4Addr>> {
+    let adapters = TEST_ADAPTERS.lock();
+    let mut networks = adapters.as_ref()?.iter().filter(|a| a.up && a.gateway);
+    Some(networks.find_map(|adapter| adapter.ipv4.first().copied()))
+}
+
+/// The PC's network adapters. `None` when Windows can't say.
+pub(crate) fn listed() -> Option<Vec<Adapter>> {
     #[cfg(debug_assertions)]
     if let Some(adapters) = TEST_ADAPTERS.lock().clone() {
         return Some(adapters);

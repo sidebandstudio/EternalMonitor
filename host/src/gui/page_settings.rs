@@ -391,7 +391,7 @@ impl AnalyzerApp {
             widgets::divider(ui);
             let text = match (required, paused) {
                 (false, _) => tr("Not needed while pairing is off.").to_string(),
-                (true, Some(left)) => code_pairing_paused_text(left),
+                (true, Some(left)) => code_pairing_paused_text(left, snap.usb_service_reachable),
                 (true, None) => tr("A new iPad on Wi-Fi types it once.").to_string(),
             };
             widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
@@ -519,10 +519,10 @@ pub(super) fn env_or(env: Option<&str>, description: &str) -> String {
 /// driver reads the modes when the second screen starts, and restarting
 /// the stream keeps the second screen that is already there.
 /// What the display choice does, and on Windows 10 that Second screen
-/// can't run there.
+/// didn't start there.
 pub(super) fn display_description(windows_10: bool) -> &'static str {
     if windows_10 {
-        "Mirror shows your main screen. You can also mirror one particular monitor. Second screen needs Windows 11, so on this PC the iPad shows your main screen instead."
+        "Mirror shows your main screen. You can also mirror one particular monitor. Second screen works on some Windows 10 PCs. It didn't start on this one, so the iPad shows your main screen instead."
     } else {
         "Mirror shows your main screen. Second screen adds the iPad as an extra screen while it is connected. You can also mirror one particular monitor."
     }

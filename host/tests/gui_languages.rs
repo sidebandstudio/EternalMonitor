@@ -193,6 +193,8 @@ fn paused_code_and_pairing_off_in_long_languages(
     let warning = "Pairing is off, so any iPad on your network can connect, and use this PC's mouse and keyboard, without a code. Turn it on unless every device on this network is yours.";
     let size = egui::vec2(820.0, 900.0);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    // The longer text: Windows can reach an iPad on a cable.
+    PIPELINE_STATS.lock().usb_service_reachable = true;
     for code in ["fr", "ar"] {
         save_language(Some(code));
         pause_code_pairing(shared);
@@ -232,6 +234,7 @@ fn paused_code_and_pairing_off_in_long_languages(
         click(&mut h, Role::CheckBox, "Require pairing");
         assert!(shared.pairing.lock().required, "{code}");
     }
+    PIPELINE_STATS.lock().usb_service_reachable = false;
 }
 
 /// The home page at its smallest in every language, waiting, asking for the
@@ -270,7 +273,14 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         eternal_host::capture::second_screen::set_test_second_screen(shared);
         let mut h = harness(shared, SMALLEST);
         state("connected", &mut h, "Text size");
+        shared.cables.plug_in_for_test(7);
         click(&mut h, Role::Button, "Disconnect");
+        PIPELINE_STATS.lock().usb_service_reachable = true;
+        h.run_steps(6);
+        assert!(h.query(id("Connect again")).is_some(), "{code}");
+        nothing_is_covered(&h, &format!("{code}, disconnected"));
+        shared.cables.connect();
+        PIPELINE_STATS.lock().usb_service_reachable = false;
         *shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
     }
 }

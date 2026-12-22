@@ -255,6 +255,10 @@ fn home_from_the_code_to_the_picture_and_back() {
     let pc = Pc::new();
     let mut results = SnapshotResults::new();
     a_new_ipad_goes_from_the_code_to_the_second_screen(&pc, &mut results);
+    a_disconnected_ipad_waits_for_its_button(&pc, &mut results);
+    the_ipad_that_takes_over_is_remembered(&pc, &mut results);
+    silence_is_named_on_its_button(&pc, &mut results);
+    the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
     what_is_in_the_way_has_one_button(&pc, &mut results);
@@ -295,8 +299,14 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
     assert!(shows(&home, "Adding your second screen"));
     assert!(!shows(&home, "Cancel"));
 
-    // The picture first, then the one question, and only once.
+    // The main screen's picture isn't the second screen: nothing to drag
+    // before Windows has it.
     picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
+
+    // The picture first, then the one question, and only once.
     eternal_host::capture::second_screen::set_test_second_screen(&shared);
     home.run_steps(2);
     assert!(shows(&home, "Test iPad is your second screen"));
@@ -304,7 +314,14 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
     home.run_steps(6);
     assert!(shows(&home, START_QUESTION));
     assert!(pc.saved().ask_start_on_boot);
+    // The way out stays while it is open.
+    home.get_by_role_and_label(Role::Button, "Disconnect");
     snapshot(&mut home, "home-question");
+    // Windows refuses (always, outside Windows): it says so right there.
+    press(&mut home, "Yes");
+    home.get_by_label_contains("Windows didn't allow it.");
+    assert!(shows(&home, START_QUESTION));
+    assert!(pc.saved().ask_start_on_boot);
     press(&mut home, "Not now");
     assert!(!shows(&home, START_QUESTION));
     assert!(!pc.saved().ask_start_on_boot);
@@ -328,6 +345,154 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
     assert!(shows(&home, "Adding your second screen"));
     press(&mut home, "Cancel");
     assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+
+    // So does a change of mode later on, from when the user clicked.
+    let shared = self::shared();
+    connect(&shared, wifi(), Duration::from_secs(600));
+    picture(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPad is your second screen"));
+    home.get_by_label("Mirror").click();
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPad shows this screen"));
+    *shared.vdd_status.lock() = VddStatus::Inactive;
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert!(shows(&home, "Adding your second screen"));
+    assert!(!shows(&home, "Cancel"));
+    home.run_steps(24);
+    assert!(shows(&home, "Cancel"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad is on a cable, and the user disconnects it here. The PC calls it
+/// again only once they say so.
+fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    shared.cables.plug_in_for_test(7);
+    live(&shared, cable());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Disconnect");
+    assert!(!shared.client_connected());
+    assert!(shared.cables.left_alone());
+    assert!(shows(&home, "Test iPad is disconnected"));
+    snapshot(&mut home, "home-disconnected");
+
+    // Another iPad can connect meanwhile.
+    press(&mut home, "Connect another iPad");
+    home.get_by_role_and_label(Role::Image, "QR code");
+    press(&mut home, "Back to Test iPad");
+
+    // No network, and the button still works: nothing is in its way.
+    let address = std::mem::replace(
+        &mut PIPELINE_STATS.lock().listen_addr,
+        "unknown:9876".into(),
+    );
+    home.run_steps(4);
+    assert!(!shows(&home, "This PC isn't on a network"));
+    PIPELINE_STATS.lock().listen_addr = address;
+
+    press(&mut home, "Connect again");
+    assert!(!shared.cables.left_alone());
+    assert!(shows(&home, "Ready when you are"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad that connects last is the one to wait for, also when it takes
+/// over while the window shows the first one.
+fn the_ipad_that_takes_over_is_remembered(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(known_ipad(second_screen()));
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    shared.disconnect_ipad();
+    let ControlMessage::Hello2(first) = hello(13, TOKEN) else {
+        unreachable!()
+    };
+    let second = ControlMessage::Hello2(Hello2 {
+        device_name: "Second iPad".into(),
+        device_id: 8,
+        ..first
+    });
+    let actions =
+        shared
+            .session
+            .lock()
+            .handle_control(wifi(), 0, second, &Fixture(&shared), Instant::now());
+    assert!(actions.new_target.is_some());
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Second iPad is your second screen"));
+    assert_eq!(pc.saved().last_ipad.map(|ipad| ipad.id), Some(8));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Sound that doesn't work says so where it is switched.
+fn silence_is_named_on_its_button(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    home.get_by_role_and_label(Role::Button, "Sound on iPad");
+    PIPELINE_STATS.lock().audio.error = Some("no device".into());
+    home.run_steps(4);
+    snapshot(&mut home, "home-no-sound");
+    home.get_by_label_contains("The sound stopped working.");
+    // Off, there is nothing to miss.
+    press(&mut home, "No sound on iPad");
+    home.get_by_role_and_label(Role::Button, "Sound on PC");
+    assert!(home
+        .query_by_label_contains("The sound stopped working.")
+        .is_none());
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The app often starts before Wi-Fi is up, and a laptop changes networks.
+fn the_network_comes_back(pc: &Pc, results: &mut SnapshotResults) {
+    use eternal_host::network::{set_test_adapters, Adapter, Kind};
+    pc.afresh();
+    let network = |ip: &str| {
+        Some(vec![Adapter {
+            name: "Wi-Fi".into(),
+            kind: Kind::Wifi,
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.parse().unwrap()],
+        }])
+    };
+    set_test_adapters(Some(Vec::new()));
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    // Four seconds of the window's time, and a moment for the reading.
+    let settle = |home: &mut Harness<'_, AnalyzerApp>| {
+        for _ in 0..16 {
+            home.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let code = |home: &Harness<'_, AnalyzerApp>| {
+        home.query_by_role_and_label(Role::Image, "QR code")
+            .is_some()
+    };
+    settle(&mut home);
+    assert!(shows(&home, "This PC isn't on a network"));
+    assert!(!code(&home));
+    for ip in ["192.0.2.10", "192.0.2.20"] {
+        set_test_adapters(network(ip));
+        settle(&mut home);
+        assert_eq!(PIPELINE_STATS.lock().listen_addr, format!("{ip}:9876"));
+        assert!(!shows(&home, "This PC isn't on a network"));
+        assert!(code(&home));
+    }
+    set_test_adapters(None);
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -569,7 +734,7 @@ fn a_second_screen_that_failed_mirrors_and_says_so(pc: &Pc, results: &mut Snapsh
     let second = home.get_by_label("Second screen").accesskit_node();
     assert_eq!(
         second.description().as_deref(),
-        Some("Hit or miss on Windows 10")
+        Some("Works on some Windows 10 PCs")
     );
     snapshot(&mut home, "home-windows-10");
     press(&mut home, "Write to us, we'll help");
@@ -609,7 +774,6 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
     assert!(!code(&home));
     snapshot(&mut home, "home-back");
     press(&mut home, "Connect another iPad");
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
     assert!(code(&home));
     press(&mut home, "Back to Test iPad");
     assert!(!code(&home));

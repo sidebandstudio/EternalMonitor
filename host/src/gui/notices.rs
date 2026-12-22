@@ -452,7 +452,9 @@ pub(super) fn nvidia_driver_notice(
 }
 /// Why Second screen mirrors on Windows 10.
 pub(super) const WINDOWS_10_NOTE: &str =
-    "Second screen needs Windows 11, so the iPad shows your main screen instead.";
+    "Second screen works on some Windows 10 PCs. It didn't start on this one, so the iPad shows your main screen instead.";
+/// What works meanwhile, and whom to ask.
+const WINDOWS_10_HELP: &str = "Mirror works as usual. Write to us, and we'll help.";
 pub(super) const INSTALLER_URL: &str = "https://eternalmonitor.dev/download.html";
 
 /// Debug builds only, for screenshots: `ETERNAL_SIMULATE_PROBLEM` names one
@@ -541,7 +543,7 @@ pub(super) fn second_screen_notice(
         // Nothing was tried, and trying again can't help.
         (Failed | TaskFailed, _, _) if failure == Some(crate::capture::second_screen::WINDOWS_10) => {
             notice(
-                &format!("{WINDOWS_10_NOTE} Mirror works as usual."),
+                &format!("{WINDOWS_10_NOTE} {WINDOWS_10_HELP}"),
                 false,
                 false,
             )
@@ -553,7 +555,7 @@ pub(super) fn second_screen_notice(
                 && crate::capture::second_screen::no_specific_cause(problem, health) =>
         {
             notice(
-                &format!("{WINDOWS_10_NOTE} Mirror works as usual."),
+                &format!("{WINDOWS_10_NOTE} {WINDOWS_10_HELP}"),
                 true,
                 false,
             )
@@ -884,22 +886,23 @@ pub(super) fn firewall_fix_failure(
 
 /// What to say while Windows Firewall keeps iPads out: only for a block
 /// certain on the network an iPad would use that Setup or one switch removes
-/// (see [`crate::firewall::Report::certain_block`]), and never while an iPad
-/// is connected, over Wi-Fi or the cable.
+/// (see [`crate::firewall::Report::certain_block`]). `cable_works`: Windows
+/// can reach an iPad on a cable.
 pub(super) fn firewall_notice(
     report: Option<&crate::firewall::Report>,
-    session_active: bool,
+    cable_works: bool,
 ) -> Option<(&'static str, &'static str)> {
     use crate::firewall::CertainBlock;
-    if session_active {
-        return None;
-    }
-    let body = match report?.certain_block()? {
-        CertainBlock::Rule { .. } => {
+    let body = match (report?.certain_block()?, cable_works) {
+        (CertainBlock::Rule { .. }, true) => {
             tr("Windows Firewall is blocking EternalMonitor. A cable still works.")
         }
-        CertainBlock::AllIncoming(_) => tr(
+        (CertainBlock::Rule { .. }, false) => tr("Windows Firewall is blocking EternalMonitor."),
+        (CertainBlock::AllIncoming(_), true) => tr(
             "Windows blocks all incoming connections. Turn that off under Firewall & network protection, or use a cable.",
+        ),
+        (CertainBlock::AllIncoming(_), false) => tr(
+            "Windows blocks all incoming connections. Turn that off under Firewall & network protection.",
         ),
     };
     Some((tr("Your iPad can't reach this PC"), body))
