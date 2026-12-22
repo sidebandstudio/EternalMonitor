@@ -17,10 +17,11 @@
 //!   `SessionRefused` goes out with its tombstone); otherwise the session
 //!   commits at once and [`Session`] starts streaming to it with an IDR. What
 //!   the old session held is let go first, and only the streaming session's
-//!   records reach [`Session`], so no late event of another can land. The timestamp and any Finalize are then written,
-//!   and only after that does the `SessionConfirmAck` go out. The timestamp
-//!   is used in memory at once, so a replayed message 1 is stale before the
-//!   write lands (§4.4, "persist after cutover").
+//!   records reach [`Session`], so no late event of another can land. The
+//!   timestamp and any Finalize are then written, and only after that does
+//!   the `SessionConfirmAck` go out. The timestamp is used in memory at once,
+//!   so a replayed message 1 is stale before the write lands (§4.4, "persist
+//!   after cutover").
 //! - **Application records.** A record's inner type below 0x40 is a v2
 //!   control message with its v2 body: it's rebuilt and handed to
 //!   [`Session`], with the record counter as its `msg_seq`. Everything
