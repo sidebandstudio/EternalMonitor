@@ -206,16 +206,20 @@ struct ControlPanel: View, Equatable {
 
     private var textRow: some View {
         let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 16))
+        // While the second screen comes, its size isn't known yet.
+        let changing = screen.isChanging(.text) || (comes && screen.text == nil)
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("Text size")).font(.app(15, .medium, relativeTo: .subheadline))
-                // While the second screen comes, its size isn't known yet.
-                Text(screen.isChanging(.text) || (comes && screen.text == nil) ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
+                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("display.text")
+            // The chosen size says the same.
+            .accessibilityHidden(screen.text != nil)
             if !narrow { Spacer(minLength: 0) }
             HStack(spacing: 0) {
                 // From small to large in every language.
@@ -231,7 +235,7 @@ struct ControlPanel: View, Equatable {
                     }
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .text(size)))
                     .accessibilityLabel(L("Text size"))
-                    .accessibilityValue(size.words)
+                    .accessibilityValue(chosen && changing ? L("Changing…") : size.words)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     .accessibilityIdentifier("display.text.\(size.rawValue)")
                     .panelItem(.text(size), frames)
@@ -329,7 +333,9 @@ struct ControlPanel: View, Equatable {
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 4)
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("display.side")
+                // The chosen side says the same. Between monitors none is.
+                .accessibilityHidden(screen.side != .between)
             if let failure = facts.failure { note(failure.sentence, "exclamationmark.triangle", Theme.warning) }
             done
         }
@@ -356,6 +362,7 @@ struct ControlPanel: View, Equatable {
         .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .side(side)))
         .disabled(!screen.can(.side))
         .accessibilityLabel(side.words)
+        .accessibilityValue(chosen && screen.isChanging(.side) ? L("Changing…") : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("display.side.\(side.rawValue)")
         .panelItem(.side(side), frames)
@@ -433,6 +440,7 @@ extension ScreenControls.Side {
         case .right: L("Right of PC")
         case .above: L("Above PC")
         case .below: L("Below PC")
+        case .between: L("Between your monitors")
         }
     }
 }

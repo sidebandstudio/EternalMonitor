@@ -28,7 +28,7 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
     FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
     MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, TEXT_BIGGER, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 /// The window as it first opens, and the smallest it gets.
@@ -624,15 +624,24 @@ fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults)
     snapshot(&mut home, "home-two-screens");
     results.extend_harness(&mut home);
 
-    // Windows put the iPad between the two. It is drawn above them, the side
-    // it is nearest to, and moving it there is a move too.
+    // Windows put the iPad between the two. It is drawn there, on no side,
+    // and every side is a move, also the one it is nearest to.
     let shared = self::shared();
     let mut ipad = pc_screen(1920, 1210, 834);
     ipad.ipad = true;
     let split = vec![pc_screen(0, 1920, 1080), ipad, pc_screen(3130, 2560, 1440)];
     shared.desk.seen(0, split.clone(), Some(7));
     live(&shared, wifi());
+    for (size, name) in [(SMALLEST, "home-between-small"), (OPENS, "home-between")] {
+        let (mut home, _commands) = window(&shared, size, 1.0);
+        snapshot(&mut home, name);
+        results.extend_harness(&mut home);
+    }
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let ipad = home.get_by_role_and_label(Role::Slider, SIDE);
+    assert_eq!(ipad.value().as_deref(), Some("Between your monitors"));
+    home.get_by_label_contains("It's between your monitors.");
+    assert_eq!(Tapper::new(&shared).hears().side, SIDE_BETWEEN);
     assert_eq!(shared.desk.side(7), Side::Above);
     home.get_by_role_and_label(Role::Slider, SIDE).focus();
     home.run_steps(1);
@@ -641,6 +650,30 @@ fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults)
     // A read from before the move doesn't count any more.
     shared.desk.seen(0, Vec::new(), None);
     assert_eq!(shared.desk.screens(), split, "the move was asked for");
+    let ipad = home.get_by_role_and_label(Role::Slider, SIDE);
+    assert_eq!(ipad.value().as_deref(), Some("Above your PC"));
+    home.get_by_label_contains("Then move windows across that edge.");
+    results.extend_harness(&mut home);
+
+    // One above the other, with a third beside them.
+    let shared = self::shared();
+    let below = |mut screen: Screen, top| {
+        screen.top = top;
+        screen
+    };
+    let mut ipad = pc_screen(1, 1210, 834);
+    ipad.ipad = true;
+    let stack = vec![
+        pc_screen(0, 1920, 1080),
+        below(ipad, 1080),
+        below(pc_screen(2, 2560, 1440), 1914),
+        below(pc_screen(-1440, 1440, 2560), 300),
+    ];
+    shared.desk.seen(0, stack, Some(7));
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    snapshot(&mut home, "home-between-stack");
+    results.extend_harness(&mut home);
 }
 
 fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {

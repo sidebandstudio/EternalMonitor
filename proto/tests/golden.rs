@@ -959,8 +959,8 @@ fn screen_control_numbers_are_stable() {
     );
     assert_eq!([MODE_SECOND_SCREEN, MODE_MIRROR, MODE_TABLET], [1, 2, 3]);
     assert_eq!(
-        [SIDE_LEFT, SIDE_RIGHT, SIDE_ABOVE, SIDE_BELOW],
-        [1, 2, 3, 4]
+        [SIDE_LEFT, SIDE_RIGHT, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN],
+        [1, 2, 3, 4, 5]
     );
     assert_eq!([TURN_SIDEWAYS, TURN_UPRIGHT], [1, 2]);
     assert_eq!([TEXT_MORE_ROOM, TEXT_NORMAL, TEXT_BIGGER], [1, 2, 3]);

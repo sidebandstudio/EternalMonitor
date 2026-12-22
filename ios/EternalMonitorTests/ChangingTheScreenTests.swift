@@ -145,6 +145,29 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertNil(manager.problem)
     }
 
+    /// Mirror, asked for here, is done. Then someone at the PC chooses the
+    /// tablet, and all this app hears of it comes with the goodbye.
+    func testAChangeMadeAtThePCAndSaidWithItsGoodbyeIsFollowed() async throws {
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        host.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, Controls.Mode.mirror.rawValue)
+        _ = await wishes(host)
+        host.sendScreen(Self.state(.mirror, handled: 1), seq: 11)
+        try await until("mirror") { manager.screen.changingTo == nil && manager.screen.mode == .mirror }
+        watchForALostConnection(manager)
+        for _ in 0..<3 { host.sendScreen(Self.state(.tablet, handled: 1, busy: .mode), seq: 12) }
+        for _ in 0..<3 { host.sendBye(.error) }
+        try await answer(manager, host, caps: Self.caps | HelloAck.hostCapTablet)
+        host.sendScreen(Self.state(.tablet), seq: 1)
+        try await until("tablet") { manager.screen.changingTo == nil }
+        XCTAssertEqual(manager.screen.mode, .tablet)
+        XCTAssertFalse(sawLostConnection)
+        XCTAssertNil(manager.problem)
+    }
+
     /// Someone chose it at the PC, and its goodbye got lost.
     func testAChangeMadeAtThePCIsFollowedWithoutItsGoodbye() async throws {
         let host = FakeUDPHost()

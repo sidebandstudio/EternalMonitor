@@ -997,6 +997,10 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
 pub struct VddLive {
     /// The second screen's size as last seen.
     pub size: Option<(u32, u32)>,
+    /// The mode Windows doesn't run at its refresh rate. It isn't asked for
+    /// that rate again until the app starts anew.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    refused_rate: Option<crate::vdd_settings::VddMode>,
 }
 
 /// A frame of `size` goes to the encoder. False once the pipeline is over:
@@ -1024,59 +1028,83 @@ fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
 }
 
 /// Bring a freshly attached second screen to the mode asked for, when
-/// Windows restored another one for this set of displays, and log the mode
-/// it ends up in, once per attach. Only the virtual display changes: where
-/// Windows moved one of the PC's own for it, that is put back, or the change
-/// undone: then the second value is true.
+/// Windows restored another one for this set of displays, or the size with a
+/// slower refresh rate, and log the mode Windows runs it in, once per attach.
+/// Only the virtual display changes: where Windows moved one of the PC's own
+/// for it, that is put back, or the change undone: then the second value is
+/// true. The third is true when Windows refused the refresh rate now.
 #[cfg(windows)]
 fn settle_vdd_mode(
     shared: &SharedControl,
     chosen: OutputInfo,
     requested: Option<crate::vdd_settings::VddMode>,
     mut heartbeat: impl FnMut(),
-) -> (OutputInfo, bool) {
-    let attached = format!("{}x{}", chosen.width, chosen.height);
-    let Some(mode) = crate::vdd_settings::mode_to_set(requested, (chosen.width, chosen.height))
-    else {
+) -> (OutputInfo, bool, bool) {
+    use crate::vdd_device::{offered_modes, running_hz};
+    use crate::vdd_settings::{slower, VddMode};
+    let size = |mode: VddMode| (mode.width, mode.height);
+    let runs = |output: &OutputInfo, hz: Option<u32>| match hz {
+        Some(hz) => format!("{}x{}@{hz}", output.width, output.height),
+        None => format!("{}x{}", output.width, output.height),
+    };
+    let at = (chosen.width, chosen.height);
+    let hz = running_hz(&chosen.device_name);
+    let attached = runs(&chosen, hz);
+    let refused = shared.vdd_live.lock().refused_rate;
+    let Some(mode) = crate::vdd_settings::mode_to_set(requested, at, hz, refused) else {
         info!(
             mode = %attached,
             requested = %requested.map_or("the driver's modes".to_string(), |m| m.to_string()),
             "Second screen mode"
         );
-        return (chosen, false);
+        return (chosen, false, false);
     };
+    let only_rate = size(mode) == at;
+    let has_rate = |offer: &VddMode| size(*offer) == at && !slower(Some(offer.refresh_hz), mode);
+    if only_rate && !offered_modes(&chosen.device_name).iter().any(has_rate) {
+        info!(
+            mode = %attached,
+            requested = %mode,
+            "Second screen mode: Windows doesn't offer this refresh rate"
+        );
+        return (chosen, false, true);
+    }
     // A saved size the driver no longer offers gives way to the iPad's own.
     let modes = shared
         .vdd_prepared
         .lock()
         .as_ref()
         .map_or_else(Vec::new, |prepared| prepared.modes.clone());
-    let tries = crate::vdd_settings::modes_to_try(mode, &modes);
+    let tries = if only_rate {
+        vec![mode]
+    } else {
+        crate::vdd_settings::modes_to_try(mode, &modes)
+    };
     use crate::arrangement::Displays as _;
     let before = crate::arrangement::Windows.read();
     let screens = before.as_ref().map_or(&[][..], |(screens, _)| screens);
-    let corner = |mode: crate::vdd_settings::VddMode| {
+    let corner = |mode: VddMode| {
         let size = (mode.width as i32, mode.height as i32);
         crate::arrangement::corner_for(screens, size)
     };
     let mut set = false;
     let mut fallback = None;
     for &attempt in &tries {
-        set = (attempt.width, attempt.height) == (chosen.width, chosen.height)
+        set = (size(attempt) == at && !only_rate)
             || crate::vdd_device::set_display_mode(&chosen.device_name, attempt, corner(attempt));
         if set {
             fallback = (attempt != mode).then_some(attempt);
             break;
         }
     }
-    if !set {
+    if !set && !only_rate {
         // The driver offers neither: take the sharpest that fits.
         let last = *tries.last().expect("the requested mode");
-        let offered = crate::vdd_device::offered_modes(&chosen.device_name);
-        if let Some((width, height)) = crate::vdd_settings::best_offered(last, &offered)
-            .filter(|&size| size != (chosen.width, chosen.height))
+        let offered = crate::vdd_settings::sizes(&offered_modes(&chosen.device_name));
+        if let Some((width, height)) =
+            crate::vdd_settings::best_offered(last, &offered).filter(|&size| size != at)
         {
-            let size = crate::vdd_settings::VddMode {
+            let size = VddMode {
                 width,
                 height,
                 ..last
@@ -1116,7 +1144,7 @@ fn settle_vdd_mode(
                     "The PC's own screens moved with the second screen's change — undoing it"
                 );
                 undone = true;
-                now = wait_for((chosen.width, chosen.height));
+                now = wait_for(at);
             }
         }
     }
@@ -1125,10 +1153,13 @@ fn settle_vdd_mode(
     let offered = if set {
         String::new()
     } else {
-        crate::vdd_settings::sizes_text(&crate::vdd_device::offered_modes(&chosen.device_name))
+        let offered = crate::vdd_settings::sizes(&offered_modes(&chosen.device_name));
+        crate::vdd_settings::sizes_text(&offered)
     };
+    let hz = running_hz(&now.device_name);
+    let slow = (only_rate || (now.width, now.height) == size(mode)) && slower(hz, mode);
     info!(
-        mode = %format!("{}x{}", now.width, now.height),
+        mode = %runs(&now, hz),
         requested = %mode,
         attached = %attached,
         fallback = %fallback.map_or("none".to_string(), |m| m.to_string()),
@@ -1136,7 +1167,7 @@ fn settle_vdd_mode(
         offered = %offered,
         "Second screen mode"
     );
-    (now, undone)
+    (now, undone, slow)
 }
 
 /// Log how Windows sees the displays, before the Disable task removes the

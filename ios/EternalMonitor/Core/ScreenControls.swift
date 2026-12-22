@@ -10,7 +10,8 @@ struct ScreenControls: Equatable {
     }
 
     enum Mode: UInt8, CaseIterable { case secondScreen = 1, mirror, tablet }
-    enum Side: UInt8, CaseIterable { case left = 1, right, above, below }
+    /// `between` is where the PC says it is, on no side: never a choice.
+    enum Side: UInt8 { case left = 1, right, above, below, between }
     enum Turn: UInt8 { case sideways = 1, upright }
     enum TextSize: UInt8, CaseIterable { case moreRoom = 1, normal, bigger }
     enum Fit: UInt8 { case wholePicture = 1, fill }

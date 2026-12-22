@@ -568,37 +568,43 @@ pub fn set_display_mode(
     })
 }
 
-/// The sizes Windows offers for the display `device`.
+/// A mode of the display `device`: the one it has, or one it offers.
 #[cfg(windows)]
-pub fn offered_modes(device: &str) -> Vec<(u32, u32)> {
+fn read_mode(
+    device: &str,
+    which: windows::Win32::Graphics::Gdi::ENUM_DISPLAY_SETTINGS_MODE,
+) -> Option<crate::vdd_settings::VddMode> {
     use windows::core::PCWSTR;
-    use windows::Win32::Graphics::Gdi::{
-        EnumDisplaySettingsW, DEVMODEW, ENUM_DISPLAY_SETTINGS_MODE,
-    };
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW};
     let name: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
-    let mut sizes = Vec::new();
-    for index in 0..1024 {
-        let mut devmode = DEVMODEW {
-            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-            ..Default::default()
-        };
-        if !unsafe {
-            EnumDisplaySettingsW(
-                PCWSTR(name.as_ptr()),
-                ENUM_DISPLAY_SETTINGS_MODE(index),
-                &mut devmode,
-            )
-        }
+    let mut devmode = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe { EnumDisplaySettingsW(PCWSTR(name.as_ptr()), which, &mut devmode) }
         .as_bool()
-        {
-            break;
-        }
-        let size = (devmode.dmPelsWidth, devmode.dmPelsHeight);
-        if !sizes.contains(&size) {
-            sizes.push(size);
-        }
-    }
-    sizes
+        .then_some(crate::vdd_settings::VddMode {
+            width: devmode.dmPelsWidth,
+            height: devmode.dmPelsHeight,
+            refresh_hz: devmode.dmDisplayFrequency,
+        })
+}
+
+/// The refresh rate the display `device` runs at. `None` when Windows can't
+/// say.
+#[cfg(windows)]
+pub fn running_hz(device: &str) -> Option<u32> {
+    use windows::Win32::Graphics::Gdi::ENUM_CURRENT_SETTINGS;
+    read_mode(device, ENUM_CURRENT_SETTINGS).map(|mode| mode.refresh_hz)
+}
+
+/// The modes Windows offers for the display `device`.
+#[cfg(windows)]
+pub fn offered_modes(device: &str) -> Vec<crate::vdd_settings::VddMode> {
+    use windows::Win32::Graphics::Gdi::ENUM_DISPLAY_SETTINGS_MODE;
+    (0..1024)
+        .map_while(|index| read_mode(device, ENUM_DISPLAY_SETTINGS_MODE(index)))
+        .collect()
 }
 
 #[cfg(not(windows))]
