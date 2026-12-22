@@ -29,12 +29,16 @@ final class USBStreamTests: UITestCase {
         useCable.tap()
         assertTransport("USB", app: app)
 
-        // Or it comes out and goes in again.
+        // The same after it came out and went in again: to the iPad that
+        // looks like a PC that restarted.
         app.tapControl("display.disconnect", until: useCable)
         cable("STOP")
         XCTAssertTrue(useCable.waitForNonExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 3)
         cable("START")
+        XCTAssertTrue(useCable.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.controlsHandle.waitForExistence(timeout: 3))
+        useCable.tap()
         assertTransport("USB", app: app)
     }
 
