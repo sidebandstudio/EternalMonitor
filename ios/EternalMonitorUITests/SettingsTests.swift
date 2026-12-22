@@ -84,7 +84,60 @@ final class SettingsTests: UITestCase {
         XCTAssertEqual(resume.value as? String, "0")
         // On its own, as before.
         press(resume, until: "1")
-        XCTAssertEqual(main.value as? String, "0")
+        XCTAssertTrue(app.swipeUp(toReveal: main))
+        XCTAssertEqual(main.value as? String, "1")
+    }
+
+    /// Two taps in one place are two taps on Advanced, also after the page
+    /// was scrolled in between.
+    func testAdvancedStaysUnderTheFinger() {
+        let app = launch("settings")
+        let advanced = app.buttons["settings.advanced"]
+        XCTAssertTrue(app.swipeUp(toReveal: advanced))
+        func settled(_ value: String) -> CGRect {
+            let there = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: advanced)
+            XCTAssertEqual(XCTWaiter().wait(for: [there], timeout: 5), .completed)
+            Thread.sleep(forTimeInterval: 1)
+            return advanced.frame
+        }
+        let closed = settled("Closed")
+        advanced.tap()
+        XCTAssertEqual(settled("Open").midY, closed.midY, accuracy: 2)
+        // Its end, with Advanced further up.
+        let list = app.scrollViews.allElementsBoundByIndex.last { $0.isHittable } ?? app
+        let start = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: closed.midY - list.frame.minY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let open = settled("Open")
+        XCTAssertLessThan(open.midY, closed.midY - 100)
+        advanced.tap()
+        XCTAssertEqual(settled("Closed").midY, open.midY, accuracy: 2)
+        capture("settings-advanced-closed", app)
+        advanced.tap()
+        XCTAssertEqual(settled("Open").midY, open.midY, accuracy: 2)
+    }
+
+    /// It leaves whatever was in the way.
+    func testRunSetupAgainGoesThereFromEveryTrouble() {
+        for mode in ["none", "error-visible", "went-to-sleep", "silent", "mismatch", "stopped-on-pc", "not-streaming", "searchBlocked"] {
+            // Saved, not an argument, which would win over the row.
+            let app = XCUIApplication()
+            app.launchArguments = ["-allowUSB", "NO", "-playPCaudio", "NO"]
+            app.launchEnvironment["EM_UI_PREVIEW"] = mode
+            app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+            launchCleanly(app)
+            let gear = app.buttons["settings.button"], setup = app.buttons["settings.runSetup"], find = app.buttons["welcome.find"]
+            // What is in the way comes before the first screen.
+            if ["none", "searchBlocked"].contains(mode) {
+                XCTAssertTrue(find.waitForExistence(timeout: 15), mode)
+                find.tap()
+            }
+            XCTAssertTrue(gear.waitForExistence(timeout: 15), mode)
+            gear.tap()
+            XCTAssertTrue(app.openAdvanced(toReveal: setup), mode)
+            setup.tap()
+            XCTAssertTrue(find.waitForExistence(timeout: 5), mode)
+            XCTAssertFalse(app.buttons["settings.done"].exists, mode)
+        }
     }
 
     /// Get help takes the place of Settings, and stays when the picture

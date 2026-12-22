@@ -51,6 +51,7 @@ struct ConnectView: View {
             SettingsView(runSetup: {
                 showSettings = false
                 didSeeOnboarding = false
+                goHome()
             }, typeAddress: {
                 showSettings = false
                 goHome()
