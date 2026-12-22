@@ -245,6 +245,9 @@ try {
     Reset-PC; Add-Vdd $old 43 | Out-Null; $global:EMPC.Sticky = @($d1)
     Expect 'broken device not removed' 1 "add, install old, $(Removes $d1)" $d2 { @(Get-Vdd).Count -eq 2 -and @(Working).Count -eq 1 }
     Rerun; Expect 'broken device not removed, retried' 0 (Removes $d1) $d2 { Only $d2 }
+    # Windows can give the new device the id of the one removed, which is recorded once.
+    Reset-NewPC; Expect 'own install' 0 '*' $d1; $global:EMPC.Devices = @(); $global:EMPC.Next = 1
+    Expect 'own install, device removed, its id given again' 0 'add, install new' $d1 { (Only $d1) -and @((Saved).Devices).Count -eq 1 }
     # A device of Setup's own install, too.
     Reset-NewPC; Expect 'own install' 0 '*' $d1; $global:EMPC.Devices = @($global:EMPC.Devices | Where-Object InstanceId -ne $d1)
     Expect 'own install, device removed' 0 'add, install new' $d2 { (Only $d2) -and (Saved).Devices -contains $d2 }

@@ -223,7 +223,7 @@ function Remove-Device([string]$Id) {
 # device without a driver, which the next run removes.
 function Add-Device {
     $id = Add-RootDevice
-    $record.Devices = @($record.Devices) + $id; Save-Record
+    $record.Devices = @(@($record.Devices) + $id | Select-Object -Unique); Save-Record
     $id
 }
 
