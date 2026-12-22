@@ -346,9 +346,11 @@ mod mac_impl {
             .filter(|app| app.extension().is_some_and(|ext| ext == "app"))
     }
 
-    /// Runs `open` with `app` once the process `pid` has ended.
+    /// Runs `open` with `app` once the process `pid` has ended, and a second
+    /// time if that fails: macOS can still be putting the old one away.
     pub(super) fn open_after(pid: u32, open: &Path, app: &Path) -> std::io::Result<Child> {
-        const WAIT: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2" "$3""#;
+        const WAIT: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+"$2" "$3" || { sleep 2; exec "$2" "$3"; }"#;
         Command::new("/bin/sh")
             .args(["-c", WAIT, "reopen", &pid.to_string()])
             .args([open, app])

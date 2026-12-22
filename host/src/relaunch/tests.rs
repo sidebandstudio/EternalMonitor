@@ -538,4 +538,15 @@ fn a_mac_app_opens_again_after_it_has_ended() {
     assert!(shell.wait().unwrap().success());
     assert!(opened.exists());
     std::fs::remove_file(&opened).unwrap();
+
+    // The first try fails, as the folder isn't there yet.
+    let folder = std::env::temp_dir().join(format!("em-reopen late {}", std::process::id()));
+    let opened = folder.join("app");
+    let mut shell = open_after(old.id(), Path::new("/usr/bin/touch"), &opened).unwrap();
+    std::thread::sleep(secs(0.8));
+    std::fs::create_dir(&folder).unwrap();
+    assert!(shell.wait().unwrap().success());
+    assert!(opened.exists());
+    std::fs::remove_file(&opened).unwrap();
+    std::fs::remove_dir(&folder).unwrap();
 }
