@@ -37,10 +37,77 @@ pub fn generation_is_current(generation: u64) -> bool {
     CURRENT_GENERATION.load(Ordering::SeqCst) == generation
 }
 
-fn advance_generation() -> u64 {
-    // Pipeline and encoder state writes check the generation under this lock.
-    let _stats = PIPELINE_STATS.lock();
-    CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+/// How a pipeline writes what outlives it: the stats, and the shared state
+/// the window, the iPad and the next pipeline read. A stage can sit in a
+/// driver call until long after its pipeline stopped or was replaced, and
+/// must not write what it comes back with. [`Self::publish`] checks that
+/// under the stats lock, which [`advance_generation`] takes too, so a write
+/// lands before the next pipeline starts or not at all.
+#[derive(Clone, Copy)]
+pub(crate) struct Publisher<'a> {
+    pub(crate) shared: &'a SharedControl,
+    pub(crate) generation: u64,
+    pub(crate) stats: &'a parking_lot::Mutex<PipelineStats>,
+}
+
+impl<'a> Publisher<'a> {
+    pub(crate) fn new(shared: &'a SharedControl, generation: u64) -> Self {
+        Self {
+            shared,
+            generation,
+            stats: &PIPELINE_STATS,
+        }
+    }
+
+    /// Runs `write` while the pipeline runs; None, and nothing written, once
+    /// it is over. The stats lock is always the last one taken: whoever holds
+    /// it locks nothing else, makes no driver call and does not log, as the
+    /// window and every stage wait on it. So lock what `write` changes before
+    /// calling this.
+    pub(crate) fn publish<R>(&self, write: impl FnOnce(&mut PipelineStats) -> R) -> Option<R> {
+        let mut stats = self.stats.lock();
+        // Stop and Restart mark the stats before they turn `running` off.
+        let live = stats.pipeline_running
+            && self.shared.running.load(Ordering::SeqCst)
+            && generation_is_current(self.generation);
+        live.then(|| write(&mut stats))
+    }
+}
+
+#[cfg(test)]
+impl<'a> Publisher<'a> {
+    /// A running pipeline's, with stats of its own.
+    pub(crate) fn live(shared: &'a SharedControl) -> Self {
+        shared.running.store(true, Ordering::SeqCst);
+        let stats = Box::leak(Box::new(parking_lot::Mutex::new(PipelineStats::default())));
+        stats.lock().mark_pipeline_started();
+        Self {
+            shared,
+            generation: CURRENT_GENERATION.load(Ordering::SeqCst),
+            stats,
+        }
+    }
+
+    /// The same pipeline once another one replaced it: `running` is on
+    /// again, for that one.
+    pub(crate) fn replaced(self) -> Self {
+        Self {
+            generation: self.generation.wrapping_sub(1),
+            ..self
+        }
+    }
+}
+
+/// Held by the tests that run the encode loop, which writes the one
+/// [`PIPELINE_STATS`].
+#[cfg(test)]
+pub(crate) static ENCODE_LOOP_TEST: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// The next pipeline's generation. Every write of a pipeline checks its own
+/// under the stats lock (see [`Publisher`]).
+fn advance_generation(stats: &parking_lot::Mutex<PipelineStats>, current: &AtomicU64) -> u64 {
+    let _stats = stats.lock();
+    current.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +327,7 @@ impl Machine {
         &mut self,
         command: SupervisorCommand,
         stats: &parking_lot::Mutex<PipelineStats>,
+        forget_failures: impl FnOnce(),
     ) -> Effect {
         let command = match command {
             SupervisorCommand::StartFromHeader { restart, attempt } => {
@@ -278,7 +346,14 @@ impl Machine {
             }
             command => command,
         };
-        self.on_command(&command)
+        let effect = self.on_command(&command);
+        // The user may have updated a driver, as the fallback notice asks.
+        // Not at the click: one dropped above leaves the running stream's
+        // failures remembered.
+        if command == SupervisorCommand::Restart && effect == Effect::Restart {
+            forget_failures();
+        }
+        effect
     }
 
     fn reset_restart_budget(&mut self) {
@@ -447,7 +522,7 @@ pub fn run(
     }
 
     shared.tablet_mode = shared.tablet_requested.load(Ordering::SeqCst);
-    let mut generation = advance_generation();
+    let mut generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
     let mut machine = Machine::new(generation);
     let mut pipeline = None;
     if crate::startup::port::check(listen_port) {
@@ -483,7 +558,11 @@ pub fn run(
         }
 
         let effect = match message {
-            Ok(SupMsg::Command(command)) => machine.on_queued_command(command, &PIPELINE_STATS),
+            Ok(SupMsg::Command(command)) => machine.on_queued_command(
+                command,
+                &PIPELINE_STATS,
+                crate::encoder::forget_launch_failures,
+            ),
             Ok(SupMsg::Health {
                 generation: g,
                 stage,
@@ -529,11 +608,12 @@ pub fn run(
                     settle(&machine, &shared, &mut standby, listen_port);
                     continue;
                 }
+                let target_addr = shared.target_addr.lock().to_string();
                 crate::audio::restart_stats(&PIPELINE_STATS, |stats| {
-                    stats.set_target_addr(shared.target_addr.lock().to_string());
+                    stats.set_target_addr(target_addr);
                     stats.set_bitrate(shared.abr_current_bps.load(Ordering::SeqCst));
                 });
-                generation = advance_generation();
+                generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
                 machine.note_started(generation);
                 settle(&machine, &shared, &mut standby, listen_port);
                 healthy_since = Instant::now();
@@ -892,11 +972,12 @@ fn spawn_generation(
         shared.hb_encode_frame_ms.store(now_ms, Ordering::Relaxed);
     }
     {
+        let target_addr = shared.target_addr.lock().to_string();
         let mut stats = PIPELINE_STATS.lock();
         stats.mark_pipeline_started();
         stats.stream_status = Some(StreamStatus::Running);
         stats.set_bitrate(shared.abr_current_bps.load(Ordering::SeqCst));
-        stats.set_target_addr(shared.target_addr.lock().to_string());
+        stats.set_target_addr(target_addr);
     }
     let reporter = HealthReporter {
         tx: sup_tx,
@@ -1040,11 +1121,122 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_publishes_nothing_once_it_is_stopped_or_replaced() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let codec = |publisher: Publisher, name: &str| {
+            publisher
+                .publish(|stats| stats.set_codec_name(name))
+                .is_some()
+        };
+        assert!(codec(live, "live"));
+        assert!(!codec(live.replaced(), "replaced"));
+        assert_eq!(live.stats.lock().codec_name, "live");
+        // Stop marks the stats, and turns `running` off a little later.
+        live.stats.lock().mark_pipeline_stopped();
+        assert!(!codec(live, "marked stopped"));
+        live.stats.lock().mark_pipeline_started();
+        // Stopped, and no other pipeline started yet.
+        shared.running.store(false, Ordering::SeqCst);
+        assert!(!codec(live, "stopped"));
+        assert_eq!(live.stats.lock().codec_name, "live");
+    }
+
+    /// Runs `call` on another thread while `held` is locked, long enough for
+    /// it to wait on that, then does `meanwhile` and unlocks.
+    fn while_locked<G, R: Send>(
+        held: G,
+        call: impl FnOnce() -> R + Send,
+        meanwhile: impl FnOnce(),
+    ) -> R {
+        std::thread::scope(|scope| {
+            let (starts, started) = mpsc::channel();
+            let caller = scope.spawn(move || {
+                starts.send(()).unwrap();
+                call()
+            });
+            started.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            meanwhile();
+            drop(held);
+            caller.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_write_that_waited_for_the_stats_checks_its_pipeline_after_the_wait() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let written = while_locked(
+            live.stats.lock(),
+            || live.publish(|_| ()),
+            || shared.running.store(false, Ordering::SeqCst),
+        );
+        assert_eq!(written, None);
+    }
+
+    #[test]
+    fn the_next_generation_waits_for_a_write_under_way() {
+        let stats = parking_lot::Mutex::new(PipelineStats::default());
+        let current = AtomicU64::new(7);
+        let next = while_locked(
+            stats.lock(),
+            || advance_generation(&stats, &current),
+            || assert_eq!(current.load(Ordering::SeqCst), 7),
+        );
+        assert_eq!(next, 8);
+    }
+
+    /// The window and every stage wait on the stats lock, so a pipeline that
+    /// waits for another lock must not hold it meanwhile.
+    #[test]
+    fn a_pipeline_locks_the_stats_last() {
+        use crate::capture::{reconcile_virtual_display, recovery, second_screen};
+        use crate::control::CaptureTarget;
+
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let free = |what: &'static str| {
+            move || assert!(live.stats.try_lock().is_some(), "waits for {what}")
+        };
+        let block = recovery::CaptureBlock::SecureDesktop;
+        while_locked(
+            shared.capture_block.lock(),
+            || recovery::note_capture_blocked(live, block),
+            free("the capture block"),
+        );
+        while_locked(
+            shared.gpu_refused_since.lock(),
+            || recovery::note_capture_resumed(live),
+            free("the refusal's start"),
+        );
+        while_locked(
+            shared.vdd_status.lock(),
+            || reconcile_virtual_display(&CaptureTarget::PrimaryAuto, live),
+            free("the second screen's status"),
+        );
+        while_locked(
+            shared.second_screen.lock(),
+            || second_screen::note_detached(live),
+            free("the second screen"),
+        );
+        while_locked(
+            shared.wake_adapter.lock(),
+            || {
+                let gpu = GpuInfo::software_fallback();
+                crate::encoder::note_encoder_opened(live, "libx264", &gpu, true)
+            },
+            free("the card to wake"),
+        );
+    }
+
+    #[test]
     fn a_late_fallback_cannot_publish_while_the_supervisor_waits_for_the_session() {
         use crate::encoder::{note_encoder_opened, run_delayed_fallback};
         use crate::transport::test_stream_config;
         use eternal_wire::v2::control::{CODEC_HEVC, STREAM_FLAG_SOFTWARE_ENCODER};
 
+        let _alone = ENCODE_LOOP_TEST.lock();
         let generation = CURRENT_GENERATION.load(Ordering::SeqCst);
         let stats = &*PIPELINE_STATS;
         let previous = stats.lock().clone();
@@ -1078,12 +1270,10 @@ mod tests {
                 });
                 opening.recv_timeout(Duration::from_secs(5)).unwrap();
                 note_encoder_opened(
-                    stats,
-                    &shared,
+                    Publisher::new(&shared, generation),
                     "hevc_nvenc",
                     &gpu,
-                    || generation_is_current(generation),
-                    Some(false),
+                    false,
                 );
                 let expected_status = match stop {
                     Some(SupervisorCommand::Stop) => StreamStatus::Stopped,
@@ -1383,15 +1573,24 @@ mod tests {
             attempt: stats.lock().stream_start_attempt,
         };
         let stale = click(true);
-        let effect = machine.on_queued_command(SupervisorCommand::Stop, &stats);
+        let effect = machine.on_queued_command(SupervisorCommand::Stop, &stats, || ());
         assert_eq!(effect, Effect::StopPipeline);
         finish_pipeline_effect(&effect, &machine.state, &shared, &stats, &mut None, 1);
-        assert_eq!(machine.on_queued_command(stale, &stats), Effect::None);
+        // The stream that runs, or the next one, keeps what it knows.
+        let forget = || panic!("a dropped click forgot the failed encoders");
+        assert_eq!(
+            machine.on_queued_command(stale, &stats, forget),
+            Effect::None
+        );
         assert_eq!(machine.state, SupervisorState::Stopped);
         assert_eq!(
-            machine.on_queued_command(click(false), &stats),
+            machine.on_queued_command(click(false), &stats, forget),
             Effect::Start
         );
+        let mut forgot = false;
+        let accepted = machine.on_queued_command(click(true), &stats, || forgot = true);
+        assert_eq!(accepted, Effect::Restart);
+        assert!(forgot, "Restart tries the failed encoders again");
     }
 
     #[test]
@@ -1427,7 +1626,10 @@ mod tests {
             generation,
         );
         machine.note_started(generation + 1);
-        assert_eq!(machine.on_queued_command(restart, &stats), Effect::None);
+        assert_eq!(
+            machine.on_queued_command(restart, &stats, || ()),
+            Effect::None
+        );
 
         machine.on_stage_exit(generation + 1, Stage::Encoder, &failure, now);
         assert_eq!(

@@ -257,6 +257,41 @@ pub(crate) fn test_stream_config(
     .stream_config()
 }
 
+/// Connects an iPad that decodes H.265 to `shared`'s session.
+#[cfg(test)]
+pub(crate) fn test_hevc_session(shared: &SharedControl) {
+    use eternal_wire::v2::control::{Hello2, CAP_DECODE_H264, CAP_DECODE_HEVC};
+    shared.pairing.lock().required = false;
+    let hello = ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 1,
+        listen_port: 50_000,
+        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        feature_caps: 0,
+        screen_px_w: 1920,
+        screen_px_h: 1080,
+        screen_pt_w: 960,
+        screen_pt_h: 540,
+        refresh_hz: 60,
+        device_name: "H.265 test".into(),
+        device_id: 0,
+        preferred_fps: 0,
+        auth_token: [0; 16],
+        pairing_code: 0,
+    });
+    let config = SharedConfigSource {
+        shared,
+        stream_epoch: 1,
+        pen_available: false,
+        listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+    };
+    let peer = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 50_000)));
+    let mut session = shared.session.lock();
+    session.handle_control(peer, 0, hello, &config, Instant::now());
+    assert!(session.client_supports_hevc());
+}
+
 impl ConfigSource for SharedConfigSource<'_> {
     fn pairing(&self) -> Option<&parking_lot::Mutex<crate::pairing::Pairing>> {
         Some(&self.shared.pairing)
@@ -466,10 +501,9 @@ pub async fn start_sender(
     // that came back shows its address. Resolved before locking: the stats
     // lock is shared with every pipeline thread.
     let shown = crate::gui::shown_address(bind_ip, listen_port);
+    let target_addr = shared.target_addr.lock().to_string();
     PIPELINE_STATS.lock().set_listen_addr(shown);
-    PIPELINE_STATS
-        .lock()
-        .set_target_addr(shared.target_addr.lock().to_string());
+    PIPELINE_STATS.lock().set_target_addr(target_addr);
 
     let input = if shared.tablet_mode {
         shared.input.begin_tablet()
@@ -1131,13 +1165,12 @@ async fn send_repairs(
         }
     }
     if sent > 0 {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.transport_retransmits += sent;
-        debug!(
-            seq = nack.frame_seq,
-            retransmits = stats.transport_retransmits,
-            "NACK fragments resent"
-        );
+        let retransmits = {
+            let mut stats = PIPELINE_STATS.lock();
+            stats.transport_retransmits += sent;
+            stats.transport_retransmits
+        };
+        debug!(seq = nack.frame_seq, retransmits, "NACK fragments resent");
     }
 }
 
@@ -2182,20 +2215,23 @@ mod tests {
             "a cable counts as answered"
         );
         let (side, total_bytes) = (256u16, 256usize * 256 * 4);
-        shared.pointer.set_shape(PointerImage {
+        let live = crate::supervisor::Publisher::live(&shared);
+        let image = PointerImage {
             source_type: 2,
             flags: 0,
             width: side,
             height: side,
             hot: (0, 0),
             bytes: (0..total_bytes).map(|i| i as u8).collect(),
-        });
-        shared.pointer.set_position(Position {
+        };
+        shared.pointer.set_shape(live, image);
+        let position = Position {
             visible: true,
             x: 10,
             y: 10,
             host_time_us: 0,
-        });
+        };
+        shared.pointer.set_position(live, position);
         let chunk_count = total_bytes.div_ceil(eternal_wire::v2::control::POINTER_CHUNK_MAX);
         assert!(chunk_count > 64, "{chunk_count} chunks");
 
@@ -2559,8 +2595,9 @@ mod tests {
         // back on the desktop.
         let mut attempts = 0;
         let mut while_blocked = Vec::new();
+        let publisher = crate::supervisor::Publisher::live(&shared);
         let result = run_until_unblocked(
-            &shared,
+            publisher,
             |_| {
                 attempts += 1;
                 if attempts < 3 {
@@ -2580,7 +2617,7 @@ mod tests {
         );
         assert!(result.is_ok());
         assert_eq!(while_blocked, [NOTICE_PC_LOCKED, NOTICE_PC_LOCKED]);
-        note_capture_resumed(&shared);
+        note_capture_resumed(publisher);
         assert_eq!(notices(), [NOTICE_NONE]);
     }
 
