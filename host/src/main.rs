@@ -107,6 +107,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    // The other graphics card's driver may be what ends the app, so this comes
+    // before anything asks for one.
+    if eternal_host::fix::before_any_graphics() {
+        return Ok(());
+    }
+
     // Never leave a virtual display attached across runs. If a previous run crashed or was
     // force-killed while streaming the virtual extended display, the VDD device is still enabled
     // and shows up as a phantom monitor. Disabling it at startup, unless Windows already reports it

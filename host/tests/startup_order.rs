@@ -20,9 +20,14 @@ fn helpers_then_single_instance_then_the_display_reset() {
         // host's session log or start a second uploader on its outbox.
         "logging::MemoryLogWriter::start()",
         "eternal_host::telemetry::UploadGuard::start()",
+        // A card whose driver ends the app here never kept it from going back.
+        "eternal_host::fix::before_any_graphics()",
         // Beside startup, holding the turn before anything else can ask.
         "vdd::disable_in_background();",
         "eternal_host::startup::install_failure_hooks();",
+        "ffmpeg_next::init()",
+        "eternal_host::diagnostics::log_system_report();",
+        "gpu::GpuInfo::detect();",
     ];
     let positions: Vec<usize> = steps.iter().map(|step| at(step)).collect();
     for pair in steps.iter().zip(&positions).collect::<Vec<_>>().windows(2) {

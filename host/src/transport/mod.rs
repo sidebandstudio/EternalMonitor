@@ -53,6 +53,16 @@ use usb::{LinkEvent, TransportLinks};
 /// restart (seq reset to ~1) reliably instead of inferring it from a sequence-number gap.
 static STREAM_EPOCH_COUNTER: AtomicU32 = AtomicU32::new(0);
 
+/// The newest stream: its pipeline's generation, and its `stream_epoch`.
+static NEWEST: parking_lot::Mutex<(u64, u32)> = parking_lot::Mutex::new((0, 0));
+
+/// The generation of the stream that `stream_epoch` names, while there is no
+/// newer one.
+pub(crate) fn generation_of(stream_epoch: u32) -> Option<u64> {
+    let (generation, newest) = *NEWEST.lock();
+    (newest == stream_epoch).then_some(generation)
+}
+
 /// The clock the transport gives the session and the second screen: the
 /// system's, except in a test runtime with its clock paused, where it is
 /// that runtime's, so a simulation can run through seconds of silence.
@@ -490,6 +500,7 @@ pub async fn start_sender(
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_add(1)
         .max(1);
+    *NEWEST.lock() = (generation, stream_epoch);
 
     let local_addr = socket.local_addr()?;
     if bind_ip.is_unspecified() {

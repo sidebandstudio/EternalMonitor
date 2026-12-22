@@ -875,6 +875,15 @@ pub(crate) fn proving(shared: &SharedControl) -> bool {
     shared.second_screen.lock().proving.is_some()
 }
 
+/// The pipeline's generation that showed the second screen's first picture,
+/// while it is on.
+pub(crate) fn proven(shared: &SharedControl) -> Option<u64> {
+    let active = *shared.vdd_status.lock() == VddStatus::Active;
+    let state = shared.second_screen.lock();
+    let (generation, _) = state.proven.as_ref().filter(|_| active)?;
+    Some(*generation)
+}
+
 /// The one log line for a connection that mirrors because the second screen
 /// failed on this PC before. Diagnostics count `second_screen_fallback=remembered`.
 fn log_hold(hold: Hold) {
