@@ -173,13 +173,13 @@ final class ControlPanelTests: UITestCase {
         let device = XCUIDevice.shared
         addTeardownBlock { @MainActor in device.orientation = .portrait }
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
-            let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
-            app.openControls()
-            app.buttons["display.mode.1"].tap()
-            let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
-            XCTAssertTrue(words.waitForExistence(timeout: 5))
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
                 device.orientation = orientation
+                let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
+                app.openControls()
+                app.buttons["display.mode.1"].tap()
+                let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+                XCTAssertTrue(words.waitForExistence(timeout: 5))
                 let clear = NSPredicate { _, _ in
                     let (panel, words, screen) = (app.controlPanel.frame, words.frame, app.frame)
                     return (screen.width > screen.height) == orientation.isLandscape
@@ -189,8 +189,8 @@ final class ControlPanelTests: UITestCase {
                 XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 10), .completed,
                                "\(size) \(name): panel \(app.controlPanel.frame), words \(words.frame), screen \(app.frame)")
                 capture("words-\(name)-\(size.suffix(4))", app: app)
+                app.terminate()
             }
-            app.terminate()
         }
     }
 
