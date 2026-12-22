@@ -2609,7 +2609,7 @@ mod tests {
         let generation =
             crate::supervisor::CURRENT_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
-            crate::capture::reconcile_virtual_display(
+            crate::capture::tests::reconcile_virtual_display(
                 &CaptureTarget::VirtualExtended,
                 &shared,
                 generation
@@ -2883,7 +2883,7 @@ mod tests {
             let generation =
                 crate::supervisor::CURRENT_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
             assert_eq!(
-                crate::capture::reconcile_virtual_display(
+                crate::capture::tests::reconcile_virtual_display(
                     &CaptureTarget::VirtualExtended,
                     &shared,
                     generation

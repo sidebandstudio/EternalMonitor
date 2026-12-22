@@ -15,7 +15,7 @@ impl AnalyzerApp {
             SupervisorCommand::Start | SupervisorCommand::Restart => {
                 let restart = command == SupervisorCommand::Restart;
                 if restart {
-                    self.prepare_stream_restart();
+                    self.restart_pending = false;
                 }
                 self.control
                     .request_pipeline_start(SupervisorCommand::StartFromHeader {
@@ -185,7 +185,7 @@ fn the_stream_header_has_no_buttons_during_a_start_attempt() {
             restart: command == Restart,
             attempt: stats.lock().stream_start_attempt,
         };
-        let effect = machine.on_queued_command(request, &stats);
+        let effect = machine.on_queued_command(request, &stats, || ());
         assert!(matches!(effect, Effect::Start | Effect::Restart));
         finish_pipeline_effect(&effect, &machine.state, &shared, &stats, &mut None, 1);
 
@@ -204,9 +204,12 @@ fn the_stream_header_has_no_buttons_during_a_start_attempt() {
             machine.wait_for_port(now);
         }
         // A command from the previous header may still be in the FIFO.
-        assert_eq!(machine.on_queued_command(request, &stats), Effect::None);
         assert_eq!(
-            machine.on_queued_command(Stop, &stats),
+            machine.on_queued_command(request, &stats, || ()),
+            Effect::None
+        );
+        assert_eq!(
+            machine.on_queued_command(Stop, &stats, || ()),
             Effect::StopPipeline
         );
         assert_eq!(machine.state, SupervisorState::Stopped);

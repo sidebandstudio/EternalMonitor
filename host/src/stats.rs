@@ -225,9 +225,9 @@ impl PipelineStats {
         self.active_encoder.clear();
     }
 
-    /// Records an encoder open and returns whether the live pipeline accepted it.
-    pub fn note_encoder_opened(&mut self, encoder_name: &str, current: bool) -> bool {
-        if !self.pipeline_running || !current {
+    /// Records an encoder open and returns whether the pipeline still runs.
+    pub fn note_encoder_opened(&mut self, encoder_name: &str) -> bool {
+        if !self.pipeline_running {
             return false;
         }
         self.active_encoder = encoder_name.to_string();
@@ -410,19 +410,17 @@ mod tests {
     /// Stop leaves an encoder thread opening Quick Sync in the background:
     /// when the open returns, the stopped stream does not take it.
     #[test]
-    fn an_encoder_open_that_returns_after_stop_or_restart_is_not_noted() {
+    fn an_encoder_open_that_returns_after_stop_is_not_noted() {
         let mut stats = PipelineStats::default();
         stats.mark_pipeline_started();
-        stats.note_encoder_opened("h264_qsv", true);
+        stats.note_encoder_opened("h264_qsv");
         assert_eq!(stats.active_encoder, "h264_qsv");
         stats.mark_pipeline_stopped();
-        stats.note_encoder_opened("h264_qsv", true);
+        stats.note_encoder_opened("h264_qsv");
         assert_eq!(stats.active_encoder, "", "opened after Stop");
         stats.reset_for_restart();
         stats.mark_pipeline_started();
-        stats.note_encoder_opened("h264_qsv", false);
-        assert_eq!(stats.active_encoder, "", "the replaced generation's open");
-        stats.note_encoder_opened("h264_amf", true);
+        stats.note_encoder_opened("h264_amf");
         assert_eq!(stats.active_encoder, "h264_amf");
     }
 }
