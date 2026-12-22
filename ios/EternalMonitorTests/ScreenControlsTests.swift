@@ -6,11 +6,12 @@ final class ScreenControlsTests: XCTestCase {
     private typealias Kind = ScreenControls.Kind
     private var controls = ScreenControls()
     private var seq: UInt32 = 0
+    private let pc = ScreenControls.PC(name: "Desk PC", pairing: Data([1]))
 
     override func setUp() {
         controls = ScreenControls()
         seq = 0
-        controls.sessionStarted(supported: true)
+        controls.sessionStarted(supported: true, with: pc)
         hear(handled: 0)
     }
 
@@ -71,7 +72,7 @@ final class ScreenControlsTests: XCTestCase {
             XCTAssertEqual(controls.side, .left, "message \(late)")
         }
         // The numbers wrap.
-        controls.sessionStarted(supported: true)
+        controls.sessionStarted(supported: true, with: pc)
         _ = controls.hear(state(handled: 0, side: 2), seq: .max, at: 0)
         _ = controls.hear(state(handled: 0, side: 3), seq: 1, at: 0)
         XCTAssertEqual(controls.side, .above)
@@ -95,6 +96,80 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertNil(controls.ask())
     }
 
+    /// Windows can need about 40 seconds for a second screen. While the PC
+    /// says that it works on it, the choice stays.
+    func testAPCThatIsBusyGetsMoreTime() {
+        hear(handled: 0, mode: 2)
+        controls.choose(.mode, 1, at: 0)
+        _ = controls.ask()
+        for now in stride(from: 1.0, through: 42, by: 1) {
+            XCTAssertEqual(hear(handled: 1, busy: Kind.mode.bit, at: now), [], "\(now) s")
+            XCTAssertEqual(controls.asksFor, .secondScreen, "\(now) s")
+        }
+        XCTAssertEqual(hear(handled: 1, at: 43), [])
+        XCTAssertNil(controls.changingTo)
+        XCTAssertEqual(controls.mode, .secondScreen)
+    }
+
+    /// It never finishes: the wait ends all the same, here and for a change
+    /// that was made at the PC.
+    func testAPCThatStaysBusyIsWaitedForNoLonger() {
+        controls.choose(.mode, 2, at: 0)
+        _ = controls.ask()
+        let end = ScreenControls.secondsWhileBusy
+        XCTAssertEqual(hear(handled: 1, busy: Kind.mode.bit, at: 0), [])
+        XCTAssertEqual(hear(handled: 1, busy: Kind.mode.bit, at: end), [])
+        XCTAssertEqual(hear(handled: 1, busy: Kind.mode.bit, at: end + 1), [.init(kind: .mode, value: 2)])
+        XCTAssertNil(controls.changingTo)
+
+        controls = ScreenControls()
+        controls.sessionStarted(supported: true, with: pc)
+        hear(handled: 0, busy: Kind.mode.bit, at: 100)
+        XCTAssertEqual(controls.settle(at: 100 + end), [])
+        XCTAssertEqual(controls.changingTo, .secondScreen)
+        XCTAssertEqual(controls.settle(at: 101 + end), [])
+        XCTAssertNil(controls.changingTo)
+        // The next change counts afresh.
+        hear(handled: 0, at: 102 + end)
+        hear(handled: 0, busy: Kind.mode.bit, at: 200 + end)
+        XCTAssertEqual(controls.changingTo, .secondScreen)
+    }
+
+    /// The PC works on it until the screen is turned, and then it isn't.
+    func testATurnThatDidNotWorkSaysSo() {
+        controls.choose(.turn, 2, at: 0)
+        _ = controls.ask()
+        XCTAssertEqual(hear(handled: 1, busy: Kind.turn.bit | Kind.mode.bit, at: 1), [])
+        XCTAssertTrue(controls.isChanging(.turn))
+        XCTAssertEqual(hear(handled: 1, mode: 2, at: 12), [.init(kind: .turn, value: 2)])
+        XCTAssertFalse(controls.isChanging(.turn))
+    }
+
+    /// The PC ended the session for its new mode and doesn't come back.
+    func testAPCThatStaysAwayIsWaitedForNoLonger() {
+        controls.choose(.mode, 3, at: 0)
+        controls.sessionEndedForTheMode(backBy: 30)
+        XCTAssertEqual(controls.settle(at: 20), [])
+        XCTAssertEqual(controls.changingTo, .tablet)
+        XCTAssertEqual(controls.settle(at: 31), [])
+        XCTAssertNil(controls.changingTo)
+    }
+
+    func testAChoiceIsOnlyForThePCItWasMadeFor() {
+        let others = [ScreenControls.PC(name: "Desk PC", pairing: Data([2])), .init(name: "Attic PC", pairing: Data())]
+        for (other, isAnother) in others.map({ ($0, true) }) + [(.init(name: "Desk PC", pairing: Data()), false),
+                                                               (.init(name: "Renamed PC", pairing: Data([1])), false)] {
+            controls = ScreenControls()
+            controls.sessionStarted(supported: true, with: pc)
+            hear(handled: 0)
+            controls.choose(.text, 3, at: 0)
+            controls.sessionStarted(supported: true, with: other)
+            XCTAssertEqual(controls.isChanging(.text), !isAnother, "\(other)")
+            hear(handled: 0)
+            XCTAssertEqual(controls.ask() == nil, isAnother, "\(other)")
+        }
+    }
+
     /// A change of mode can need a new session, whose numbers start again.
     func testANewSessionKeepsWhatWasAsked() {
         controls.choose(.side, 1, at: 0)
@@ -102,7 +177,7 @@ final class ScreenControlsTests: XCTestCase {
         _ = controls.ask()
         hear(handled: 2, side: 1, busy: Kind.mode.bit)
         controls.choose(.text, 3, at: 0)
-        controls.sessionStarted(supported: true)
+        controls.sessionStarted(supported: true, with: pc)
         XCTAssertNil(controls.ask(), "nothing goes out before the PC said how things are")
         XCTAssertEqual(controls.changingTo, .tablet)
         seq = 0
@@ -140,7 +215,7 @@ final class ScreenControlsTests: XCTestCase {
 
     func testAnOlderPCIsNeverAsked() {
         controls.choose(.side, 1, at: 0)
-        controls.sessionStarted(supported: false)
+        controls.sessionStarted(supported: false, with: pc)
         XCTAssertFalse(controls.isSupported)
         XCTAssertNil(controls.changingTo)
         controls.choose(.side, 1, at: 0)

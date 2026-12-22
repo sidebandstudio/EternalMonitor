@@ -925,6 +925,24 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("it says so") { manager.problem == .lost(.pcStoppedResponding) }
     }
 
+    /// The cable comes out in the middle of a change: that shows, at once.
+    func testACableThatComesOutDuringAChangeIsNotCovered() async throws {
+        for reconnects in [false, true] {
+            let (manager, link) = try await streamOverCable(timing: fast, hostCaps: HelloAck.hostCapScreenControls)
+            defer { link.stop(); manager.cancel() }
+            UserDefaults.standard.set(reconnects, forKey: "autoReconnect")
+            try say(.screenState(ScreenState(can: 2, modes: 0x0E, mode: 2)), session: 41)
+            try await until("the PC's screen") { manager.screen.isSupported }
+            manager.choose(.mode, ScreenControls.Mode.secondScreen.rawValue)
+            XCTAssertEqual(manager.modeOnItsWay, .secondScreen)
+            shutdown(peer, SHUT_RDWR)
+            try await until("the cable came out") { manager.state == .disconnected }
+            XCTAssertNil(manager.modeOnItsWay, "reconnecting \(reconnects)")
+            // A message on its way out finds the cable gone first.
+            XCTAssertTrue([.lost(.cableUnplugged), .usbFailed].contains(manager.problem), "\(String(describing: manager.problem))")
+        }
+    }
+
     /// The cable came out of a session of another PC than the last one on
     /// Wi-Fi: that one isn't dialled. The app waits for the cable.
     func testAPCOnTheCableIsNeverReplacedByAnotherOne() async throws {

@@ -15,7 +15,7 @@ final class ChangingTheScreenTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "returnByCable",
-                        "pictureFit", "controlPC", "drawingMode"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set("fit", forKey: "pictureFit")
@@ -31,9 +31,10 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertTrue(condition(), description)
     }
 
-    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps) async throws -> ConnectionManager {
+    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, modeChangeSeconds: Double? = nil) async throws -> ConnectionManager {
         var timing = ConnectionManager.Timing(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
         timing.screenFailureSeconds = 1
+        if let modeChangeSeconds { timing.modeChangeSeconds = modeChangeSeconds }
         let manager = ConnectionManager(timing: timing, pairingStore: PairingStore(storage: MemoryPairingStorage()))
         manager.findPCs = { _ in [] }
         manager.connect(host: "127.0.0.1", port: host.port)
@@ -49,6 +50,15 @@ final class ChangingTheScreenTests: XCTestCase {
             host.sendKeyframe(try FakeUDPHost.keyframe())
         }
         try await until("streaming") { manager.state == .connected }
+    }
+
+    /// One PC ends its session, and the user taps another one.
+    private func change(_ manager: ConnectionManager, from host: FakeUDPHost, to next: FakeUDPHost) async throws {
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        host.sendBye(.error)
+        try await until("the session ended") { manager.state == .disconnected }
+        manager.connect(host: "127.0.0.1", port: next.port)
+        try await answer(manager, next)
     }
 
     private static func state(_ mode: Controls.Mode, handled: UInt32 = 0, busy: Controls.Kind? = nil, side: Controls.Side = .right,
@@ -150,6 +160,101 @@ final class ChangingTheScreenTests: XCTestCase {
         host.sendScreen(Self.state(.tablet), seq: 1)
         try await until("tablet") { manager.screen.changingTo == nil }
         XCTAssertFalse(sawLostConnection)
+    }
+
+    /// Streaming, with a second screen on its way: chosen here, or at the PC.
+    private func streamWhileTheModeChanges(_ host: FakeUDPHost, chosenHere: Bool) async throws -> ConnectionManager {
+        let manager = try await stream(host)
+        host.sendScreen(Self.state(.mirror), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        if chosenHere {
+            manager.choose(.mode, Controls.Mode.secondScreen.rawValue)
+            _ = await wishes(host)
+        }
+        host.sendScreen(Self.state(.secondScreen, handled: chosenHere ? 1 : 0, busy: .mode), seq: 11)
+        try await until("the change") { manager.screen.state?.busy == Controls.Kind.mode.bit }
+        return manager
+    }
+
+    /// The session ends for a reason of its own in the middle of a change.
+    /// What is wrong shows at once, with its buttons, and nothing over it.
+    private func assertNothingCoversTheEnd(_ name: String, _ end: (ConnectionManager, FakeUDPHost) async throws -> Void) async throws {
+        for reconnects in [false, true] {
+            for chosenHere in [false, true] {
+                UserDefaults.standard.set(reconnects, forKey: "autoReconnect")
+                let what = "\(name), reconnecting \(reconnects), chosen here \(chosenHere)"
+                let host = FakeUDPHost()
+                let manager = try await streamWhileTheModeChanges(host, chosenHere: chosenHere)
+                defer { manager.cancel() }
+                var covered = false
+                let watch = manager.objectWillChange.receive(on: DispatchQueue.main).sink { [weak manager] in
+                    if let manager, manager.state != .connected, manager.modeOnItsWay != nil { covered = true }
+                }
+                try await end(manager, host)
+                try await until("\(what): the session ended") { manager.state != .connected }
+                XCTAssertNil(manager.modeOnItsWay, what)
+                try await Task.sleep(for: .seconds(0.5))
+                XCTAssertNil(manager.modeOnItsWay, what)
+                XCTAssertFalse(covered, what)
+                watch.cancel()
+            }
+        }
+    }
+
+    func testAPCThatRestartsForAnUpdateIsNotCovered() async throws {
+        try await assertNothingCoversTheEnd("update") { _, host in host.sendBye(.hostShuttingDown) }
+    }
+
+    func testAPictureThatStallsIsNotCovered() async throws {
+        try await assertNothingCoversTheEnd("stall") { manager, _ in manager.videoDecoder?.onStalled?() }
+    }
+
+    /// The iPad is locked and opened again, with resuming on and off.
+    func testALockedIPadComesBackWithoutTheCover() async throws {
+        for resumes in [false, true] {
+            UserDefaults.standard.set(resumes, forKey: "autoResumeOnForeground")
+            try await assertNothingCoversTheEnd("lock, resuming \(resumes)") { manager, _ in
+                manager.handleAppBackgrounded()
+                manager.handleAppForegrounded()
+            }
+        }
+    }
+
+    /// The PC says that it changes and never comes back. Looking for it goes
+    /// on where the user wants that, but not under the cover.
+    func testAPCThatNeverComesBackIsNotCoveredForLong() async throws {
+        for reconnects in [false, true] {
+            UserDefaults.standard.set(reconnects, forKey: "autoReconnect")
+            let host = FakeUDPHost()
+            let manager = try await stream(host, modeChangeSeconds: 2)
+            defer { manager.cancel() }
+            host.sendScreen(Self.state(.mirror), seq: 10)
+            try await until("the PC's screen") { manager.screen.isSupported }
+            manager.choose(.mode, Controls.Mode.tablet.rawValue)
+            host.sendBye(.error)
+            try await until("the session ended") { manager.state != .connected }
+            XCTAssertEqual(manager.modeOnItsWay, .tablet, "the change itself")
+            let gone = Date()
+            try await until("the cover ends") { manager.modeOnItsWay == nil }
+            XCTAssertLessThan(Date().timeIntervalSince(gone), 5)
+            try await Task.sleep(for: .seconds(1))
+            XCTAssertNil(manager.modeOnItsWay)
+        }
+    }
+
+    /// What one PC never read isn't asked of the next one.
+    func testAnUnreadChoiceStaysWithItsPC() async throws {
+        let desk = FakeUDPHost(), attic = FakeUDPHost()
+        let manager = try await stream(desk)
+        defer { manager.cancel() }
+        desk.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.text, 3)
+        try await change(manager, from: desk, to: attic)
+        attic.sendScreen(Self.state(.secondScreen), seq: 1)
+        try await until("the other PC's screen") { manager.screen.hasHeard }
+        let asked = await Task.detached { attic.wishes(within: 1) }.value
+        XCTAssertEqual(asked, [])
     }
 
     /// Stop on the PC wins over a change that was on its way.

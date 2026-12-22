@@ -30,6 +30,21 @@ struct ScreenControls: Equatable {
         let value: UInt8
     }
 
+    /// The PC of a session, as far as it says who it is.
+    struct PC: Equatable {
+        let name: String
+        /// Empty when the PC doesn't send the pairing again.
+        let pairing: Data
+
+        func isAnother(than pc: PC) -> Bool {
+            if !pairing.isEmpty, !pc.pairing.isEmpty { return pairing != pc.pairing }
+            return name != pc.name
+        }
+    }
+
+    /// Whom the choices were made for.
+    private var pc: PC?
+
     /// The last thing the PC said, in this session or the one before. Nil
     /// with a PC that doesn't have these messages.
     private(set) var state: ScreenState?
@@ -37,25 +52,36 @@ struct ScreenControls: Equatable {
     private var number: UInt32 = 0
     private var choices: [Kind: Choice] = [:]
 
-    /// How long the PC has for a change. Adding a second screen and turning
-    /// it take Windows the longest.
+    /// Since when the PC says that it is changing the mode.
+    private var busySince: TimeInterval?
+    /// Between two sessions: how long the PC has to come back in the new mode.
+    private var backBy: TimeInterval?
+
+    /// How long the PC has for a change it doesn't say it is working on.
     static let secondsToChange = 25.0
+    /// How long it may say so. Windows can need about 40 seconds for a
+    /// second screen.
+    static let secondsWhileBusy = 45.0
 
     /// The PC accepted a session. A change of mode can need a new one, so
-    /// what was asked before it still counts.
-    mutating func sessionStarted(supported: Bool) {
+    /// what this PC was asked before it still counts.
+    mutating func sessionStarted(supported: Bool, with pc: PC) {
+        if !supported || self.pc?.isAnother(than: pc) == true { end() }
         stateSeq = nil
         number = 0
-        guard supported else {
-            state = nil
-            choices = [:]
-            return
-        }
+        backBy = nil
+        self.pc = pc
         for kind in choices.keys { choices[kind]?.number = nil }
     }
 
-    /// Nothing more is asked: the user disconnected, or the PC is gone.
+    /// The PC ended the session to change its mode.
+    mutating func sessionEndedForTheMode(backBy: TimeInterval) { self.backBy = backBy }
+
+    /// Nothing more is asked: the session ended for another reason.
     mutating func end() { self = ScreenControls() }
+
+    /// The PC said something in this session.
+    var hasHeard: Bool { stateSeq != nil }
 
     mutating func choose(_ kind: Kind, _ value: UInt8, at now: TimeInterval) {
         guard state != nil else { return }
@@ -92,8 +118,10 @@ struct ScreenControls: Equatable {
         return settle(at: now)
     }
 
-    /// The choices that took too long. The rest wait on.
+    /// The choices that took too long. The rest wait on. A change the PC
+    /// never finishes counts no more either.
     mutating func settle(at now: TimeInterval) -> [Failure] {
+        if let backBy, now > backBy { end() }
         guard let state else { return [] }
         var failed: [Failure] = []
         for (kind, choice) in choices {
@@ -102,10 +130,14 @@ struct ScreenControls: Equatable {
             if read, !isBusy(kind) {
                 if self[kind] != choice.value { failed.append(Failure(kind: kind, value: choice.value)) }
                 choices[kind] = nil
-            } else if now - choice.since > Self.secondsToChange {
+            } else if now - choice.since > (isBusy(kind) ? Self.secondsWhileBusy : Self.secondsToChange) {
                 failed.append(Failure(kind: kind, value: choice.value))
                 choices[kind] = nil
             }
+        }
+        busySince = isBusy(.mode) ? busySince ?? now : nil
+        if let busySince, now - busySince > Self.secondsWhileBusy, choices[.mode] == nil {
+            self.state?.busy &= ~Kind.mode.bit
         }
         return failed.sorted { $0.kind.rawValue < $1.kind.rawValue }
     }

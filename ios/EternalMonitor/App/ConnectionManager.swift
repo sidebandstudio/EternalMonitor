@@ -157,11 +157,12 @@ final class ConnectionManager: ObservableObject {
     /// Host heartbeats/frames stopped arriving; the frozen frame is stale.
     @Published private(set) var signalLost = false
     /// The PC's screen, as this iPad may change it.
-    @Published private(set) var screen = ScreenControls()
+    @Published private(set) var screen = ScreenControls() { didSet { watchTheChange() } }
     /// The PC couldn't do what was asked, for as long as the iPad says so.
     @Published private(set) var screenFailure: ScreenControls.Failure?
     private var screenFailureTask: Task<Void, Never>?
     private var modeChangeTask: Task<Void, Never>?
+    private var changeWatch: Task<Void, Never>?
     /// Frames still arrive, but the picture has been held for over a second
     /// waiting for the keyframe that replaces a lost frame.
     @Published var pictureRestoring = false
@@ -367,6 +368,8 @@ final class ConnectionManager: ObservableObject {
         /// How long the PC on the cable has to call again after a change of
         /// mode, before Wi-Fi is tried.
         var cableModeSeconds = 6.0
+        /// How long the PC has to be back in its new mode, on either link.
+        var modeChangeSeconds = ScreenControls.secondsToChange
         /// How long the sentence about a change that didn't work shows.
         var screenFailureSeconds = 6.0
         /// How long "Now using the cable" shows.
@@ -731,7 +734,7 @@ final class ConnectionManager: ObservableObject {
         fps = 60
         stats.bars = 4
         stats.e2eMs = 18
-        screen.sessionStarted(supported: true)
+        screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
         _ = screen.hear(Self.previewState(mode), seq: previewSeq, at: 0)
         state = .connected
     }
@@ -823,17 +826,41 @@ final class ConnectionManager: ObservableObject {
 
     /// Sends what the PC hasn't read yet, four times a second.
     private func askForScreen() {
+        settleScreen()
         var now = screen
-        let failures = now.settle(at: ProcessInfo.processInfo.systemUptime)
         let ask = now.ask()
         if now != screen { screen = now }
         if let ask { controlChannel?.sendScreenAsk(ask) }
-        failures.last.map(note)
+    }
+
+    private func settleScreen() {
+        var now = screen
+        let failures = now.settle(at: ProcessInfo.processInfo.systemUptime)
+        if now != screen { screen = now }
+        // Without a session the connect screen says what is wrong.
+        if hostInfo != nil { failures.last.map(note) }
+    }
+
+    /// Ends a change of mode that takes too long, with or without a session:
+    /// nothing else may be seen under it.
+    private func watchTheChange() {
+        guard changeWatch == nil, screen.isChanging(.mode) else { return }
+        changeWatch = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.settleScreen()
+                if !self.screen.isChanging(.mode) {
+                    self.changeWatch = nil
+                    return
+                }
+            }
+        }
     }
 
     private func hearScreen(_ state: ScreenState, seq: UInt32) {
         var now = screen
-        let first = now.state == nil
+        let first = !now.hasHeard
         let failures = now.hear(state, seq: seq, at: ProcessInfo.processInfo.systemUptime)
         guard now != screen else { return }
         if now.state != screen.state {
@@ -869,24 +896,23 @@ final class ConnectionManager: ObservableObject {
         let isUSB = mediaLink?.isUSB == true
         let target = isUSB ? wifiForCablePC : lastTarget
         record(.info, "screen", "The PC changes to \(screen.changingTo.map { "\($0)" } ?? "another mode"): connecting again")
-        disconnect(.pcGoodbye)
+        disconnect(.pcGoodbye, forTheMode: true)
         if !isUSB, let target { startReconnectCycle(to: target) }
-        let (cable, limit) = (timing.cableModeSeconds, ScreenControls.secondsToChange)
         modeChangeTask?.cancel()
+        guard isUSB else { return }
+        let cable = timing.cableModeSeconds
         modeChangeTask = Task { @MainActor [weak self] in
-            if isUSB {
-                try? await Task.sleep(for: .seconds(cable))
-                // The user may have disconnected meanwhile.
-                guard let self, !Task.isCancelled, self.screen.changingTo != nil else { return }
-                if self.state == .disconnected, self.reconnectCycleID == nil {
-                    // The PC on the cable didn't call again.
-                    self.problem = .lost(.pcStoppedResponding)
-                    if self.autoReconnectEnabled, let target { self.startReconnectCycle(to: target) }
-                }
+            try? await Task.sleep(for: .seconds(cable))
+            // The user may have disconnected meanwhile.
+            guard let self, !Task.isCancelled, self.screen.changingTo != nil,
+                  self.state == .disconnected, self.reconnectCycleID == nil else { return }
+            // The PC on the cable didn't call again.
+            self.problem = .lost(.pcStoppedResponding)
+            if self.autoReconnectEnabled, let target {
+                self.startReconnectCycle(to: target)
+            } else {
+                self.screen.end()
             }
-            try? await Task.sleep(for: .seconds(limit))
-            guard let self, !Task.isCancelled, self.state != .connected else { return }
-            self.screen.end()
         }
     }
 
@@ -1577,7 +1603,8 @@ final class ConnectionManager: ObservableObject {
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
-                self.screen.sessionStarted(supported: changesScreen)
+                self.screen.sessionStarted(supported: changesScreen, with: .init(
+                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data()))
                 if isUSB { self.cablePCAnswers = changesScreen }
                 self.oldPCPrompt.answered(hostName: info.hostName, pairingToken: info.authToken,
                                           hostCaps: info.hostCaps, address: isUSB ? nil : normalizedHost)
@@ -1766,7 +1793,6 @@ final class ConnectionManager: ObservableObject {
                     // down is only watched for (see `problemChanged`).
                     self.endReconnectCycle()
                     self.endLostCheck()
-                    self.screen.end()
                     if ![.hostSleeping, .hostPoweringOff].contains(reason) {
                         UserDefaults.standard.set(false, forKey: Self.returnKey)
                         // The PC keeps calling over the cable, or has another
@@ -2276,6 +2302,7 @@ final class ConnectionManager: ObservableObject {
             let kept = self.reconnectFailure
             let elsewhere = self.lostPC?.reason == .otherNetwork
             self.endReconnectCycle()
+            self.screen.end()
             self.endLostCheck()
             self.problem = (kept ?? (elsewhere ? .otherNetwork : .reconnectFailed)).afterTheCycle
         }
@@ -3080,7 +3107,8 @@ final class ConnectionManager: ObservableObject {
         pausePCReturn()
         // A suspended app can't reconnect. Backgrounding ends an automatic
         // cycle where running out would, and foregrounding resumes it as an
-        // interrupted session.
+        // interrupted session. A change of mode ends with it.
+        screen.end()
         let cycleOutcome = reconnectCycleID == nil ? nil : reconnectFailure ?? .reconnectFailed
         endReconnectCycle()
         endLostCheck()
@@ -3176,8 +3204,9 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Ends the attempt. `end` says why; only the user's own action is
-    /// `.userDisconnect`.
-    func disconnect(_ end: AttemptEnd = .userDisconnect) {
+    /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
+    /// mode, and comes back.
+    func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil
@@ -3191,6 +3220,13 @@ final class ConnectionManager: ObservableObject {
             recordStreamSummary(reason: "disconnect=\(end.name)")
             record(.info, "connection", "Disconnect state=\(state) reason=\(end.name)")
             recordSummary(end)
+        }
+        if forTheMode {
+            screen.sessionEndedForTheMode(backBy: ProcessInfo.processInfo.systemUptime + timing.modeChangeSeconds)
+        } else if hostInfo != nil || (reconnectCycleID == nil && end != .superseded) {
+            // An attempt without an answer can be one of several on the way
+            // to the new mode.
+            screen.end()
         }
         awaitingPairing = false
         waitingForStream = false
