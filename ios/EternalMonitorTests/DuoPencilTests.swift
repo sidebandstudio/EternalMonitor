@@ -93,10 +93,8 @@ final class DuoPencilTests: XCTestCase {
     /// The view keeps what it learned for the app session, so the next
     /// connection's view draws at 500 from its first sample.
     func testWhatTheViewLearnsOutlastsTheConnection() {
-        PencilPressure.session = .deviceDefault
-        XCTAssertEqual(PencilPressure.session.sensor, DeviceNoun.isPhone ? .none : .unknown)
-        let connections: [(Int, [UInt16])] = [(1, DeviceNoun.isPhone ? [500, 500, 500, 0] : [0, 0, 0, 0]),
-                                              (2, [500, 500, 500, 0])]
+        PencilPressure.session = PencilPressure()
+        let connections: [(Int, [UInt16])] = [(1, [0, 0, 0, 0]), (2, [500, 500, 500, 0])]
         for (connection, expected) in connections {
             let view = relay()
             var events: [WireInputEvent] = []
@@ -116,7 +114,48 @@ final class DuoPencilTests: XCTestCase {
         XCTAssertEqual(PencilPressure.session.sensor, .none)
     }
 
-    /// On iPad, once a Pencil has measured any force, a 0 is a 0.
+    /// As the app starts, a Pencil that measures nothing draws at 500 on
+    /// iPhone from its first sample, on the picture and on the graphics
+    /// tablet. An iPad sends the 0 it measured, stroke after stroke.
+    func testAPencilThatMeasuresNothingAsTheAppStarts() {
+        let expected: [UInt16] = DeviceNoun.isPhone ? [500, 500, 500, 0] : [0, 0, 0, 0]
+        let picture = relay()
+        let pad = TabletPad(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        pad.configure(tool: .pencil, nativePen: true, moveOnly: false, mapping: 1, rect: pad.bounds, active: true)
+        for (view, name) in [(picture, "picture"), (pad, "tablet")] as [(UIView, String)] {
+            PencilPressure.session = .deviceDefault
+            for stroke in 1...2 {
+                var events: [WireInputEvent] = []
+                picture.onEvents = { events += $0 }
+                pad.send = { events += $0 }
+                let tip = Tip(force: 0)
+                tip.sampleTime = Double(stroke * 10)
+                view.touchesBegan([tip], with: nil)
+                for _ in 1...2 {
+                    tip.sampleTime += 1
+                    view.touchesMoved([tip], with: nil)
+                }
+                view.touchesEnded([tip], with: nil)
+                XCTAssertEqual(events.map(\.pressureX1000), expected, "\(name) stroke \(stroke)")
+            }
+        }
+    }
+
+    /// Pressure learned on the graphics tablet holds on the picture too.
+    func testTheGraphicsTabletTeachesPressure() {
+        PencilPressure.session = phone
+        let pad = TabletPad(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        pad.configure(tool: .pencil, nativePen: true, moveOnly: false, mapping: 1, rect: pad.bounds, active: true)
+        let tip = Tip(force: 0.5)
+        pad.touchesBegan([tip], with: nil)
+        let harder = Tip(force: 2)
+        harder.sampleTime = 2
+        pad.touchesMoved([tip], with: Coalesced(tip, [harder]))
+        pad.touchesEnded([tip], with: nil)
+        XCTAssertEqual(PencilPressure.session.sensor, .pressure)
+    }
+
+    /// Once such a Pencil has measured any force, a 0 is a 0.
     func testOneMeasuredForceMeansPressureForGoodOnIPad() {
         var pen = PencilRelayMachine()
         XCTAssertEqual(stroke(&pen, [2]), [500, 0])
@@ -316,7 +355,8 @@ final class DuoPencilTests: XCTestCase {
         let lines = recent.components(separatedBy: "\n").compactMap { line in
             line.range(of: "[pencil] ").map { String(line[$0.upperBound...]) }
         }
-        XCTAssertEqual(lines, [1, 2, 3].map { id in
+        // An iPad has nothing to learn and logs nothing.
+        XCTAssertEqual(lines, (DeviceNoun.isPhone ? [1, 2, 3] : []).map { id in
             let force = ["2.0000", "1.0000", "0.5000"][id - 1]
             return "stroke=\(id) max_force=4.1700 final=1 min=\(force) max=\(force) distinct=1 "
                 + "estimated=false estimated_force=false learned=pressure"

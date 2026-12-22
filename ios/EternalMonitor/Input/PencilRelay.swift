@@ -100,9 +100,10 @@ struct PencilPressure: Equatable {
     }
 
     /// iPhone supports only the USB-C Pencil, so it starts without pressure.
-    /// iPad starts as it always has: the measured force, 0 included.
+    /// iPad always sends the measured force, 0 included. Starting it at
+    /// `.unknown` would let it learn a Pencil without a sensor too.
     static var deviceDefault: PencilPressure {
-        DeviceNoun.isPhone ? PencilPressure(sensor: .none, needsVariation: true) : PencilPressure()
+        DeviceNoun.isPhone ? PencilPressure(sensor: .none, needsVariation: true) : PencilPressure(sensor: .pressure)
     }
 
     /// What this app session has learned, so a reconnect needn't learn again.

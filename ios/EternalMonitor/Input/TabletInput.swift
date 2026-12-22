@@ -171,14 +171,25 @@ final class TabletPad: UIView {
 
     @objc func cancel() {
         contact = nil
+        let pressed = relay.isDown
         emit(relay.cancel())
+        if pressed { savePencilLesson() }
     }
 
-    private func reading(_ touch: UITouch, clamp: Bool) -> PencilReading? {
+    /// A stroke here teaches the same as one on the picture.
+    private func savePencilLesson() {
+        guard tool == .pencil else { return }
+        PencilPressure.session = relay.pressure
+        if DeviceNoun.isPhone { PencilPressure.logStroke(relay.pressure) }
+    }
+
+    private func reading(_ touch: UITouch, clamp: Bool, atLift: Bool = false) -> PencilReading? {
         guard let point = TabletLayout.point(touch.preciseLocation(in: self), in: bounds, clamp: clamp) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
                              altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
-                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
+                             forceIsFinal: !touch.estimatedPropertiesExpectingUpdates.contains(.force),
+                             atLift: atLift)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -192,6 +203,7 @@ final class TabletPad: UIView {
     func press(_ sample: PencilReading) {
         cancel()
         Self.contacts &+= 1
+        relay.pressure = PencilPressure.session
         emit(relay.began(sample))
     }
 
@@ -199,14 +211,18 @@ final class TabletPad: UIView {
         guard let contact, touches.contains(contact) else { return }
         // Measured samples only. The host cannot retract predicted ink.
         let samples = event?.coalescedTouches(for: contact) ?? [contact]
-        let packets = samples.compactMap { reading($0, clamp: true) }.flatMap { relay.moved($0) }
+        let lifting = contact.phase == .ended
+        let packets = samples.enumerated().compactMap { index, sample in
+            reading(sample, clamp: true, atLift: lifting && index == samples.count - 1)
+        }.flatMap { relay.moved($0) }
         emit(packets)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let contact, touches.contains(contact) else { return }
         touchesMoved(touches, with: event)
-        emit(relay.ended(reading(contact, clamp: true), cancelled: false))
+        emit(relay.ended(reading(contact, clamp: true, atLift: true), cancelled: false))
+        savePencilLesson()
         self.contact = nil
     }
 

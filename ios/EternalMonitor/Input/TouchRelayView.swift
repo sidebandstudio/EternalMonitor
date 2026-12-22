@@ -502,8 +502,9 @@ final class RelayTouchUIView: UIView {
     }
 
     /// A stroke ends once: at its lift, or earlier when it is cancelled.
+    /// Only an iPhone has a sensor to learn about.
     private func logEndedPencilStroke() {
-        if let stroke = pencil.takeEndedStroke() { PencilPressure.logStroke(stroke, to: diagnostics) }
+        if let stroke = pencil.takeEndedStroke(), DeviceNoun.isPhone { PencilPressure.logStroke(stroke, to: diagnostics) }
     }
 
     private func pencilReading(_ touch: UITouch, clamp: Bool = false, atLift: Bool = false) -> PencilReading? {
