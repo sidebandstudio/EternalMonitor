@@ -32,6 +32,13 @@ final class SettingsTests: UITestCase {
         XCTAssertEqual(element.value as? String, value)
     }
 
+    /// Advanced moves to the top when it opens, so its rows are on screen
+    /// without scrolling.
+    private func movesIntoView(_ row: XCUIElement) -> Bool {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
+        return XCTWaiter().wait(for: [shown], timeout: 5) == .completed
+    }
+
     /// Advanced is folded shut each time, and everything that isn't an
     /// everyday switch is in it.
     func testAdvancedIsFoldedAndHoldsTheRest() {
@@ -48,8 +55,7 @@ final class SettingsTests: UITestCase {
         for id in rows + switches { XCTAssertFalse(app.descendants(matching: .any)[id].exists, id) }
         XCTAssertTrue(app.openAdvanced())
         XCTAssertEqual(advanced.value as? String, "Open")
-        // It moved up, so what was folded away is on screen.
-        XCTAssertTrue(app.buttons["settings.typeAddress"].isHittable)
+        XCTAssertTrue(movesIntoView(app.switches["settings.resume"]))
         capture("settings-advanced", app)
         for id in rows { XCTAssertTrue(app.buttons[id].exists, id) }
         for id in switches { XCTAssertTrue(app.switches[id].exists, id) }
@@ -97,6 +103,7 @@ final class SettingsTests: UITestCase {
         let app = launch("display")
         app.tapHUDControl("display.settings", until: app.buttons["settings.done"])
         XCTAssertTrue(app.openAdvanced())
+        XCTAssertTrue(movesIntoView(app.switches["settings.resume"]))
         XCTAssertFalse(app.buttons["settings.typeAddress"].exists)
         XCTAssertFalse(app.buttons["settings.runSetup"].exists)
         XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))

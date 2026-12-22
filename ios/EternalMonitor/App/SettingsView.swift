@@ -99,11 +99,10 @@ struct SettingsView: View {
     private func advanced(_ proxy: ScrollViewProxy) -> some View {
         SettingsCard {
             Button {
-                withAnimation(Motion.fade) { showsAdvanced.toggle() }
-                guard showsAdvanced else { return }
-                // It is near the end of the page, where opening it shows
-                // little. The page can only move once the rows are there.
-                DispatchQueue.main.async {
+                withAnimation(Motion.fade) { showsAdvanced.toggle() } completion: {
+                    // It is near the end of the page, where opening it shows
+                    // little. The page can only move once the rows are there.
+                    guard showsAdvanced else { return }
                     withAnimation(reduceMotion ? nil : Motion.screen) { proxy.scrollTo("advanced", anchor: .top) }
                 }
             } label: {
