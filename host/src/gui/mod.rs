@@ -546,7 +546,7 @@ impl AnalyzerApp {
         platform: Platform,
     ) -> Self {
         renderer::remember_window(cc);
-        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion());
+        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
         let persisted = SettingsFile::load();
@@ -1604,7 +1604,7 @@ impl eframe::App for AnalyzerApp {
 
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             // Changed in Windows' settings meanwhile, perhaps.
-            widgets::set_reduced_motion(&ctx, reduced_motion());
+            widgets::set_reduced_motion(&ctx, reduced_motion(self.platform));
         }
 
         let time = ctx.input(|i| i.time);
@@ -2201,10 +2201,11 @@ fn open_system_settings(pane: &str) {
 }
 
 /// "Animation effects" is off in Windows' settings, or "Reduce motion" on in
-/// macOS'.
-fn reduced_motion() -> bool {
+/// macOS'. A PC's window in a test on a Mac leaves that Mac's setting out.
+fn reduced_motion(platform: Platform) -> bool {
     #[cfg(windows)]
     {
+        let _ = platform;
         use windows::Win32::Foundation::BOOL;
         use windows::Win32::UI::WindowsAndMessaging::{
             SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -2221,7 +2222,7 @@ fn reduced_motion() -> bool {
         read.is_ok() && !animates.as_bool()
     }
     #[cfg(target_os = "macos")]
-    if mac_reduces_motion() {
+    if platform == Platform::Mac && mac_reduces_motion() {
         return true;
     }
     #[cfg(not(windows))]
