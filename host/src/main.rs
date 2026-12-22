@@ -443,13 +443,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let mut window_error = None;
-    // SIGTERM/SIGINT end a headless run, or close the window, through the
+    // SIGTERM/SIGINT/SIGHUP end a headless run, or close the window, through the
     // same teardown as a quit from the window.
     #[cfg(unix)]
     unsafe {
         let handler = on_terminate_signal as extern "C" fn(libc::c_int);
         libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
         libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+        // The terminal it was started from closes, unless it was told to
+        // outlive that (nohup).
+        if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        }
     }
     // Headless mode for automation (the iOS E2E harness runs the host without
     // a window): stream until SIGTERM/SIGINT, then fall through to the same
@@ -491,10 +496,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("Termination signal received — shutting down cleanly");
     } else if let Err(e) = gui::run_gui(gui_control.clone(), sign_in, {
         let quit_once = std::sync::Arc::clone(&quit_once);
-        Box::new(move || {
+        std::sync::Arc::new(move || {
             let quit = quit_once.lock().take();
             if let Some(quit) = quit {
                 quit(None);
+            }
+            // Another thread is quitting. macOS ends the process as soon as
+            // its window's thread goes on.
+            #[cfg(target_os = "macos")]
+            loop {
+                std::thread::park();
             }
         })
     }) {

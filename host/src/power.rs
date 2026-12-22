@@ -330,8 +330,9 @@ pub fn watch(shared: SharedControl, quit: Box<dyn FnOnce() + Send>) {
     windows_impl::watch(shared, quit);
 }
 
-/// Starts listening for this Mac's sleep and wake. A quit, a sign-out and a
-/// shutdown reach the app as a quit. Later calls do nothing.
+/// Starts listening for this Mac's sleep and wake. A sign-out and a shutdown
+/// end the app as Cmd+Q does (`gui::AnalyzerApp::quitting_with`). Later calls
+/// do nothing.
 #[cfg(target_os = "macos")]
 pub fn watch_this_mac(shared: SharedControl) {
     mac::watch(shared);

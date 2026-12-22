@@ -402,6 +402,9 @@ pub struct AnalyzerApp {
     /// `SettingsFile::mac_second_screen`, as the home page shows it.
     #[cfg(target_os = "macos")]
     settings_mac_second_screen: bool,
+    /// The app's quit path: see [`Self::quitting_with`].
+    #[cfg(target_os = "macos")]
+    quit: Option<Box<dyn FnOnce() + Send>>,
     page: Page,
     settings_bitrate_mbps: f32,
     settings_fps_target: u32,
@@ -701,6 +704,8 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            #[cfg(target_os = "macos")]
+            quit: None,
             update_refused: false,
             history: History::new(),
             quality: QualityMeter::default(),
@@ -711,6 +716,15 @@ impl AnalyzerApp {
             offscreen: None,
             startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         }
+    }
+
+    /// `quit` runs when the app exits, whatever ended it. macOS ends the
+    /// process itself after Cmd+Q, Quit in the Dock and a sign-out, and never
+    /// comes back to the caller of [`run_gui`].
+    #[cfg(target_os = "macos")]
+    pub fn quitting_with(mut self, quit: impl FnOnce() + Send + 'static) -> Self {
+        self.quit = Some(Box::new(quit));
+        self
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the
@@ -1446,6 +1460,10 @@ impl eframe::App for AnalyzerApp {
         }
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(quit) = self.quit.take() {
+            quit();
         }
     }
 
@@ -2192,9 +2210,14 @@ fn remove_icons() {
 pub static CLOSE_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Closes the window once [`CLOSE_REQUESTED`] is set.
+/// How long a window may take to close before the app quits without it.
 #[cfg(unix)]
-fn close_when_requested(ctx: egui::Context) {
+const CLOSES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Closes the window once [`CLOSE_REQUESTED`] is set, and runs `quit` when
+/// its thread doesn't get to it.
+#[cfg(unix)]
+fn close_when_requested(ctx: egui::Context, quit: Quit) {
     std::thread::spawn(move || {
         while !CLOSE_REQUESTED.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(100));
@@ -2202,18 +2225,40 @@ fn close_when_requested(ctx: egui::Context) {
         info!("Termination signal received — closing the window");
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         ctx.request_repaint();
+        std::thread::sleep(CLOSES_WITHIN);
+        warn!("The window did not close; quitting without it");
+        quitting_from_outside();
+        quit();
     });
 }
 
+/// Takes the windows off the screen, so none stands there while the app
+/// still quits. On the main thread.
+#[cfg(target_os = "macos")]
+fn hide_windows() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: plain AppKit calls, made on the main thread as it quits.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let none: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![windows, makeObjectsPerformSelector: objc2::sel!(orderOut:), withObject: none];
+    }
+}
+
+/// The app's quit path. It ends the process.
+pub type Quit = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Launch the GUI window. Blocks the calling thread.
 /// Runs the window until it closes; `sign_in` when Windows started this
-/// launch at sign-in, with its show requests. `quit_while_stuck` is the app's quit
-/// path, for a Cancel in the graphics driver notice while the window's
-/// thread is stuck before its first frame; it ends the process.
+/// launch at sign-in, with its show requests. `quit` is for whatever ends the
+/// app without this returning: a Cancel in the graphics driver notice while
+/// the window's thread is stuck before its first frame, a termination signal
+/// the window doesn't follow, and on a Mac every quit.
 pub fn run_gui(
     control: GuiControl,
     sign_in: Option<ShowRequests>,
-    quit_while_stuck: Box<dyn FnOnce() + Send>,
+    quit: Quit,
 ) -> eframe::Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
@@ -2263,25 +2308,28 @@ pub fn run_gui(
             move || {
                 remove_icons();
                 renderer::abandon();
-                quit_while_stuck();
+                quit();
             },
         );
         renderer::when_drawing(watch.finisher());
         watch
     };
     #[cfg(not(windows))]
-    {
-        renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
-        drop(quit_while_stuck);
-    }
+    renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
 
     let result = eframe::run_native(
         "EternalMonitor",
         options,
         Box::new(move |cc| {
             #[cfg(unix)]
-            close_when_requested(cc.egui_ctx.clone());
+            close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let app = AnalyzerApp::new(cc, control);
+            #[cfg(target_os = "macos")]
+            let app = app.quitting_with(move || {
+                hide_windows();
+                renderer::window_closed();
+                quit();
+            });
             Ok(Box::new(match sign_in {
                 Some(show_requests) => app.started_at_sign_in(show_requests),
                 None => app,

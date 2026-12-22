@@ -1,0 +1,133 @@
+//! The real app with its window, ended in the ways that never come back to
+//! `main`: a termination signal, and what Cmd+Q, Quit in the Dock and a
+//! sign-out send. A connected device hears goodbye and the whole teardown
+//! runs. Opens a window, so it runs in CI only.
+#![cfg(target_os = "macos")]
+
+use std::net::UdpSocket;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use eternal_wire::v2::control::{
+    encode_control, parse_control, ControlMessage, Hello2, CAP_DECODE_H264, FEATURE_SUPPORTS_NACK,
+};
+
+fn wait(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Quits `host` as macOS does: it gets the same Apple event.
+fn ask_to_quit(host: &Child) {
+    use objc2::{class, msg_send, runtime::AnyObject, runtime::Bool};
+    wait("macOS knows the app", || {
+        // SAFETY: plain AppKit calls on an object macOS returns or nil.
+        unsafe {
+            let app: *mut AnyObject = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationWithProcessIdentifier: host.id() as i32
+            ];
+            let asked: Bool = msg_send![app, terminate];
+            !app.is_null() && asked.as_bool()
+        }
+    });
+}
+
+fn terminate(host: &Child) {
+    // SAFETY: the process this test started and hasn't waited for.
+    assert_eq!(unsafe { libc::kill(host.id() as i32, libc::SIGTERM) }, 0);
+}
+
+#[test]
+fn every_quit_runs_the_whole_teardown() {
+    if std::env::var_os("CI").is_none() {
+        eprintln!("skipped: opens the app's window");
+        return;
+    }
+    for (name, quit) in [
+        ("signal", terminate as fn(&Child)),
+        ("quit", ask_to_quit as fn(&Child)),
+    ] {
+        let dir = std::env::temp_dir().join(format!("em-mac-quit-{name}-{}", std::process::id()));
+        let app_dir = dir.join("EternalMonitor");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::write(app_dir.join("diagnostics-upload-disabled"), "test").unwrap();
+        std::fs::write(
+            app_dir.join("settings.json"),
+            r#"{"require_pairing":false}"#,
+        )
+        .unwrap();
+        let log = app_dir.join("logs").join("eternal-host-session.log");
+        let says = |text: &str| std::fs::read_to_string(&log).is_ok_and(|log| log.contains(text));
+        let port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut host = Command::new(env!("CARGO_BIN_EXE_eternal-host"))
+            .arg(port.to_string())
+            .env("APPDATA", &dir)
+            .env("ETERNAL_CAPTURE", "synthetic")
+            .env("ETERNAL_SYNTH_SIZE", "320x180")
+            .env("ETERNAL_ENCODER", "libx264")
+            .env("ETERNAL_USB_DIRECT", "")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait("the window is there", || says("Window language"));
+
+        let device = UdpSocket::bind("127.0.0.1:0").unwrap();
+        device
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let hello = encode_control(
+            0,
+            1,
+            &ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: 1,
+                listen_port: device.local_addr().unwrap().port(),
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: FEATURE_SUPPORTS_NACK,
+                screen_px_w: 1280,
+                screen_px_h: 720,
+                screen_pt_w: 1280,
+                screen_pt_h: 720,
+                refresh_hz: 60,
+                device_name: "Test device".into(),
+                device_id: 7,
+                preferred_fps: 0,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            }),
+        );
+        let mut packet = [0u8; 2048];
+        let mut hears = |wanted: fn(&ControlMessage) -> bool| {
+            device.recv(&mut packet).is_ok_and(|len| {
+                parse_control(&packet[..len]).is_ok_and(|(_, message)| wanted(&message))
+            })
+        };
+        wait("the device connects", || {
+            device.send_to(&hello, ("127.0.0.1", port)).unwrap();
+            hears(|message| matches!(message, ControlMessage::HelloAck(_)))
+        });
+
+        quit(&host);
+        wait("the device hears goodbye", || {
+            hears(|message| matches!(message, ControlMessage::Bye(_)))
+        });
+        let mut ended = None;
+        wait("the app ends", || {
+            ended = host.try_wait().unwrap();
+            ended.is_some()
+        });
+        assert!(says("EternalMonitor shutting down"), "{name}: {ended:?}");
+        assert_eq!(ended.unwrap().code(), Some(0), "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -6,6 +6,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
@@ -213,6 +214,14 @@ fn live(shared: &SharedControl, peer: PeerId) {
 }
 
 fn window(shared: &SharedControl, size: Vec2) -> Harness<'static, AnalyzerApp> {
+    window_of(shared, size, |app| app)
+}
+
+fn window_of(
+    shared: &SharedControl,
+    size: Vec2,
+    made: impl FnOnce(AnalyzerApp) -> AnalyzerApp,
+) -> Harness<'static, AnalyzerApp> {
     let (supervisor_tx, _commands) = std::sync::mpsc::channel();
     let control = GuiControl {
         shared: shared.clone(),
@@ -224,7 +233,7 @@ fn window(shared: &SharedControl, size: Vec2) -> Harness<'static, AnalyzerApp> {
         .with_step_dt(1.0 / 4.0)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Mac));
+        .build_eframe(|cc| made(AnalyzerApp::for_platform(cc, control, Platform::Mac)));
     window.run_steps(4);
     window
 }
@@ -280,6 +289,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     a_known_device_is_waited_for_by_name(&mac, &mut results);
     the_other_pages_speak_of_a_mac(&mac, &mut results);
     home_fits_in_every_language(&mac, &mut results);
+    every_quit_saves_and_cleans_up(&mac);
     updates_are_off(&shared(), &mac.dir, &mut results);
     windows_only_parts_are_left_out(&shared(), &mut results);
     std::fs::remove_dir_all(&mac.dir).unwrap();
@@ -598,6 +608,36 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     window.get_by_role_and_label(Role::CheckBox, "Include app and Mac details");
     no_windows_wording(&mut window, "Send feedback");
     results.extend_harness(&mut window);
+    mac.afresh();
+}
+
+/// macOS tells the app that it exits, and ends the process after that: what
+/// isn't saved yet is saved, and then the host's teardown runs, once.
+fn every_quit_saves_and_cleans_up(mac: &Mac) {
+    let quits = Arc::new(Mutex::new(Vec::new()));
+    let seen = quits.clone();
+    let mut window = window_of(&shared(), OPENS, |app| {
+        app.quitting_with(move || seen.lock().unwrap().push(SettingsFile::load().bitrate_mbps))
+    });
+    let saved = SettingsFile::load().bitrate_mbps;
+    press(&mut window, "Settings");
+    window
+        .get_by_role_and_label(Role::Slider, "Maximum bitrate")
+        .focus();
+    window.run_steps(1);
+    window.key_press(Key::ArrowRight);
+    window.run_steps(1);
+    assert_eq!(
+        SettingsFile::load().bitrate_mbps,
+        saved,
+        "saved a moment later"
+    );
+    assert!(quits.lock().unwrap().is_empty());
+    eframe::App::on_exit(window.state_mut());
+    eframe::App::on_exit(window.state_mut());
+    let quits = quits.lock().unwrap();
+    assert_eq!(quits.len(), 1);
+    assert_ne!(quits[0], saved);
     mac.afresh();
 }
 
