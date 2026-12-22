@@ -1,0 +1,593 @@
+import SwiftUI
+
+// The screens before the PC's picture, one struct each. They show what they
+// are given; `ConnectView` chooses which one is up.
+
+/// First launch: what this is, and one button. iPadOS asks for Local
+/// Network once the button starts the search.
+struct WelcomeScreen: View {
+    let find: () -> Void
+    @ObservedObject private var language = LanguageStore.shared
+
+    var body: some View {
+        ConnectPage(glows: true) {
+            WelcomeDrawing()
+            ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
+            Text(sub)
+                .font(.app(19, relativeTo: .title3))
+                .lineSpacing(4)
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 560)
+                .padding(.top, 12)
+            Button(action: find) { Text(L("Find my PC")).frame(minWidth: 232) }
+                .buttonStyle(ConnectButtonStyle(kind: .primary))
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 28)
+                .accessibilityIdentifier("welcome.find")
+        }
+    }
+
+    /// The address to get the PC app from stands out.
+    private var sub: AttributedString {
+        var text = AttributedString(L("You need EternalMonitor open on your Windows PC. It's free at eternalmonitor.dev"))
+        if let site = text.range(of: "eternalmonitor.dev") {
+            text[site].foregroundColor = Theme.text
+            text[site].font = .app(19, .medium, relativeTo: .title3)
+        }
+        return text
+    }
+}
+
+/// A PC and an iPad with one window running across both.
+private struct WelcomeDrawing: View {
+    var body: some View {
+        Canvas { context, _ in
+            let grey = GraphicsContext.Shading.color(Color(hex: 0x5C5D67))
+            let line = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+            context.stroke(Path(roundedRect: CGRect(x: 22, y: 14, width: 184, height: 112), cornerRadius: 9), with: grey, style: line)
+            var stand = Path()
+            stand.move(to: CGPoint(x: 114, y: 126))
+            stand.addLine(to: CGPoint(x: 114, y: 150))
+            stand.move(to: CGPoint(x: 82, y: 151))
+            stand.addLine(to: CGPoint(x: 146, y: 151))
+            context.stroke(stand, with: grey, style: line)
+            let window = Path(roundedRect: CGRect(x: 52, y: 44, width: 70, height: 42), cornerRadius: 3)
+            context.fill(window, with: .color(.white.opacity(0.05)))
+            context.stroke(window, with: grey, style: line)
+            context.stroke(Path(roundedRect: CGRect(x: 222, y: 56, width: 98, height: 74), cornerRadius: 10),
+                           with: .color(Theme.accent), style: line)
+            let mine = Path(roundedRect: CGRect(x: 246, y: 82, width: 50, height: 26), cornerRadius: 3)
+            context.fill(mine, with: .color(Theme.accent.opacity(0.2)))
+            context.stroke(mine, with: .color(Theme.accent), style: line)
+        }
+        .frame(width: 340, height: 170)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Bonjour is looking: the place where the PC will show up.
+struct LookingScreen: View {
+    /// A cable is in and waits for the user.
+    var cable: (() -> Void)?
+
+    var body: some View {
+        ConnectPage {
+            ConnectTitle(text: L("Looking for your PC"))
+            VStack(spacing: 22) {
+                PCPicture(empty: true)
+                ConnectProgress(text: L("Looking on your Wi-Fi")).frame(minHeight: 54)
+            }
+            .modifier(PCCardBackground())
+            .frame(maxWidth: 540)
+            .padding(.top, 30)
+            if let cable { UseCableButton(kind: .primary, action: cable).padding(.top, 20) }
+        }
+    }
+}
+
+/// A cable is in, and Disconnect paused it: back in one tap.
+struct UseCableButton: View {
+    let kind: ConnectButtonStyle.Kind
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label(L("Use the cable"), systemImage: "cable.connector") }
+            .buttonStyle(ConnectButtonStyle(kind: kind))
+            .accessibilityIdentifier("connect.useCable")
+    }
+}
+
+/// A PC this iPad can connect to.
+struct HomePC: Identifiable, Equatable {
+    let id: String
+    let name: String
+    /// Its address, or nil while Bonjour is still getting it.
+    var host: String?
+    var port: UInt16
+    /// The Bonjour service it was found by.
+    var service: String?
+    var finding = false
+    var outdated = false
+}
+
+/// The PCs: one as one large button, several side by side.
+struct PCsScreen<Notices: View>: View {
+    let pcs: [HomePC]
+    @ViewBuilder let notices: Notices
+    let connect: (HomePC) -> Void
+    let scan: () -> Void
+    let notHere: () -> Void
+    /// A cable is in and waits for the user.
+    var cable: (() -> Void)?
+
+    var body: some View {
+        let listed = pcs.filter { $0.service != nil }.count
+        ConnectPage(glows: true) {
+            VStack(spacing: 12) { notices }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 560)
+                .padding(.bottom, 24)
+            if pcs.count == 1, let pc = pcs.first {
+                ConnectTitle(text: pc.service == nil ? L("Welcome back") : L("Is this your PC?"))
+                PCCard(name: pc.name, note: note(pc), ready: pc.host != nil) { connect(pc) }
+                    .frame(maxWidth: 540)
+                    .padding(.top, 30)
+            } else {
+                ConnectTitle(text: L("Which PC?"))
+                if listed == pcs.count {
+                    ConnectText(text: L("These PCs on your Wi-Fi have EternalMonitor open."))
+                }
+                // Two by two, or one under the other on a narrow window.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 351), spacing: 18, alignment: .top)], spacing: 18) {
+                    ForEach(pcs) { pc in
+                        PCCard(name: pc.name, note: note(pc), pictureWidth: 200, prominent: false, ready: pc.host != nil) { connect(pc) }
+                    }
+                }
+                .frame(maxWidth: pcs.count == 2 ? 720 : 1090)
+                .padding(.top, 30)
+            }
+            ConnectButtons {
+                if let cable { UseCableButton(kind: .secondary, action: cable) }
+                Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("connect.qr")
+                Button(action: notHere) { Text(L("My PC isn't here")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("connect.notHere")
+            }
+            .padding(.top, 20)
+        }
+    }
+
+    private func note(_ pc: HomePC) -> String? {
+        if pc.host == nil && !pc.finding { return L("We can't get its address. Scan the code it shows instead.") }
+        return pc.outdated ? L("EternalMonitor on this PC needs an update") : nil
+    }
+}
+
+/// No PC yet: what to check, one thing a row, while the search goes on.
+struct NoPCScreen<Notices: View>: View {
+    let saved: [HomePC]
+    @ViewBuilder let notices: Notices
+    let connect: (HomePC) -> Void
+    let scan: () -> Void
+    let type: () -> Void
+    let cable: () -> Void
+    /// A cable is in and waits for the user.
+    let cableIsIn: Bool
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 19
+
+    var body: some View {
+        ConnectPage {
+            VStack(spacing: 12) { notices }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: 560)
+                .padding(.bottom, 24)
+            ConnectTitle(text: L("Open EternalMonitor on your PC"))
+            ConnectText(text: L("We'll keep looking. Your PC shows up here by itself."))
+            ConnectProgress(text: L("Looking on your Wi-Fi")).padding(.top, 22)
+            VStack(spacing: 0) {
+                tip("power", L("Is the PC on and awake?"), L("EternalMonitor should say \"Ready for your iPad\""))
+                divider
+                tip("wifi", L("Is the PC on the same Wi-Fi?"), L("A wired PC on the same router is fine"))
+                if !cableIsIn {
+                    divider
+                    Button(action: cable) {
+                        tip("cable.connector", L("In a hurry? Use a cable"), L("Plug this iPad into the PC. No Wi-Fi needed"), opens: true)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("connect.useCable")
+                }
+                ForEach(saved) { pc in
+                    divider
+                    Button { connect(pc) } label: {
+                        tip("clock.arrow.circlepath", L("Connect to \(pc.name)"), L("You used this PC before"), opens: true)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("connect.saved")
+                }
+            }
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            .frame(maxWidth: 540)
+            .padding(.top, 24)
+            ConnectButtons {
+                if cableIsIn { UseCableButton(kind: .primary, action: cable) }
+                Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
+                    .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                    .accessibilityIdentifier("connect.qr")
+                Button(action: type) { Text(L("Type an address")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("connect.type")
+            }
+            .padding(.top, 20)
+        }
+    }
+
+    private var divider: some View { Rectangle().fill(Theme.border).frame(height: 1) }
+
+    private func tip(_ symbol: String, _ title: String, _ detail: String, opens: Bool = false) -> some View {
+        HStack(spacing: 15) {
+            Image(systemName: symbol)
+                .font(.system(size: iconSize))
+                .foregroundStyle(Theme.accent)
+                .frame(width: iconSize + 7)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
+                Text(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if opens {
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.textFaint)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The address as typed, kept while the screens change.
+struct AddressEntry: Equatable {
+    var host = ""
+    var port = "9876"
+
+    var parsed: ManualAddress { ManualAddress(host, port: port) }
+
+    /// The last address that worked, to change rather than type again.
+    mutating func fill(from settings: AppSettings) {
+        guard host.isEmpty, !settings.lastHost.isEmpty else { return }
+        host = settings.lastHost
+        if settings.lastPort != 0 { port = String(settings.lastPort) }
+    }
+}
+
+/// The last option: type the PC's address, with or without the port after it.
+struct AddressScreen: View {
+    @Binding var entry: AddressEntry
+    let connect: (String, UInt16) -> Void
+    let back: () -> Void
+    @FocusState private var focused: Field?
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private enum Field { case host, port }
+
+    var body: some View {
+        // Side by side, or one under the other when the text is very large.
+        let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        ConnectPage {
+            ConnectTitle(text: L("Type your PC's address"))
+            ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
+            fields {
+                field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
+                    .onChange(of: entry.host) { old, new in
+                        // Split a paste immediately. A single typed digit might
+                        // still be the first of several in the port.
+                        if new.count - old.count > 1 { split() }
+                    }
+                field(.port, L("Port"), "9876", $entry.port, .numberPad)
+                    .frame(width: textSize.isAccessibilitySize ? nil : 118)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .frame(maxWidth: 480)
+            .padding(.top, 26)
+            advice.padding(.top, 14)
+            ConnectButtons {
+                Button(action: back) { Text(L("Back")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("connect.addressBack")
+                Button(action: submit) { Text(L("Connect")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .primary))
+                    .disabled(!isReady)
+                    .accessibilityLabel(L("Connect to PC"))
+                    .accessibilityIdentifier("connect.button")
+            }
+            .padding(.top, 20)
+        }
+        .onAppear {
+            split()
+            focused = .host
+        }
+    }
+
+    private var trimmed: String { entry.host.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isReady: Bool { if case .ready = entry.parsed { return true }; return false }
+
+    /// The port typed after the address goes to its own field.
+    private func split() {
+        if case let .ready(host, port) = entry.parsed, host != trimmed { use(host, port) }
+    }
+
+    private func use(_ host: String, _ port: UInt16) {
+        entry.host = host
+        entry.port = String(port)
+    }
+
+    private func submit() {
+        guard case let .ready(host, port) = entry.parsed else { return }
+        focused = nil
+        use(host, port)
+        connect(host, port)
+    }
+
+    @ViewBuilder private var advice: some View {
+        switch entry.parsed {
+        case .choose(let host, let pasted, let current):
+            VStack(spacing: 10) {
+                note(L("There are two ports here. Which one is right?"))
+                ConnectButtons {
+                    Button(L("Use \(pasted.formatted(.number.grouping(.never)))")) { use(host, pasted) }
+                        .buttonStyle(PillButtonStyle())
+                    Button(L("Keep \(current.formatted(.number.grouping(.never)))")) { use(host, current) }
+                        .buttonStyle(PillButtonStyle())
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("connect.portChoice")
+        case .invalidAddress: note(L("Type just the address, like 192.168.1.20 or 192.168.1.20:9876."))
+        case .invalidPort, .invalidPastedPort: note(L("The port is a number from 1 to 65535. The usual one is 9876."))
+        case .ready, .empty: EmptyView()
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.app(15, relativeTo: .callout))
+            .foregroundStyle(Theme.warning)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func field(_ field: Field, _ label: String, _ placeholder: String, _ text: Binding<String>,
+                       _ keyboard: UIKeyboardType) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        // .URL: names and IPv6 need letters and colons.
+        return TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Theme.textFaint))
+            .font(.appMono(22, relativeTo: .title3))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 60)
+            .background(shape.fill(Theme.surface))
+            .overlay(shape.strokeBorder(focused == field ? Theme.accent : Color(hex: 0x34343B), lineWidth: focused == field ? 1.5 : 1))
+            .keyboardType(keyboard)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.go)
+            .onSubmit(submit)
+            .focused($focused, equals: field)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(field == .host ? "connect.host" : "connect.port")
+    }
+}
+
+/// Waiting for a cable, from any screen that offered one.
+struct CableScreen: View {
+    let status: String
+    let back: () -> Void
+
+    var body: some View {
+        ConnectPage {
+            Image(systemName: "cable.connector")
+                .font(.system(size: 52, weight: .light))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            ConnectTitle(text: L("Plug this iPad into your PC")).padding(.top, 14)
+            Text(status)
+                .font(.app(19, relativeTo: .title3))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 560)
+                .padding(.top, 12)
+                .accessibilityIdentifier("connect.usbStatus")
+            ConnectText(text: L("Already plugged in? Unplug the cable and plug it in again."))
+            ConnectProgress(text: L("Waiting for the cable")).padding(.top, 22)
+            Button(L("Back"), action: back)
+                .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                .keyboardShortcut(.cancelAction)
+                .padding(.top, 28)
+                .accessibilityIdentifier("connect.cableBack")
+        }
+    }
+}
+
+/// The app opened again, or came back: the PC as it was left.
+struct ReturningScreen: View {
+    let pc: String?
+    let status: String
+    let cancel: () -> Void
+
+    var body: some View {
+        ConnectPage(glows: true) {
+            ConnectTitle(text: L("Welcome back"))
+            ConnectText(text: L("Your PC's screen, the way you left it."))
+            VStack(spacing: 15) {
+                PCPicture().padding(.bottom, 4)
+                if let pc {
+                    Text(pc)
+                        .font(.app(22, .semibold, relativeTo: .title3))
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ConnectProgress(text: status).frame(minHeight: 54)
+            }
+            .modifier(PCCardBackground())
+            .frame(maxWidth: 540)
+            .padding(.top, 30)
+            CancelButton(action: cancel)
+        }
+    }
+}
+
+/// How far the attempt got, one step a row.
+struct ConnectingScreen: View {
+    let pc: String?
+    let found: Bool
+    let answered: Bool
+    let note: String?
+    let cancel: () -> Void
+
+    var body: some View {
+        ConnectPage {
+            ConnectTitle(text: answered ? L("Almost there") : pc.map { L("Connecting to \($0)") } ?? L("Connecting to your PC"))
+            ConnectSteps(steps: steps).padding(.top, 24)
+            if let note {
+                ConnectText(text: note)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("connect.slow")
+            }
+            CancelButton(action: cancel)
+        }
+        .animation(Motion.fade, value: found)
+        .animation(Motion.fade, value: answered)
+        .animation(Motion.fade, value: note)
+        .onChange(of: answered) { _, answered in
+            if answered { AccessibilityNotification.Announcement(L("Almost there")).post() }
+        }
+    }
+
+    private var steps: [ConnectSteps.Step] {
+        let found = found || answered
+        return [
+            .init(id: 0, text: found ? pc.map { L("Found \($0)") } ?? L("Found your PC")
+                : pc.map { L("Looking for \($0)") } ?? L("Looking for your PC"), state: found ? .done : .current),
+            .init(id: 1, text: answered ? pc.map { L("\($0) answered") } ?? L("Your PC answered")
+                : pc.map { L("Waiting for \($0) to answer") } ?? L("Waiting for your PC to answer"),
+                  state: answered ? .done : found ? .current : .waiting),
+            .init(id: 2, text: L("Windows is getting your screen ready"), state: answered ? .current : .waiting),
+        ]
+    }
+}
+
+/// The picture stopped. What this iPad is checking, before it says anything.
+struct CheckingScreen: View {
+    let lost: LostPC
+    let stop: () -> Void
+
+    var body: some View {
+        ConnectPage {
+            ConnectTitle(text: L("Lost your PC. Checking why"))
+            ConnectSteps(steps: [
+                .init(id: 0, text: network, state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
+                .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi") : L("Waiting for your PC to answer"),
+                      state: lost.onNetwork == true ? .current : .waiting),
+            ])
+            .padding(.top, 24)
+            Button(L("Stop"), action: stop)
+                .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                .keyboardShortcut(.cancelAction)
+                .padding(.top, 20)
+                .accessibilityIdentifier("connect.stop")
+        }
+        .animation(Motion.fade, value: lost)
+    }
+
+    private var network: String {
+        switch lost.network {
+        case "wifi": return L("This iPad is on Wi-Fi")
+        case "wired": return L("This iPad is on your network")
+        // Mobile data or a VPN, once that is known.
+        default: return lost.onNetwork == true ? L("This iPad is online") : L("This iPad is on Wi-Fi")
+        }
+    }
+}
+
+/// What happened, one thing to do, and two other ways on: the cable and help.
+struct TroubleScreen: View {
+    let trouble: Trouble
+    let act: (Trouble.Action) -> Void
+    let useCable: () -> Void
+    let help: () -> Void
+
+    var body: some View {
+        ConnectPage {
+            Image(systemName: trouble.symbol)
+                .font(.system(size: 48, weight: .light))
+                .foregroundStyle(Theme.warning)
+                .frame(height: 52)
+                .accessibilityHidden(true)
+            ConnectTitle(text: trouble.title.text).padding(.top, 14)
+            ConnectText(text: trouble.detail.text)
+            if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
+            ConnectButtons {
+                if let action = trouble.action {
+                    Button { act(action) } label: { Text(title(action)) }
+                        .buttonStyle(ConnectButtonStyle(kind: .primary))
+                        .accessibilityIdentifier(id(action))
+                }
+                Button(action: useCable) { Label(L("Use a cable"), systemImage: "cable.connector") }
+                    .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                    .accessibilityIdentifier("connect.useCable")
+                Button(action: help) { Text(L("Get help")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("connect.help")
+            }
+            .padding(.top, 28)
+        }
+        .onAppear { AccessibilityNotification.ScreenChanged().post() }
+        .onChange(of: [trouble.title.text, trouble.detail.text]) { _, words in
+            AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
+        }
+    }
+
+    private func title(_ action: Trouble.Action) -> String {
+        switch action {
+        case .retry: return L("Try again")
+        case .openSettings: return L("Open Settings")
+        case .editAddress: return L("Type the address")
+        case .updateThisApp: return IPadUpdate.title
+        }
+    }
+
+    private func id(_ action: Trouble.Action) -> String {
+        switch action {
+        case .retry: return "connect.retry"
+        case .openSettings: return "connect.openSettings"
+        case .editAddress: return "connect.type"
+        case .updateThisApp: return "connect.updateApp"
+        }
+    }
+}
+
+struct CancelButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(L("Cancel"), action: action)
+            .buttonStyle(ConnectButtonStyle(kind: .quiet))
+            .keyboardShortcut(.cancelAction)
+            .padding(.top, 20)
+            .accessibilityIdentifier("connect.cancel")
+    }
+}

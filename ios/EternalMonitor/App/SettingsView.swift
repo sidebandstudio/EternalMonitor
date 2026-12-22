@@ -193,9 +193,7 @@ struct SettingsView: View {
                     // Play PC audio switch, and this explains what the PC decides.
                     Section {
                         Label {
-                            Text("Your PC chooses whether this iPad mirrors its screen or works as a second screen. "
-                                + "In EternalMonitor on the PC, pick Mirror my screen or Second screen at the top of the Stream page. "
-                                + "This iPad reconnects by itself.")
+                            Text(L("Your PC chooses whether this iPad mirrors its screen or works as a second screen. In EternalMonitor on the PC, pick Mirror or Second screen. This iPad reconnects by itself."))
                                 .font(.app(15, relativeTo: .callout))
                                 .foregroundStyle(Theme.text)
                                 .fixedSize(horizontal: false, vertical: true)

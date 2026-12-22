@@ -240,21 +240,14 @@ struct UpdateSettingsSection: View {
     }
 }
 
-/// The button under a version-mismatch error, on the side that can act.
-struct VersionMismatchAction: View {
-    let mismatch: VersionMismatch?
+/// Where this app is updated.
+@MainActor
+enum IPadUpdate {
+    static var title: String {
+        Distribution.current == .appStore ? L("Open the App Store") : L("Open TestFlight")
+    }
 
-    var body: some View {
-        if mismatch?.opensIPadUpdate == true {
-            if Distribution.current == .appStore {
-                Button { UIApplication.shared.open(Distribution.appStoreURL) } label: { Text(verbatim: "Open App Store") }
-                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                    .accessibilityIdentifier("mismatch.openAppStore")
-            } else {
-                Button { TestFlightLink.open() } label: { Text(verbatim: "Open TestFlight") }
-                    .buttonStyle(PillButtonStyle(foreground: Theme.onAccent, fill: Theme.accent))
-                    .accessibilityIdentifier("mismatch.openTestFlight")
-            }
-        }
+    static func open() {
+        if Distribution.current == .appStore { UIApplication.shared.open(Distribution.appStoreURL) } else { TestFlightLink.open() }
     }
 }

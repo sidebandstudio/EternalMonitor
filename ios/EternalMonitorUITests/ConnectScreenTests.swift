@@ -5,38 +5,95 @@ final class ConnectScreenTests: UITestCase {
         continueAfterFailure = false
     }
 
-    func testRecoveryCardsMatchTheEvidence() {
-        for (mode, title, action) in [
-            ("error-visible", "We found your PC, but it didn't answer", "connect.retry"),
-            ("error-network", "Check the network first", "connect.recoveryQR"),
-            ("error-wifi-off", "Your iPad is offline", "connect.retry"),
-            ("error-no-picture", "Your PC answered, but no picture arrived", "connect.retry")
-        ] {
-            let app = XCUIApplication()
-            app.launchEnvironment["EM_UI_PREVIEW"] = mode
-            app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
-            app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
-            launchCleanly(app)
-            let heading = app.staticTexts["connect.problemTitle"]
-            XCTAssertTrue(heading.waitForExistence(timeout: 12))
-            XCTAssertEqual(heading.label, title)
-            XCTAssertTrue(app.buttons[action].isHittable)
-            XCTAssertEqual(app.buttons["connect.qr"].exists, mode != "error-network")
-            XCTAssertTrue(app.buttons["connect.button"].exists)
-            XCTAssertTrue(app.buttons["connect.reportProblem"].exists)
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = mode
-            shot.lifetime = .keepAlways
-            add(shot)
-            app.terminate()
+    private let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>",
+                             "-feedbackLongSessions", "0"]
+
+    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        if cable {
+            // The cable is on, and its listener on a free port.
+            app.launchEnvironment["EM_USB_PORT"] = "0"
+            app.launchArguments = arguments.map { $0 == "NO" ? "YES" : $0 } + more
+        } else {
+            app.launchArguments = arguments + more
+        }
+        app.launchEnvironment["EM_UI_PREVIEW"] = mode
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        launchCleanly(app)
+        return app
+    }
+
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// The search finds nothing, so the screen with the other ways is up.
+    /// Opens the address screen from there.
+    private func openAddress(_ app: XCUIApplication) -> XCUIElement {
+        let type = app.buttons["connect.type"]
+        XCTAssertTrue(type.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.swipeUp(toReveal: type))
+        type.tap()
+        let host = app.textFields["connect.host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        return host
+    }
+
+    /// Whatever is in the way: a title, one main button that does what the
+    /// text says, and help one tap away.
+    func testEachProblemHasItsOneAction() {
+        for (mode, action) in [
+            ("error-visible", "connect.retry"), ("error-no-picture", "connect.retry"),
+            ("error-network", "connect.openSettings"), ("error-wifi-off", "connect.openSettings"),
+            ("searchBlocked", "connect.openSettings"),
+            ("error-pairing-code", "connect.type"), ("error-router", "connect.type"), ("mismatch", "connect.updateApp"),
+            ("silent-old", "connect.retry"), ("stopped-on-pc", "connect.retry"), ("error-no-picture-again", "connect.retry"),
+            ("went-to-sleep", nil), ("silent", nil), ("not-streaming", nil),
+        ] as [(String, String?)] {
+            let app = launch(mode)
+            XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 12), mode)
+            for id in ["connect.retry", "connect.openSettings", "connect.type", "connect.updateApp"] {
+                XCTAssertEqual(app.buttons[id].exists, id == action, "\(mode): \(id)")
+            }
+            if let action { XCTAssertTrue(app.buttons[action].isHittable, mode) }
+            XCTAssertTrue(app.buttons["connect.useCable"].isHittable, mode)
+            XCTAssertTrue(app.buttons["connect.help"].isHittable, mode)
+            capture(mode, app)
         }
     }
 
+    /// One PC is one large button; several are one each. "My PC isn't here"
+    /// opens the other ways, and Back returns.
+    func testThePCsAreTheButtons() {
+        var app = launch("found")
+        let pc = app.buttons["connect.pc"]
+        XCTAssertTrue(pc.waitForExistence(timeout: 12))
+        XCTAssertTrue(pc.label.contains("STUDIO-PC"), pc.label)
+        XCTAssertGreaterThan(pc.frame.height, 200)
+        XCTAssertFalse(app.textFields["connect.host"].exists, "typing is the last option")
+        capture("one-pc", app)
+        app.buttons["connect.notHere"].tap()
+        XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 5))
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(pc.waitForExistence(timeout: 5))
+        app = launch("two")
+        XCTAssertTrue(app.buttons["connect.pc"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.buttons.matching(identifier: "connect.pc").count, 2)
+    }
+
+    /// A PC used before is offered though the search doesn't list it.
+    func testAPCUsedBeforeIsOffered() {
+        let app = launch("saved")
+        let pc = app.buttons["connect.pc"]
+        XCTAssertTrue(pc.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(pc.label.contains("STUDIO-PC"), pc.label)
+    }
+
     func testSavedAddressContainingAPortIsSplit() {
-        let app = XCUIApplication()
-        app.launchEnvironment["EM_UI_PREVIEW"] = "recent"
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "studio.local:9888", "-lastPort", "9876"]
-        launchCleanly(app)
+        let app = launch("address", ["-lastHost", "studio.local:9888", "-lastPort", "9876"])
         let host = app.textFields["connect.host"]
         XCTAssertTrue(host.waitForExistence(timeout: 12))
         XCTAssertEqual(host.value as? String, "studio.local")
@@ -45,18 +102,12 @@ final class ConnectScreenTests: UITestCase {
     }
 
     func testCustomPortIsKeptUntilTheUserChooses() {
-        let app = XCUIApplication()
-        app.launchEnvironment["EM_UI_PREVIEW"] = "recent"
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "studio.local:9888", "-lastPort", "9955"]
-        launchCleanly(app)
+        let app = launch("address", ["-lastHost", "studio.local:9888", "-lastPort", "9955"])
         let keep = app.buttons["Keep 9955"]
         XCTAssertTrue(keep.waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["Use 9888"].exists)
         XCTAssertFalse(app.buttons["connect.button"].isEnabled)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "port-choice"
-        shot.lifetime = .keepAlways
-        add(shot)
+        capture("port-choice", app)
         keep.tap()
         XCTAssertEqual(app.textFields["connect.host"].value as? String, "studio.local")
         XCTAssertEqual(app.textFields["connect.port"].value as? String, "9955")
@@ -64,55 +115,80 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertFalse(keep.exists)
     }
 
-    func testResumePausedCableFromTheConnectScreen() {
-        let app = XCUIApplication()
-        app.launchEnvironment["EM_UI_PREVIEW"] = "usb-paused"
-        app.launchEnvironment["EM_USB_PORT"] = "0"
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-checkForUpdates", "<false/>"]
-        launchCleanly(app)
-        let resume = app.buttons["connect.usb"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 12))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "resume-usb"
-        shot.lifetime = .keepAlways
-        add(shot)
-        resume.tap()
-        let listening = NSPredicate(format: "label == %@", "Plug this iPad into your PC. Keep Apple Devices open on the PC.")
-        expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
-        waitForExpectations(timeout: 5)
-        XCTAssertFalse(resume.exists)
-    }
-
-    func testConnectControls() {
-        let app = XCUIApplication()
-        // No long session yet, a card that was never closed and no update
-        // banner: the saved state can't hide the card for another reason.
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "127.0.0.1", "-lastPort", "9876",
-                               "-feedbackLongSessions", "0", "-feedbackAskDone", "NO", "-starCardClosed", "NO",
-                               "-checkForUpdates", "<false/>"]
-        launchCleanly(app)
-
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.textFields["connect.port"].exists)
-        for identifier in ["connect.button", "connect.scan", "connect.qr", "settings.button"] {
-            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+    func testNothingFoundOffersTheOtherWays() {
+        let app = launch("none")
+        for id in ["connect.useCable", "connect.qr", "connect.type"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 12), id)
         }
-        XCTAssertEqual(app.textFields["connect.host"].value as? String, "127.0.0.1")
-        XCTAssertTrue(app.buttons["connect.button"].isEnabled)
+        XCTAssertTrue(app.buttons["settings.button"].isHittable)
         XCTAssertFalse(app.buttons["connect.starCard"].exists, "no star card before a long session")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "connect-screen"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        capture("no-pc", app)
+        app.buttons["connect.useCable"].tap()
+        XCTAssertTrue(app.staticTexts["connect.usbStatus"].waitForExistence(timeout: 5))
+        app.buttons["connect.cableBack"].tap()
+        XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 5))
     }
 
-    /// After a long session the star card sits under the PCs. The feedback
+    /// Get help asks one question, and shows the report before it goes, with
+    /// the PC's name and address out of it unless they are wanted.
+    func testHelpShowsTheReportBeforeItGoes() {
+        let app = launch("silent")
+        XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 12))
+        app.buttons["connect.help"].tap()
+        let goal = app.buttons["help.goal.mirror"]
+        XCTAssertTrue(goal.waitForExistence(timeout: 5))
+        goal.tap()
+        XCTAssertTrue(goal.isSelected)
+        let leaveOut = app.switches["help.leaveOut"]
+        XCTAssertEqual(leaveOut.value as? String, "1", "names stay out unless they are wanted")
+        app.buttons["help.details"].tap()
+        let report = app.textViews["help.report"]
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        let text = report.value as? String ?? ""
+        XCTAssertTrue(text.contains("Trying to: Mirror my PC"), text)
+        XCTAssertTrue(text.contains("support report"), text)
+        capture("help", app)
+        app.buttons["help.cancel"].tap()
+        XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))
+    }
+
+    /// The PC comes back while someone writes to us: what they typed stays.
+    func testHelpStaysWhenThePCComesBack() {
+        let app = launch("help-back")
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 12), app.debugDescription)
+        comment.tap()
+        comment.typeText("It went dark")
+        // It is back 8 seconds after the launch.
+        Thread.sleep(forTimeInterval: 9)
+        XCTAssertEqual(comment.value as? String, "It went dark")
+        capture("help-pc-back", app)
+        app.buttons["help.cancel"].tap()
+        XCTAssertFalse(comment.waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["connect.help"].exists, "the picture is up")
+        XCTAssertFalse(app.buttons["connect.retry"].exists, "the picture is up")
+    }
+
+    /// A cable that is in and paused is one tap away on every first screen.
+    func testAPausedCableIsOneTapAway() {
+        for mode in ["looking-cable", "found-cable", "none-cable"] {
+            let app = launch(mode, cable: true)
+            let cable = app.buttons["connect.useCable"]
+            XCTAssertTrue(cable.waitForExistence(timeout: 12), mode)
+            XCTAssertTrue(cable.isHittable, mode)
+            XCTAssertEqual(app.buttons.matching(identifier: "connect.useCable").count, 1, mode)
+            capture(mode, app)
+        }
+    }
+
+    /// After a long session the star card shows above the PCs. The feedback
     /// ask comes instead while it is due, and Close hides the card. The
     /// update banner rule and a close lasting across launches are unit tests
     /// (FeedbackTests): a found update is saved and would follow every later
     /// UI test, and a relaunch right after Close can beat the saved setting.
     func testTheStarCardFollowsALongSessionAndCloses() {
         let app = XCUIApplication()
+        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
         let base = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-feedbackAskDone", "NO", "-starCardTapped", "NO"]
         app.launchArguments = base + ["-feedbackLongSessions", "3", "-starCardClosed", "NO"]
         launchCleanly(app)
@@ -127,7 +203,6 @@ final class ConnectScreenTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(star.waitForExistence(timeout: 10))
         XCTAssertEqual(star.label, "Enjoying EternalMonitor? A GitHub star helps others put a spare iPad to work")
-        XCTAssertLessThan(app.buttons["connect.button"].frame.maxY, star.frame.minY, "under the connect controls")
         XCTAssertTrue(app.swipeUp(toReveal: star))
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "star-card"; shot.lifetime = .keepAlways; add(shot)
@@ -139,14 +214,11 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(gone(star, within: 5), "Close did not hide the card")
     }
 
-    /// A PC older than 0.3.4: a quiet card on the Connect screen, above the
-    /// connect controls, that names the PC and closes. When it shows is a
+    /// A PC older than 0.3.4: a quiet card on the Connect screen that names the PC and closes. When it shows is a
     /// unit test (OldPCTests).
     func testAnOldPCsCardNamesThePCAndCloses() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
-        // An empty address disables Connect regardless of the update notice.
-        app.launchArguments += ["-lastHost", "studio.local", "-lastPort", "9876"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "old-pc"
         app.launchEnvironment["EM_USB_PORT"] = "0"
         launchCleanly(app)
@@ -155,8 +227,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(card.label.contains("Your PC app is out of date"), card.label)
         XCTAssertTrue(card.label.contains("Update EternalMonitor on Studio PC for faster, steadier streaming."), card.label)
         XCTAssertTrue(card.label.contains("eternalmonitor.dev"), card.label)
-        XCTAssertLessThan(card.frame.maxY, app.buttons["connect.button"].frame.minY, "above the connect controls")
-        XCTAssertTrue(app.buttons["connect.button"].isEnabled, "connecting isn't blocked")
+        XCTAssertTrue(app.buttons["connect.type"].exists, "connecting isn't blocked")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "old-pc-card"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["connect.oldPCClose"].tap()
@@ -170,7 +241,10 @@ final class ConnectScreenTests: UITestCase {
 
     func testSettingsOpenAndDismiss() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-lastHost", "127.0.0.1", "-lastPort", "9876"]
+        app.launchArguments = ["-didSeeOnboarding", "YES"]
+        // No PC from an earlier test or on this network, so the cable is offered.
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
         // Any free port for the USB listener: on a Mac running another
         // simulator's app, 9877 can be taken, and the card then says the
         // cable can't be used instead of asking for one.
@@ -197,15 +271,23 @@ final class ConnectScreenTests: UITestCase {
         // the sheet itself to go before opening it again.
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.navigationBars["Settings"])
         waitForExpectations(timeout: 30)
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["connect.usbStatus"].label, "Off. Turn on to connect with a cable.")
         settings.tap()
         XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
-        XCTAssertTrue(setSwitch(allowUSB, to: "1"), "\(allowUSB.value ?? "nil")")
+        XCTAssertEqual(allowUSB.value as? String, "0", "the setting is kept")
         app.buttons["settings.done"].tap()
-        let listening = NSPredicate(format: "label == %@", "Plug this iPad into your PC. Keep Apple Devices open on the PC.")
+        // Asking for the cable turns it on again.
+        let useCable = app.buttons["connect.useCable"]
+        XCTAssertTrue(useCable.waitForExistence(timeout: 20))
+        useCable.tap()
+        let listening = NSPredicate(format: "label CONTAINS %@", "Apple Devices")
         expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
         waitForExpectations(timeout: 5)
+        app.buttons["connect.cableBack"].tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(allowUSB.waitForExistence(timeout: 5))
+        XCTAssertEqual(allowUSB.value as? String, "1")
+        app.buttons["settings.done"].tap()
     }
 
     /// A flick or drag that starts on the Picture row scrolls Settings and
@@ -252,126 +334,50 @@ final class ConnectScreenTests: UITestCase {
         app.buttons["settings.done"].tap()
     }
 
-    /// The pairing code typed into Address is caught at once, instead of
+    /// The pairing code typed as the address is caught at once, instead of
     /// being read as a numeric address that never answers.
     func testPairingCodeAsAddressIsExplainedAtOnce() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "390 756", "-lastPort", "9876"]
-        launchCleanly(app)
-        XCTAssertTrue(app.buttons["connect.button"].waitForExistence(timeout: 10))
+        let app = launch("none", ["-lastHost", "390 756", "-lastPort", "9876"])
+        _ = openAddress(app)
         app.buttons["connect.button"].tap()
-        let title = app.staticTexts["connect.problemTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 3), app.debugDescription)
-        XCTAssertEqual(title.label, "That looks like the pairing code, not the PC's address")
-        XCTAssertFalse(app.buttons["Cancel"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "pairing-code-as-address"; shot.lifetime = .keepAlways; add(shot)
+        XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertFalse(app.buttons["connect.cancel"].exists)
+        // Back to the address, still there to correct.
+        app.buttons["connect.type"].tap()
+        XCTAssertEqual(app.textFields["connect.host"].value as? String, "390756")
     }
 
     /// A search that fails for a reason other than Local Network access
-    /// offers Search again, not Settings.
-    func testAFailedSearchOffersSearchAgain() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
-        app.launchEnvironment["EM_UI_PREVIEW"] = "searchFailed"
-        launchCleanly(app)
-        let title = app.staticTexts["connect.scanProblemTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(title.label, "Couldn't search for PCs")
-        XCTAssertTrue(app.buttons["Search again"].exists)
-        XCTAssertFalse(app.buttons["Open Settings"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "search-failed"; shot.lifetime = .keepAlways; add(shot)
-        app.buttons["Search again"].tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 15))
+    /// still offers the other ways, not Settings.
+    func testAFailedSearchOffersTheOtherWays() {
+        let app = launch("searchFailed")
+        XCTAssertTrue(app.buttons["connect.type"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["connect.openSettings"].exists)
     }
 
-    /// Local Network off: the card says where the switch is, that the
-    /// cable works without it, and offers Open Settings first and filled,
-    /// Try again second and not.
-    func testLocalNetworkOffSaysWhereToTurnItOn() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
-        app.launchEnvironment["EM_UI_PREVIEW"] = "error-local-network"
-        launchCleanly(app)
-        let title = app.staticTexts["connect.problemTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(title.label, "Local Network is turned off for EternalMonitor")
-        let detail = app.staticTexts["connect.problemDetail"].label
-        XCTAssertTrue(detail.contains("Settings > Privacy & Security > Local Network"), detail)
-        XCTAssertTrue(detail.contains("A USB cable works without this setting."), detail)
-        let settings = app.buttons["connect.openSettings"], retry = app.buttons["connect.retry"]
-        XCTAssertTrue(settings.isHittable)
-        XCTAssertTrue(retry.isHittable)
-        XCTAssertLessThan(settings.frame.maxX, retry.frame.minX, "Open Settings comes first")
-        let screenshot = app.screenshot()
-        XCTAssertTrue(isFilled(settings, in: screenshot.image), "Open Settings is the primary action")
-        XCTAssertFalse(isFilled(retry, in: screenshot.image), "Try again is secondary")
-        let shot = XCTAttachment(screenshot: screenshot)
-        shot.name = "local-network-off"; shot.lifetime = .keepAlways; add(shot)
-    }
-
-    /// Whether `button` is drawn filled with the accent: a point just inside
-    /// its left end, clear of the label, is the accent's yellow.
-    private func isFilled(_ button: XCUIElement, in image: UIImage) -> Bool {
-        guard let cgImage = image.cgImage else { return false }
-        let scale = CGFloat(cgImage.width) / image.size.width
-        let point = CGPoint(x: button.frame.minX + 6, y: button.frame.midY)
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            // Shift the image so the sampled pixel lands on the context's
-            // only pixel (Core Graphics counts rows from the bottom).
-            context.draw(cgImage, in: CGRect(x: -(point.x * scale).rounded(.down),
-                                             y: -(CGFloat(cgImage.height) - 1 - (point.y * scale).rounded(.down)),
-                                             width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
-            return true
-        }
-        return drawn && pixel[0] > 180 && pixel[1] > 180 && pixel[2] < 150
-    }
-
-    /// Search blocked by Local Network: Open Settings, and Search again for
-    /// after it is turned on.
-    func testABlockedSearchOffersSettingsAndSearchAgain() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
-        app.launchEnvironment["EM_UI_PREVIEW"] = "searchBlocked"
-        launchCleanly(app)
-        let title = app.staticTexts["connect.scanProblemTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(title.label, "EternalMonitor can't look for PCs")
-        let detail = app.staticTexts["connect.scanEmpty"].label
-        XCTAssertTrue(detail.contains("Privacy & Security > Local Network"), detail)
-        XCTAssertTrue(detail.contains("A USB cable works without this setting."), detail)
-        XCTAssertTrue(app.buttons["Open Settings"].exists)
-        XCTAssertTrue(app.buttons["Search again"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "search-blocked"; shot.lifetime = .keepAlways; add(shot)
-    }
-
-    /// An address where nothing answers ends in plain words and a retry,
-    /// not a transport trace.
+    /// An address where nothing answers: the steps say how far it got,
+    /// Cancel works during them, and then there is one thing to do.
     func testUnreachablePCSaysWhatToDo() {
-        let app = XCUIApplication()
         // 192.0.2.1 is a documentation address: nothing ever answers.
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-lastHost", "192.0.2.1", "-lastPort", "9876"]
-        launchCleanly(app)
-        XCTAssertTrue(app.buttons["connect.button"].waitForExistence(timeout: 10))
-        app.buttons["connect.button"].tap()
-        let title = app.staticTexts["connect.problemTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(title.label, "Your PC didn't answer")
-        let detail = app.staticTexts["connect.problemDetail"].label
-        XCTAssertTrue(detail.contains("Ready for your iPad") && detail.contains("Firewall"), detail)
-        XCTAssertFalse(detail.contains("HELLO") || detail.contains("datagram"), detail)
-        XCTAssertTrue(app.buttons["connect.retry"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "pc-did-not-answer"; shot.lifetime = .keepAlways; add(shot)
-        app.buttons["connect.retry"].tap()
-        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
-        app.buttons["Cancel"].tap()
+        let app = launch("none", ["-lastHost", "192.0.2.1", "-lastPort", "9876"])
+        _ = openAddress(app)
+        let connect = app.buttons["connect.button"], cancel = app.buttons["connect.cancel"]
+        connect.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["connect.step.0"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["connect.step.0"].value as? String, "In progress")
+        cancel.tap()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["connect.help"].exists, "Cancel isn't a problem")
+
+        _ = openAddress(app)
+        connect.tap()
+        XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 25), app.debugDescription)
+        // Which one depends on the network this runs on.
+        XCTAssertTrue(app.buttons["connect.type"].exists || app.buttons["connect.openSettings"].exists)
+        capture("pc-did-not-answer", app)
+        app.buttons["connect.back"].tap()
+        XCTAssertEqual(openAddress(app).value as? String, "192.0.2.1")
     }
 
     func testDiagnosticsCanBeCopiedAndSharedWithoutAConnection() {

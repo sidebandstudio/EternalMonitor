@@ -16,16 +16,27 @@ final class USBStreamTests: UITestCase {
 
     func testUSBAutoconnectAndManualDisconnect() {
         let app = launchApp()
-        XCTAssertTrue(app.textFields["connect.host"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].exists)
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         cable("START")
         assertTransport("USB", app: app)
         capture("usb-connected", app: app)
         // A slow screenshot can use up the HUD's timer before the tap.
-        app.tapHUDControl("display.disconnect", until: app.textFields["connect.host"], reveal: .threeFingerTap)
-        XCTAssertTrue(app.buttons["connect.usb"].exists)
-        XCTAssertTrue(app.staticTexts["connect.usbStatus"].label.contains("Paused"))
-        capture("usb-disconnected", app: app)
+        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"], reveal: .threeFingerTap)
+        // The PC keeps dialling over the cable; Disconnect holds until the
+        // cable is asked for again.
+        XCTAssertFalse(app.buttons["display.hud"].waitForExistence(timeout: 3))
+        let useCable = app.buttons["connect.useCable"]
+        XCTAssertTrue(useCable.waitForExistence(timeout: 10), app.debugDescription)
+        useCable.tap()
+        assertTransport("USB", app: app)
+
+        // Or it comes out and goes in again.
+        app.tapHUDControl("display.disconnect", until: useCable, reveal: .threeFingerTap)
+        cable("STOP")
+        XCTAssertTrue(useCable.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 3)
+        cable("START")
+        assertTransport("USB", app: app)
     }
 
     func testUSBTakesOverWiFiAndUnplugFallsBack() {
@@ -44,7 +55,8 @@ final class USBStreamTests: UITestCase {
 
     private func launchApp(autoconnect: String = "") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-pictureFit", "fit"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "YES", "-autoReconnect", "YES", "-playPCaudio", "NO",
+                               "-pictureFit", "fit"]
         app.launchEnvironment["EM_AUTOCONNECT"] = autoconnect
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)

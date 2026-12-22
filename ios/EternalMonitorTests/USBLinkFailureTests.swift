@@ -11,6 +11,8 @@ final class USBLinkFailureTests: XCTestCase {
     private var previousAuto: Any?
     private var previousHost: Any?
     private var previousPort: Any?
+    private var previousReturn: [String: Any?] = [:]
+    private var previousPCs: [RecentConnection] = []
     /// Every socket a test opened, closed at teardown.
     private var sockets: [Int32] = []
     /// The far end of the newest cable.
@@ -20,6 +22,8 @@ final class USBLinkFailureTests: XCTestCase {
         previousAuto = UserDefaults.standard.object(forKey: "autoReconnect")
         previousHost = UserDefaults.standard.object(forKey: "lastHost")
         previousPort = UserDefaults.standard.object(forKey: "lastPort")
+        for key in ["returnToLastPC", "returnByCable"] { previousReturn[key] = UserDefaults.standard.object(forKey: key) }
+        previousPCs = RecentConnectionStore.shared.connections
         UserDefaults.standard.set(false, forKey: "autoReconnect")
     }
 
@@ -27,6 +31,8 @@ final class USBLinkFailureTests: XCTestCase {
         UserDefaults.standard.set(previousAuto, forKey: "autoReconnect")
         UserDefaults.standard.set(previousHost, forKey: "lastHost")
         UserDefaults.standard.set(previousPort, forKey: "lastPort")
+        for (key, value) in previousReturn { UserDefaults.standard.set(value, forKey: key) }
+        RecentConnectionStore.shared.connections = previousPCs
         sockets.forEach { Darwin.close($0) }
     }
 
@@ -94,7 +100,6 @@ final class USBLinkFailureTests: XCTestCase {
         try await waitUntilDisconnected(manager)
         XCTAssertEqual(manager.problem, .usbFailed,
             "A failed USB link must keep the cable repair advice and Try again")
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         XCTAssertEqual(manager.usbStatus, "USB: waiting for a cable")
     }
 
@@ -113,11 +118,20 @@ final class USBLinkFailureTests: XCTestCase {
     // MARK: Automatic reconnecting on: a cable that fails or closes during
     // setup falls back to the saved Wi-Fi PC, once.
 
-    /// Saves `host` as the last Wi-Fi PC and turns automatic reconnecting on.
+    /// Saves `host` as the last Wi-Fi PC, in use until now, and turns
+    /// automatic reconnecting on.
     private func enableWiFiFallback(to host: FakeUDPHost) {
         UserDefaults.standard.set(true, forKey: "autoReconnect")
-        UserDefaults.standard.set("127.0.0.1", forKey: "lastHost")
-        UserDefaults.standard.set(Int(host.port), forKey: "lastPort")
+        enableWiFiFallback(host: "127.0.0.1", port: host.port)
+    }
+
+    private func enableWiFiFallback(host: String, port: UInt16) {
+        UserDefaults.standard.set(host, forKey: "lastHost")
+        UserDefaults.standard.set(Int(port), forKey: "lastPort")
+        UserDefaults.standard.set(true, forKey: "returnToLastPC")
+        UserDefaults.standard.set(false, forKey: "returnByCable")
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: host, port: port, lastUsed: .now, isUSB: false, name: "Test PC", found: false)]
     }
 
     private func assertFallsBackOnce(_ manager: ConnectionManager, to wifi: FakeUDPHost) async throws {
@@ -186,7 +200,6 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .disconnected)
         XCTAssertEqual(manager.reconnectAttempt, 0)
         XCTAssertEqual(manager.problem, .usbFailed)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         manager.retry()
         XCTAssertEqual(manager.state, .disconnected, "Try again waits for the cable instead of connecting over Wi-Fi")
         XCTAssertNil(manager.problem)
@@ -199,8 +212,7 @@ final class USBLinkFailureTests: XCTestCase {
     /// replaces the cable advice when the fallback gives up.
     func testALaterSpecificFailureReplacesTheCableAdvice() async throws {
         UserDefaults.standard.set(true, forKey: "autoReconnect")
-        UserDefaults.standard.set("eternalmonitor-test.invalid", forKey: "lastHost")
-        UserDefaults.standard.set(9876, forKey: "lastPort")
+        enableWiFiFallback(host: "eternalmonitor-test.invalid", port: 9876)
         let (manager, link) = try await connectOverCable(timing: fast)
         defer { link.stop(); manager.cancel() }
         // Every Wi-Fi attempt's lookup fails at once. A real lookup of an
@@ -252,18 +264,18 @@ final class USBLinkFailureTests: XCTestCase {
         let attempts = Task.detached { wifi.helloAttempts(within: 5) }
         let (manager, link) = try await failCableIntoFallback(to: wifi, timing: slowCycle)
         defer { link.stop(); manager.cancel() }
-        XCTAssertEqual(manager.problem?.actions, [.retry])
+        // The screen says that the cable isn't working, so that is what Try
+        // again is for.
+        XCTAssertEqual(ConnectFacts(manager).obstacle, .problem(.usbFailed))
         manager.retry()
-        XCTAssertEqual(manager.state, .connecting)
         XCTAssertNil(manager.problem)
+        XCTAssertNil(manager.lostPC)
         XCTAssertEqual(manager.reconnectAttempt, 0, "Try again ends the automatic cycle")
-        try await until("Try again times out") { manager.state == .disconnected }
         try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(manager.problem, .noReply(usb: false),
-            "the old cycle must not replace Try again's result with the cable advice")
-        XCTAssertEqual(manager.reconnectAttempt, 0)
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertNil(manager.problem, "the old cycle must not bring its problem back")
         let attempted = await attempts.value
-        XCTAssertEqual(attempted, 2, "the fallback's first attempt and Try again, nothing after")
+        XCTAssertEqual(attempted, 1, "the fallback's first attempt, nothing after")
     }
 
     func testConnectingToAnotherPCDuringTheFallbackEndsIt() async throws {
@@ -341,12 +353,39 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.reconnectAttempt, 0)
     }
 
+    /// Plugged in while the PC streams over Wi-Fi, the cable takes over and
+    /// says so for a moment. A cable that was picked by hand doesn't.
+    func testTheCableTakesOverFromWiFiAndSaysSo() async throws {
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        var timing = answering
+        timing.cableNoticeSeconds = 0.5
+        let manager = ConnectionManager(timing: timing)
+        manager.connect(host: "127.0.0.1", port: wifi.port)
+        let accepted = await Task.detached { wifi.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        try await until("handshake") { manager.hostInfo != nil }
+        wifi.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming over Wi-Fi") { manager.state == .connected }
+        XCTAssertFalse(manager.nowUsingCable)
+        let cable = try await plugIn(manager)
+        defer { cable.stop(); manager.cancel() }
+        XCTAssertEqual(manager.transportMode, "USB")
+        await answer()
+        try await until("the cable's session") { manager.hostInfo != nil }
+        XCTAssertFalse(manager.nowUsingCable, "before its picture")
+        try sendKeyframeOverCable()
+        try await until("the notice") { manager.nowUsingCable }
+        XCTAssertEqual(manager.state, .connected)
+        try await until("the notice goes") { !manager.nowUsingCable }
+    }
+
     /// A cable plugged in again ends the fallback, whether it is waiting
     /// between attempts or has a Wi-Fi attempt under way.
     func testReplugDuringTheFallbackEndsIt() async throws {
         let wifi = FakeUDPHost()
-        enableWiFiFallback(to: wifi)
         for underWay in [false, true] {
+            enableWiFiFallback(to: wifi)
             let (manager, link) = try await connectOverCable(timing: slowCycle)
             defer { link.stop(); manager.cancel() }
             injectFramingFailure()
@@ -428,7 +467,6 @@ final class USBLinkFailureTests: XCTestCase {
         manager.acceptUSBLink(refused)
         XCTAssertEqual(manager.state, .disconnected, "the PC's next cable connection is not taken")
         XCTAssertEqual(manager.problem, .noPicture)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
 
         manager.retry()
         XCTAssertNil(manager.problem)
@@ -444,6 +482,15 @@ final class USBLinkFailureTests: XCTestCase {
         let cable = try await openCable()
         manager.acceptUSBLink(cable)
         return cable
+    }
+
+    /// A whole picture on the newest cable.
+    private func sendKeyframeOverCable() throws {
+        let frame = try FakeUDPHost.keyframe()
+        for datagram in FakeUDPHost.datagrams(of: frame, seq: 1, isKeyframe: true) {
+            let framed = try EMLinkFramer.encode(datagram)
+            XCTAssertEqual(framed.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }, framed.count)
+        }
     }
 
     /// The PC `name` with pairing token `token` answers on the newest cable
@@ -495,7 +542,6 @@ final class USBLinkFailureTests: XCTestCase {
                 }
             }
             XCTAssertEqual(manager.problem, .noPicture, ending)
-            XCTAssertEqual(manager.problem?.actions, [.retry])
             XCTAssertEqual(manager.reconnectAttempt, 0, "no fallback after the limit, \(ending)")
             XCTAssertEqual(manager.usbStatus, "USB: disconnected", "the cable is paused, \(ending)")
             XCTAssertNotNil(manager.diagnostics.first { $0.message.hasPrefix("Stopped reconnecting after 2 no-picture") })
@@ -526,7 +572,6 @@ final class USBLinkFailureTests: XCTestCase {
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .disconnected, "the cable stays stopped after the app comes back")
         XCTAssertEqual(manager.problem, .noPicture)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
 
         manager.retry()
         cables.append(try await plugIn(manager))
@@ -616,6 +661,116 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("streaming") { manager.state == .connected }
         XCTAssertNil(manager.problem)
         XCTAssertEqual(manager.reconnectAttempt, 0)
+    }
+
+    // MARK: - Disconnect over the cable, and the way back
+
+    /// Streaming over the cable, with automatic reconnecting on.
+    private func streamOverCable(timing: ConnectionManager.Timing, wifi: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) })
+        async throws -> (ConnectionManager, FramedLink) {
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        let manager = ConnectionManager(timing: timing, udpReceiver: wifi)
+        let cable = try await plugIn(manager)
+        await answer()
+        try await until("the cable's session") { manager.hostInfo != nil }
+        try sendKeyframeOverCable()
+        try await until("streaming over the cable") { manager.state == .connected }
+        return (manager, cable)
+    }
+
+    /// The PC dials again a second after Disconnect: that isn't answered.
+    /// It shows that a cable is in, and one tap uses it.
+    func testAfterDisconnectOneTapUsesTheCableThatIsIn() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        let (manager, first) = try await streamOverCable(timing: answering)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        manager.cancel()
+        XCTAssertFalse(manager.cableIsIn)
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .disconnected, "Disconnect holds")
+        XCTAssertTrue(manager.cableIsIn)
+        manager.useCable()
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(manager.transportMode, "USB")
+        XCTAssertFalse(manager.cableIsIn)
+        await answer()
+        try await until("the session") { manager.hostInfo != nil }
+    }
+
+    /// Out and in again: the PC's next dial comes later than it would by
+    /// itself.
+    func testTheCableOutAndInAgainConnectsAfterDisconnect() async throws {
+        var timing = answering
+        timing.cableOutSeconds = 0.5
+        let (manager, first) = try await streamOverCable(timing: timing)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        for ended in ["here", "on the PC"] {
+            if ended == "here" {
+                manager.cancel()
+            } else {
+                let bye = try EMLinkFramer.encode(Wire.encodeControl(sessionId: 41, msgSeq: 9, message: .bye(.userDisconnect)))
+                _ = bye.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
+                try await until("ended on the PC") { manager.state == .disconnected }
+                XCTAssertEqual(manager.problem, .pcEndedSession)
+            }
+            cables.append(try await plugIn(manager))
+            XCTAssertEqual(manager.state, .disconnected, "the PC's own dial, ended \(ended)")
+            XCTAssertTrue(manager.cableIsIn)
+            // The cable comes out.
+            shutdown(peer, SHUT_RDWR)
+            try await until("the cable is out") { !manager.cableIsIn }
+            try await Task.sleep(for: .seconds(0.7))
+            cables.append(try await plugIn(manager))
+            XCTAssertEqual(manager.state, .connecting, "the cable is back, ended \(ended)")
+            await answer()
+            try await until("the session") { manager.hostInfo != nil }
+            try sendKeyframeOverCable()
+            try await until("streaming") { manager.state == .connected }
+        }
+    }
+
+    /// The cable came out of a session of another PC than the last one on
+    /// Wi-Fi: that one isn't dialled. The app waits for the cable.
+    func testAPCOnTheCableIsNeverReplacedByAnotherOne() async throws {
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "127.0.0.1", port: wifi.port, lastUsed: .now, isUSB: false, name: "Attic PC", found: false)]
+        let (manager, link) = try await streamOverCable(timing: fast)
+        defer { link.stop(); manager.cancel() }
+        shutdown(peer, SHUT_RDWR)
+        try await until("the cable came out") { manager.state == .disconnected }
+        XCTAssertEqual(manager.problem, .lost(.cableUnplugged))
+        XCTAssertEqual(ConnectFacts(manager).screen, .trouble)
+        let attempts = await Task.detached { wifi.helloAttempts(within: 1.5) }.value
+        XCTAssertEqual(attempts, 0)
+        // Nor before the PC on the cable says which one it is, once the
+        // cable was used last.
+        let next = try await plugIn(manager)
+        defer { next.stop() }
+        XCTAssertEqual(manager.state, .connecting)
+        injectFramingFailure()
+        try await until("the cable failed") { manager.state == .disconnected }
+        let more = await Task.detached { wifi.helloAttempts(within: 1.5) }.value
+        XCTAssertEqual(more, 0)
+    }
+
+    /// The same PC is looked for over Wi-Fi. With Wi-Fi off too, what the
+    /// user can do something about stays: the cable.
+    func testTheCableCameOutStaysWithWiFiOff() async throws {
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        let (manager, link) = try await streamOverCable(timing: fast, wifi: { _ in OfflineLink() })
+        defer { link.stop(); manager.cancel() }
+        shutdown(peer, SHUT_RDWR)
+        try await until("looking on Wi-Fi") { manager.lostPC?.onNetwork == false }
+        XCTAssertEqual(ConnectFacts(manager).obstacle, .problem(.lost(.cableUnplugged)))
+        try await waitForFallbackToGiveUp(manager)
+        XCTAssertEqual(ConnectFacts(manager).obstacle, .problem(.lost(.cableUnplugged)))
     }
 
     // MARK: - A PC that turns the cable down
@@ -745,7 +900,6 @@ final class USBLinkFailureTests: XCTestCase {
         defer { cables.forEach { $0.stop() }; manager.cancel() }
         await refuse(.busy)
         try await until("the refusal shows") { manager.problem == .pcBusy }
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .disconnected)
         manager.retry()
@@ -793,7 +947,7 @@ final class USBLinkFailureTests: XCTestCase {
         await refuse(.versionUnsupported, version: 1)
         try await until("the refusal shows") { manager.state == .disconnected && manager.versionMismatch == .pcOlder }
         XCTAssertEqual(manager.connectionError, VersionMismatch.pcOlder.message)
-        XCTAssertEqual(manager.usbStatus, "USB: disconnected", "Connect USB is offered")
+        XCTAssertEqual(manager.usbStatus, "USB: disconnected", "Use the cable is offered")
         XCTAssertTrue(summaries(manager).last?.contains(" stage=hello_sent outcome=error failure=old_pc fallback=none end=error ") == true,
                       summaries(manager).joined(separator: "\n"))
         try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -839,7 +993,6 @@ final class USBLinkFailureTests: XCTestCase {
         let refused = await refusals.value
         XCTAssertEqual(refused, 6, "every attempt ran")
         XCTAssertEqual(manager.problem, .pcBusy)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
     }
 
     /// The PC says it is shutting down during the fallback (Stop and update
