@@ -118,8 +118,10 @@ struct ConnectButtons<Content: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            // iOS 27 squeezes the last button and cuts off its text without the fixed size.
+            // Without the fixed size, iOS 27 gives a button's text a little less than it needs:
+            // it is cut off, or wraps out of its button.
             HStack(spacing: 12) { content }.fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 10) { content }.fixedSize(horizontal: true, vertical: false)
             VStack(spacing: 10) { content }
         }
     }

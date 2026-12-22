@@ -138,9 +138,9 @@ final class ConnectScreenTests: UITestCase {
         app.buttons["help.details"].tap()
         let report = app.textViews["help.report"]
         XCTAssertTrue(report.waitForExistence(timeout: 5))
-        let text = report.value as? String ?? ""
-        XCTAssertTrue(text.contains("Trying to: Mirror my PC"), text)
-        XCTAssertTrue(text.contains("support report"), text)
+        let whole = expectation(for: NSPredicate(format: "value CONTAINS 'support report'"), evaluatedWith: report)
+        XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 15), .completed, report.value as? String ?? "")
+        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my PC"))
         capture("help", app)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))

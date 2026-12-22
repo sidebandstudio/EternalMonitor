@@ -8,11 +8,13 @@ import SwiftUI
 struct WelcomeScreen: View {
     let find: () -> Void
     @ObservedObject private var language = LanguageStore.shared
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         // Nothing sits in the corners here, so a low iPhone screen fits it all.
         ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
-            WelcomeDrawing()
+            // Very large text needs an iPhone's whole screen.
+            if !DeviceNoun.isPhone || !textSize.isAccessibilitySize { WelcomeDrawing() }
             ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
             Text(sub)
                 .font(.app(19, relativeTo: .title3))
@@ -433,7 +435,7 @@ struct ReturningScreen: View {
     let cancel: () -> Void
 
     var body: some View {
-        ConnectPage(glows: true) {
+        ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
             ConnectTitle(text: L("Welcome back"))
             ConnectText(text: L("Your PC's screen, the way you left it."))
             VStack(spacing: 15) {
