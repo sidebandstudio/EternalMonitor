@@ -438,6 +438,15 @@ fn advanced_opens_without_moving_the_rows_above() {
         above.map(|row| window.get_all_by_label(row).next().unwrap().rect().min)
     };
     let before = places(&window);
+    // What a screen reader is told. With `expanded` set, Windows offers it no
+    // way to press the row.
+    let told = |window: &Harness<'_, AnalyzerApp>| {
+        let row = window.get_by_role_and_label(Role::Button, "Advanced");
+        let node = row.accesskit_node();
+        assert!(!node.supports_expand_collapse());
+        node.toggled()
+    };
+    assert_eq!(told(&window), Some(egui::accesskit::Toggled::False));
     // Opened, closed on its way, and opened again.
     for frames in [8, 4, 40] {
         window
@@ -449,6 +458,7 @@ fn advanced_opens_without_moving_the_rows_above() {
         }
     }
     window.get(menu("Quality limit"));
+    assert_eq!(told(&window), Some(egui::accesskit::Toggled::True));
 }
 
 fn a_stream_restart_is_offered_at_the_foot_of_the_window() {

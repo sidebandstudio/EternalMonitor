@@ -159,8 +159,11 @@ pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Resp
     let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, title));
     automation_id(&response, title);
+    // Not `set_expanded`: accesskit has no expand and collapse for Windows, and
+    // takes the click away from a control that has it. Narrator could read
+    // the row but not open it.
     ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+        .accesskit_node_builder(response.id, |node| node.set_toggled(open.into()));
     let turn =
         ui.ctx()
             .animate_bool_with_time(response.id.with("chevron"), open, moving(ui.ctx(), 0.14));
