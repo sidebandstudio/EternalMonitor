@@ -92,7 +92,10 @@ final class DisplayStateTests: UITestCase {
         area.tap()
         app.buttons["tablet.reset"].tap()
         app.buttons["Apple Pencil"].tap()
-        app.buttons["tablet.done"].tap()
+        // On a phone's short side, reaching Reset area scrolled Done away.
+        let done = app.buttons["tablet.done"]
+        if done.frame.minY < app.frame.minY { app.scrollViews.firstMatch.swipeDown() }
+        done.tap()
         capture("tablet-landscape")
         app.buttons["tablet.disconnect"].tap()
         XCTAssertTrue(area.waitForNonExistence(timeout: 5))
