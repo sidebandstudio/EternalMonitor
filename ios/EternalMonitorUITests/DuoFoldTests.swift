@@ -84,7 +84,8 @@ final class DuoFoldTests: UITestCase {
         XCTAssertTrue(app.swipeUp(toReveal: forget))
         forget.tap()
         app.buttons["settings.done"].tap()
-        app.tapHUDControl("display.disconnect", until: app.buttons["settings.button"])
+        // The preview opens the address screen again.
+        app.tapHUDControl("display.disconnect", until: app.buttons["connect.addressBack"])
     }
 
     /// Folding in the middle of any connect screen keeps that screen.
