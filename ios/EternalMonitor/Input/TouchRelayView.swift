@@ -44,7 +44,13 @@ final class RelayTouchUIView: UIView {
     var onKeyboardDismiss: (() -> Void)?
     var commandAsControl = true
     /// The bar over the keyboard names a Mac's keys.
-    var macKeys = false { didSet { if oldValue != macKeys { keyboardInput.macKeys = macKeys } } }
+    var macKeys = false {
+        didSet {
+            guard oldValue != macKeys else { return }
+            keyboardInput.macKeys = macKeys
+            keyboard.marksTypedKeys = macKeys
+        }
+    }
     var keyboardSupported = false
     var nativePenSupported = false
     var drawingMode = false

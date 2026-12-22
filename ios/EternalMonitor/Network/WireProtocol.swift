@@ -552,6 +552,10 @@ struct WireIdentity: Equatable {
 }
 
 struct WireInputEvent: Equatable {
+    /// In a key event's `modifiers`: the key comes from the software keyboard
+    /// and stands for its character, not for its position.
+    static let keyTyped: UInt8 = 1 << 4
+
     var inputVer: UInt8 = 1
     var kind: UInt8
     var phase: UInt8

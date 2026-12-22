@@ -101,6 +101,30 @@ final class KeyboardRelayTests: XCTestCase {
         XCTAssertTrue(machine.cancel().isEmpty)
     }
 
+    /// Only for a Mac, and only for what the software keyboard types: a
+    /// hardware key and the bar's own keys are positions.
+    func testAShortcutsKeysAreMarkedForAMac() {
+        for mac in [false, true] {
+            var machine = KeyboardRelayMachine()
+            machine.marksTypedKeys = mac
+            let mark = mac ? WireInputEvent.keyTyped : 0
+            _ = machine.toggleSticky(0xe3)
+            let plain = machine.text("a")
+            XCTAssertEqual(plain.map(\.keycode), [0x04, 0x04, 0xe3])
+            XCTAssertEqual(plain.map(\.modifiers), [8 | mark, 8 | mark, 0])
+            _ = machine.toggleSticky(0xe3)
+            let shifted = machine.text("A")
+            XCTAssertEqual(shifted.map(\.keycode), [0xe1, 0x04, 0x04, 0xe1, 0xe3])
+            XCTAssertEqual(shifted.map { $0.modifiers & WireInputEvent.keyTyped }, [0, mark, mark, 0, 0])
+
+            _ = machine.toggleSticky(0xe3)
+            let others = machine.hardware(usage: 0x04, down: true, modifiers: 0, commandAsControl: false)
+                + machine.hardware(usage: 0x04, down: false, modifiers: 0, commandAsControl: false)
+                + machine.toggleSticky(0xe3) + machine.tap(0x50) + machine.text("a\n")
+            XCTAssertTrue(others.allSatisfy { $0.modifiers & WireInputEvent.keyTyped == 0 })
+        }
+    }
+
     func testOneSequenceCoversEveryInputSourceAndDuplicatesOnlyEdges() {
         var machine = KeyboardRelayMachine()
         var sequence = InputEventSequencer()
