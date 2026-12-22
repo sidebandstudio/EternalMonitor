@@ -894,17 +894,22 @@ fn only_a_paired_browser_has_the_viewer() {
     assert_eq!(open(&waiting), 2, "it took nobody's place");
     // More keep coming while it watches. Each takes the oldest one's place,
     // and that one is closed.
+    let mut came = Vec::new();
     for _ in 0..12 {
+        came.push(Instant::now());
         waiting.push(Browser::connect(host.page));
         viewer.pictures(3);
         step(&mut waiting);
     }
-    // The newest may take a while to connect on a busy machine. Five seconds
-    // are half of what a browser has to log in: none is gone for that yet.
+    // The newest may take a while to connect on a busy machine. One place too
+    // many would keep the third newest open: until it runs out of time to log
+    // in, after ten seconds, it still shows.
     let from = Instant::now();
-    let settled = |waiting: &[Browser]| open(waiting) == 2 && waiting[0].closed;
+    let third_newest_goes = came[came.len() - 3] + Duration::from_secs(9);
+    let settled =
+        |waiting: &[Browser]| open(waiting) == 2 && waiting[0].closed && waiting[1].closed;
     while from.elapsed() < Duration::from_secs(1)
-        || (!settled(&waiting) && from.elapsed() < Duration::from_secs(5))
+        || (!settled(&waiting) && Instant::now() < third_newest_goes)
     {
         step(&mut waiting);
         viewer.step();
