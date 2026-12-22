@@ -659,7 +659,7 @@ pub fn adapters() -> Option<Vec<Adapter>> {
 /// call asks for at most three times: adapters that keep appearing must not
 /// keep the caller listing. u64 elements keep the structures aligned.
 /// The first failure in a row is a warning, the rest debug lines: the
-/// Stream page asks every 30 s.
+/// home page asks every 30 s.
 #[cfg(any(windows, test))]
 fn fill(
     warned: &AtomicBool,
@@ -1374,7 +1374,7 @@ mod tests {
         }
     }
 
-    /// Windows keeps failing while the Stream page asks every 30 s: one
+    /// Windows keeps failing while the home page asks every 30 s: one
     /// warning, then debug lines, until a listing works again.
     #[test]
     fn repeated_failures_warn_once() {

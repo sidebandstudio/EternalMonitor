@@ -1,7 +1,6 @@
 //! A launch Windows started at sign-in ("Start with Windows"): the window
 //! goes to the taskbar once it is confirmed drawing, unless it shows the
-//! user something it needs (first-run setup, the update popup, a warning or
-//! error) or the user takes it first. For [`GRACE`] after that, such a
+//! user something it needs (the update popup, a warning or error) or the user takes it first. For [`GRACE`] after that, such a
 //! state that appears brings it back once; after that it is like any window
 //! the user minimised. The feedback ask and update news are not such states.
 
@@ -112,8 +111,8 @@ impl SignIn {
     }
 
     /// Whether the window goes to the taskbar or comes back now. `drawing`:
-    /// confirmed drawing. `needs_user`: first-run setup, the update popup or
-    /// a warning or error banner is on screen (or would be, while minimised).
+    /// confirmed drawing. `needs_user`: the update popup or a
+    /// warning or error banner is on screen (or would be, while minimised).
     pub(super) fn decide(
         &mut self,
         now: Instant,
@@ -123,7 +122,7 @@ impl SignIn {
         match self.phase {
             Phase::Pending if !drawing => None,
             Phase::Pending if needs_user => {
-                self.end("it shows setup, the update popup or a warning");
+                self.end("it shows the update popup or a warning");
                 None
             }
             Phase::Pending => {

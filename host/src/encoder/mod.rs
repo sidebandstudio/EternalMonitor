@@ -2176,7 +2176,7 @@ fn open_session(
 }
 
 /// Remembers a hardware encoder's own failure to open at `size`, and shows
-/// its driver note on the Stream page.
+/// its driver note on the home page.
 fn note_open_failure(
     failures: &parking_lot::Mutex<LaunchFailures>,
     encoder_name: &str,

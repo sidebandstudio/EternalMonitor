@@ -1103,7 +1103,7 @@ const fn simulated_attach_timeout() -> bool {
     false
 }
 
-/// Say why the second screen did not appear: on the Stream page each time,
+/// Say why the second screen did not appear: on the home page each time,
 /// and in the log once per iPad session for each state, so diagnostics show
 /// it without repeating every retry.
 #[cfg(windows)]
@@ -1134,7 +1134,7 @@ fn vdd_attach_timeout() -> Duration {
 /// Windows won't duplicate `screen` from the card this process runs on (a
 /// hybrid PC running EternalMonitor on its other card). Works out which card
 /// the screen is wired to, from `facts` as just read (`None` when Windows
-/// couldn't say), for the Stream page notice: again on every refusal until
+/// couldn't say), for the home page notice: again on every refusal until
 /// Windows could say, and again after the cards or the screens' wiring
 /// change, but logged only when the answer is new. `mirror_card`: the
 /// screen is the one Mirror captures, from the card with this LUID.

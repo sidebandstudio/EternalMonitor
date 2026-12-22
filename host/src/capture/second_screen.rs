@@ -46,7 +46,7 @@ use crate::gpu_preference::AdapterId;
 use crate::vdd::TaskFailure;
 pub(crate) use memory::PANEL_LOST;
 
-/// The Stream page's reason for a lost panel from before the last restart:
+/// The home page's reason for a lost panel from before the last restart:
 /// the panel is back, and Second screen only waits to be chosen again.
 pub(crate) const PANEL_LOST_BEFORE: &str = "panel_lost_before";
 use memory::{Hold, Memory};
@@ -995,7 +995,7 @@ pub(crate) fn set_task_health(shared: &SharedControl, health: crate::vdd::VddTas
 }
 
 /// Whether Second screen mirrors on this Windows 10 PC without trying (no
-/// driver, or a failed start not tried again yet), for the Stream page and
+/// driver, or a failed start not tried again yet), for the home page and
 /// Settings.
 pub(crate) fn windows_unsupported(shared: &SharedControl) -> bool {
     note_cause(shared);
@@ -1269,7 +1269,7 @@ pub(crate) fn remembered_failure(shared: &SharedControl) -> Option<&'static str>
     }
 }
 
-/// [`remembered_failure`] for the Stream page's notice, where a lost panel
+/// [`remembered_failure`] for the home page's notice, where a lost panel
 /// from before the last restart is [`PANEL_LOST_BEFORE`]: only one that is
 /// still off asks for a restart.
 pub(crate) fn notice_failure(shared: &SharedControl) -> Option<&'static str> {

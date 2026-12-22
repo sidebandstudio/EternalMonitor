@@ -66,14 +66,8 @@ impl AnalyzerApp {
         ui.add_space(GAP - 10.0);
 
         if self.tablet_mode() {
-            let report = self.control.shared.session.lock().last_report();
-            widgets::list_card().show(ui, |ui| {
+            widgets::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let rtt = report
-                    .filter(|r| r.rtt_ms_x10 > 0)
-                    .map(|r| format!("{:.1} ms", f64::from(r.rtt_ms_x10) / 10.0))
-                    .unwrap_or_else(|| "—".into());
-                widgets::stat_line(ui, tr("Round-trip time"), &rtt);
                 widgets::stat_line(
                     ui,
                     tr("Mapped display"),

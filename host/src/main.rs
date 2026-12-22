@@ -14,7 +14,7 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The Stream page's "Fix it" for a Windows Firewall block starts this
+    // The home page's "Fix it" for a Windows Firewall block starts this
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();

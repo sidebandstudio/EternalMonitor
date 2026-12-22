@@ -877,7 +877,7 @@ pub fn stat_line(ui: &mut Ui, label: &str, value: &str) {
             let response = ui.label(RichText::new(label).size(SMALL).color(TEXT_MUTED));
             automation_id(&response, label);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
+                let response = ui.add(
                     Label::new(
                         RichText::new(value)
                             .family(medium())
@@ -886,6 +886,7 @@ pub fn stat_line(ui: &mut Ui, label: &str, value: &str) {
                     )
                     .truncate(),
                 );
+                automation_id(&response, value);
             });
         },
     );

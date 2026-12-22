@@ -375,7 +375,7 @@ fn display(
         return row(Good, "Windows is using the virtual display.");
     }
     if unsupported {
-        return row(Waiting, "Use Mirror my screen on this version of Windows.");
+        return row(Waiting, "Use Mirror on this version of Windows.");
     }
     if status == Attaching {
         return row(Checking, "Windows is starting the display…");
@@ -407,7 +407,7 @@ fn display(
         }
         Some(DeviceState::Problem(52)) => row(
             Attention,
-            "Windows blocked the driver's signature. Use Mirror my screen for now.",
+            "Windows blocked the driver's signature. Use Mirror for now.",
         ),
         _ if status == TaskFailed => row(
             Attention,
@@ -554,19 +554,12 @@ impl AnalyzerApp {
         if client.peer.is_some() {
             return None;
         }
-        let held = crate::startup::port::held();
-        let stream = match StreamState::of(snap, client) {
-            // Before the supervisor publishes a status, the port check may
-            // already have found a holder.
-            StreamState::Off if snap.stream_status.is_none() && held.is_some() => {
-                StreamState::WaitingForPort
-            }
-            stream => stream,
-        };
         in_the_way(
-            stream,
+            StreamState::of(snap, client),
             snap.online(),
-            held.as_ref().and_then(super::port_notice::port_notice_text),
+            crate::startup::port::held()
+                .as_ref()
+                .and_then(super::port_notice::port_notice_text),
             firewall::latest().as_ref(),
             (
                 snap.usb_service_reachable,

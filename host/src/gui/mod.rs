@@ -227,6 +227,10 @@ impl StreamState {
     fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
         let status = snap.stream_status.unwrap_or(if snap.pipeline_running {
             StreamStatus::Running
+        } else if crate::startup::port::held().is_some() {
+            // The port check may find a holder before the supervisor
+            // publishes a status.
+            StreamStatus::WaitingForPort
         } else {
             StreamStatus::Stopped
         });
@@ -252,7 +256,7 @@ impl StreamState {
 }
 
 // The same two names appear on the iPad, in SETUP.md and on the website.
-const CAPTURE_AUTO_LABEL: &str = "Mirror my screen";
+const CAPTURE_AUTO_LABEL: &str = "Mirror";
 const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1360,6 +1364,9 @@ impl eframe::App for AnalyzerApp {
                             self.tick_updates(ui.ctx(), &client);
                             self.update_banner(ui, &client);
                             self.restart_banner(ui);
+                            // Rated at every report, whichever page shows it.
+                            self.quality
+                                .update(client.session_id, client.report.as_ref());
                             match self.page {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),

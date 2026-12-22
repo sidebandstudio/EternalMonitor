@@ -112,7 +112,7 @@ pub(super) fn ipad_nearby(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PopupGate {
     Show,
-    /// Not yet: it opens once the user is on Stream and between clicks.
+    /// Not yet: it opens once the user is at home and between clicks.
     Wait,
     /// Off screen, without counting as Later, so it comes back afterwards.
     Hide,
@@ -339,7 +339,7 @@ impl AnalyzerApp {
     /// session, even while the stream restarts, and for [`POPUP_QUIET`] after,
     /// since this window may be on the screen the iPad shows. It also waits
     /// while the QR code, Send feedback, the feedback ask or a menu is open.
-    /// It opens only on the Stream page, between clicks and while nobody
+    /// It opens only on the home page, between clicks and while nobody
     /// types. The banner offers the update meanwhile.
     pub(super) fn update_popup(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
         // A session outlives capture and encoder restarts, a display change
@@ -449,7 +449,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// Stream page: the connected iPad's app is older than 0.3.2. It works,
+    /// home page: the connected iPad's app is older than 0.3.2. It works,
     /// but only the PC can say an update is waiting. Hidden for the rest of
     /// this run once dismissed.
     pub(super) fn ipad_update_notice(&mut self, ui: &mut Ui, client: &ClientSnapshot) {

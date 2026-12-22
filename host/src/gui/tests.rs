@@ -503,7 +503,7 @@ fn connection_rating_follows_the_latest_interval_not_the_session_total() {
 
 #[test]
 fn display_choices_use_the_names_shared_with_the_ipad() {
-    assert_eq!(CAPTURE_AUTO_LABEL, "Mirror my screen");
+    assert_eq!(CAPTURE_AUTO_LABEL, "Mirror");
     assert_eq!(CAPTURE_VIRTUAL_LABEL, "Second screen");
 }
 
@@ -917,7 +917,7 @@ fn the_update_popup_says_what_update_now_does_from_here() {
 #[test]
 fn the_update_popup_waits_for_the_stream_and_other_dialogs() {
     use super::update_banner::PopupGate::{self, *};
-    // (open, connected, other dialog, on Stream, busy)
+    // (open, connected, other dialog, at home, busy)
     assert_eq!(PopupGate::of(false, false, false, true, false), Show);
     assert_eq!(
         PopupGate::of(true, false, false, false, true),
@@ -1092,7 +1092,7 @@ fn a_lost_built_in_screen_from_before_the_restart_only_says_it_is_paused() {
 /// Review r3 of #260: a cause found after a failed Windows 10 start (the
 /// driver tasks stop responding or go missing, or the device names a
 /// problem) removes every "needs Windows 11" text at once: the notice is
-/// the one 0.3.4 gave that failure, and neither the Stream page's note,
+/// the one 0.3.4 gave that failure, and neither the home page's note,
 /// Settings nor the iPad says Windows 11. Until then all four do.
 #[test]
 fn a_cause_found_after_a_windows_10_failure_removes_every_windows_11_text() {
@@ -1176,7 +1176,7 @@ fn windows_10_says_second_screen_needs_windows_11() {
         let mut notice = second_screen_notice(status, VddTaskHealth::Ok, None, failed).unwrap();
         assert_eq!(
             notice.body,
-            format!("{WINDOWS_10_NOTE} Mirror my screen works as usual.")
+            format!("{WINDOWS_10_NOTE} Mirror works as usual.")
         );
         assert!(notice.retry && !notice.installer);
         add_later_retry(&mut notice, true);

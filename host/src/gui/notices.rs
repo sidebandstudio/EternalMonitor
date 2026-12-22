@@ -223,6 +223,7 @@ impl AnalyzerApp {
                     |ui| {
                         undo =
                             widgets::button(ui, Tone::Secondary, None, "Undo the change").clicked();
+                        ui.add_space(8.0);
                         restart = widgets::button(
                             ui,
                             Tone::Primary,
@@ -381,7 +382,7 @@ pub(super) struct EncoderNotice {
     pub(super) offer_recommended_settings: bool,
 }
 
-/// What the Stream page says after NVIDIA's driver is refused and another
+/// What the home page says after NVIDIA's driver is refused and another
 /// device takes over, with Restart when a driver update could help.
 fn outdated_nvidia_driver_notice(
     update: NvidiaDriverUpdate,
@@ -540,7 +541,7 @@ pub(super) fn second_screen_notice(
         // Nothing was tried, and trying again can't help.
         (Failed | TaskFailed, _, _) if failure == Some(crate::capture::second_screen::WINDOWS_10) => {
             notice(
-                &format!("{WINDOWS_10_NOTE} Mirror my screen works as usual."),
+                &format!("{WINDOWS_10_NOTE} Mirror works as usual."),
                 false,
                 false,
             )
@@ -552,7 +553,7 @@ pub(super) fn second_screen_notice(
                 && crate::capture::second_screen::no_specific_cause(problem, health) =>
         {
             notice(
-                &format!("{WINDOWS_10_NOTE} Mirror my screen works as usual."),
+                &format!("{WINDOWS_10_NOTE} Mirror works as usual."),
                 true,
                 false,
             )

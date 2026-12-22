@@ -139,7 +139,7 @@ pub fn passing_error(error: &(dyn std::error::Error + Send + Sync + 'static)) ->
     false
 }
 
-/// After a graphics card switch made from the Stream page notice, the first
+/// After a graphics card switch made from the home page notice, the first
 /// capture attempt of the relaunched app says whether it helped: one log
 /// line, and the record the GUI saves. The process that saved the change
 /// still runs on the old card and says nothing.

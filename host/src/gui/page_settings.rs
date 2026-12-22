@@ -522,9 +522,9 @@ pub(super) fn env_or(env: Option<&str>, description: &str) -> String {
 /// can't run there.
 pub(super) fn display_description(windows_10: bool) -> &'static str {
     if windows_10 {
-        "Mirror my screen shows your main screen. You can also mirror one particular monitor. Second screen needs Windows 11, so on this PC the iPad shows your main screen instead."
+        "Mirror shows your main screen. You can also mirror one particular monitor. Second screen needs Windows 11, so on this PC the iPad shows your main screen instead."
     } else {
-        "Mirror my screen shows your main screen. Second screen adds the iPad as an extra screen while it is connected. You can also mirror one particular monitor."
+        "Mirror shows your main screen. Second screen adds the iPad as an extra screen while it is connected. You can also mirror one particular monitor."
     }
 }
 

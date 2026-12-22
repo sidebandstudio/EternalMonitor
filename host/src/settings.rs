@@ -92,13 +92,13 @@ pub struct SettingsFile {
     /// sent another way. It never shows again.
     #[serde(default)]
     pub feedback_ask_done: bool,
-    /// The sidebar's GitHub star card was clicked; it says thank you since.
+    /// The GitHub star card in Settings was clicked; it says thank you since.
     #[serde(default)]
     pub star_clicked: bool,
     /// Troubleshooting: how the window is drawn, from the next start.
     #[serde(default, deserialize_with = "read_window_drawing")]
     pub window_drawing: crate::troubleshooting::WindowDrawing,
-    /// A graphics card switch made from the Stream page, for its outcome
+    /// A graphics card switch made from the home page, for its outcome
     /// after the relaunch and for Undo.
     #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
