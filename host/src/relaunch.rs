@@ -85,7 +85,13 @@ pub const RESTART_FAILED_TITLE: &str = "EternalMonitor couldn't restart by itsel
 
 /// The body of that notice, which offers Quit.
 pub fn restart_failed_body(reason: Reason) -> String {
-    format!("{}Quit EternalMonitor and open it again.", reason.saved())
+    use crate::i18n::{join, tr};
+    let quit = tr("Quit EternalMonitor and open it again.");
+    match reason {
+        Reason::GraphicsCard => join(&[tr("The graphics card setting is saved."), quit]),
+        Reason::Settings => join(&[tr("Your change is saved."), quit]),
+        Reason::Plain => quit.to_string(),
+    }
 }
 
 /// The copy's message when the old host still runs after [`LOCK_TIMEOUT`].

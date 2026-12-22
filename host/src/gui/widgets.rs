@@ -4,11 +4,9 @@
 //! carries its English text as its AutomationId ([`automation_id`]), the
 //! same in every language.
 
-use std::ops::RangeInclusive;
-
 use eframe::egui::{
     self, pos2, text::LayoutJob, vec2, Align, Color32, CursorIcon, FontFamily, FontId,
-    FontSelection, Frame, Key, Label, Layout, Margin, Mesh, Pos2, Rect, Response, RichText, Sense,
+    FontSelection, Frame, Label, Layout, Margin, Mesh, Pos2, Rect, Response, RichText, Sense,
     Shape, Stroke, StrokeKind, TextFormat, TextWrapMode, Ui, WidgetInfo, WidgetText, WidgetType,
 };
 
@@ -91,13 +89,174 @@ pub fn card() -> Frame {
         .inner_margin(Margin::same(20))
 }
 
-/// Card whose rows run edge to edge and carry their own vertical padding.
+/// How far a list card's rows are from its edges.
+const ROW_INSET: i8 = 16;
+
+/// Card of rows that carry their own vertical padding, with [`rule`]s
+/// between them.
 pub fn list_card() -> Frame {
     Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, BORDER))
         .corner_radius(12.0)
-        .inner_margin(Margin::symmetric(20, 2))
+        .inner_margin(Margin::symmetric(ROW_INSET, 0))
+}
+
+/// A heading and the [`list_card`] under it.
+pub fn group(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
+    ui.add_space(8.0);
+    let heading = ui.label(
+        RichText::new(title)
+            .family(semibold())
+            .size(14.0)
+            .color(TEXT),
+    );
+    automation_id(&heading, title);
+    ui.add_space(-3.0);
+    list_card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        rows(ui);
+    });
+}
+
+/// The line between two rows of a [`list_card`], from edge to edge.
+pub fn rule(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range().expand(f32::from(ROW_INSET)),
+        rect.center().y,
+        Stroke::new(1.0, BORDER),
+    );
+}
+
+/// A line of a row that needs saying in `color`, under its text.
+pub fn row_note(ui: &mut Ui, text: &str, color: Color32) {
+    wrapped(ui, text, |text| {
+        RichText::new(text).size(SMALL).color(color)
+    });
+    ui.add_space(11.0);
+}
+
+/// The row that shows and hides the [`fold`] under it. A screen reader says
+/// which it is.
+pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Response {
+    let top = ui.cursor().top();
+    let chevron = ui
+        .scope(|ui| {
+            let mut chevron = Rect::NOTHING;
+            setting_row(ui, title, description, 16.0, |ui| {
+                chevron = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover()).0;
+            });
+            chevron
+        })
+        .inner;
+    let rect = Rect::from_x_y_ranges(
+        ui.max_rect().x_range().expand(f32::from(ROW_INSET)),
+        top..=ui.cursor().top(),
+    );
+    let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, title));
+    automation_id(&response, title);
+    // Not `set_expanded`: accesskit has no expand and collapse for Windows, and
+    // takes the click away from a control that has it. Narrator could read
+    // the row but not open it.
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_toggled(open.into()));
+    let turn =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("chevron"), open, moving(ui.ctx(), 0.14));
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
+    let points = [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]
+        .map(|(x, y)| chevron.center() + vec2(x * cos - y * sin, x * sin + y * cos));
+    ui.painter()
+        .add(Shape::line(points.to_vec(), Stroke::new(1.45, color)));
+    focus_ring(ui, &response, rect.shrink(4.0), 9.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// What opens downwards under a [`fold_row`] and closes again. Only what is
+/// under it moves, and a click while it moves turns it around from where it
+/// is.
+pub fn fold(ui: &mut Ui, id: &str, open: bool, content: impl FnOnce(&mut Ui)) {
+    let id = ui.id().with(id);
+    let shown = glide(ui, id.with("shown"), open, 0.2);
+    if shown == 0.0 && !open {
+        return;
+    }
+    // Its height as last drawn. The first time, one frame to measure it.
+    let full = ui.data(|data| data.get_temp::<f32>(id));
+    let height = match full {
+        Some(full) => full * shown,
+        None if shown < 1.0 => {
+            ui.ctx().request_repaint();
+            0.0
+        }
+        None => f32::INFINITY,
+    };
+    let top = ui.available_rect_before_wrap();
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(top).layout(*ui.layout()));
+    if shown < 1.0 {
+        let mut clip = ui.clip_rect();
+        clip.max.y = clip.max.y.min(top.top() + height);
+        inner.set_clip_rect(clip);
+        inner.set_opacity(shown);
+    }
+    content(&mut inner);
+    let drawn = inner.min_rect().height();
+    ui.data_mut(|data| data.insert_temp(id, drawn));
+    ui.advance_cursor_after_rect(Rect::from_min_size(
+        top.min,
+        vec2(inner.min_rect().width(), drawn.min(height)),
+    ));
+}
+
+/// 1 for `on` and 0 for off, and in between for `seconds` after it changes:
+/// quick at first, and from wherever it is when it changes on the way.
+fn glide(ui: &Ui, id: egui::Id, on: bool, seconds: f32) -> f32 {
+    #[derive(Clone, Copy)]
+    struct Way {
+        on: bool,
+        from: f32,
+        since: f64,
+    }
+    let now = ui.input(|input| input.time);
+    let there = f32::from(u8::from(on));
+    let seconds = moving(ui.ctx(), seconds);
+    let at = |way: Way| {
+        let part = (now - way.since) as f32 / seconds;
+        if seconds == 0.0 || part >= 1.0 {
+            f32::from(u8::from(way.on))
+        } else {
+            egui::lerp(
+                way.from..=f32::from(u8::from(way.on)),
+                egui::emath::easing::cubic_out(part),
+            )
+        }
+    };
+    let mut way = ui.data(|data| data.get_temp(id)).unwrap_or(Way {
+        on,
+        from: there,
+        since: now,
+    });
+    if way.on != on {
+        way = Way {
+            on,
+            from: at(way),
+            since: now,
+        };
+    }
+    ui.data_mut(|data| data.insert_temp(id, way));
+    let value = at(way);
+    if value != there {
+        ui.ctx().request_repaint();
+    }
+    value
 }
 
 /// Title on the left, optional controls on the right, on one 34-point row.
@@ -119,25 +278,6 @@ pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, BORDER));
-}
-
-pub fn section_label(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    overline_label(ui, text);
-    ui.add_space(2.0);
-}
-
-/// An [`overline`], in capitals as it reads, its English id too.
-pub fn overline_label(ui: &mut Ui, text: &str) -> Response {
-    let response = ui.add(Label::new(overline(text)));
-    if let Some(names) = i18n::automation(text) {
-        set_automation(
-            &response,
-            &names.id.to_uppercase(),
-            &names.name.to_uppercase(),
-        );
-    }
-    response
 }
 
 /// Wrapped text that fills the available width.
@@ -183,6 +323,16 @@ pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> 
     response
 }
 
+/// Tells a screen reader that `ui`, inside a modal, is the dialog `title`.
+pub fn dialog(ui: &Ui, title: &str) {
+    // Screen readers put right-to-left text in order themselves.
+    let title = i18n::logical(title).unwrap_or(title);
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(egui::accesskit::Role::Dialog);
+        node.set_label(title);
+    });
+}
+
 /// How wide `shown` is on one line.
 pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f32 {
     WidgetText::from(style(shown.to_string()))
@@ -197,7 +347,7 @@ pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f
 }
 
 /// [`wrapped`] text laid out `width` wide, to paint.
-fn wrapped_galley(
+pub fn wrapped_galley(
     ui: &Ui,
     shown: &str,
     width: f32,
@@ -456,12 +606,6 @@ pub fn link(ui: &mut Ui, label: &str, url: &str) -> Response {
     response.on_hover_text(url)
 }
 
-/// Looks like [`link`] with `icon` after the text, but only reports the
-/// click, for actions that open something inside the window.
-pub fn link_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
-    link_like(ui, label, icon, WidgetType::Button)
-}
-
 fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response {
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
@@ -699,95 +843,17 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
-/// Horizontal slider snapping to `step`. Left and right arrows adjust it
-/// when focused.
-pub fn slider(
-    ui: &mut Ui,
-    value: &mut f32,
-    range: RangeInclusive<f32>,
-    step: f32,
-    width: f32,
-    label: &str,
-) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click_and_drag());
-    let (lo, hi) = (*range.start(), *range.end());
-    let rail = Rect::from_center_size(rect.center(), vec2(width - 18.0, 4.0));
-    let snap = |v: f32| ((v / step).round() * step).clamp(lo, hi);
-
-    if let Some(pointer) = response.interact_pointer_pos() {
-        if response.is_pointer_button_down_on() || response.clicked() {
-            let t = ((pointer.x - rail.left()) / rail.width()).clamp(0.0, 1.0);
-            let next = snap(lo + t * (hi - lo));
-            if next != *value {
-                *value = next;
-                response.mark_changed();
-            }
-        }
-    }
-    if response.has_focus() {
-        // Left and right adjust the value instead of moving focus.
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                response.id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-        let delta = ui.input(|i| {
-            let mut d = 0.0;
-            if i.key_pressed(Key::ArrowRight) {
-                d += step;
-            }
-            if i.key_pressed(Key::ArrowLeft) {
-                d -= step;
-            }
-            d
-        });
-        if delta != 0.0 {
-            let next = snap(*value + delta);
-            if next != *value {
-                *value = next;
-                response.mark_changed();
-            }
-        }
-    }
-    let current = *value;
-    let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::slider(enabled, f64::from(current), label));
-
-    if ui.is_rect_visible(rect) {
-        let t = ((current - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let knob_x = rail.left() + t * rail.width();
-        let painter = ui.painter();
-        painter.rect_filled(rail, 2.0, SURFACE_HOVER);
-        painter.rect_filled(
-            Rect::from_min_max(rail.min, pos2(knob_x, rail.max.y)),
-            2.0,
-            ACCENT,
-        );
-        let active = response.hovered() || response.dragged();
-        // The knob grows a little while it is being handled.
-        let radius = 7.5
-            + ui.ctx()
-                .animate_bool_with_time(response.id.with("knob"), active, 0.1);
-        let center = pos2(knob_x, rail.center().y);
-        painter.circle_filled(
-            center + vec2(0.0, 1.0),
-            radius + 1.0,
-            Color32::from_black_alpha(90),
-        );
-        painter.circle_filled(center, radius, TEXT);
-        if response.has_focus() {
-            painter.circle_stroke(
-                center,
-                radius + 3.0,
-                Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-            );
-        }
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
+/// How wide [`segmented`] is with these labels.
+pub fn segmented_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widest = labels
+        .iter()
+        .map(|label| {
+            text_width(ui, label, |text| {
+                RichText::new(text).family(medium()).size(13.0)
+            }) + 24.0
+        })
+        .fold(44.0, f32::max);
+    widest * labels.len() as f32 + 6.0
 }
 
 // ── Rows ────────────────────────────────────────────────────────────────────
@@ -836,7 +902,7 @@ fn row_with_leading(
     let leading_width = if leading.is_some() { 32.0 + 14.0 } else { 0.0 };
     let gap = 20.0;
     let text_width = (width - leading_width - control_width - gap).max(140.0);
-    ui.add_space(14.0);
+    ui.add_space(11.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         if leading.is_some() {
@@ -846,6 +912,11 @@ fn row_with_leading(
             .allocate_ui_with_layout(vec2(text_width, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(text_width);
                 ui.spacing_mut().item_spacing.y = 3.0;
+                if description.is_empty() {
+                    // A title alone is level with its control.
+                    let title = wrapped_galley(ui, title, text_width, strong);
+                    ui.add_space(((32.0 - title.size().y) / 2.0).max(0.0));
+                }
                 wrapped(ui, title, strong);
                 if !description.is_empty() {
                     wrapped(ui, description, muted);
@@ -876,16 +947,21 @@ fn row_with_leading(
             );
         }
         ui.add_space(gap);
-        // The control's [`toggle`] is named by the title.
-        ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), height),
             Layout::right_to_left(Align::Center),
-            control,
+            |ui| named_by(ui, title, control),
         );
-        ui.data_mut(|d| d.remove::<String>(row_title_id()));
     });
-    ui.add_space(14.0);
+    ui.add_space(11.0);
+}
+
+/// Draws `control`, whose [`toggle`] or combo box is named by `title`.
+pub fn named_by<R>(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
+    let result = control(ui);
+    ui.data_mut(|d| d.remove::<String>(row_title_id()));
+    result
 }
 
 /// Where a row keeps its title while its control draws.
@@ -1087,17 +1163,14 @@ fn banner_frame(
                         |ui| {
                             ui.set_width(text_width);
                             ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.add(
-                                Label::new(
-                                    RichText::new(title)
-                                        .family(medium())
-                                        .size(BODY)
-                                        .color(mix(color, TEXT, 35)),
-                                )
-                                .wrap(),
-                            );
+                            wrapped(ui, title, |title| {
+                                RichText::new(title)
+                                    .family(medium())
+                                    .size(BODY)
+                                    .color(mix(color, TEXT, 35))
+                            });
                             if !body.is_empty() {
-                                ui.add(Label::new(muted(body)).wrap());
+                                wrapped(ui, body, muted);
                             }
                         },
                     )

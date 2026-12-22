@@ -1,0 +1,323 @@
+import SwiftUI
+
+// The pieces the connect screens share: one centred page, the PC as a
+// picture of its monitor, a list of steps, and the buttons.
+
+/// A connect screen: its content in the middle, scrolling when large text or
+/// a small window needs the room.
+struct ConnectPage<Content: View>: View {
+    var glows = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) { content }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
+                    .padding(.vertical, 54)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background { if glows { ConnectGlow() } }
+        }
+    }
+}
+
+/// The logo's lime, very faint, from the top edge.
+struct ConnectGlow: View {
+    var body: some View {
+        GeometryReader { geometry in
+            EllipticalGradient(colors: [Color(hex: 0x1C1F0D), .clear], center: .init(x: 0.5, y: 0.5))
+                .frame(width: geometry.size.width * 1.2, height: geometry.size.height)
+                .position(x: geometry.size.width / 2, y: 0)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct ConnectTitle: View {
+    let text: String
+    var size: CGFloat = 34
+
+    var body: some View {
+        Text(text)
+            .font(.app(size, .semibold, relativeTo: .largeTitle))
+            .foregroundStyle(Theme.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("connect.title")
+    }
+}
+
+struct ConnectText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.app(19, relativeTo: .title3))
+            .lineSpacing(4)
+            .foregroundStyle(Theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 560)
+            .padding(.top, 12)
+            .accessibilityIdentifier("connect.detail")
+    }
+}
+
+/// Something is going on: a spinner and what it is.
+struct ConnectProgress: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView().tint(Theme.accent)
+            Text(text)
+                .font(.app(17, relativeTo: .body))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("connect.progress")
+    }
+}
+
+/// The connect screens' buttons, sized for a finger on a large screen.
+struct ConnectButtonStyle: ButtonStyle {
+    enum Kind { case primary, secondary, quiet }
+    var kind: Kind
+    var fills = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        configuration.label
+            .font(.app(18, kind == .primary ? .semibold : .medium, relativeTo: .headline))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 8)
+            .frame(maxWidth: fills ? .infinity : nil, minHeight: 54)
+            .foregroundStyle(kind == .primary ? Theme.onAccent : kind == .secondary ? Theme.text : Theme.textMuted)
+            .background(shape.fill(kind == .primary ? Theme.accent : kind == .secondary ? Theme.surfaceRaised : .clear))
+            .overlay(shape.strokeBorder(kind == .secondary ? Theme.borderStrong : .clear, lineWidth: 1))
+            .contentShape(shape)
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(.highlight)
+            .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.82 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}
+
+/// Buttons side by side, or one under the other when they don't fit.
+struct ConnectButtons<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { content }
+            VStack(spacing: 10) { content }
+        }
+    }
+}
+
+/// A PC, as its monitor. `empty` is the place where one will show up.
+struct PCPicture: View {
+    var empty = false
+    var width: CGFloat = 250
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if empty { EmptyScreen() } else { Image("PCDesktop").resizable().scaledToFill() }
+            }
+            .frame(width: width - 12, height: width * 0.6 - 12)
+            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x2B2C31)))
+            Rectangle().fill(Color(hex: 0x24252A)).frame(width: 26, height: 17)
+            Capsule().fill(Color(hex: 0x2B2C31)).frame(width: 84, height: 4)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private struct EmptyScreen: View {
+        var body: some View {
+            Canvas { context, size in
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: 0x17171A)))
+                let step: CGFloat = 25.5
+                var x = -size.height
+                while x < size.width {
+                    var stripe = Path()
+                    stripe.move(to: CGPoint(x: x, y: size.height))
+                    stripe.addLine(to: CGPoint(x: x + size.height, y: 0))
+                    context.stroke(stripe, with: .color(Color(hex: 0x1D1D21)), lineWidth: 9)
+                    x += step
+                }
+            }
+        }
+    }
+}
+
+/// The card a PC's picture sits on.
+struct PCCardBackground: ViewModifier {
+    var padding: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color(hex: 0x34343B), lineWidth: 1))
+    }
+}
+
+/// A PC to connect to: the whole card is the button.
+struct PCCard: View {
+    let name: String
+    var note: String?
+    var pictureWidth: CGFloat = 250
+    var prominent = true
+    var ready = true
+    let connect: () -> Void
+
+    var body: some View {
+        Button(action: connect) {
+            VStack(spacing: 15) {
+                PCPicture(width: pictureWidth).padding(.bottom, 4)
+                Text(name)
+                    .font(.app(22, .semibold, relativeTo: .title3))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let note {
+                    Text(note)
+                        .font(.app(15, relativeTo: .callout))
+                        .foregroundStyle(Theme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Group {
+                    if ready { Text(L("Connect")) } else { ProgressView().tint(Theme.textMuted) }
+                }
+                .font(.app(18, prominent ? .semibold : .medium, relativeTo: .headline))
+                .foregroundStyle(prominent && ready ? Theme.onAccent : Theme.text)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(prominent && ready ? Theme.accent : Theme.surfaceRaised)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(prominent && ready ? .clear : Theme.borderStrong, lineWidth: 1)
+                )
+            }
+        }
+        .buttonStyle(PCCardStyle())
+        .disabled(!ready)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: [name, note].compactMap { $0 }.joined(separator: ". ")))
+        .accessibilityHint(ready ? L("Connects to this PC") : "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, connect)
+        .accessibilityIdentifier("connect.pc")
+    }
+
+    private struct PCCardStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            configuration.label
+                .modifier(PCCardBackground())
+                .overlay(shape.strokeBorder(configuration.isPressed ? Theme.accent : .clear, lineWidth: 1))
+                .contentShape(shape)
+                .contentShape(.hoverEffect, shape)
+                .hoverEffect(.highlight)
+                .scaleEffect(configuration.isPressed ? 0.985 : 1)
+                .animation(Motion.press, value: configuration.isPressed)
+        }
+    }
+}
+
+/// What has happened so far, from real events.
+struct ConnectSteps: View {
+    struct Step: Identifiable {
+        enum State { case done, current, waiting, failed }
+        let id: Int
+        let text: String
+        let state: State
+    }
+
+    let steps: [Step]
+    @ScaledMetric(relativeTo: .body) private var markSize: CGFloat = 22
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(steps) { step in
+                if step.id > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                HStack(spacing: 14) {
+                    mark(step.state).frame(width: markSize, height: markSize).accessibilityHidden(true)
+                    Text(step.text)
+                        .font(.app(17, relativeTo: .body))
+                        .foregroundStyle(step.state == .waiting ? Theme.textMuted : Theme.text)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(value(step.state))
+                .accessibilityIdentifier("connect.step.\(step.id)")
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+        .frame(maxWidth: 560)
+    }
+
+    @ViewBuilder private func mark(_ state: Step.State) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark").font(.system(size: markSize * 0.77, weight: .semibold)).foregroundStyle(Theme.accent)
+                .transition(.opacity)
+        case .current:
+            ProgressView().tint(Theme.accent).transition(.opacity)
+        case .waiting:
+            Circle().fill(Theme.textFaint).frame(width: 7, height: 7).transition(.opacity)
+        case .failed:
+            Image(systemName: "xmark").font(.system(size: markSize * 0.73, weight: .semibold)).foregroundStyle(Theme.warning)
+                .transition(.opacity)
+        }
+    }
+
+    private func value(_ state: Step.State) -> String {
+        switch state {
+        case .done: return L("Done")
+        case .current: return L("In progress")
+        case .waiting: return L("Not yet")
+        case .failed: return ""
+        }
+    }
+}
+
+/// A round button in a top corner of a connect screen.
+struct CornerButton: View {
+    let symbol: String
+    let label: String
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+                .frame(width: 50, height: 50)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+}

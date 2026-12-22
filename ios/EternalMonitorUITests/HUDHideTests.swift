@@ -43,7 +43,7 @@ final class HUDHideTests: UITestCase {
         // Every touch reached the stream: the HUD comes back, and neither
         // the keyboard nor Disconnect was pressed.
         if !keyboard.waitForExistence(timeout: 5) {
-            XCTFail(app.textFields["connect.host"].exists ? "A tap pressed Disconnect"
+            XCTFail(app.buttons["settings.button"].exists ? "A tap pressed Disconnect"
                 : "The three-finger tap did not bring the HUD back")
         }
         let back = app.hudControls(["display.keyboard", "display.disconnect"], reveal: .threeFingersTogether)

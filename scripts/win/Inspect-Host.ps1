@@ -64,12 +64,23 @@ function Invoke-HostControl([string]$Name) {
     elseif ($control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) { $pattern.Select() }
     else { throw "Host control cannot be invoked through UI Automation: $Name" }
 }
-# From whichever page is open: Back leads home, and Settings to Performance.
+# Advanced keeps open or shut while the app runs, so only open it when shut.
+function Open-HostAdvanced {
+    Start-Sleep -Milliseconds 300
+    $advanced = Find-HostElement 'Advanced' ([System.Windows.Automation.ControlType]::Button)
+    if (!$advanced) { throw 'Host control is absent: Advanced' }
+    $toggle = $advanced.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
+}
+# From whichever page is open: Back leads home, and Settings, Advanced to Performance.
 while (Find-HostElement 'Back' ([System.Windows.Automation.ControlType]::Button)) {
     Invoke-HostControl 'Back'
     Start-Sleep -Milliseconds 300
 }
-if ($View -ne 'Home') { Invoke-HostControl 'Settings' }
+if ($View -ne 'Home') {
+    Invoke-HostControl 'Settings'
+    Open-HostAdvanced
+}
 if ($View -eq 'Performance') { Invoke-HostControl 'Performance' }
 Start-Sleep -Milliseconds 300
 $nodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
@@ -90,7 +101,7 @@ if ($View -eq 'Performance' -and $Connected) {
     }
 }
 if ($View -eq 'Settings') {
-    foreach ($label in @('Address','Pairing code','USB connection','PC audio')) {
+    foreach ($label in @('Sharper','Forget all iPads','Address','Pairing code','USB connection','PC audio')) {
         if (!($english -contains $label)) { throw "Settings content absent: $label" }
     }
 }
@@ -98,7 +109,7 @@ $autostart = $null
 if ($TestAutostart) {
     if ($View -ne 'Settings') { throw 'Autostart must be tested from Settings' }
     # The switch's AutomationId is its row's English title; the row's label shares it.
-    $checkbox = Find-HostElement 'Start with Windows' ([System.Windows.Automation.ControlType]::CheckBox)
+    $checkbox = Find-HostElement 'Open when Windows starts' ([System.Windows.Automation.ControlType]::CheckBox)
     $toggle = $null
     if (!$checkbox -or !$checkbox.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) {
         throw 'Startup checkbox has no UI Automation toggle'

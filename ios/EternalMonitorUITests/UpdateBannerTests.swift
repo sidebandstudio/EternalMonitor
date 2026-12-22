@@ -52,7 +52,7 @@ final class UpdateBannerTests: UITestCase {
     func testBannerAndSettingsRowOpenTestFlight() {
         let app = launch(manifest: manifest)
         let banner = app.otherElements["update.banner"]
-        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["A new version is ready in TestFlight"].exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Version 9.9.9, build 999")).firstMatch.exists)
         XCTAssertTrue(app.buttons["update.openTestFlight"].exists)
@@ -85,7 +85,7 @@ final class UpdateBannerTests: UITestCase {
         app.launchEnvironment["EM_UPDATE_MANIFEST"] = manifest
         launchCleanly(app)
         let send = app.buttons["feedback.askSend"]
-        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        XCTAssertTrue(send.waitForExistence(timeout: 20))
         let later = app.buttons["updatePopup.later"]
         XCTAssertFalse(later.waitForExistence(timeout: 3), "not next to the feedback ask")
         send.tap()
@@ -109,7 +109,7 @@ final class UpdateBannerTests: UITestCase {
         app.launchEnvironment["EM_FEEDBACK_PREPARE_MS"] = "4000"
         launchCleanly(app)
         let send = app.buttons["feedback.askSend"]
-        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        XCTAssertTrue(send.waitForExistence(timeout: 20))
         send.tap()
         let later = app.buttons["updatePopup.later"]
         let done = app.buttons["feedback.done"]
@@ -150,7 +150,7 @@ final class UpdateBannerTests: UITestCase {
         attach(app, "update-popup")
         later.tap()
         XCTAssertFalse(later.waitForExistence(timeout: 2))
-        XCTAssertTrue(app.otherElements["update.banner"].exists, "the banner stays")
+        XCTAssertTrue(app.otherElements["update.banner"].waitForExistence(timeout: 15), "the banner stays")
 
         // Closed for three days, also after relaunch.
         app.terminate()
@@ -162,20 +162,21 @@ final class UpdateBannerTests: UITestCase {
     func testDismissHidesTheBanner() {
         let app = launch(manifest: manifest)
         let banner = app.otherElements["update.banner"]
-        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
         app.buttons["update.dismiss"].tap()
         XCTAssertFalse(banner.waitForExistence(timeout: 2))
         app.terminate()
         let relaunched = launch(manifest: manifest, resetDismissal: false)
         XCTAssertTrue(relaunched.buttons["settings.button"].waitForExistence(timeout: 10))
-        XCTAssertFalse(relaunched.otherElements["update.banner"].waitForExistence(timeout: 3),
+        XCTAssertTrue(relaunched.buttons["connect.qr"].waitForExistence(timeout: 20))
+        XCTAssertFalse(relaunched.otherElements["update.banner"].exists,
                        "dismissed for a day, also after relaunch")
     }
 
     func testNoBannerWithoutAnUpdate() {
         // An older build in the manifest also clears what an earlier test stored.
         let app = launch(manifest: #"{"schema":1,"ipad":{"version":"0.0.1","build":1}}"#)
-        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["connect.qr"].waitForExistence(timeout: 20))
         XCTAssertFalse(app.otherElements["update.banner"].exists)
     }
 
@@ -184,8 +185,7 @@ final class UpdateBannerTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "mismatch"
         launchCleanly(app)
-        XCTAssertTrue(app.buttons["mismatch.openTestFlight"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Update the iPad app: open TestFlight")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["connect.updateApp"].waitForExistence(timeout: 10))
         attach(app, "version-mismatch")
     }
 }

@@ -158,7 +158,7 @@ that way wherever the rule could.
   Never `warp`: Windows' software renderer would draw a working PC slowly,
   and a slow window still starts, so the PC's crash memory would never set
   it aside. A `warp` rule is ignored, and `check-versions.sh` refuses it.
-  WARP stays the PC's own last fallback and a Troubleshooting choice.
+  WARP stays the PC's own last fallback and a choice under Advanced.
 - Driver versions use ASCII digits `0`–`9` only, as the PC reads them.
 - A rule with a key or value the app doesn't know is ignored, so a newer
   constraint can't widen it on an older app. More than 8 rules, or
@@ -176,7 +176,7 @@ first rule that names its vendor and driver applies.
 What decides the window's backend, highest first:
 
 1. the `WGPU_BACKEND` environment variable;
-2. Settings > Troubleshooting > Window drawing, when it isn't Automatic.
+2. Settings > Advanced > Window drawing, when it isn't Automatic.
    A chosen backend that already failed to start the window is set aside,
    as before, and the built-in choice draws, without any rule: the user
    chose not to leave the window to the PC;
@@ -204,7 +204,7 @@ window never appears, the next launch records that backend as failed on
 that card and driver, ignores the rule (`reason=set_aside`) and draws as
 before. A launch that can't save the history keeps the marker, so a later
 one counts the crash. The record stays until that backend draws on that driver, the user
-resets crash avoidance in Troubleshooting, or the driver changes. A new
+resets crash avoidance under Window drawing, or the driver changes. A new
 driver the rule still names gets one try of its own.
 
 **A crash after the window started isn't remembered.** The start marker
@@ -214,7 +214,7 @@ crashes later in a session keeps applying, and could crash the app on every
 launch. Write rules only for drivers that crash the window as it starts,
 and remove a rule from `latest.json` when field diagnostics show crashes
 later in sessions under it. Until the PC checks the manifest again, the user
-gets out by choosing another backend in Settings > Troubleshooting > Window
+gets out by choosing another backend in Settings > Advanced > Window
 drawing, which no rule overrides.
 
 The PC saves the manifest's values in `remote-config.json` after each check

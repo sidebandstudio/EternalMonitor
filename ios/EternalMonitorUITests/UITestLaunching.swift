@@ -33,10 +33,17 @@ extension XCTestCase {
     /// so it, any other launch failure and a second miss fail the test.
     /// The app follows the device's language unless the test chooses one:
     /// a test that failed after choosing one in the app leaves it saved.
-    func launchCleanly(_ app: XCUIApplication) {
+    /// Nor does it go back to the PC an earlier test left, unless `returning`.
+    /// Its cable takes a free port unless the test names one: simulators
+    /// share the Mac's ports, and another test's PC may call at the usual one.
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false) {
+        let stay = ["-returnToLastPC", "NO"]
+        if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
+        if !returning { app.launchArguments += stay }
         if !app.launchArguments.contains("-appLanguage") {
             app.launchArguments += ["-appLanguage", ""]
         }
+        if app.launchEnvironment["EM_USB_PORT"] == nil { app.launchEnvironment["EM_USB_PORT"] = "0" }
         stopIfRunning(app)
         if expectingMissedExit({ app.launch() }) {
             print("runner failed to terminate app; relaunching")

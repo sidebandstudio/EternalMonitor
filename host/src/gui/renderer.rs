@@ -29,7 +29,7 @@
 //! marker for that stage too, and the next launch narrows the instance to
 //! DX12, then to WARP.
 //!
-//! Settings > Troubleshooting > Window drawing picks DX12, Vulkan or WARP for
+//! Settings > Advanced > Window drawing picks DX12, Vulkan or WARP for
 //! the next start, in place of the WGPU_BACKEND variable (which still wins).
 //! A chosen backend leaves the same markers; one that dies is set aside and
 //! the automatic choice draws the window, so a bad choice can't lock a user
@@ -148,7 +148,7 @@ static SELECTIONS: AtomicU64 = AtomicU64::new(0);
 /// The painter's count of devices dropped as lost, when last looked at.
 static LOSSES_SEEN: AtomicU64 = AtomicU64::new(0);
 
-/// How this launch draws its window, for Settings > Troubleshooting.
+/// How this launch draws its window, for Settings > Advanced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     /// The saved Window drawing choice.

@@ -53,7 +53,7 @@ pub struct Adapter {
     pub ipv4: Vec<Ipv4Addr>,
 }
 
-/// Which network the stream listens on (Settings > Troubleshooting).
+/// Which network the stream listens on (Settings > Advanced).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListenOn {

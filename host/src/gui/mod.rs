@@ -12,9 +12,9 @@
 //!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
-//! - on Settings, the "Streaming", "Address", "USB connection" and "PC audio"
-//!   rows, the "Performance" button, and the "Encoder input" row, under
-//!   "Troubleshooting", which opens when clicked;
+//! - on Settings, "Advanced", which opens when clicked, with the
+//!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
+//!   rows and the "Performance" button;
 //! - on Performance, a "Connected iPad" card that lists "Decode rate" and
 //!   "Repaired fragments" (or "Waiting for an iPad" when nobody is
 //!   connected).
@@ -35,9 +35,9 @@ mod notices;
 mod page_fix;
 mod page_performance;
 mod page_settings;
-mod page_troubleshooting;
 mod port_notice;
 pub(crate) mod renderer;
+mod settings_advanced;
 mod sign_in;
 mod streaming;
 mod theme;
@@ -66,6 +66,7 @@ use crate::control::{CaptureTarget, GuiControl};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
 use crate::i18n::{self, tr, Lang};
+use crate::picture::Picture;
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
@@ -269,11 +270,7 @@ impl StreamState {
     }
 }
 
-// The same two names appear on the iPad, in SETUP.md and on the website.
-const CAPTURE_AUTO_LABEL: &str = "Mirror";
-const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScreenMode {
     Mirror,
     Second,
@@ -365,6 +362,8 @@ pub struct AnalyzerApp {
     page: Page,
     settings_bitrate_mbps: f32,
     settings_fps_target: u32,
+    /// Sharper or Smoother, once picked and until a number is set by hand.
+    settings_picture: Option<Picture>,
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
     settings_beta_updates: bool,
@@ -383,9 +382,10 @@ pub struct AnalyzerApp {
     /// "Your iPad app is out of date" was dismissed for this run.
     ipad_notice_dismissed: bool,
     settings_packet_size: u32,
-    /// Last settings error worth showing (the autostart registry write or a
-    /// pairing reset).
-    settings_error: Option<String>,
+    /// Windows refused the last change to opening with Windows.
+    start_refused: bool,
+    /// Why the last new code or key couldn't be made.
+    pairing_error: Option<String>,
     address_read: Option<f64>,
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
@@ -406,8 +406,8 @@ pub struct AnalyzerApp {
     /// The display the graphics tablet maps to, empty for the main one.
     /// Mirror keeps its own choice above.
     settings_tablet_display: String,
-    // Return to the monitor the user chose when leaving Second screen.
-    last_mirror: String,
+    /// The monitor Mirror shows, whichever mode is chosen.
+    mirror_display: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
@@ -422,16 +422,18 @@ pub struct AnalyzerApp {
     feedback: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
-    /// Settings > Troubleshooting is open.
-    troubleshooting_open: bool,
+    /// Settings > Advanced is open.
+    advanced_open: bool,
+    /// What Share technical details sends is spelled out.
+    diagnostics_open: bool,
     /// The networks Listen on offers, by name with their address, listed
-    /// when Troubleshooting opens.
+    /// when Advanced opens.
     listen_choices: crate::network::ListenChoices,
-    /// Which Troubleshooting values an environment variable fixes.
+    /// Which values under Advanced an environment variable fixes.
     overrides: Overrides,
     settings_window_drawing: WindowDrawing,
     /// EternalMonitor's own Windows graphics preference value, read when
-    /// Troubleshooting opens.
+    /// Advanced opens.
     gpu_value: Option<String>,
     /// A graphics card choice waiting for "Restart EternalMonitor".
     gpu_choice: Option<Change>,
@@ -602,7 +604,9 @@ impl AnalyzerApp {
             page: Page::Home,
             settings_bitrate_mbps: bitrate_mbps,
             settings_fps_target: fps_target,
-            settings_error: None,
+            settings_picture: persisted.picture,
+            start_refused: false,
+            pairing_error: None,
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
@@ -615,8 +619,8 @@ impl AnalyzerApp {
             settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
-            last_mirror: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
-                String::new()
+            mirror_display: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+                persisted.mirror_display.unwrap_or_default()
             } else {
                 settings_capture_display.clone()
             },
@@ -634,7 +638,8 @@ impl AnalyzerApp {
                 persisted.feedback_ask_done,
             ),
             star_clicked: persisted.star_clicked,
-            troubleshooting_open: false,
+            advanced_open: false,
+            diagnostics_open: false,
             listen_choices: Default::default(),
             overrides,
             settings_window_drawing: persisted.window_drawing,
@@ -654,6 +659,7 @@ impl AnalyzerApp {
             offscreen: None,
             startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
         };
+        app.share_picture();
         app.resume_fix();
         app
     }
@@ -698,6 +704,9 @@ impl AnalyzerApp {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
             target_fps: self.settings_fps_target,
+            picture: self
+                .picture()
+                .filter(|&picture| picture != Picture::Automatic),
             max_dgram: self.settings_packet_size as u16,
             // v2 has no manual target; the field stays in the file only so
             // older settings.json still parse.
@@ -711,6 +720,7 @@ impl AnalyzerApp {
             } else {
                 Some(self.settings_capture_display.clone())
             },
+            mirror_display: (!self.mirror_display.is_empty()).then(|| self.mirror_display.clone()),
             tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
@@ -741,17 +751,47 @@ impl AnalyzerApp {
 // Each applies the value live where the pipeline allows it, then persists.
 
 impl AnalyzerApp {
+    /// What Picture shows as chosen, or none for someone's own numbers.
+    fn picture(&self) -> Option<Picture> {
+        Picture::of(
+            self.settings_picture,
+            self.settings_fps_target,
+            self.settings_bitrate_mbps,
+        )
+    }
+
+    fn set_picture(&mut self, picture: Picture) {
+        info!(?picture, "Picture chosen");
+        self.set_fps(picture.fps());
+        self.set_bitrate_mbps(picture.limit_mbps());
+        self.settings_picture = Some(picture);
+        self.share_picture();
+        self.persist_settings();
+    }
+
+    /// Sharper and Smoother give way on a slow connection, numbers set by
+    /// hand or by an environment variable don't.
+    fn share_picture(&self) {
+        let picture = self
+            .picture()
+            .filter(|_| self.overrides.target_fps.env().is_none());
+        self.control.shared.picture.lock().choose(picture);
+    }
+
     fn set_bitrate_mbps(&mut self, mbps: f32) {
+        if self.settings_bitrate_mbps == mbps {
+            return;
+        }
         self.settings_bitrate_mbps = mbps;
+        self.settings_picture = None;
+        self.share_picture();
         let bitrate_bps = (mbps * 1_000_000.0).round() as u32;
         self.control
             .shared
             .bitrate_bps
             .store(bitrate_bps, Ordering::SeqCst);
         PIPELINE_STATS.lock().set_bitrate(bitrate_bps);
-        // Live value applies immediately; the file write is debounced
-        // (a slider drag emits dozens of change events per second).
-        self.settings_dirty_at = Some(Instant::now());
+        self.persist_settings();
     }
 
     fn set_fps(&mut self, fps: u32) {
@@ -759,6 +799,8 @@ impl AnalyzerApp {
             return;
         }
         self.settings_fps_target = fps;
+        self.settings_picture = None;
+        self.share_picture();
         let fps = self.overrides.target_fps.live(fps);
         self.control.shared.target_fps.store(fps, Ordering::SeqCst);
         info!(target_fps = fps, "Capture target FPS updated from GUI");
@@ -814,7 +856,7 @@ impl AnalyzerApp {
             return;
         }
         if display != CAPTURE_VIRTUAL_SENTINEL {
-            self.last_mirror.clone_from(&display);
+            self.mirror_display.clone_from(&display);
         }
         self.settings_capture_display = display;
         *self.control.shared.capture_target.lock() = if self.settings_capture_display.is_empty() {
@@ -829,6 +871,19 @@ impl AnalyzerApp {
         self.restart_pending = true;
     }
 
+    /// The monitor Mirror shows: now, or once Mirror is chosen.
+    fn set_mirror_display(&mut self, display: String) {
+        if self.settings_capture_display != CAPTURE_VIRTUAL_SENTINEL {
+            self.set_capture_display(display);
+            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+            self.apply_display(running);
+        } else if self.mirror_display != display {
+            self.mirror_display = display;
+            info!(display = %self.mirror_display, "Display for Mirror selected");
+            self.persist_settings();
+        }
+    }
+
     /// The tablet's display. Its watcher follows the change at once.
     fn set_tablet_display(&mut self, display: String) {
         if self.settings_tablet_display == display {
@@ -839,16 +894,6 @@ impl AnalyzerApp {
             CaptureTarget::from_setting(Some(&self.settings_tablet_display));
         info!(display = %self.settings_tablet_display, "Graphics tablet display selected");
         self.persist_settings();
-    }
-
-    /// The display the chosen mode uses: where the tablet maps, or what the
-    /// stream shows.
-    fn chosen_display(&self) -> &str {
-        if self.tablet_mode() {
-            &self.settings_tablet_display
-        } else {
-            &self.settings_capture_display
-        }
     }
 
     fn tablet_mode(&self) -> bool {
@@ -865,19 +910,6 @@ impl AnalyzerApp {
         }
     }
 
-    /// From the tray.
-    #[cfg(windows)]
-    fn set_second_screen(&mut self, second: bool, running: bool) {
-        self.set_screen_mode(
-            if second {
-                ScreenMode::Second
-            } else {
-                ScreenMode::Mirror
-            },
-            running,
-        );
-    }
-
     fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
         if mode == self.screen_mode() {
             return;
@@ -892,7 +924,7 @@ impl AnalyzerApp {
             ScreenMode::Tablet => None,
             _ => mode_target(
                 &self.settings_capture_display,
-                &self.last_mirror,
+                &self.mirror_display,
                 mode == ScreenMode::Second,
             ),
         };
@@ -956,7 +988,7 @@ impl AnalyzerApp {
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
-        let live = self.settings_vdd_match && self.control.shared.vdd_output.lock().is_some();
+        let live = self.second_screen_turns();
         info!(
             ?orientation,
             restart = live,
@@ -970,6 +1002,16 @@ impl AnalyzerApp {
             self.restart_pending = false;
             self.control.request_restart_if_on();
         }
+    }
+
+    /// A second screen on now turns off and on for a new orientation. One
+    /// that started with Windows' own sizes keeps them until its next start
+    /// (`capture::reuse_vdd`).
+    fn second_screen_turns(&self) -> bool {
+        let shared = &self.control.shared;
+        self.settings_vdd_match
+            && shared.vdd_output.lock().is_some()
+            && shared.vdd_prepared.lock().is_some()
     }
 
     fn set_hevc(&mut self, enabled: bool) {
@@ -999,12 +1041,13 @@ impl AnalyzerApp {
         match set_startup_registry(enabled) {
             Ok(()) => {
                 self.settings_start_on_boot = enabled;
-                self.settings_error = None;
+                self.start_refused = false;
                 self.persist_settings();
                 true
             }
             Err(error) => {
-                self.settings_error = Some(error);
+                warn!(%error, "Could not change opening with Windows");
+                self.start_refused = true;
                 false
             }
         }
@@ -1073,7 +1116,7 @@ impl AnalyzerApp {
 
     fn code_made(&mut self, result: Result<(), getrandom::Error>) -> bool {
         if let Err(error) = &result {
-            self.settings_error = Some(format!("Could not create a pairing code: {error}"));
+            self.pairing_failed("Could not create a pairing code", error);
         }
         result.is_ok()
     }
@@ -1085,8 +1128,13 @@ impl AnalyzerApp {
                 self.last_ipad = None;
                 self.persist_settings();
             }
-            Err(error) => self.settings_error = Some(format!("Could not reset pairing: {error}")),
+            Err(error) => self.pairing_failed("Could not reset pairing", &error),
         }
+    }
+
+    fn pairing_failed(&mut self, what: &str, error: &getrandom::Error) {
+        tracing::warn!(%error, "{what}");
+        self.pairing_error = Some(tr("That didn't work. Try again.").to_owned());
     }
 
     fn restart_stream(&mut self) {
@@ -1207,7 +1255,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// Troubleshooting's Listen on choice, applied when the stream restarts.
+    /// Advanced's Listen on choice, applied when the stream restarts.
     fn set_listen_on(&mut self, choice: crate::network::ListenOn) {
         if *self.control.shared.listen_on.lock() == choice {
             return;
@@ -1241,7 +1289,7 @@ impl AnalyzerApp {
     }
 
     /// Reads the graphics cards and EternalMonitor's own preference when
-    /// Troubleshooting opens. Outside Windows the fixture's facts stay.
+    /// Advanced opens. Outside Windows the fixture's facts stay.
     fn refresh_gpu_facts(&mut self) {
         if let Some(facts) = crate::gpu_preference::facts() {
             *self.control.shared.gpu_facts.lock() = Some(facts);
@@ -1249,7 +1297,7 @@ impl AnalyzerApp {
         self.gpu_value = crate::gpu_preference::read_value().ok().flatten();
     }
 
-    /// Troubleshooting's graphics card choice, applied at the restart.
+    /// Advanced's graphics card choice, applied at the restart.
     fn choose_graphics_card(&mut self, preference: Preference) {
         let current = crate::gpu_preference::preference_in(self.gpu_value.as_deref()).unwrap_or(0);
         self.gpu_choice = (preference.value() != current).then_some(Change::Set(preference));
@@ -1268,7 +1316,7 @@ impl AnalyzerApp {
                 Change::Restore(value) =>
                     crate::gpu_preference::preference_in(value.as_deref()).unwrap_or(0),
             },
-            "Graphics card choice changed in Troubleshooting"
+            "Graphics card choice changed in Settings"
         );
         // The user's own choice, or Reset's undo, replaces any switch the
         // notice made.
@@ -1293,12 +1341,13 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Every Troubleshooting option back to Automatic. A value an
-    /// environment variable sets stays in effect; only the saved choice
+    /// Every choice under Advanced that has Automatic back to it. A value
+    /// an environment variable sets stays in effect; only the saved choice
     /// goes. The graphics card waits for "Restart EternalMonitor", like any
     /// change to it.
-    fn reset_troubleshooting(&mut self) {
-        info!("Troubleshooting settings reset to Automatic");
+    fn reset_advanced(&mut self) {
+        info!("Advanced settings reset to Automatic");
+        self.set_picture(Picture::Automatic);
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
         if self.settings_hevc_enabled {
@@ -1392,6 +1441,9 @@ impl eframe::App for AnalyzerApp {
         }
 
         self.draw_bar(ui, &snap);
+        if self.page == Page::Settings {
+            self.restart_bar(ui);
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
@@ -1447,7 +1499,6 @@ impl eframe::App for AnalyzerApp {
         {
             self.tray.retry_icon();
             self.record_tray_icon_use();
-            self.tray.offer_hide_hint(self.tray_icon_used);
         }
         for version in self.update_notices.try_iter() {
             update_toast::show(ctx, &version);
@@ -1461,7 +1512,11 @@ impl eframe::App for AnalyzerApp {
         self.observe_session(&client);
         self.fix_logic(&client);
         #[cfg(windows)]
-        self.tray_controls(&client);
+        {
+            self.tray
+                .offer_hide_hint(self.tray_icon_used, client.info.is_some());
+            self.tray_controls(&client);
+        }
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
@@ -1488,13 +1543,13 @@ impl eframe::App for AnalyzerApp {
 
 /// Every named Windows output is a mirror. Selecting the current mode
 /// cannot change the shared monitor or trigger another restart.
-fn mode_target<'a>(current: &str, last_mirror: &'a str, second: bool) -> Option<&'a str> {
+fn mode_target<'a>(current: &str, mirror_display: &'a str, second: bool) -> Option<&'a str> {
     if (current == CAPTURE_VIRTUAL_SENTINEL) == second {
         None
     } else if second {
         Some(CAPTURE_VIRTUAL_SENTINEL)
     } else {
-        Some(last_mirror)
+        Some(mirror_display)
     }
 }
 
@@ -1891,6 +1946,8 @@ pub(crate) fn connection_quality(
 struct QualityMeter {
     previous: Option<(u32, ReceiverReport)>,
     rating: Option<&'static str>,
+    /// How much of the last interval with a picture never arrived.
+    lost_percent: Option<f64>,
 }
 
 impl QualityMeter {
@@ -1927,6 +1984,10 @@ impl QualityMeter {
         // An interval with no fragments (a static screen) keeps the last word.
         if rating != "Measuring" || self.rating.is_none() {
             self.rating = Some(rating);
+        }
+        let total = f64::from(received) + f64::from(repaired) + f64::from(lost);
+        if total > 0.0 {
+            self.lost_percent = Some(100.0 * f64::from(lost) / total);
         }
         self.rating.unwrap_or("Measuring")
     }

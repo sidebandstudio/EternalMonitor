@@ -31,7 +31,7 @@ final class BonjourPCBrowser: PCBrowser {
     /// entry in steps, and only the list it ends on counts. A service that
     /// has no address yet is in it too, so the support log sees it listed.
     static func listings(of scanner: NetworkScanner) -> AnyPublisher<[DiscoveredHost], Never> {
-        scanner.$hosts.map { _ in () }.merge(with: scanner.$status.map { _ in () })
+        scanner.$hosts.map { _ in () }.merge(with: scanner.$serviceNames.map { _ in () })
             .debounce(for: .milliseconds(100), scheduler: RunLoop.main)
             .map { [weak scanner] in scanner?.claims ?? [] }
             .eraseToAnyPublisher()

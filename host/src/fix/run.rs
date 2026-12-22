@@ -1159,7 +1159,7 @@ fn sharing(facts: &Facts) -> Found {
             "Wait a moment. The picture comes back by itself.",
         ),
         CaptureBlock::NoDisplay => (
-            "No screen is on",
+            "No display is on",
             "Open the laptop or turn a screen on. The picture comes back by itself.",
         ),
         CaptureBlock::TooManyCaptureApps => (
@@ -1171,7 +1171,7 @@ fn sharing(facts: &Facts) -> Found {
             "Sign in at the PC itself. The picture comes back by itself.",
         ),
         CaptureBlock::DriverNotResponding => (
-            "The graphics driver doesn't answer",
+            "The graphics driver isn't responding",
             "Save your work and restart the PC.",
         ),
     };

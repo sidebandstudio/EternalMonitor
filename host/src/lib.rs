@@ -28,6 +28,7 @@ pub mod log_repeat;
 pub mod logging;
 pub mod network;
 pub mod pairing;
+pub mod picture;
 pub mod pipeline;
 pub mod power;
 pub mod relaunch;
