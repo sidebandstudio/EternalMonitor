@@ -432,9 +432,10 @@ pub(crate) fn run_until_unblocked_on(
                 );
             }
             // Tell the GUI why; the first working capture clears it.
-            publisher.publish(|_| {
-                *publisher.shared.capture_block.lock() = Some(CaptureBlock::DriverNotResponding);
-            });
+            {
+                let mut current = publisher.shared.capture_block.lock();
+                publisher.publish(|_| *current = Some(CaptureBlock::DriverNotResponding));
+            }
             stalled += 1;
             if !wait(delay) {
                 return Ok(());
@@ -450,7 +451,7 @@ pub(crate) fn run_until_unblocked_on(
         // The first working frame clears the block (see
         // [`note_capture_resumed`]).
         let block = unavailable.block;
-        match publisher.publish(|_| note_capture_blocked(publisher.shared, block)) {
+        match note_capture_blocked(publisher, block) {
             // The attempt failed after the stream stopped or was replaced:
             // it says nothing about the next one.
             None => return Ok(()),
@@ -532,28 +533,36 @@ pub fn heartbeat_notice(
 }
 
 /// Records that Windows blocks capture with `block`, returning the block
-/// before. A refusal from this graphics card that begins now, after capture
+/// before, or None once the pipeline is over. A refusal from this graphics card that begins now, after capture
 /// worked or another block, starts its own wait for the iPad's notice, so a
 /// refusal that came back between two heartbeats never inherits an earlier
 /// one's.
-pub fn note_capture_blocked(shared: &SharedControl, block: CaptureBlock) -> Option<CaptureBlock> {
-    let mut current = shared.capture_block.lock();
-    let before = current.replace(block);
-    if before != Some(block) {
-        *shared.gpu_refused_since.lock() =
-            (block == CaptureBlock::UnsupportedOnThisGpu).then(Instant::now);
-    }
-    before
+pub(crate) fn note_capture_blocked(
+    publisher: Publisher,
+    block: CaptureBlock,
+) -> Option<Option<CaptureBlock>> {
+    let mut current = publisher.shared.capture_block.lock();
+    let mut gpu_refused_since = publisher.shared.gpu_refused_since.lock();
+    publisher.publish(|_| {
+        let before = current.replace(block);
+        if before != Some(block) {
+            *gpu_refused_since = (block == CaptureBlock::UnsupportedOnThisGpu).then(Instant::now);
+        }
+        before
+    })
 }
 
 /// Clears the blocked state once frames flow again.
 pub(crate) fn note_capture_resumed(publisher: Publisher) {
     let shared = publisher.shared;
-    let resumed = publisher.publish(|_| {
-        let resumed = shared.capture_block.lock().take();
-        *shared.gpu_refused_since.lock() = None;
-        resumed
-    });
+    let resumed = {
+        let mut current = shared.capture_block.lock();
+        let mut gpu_refused_since = shared.gpu_refused_since.lock();
+        publisher.publish(|_| {
+            *gpu_refused_since = None;
+            current.take()
+        })
+    };
     if let Some(Some(block)) = resumed {
         info!(block = ?block, "Screen capture resumed");
     }
@@ -724,20 +733,20 @@ mod tests {
             )
         };
         let long_ago = || Some(Instant::now() - Duration::from_secs(3));
-        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_NONE, "a refusal that just began");
         // The same refusal, retried 3 s on: its start stays.
         *shared.gpu_refused_since.lock() = long_ago();
-        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_UNSUPPORTED_GPU);
         // Capture works, then is refused again, with no heartbeat between.
         note_capture_resumed(Publisher::live(&shared));
-        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_NONE, "a fresh refusal waits again");
         // Another block in between restarts it too.
         *shared.gpu_refused_since.lock() = long_ago();
-        note_capture_blocked(&shared, CaptureBlock::DisplayChanging);
-        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::DisplayChanging);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_NONE);
         // Through the capture stage's own retries: worked, then refused.
         *shared.gpu_refused_since.lock() = long_ago();
@@ -1581,7 +1590,7 @@ mod tests {
         fails_late();
         assert_eq!(*shared.capture_block.lock(), None);
 
-        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        note_capture_blocked(Publisher::live(&shared), CaptureBlock::UnsupportedOnThisGpu);
         let refused_since = *shared.gpu_refused_since.lock();
         fails_late();
         note_capture_resumed(retired);

@@ -501,10 +501,9 @@ pub async fn start_sender(
     // that came back shows its address. Resolved before locking: the stats
     // lock is shared with every pipeline thread.
     let shown = crate::gui::shown_address(bind_ip, listen_port);
+    let target_addr = shared.target_addr.lock().to_string();
     PIPELINE_STATS.lock().set_listen_addr(shown);
-    PIPELINE_STATS
-        .lock()
-        .set_target_addr(shared.target_addr.lock().to_string());
+    PIPELINE_STATS.lock().set_target_addr(target_addr);
 
     let input = if shared.tablet_mode {
         shared.input.begin_tablet()
@@ -1166,13 +1165,12 @@ async fn send_repairs(
         }
     }
     if sent > 0 {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.transport_retransmits += sent;
-        debug!(
-            seq = nack.frame_seq,
-            retransmits = stats.transport_retransmits,
-            "NACK fragments resent"
-        );
+        let retransmits = {
+            let mut stats = PIPELINE_STATS.lock();
+            stats.transport_retransmits += sent;
+            stats.transport_retransmits
+        };
+        debug!(seq = nack.frame_seq, retransmits, "NACK fragments resent");
     }
 }
 
@@ -2217,20 +2215,23 @@ mod tests {
             "a cable counts as answered"
         );
         let (side, total_bytes) = (256u16, 256usize * 256 * 4);
-        shared.pointer.set_shape(PointerImage {
+        let live = crate::supervisor::Publisher::live(&shared);
+        let image = PointerImage {
             source_type: 2,
             flags: 0,
             width: side,
             height: side,
             hot: (0, 0),
             bytes: (0..total_bytes).map(|i| i as u8).collect(),
-        });
-        shared.pointer.set_position(Position {
+        };
+        shared.pointer.set_shape(live, image);
+        let position = Position {
             visible: true,
             x: 10,
             y: 10,
             host_time_us: 0,
-        });
+        };
+        shared.pointer.set_position(live, position);
         let chunk_count = total_bytes.div_ceil(eternal_wire::v2::control::POINTER_CHUNK_MAX);
         assert!(chunk_count > 64, "{chunk_count} chunks");
 

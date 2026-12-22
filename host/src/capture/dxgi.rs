@@ -152,7 +152,7 @@ pub fn run_capture_loop(
     let requested_target = shared.capture_target.lock().clone();
     // Reconcile once before the idle wait so a stuck second screen is cleaned
     // up without waiting for an iPad to connect.
-    if reconcile_virtual_display(&requested_target, &shared, generation).is_none() {
+    if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
     loop {
@@ -195,7 +195,7 @@ fn run_active_capture_loop(
     // Turn the virtual display on/off to match the request before enumerating, so the
     // managed virtual output only exists while we're capturing it (and only while an iPad
     // is connected).
-    let Some(target) = reconcile_virtual_display(requested_target, &shared, generation) else {
+    let Some(target) = reconcile_virtual_display(requested_target, publisher) else {
         return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
@@ -345,9 +345,7 @@ fn run_active_capture_loop(
     );
     if second_screen {
         // The size the second screen is at, for the app; a resize updates it.
-        publisher.publish(|_| {
-            super::note_vdd_size(&shared, &chosen.device_name, (frame_width, frame_height));
-        });
+        super::note_vdd_size(publisher, &chosen.device_name, (frame_width, frame_height));
     }
     if frame_width == 0 || frame_height == 0 {
         return Err(format!(
@@ -421,19 +419,20 @@ fn run_active_capture_loop(
     let withheld = second_screen && driver == crate::vdd_settings::DriverCursor::Unknown;
     let place_of = |cursor: &CursorState| pointer_place(second_screen, driver, cursor.size());
     let mut place;
-    publisher.publish(|_| {
-        shared.pointer.set_withheld(withheld);
-        // The feed outlives this capture: a position from the output
-        // captured before (the mirror a second screen starts from) would be
-        // drawn on this one until Desktop Duplication reports its own,
-        // which it does once the pointer is on this output.
-        shared.pointer.set_position(super::pointer::Position {
+    shared.pointer.set_withheld(publisher, withheld);
+    // The feed outlives this capture: a position from the output captured
+    // before (the mirror a second screen starts from) would be drawn on this
+    // one until Desktop Duplication reports its own, which it does once the
+    // pointer is on this output.
+    shared.pointer.set_position(
+        publisher,
+        super::pointer::Position {
             visible: false,
             x: 0,
             y: 0,
             host_time_us: crate::clock::host_now_us(),
-        });
-    });
+        },
+    );
 
     loop {
         if !shared.running.load(Ordering::SeqCst)
@@ -638,7 +637,7 @@ fn run_active_capture_loop(
                         cursor.hot,
                         &cursor.shape,
                     ) {
-                        publisher.publish(|_| shared.pointer.set_shape(image));
+                        shared.pointer.set_shape(publisher, image);
                     }
                 }
                 if frame_info.LastMouseUpdateTime != 0 || new_shape {
@@ -654,7 +653,7 @@ fn run_active_capture_loop(
                         y: cursor_y,
                         host_time_us: crate::clock::host_now_us(),
                     };
-                    publisher.publish(|_| shared.pointer.set_position(position));
+                    shared.pointer.set_position(publisher, position);
                 }
 
                 // --- Get dirty rect count ---
@@ -754,9 +753,7 @@ fn run_active_capture_loop(
                         picture.resized();
                         start_picture.duplicated(Instant::now());
                         if second_screen {
-                            publisher.publish(|_| {
-                                super::note_vdd_size(&shared, &chosen.device_name, upright);
-                            });
+                            super::note_vdd_size(publisher, &chosen.device_name, upright);
                         }
                         staging_texture = unsafe {
                             let mut tex = None;
@@ -1055,9 +1052,7 @@ fn run_active_capture_loop(
                             }
                             // Tell the GUI why while the retries continue.
                             if let Some(block) = CaptureBlock::from_hresult(last_code.0) {
-                                publisher.publish(|_| {
-                                    super::recovery::note_capture_blocked(&shared, block);
-                                });
+                                super::recovery::note_capture_blocked(publisher, block);
                             }
                             // The output may be gone: look at the whole layout.
                             let allowed = keepalive_allowed(picture.real(), second_screen);
@@ -1115,9 +1110,7 @@ fn run_active_capture_loop(
                     start_picture.duplicated(Instant::now());
                     if second_screen {
                         // The size the app shows; nothing else is done.
-                        publisher.publish(|_| {
-                            super::note_vdd_size(&shared, &chosen.device_name, (new_w, new_h));
-                        });
+                        super::note_vdd_size(publisher, &chosen.device_name, (new_w, new_h));
                     }
                     staging_texture = unsafe {
                         let mut tex = None;
@@ -1327,7 +1320,7 @@ fn target_moved(
         if same.unwrap_or(true) {
             return false;
         }
-        publisher.publish(|_| super::second_screen::note_detached(publisher.shared));
+        super::second_screen::note_detached(publisher);
     }
     let shared = publisher.shared;
     let (shared, target, chosen) = (shared.clone(), target.clone(), chosen.clone());
@@ -1409,7 +1402,8 @@ fn publish_capture_geometry(output: &IDXGIOutput1, publisher: Publisher) {
             width: (r.right - r.left).max(1) as u32,
             height: (r.bottom - r.top).max(1) as u32,
         };
-        publisher.publish(|_| *publisher.shared.capture_geometry.lock() = Some(geometry));
+        let mut current = publisher.shared.capture_geometry.lock();
+        publisher.publish(|_| *current = Some(geometry));
     }
 }
 

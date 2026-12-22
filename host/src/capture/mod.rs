@@ -977,9 +977,11 @@ fn note_frame(publisher: Publisher, (width, height): (u32, u32)) -> bool {
 /// changed in Windows' display settings is left as it is and not saved;
 /// the next settle uses the choice saved in the app.
 #[cfg(any(windows, test))]
-fn note_vdd_size(shared: &SharedControl, display: &str, size: (u32, u32)) {
+fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
+    let shared = publisher.shared;
     if shared.vdd_output.lock().as_deref() == Some(display) {
-        shared.vdd_live.lock().size = Some(size);
+        let mut live = shared.vdd_live.lock();
+        publisher.publish(|_| live.size = Some(size));
     }
 }
 
@@ -1243,13 +1245,12 @@ pub(crate) fn client_connected(shared: &SharedControl) -> bool {
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn reconcile_virtual_display(
     target: &CaptureTarget,
-    shared: &SharedControl,
-    generation: u64,
+    publisher: Publisher,
 ) -> Option<CaptureTarget> {
-    if !capture_is_current(shared, generation) {
+    let shared = publisher.shared;
+    if !capture_is_current(shared, publisher.generation) {
         return None;
     }
-    let publisher = Publisher::new(shared, generation);
     match target {
         CaptureTarget::VirtualExtended => {
             // A restart must not erase a second screen that already failed
@@ -1286,28 +1287,20 @@ pub(crate) fn reconcile_virtual_display(
                 {
                     let proof_output = (output.adapter_id, output.device_name.clone());
                     // Listing the outputs can outlast this pipeline.
-                    publisher.publish(|_| {
-                        second_screen::start_proving_on(
-                            shared,
-                            generation,
-                            Instant::now(),
-                            Some(proof_output),
-                        );
-                        // Kept from before: the connected iPad's modes and
-                        // choice are checked against it (see `reuse_vdd`).
-                        second_screen::note_kept_met(shared);
-                    })?;
+                    second_screen::start_proving_kept(publisher, proof_output)?;
                     return Some(CaptureTarget::Output(output.device_name));
                 }
             }
             // The transport's next tick starts the display beside this mirror.
             // A viewer that arrived meanwhile may already have claimed it.
-            publisher.publish(|_| {
+            {
                 let mut status = shared.vdd_status.lock();
-                if *status != VddStatus::Attaching {
-                    *status = VddStatus::WaitingForClient;
-                }
-            })?;
+                publisher.publish(|_| {
+                    if *status != VddStatus::Attaching {
+                        *status = VddStatus::WaitingForClient;
+                    }
+                })?;
+            }
             if !connected {
                 info!(
                     "Extended display selected but no iPad has connected yet — leaving the \
@@ -1321,7 +1314,10 @@ pub(crate) fn reconcile_virtual_display(
         }
         other => {
             // Any non-virtual target: ensure the virtual display is off.
-            publisher.publish(|_| *shared.vdd_status.lock() = VddStatus::Inactive)?;
+            {
+                let mut status = shared.vdd_status.lock();
+                publisher.publish(|_| *status = VddStatus::Inactive)?;
+            }
             second_screen::request_release(shared);
             Some(other.clone())
         }
@@ -1647,9 +1643,8 @@ fn wait_while_blocked_on(
         }
         if at >= next_look {
             next_look = at + DISPLAY_LOOK;
-            if *shared.capture_block.lock() == Some(recovery::CaptureBlock::NoDisplay)
-                && display_back()
-            {
+            let block = *shared.capture_block.lock();
+            if block == Some(recovery::CaptureBlock::NoDisplay) && display_back() {
                 return true;
             }
         }
@@ -1732,7 +1727,26 @@ mod tests {
 
     use parking_lot::Mutex;
 
-    use crate::control::SharedControl;
+    use crate::control::{CaptureTarget, SharedControl};
+    use crate::stats::PipelineStats;
+    use crate::supervisor::Publisher;
+
+    /// [`super::reconcile_virtual_display`] as the running pipeline
+    /// `generation` calls it.
+    pub(crate) fn reconcile_virtual_display(
+        target: &CaptureTarget,
+        shared: &SharedControl,
+        generation: u64,
+    ) -> Option<CaptureTarget> {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        let publisher = Publisher {
+            shared,
+            generation,
+            stats: &Mutex::new(stats),
+        };
+        super::reconcile_virtual_display(target, publisher)
+    }
 
     /// Log lines `run` writes on this thread.
     fn logged(run: impl FnOnce()) -> String {
@@ -2256,12 +2270,13 @@ mod tests {
     fn the_app_shows_the_size_duplication_starts_at() {
         let shared = streaming_second_screen();
         shared.vdd_live.lock().size = Some((2266, 1488));
-        super::note_vdd_size(&shared, "virtual", (1510, 992));
+        let live = Publisher::live(&shared);
+        super::note_vdd_size(live, "virtual", (1510, 992));
         assert_eq!(
             super::vdd_resolution_menu(&shared).unwrap().current,
             (1510, 992)
         );
-        super::note_vdd_size(&shared, "other", (800, 600));
+        super::note_vdd_size(live, "other", (800, 600));
         assert_eq!(
             super::vdd_resolution_menu(&shared).unwrap().current,
             (1510, 992)
@@ -2547,7 +2562,6 @@ mod tests {
     }
 
     use super::*;
-    use crate::control::CaptureTarget;
     use std::cell::Cell;
 
     /// The LUIDs of the hybrid laptop of the 0.3.4 beta report.

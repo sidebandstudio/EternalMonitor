@@ -40,6 +40,8 @@ use tracing::warn;
 
 use crate::control::{CaptureTarget, SharedControl, VddStatus};
 use crate::gpu_preference::AdapterId;
+#[cfg(any(windows, test, debug_assertions))]
+use crate::supervisor::Publisher;
 use crate::vdd::TaskFailure;
 pub(crate) use memory::PANEL_LOST;
 
@@ -1301,8 +1303,10 @@ pub fn note_attached(shared: &SharedControl, device_name: String) {
 
 /// The managed display was seen off the desktop: one that comes back, even
 /// under the same name, proves itself again.
-pub fn note_detached(shared: &SharedControl) {
-    shared.second_screen.lock().proven = None;
+#[cfg(any(windows, test))]
+pub(crate) fn note_detached(publisher: Publisher) {
+    let mut state = publisher.shared.second_screen.lock();
+    publisher.publish(|_| state.proven = None);
 }
 
 /// A listing of the outputs (see [`super::listing`]): a second screen whose
@@ -1362,18 +1366,32 @@ fn note_attached_if_selected(shared: &SharedControl, device_name: String) -> boo
 /// generation after the switch starts the [`PROVE_TIMEOUT`] deadline; a
 /// later one inherits it, and any capture failure, until an image arrives.
 pub fn start_proving(shared: &SharedControl, generation: u64, now: Instant) {
-    start_proving_on(shared, generation, now, None);
+    start_proving_on(&mut shared.second_screen.lock(), generation, now, None);
+}
+
+/// [`start_proving`] for a capture that met the second screen kept from
+/// before on `output`: the connected iPad's modes and choice are checked
+/// against it too (see [`note_kept_met`]). None once its pipeline is over.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn start_proving_kept(publisher: Publisher, output: ProofOutput) -> Option<()> {
+    let shared = publisher.shared;
+    let kept = shared.vdd_output.lock().is_some();
+    let status = shared.vdd_status.lock();
+    let mut state = shared.second_screen.lock();
+    publisher.publish(|_| {
+        start_proving_on(
+            &mut state,
+            publisher.generation,
+            Instant::now(),
+            Some(output),
+        );
+        state.kept_met |= kept && *status == VddStatus::Active;
+    })
 }
 
 /// [`start_proving`] for the second screen on `output`. The generation that
 /// proved that output is not asked again.
-pub(crate) fn start_proving_on(
-    shared: &SharedControl,
-    generation: u64,
-    now: Instant,
-    output: Option<ProofOutput>,
-) {
-    let mut state = shared.second_screen.lock();
+fn start_proving_on(state: &mut State, generation: u64, now: Instant, output: Option<ProofOutput>) {
     if state.proving.is_none() {
         let proven = output.as_ref().is_some_and(|output| {
             state
@@ -3135,9 +3153,9 @@ impl Driver for WindowsDriver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture::reconcile_virtual_display;
     use crate::capture::tests::{
         connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
+        reconcile_virtual_display,
     };
     use crate::transport::link::LinkId;
     use std::cell::{Cell, RefCell};
@@ -4655,19 +4673,37 @@ mod tests {
         let shared = second_screen_selected();
         let (display, dir, generation) = proven_fake_second_screen(&shared, "stopped-listing");
         display.move_virtual_display(true);
-        std::thread::scope(|scope| {
-            // The listing waits for this lock.
-            let listing = shared.vdd_worker.fake.lock();
-            let capture = scope.spawn(|| {
-                reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation)
-            });
-            std::thread::sleep(Duration::from_millis(100));
-            shared.running.store(false, Ordering::SeqCst);
-            drop(listing);
-            assert_eq!(capture.join().unwrap(), None);
-        });
+        let running = shared.running.clone();
+        display.while_listing(move || running.store(false, Ordering::SeqCst));
+        assert_eq!(
+            reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation),
+            None
+        );
+        assert!(!shared.running.load(Ordering::SeqCst), "never listed");
         assert!(!proving(&shared));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Stop marks the stats before it turns `running` off, so a capture may
+    /// still get past its first check. The second screen's status is then no
+    /// longer its to write.
+    #[test]
+    fn a_stopped_capture_leaves_the_second_screens_status() {
+        for (target, status) in [
+            (CaptureTarget::VirtualExtended, VddStatus::Inactive),
+            (CaptureTarget::PrimaryAuto, VddStatus::WaitingForClient),
+        ] {
+            let shared = second_screen_selected();
+            *shared.vdd_status.lock() = status;
+            let stopped = Publisher::live(&shared);
+            stopped.stats.lock().mark_pipeline_stopped();
+            assert_eq!(
+                crate::capture::reconcile_virtual_display(&target, stopped),
+                None,
+                "{target:?}"
+            );
+            assert_eq!(*shared.vdd_status.lock(), status, "{target:?}");
+        }
     }
 
     /// Review r3 of #205: the virtual display left the desktop and came back
@@ -4696,7 +4732,7 @@ mod tests {
         // Capture's check of the duplicated output sees it off the desktop.
         let shared = second_screen_selected();
         let (_display, dir, generation) = proven_fake_second_screen(&shared, "detached-capture");
-        note_detached(&shared);
+        note_detached(Publisher::live(&shared));
         assert_eq!(
             reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation),
             Some(CaptureTarget::Output("virtual".into()))
@@ -6056,7 +6092,7 @@ mod tests {
             attach(&shared, &driver, ATTACH_TIMEOUT);
             shared.second_screen.lock().attaching = false;
             // Windows changes the size while streaming.
-            crate::capture::note_vdd_size(&shared, "virtual", (800, 600));
+            crate::capture::note_vdd_size(Publisher::live(&shared), "virtual", (800, 600));
             assert!(!settle_queued(&shared), "{saved:?}");
             // The same iPad back within the grace.
             disconnect(&shared);
@@ -6121,7 +6157,7 @@ mod tests {
         let streaming = stream_state(&shared);
         let calls = driver.calls().len();
         driver.size.set(Some((1920, 1080)));
-        crate::capture::note_vdd_size(&shared, "virtual", (1920, 1080));
+        crate::capture::note_vdd_size(Publisher::live(&shared), "virtual", (1920, 1080));
         assert_eq!(shared.vdd_resolutions.lock().choices.chosen(1), None);
         assert!(!settle_queued(&shared));
         assert_eq!(driver.calls().len(), calls, "left alone");
@@ -6136,7 +6172,7 @@ mod tests {
 
         // At 800x600, outside the list: shown, not offered.
         driver.size.set(Some((800, 600)));
-        crate::capture::note_vdd_size(&shared, "virtual", (800, 600));
+        crate::capture::note_vdd_size(Publisher::live(&shared), "virtual", (800, 600));
         let calls = driver.calls().len();
         crate::capture::click_vdd_resolution(&shared, (800, 600));
         assert!(!settle_queued(&shared));
@@ -6609,7 +6645,7 @@ mod tests {
         attach(shared, driver, ATTACH_TIMEOUT);
         shared.second_screen.lock().attaching = false;
         moved_on(shared);
-        start_proving_on(shared, 1, driver.now(), None);
+        start_proving(shared, 1, driver.now());
     }
 
     /// The transport's tick while the worker lists the displays: the proof
@@ -7017,7 +7053,7 @@ mod tests {
         shared.second_screen.lock().attaching = false;
         moved_on(&shared);
         driver.size.set(Some((800, 600)));
-        crate::capture::note_vdd_size(&shared, "virtual", (800, 600));
+        crate::capture::note_vdd_size(Publisher::live(&shared), "virtual", (800, 600));
         disconnect(&shared);
         connect_ipad(&shared, 2, (1668, 2388));
         note_connected(&shared, driver.now());
@@ -7094,7 +7130,7 @@ mod tests {
         shared.second_screen.lock().attaching = false;
         moved_on(&shared);
         // A capture restart on it began a proof; no picture seen yet.
-        start_proving_on(&shared, 1, driver.now(), None);
+        start_proving(&shared, 1, driver.now());
         disconnect(&shared);
         connect_ipad(&shared, 2, (1668, 2388));
         note_connected(&shared, driver.now());

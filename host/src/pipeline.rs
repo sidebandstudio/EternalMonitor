@@ -37,8 +37,7 @@ pub async fn run_pipeline_supervised(
         #[cfg(any(windows, test, debug_assertions))]
         capture::reconcile_virtual_display(
             &crate::control::CaptureTarget::PrimaryAuto,
-            &shared,
-            generation,
+            crate::supervisor::Publisher::new(&shared, generation),
         );
         info!(generation, "Graphics tablet ready (no video or audio)");
     } else {

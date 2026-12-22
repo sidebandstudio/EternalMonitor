@@ -60,13 +60,16 @@ impl<'a> Publisher<'a> {
     }
 
     /// Runs `write` while the pipeline runs; None, and nothing written, once
-    /// it is over. The window and every stage wait on this lock, so `write`
-    /// makes no driver call and logs nothing. It never locks the session,
-    /// which is locked before the stats.
+    /// it is over. The stats lock is always the last one taken: whoever holds
+    /// it locks nothing else, makes no driver call and does not log, as the
+    /// window and every stage wait on it. So lock what `write` changes before
+    /// calling this.
     pub(crate) fn publish<R>(&self, write: impl FnOnce(&mut PipelineStats) -> R) -> Option<R> {
         let mut stats = self.stats.lock();
-        let live =
-            self.shared.running.load(Ordering::SeqCst) && generation_is_current(self.generation);
+        // Stop and Restart mark the stats before they turn `running` off.
+        let live = stats.pipeline_running
+            && self.shared.running.load(Ordering::SeqCst)
+            && generation_is_current(self.generation);
         live.then(|| write(&mut stats))
     }
 }
@@ -100,11 +103,11 @@ impl<'a> Publisher<'a> {
 #[cfg(test)]
 pub(crate) static ENCODE_LOOP_TEST: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-fn advance_generation() -> u64 {
-    // Every write of a pipeline checks the generation under this lock (see
-    // `Publisher`).
-    let _stats = PIPELINE_STATS.lock();
-    CURRENT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+/// The next pipeline's generation. Every write of a pipeline checks its own
+/// under the stats lock (see [`Publisher`]).
+fn advance_generation(stats: &parking_lot::Mutex<PipelineStats>, current: &AtomicU64) -> u64 {
+    let _stats = stats.lock();
+    current.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,7 +514,7 @@ pub fn run(
     }
 
     shared.tablet_mode = shared.tablet_requested.load(Ordering::SeqCst);
-    let mut generation = advance_generation();
+    let mut generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
     let mut machine = Machine::new(generation);
     let mut pipeline = None;
     if crate::startup::port::check(listen_port) {
@@ -593,11 +596,12 @@ pub fn run(
                     settle(&machine, &shared, &mut standby, listen_port);
                     continue;
                 }
+                let target_addr = shared.target_addr.lock().to_string();
                 crate::audio::restart_stats(&PIPELINE_STATS, |stats| {
-                    stats.set_target_addr(shared.target_addr.lock().to_string());
+                    stats.set_target_addr(target_addr);
                     stats.set_bitrate(shared.abr_current_bps.load(Ordering::SeqCst));
                 });
-                generation = advance_generation();
+                generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
                 machine.note_started(generation);
                 settle(&machine, &shared, &mut standby, listen_port);
                 healthy_since = Instant::now();
@@ -956,11 +960,12 @@ fn spawn_generation(
         shared.hb_encode_frame_ms.store(now_ms, Ordering::Relaxed);
     }
     {
+        let target_addr = shared.target_addr.lock().to_string();
         let mut stats = PIPELINE_STATS.lock();
         stats.mark_pipeline_started();
         stats.stream_status = Some(StreamStatus::Running);
         stats.set_bitrate(shared.abr_current_bps.load(Ordering::SeqCst));
-        stats.set_target_addr(shared.target_addr.lock().to_string());
+        stats.set_target_addr(target_addr);
     }
     let reporter = HealthReporter {
         tx: sup_tx,
@@ -1115,10 +1120,102 @@ mod tests {
         assert!(codec(live, "live"));
         assert!(!codec(live.replaced(), "replaced"));
         assert_eq!(live.stats.lock().codec_name, "live");
+        // Stop marks the stats, and turns `running` off a little later.
+        live.stats.lock().mark_pipeline_stopped();
+        assert!(!codec(live, "marked stopped"));
+        live.stats.lock().mark_pipeline_started();
         // Stopped, and no other pipeline started yet.
         shared.running.store(false, Ordering::SeqCst);
         assert!(!codec(live, "stopped"));
         assert_eq!(live.stats.lock().codec_name, "live");
+    }
+
+    /// Runs `call` on another thread while `held` is locked, long enough for
+    /// it to wait on that, then does `meanwhile` and unlocks.
+    fn while_locked<G, R: Send>(
+        held: G,
+        call: impl FnOnce() -> R + Send,
+        meanwhile: impl FnOnce(),
+    ) -> R {
+        std::thread::scope(|scope| {
+            let (starts, started) = mpsc::channel();
+            let caller = scope.spawn(move || {
+                starts.send(()).unwrap();
+                call()
+            });
+            started.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            meanwhile();
+            drop(held);
+            caller.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_write_that_waited_for_the_stats_checks_its_pipeline_after_the_wait() {
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let written = while_locked(
+            live.stats.lock(),
+            || live.publish(|_| ()),
+            || shared.running.store(false, Ordering::SeqCst),
+        );
+        assert_eq!(written, None);
+    }
+
+    #[test]
+    fn the_next_generation_waits_for_a_write_under_way() {
+        let stats = parking_lot::Mutex::new(PipelineStats::default());
+        let current = AtomicU64::new(7);
+        let next = while_locked(
+            stats.lock(),
+            || advance_generation(&stats, &current),
+            || assert_eq!(current.load(Ordering::SeqCst), 7),
+        );
+        assert_eq!(next, 8);
+    }
+
+    /// The window and every stage wait on the stats lock, so a pipeline that
+    /// waits for another lock must not hold it meanwhile.
+    #[test]
+    fn a_pipeline_locks_the_stats_last() {
+        use crate::capture::{reconcile_virtual_display, recovery, second_screen};
+        use crate::control::CaptureTarget;
+
+        let shared = SharedControl::new(0, 8_000_000);
+        let live = Publisher::live(&shared);
+        let free = |what: &'static str| {
+            move || assert!(live.stats.try_lock().is_some(), "waits for {what}")
+        };
+        let block = recovery::CaptureBlock::SecureDesktop;
+        while_locked(
+            shared.capture_block.lock(),
+            || recovery::note_capture_blocked(live, block),
+            free("the capture block"),
+        );
+        while_locked(
+            shared.gpu_refused_since.lock(),
+            || recovery::note_capture_resumed(live),
+            free("the refusal's start"),
+        );
+        while_locked(
+            shared.vdd_status.lock(),
+            || reconcile_virtual_display(&CaptureTarget::PrimaryAuto, live),
+            free("the second screen's status"),
+        );
+        while_locked(
+            shared.second_screen.lock(),
+            || second_screen::note_detached(live),
+            free("the second screen"),
+        );
+        while_locked(
+            shared.wake_adapter.lock(),
+            || {
+                let gpu = GpuInfo::software_fallback();
+                crate::encoder::note_encoder_opened(live, "libx264", &gpu, true)
+            },
+            free("the card to wake"),
+        );
     }
 
     #[test]

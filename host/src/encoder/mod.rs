@@ -2214,15 +2214,17 @@ fn note_open_failure(
     let card = vendor
         .filter(|vendor| !failures.lock().vendors.contains(vendor))
         .filter(|vendor| vendors_present().is_some_and(|present| present.contains(vendor)));
-    let news = publisher.publish(|stats| {
+    let news = {
         let mut failures = failures.lock();
-        if failures.resets != resets {
-            return false;
-        }
-        let news = failures.failed(encoder_name, size, card);
-        stats.driver_update_vendors.clone_from(&failures.vendors);
-        news
-    });
+        publisher.publish(|stats| {
+            if failures.resets != resets {
+                return false;
+            }
+            let news = failures.failed(encoder_name, size, card);
+            stats.driver_update_vendors.clone_from(&failures.vendors);
+            news
+        })
+    };
     if let (Some(true), Some(vendor)) = (news, card) {
         warn!(
             %vendor,
@@ -2947,10 +2949,8 @@ fn note_encoder_starting(
     overridden: bool,
     detection_stalled: bool,
 ) {
+    let failures = LAUNCH_FAILURES.lock();
     publisher.publish(|stats| {
-        if !stats.pipeline_running {
-            return;
-        }
         stats.set_codec_name(codec_display_name);
         stats.encoder_override = if overridden {
             encoder_name.to_string()
@@ -2964,7 +2964,6 @@ fn note_encoder_starting(
         stats.gpu_detection_stalled = detection_stalled;
         // A driver note stays while the failure that gave it is remembered,
         // as that encoder is not tried again to give it anew.
-        let failures = LAUNCH_FAILURES.lock();
         if !failures.any("_nvenc") {
             stats.nvidia_driver_notice = None;
         }
@@ -2989,11 +2988,12 @@ pub(crate) fn note_encoder_opened(
     } else {
         eternal_wire::v2::control::CODEC_H264
     };
+    let mut wake_adapter = shared.wake_adapter.lock();
     let accepted = publisher.publish(|stats| {
         if !stats.note_encoder_opened(encoder_name) {
             return false;
         }
-        *shared.wake_adapter.lock() = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
+        *wake_adapter = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
         shared.active_codec.store(codec, Ordering::SeqCst);
         stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));

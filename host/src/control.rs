@@ -496,16 +496,17 @@ mod tests {
                 !shared.client_draws_pointer(),
                 "not before it holds the image"
             );
-            shared
-                .pointer
-                .set_shape(crate::capture::pointer::PointerImage {
+            shared.pointer.set_shape(
+                crate::supervisor::Publisher::live(&shared),
+                crate::capture::pointer::PointerImage {
                     source_type: 2,
                     flags: 0,
                     width: 1,
                     height: 1,
                     hot: (0, 0),
                     bytes: vec![nonce as u8; 4],
-                });
+                },
+            );
             let current = shared.pointer.latest().0.unwrap().id;
             shared.note_pointer_report(current + 1);
             assert!(!shared.client_draws_pointer(), "another image");
