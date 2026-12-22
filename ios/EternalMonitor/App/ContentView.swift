@@ -58,8 +58,8 @@ private struct CableNotice: View {
                     .frame(minHeight: 50)
                     .background(Capsule().fill(Theme.surfaceRaised))
                     .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
-                    // Below the stream's numbers, which reach the middle in very large text.
-                    .padding(.top, textSize.isAccessibilitySize ? 100 : 20)
+                    // Below the handle, and below the stream's numbers, which reach the middle in very large text.
+                    .padding(.top, textSize.isAccessibilitySize ? 100 : 60)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
                     .onAppear { AccessibilityNotification.Announcement(L("Now using the cable")).post() }
                     .accessibilityIdentifier("cable.notice")
