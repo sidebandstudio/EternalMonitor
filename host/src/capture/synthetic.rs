@@ -23,7 +23,7 @@ use tracing::info;
 use super::pointer::{convert_shape, PointerImage, Position, SHAPE_COLOR};
 use super::{frame_budget_for, heartbeat, keepalive_due, FrameSlot, RawFrame, IDLE_KEEPALIVE};
 use crate::control::SharedControl;
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 
 const DEFAULT_WIDTH: u32 = 1280;
 const DEFAULT_HEIGHT: u32 = 720;
@@ -96,11 +96,14 @@ pub fn run_capture_loop(
     let mut resumed = false;
 
     info!(width, height, "Synthetic capture source active");
-    *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
-        left: 0,
-        top: 0,
-        width,
-        height,
+    let publisher = Publisher::new(&shared, generation);
+    publisher.publish(|_| {
+        *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        });
     });
 
     // Absolute deadlines preserve the requested source rate. The macOS timer
@@ -162,8 +165,9 @@ pub fn run_capture_loop(
         };
 
         if let Some(data) = data {
-            PIPELINE_STATS.lock().record_capture(width, height);
-            heartbeat(&shared.hb_capture_frame_ms);
+            if !super::note_frame(publisher, (width, height)) {
+                continue;
+            }
 
             slot.publish(RawFrame {
                 frame_number: *frame_number,
@@ -174,7 +178,7 @@ pub fn run_capture_loop(
                 cached,
             });
             if !std::mem::replace(&mut resumed, true) {
-                super::recovery::note_capture_resumed(&shared);
+                super::recovery::note_capture_resumed(publisher);
             }
             #[cfg(debug_assertions)]
             if std::mem::take(&mut proving) {

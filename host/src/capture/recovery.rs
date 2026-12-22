@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use crate::control::SharedControl;
+use crate::supervisor::Publisher;
 
 /// Why the desktop cannot be captured right now. The values are stable so the
 /// GUI can tell the user what to do; each one is a Windows state, not a crash.
@@ -375,18 +376,18 @@ impl BlockedRetry {
 /// numbers become the stream's sequence, and a retry keeps the transport's
 /// stream epoch: an attempt that started again at 1 sent sequence 1 after
 /// 200, and the iPad dropped every frame until the count passed 200 again.
-pub fn run_until_unblocked(
-    shared: &SharedControl,
+pub(crate) fn run_until_unblocked(
+    publisher: Publisher,
     capture: impl FnMut(&mut u64) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
     wait: impl FnMut(Duration) -> bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_until_unblocked_on(shared, capture, wait, Instant::now)
+    run_until_unblocked_on(publisher, capture, wait, Instant::now)
 }
 
 /// [`run_until_unblocked`] on the clock `clock`, which times the
 /// [`REOPEN_SPACING`].
 pub(crate) fn run_until_unblocked_on(
-    shared: &SharedControl,
+    publisher: Publisher,
     mut capture: impl FnMut(&mut u64) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
     mut wait: impl FnMut(Duration) -> bool,
     mut clock: impl FnMut() -> Instant,
@@ -431,7 +432,9 @@ pub(crate) fn run_until_unblocked_on(
                 );
             }
             // Tell the GUI why; the first working capture clears it.
-            *shared.capture_block.lock() = Some(CaptureBlock::DriverNotResponding);
+            publisher.publish(|_| {
+                *publisher.shared.capture_block.lock() = Some(CaptureBlock::DriverNotResponding);
+            });
             stalled += 1;
             if !wait(delay) {
                 return Ok(());
@@ -446,13 +449,18 @@ pub(crate) fn run_until_unblocked_on(
         };
         // The first working frame clears the block (see
         // [`note_capture_resumed`]).
-        if note_capture_blocked(shared, unavailable.block).is_none() {
-            retry.resumed();
+        let block = unavailable.block;
+        match publisher.publish(|_| note_capture_blocked(publisher.shared, block)) {
+            // The attempt failed after the stream stopped or was replaced:
+            // it says nothing about the next one.
+            None => return Ok(()),
+            Some(None) => retry.resumed(),
+            Some(Some(_)) => {}
         }
-        let (delay, changed) = retry.blocked(unavailable.block);
+        let (delay, changed) = retry.blocked(block);
         if changed {
             warn!(
-                block = ?unavailable.block,
+                ?block,
                 detail = %unavailable.detail,
                 "Windows is not letting EternalMonitor capture the screen — retrying until it does"
             );
@@ -539,10 +547,14 @@ pub fn note_capture_blocked(shared: &SharedControl, block: CaptureBlock) -> Opti
 }
 
 /// Clears the blocked state once frames flow again.
-pub fn note_capture_resumed(shared: &SharedControl) {
-    let resumed = shared.capture_block.lock().take();
-    *shared.gpu_refused_since.lock() = None;
-    if let Some(block) = resumed {
+pub(crate) fn note_capture_resumed(publisher: Publisher) {
+    let shared = publisher.shared;
+    let resumed = publisher.publish(|_| {
+        let resumed = shared.capture_block.lock().take();
+        *shared.gpu_refused_since.lock() = None;
+        resumed
+    });
+    if let Some(Some(block)) = resumed {
         info!(block = ?block, "Screen capture resumed");
     }
 }
@@ -719,7 +731,7 @@ mod tests {
         note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_UNSUPPORTED_GPU);
         // Capture works, then is refused again, with no heartbeat between.
-        note_capture_resumed(&shared);
+        note_capture_resumed(Publisher::live(&shared));
         note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
         assert_eq!(notice(&shared), NOTICE_NONE, "a fresh refusal waits again");
         // Another block in between restarts it too.
@@ -729,10 +741,10 @@ mod tests {
         assert_eq!(notice(&shared), NOTICE_NONE);
         // Through the capture stage's own retries: worked, then refused.
         *shared.gpu_refused_since.lock() = long_ago();
-        note_capture_resumed(&shared);
+        note_capture_resumed(Publisher::live(&shared));
         let mut attempts = 0;
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 attempts += 1;
                 if attempts == 1 {
@@ -821,7 +833,7 @@ mod tests {
         // Each attempt makes the device call through the real runner: the
         // first hangs and times out, later ones are refused until it returns.
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 let call = stuck.take();
                 let result = run_in(
@@ -878,12 +890,12 @@ mod tests {
             *shared.capture_block.lock(),
             Some(CaptureBlock::DriverNotResponding)
         );
-        note_capture_resumed(&shared);
+        note_capture_resumed(Publisher::live(&shared));
         assert!(shared.capture_block.lock().is_none());
         // A real failure still goes straight to the supervisor's budget.
         let mut attempts = 0;
         let failed = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 attempts += 1;
                 Err("DuplicateOutput failed".into())
@@ -1039,7 +1051,7 @@ mod tests {
         let mut attempts = 0;
         let mut blocks = Vec::new();
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 attempts += 1;
                 if attempts <= 7 {
@@ -1061,7 +1073,7 @@ mod tests {
         assert_eq!(blocks, [Some(CaptureBlock::DisplayChanging); 7]);
         // Other Windows errors still reach the supervisor.
         let failed = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 Err(windows::core::Error::from_hresult(windows::core::HRESULT(
                     0x887A_0005_u32 as i32,
@@ -1173,7 +1185,7 @@ mod tests {
         crate::logging::prepare_log_capture();
         let result = tracing::subscriber::with_default(subscriber, || {
             run_until_unblocked(
-                &shared,
+                Publisher::live(&shared),
                 |_| {
                     if *waited.borrow() < lid_closed_for {
                         let block = CaptureBlock::opening(OpenStep::OnlyOutput, not_found).unwrap();
@@ -1182,7 +1194,7 @@ mod tests {
                             detail: "EnumOutputs: 0x887a0002".into(),
                         }));
                     }
-                    note_capture_resumed(&shared);
+                    note_capture_resumed(Publisher::live(&shared));
                     Ok(())
                 },
                 |delay| {
@@ -1318,14 +1330,14 @@ mod tests {
         let attempts = RefCell::new(0);
         let waits = RefCell::new(Vec::new());
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 *attempts.borrow_mut() += 1;
                 match *attempts.borrow() {
                     1..=3 => Err(blocked(CaptureBlock::SecureDesktop)),
                     _ => {
                         // Frames flow again.
-                        note_capture_resumed(&shared);
+                        note_capture_resumed(Publisher::live(&shared));
                         Ok(())
                     }
                 }
@@ -1384,7 +1396,7 @@ mod tests {
         let attempts = RefCell::new(0);
         let sent = RefCell::new(Vec::new());
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |frame_number| {
                 *attempts.borrow_mut() += 1;
                 // 200 frames, then Windows withholds the desktop past the
@@ -1420,11 +1432,15 @@ mod tests {
     #[test]
     fn real_errors_still_reach_the_supervisor_and_stop_ends_the_wait() {
         let shared = SharedControl::new(0, 1);
-        let result = run_until_unblocked(&shared, |_| Err("device removed".into()), |_| true);
+        let result = run_until_unblocked(
+            Publisher::live(&shared),
+            |_| Err("device removed".into()),
+            |_| true,
+        );
         assert_eq!(result.unwrap_err().to_string(), "device removed");
 
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| Err(blocked(CaptureBlock::UnsupportedOnThisGpu)),
             |_| false,
         );
@@ -1439,7 +1455,7 @@ mod tests {
         let attempts = RefCell::new(0);
         let waits = RefCell::new(Vec::new());
         let result = run_until_unblocked(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 *attempts.borrow_mut() += 1;
                 let attempt = *attempts.borrow();
@@ -1449,7 +1465,7 @@ mod tests {
                 // Three blocked attempts, then the user unlocks and capture
                 // works until the next lock.
                 if attempt % 3 == 0 {
-                    note_capture_resumed(&shared);
+                    note_capture_resumed(Publisher::live(&shared));
                 }
                 Err(blocked(CaptureBlock::SecureDesktop))
             },
@@ -1482,7 +1498,7 @@ mod tests {
         let mut attempt = 0;
         let mut waits = Vec::new();
         let result = run_until_unblocked_on(
-            &shared,
+            Publisher::live(&shared),
             |_| {
                 elapsed.set(elapsed.get() + steps[attempt]);
                 attempt += 1;
@@ -1538,5 +1554,43 @@ mod tests {
         let (d, changed) = retry.blocked(CaptureBlock::SecureDesktop);
         assert!(changed);
         assert_eq!(ms(d), 500);
+    }
+
+    /// A capture call that hung past Stop, or past a restart, comes back
+    /// with an error or a picture. Neither is about the stream that runs
+    /// now: its window would say the PC is locked while it streams, or lose
+    /// the note while it is locked.
+    #[test]
+    fn a_retired_capture_leaves_the_live_streams_block_alone() {
+        let shared = SharedControl::new(0, 1);
+        let live = Publisher::live(&shared);
+        let retired = live.replaced();
+        let fails_late = || {
+            let mut waits = 0;
+            let result = run_until_unblocked(
+                retired,
+                |_| Err(blocked(CaptureBlock::SecureDesktop)),
+                |_| {
+                    waits += 1;
+                    false
+                },
+            );
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(waits, 0, "a retired capture tried again");
+        };
+        fails_late();
+        assert_eq!(*shared.capture_block.lock(), None);
+
+        note_capture_blocked(&shared, CaptureBlock::UnsupportedOnThisGpu);
+        let refused_since = *shared.gpu_refused_since.lock();
+        fails_late();
+        note_capture_resumed(retired);
+        assert_eq!(
+            *shared.capture_block.lock(),
+            Some(CaptureBlock::UnsupportedOnThisGpu)
+        );
+        assert_eq!(*shared.gpu_refused_since.lock(), refused_since);
+        note_capture_resumed(live);
+        assert_eq!(*shared.capture_block.lock(), None);
     }
 }

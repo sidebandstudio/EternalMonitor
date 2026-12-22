@@ -17,6 +17,7 @@ use tracing::{error, info};
 use crate::control::SharedControl;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::control::{CaptureTarget, VddStatus};
+use crate::supervisor::Publisher;
 #[cfg(windows)]
 use crate::vdd_device::DeviceState;
 
@@ -960,6 +961,17 @@ pub struct VddLive {
     pub size: Option<(u32, u32)>,
 }
 
+/// A frame of `size` goes to the encoder. False once the pipeline is over:
+/// reading it back can wait on the driver until then, and its size is not
+/// the next stream's.
+fn note_frame(publisher: Publisher, (width, height): (u32, u32)) -> bool {
+    let noted = publisher.publish(|stats| {
+        stats.record_capture(width, height);
+        heartbeat(&publisher.shared.hb_capture_frame_ms);
+    });
+    noted.is_some()
+}
+
 /// The second screen `display` is at `size`, as capture saw it when its
 /// duplication started or after a resize: the size the app shows. A size
 /// changed in Windows' display settings is left as it is and not saved;
@@ -1237,6 +1249,7 @@ pub(crate) fn reconcile_virtual_display(
     if !capture_is_current(shared, generation) {
         return None;
     }
+    let publisher = Publisher::new(shared, generation);
     match target {
         CaptureTarget::VirtualExtended => {
             // A restart must not erase a second screen that already failed
@@ -1272,26 +1285,29 @@ pub(crate) fn reconcile_virtual_display(
                     && (connected || shared.second_screen.lock().keep_without_viewer())
                 {
                     let proof_output = (output.adapter_id, output.device_name.clone());
-                    second_screen::start_proving_on(
-                        shared,
-                        generation,
-                        Instant::now(),
-                        Some(proof_output),
-                    );
-                    // Kept from before: the connected iPad's modes and
-                    // choice are checked against it (see `reuse_vdd`).
-                    second_screen::note_kept_met(shared);
+                    // Listing the outputs can outlast this pipeline.
+                    publisher.publish(|_| {
+                        second_screen::start_proving_on(
+                            shared,
+                            generation,
+                            Instant::now(),
+                            Some(proof_output),
+                        );
+                        // Kept from before: the connected iPad's modes and
+                        // choice are checked against it (see `reuse_vdd`).
+                        second_screen::note_kept_met(shared);
+                    })?;
                     return Some(CaptureTarget::Output(output.device_name));
                 }
             }
             // The transport's next tick starts the display beside this mirror.
             // A viewer that arrived meanwhile may already have claimed it.
-            {
+            publisher.publish(|_| {
                 let mut status = shared.vdd_status.lock();
                 if *status != VddStatus::Attaching {
                     *status = VddStatus::WaitingForClient;
                 }
-            }
+            })?;
             if !connected {
                 info!(
                     "Extended display selected but no iPad has connected yet — leaving the \
@@ -1305,7 +1321,7 @@ pub(crate) fn reconcile_virtual_display(
         }
         other => {
             // Any non-virtual target: ensure the virtual display is off.
-            *shared.vdd_status.lock() = VddStatus::Inactive;
+            publisher.publish(|_| *shared.vdd_status.lock() = VddStatus::Inactive)?;
             second_screen::request_release(shared);
             Some(other.clone())
         }
@@ -1504,7 +1520,7 @@ pub fn run_capture_stage(
     }
     let guard = CloseOnExit(slot.handle());
     let result = recovery::run_until_unblocked(
-        &shared,
+        Publisher::new(&shared, generation),
         |frame_number| {
             hold_for_tablet(&shared, generation);
             let result = run_platform_loop(&guard.0, shared.clone(), generation, frame_number);
@@ -3026,6 +3042,27 @@ mod tests {
         ));
         assert_eq!(elapsed.get(), Duration::from_millis(600));
         assert_eq!(looks.get(), 0);
+    }
+
+    /// Reading a frame back can hang in the driver past Stop or a restart.
+    /// The next stream shows its own frame rate and size, and its watchdog
+    /// hears only its own frames.
+    #[test]
+    fn a_retired_captures_late_frame_is_not_counted_for_the_live_stream() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let shared = SharedControl::new(0, 1);
+        let live = Publisher::live(&shared);
+        assert!(note_frame(live, (1920, 1080)));
+        shared.hb_capture_frame_ms.store(7, Relaxed);
+        assert!(!note_frame(live.replaced(), (1080, 1920)));
+        {
+            let stats = live.stats.lock();
+            assert_eq!(stats.capture_frame_count, 1);
+            assert_eq!(stats.capture_resolution, (1920, 1080));
+        }
+        assert_eq!(shared.hb_capture_frame_ms.load(Relaxed), 7);
+        assert!(note_frame(live, (1920, 1080)));
+        assert_ne!(shared.hb_capture_frame_ms.load(Relaxed), 7);
     }
 
     #[test]

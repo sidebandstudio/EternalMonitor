@@ -4648,6 +4648,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Stop came while capture listed the displays. It starts no proof: the
+    /// next stream's second screen would take over its deadline.
+    #[test]
+    fn a_capture_stopped_while_listing_the_displays_starts_no_proof() {
+        let shared = second_screen_selected();
+        let (display, dir, generation) = proven_fake_second_screen(&shared, "stopped-listing");
+        display.move_virtual_display(true);
+        std::thread::scope(|scope| {
+            // The listing waits for this lock.
+            let listing = shared.vdd_worker.fake.lock();
+            let capture = scope.spawn(|| {
+                reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation)
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            shared.running.store(false, Ordering::SeqCst);
+            drop(listing);
+            assert_eq!(capture.join().unwrap(), None);
+        });
+        assert!(!proving(&shared));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Review r3 of #205: the virtual display left the desktop and came back
     /// within one generation, without a new attachment from the worker. Seen
     /// gone by the reconciliation, or by capture's check of its output, it

@@ -2594,8 +2594,9 @@ mod tests {
         // back on the desktop.
         let mut attempts = 0;
         let mut while_blocked = Vec::new();
+        let publisher = crate::supervisor::Publisher::live(&shared);
         let result = run_until_unblocked(
-            &shared,
+            publisher,
             |_| {
                 attempts += 1;
                 if attempts < 3 {
@@ -2615,7 +2616,7 @@ mod tests {
         );
         assert!(result.is_ok());
         assert_eq!(while_blocked, [NOTICE_PC_LOCKED, NOTICE_PC_LOCKED]);
-        note_capture_resumed(&shared);
+        note_capture_resumed(publisher);
         assert_eq!(notices(), [NOTICE_NONE]);
     }
 
