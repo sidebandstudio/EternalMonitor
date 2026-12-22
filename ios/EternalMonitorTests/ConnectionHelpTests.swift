@@ -15,6 +15,15 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertEqual(ManualAddress("studio.local:", port: "9888"), .ready(host: "studio.local", port: 9888))
     }
 
+    func testOnlyAPasteIsSplitBeforeConnect() {
+        XCTAssertTrue(AddressEntry.isPaste("127.0.0.1:9878", over: ""))
+        XCTAssertTrue(AddressEntry.isPaste("127.0.0.1:9878", over: "192.168.1.2"))
+        // Two quick characters can arrive in one change. The port still follows the colon.
+        XCTAssertFalse(AddressEntry.isPaste("127.0.0.1:", over: "127.0.0"))
+        XCTAssertFalse(AddressEntry.isPaste("127.0.0.1:98", over: "127.0.0.1"))
+        XCTAssertFalse(AddressEntry.isPaste("1", over: ""))
+    }
+
     func testPairingCodeWithSpacesStillGetsTheSpecificExplanation() {
         for input in ["390 756", "390756", " 390\u{202f}756 "] {
             guard case let .ready(host, _) = ManualAddress(input, port: "9876") else {
