@@ -233,10 +233,11 @@ final class ControlPanelTests: UITestCase {
     func testTheKeyboardWorksThePanel() {
         let app = launch("second")
         app.openControls()
-        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow
+        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow, left = XCUIKeyboardKey.leftArrow
         // First Second screen, then Sound, then Upright. On a narrow screen
-        // the modes are one under the other, and the tiles in twos.
-        for key in app.frame.width < 520 ? [down, down, down, down, down] : [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
+        // the modes are one under the other and the tiles in twos, both
+        // as near to the last mode.
+        for key in app.frame.width < 520 ? [down, down, down, down, left, down] : [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
         // XCTest's Return and Escape never arrive in the simulator.
         app.typeKey(.space, modifierFlags: [])
         wait(app.buttons["display.turn"], "label == %@", "Sideways")
