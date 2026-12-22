@@ -745,10 +745,12 @@ impl Source {
                 let socket =
                     tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(address))
                         .await
-                        .map_err(|_| {
-                            io::Error::new(io::ErrorKind::TimedOut, "direct USB connect timeout")
-                        })?
-                        // Nobody listens: the test has its cable out.
+                        .unwrap_or_else(|_| {
+                            let error = "direct USB connect timeout";
+                            Err(io::Error::new(io::ErrorKind::TimedOut, error))
+                        })
+                        // Nobody listens: the test has its cable out. Windows
+                        // takes the two seconds to say so.
                         .inspect_err(|_| {
                             if let Some(cable) = cables.0.lock().get_mut(DIRECT) {
                                 cable.pulled_out();
