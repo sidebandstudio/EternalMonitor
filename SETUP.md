@@ -319,10 +319,10 @@ Windows Firewall, USB, Second screen and app compatibility in one place.
 USB is optional when you're using Wi-Fi. A check that couldn't finish
 doesn't prove anything is broken. Use **Check again** after making a change.
 
-Use **Fix it** only when offered for a blocking rule. **Get help** includes
-a short summary that you can review before sending. If **Check for a fix**
-appears, it looks for a Beta related to the issue. Opening the Beta page
-doesn't install anything or change your update channel.
+**Fix it** beside a finding repairs it and tells you what it changed.
+**Get help** includes a short summary that you can review before sending.
+If **Check for a fix** appears, it looks for a Beta related to the issue.
+Opening the Beta page doesn't install anything or change your update channel.
 
 On iPad, you can paste an address with a port into the address field.
 If the port conflicts with a port you entered, choose which one to use.
