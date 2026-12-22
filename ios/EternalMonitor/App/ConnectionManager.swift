@@ -1596,15 +1596,20 @@ final class ConnectionManager: ObservableObject {
                 return
             }
             self.record(.info, "connection", "It is the saved PC: connecting there")
-            // An automatic try stays one at the new address.
-            let expected = self.attemptPC
-            self.disconnect(.pcMoved)
-            self.pendingMove = Move(from: (host, port), name: name, token: token)
-            self.pendingPC = expected
-            self.explicitPairingToken = token
-            self.startAttempt(.udp(host: moved.host, port: moved.port))
-            self.pendingPC = nil
+            self.moveAttempt(Move(from: (host, port), name: name, token: token), to: moved.host, moved.port, end: .pcMoved)
         }
+    }
+
+    /// Ends the attempt with `end` and starts one at the PC's other address.
+    /// An automatic try stays one there.
+    private func moveAttempt(_ move: Move, to host: String, _ port: UInt16, end: AttemptEnd) {
+        let expected = attemptPC
+        disconnect(end)
+        pendingMove = move
+        pendingPC = expected
+        explicitPairingToken = move.token
+        startAttempt(.udp(host: host, port: port))
+        pendingPC = nil
     }
 
     /// The PC that accepted a moved attempt is the saved one: it has the
@@ -1737,10 +1742,8 @@ final class ConnectionManager: ObservableObject {
                 guard current() else { return }
                 guard same else { continue }
                 done("moved")
-                self.disconnect(.noVideoPath)
-                self.pendingMove = Move(from: (host, port), name: name, token: token, noVideo: true)
-                self.explicitPairingToken = token
-                self.startAttempt(.udp(host: target.host, port: target.port))
+                self.moveAttempt(Move(from: (host, port), name: name, token: token, noVideo: true),
+                                 to: target.host, target.port, end: .noVideoPath)
                 return
             }
             done("none")
@@ -1919,7 +1922,8 @@ final class ConnectionManager: ObservableObject {
     func automaticReconnectChanged() {
         guard !autoReconnectEnabled else { return refreshPCRecovery() }
         let cycling = reconnectCycleID != nil
-        let failure = reconnectFailure
+        // The cycle takes in an attempt's problem only once its wait is over.
+        let failure = ConnectionProblem.kept(reconnectFailure, after: problem)
         let returning = attemptPC != nil
         endReconnectCycle()
         endPCReturn()

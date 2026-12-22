@@ -168,6 +168,22 @@ final class GoodbyeTests: XCTestCase {
         }
     }
 
+    /// An attempt that just failed for a reason the user can fix keeps its
+    /// card, with the way to fix it.
+    func testTurningOffReconnectKeepsTheLatestProblem() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        defer { manager.cancel() }
+        manager.timing.reconnectBackoffSeconds = { _ in 30 }
+        host.sendBye(.hostShuttingDown)
+        try await until("reconnecting") { manager.reconnectAttempt == 1 && manager.state == .disconnected }
+        manager.problem = .localNetworkBlocked
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        manager.automaticReconnectChanged()
+        XCTAssertEqual(manager.problem, .localNetworkBlocked)
+        XCTAssertEqual(manager.connectionHelp, .localNetwork)
+    }
+
     /// It changes nothing about a stream, or a connection the user started.
     func testTurningOffReconnectKeepsTheSession() async throws {
         let host = FakeUDPHost()
