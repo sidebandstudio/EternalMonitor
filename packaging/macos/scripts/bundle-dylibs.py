@@ -9,7 +9,7 @@ run time), is copied into APP/Contents/Frameworks
 under the name it is linked by. Each copy gets the install name
 @rpath/<name> and an @loader_path run path, every reference to it becomes
 @rpath/<name>, and the executable gets @executable_path/../Frameworks. The
-copies are no longer validly signed afterwards; build-app.sh signs them.
+copies are no longer validly signed afterwards; sign-app.sh signs them.
 
 LICENCE_LIST gets one line per bundled library: its name, the Homebrew
 formula and version it came from, and the licence Homebrew records for that
@@ -125,7 +125,7 @@ def main():
         if not is_executable:
             args += ["-id", f"@rpath/{os.path.basename(path)}"]
         # This invalidates the copy's existing signature (install_name_tool
-        # warns); build-app.sh signs every file again. Removing the old
+        # warns); sign-app.sh signs every file again. Removing the old
         # signature first instead leaves __LINKEDIT in a shape
         # install_name_tool refuses.
         result = subprocess.run(["install_name_tool", *args, path], capture_output=True, text=True)

@@ -5,7 +5,7 @@
 // password never appears in any process's arguments or environment
 // (`security unlock-keychain -p` would put it in argv). Trailing newlines are
 // dropped, as `$(cat file)` did. --status prints "locked" or "unlocked" for
-// the calling security session. build-app.sh builds this into target/macos/tools/.
+// the calling security session. sign-app.sh builds this into target/macos/tools/.
 #include <Security/Security.h>
 #include <fcntl.h>
 #include <stdio.h>

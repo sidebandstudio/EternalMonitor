@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs inside the GUI session (through gui-run.sh, from build-app.sh): unlocks
+# Runs inside the GUI session (through gui-run.sh, from sign-app.sh): unlocks
 # the dev keychain without its password in any argv or environment, signs the
 # app's dylibs and then the app, verifies, and locks the keychain again however
 # this script ends.
