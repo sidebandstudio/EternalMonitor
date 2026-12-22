@@ -188,6 +188,7 @@ struct HelpSheet: View {
                 .font(.app(17, .medium, relativeTo: .body))
                 .foregroundStyle(Theme.text)
                 .padding(.horizontal, 19)
+                .padding(.vertical, 8)
                 .frame(minHeight: 52)
                 .background(shape.fill(chosen ? Color(hex: 0x1D1F12) : Theme.surfaceRaised))
                 .overlay(shape.strokeBorder(chosen ? Theme.accent : Color(hex: 0x34343B), lineWidth: 1))

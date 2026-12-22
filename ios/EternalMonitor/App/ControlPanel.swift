@@ -292,6 +292,7 @@ struct ControlPanel: View, Equatable {
             .font(.app(16, .medium, relativeTo: .callout))
             .foregroundStyle(color)
             .padding(.horizontal, 17)
+            .padding(.vertical, 8)
             .frame(minHeight: 46)
     }
 
