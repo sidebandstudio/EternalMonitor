@@ -2,7 +2,7 @@
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
 use super::super::ScreenMode;
-use crate::i18n::{self, tr};
+use crate::i18n::{self, tr, trf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
@@ -109,6 +109,16 @@ impl TraySnapshot {
         }
     }
 
+    /// What a screen reader says for a button. The chosen mode is lit.
+    pub fn button_name(&self, button: Button) -> String {
+        let caption = button.caption();
+        if button.mode() == Some(self.mode) {
+            trf("{name} (chosen)", &[("name", caption)])
+        } else {
+            caption.to_owned()
+        }
+    }
+
     pub fn title(&self) -> &str {
         label(match self.now {
             _ if self.live() && !self.device.trim().is_empty() => return &self.device,
@@ -174,10 +184,13 @@ impl TraySnapshot {
     }
 }
 
-/// A click on the icon while the window is open closes it: the click itself
-/// arrives right after, and must not open it again.
-pub(super) fn reopens(since_closed: Option<std::time::Duration>) -> bool {
-    since_closed.is_none_or(|since| since > std::time::Duration::from_millis(300))
+/// A click on the icon while the window is open closes it as the mouse button
+/// goes down. The click itself arrives when the button is let go, and must
+/// not open it again: soon after, or after a while if the button went down
+/// `on_the_icon`.
+pub(super) fn reopens(since_closed: Option<std::time::Duration>, on_the_icon: bool) -> bool {
+    let click = std::time::Duration::from_millis(if on_the_icon { 5000 } else { 300 });
+    since_closed.is_none_or(|since| since > click)
 }
 
 /// Work-area bounds in physical pixels `(left, top, right, bottom)`.
@@ -320,9 +333,25 @@ mod tests {
 
     #[test]
     fn a_click_on_the_icon_closes_an_open_window() {
-        assert!(reopens(None));
-        assert!(!reopens(Some(Duration::from_millis(120))));
-        assert!(reopens(Some(Duration::from_millis(500))));
+        let after = |ms| Some(Duration::from_millis(ms));
+        assert!(reopens(None, false));
+        assert!(!reopens(after(120), false));
+        assert!(reopens(after(500), false));
+        // The mouse button was held on it for a moment.
+        assert!(!reopens(after(2000), true));
+        assert!(reopens(after(6000), true));
+    }
+
+    #[test]
+    fn the_chosen_mode_is_told_by_its_button() {
+        let view = snapshot(Now::Connected(true));
+        let names = Button::ALL.map(|button| view.button_name(button));
+        assert_eq!(
+            names.iter().filter(|name| name.contains("chosen")).count(),
+            1
+        );
+        assert_eq!(view.button_name(Button::Second), "Second screen (chosen)");
+        assert_eq!(view.button_name(Button::Open), "Open");
     }
 
     fn icon(left: i32, top: i32, width: i32, height: i32) -> Bounds {

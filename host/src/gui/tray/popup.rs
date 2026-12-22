@@ -33,6 +33,8 @@ thread_local! {
     static WAKE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
     static ACTIVE: RefCell<Option<Rc<Panel>>> = const { RefCell::new(None) };
     static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// It closed because the mouse button went down on its icon.
+    static ON_ICON: Cell<bool> = const { Cell::new(false) };
 }
 
 // Never keep a thread-local borrow across a call into Windows. Creating,
@@ -69,12 +71,16 @@ pub(super) fn is_open() -> bool {
 }
 
 pub(super) fn close() {
-    CLOSED.set(Some(Instant::now()));
+    closed();
     if let Some(panel) = current() {
         unsafe {
             let _ = DestroyWindow(panel.hwnd);
         }
     }
+}
+
+fn closed() {
+    CLOSED.set(Some(Instant::now()));
 }
 
 pub(super) fn update(view: TraySnapshot) {
@@ -92,6 +98,10 @@ pub(super) fn update(view: TraySnapshot) {
         }
         for button in Button::ALL {
             if let Ok(child) = GetDlgItem(panel.hwnd, button.id()) {
+                let name = view.button_name(button);
+                if old.button_name(button) != name {
+                    let _ = SetWindowTextW(child, &HSTRING::from(name));
+                }
                 let _ = InvalidateRect(child, None, false);
             }
         }
@@ -104,6 +114,8 @@ const MARGIN: f32 = 12.0;
 const PAD: f32 = 15.0;
 const RISE: Duration = Duration::from_millis(160);
 const RISE_TIMER: usize = 1;
+/// Runs while Windows doesn't give the window the focus.
+const WATCH_TIMER: usize = 2;
 
 struct Panel {
     hwnd: HWND,
@@ -237,6 +249,39 @@ impl Panel {
         }
     }
 
+    /// The icon, with some room for one that Windows can't name the place of.
+    fn around_icon(&self) -> Bounds {
+        let room = self.px(16.0);
+        Bounds {
+            left: self.icon.left - room,
+            top: self.icon.top - room,
+            right: self.icon.right + room,
+            bottom: self.icon.bottom + room,
+        }
+    }
+
+    /// Without the focus, it closes when something else is clicked.
+    unsafe fn watch(&self, focused: bool, pressed: bool) {
+        if focused {
+            let _ = KillTimer(self.hwnd, WATCH_TIMER);
+            return;
+        }
+        let mut r = RECT::default();
+        if !pressed || GetWindowRect(self.hwnd, &mut r).is_err() {
+            return;
+        }
+        let on_it = cursor_in(Bounds {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        });
+        if !on_it {
+            ON_ICON.set(cursor_in(self.around_icon()));
+            close();
+        }
+    }
+
     unsafe fn navigate(&self, from: Button, forward: bool) {
         let n = Button::ALL.len();
         for i in 1..=n {
@@ -255,7 +300,7 @@ impl Panel {
 
     unsafe fn add_buttons(&self, instance: HINSTANCE) -> Result<()> {
         for button in Button::ALL {
-            let title = HSTRING::from(button.caption());
+            let title = HSTRING::from(self.view.borrow().button_name(button));
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("BUTTON"),
@@ -328,7 +373,7 @@ pub(super) unsafe fn system_menu(hwnd: HWND, location: WPARAM, view: &TraySnapsh
         Ok(choice)
     })();
     let _ = DestroyMenu(menu);
-    CLOSED.set(Some(Instant::now()));
+    closed();
     if let Some(action) = Button::from_id(result?).and_then(|b| view.action(b)) {
         queue(Event::Act(action));
     }
@@ -364,9 +409,28 @@ fn icon_at(point: POINT, icon: Option<RECT>) -> Bounds {
     }
 }
 
-/// The click that asks to open it has just closed it, or it is open.
-pub(super) fn just_closed() -> bool {
-    is_open() || !reopens(CLOSED.get().map(|at| at.elapsed()))
+/// The icon was clicked: whether that closes the window, or closed it as the
+/// mouse button went down, instead of opening it.
+pub(super) fn click_closes() -> bool {
+    let on_the_icon = ON_ICON.take();
+    if is_open() {
+        close();
+        return true;
+    }
+    !reopens(CLOSED.get().map(|at| at.elapsed()), on_the_icon)
+}
+
+/// Each mouse button: negative while it is down, and not 0 either if it was
+/// pressed since the last call.
+unsafe fn mouse_buttons() -> [i16; 3] {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|button| GetAsyncKeyState(button.0.into()))
+}
+
+unsafe fn cursor_in(place: Bounds) -> bool {
+    let mut at = POINT::default();
+    GetCursorPos(&mut at).is_ok()
+        && (place.left..place.right).contains(&at.x)
+        && (place.top..place.bottom).contains(&at.y)
 }
 
 pub(super) fn show(location: WPARAM, view: TraySnapshot) -> Result<()> {
@@ -454,9 +518,16 @@ pub(super) fn show(location: WPARAM, view: TraySnapshot) -> Result<()> {
             panel.arrange();
             icons::set_tray_tooltip(false);
             SetTimer(hwnd, RISE_TIMER, 10, None);
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            // A test doesn't put it on anyone's screen.
+            let _ = ShowWindow(hwnd, if cfg!(test) { SW_HIDE } else { SW_SHOW });
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(GetDlgItem(hwnd, Button::Open.id())?);
+            if GetForegroundWindow() != hwnd {
+                // It can't lose a focus it never had. The click that opened
+                // it doesn't count.
+                mouse_buttons();
+                SetTimer(hwnd, WATCH_TIMER, 30, None);
+            }
             Ok(())
         })();
         if result.is_err() {
@@ -568,7 +639,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             panel.rise(None);
             LRESULT(0)
         }
+        WM_TIMER if w.0 == WATCH_TIMER => {
+            let pressed = mouse_buttons().iter().any(|&state| state != 0);
+            panel.watch(GetForegroundWindow() == hwnd, pressed);
+            LRESULT(0)
+        }
         WM_ACTIVATE if w.0 as u16 == WA_INACTIVE as u16 => {
+            let down = mouse_buttons().iter().any(|&state| state < 0);
+            ON_ICON.set(down && cursor_in(panel.around_icon()));
             let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
             LRESULT(0)
         }
@@ -578,7 +656,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             LRESULT(0)
         }
         WM_NCDESTROY => {
-            CLOSED.set(Some(Instant::now()));
+            closed();
             ACTIVE.take();
             icons::set_tray_tooltip(true);
             DefWindowProcW(hwnd, msg, w, l)
@@ -731,6 +809,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn open(mode: ScreenMode) -> Rc<Panel> {
+        show(WPARAM(100 << 16 | 100), view(Now::Connected(true), mode)).expect("it opens");
+        current().expect("it is open")
+    }
+
+    /// What Windows has waiting for this thread's windows.
+    fn dispatch() {
+        let mut message = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_click_on_the_icon_closes_it() {
+        assert!(!click_closes(), "the first one opens it");
+        open(ScreenMode::Second);
+        assert!(click_closes());
+        assert!(!is_open());
+        // The rest of that click, then the next one.
+        assert!(click_closes());
+        let ago = |ms| Some(Instant::now() - Duration::from_millis(ms));
+        CLOSED.set(ago(1000));
+        assert!(!click_closes());
+        // The mouse button went down on the icon a second ago.
+        ON_ICON.set(true);
+        assert!(click_closes());
+        assert!(!click_closes(), "only that click");
+    }
+
+    #[test]
+    fn a_click_elsewhere_closes_it() {
+        let panel = open(ScreenMode::Second);
+        unsafe {
+            SendMessageW(
+                panel.hwnd,
+                WM_ACTIVATE,
+                WPARAM(WA_INACTIVE as usize),
+                LPARAM(0),
+            )
+        };
+        dispatch();
+        assert!(!is_open());
+
+        // Without the focus there is nothing to lose.
+        let panel = open(ScreenMode::Second);
+        unsafe {
+            panel.watch(false, false);
+            assert!(is_open());
+            panel.watch(false, true);
+        }
+        assert!(!is_open());
+    }
+
+    #[test]
+    fn the_chosen_mode_moves_to_the_name_of_its_button() {
+        let panel = open(ScreenMode::Second);
+        let name = |button: Button| unsafe {
+            let mut text = [0u16; 64];
+            let child = GetDlgItem(panel.hwnd, button.id()).expect("the button");
+            let length = GetWindowTextW(child, &mut text) as usize;
+            String::from_utf16_lossy(&text[..length])
+        };
+        assert_eq!(name(Button::Second), "Second screen (chosen)");
+        update(view(Now::Connected(true), ScreenMode::Mirror));
+        assert_eq!(name(Button::Second), "Second screen");
+        assert_eq!(name(Button::Mirror), "Mirror (chosen)");
+        close();
     }
 
     #[test]

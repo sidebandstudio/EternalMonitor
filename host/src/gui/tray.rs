@@ -5,6 +5,7 @@ mod menu;
 mod popup;
 
 use super::sign_in::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const ICON_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -49,8 +50,20 @@ fn sign_in_target(
     }
 }
 
-fn needs_hint(closed_to_tray: bool, icon_used: bool) -> bool {
-    closed_to_tray && !icon_used
+/// The note where the window went: once, at the first close to the tray while
+/// it can be shown, and never to a user who has found the icon before.
+fn offer_note(
+    closed_to_tray: &AtomicBool,
+    icon_used: &AtomicBool,
+    used_before: bool,
+    can_show: impl FnOnce() -> bool,
+    show: impl FnOnce(),
+) {
+    let closed = closed_to_tray.swap(false, Ordering::Relaxed);
+    if closed && !used_before && !icon_used.load(Ordering::Relaxed) && can_show() {
+        show();
+        icon_used.store(true, Ordering::Relaxed);
+    }
 }
 
 #[cfg(windows)]
@@ -153,7 +166,7 @@ mod imp {
     };
 
     use super::{
-        hides_on_close, menu::TraySnapshot, needs_hint, popup, sign_in_target, Command, IconStatus,
+        hides_on_close, menu::TraySnapshot, offer_note, popup, sign_in_target, Command, IconStatus,
         TrayCommand,
     };
     use crate::gui::{renderer, update_toast::imp as icons};
@@ -235,7 +248,7 @@ mod imp {
             let Some(hwnd) = self.0.filter(|_| icons::has_tray_icon()) else {
                 return;
             };
-            if popup::just_closed() {
+            if popup::click_closes() {
                 return;
             }
             if !popup::high_contrast() {
@@ -284,14 +297,14 @@ mod imp {
             })
         }
 
-        /// Once, at the first close to the tray, and never to a user who has
-        /// found the icon before.
+        /// See [`offer_note`].
         pub(in crate::gui) fn offer_hide_hint(&self, icon_used: bool, connected: bool) {
-            if needs_hint(CLOSED_TO_TRAY.swap(false, Ordering::Relaxed), icon_used)
-                && self.is_hidden()
-                && unsafe { SHQueryUserNotificationState() }
-                    .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
-            {
+            let can_show = || {
+                self.is_hidden()
+                    && unsafe { SHQueryUserNotificationState() }
+                        .is_ok_and(|state| state == QUNS_ACCEPTS_NOTIFICATIONS)
+            };
+            offer_note(&CLOSED_TO_TRAY, &ICON_USED, icon_used, can_show, || {
                 icons::show_tray_hint(
                     super::menu::label(tr("Still running")),
                     super::menu::label(if connected {
@@ -300,8 +313,7 @@ mod imp {
                         tr("Click the EternalMonitor icon next to the clock to come back.")
                     }),
                 );
-                self.used();
-            }
+            });
         }
 
         /// Whether the icon was used, or the note about it shown, since the
@@ -523,9 +535,21 @@ mod tests {
 
     #[test]
     fn only_a_close_to_the_tray_offers_the_note_and_only_once() {
-        assert!(needs_hint(true, false));
-        assert!(!needs_hint(false, false));
-        assert!(!needs_hint(true, true));
+        let (closed, used) = (AtomicBool::new(false), AtomicBool::new(false));
+        let mut settings = false;
+        let close_and_offer = |settings: bool, close: bool, can_show: bool| {
+            closed.store(close, Ordering::Relaxed);
+            let mut shown = false;
+            offer_note(&closed, &used, settings, || can_show, || shown = true);
+            shown
+        };
+        assert!(!close_and_offer(settings, false, true), "not closed");
+        assert!(!close_and_offer(settings, true, false), "in a game");
+        assert!(close_and_offer(settings, true, true));
+        assert!(!close_and_offer(settings, true, true), "once");
+        // Saved, and taken from the app: also after a new start.
+        settings |= used.swap(false, Ordering::Relaxed);
+        assert!(!close_and_offer(settings, true, true), "once");
     }
 
     #[test]
