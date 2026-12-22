@@ -238,7 +238,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *shared.vdd_resolutions.lock() = eternal_host::vdd_settings::ResolutionMemory::open(
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
-        shared.vdd_resolutions.lock().normal_text = persisted.new_ipads_normal_text;
+        // Every Mac app has started devices at Normal text.
+        shared.vdd_resolutions.lock().normal_text =
+            persisted.new_ipads_normal_text || cfg!(target_os = "macos");
         *shared.vdd_cursor.lock() = eternal_host::vdd_settings::CursorMemory::open(
             dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
         );

@@ -1,7 +1,9 @@
 //! `CGVirtualDisplay`, the private CoreGraphics API, made the way
 //! Chromium's `virtual_display_mac_util.mm` and the phase 0 probe make it:
-//! HiDPI on, modes at half the pixel size (points), `maxPixels` at the full
-//! size, and a vendor ID and serial of its own (macOS 14 needs both).
+//! HiDPI on, modes in points, `maxPixels` at the most pixels one of them is
+//! drawn with, and a vendor ID and serial of its own (macOS 14 needs both).
+//! Which of the modes a new display starts in is macOS' own choice, and it
+//! isn't always a Retina one, so the wanted one is set afterwards.
 //!
 //! Every class and selector is checked at runtime before use, so a macOS
 //! that drops or reshapes the API yields `DisplayError::Unavailable` and the
@@ -16,21 +18,30 @@ use std::time::{Duration, Instant};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{msg_send, sel};
-use objc2_core_foundation::CGSize;
-use objc2_core_graphics::{CGDisplayBounds, CGError, CGGetOnlineDisplayList};
+use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CGSize};
+use objc2_core_graphics::{
+    kCGDisplayShowDuplicateLowResolutionModes, CGBeginDisplayConfiguration,
+    CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
+    CGConfigureDisplayWithDisplayMode, CGConfigureOption, CGDisplayBounds,
+    CGDisplayCopyAllDisplayModes, CGDisplayCopyDisplayMode, CGDisplayMode, CGError,
+    CGGetOnlineDisplayList,
+};
 use objc2_foundation::{NSArray, NSString};
 
 use super::{
-    DisplayError, DisplaySpec, VirtualDisplay, VirtualDisplayManager, PRODUCT_ID, VENDOR_ID,
+    size_of, DisplayError, DisplaySpec, VirtualDisplay, VirtualDisplayManager, PRODUCT_ID,
+    VENDOR_ID,
 };
 use crate::arrangement::{NotMoved, Screen, Side};
-use crate::display_profile::{fallback_refresh, DisplayProfile};
+use crate::display_profile::fallback_refresh;
 use crate::input::mac::display::DisplayBounds;
 
 /// How long a new display may take to come online, and a released one to
 /// go away (the probe's limits).
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long macOS may take to show a display in a mode it was given.
+const MODE_TIMEOUT: Duration = Duration::from_secs(2);
 /// A display can be off macOS' list for a moment while the screens are
 /// rearranged. One gone this long was taken away.
 const BACK_BY: Duration = Duration::from_millis(500);
@@ -112,8 +123,8 @@ pub fn available() -> Result<(), DisplayError> {
 /// Displays owned by this process. They go away when it exits.
 pub struct CgVirtualDisplays {
     classes: Classes,
-    /// Each display's ID, object and name.
-    displays: Vec<(u32, Retained<AnyObject>, String)>,
+    /// Each display's ID and object.
+    displays: Vec<(u32, Retained<AnyObject>)>,
 }
 
 impl CgVirtualDisplays {
@@ -124,10 +135,15 @@ impl CgVirtualDisplays {
         })
     }
 
-    fn settings_for(&self, profile: DisplayProfile) -> Result<Retained<AnyObject>, DisplayError> {
-        let (width, height) = profile.points();
+    fn settings_for(&self, spec: &DisplaySpec) -> Result<Retained<AnyObject>, DisplayError> {
+        let profile = spec.profile;
+        let rates = || std::iter::once(profile.refresh_hz).chain(fallback_refresh(profile));
         let mut modes = Vec::new();
-        for refresh in std::iter::once(profile.refresh_hz).chain(fallback_refresh(profile)) {
+        for ((width, height), refresh) in spec
+            .sizes
+            .iter()
+            .flat_map(|size| rates().map(move |refresh| (*size, refresh)))
+        {
             // SAFETY: the class answers alloc, and the selector was checked.
             let mode: Option<Retained<AnyObject>> = unsafe {
                 let allocated: Allocated<AnyObject> = msg_send![self.classes.mode, alloc];
@@ -149,29 +165,20 @@ impl CgVirtualDisplays {
             let settings =
                 settings.ok_or_else(|| DisplayError::CreateFailed("no settings object".into()))?;
             let _: () = msg_send![&*settings, setModes: &*modes];
-            let _: () = msg_send![&*settings, setHiDPI: c_uint::from(profile.hidpi)];
+            let _: () = msg_send![&*settings, setHiDPI: c_uint::from(profile.hidpi && !spec.plain)];
             Ok(settings)
         }
     }
 
-    fn apply(&self, display: &AnyObject, profile: DisplayProfile) -> Result<(), DisplayError> {
-        let settings = self.settings_for(profile)?;
+    fn apply(&self, display: &AnyObject, spec: &DisplaySpec) -> Result<(), DisplayError> {
+        let settings = self.settings_for(spec)?;
         // SAFETY: a live CGVirtualDisplay; selector checked.
         let applied: bool = unsafe { msg_send![display, applySettings: &*settings] };
         if applied {
             Ok(())
         } else {
-            Err(DisplayError::ModeRejected(format!("{profile:?}")))
+            Err(DisplayError::ModeRejected(format!("{spec:?}")))
         }
-    }
-
-    fn take(&mut self, id: u32) -> Option<(Retained<AnyObject>, String)> {
-        let index = self
-            .displays
-            .iter()
-            .position(|(online, ..)| *online == id)?;
-        let (_, object, name) = self.displays.remove(index);
-        Some((object, name))
     }
 }
 
@@ -199,10 +206,92 @@ fn wait_until(timeout: Duration, condition: impl Fn() -> bool) -> bool {
     }
 }
 
+/// A mode macOS offers for a display.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Offered {
+    points: (u32, u32),
+    pixels_wide: u32,
+    hz: f64,
+}
+
+impl Offered {
+    fn of(mode: &CGDisplayMode) -> Self {
+        let mode = Some(mode);
+        Self {
+            points: (
+                CGDisplayMode::width(mode) as u32,
+                CGDisplayMode::height(mode) as u32,
+            ),
+            pixels_wide: CGDisplayMode::pixel_width(mode) as u32,
+            hz: CGDisplayMode::refresh_rate(mode),
+        }
+    }
+}
+
+/// Of the modes `offered`, the one with a desktop of `size`: drawn with
+/// `scale` pixels a point if there is one, and then the smoothest.
+fn best_mode(offered: &[Offered], size: (u32, u32), scale: u32) -> Option<usize> {
+    let sharp = |mode: &Offered| mode.pixels_wide == size.0 * scale;
+    offered
+        .iter()
+        .enumerate()
+        .filter(|(_, mode)| mode.points == size)
+        .max_by(|(_, a), (_, b)| (sharp(a), a.hz).partial_cmp(&(sharp(b), b.hz)).unwrap())
+        .map(|(at, _)| at)
+}
+
+/// Every mode of a display, those drawn with one pixel a point and those
+/// with two.
+fn modes_of(id: u32) -> Vec<CFRetained<CGDisplayMode>> {
+    // SAFETY: the key is CoreGraphics' own and the value a boolean, as it
+    // asks; it answers with an array of display modes.
+    unsafe {
+        let options = CFDictionary::<CFString, CFBoolean>::from_slices(
+            &[kCGDisplayShowDuplicateLowResolutionModes],
+            &[CFBoolean::new(true)],
+        );
+        CGDisplayCopyAllDisplayModes(id, Some(options.as_opaque()))
+            .map(|modes| CFRetained::cast_unchecked::<CFArray<CGDisplayMode>>(modes).to_vec())
+            .unwrap_or_default()
+    }
+}
+
+/// Gives the display this mode, for as long as the user is signed in.
+fn show_in(id: u32, mode: &CGDisplayMode) -> Result<(), CGError> {
+    let done = |error| match error {
+        CGError::Success => Ok(()),
+        error => Err(error),
+    };
+    let mut config = std::ptr::null_mut();
+    // SAFETY: `config` is what the first call gives, used on this thread
+    // only, and not after the call that ends it.
+    unsafe {
+        done(CGBeginDisplayConfiguration(&mut config))?;
+        if let Err(error) = done(CGConfigureDisplayWithDisplayMode(
+            config,
+            id,
+            Some(mode),
+            None,
+        )) {
+            CGCancelDisplayConfiguration(config);
+            return Err(error);
+        }
+        done(CGCompleteDisplayConfiguration(
+            config,
+            CGConfigureOption::ForSession,
+        ))
+    }
+}
+
 impl VirtualDisplayManager for CgVirtualDisplays {
     fn create(&mut self, spec: &DisplaySpec) -> Result<VirtualDisplay, DisplayError> {
         let profile = spec.profile;
         let millimetres = |pixels: u32| f64::from(pixels) / PIXELS_PER_INCH * 25.4;
+        let scale = |size| if spec.plain { 1 } else { profile.scale(size) };
+        let most = |side: fn((u32, u32)) -> u32| {
+            let pixels = spec.sizes.iter().map(|size| side(*size) * scale(*size));
+            pixels.max().unwrap_or(0)
+        };
         // SAFETY: every selector was checked in `Classes::load`; argument
         // types follow Chromium's declarations (NSString, unsigned int,
         // CGSize, dispatch_queue_t).
@@ -213,8 +302,8 @@ impl VirtualDisplayManager for CgVirtualDisplays {
             let queue = dispatch_get_global_queue(QOS_USER_INITIATED, 0);
             let _: () = msg_send![&*descriptor, setQueue: queue];
             let _: () = msg_send![&*descriptor, setName: &*NSString::from_str(&spec.name)];
-            let _: () = msg_send![&*descriptor, setMaxPixelsWide: profile.width_px as c_uint];
-            let _: () = msg_send![&*descriptor, setMaxPixelsHigh: profile.height_px as c_uint];
+            let _: () = msg_send![&*descriptor, setMaxPixelsWide: most(|size| size.0) as c_uint];
+            let _: () = msg_send![&*descriptor, setMaxPixelsHigh: most(|size| size.1) as c_uint];
             let _: () = msg_send![
                 &*descriptor,
                 setSizeInMillimeters: CGSize {
@@ -233,16 +322,18 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         // SAFETY: a live CGVirtualDisplay; selector checked.
         let id: u32 = unsafe { msg_send![&*display, displayID] };
         // Dropping `display` on any failure below removes it again.
-        self.apply(&display, profile)?;
+        self.apply(&display, spec)?;
         if !wait_until(ONLINE_TIMEOUT, || online(id)) {
             return Err(DisplayError::NotOnline(id));
         }
-        self.displays.push((id, display, spec.name.clone()));
+        self.displays.push((id, display));
         tracing::info!(
             id,
             name = %spec.name,
             serial = spec.serial,
             ?profile,
+            sizes = ?spec.sizes,
+            plain = spec.plain,
             "Virtual display created"
         );
         Ok(VirtualDisplay {
@@ -256,33 +347,44 @@ impl VirtualDisplayManager for CgVirtualDisplays {
     fn change_mode(
         &mut self,
         display: &VirtualDisplay,
-        profile: DisplayProfile,
+        spec: &DisplaySpec,
     ) -> Result<VirtualDisplay, DisplayError> {
-        // macOS 26 reportedly cannot remove a display whose mode was
-        // changed, and `maxPixels` is fixed at creation: a new display. The
+        // `maxPixels` and the rates are fixed at creation: a new display. The
         // same identity brings back its arrangement.
-        let name = self
-            .displays
-            .iter()
-            .find(|(id, ..)| *id == display.id)
-            .map(|(.., name)| name.clone())
-            .ok_or(DisplayError::NotOnline(display.id))?;
         self.remove(display)?;
-        self.create(&DisplaySpec {
-            name,
-            serial: display.serial,
-            profile,
-        })
+        self.create(spec)
+    }
+
+    fn set_size(&mut self, display: &VirtualDisplay, size: (u32, u32)) -> Result<(), DisplayError> {
+        let id = display.id;
+        let modes = modes_of(id);
+        let offered: Vec<Offered> = modes.iter().map(|mode| Offered::of(mode)).collect();
+        let refused = |why: String| DisplayError::ModeRejected(format!("{size:?}: {why}"));
+        let best = best_mode(&offered, size, display.profile.scale(size))
+            .ok_or_else(|| refused(format!("not among {offered:?}")))?;
+        let now = || CGDisplayCopyDisplayMode(id).map(|mode| Offered::of(&mode));
+        if now() == Some(offered[best]) {
+            return Ok(());
+        }
+        let asked = Instant::now();
+        show_in(id, &modes[best]).map_err(|error| refused(format!("{error:?}")))?;
+        let there = || now() == Some(offered[best]) && size_of(CGDisplayBounds(id).into()) == size;
+        if !wait_until(MODE_TIMEOUT, there) {
+            return Err(refused(format!("macOS shows {:?}", now())));
+        }
+        tracing::info!(id, mode = ?offered[best], took = ?asked.elapsed(), "Virtual display has its size");
+        Ok(())
     }
 
     fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError> {
-        let Some((object, _)) = self.take(display.id) else {
+        let id = display.id;
+        let Some(at) = self.displays.iter().position(|(made, _)| *made == id) else {
             return Ok(());
         };
-        drop(object);
-        let id = display.id;
+        drop(self.displays.remove(at));
+        let asked = Instant::now();
         if wait_until(REMOVE_TIMEOUT, || !online(id)) {
-            tracing::info!(id, "Virtual display removed");
+            tracing::info!(id, took = ?asked.elapsed(), "Virtual display removed");
             Ok(())
         } else {
             Err(DisplayError::StillOnline(id))
@@ -297,9 +399,9 @@ impl VirtualDisplayManager for CgVirtualDisplays {
         crate::arrangement::move_to(&mut crate::arrangement::Mac, side)
     }
 
-    fn side(&mut self) -> Option<Side> {
-        let (screens, _) = crate::arrangement::Displays::read(&mut crate::arrangement::Mac)?;
-        crate::arrangement::side_now(&screens)
+    fn screens(&mut self) -> Vec<Screen> {
+        crate::arrangement::Displays::read(&mut crate::arrangement::Mac)
+            .map_or_else(Vec::new, |(screens, _)| screens)
     }
 }
 
@@ -325,6 +427,28 @@ mod tests {
     #[test]
     fn a_display_that_is_gone_is_not_online() {
         assert!(!online(0x7fff_fff0));
+    }
+
+    #[test]
+    fn the_wanted_size_is_taken_in_retina_and_at_the_highest_rate() {
+        let mode = |points, pixels_wide, hz| Offered {
+            points,
+            pixels_wide,
+            hz,
+        };
+        let normal = (2002, 1408);
+        let offered = [
+            mode((2670, 1878), 2670, 120.0),
+            mode(normal, 2002, 120.0),
+            mode(normal, 4004, 60.0),
+            mode(normal, 4004, 120.0),
+            mode((1334, 938), 1334, 120.0),
+        ];
+        assert_eq!(best_mode(&offered, normal, 2), Some(3));
+        assert_eq!(best_mode(&offered, (2670, 1878), 1), Some(0));
+        // Not in Retina, but the size that was asked for.
+        assert_eq!(best_mode(&offered, (1334, 938), 2), Some(4));
+        assert_eq!(best_mode(&offered, (1335, 939), 2), None);
     }
 
     #[test]

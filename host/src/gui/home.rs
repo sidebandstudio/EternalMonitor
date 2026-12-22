@@ -946,8 +946,8 @@ impl AnalyzerApp {
                 (false, _) => (Icon::Speaker, tr("Sound on PC")),
             };
             let hears = mode != ScreenMode::Tablet;
-            // The Mac host sends no sound yet, and its second screen keeps
-            // the size and shape it was made in.
+            // The Mac host sends no sound yet, and its second screen always
+            // lies on its side.
             let mac = self.platform == Platform::Mac;
             if !mac
                 && widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked()
@@ -957,7 +957,7 @@ impl AnalyzerApp {
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
             }
-            if mac || mode == ScreenMode::Mirror {
+            if mode == ScreenMode::Mirror {
                 return;
             }
             let label = if upright {
@@ -965,8 +965,9 @@ impl AnalyzerApp {
             } else {
                 tr("Turn upright")
             };
-            if widgets::button_ex(ui, Tone::Secondary, Some(Icon::Turn), label, shapes, 0.0)
-                .clicked()
+            if !mac
+                && widgets::button_ex(ui, Tone::Secondary, Some(Icon::Turn), label, shapes, 0.0)
+                    .clicked()
             {
                 self.set_vdd_orientation(if upright {
                     Orientation::Landscape

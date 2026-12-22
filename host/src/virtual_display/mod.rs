@@ -5,9 +5,10 @@
 //! reports their IDs and bounds. [`mac`] implements it with the private
 //! `CGVirtualDisplay` API, the way Chromium's test helper and the phase 0
 //! probe do. [`SecondScreen`] is the lifecycle on top: it keeps one display
-//! for the connected device, reuses it when the same device reconnects (a
-//! Duo folding or unfolding keeps its inner-size display), and replaces it
-//! when another device takes over.
+//! for the connected device, in the size and on the side chosen for it,
+//! reuses it when the same device reconnects (a Duo folding or unfolding
+//! keeps its inner-size display), and replaces it when another device takes
+//! over.
 //!
 //! The trait is also the seam for a display-owner helper process. macOS
 //! removes a virtual display when the process that made it exits, and on
@@ -27,7 +28,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::arrangement::{NotMoved, Screen, Side};
-use crate::display_profile::{profile_for, ClientScreen, DisplayProfile};
+use crate::display_profile::{desktop_sizes, profile_for, ClientScreen, DisplayProfile};
 use crate::input::mac::display::DisplayBounds;
 
 /// "EM": the vendor ID every EternalMonitor virtual display reports.
@@ -44,6 +45,11 @@ pub struct DisplaySpec {
     /// display's saved arrangement by, so it is stable per device.
     pub serial: u32,
     pub profile: DisplayProfile,
+    /// The sizes its desktop can have, in points, the wanted one first.
+    pub sizes: Vec<(u32, u32)>,
+    /// Every size drawn with one pixel a point: what macOS takes when it
+    /// won't do Retina.
+    pub plain: bool,
 }
 
 /// A display that exists.
@@ -94,13 +100,16 @@ impl std::error::Error for DisplayError {}
 
 pub trait VirtualDisplayManager {
     fn create(&mut self, spec: &DisplaySpec) -> Result<VirtualDisplay, DisplayError>;
-    /// Put `display` in `profile`. The result may be a new display (a new
+    /// Make `display` one of `spec`. The result may be a new display (a new
     /// ID) if the implementation recreates rather than switches modes.
     fn change_mode(
         &mut self,
         display: &VirtualDisplay,
-        profile: DisplayProfile,
+        spec: &DisplaySpec,
     ) -> Result<VirtualDisplay, DisplayError>;
+    /// Give the desktop on `display` this size, in points, as sharp as macOS
+    /// draws it. Ok once it has it.
+    fn set_size(&mut self, display: &VirtualDisplay, size: (u32, u32)) -> Result<(), DisplayError>;
     fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError>;
     /// The display's bounds now; the user may have moved it. `None` once it
     /// is gone.
@@ -108,8 +117,13 @@ pub trait VirtualDisplayManager {
     /// Move this host's display to `side` of the Mac's own screens
     /// ([`crate::arrangement::move_to`]).
     fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved>;
-    /// The side this host's display stands on now.
-    fn side(&mut self) -> Option<Side>;
+    /// The Mac's screens now, this host's included.
+    fn screens(&mut self) -> Vec<Screen>;
+}
+
+/// A display's desktop size in whole points.
+pub fn size_of(bounds: DisplayBounds) -> (u32, u32) {
+    (bounds.width.round() as u32, bounds.height.round() as u32)
 }
 
 /// A stable, non-zero serial for a device.
@@ -130,31 +144,59 @@ pub fn display_name(device_name: &str) -> String {
     }
 }
 
-/// How long a new display must stay on its side before it counts as placed,
-/// after each move. macOS can still be arranging the screens when the first
-/// move is done, and puts the display back where it had it.
+/// How long a new display must keep its size and its side before it counts
+/// as placed, after each time it was given them. macOS can still be
+/// arranging the screens when the first is done, and puts the display back
+/// as it had it.
 const SETTLES: [Duration; 4] = [
     Duration::from_secs(2),
     Duration::from_secs(2),
     Duration::from_secs(3),
     Duration::from_secs(5),
 ];
+/// How often a size is asked for that macOS doesn't give the display, before
+/// a new display is made that has only that one.
+const SIZE_TRIES: usize = 2;
 
-/// A new display on its way to the side the user gave its device.
+/// A display on its way to the size and the side the user gave its device.
 #[derive(Debug, Default)]
 struct Placing {
+    /// The size it is to get.
+    wanted: (u32, u32),
     moves: usize,
-    /// When to look whether it stayed there; at once if never moved.
+    /// When to look whether it stayed that way; at once if nothing was done.
     look: Option<Instant>,
+}
+
+/// How a display was left once it was placed.
+#[derive(Debug)]
+struct Placed {
+    /// The size the app wanted for it.
+    wanted: (u32, u32),
+    /// The size it had.
+    size: (u32, u32),
+    /// The Mac's other screens, by their IDs.
+    others: Vec<(u64, u32)>,
 }
 
 /// One second-screen display for the connected client.
 pub struct SecondScreen<M: VirtualDisplayManager> {
     manager: M,
     active: Option<(u64, VirtualDisplay)>,
-    /// Set from when the active display was made until it stands where the
-    /// user put it. Afterwards only the user moves it.
+    device_name: String,
+    /// Set from when the active display was made, or its size changed in the
+    /// app, until it is as the user wants it. Afterwards only the user
+    /// changes it.
     placing: Option<Placing>,
+    placed: Option<Placed>,
+    /// Make it without Retina: macOS didn't take the other kind.
+    plain: bool,
+    /// The size the active display was made for, the only one of a plain
+    /// one.
+    made_for: (u32, u32),
+    /// A size the user gave it in macOS' display settings, until it is
+    /// saved.
+    picked: Option<(u32, u32)>,
 }
 
 impl<M: VirtualDisplayManager> SecondScreen<M> {
@@ -162,7 +204,12 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         Self {
             manager,
             active: None,
+            device_name: String::new(),
             placing: None,
+            placed: None,
+            plain: false,
+            made_for: (0, 0),
+            picked: None,
         }
     }
 
@@ -175,17 +222,47 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         self.active
     }
 
+    fn spec(&self, serial: u32, profile: DisplayProfile, wanted: (u32, u32)) -> DisplaySpec {
+        let mut sizes = vec![wanted];
+        if !self.plain {
+            sizes.extend(desktop_sizes(profile).into_iter().filter(|s| *s != wanted));
+        }
+        DisplaySpec {
+            name: display_name(&self.device_name),
+            serial,
+            profile,
+            sizes,
+            plain: self.plain,
+        }
+    }
+
+    /// The active display is this one from now on, and new.
+    fn made(&mut self, device_id: u64, display: VirtualDisplay, wanted: (u32, u32)) {
+        self.made_for = wanted;
+        self.active = Some((device_id, display));
+        self.placing = Some(Placing {
+            wanted,
+            ..Default::default()
+        });
+        self.placed = None;
+        self.picked = None;
+    }
+
     /// The display for `client`, made or reused. A device that reconnects keeps its display
     /// whatever screen it reports now, so a Duo's fold never resizes it.
     /// Only a different saved profile changes it: a new refresh rate is a
-    /// mode change, and a new size replaces the display.
+    /// mode change, and a new size replaces the display. The size of its
+    /// desktop is [`Self::stand`]'s.
     pub fn ensure(
         &mut self,
         client: ClientScreen,
         device_name: &str,
         saved: Option<DisplayProfile>,
+        size: Option<(u32, u32)>,
     ) -> Result<VirtualDisplay, DisplayError> {
         let profile = profile_for(client, saved);
+        let wanted = size.unwrap_or((profile.width_px, profile.height_px));
+        self.device_name = device_name.into();
         if let Some((device_id, display)) = self.active {
             let same_size = (
                 display.profile.width_px,
@@ -193,29 +270,29 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
                 display.profile.hidpi,
             ) == (profile.width_px, profile.height_px, profile.hidpi);
             if device_id == client.device_id && same_size {
-                let display = if display.profile == profile {
-                    display
-                } else {
-                    self.placing = Some(Placing::default());
-                    self.manager.change_mode(&display, profile)?
-                };
-                let display = VirtualDisplay {
-                    bounds: self.manager.bounds(&display).unwrap_or(display.bounds),
-                    ..display
-                };
-                self.active = Some((device_id, display));
-                return Ok(display);
+                if display.profile != profile {
+                    let spec = self.spec(display.serial, profile, wanted);
+                    let display = self.manager.change_mode(&display, &spec)?;
+                    self.made(device_id, display, wanted);
+                }
+                let (_, display) = self.active.as_mut().expect("just seen or made");
+                display.bounds = self.manager.bounds(display).unwrap_or(display.bounds);
+                return Ok(*display);
             }
             self.release()?;
         }
-        let display = self.manager.create(&DisplaySpec {
-            name: display_name(device_name),
-            serial: serial_for(client.device_id),
-            profile,
-        })?;
-        self.active = Some((client.device_id, display));
-        self.placing = Some(Placing::default());
-        Ok(display)
+        let spec = self.spec(serial_for(client.device_id), profile, wanted);
+        match self.manager.create(&spec) {
+            Ok(display) => {
+                self.made(client.device_id, display, wanted);
+                Ok(display)
+            }
+            Err(error) => {
+                // The next try makes the other kind.
+                self.plain = !self.plain;
+                Err(error)
+            }
+        }
     }
 
     /// Whether macOS took the active display away.
@@ -224,47 +301,128 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
         self.manager.bounds(display).is_none().then_some(display.id)
     }
 
-    /// Put a display that was just made on the side the user gave its
-    /// device, if they ever moved it. Otherwise it stays where macOS has it.
-    /// Called until it is placed: a move that macOS refuses or undoes while
-    /// the screens settle is made again a few times. Once the display has
-    /// stayed there, it is never moved again without the user.
-    pub fn stand(&mut self, side: Option<Side>, now: Instant) {
-        let Some(placing) = &self.placing else {
+    /// Give the display the size the user wants for its device, and a new one
+    /// the side they put it on, if they ever moved it. Otherwise it stays
+    /// where macOS has it. Called until it is placed: what macOS refuses or
+    /// undoes while the screens settle is done again a few times. Once the
+    /// display has stayed as it should be, it is never changed again without
+    /// the user: the size they give it in macOS' settings stays, unless a
+    /// screen came or went with it, which is macOS' own doing.
+    pub fn stand(&mut self, side: Option<Side>, size: Option<(u32, u32)>, now: Instant) {
+        let Some((_, display)) = self.active else {
             return;
         };
+        let own = (display.profile.width_px, display.profile.height_px);
+        let wanted = size.unwrap_or(own);
+        let Some(is) = self.manager.bounds(&display).map(size_of) else {
+            return;
+        };
+        let screens = self.manager.screens();
+        let mut others: Vec<_> = screens.iter().filter(|s| !s.ipad).map(|s| s.id).collect();
+        others.sort_unstable();
+        if let Some(placed) = self.placed.as_mut().filter(|_| self.placing.is_none()) {
+            let asked = std::mem::replace(&mut placed.wanted, wanted) != wanted;
+            let same_screens = std::mem::replace(&mut placed.others, others.clone()) == others;
+            let changed = std::mem::replace(&mut placed.size, is) != is;
+            if is == wanted {
+                return;
+            }
+            if asked || changed && !same_screens {
+                self.placing = Some(Placing {
+                    wanted,
+                    ..Default::default()
+                });
+            } else if changed {
+                tracing::info!(size = ?is, "The second screen was given this size in System Settings");
+                self.picked = Some(is);
+            }
+        }
+        let Some(placing) = &mut self.placing else {
+            return;
+        };
+        if placing.wanted != wanted {
+            *placing = Placing {
+                wanted,
+                ..Default::default()
+            };
+        }
         let (moves, look) = (placing.moves, placing.look);
         if look.is_some_and(|at| now < at) {
             return;
         }
-        let Some(side) = side else {
-            self.placing = None;
-            return;
-        };
-        let stayed = look.is_some() && self.manager.side() == Some(side);
-        if stayed || moves == SETTLES.len() {
+        let stands = |screens: &[Screen], side| crate::arrangement::side_now(screens) == Some(side);
+        let stayed = is == wanted && side.is_none_or(|side| stands(&screens, side));
+        if look.is_some() && stayed || moves == SETTLES.len() {
             if !stayed {
-                tracing::warn!(?side, "Could not put the second screen back on its side");
+                tracing::warn!(
+                    ?side,
+                    ?wanted,
+                    ?is,
+                    "Could not put the second screen as it was"
+                );
             }
             self.placing = None;
+            self.placed = Some(Placed {
+                wanted,
+                size: is,
+                others,
+            });
             return;
         }
-        if let Err(error) = self.move_to(side) {
-            tracing::info!(?side, ?error, "The second screen isn't on its side yet");
+        let hopeless = match self.plain {
+            true => self.made_for != wanted,
+            false => moves >= SIZE_TRIES,
+        };
+        if is != wanted && hopeless {
+            return self.make_plain(wanted);
         }
+        if let Err(error) = self.manager.set_size(&display, wanted) {
+            tracing::warn!(?wanted, %error, "The second screen doesn't have its size yet");
+        }
+        if let Some(side) = side {
+            if let Err(error) = self.manager.move_to(side) {
+                tracing::info!(?side, ?error, "The second screen isn't on its side yet");
+            }
+        }
+        self.read_bounds();
         self.placing = Some(Placing {
+            wanted,
             moves: moves + 1,
             look: Some(now + SETTLES[moves]),
         });
     }
 
-    pub fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
-        let (_, display) = self.active.as_mut().ok_or(NotMoved::NotExtended)?;
-        self.placing = None;
-        let result = self.manager.move_to(side);
-        if let Some(bounds) = self.manager.bounds(display) {
-            display.bounds = bounds;
+    /// macOS doesn't give the display this size: a new display that has only
+    /// this one.
+    fn make_plain(&mut self, wanted: (u32, u32)) {
+        let Some((device_id, display)) = self.active.take() else {
+            return;
+        };
+        self.plain = true;
+        let spec = self.spec(display.serial, display.profile, wanted);
+        tracing::warn!(
+            ?wanted,
+            "Making the second screen again with only this size"
+        );
+        match self.manager.change_mode(&display, &spec) {
+            Ok(display) => self.made(device_id, display, wanted),
+            // The next turn makes it, or counts why it can't.
+            Err(error) => tracing::warn!(%error, "It could not be made"),
         }
+    }
+
+    fn read_bounds(&mut self) {
+        if let Some((_, display)) = &mut self.active {
+            display.bounds = self.manager.bounds(display).unwrap_or(display.bounds);
+        }
+    }
+
+    pub fn move_to(&mut self, side: Side) -> Result<Vec<Screen>, NotMoved> {
+        if self.active.is_none() {
+            return Err(NotMoved::NotExtended);
+        }
+        let result = self.manager.move_to(side);
+        self.read_bounds();
         result
     }
 
@@ -273,8 +431,12 @@ impl<M: VirtualDisplayManager> SecondScreen<M> {
     /// nothing more this process can do for it.
     pub fn release(&mut self) -> Result<(), DisplayError> {
         self.placing = None;
+        self.placed = None;
         match self.active.take() {
-            Some((_, display)) => self.manager.remove(&display),
+            Some((_, display)) => {
+                self.plain = false;
+                self.manager.remove(&display)
+            }
             None => Ok(()),
         }
     }
@@ -312,6 +474,9 @@ pub struct LiveClient {
     pub saved: Option<DisplayProfile>,
     /// The side of the Mac's screens the user put it on, if they ever did.
     pub side: Option<Side>,
+    /// The size its desktop should have, in points; `None` for a point for
+    /// each of its pixels.
+    pub size: Option<(u32, u32)>,
 }
 
 /// A capture pass asking for "the display for the current session, or
@@ -402,6 +567,8 @@ pub struct Keeper<M: VirtualDisplayManager> {
     /// Saves the default profile of a device seen for the first time,
     /// never replacing a saved one.
     save_first: Box<dyn FnMut(u64, DisplayProfile)>,
+    /// Keeps the size a device's display was given in macOS' settings.
+    keep_size: Box<dyn FnMut(u64, (u32, u32))>,
     /// The device whose own request was served with no saved profile, and
     /// the profile its display was made in, until the store has one.
     unsaved: Option<(u64, DisplayProfile)>,
@@ -423,6 +590,7 @@ impl<M: VirtualDisplayManager> Keeper<M> {
             gone_since: None,
             grace: MIN_GRACE,
             save_first: Box::new(|_, _| {}),
+            keep_size: Box::new(|_, _| {}),
             unsaved: None,
             next_save: BTreeMap::new(),
             failures: None,
@@ -441,6 +609,13 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         save: impl FnMut(u64, DisplayProfile) + 'static,
     ) -> Self {
         self.save_first = Box::new(save);
+        self
+    }
+
+    /// Keeps, through `keep`, a size the user gives a device's display in
+    /// macOS' display settings.
+    pub fn keeping_sizes(mut self, keep: impl FnMut(u64, (u32, u32)) + 'static) -> Self {
+        self.keep_size = Box::new(keep);
         self
     }
 
@@ -463,9 +638,16 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         let answer = want.map(|want| self.answer(want, live, now));
         let active = self.screen.active_for().map(|(device_id, _)| device_id);
         if let Some(live) = live.filter(|live| active == Some(live.client.device_id)) {
-            self.screen.stand(live.side, now);
+            self.stand(live, now);
         }
         answer
+    }
+
+    fn stand(&mut self, live: &LiveClient, now: Instant) {
+        self.screen.stand(live.side, live.size, now);
+        if let Some(size) = self.screen.picked.take() {
+            (self.keep_size)(live.client.device_id, size);
+        }
     }
 
     /// Whether a new display is still being put on its side: until then a
@@ -563,7 +745,7 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         let began = Instant::now();
         match self
             .screen
-            .ensure(live.client, &live.device_name, live.saved)
+            .ensure(live.client, &live.device_name, live.saved, live.size)
         {
             Ok(display) => {
                 if before != Some(display.id) {
@@ -609,8 +791,10 @@ impl<M: VirtualDisplayManager> Keeper<M> {
         match live {
             Some(live) if want.device == Some(live.client.device_id) => {
                 self.display_for(live, now)?;
-                self.screen.stand(live.side, now);
-                let display = *self.screen.active().expect("just made or kept");
+                self.stand(live, now);
+                let Some(display) = self.screen.active().copied() else {
+                    return Ok(None);
+                };
                 self.gone_since = None;
                 if live.saved.is_none() {
                     self.unsaved = Some((live.client.device_id, display.profile));
@@ -742,6 +926,14 @@ pub(crate) mod fake {
         pub recreate_on_change: bool,
         /// macOS takes no new arrangement.
         pub refuses_moves: bool,
+        /// The sizes each display offers.
+        pub sizes: BTreeMap<u32, Vec<(u32, u32)>>,
+        /// The size macOS starts a new display in, whatever was wanted.
+        pub starts_in: Option<(u32, u32)>,
+        /// macOS gives no display another size.
+        pub refuses_sizes: bool,
+        /// Another of the Mac's own screens.
+        pub another: bool,
     }
 
     /// Beside a 3440 by 1440 pt main display.
@@ -757,6 +949,14 @@ pub(crate) mod fake {
                 width: 3440,
                 height: 1440,
             }];
+            screens.extend(self.another.then_some(Screen {
+                id: (0, 2),
+                ipad: false,
+                left: -1920,
+                top: 0,
+                width: 1920,
+                height: 1080,
+            }));
             screens.extend(self.online.iter().map(|display| Screen {
                 id: (0, display.id),
                 ipad: true,
@@ -791,8 +991,11 @@ pub(crate) mod fake {
     }
 
     impl FakeDisplays {
-        fn bounds_for(profile: DisplayProfile) -> DisplayBounds {
-            let (w, h) = profile.points();
+        fn bounds_for(&self, spec: &DisplaySpec) -> DisplayBounds {
+            let (w, h) = self
+                .starts_in
+                .filter(|_| !spec.plain)
+                .unwrap_or(spec.sizes[0]);
             // Right of a 3440-pt main display.
             DisplayBounds {
                 x: 3440.0,
@@ -814,8 +1017,9 @@ pub(crate) mod fake {
                 id: 100 + self.next_id,
                 serial: spec.serial,
                 profile: spec.profile,
-                bounds: Self::bounds_for(spec.profile),
+                bounds: self.bounds_for(spec),
             };
+            self.sizes.insert(display.id, spec.sizes.clone());
             self.online.push(display);
             Ok(display)
         }
@@ -823,9 +1027,10 @@ pub(crate) mod fake {
         fn change_mode(
             &mut self,
             display: &VirtualDisplay,
-            profile: DisplayProfile,
+            spec: &DisplaySpec,
         ) -> Result<VirtualDisplay, DisplayError> {
-            self.ops.push(Op::ChangeMode(display.id, profile));
+            self.ops.push(Op::ChangeMode(display.id, spec.profile));
+            let bounds = self.bounds_for(spec);
             let slot = self
                 .online
                 .iter_mut()
@@ -835,9 +1040,24 @@ pub(crate) mod fake {
                 self.next_id += 1;
                 slot.id = 100 + self.next_id;
             }
-            slot.profile = profile;
-            slot.bounds = Self::bounds_for(profile);
+            slot.profile = spec.profile;
+            slot.bounds = bounds;
+            self.sizes.insert(slot.id, spec.sizes.clone());
             Ok(*slot)
+        }
+
+        fn set_size(
+            &mut self,
+            display: &VirtualDisplay,
+            size: (u32, u32),
+        ) -> Result<(), DisplayError> {
+            if self.refuses_sizes || !self.sizes[&display.id].contains(&size) {
+                return Err(DisplayError::ModeRejected("not offered".into()));
+            }
+            for online in self.online.iter_mut().filter(|o| o.id == display.id) {
+                (online.bounds.width, online.bounds.height) = (size.0.into(), size.1.into());
+            }
+            Ok(())
         }
 
         fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError> {
@@ -860,9 +1080,8 @@ pub(crate) mod fake {
             crate::arrangement::move_to(self, side)
         }
 
-        fn side(&mut self) -> Option<Side> {
-            let (screens, _) = crate::arrangement::Displays::read(self)?;
-            crate::arrangement::side_now(&screens)
+        fn screens(&mut self) -> Vec<Screen> {
+            crate::arrangement::Displays::read(self).unwrap().0
         }
     }
 }
@@ -871,6 +1090,8 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::{FakeDisplays, Op};
     use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     const DUO: u64 = 0x0123_4567_89ab_cdef;
 
@@ -886,7 +1107,7 @@ mod tests {
     fn a_folded_first_connection_makes_the_inner_display_and_a_fold_keeps_it() {
         let mut screen = SecondScreen::new(FakeDisplays::default());
         let display = screen
-            .ensure(client(DUO, (1398, 2034)), "My iPhone", None)
+            .ensure(client(DUO, (1398, 2034)), "My iPhone", None, None)
             .unwrap();
         assert_eq!(
             (display.profile.width_px, display.profile.height_px),
@@ -894,12 +1115,12 @@ mod tests {
         );
         assert_eq!(
             (display.bounds.width, display.bounds.height),
-            (1335.0, 939.0)
+            (2670.0, 1878.0)
         );
         // Unfolded, then folded again: same display, no mode change.
         for screen_px in [(1878, 2670), (1398, 2034), (2034, 1398)] {
             assert_eq!(
-                screen.ensure(client(DUO, screen_px), "My iPhone", None),
+                screen.ensure(client(DUO, screen_px), "My iPhone", None, None),
                 Ok(display)
             );
         }
@@ -909,6 +1130,8 @@ mod tests {
                 name: "EternalMonitor (My iPhone)".into(),
                 serial: serial_for(DUO),
                 profile: display.profile,
+                sizes: vec![(2670, 1878), (2002, 1408), (1334, 938)],
+                plain: false,
             })]
         );
     }
@@ -916,9 +1139,13 @@ mod tests {
     #[test]
     fn a_moved_display_reports_its_new_bounds() {
         let mut screen = SecondScreen::new(FakeDisplays::default());
-        let display = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let display = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         screen.manager.online[0].bounds.x = -1335.0;
-        let again = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let again = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         assert_eq!(again.id, display.id);
         assert_eq!(again.bounds.x, -1335.0);
     }
@@ -929,13 +1156,15 @@ mod tests {
             recreate_on_change: true,
             ..Default::default()
         });
-        let first = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let first = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         let at_60 = DisplayProfile {
             refresh_hz: 60,
             ..first.profile
         };
         let second = screen
-            .ensure(client(DUO, (2670, 1878)), "", Some(at_60))
+            .ensure(client(DUO, (2670, 1878)), "", Some(at_60), None)
             .unwrap();
         assert_ne!(second.id, first.id);
         assert_eq!(second.profile, at_60);
@@ -946,7 +1175,9 @@ mod tests {
     #[test]
     fn a_saved_profile_of_another_size_replaces_the_display() {
         let mut screen = SecondScreen::new(FakeDisplays::default());
-        let first = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let first = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         let outer = DisplayProfile {
             width_px: 2034,
             height_px: 1398,
@@ -954,7 +1185,7 @@ mod tests {
             hidpi: true,
         };
         let second = screen
-            .ensure(client(DUO, (2670, 1878)), "", Some(outer))
+            .ensure(client(DUO, (2670, 1878)), "", Some(outer), None)
             .unwrap();
         assert_ne!(second.id, first.id);
         assert_eq!(second.profile, outer);
@@ -966,9 +1197,11 @@ mod tests {
     #[test]
     fn another_device_replaces_the_display_and_release_removes_it() {
         let mut screen = SecondScreen::new(FakeDisplays::default());
-        let duo = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let duo = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         let ipad = screen
-            .ensure(client(7, (1668, 2420)), "iPad", None)
+            .ensure(client(7, (1668, 2420)), "iPad", None, None)
             .unwrap();
         assert_ne!(duo.id, ipad.id);
         assert_eq!(screen.manager.ops[1], Op::Remove(duo.id));
@@ -988,7 +1221,7 @@ mod tests {
             ..Default::default()
         });
         assert!(matches!(
-            screen.ensure(client(DUO, (2670, 1878)), "", None),
+            screen.ensure(client(DUO, (2670, 1878)), "", None, None),
             Err(DisplayError::Unavailable(_))
         ));
         assert!(screen.active().is_none());
@@ -997,7 +1230,9 @@ mod tests {
             fail_remove: true,
             ..Default::default()
         });
-        let display = screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
+        let display = screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
         assert_eq!(screen.release(), Err(DisplayError::StillOnline(display.id)));
         assert!(
             screen.active().is_none(),
@@ -1008,8 +1243,12 @@ mod tests {
             fail_remove: true,
             ..Default::default()
         });
-        screen.ensure(client(DUO, (2670, 1878)), "", None).unwrap();
-        assert!(screen.ensure(client(7, (1668, 2420)), "", None).is_err());
+        screen
+            .ensure(client(DUO, (2670, 1878)), "", None, None)
+            .unwrap();
+        assert!(screen
+            .ensure(client(7, (1668, 2420)), "", None, None)
+            .is_err());
     }
 
     const GRACE: Duration = Duration::from_secs(60);
@@ -1021,6 +1260,7 @@ mod tests {
             device_name: "Duo".into(),
             saved: None,
             side: None,
+            size: None,
         }
     }
 
@@ -1776,7 +2016,179 @@ mod tests {
             at += Duration::from_secs(1);
             turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
         }
-        assert_eq!(keeper.screen.manager.side(), Some(Side::Below));
+        assert_eq!(side_of(*keeper.screen.active().unwrap()), Some(Side::Below));
+    }
+
+    const NORMAL: (u32, u32) = (2002, 1408);
+    const BIGGER: (u32, u32) = (1334, 938);
+
+    fn at_size(size: (u32, u32)) -> LiveClient {
+        LiveClient {
+            size: Some(size),
+            ..live(client(DUO, (2670, 1878)))
+        }
+    }
+
+    type Kept = Rc<RefCell<Vec<(u32, u32)>>>;
+
+    /// A keeper that notes the sizes it is to keep, each display starting in
+    /// the size macOS has given one before: a point for each pixel.
+    fn sized(displays: FakeDisplays) -> (Keeper<FakeDisplays>, Kept) {
+        let kept = Rc::new(RefCell::new(Vec::new()));
+        let log = kept.clone();
+        let displays = FakeDisplays {
+            starts_in: Some((2670, 1878)),
+            ..displays
+        };
+        let keeper = Keeper::new(displays).keeping_sizes(move |device, size| {
+            assert_eq!(device, DUO);
+            log.borrow_mut().push(size);
+        });
+        (keeper, kept)
+    }
+
+    /// Turns of the owner and capture, one a second, for `seconds`.
+    fn run(keeper: &mut Keeper<FakeDisplays>, live: &LiveClient, at: &mut Instant, seconds: u32) {
+        for _ in 0..seconds {
+            *at += Duration::from_secs(1);
+            let _ = turn(keeper, Some(live), saw(Some(&live.client), GRACE), *at);
+        }
+    }
+
+    fn shown(keeper: &Keeper<FakeDisplays>) -> (u32, u32) {
+        size_of(keeper.screen.manager.online[0].bounds)
+    }
+
+    /// In macOS' display settings, or macOS itself.
+    fn resize(keeper: &mut Keeper<FakeDisplays>, size: (u32, u32)) {
+        let bounds = &mut keeper.screen.manager.online[0].bounds;
+        (bounds.width, bounds.height) = (size.0.into(), size.1.into());
+    }
+
+    #[test]
+    fn a_new_display_gets_its_size_whatever_macos_starts_it_in() {
+        let (mut keeper, kept) = sized(FakeDisplays::default());
+        let duo = at_size(NORMAL);
+        let mut at = Instant::now();
+        let first = turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at);
+        assert_eq!(size_of(first.unwrap().unwrap().bounds), NORMAL);
+        let [Op::Create(spec)] = &keeper.screen.manager.ops[..] else {
+            panic!("one display")
+        };
+        assert_eq!(spec.sizes, [NORMAL, (2670, 1878), BIGGER]);
+        // macOS puts it back while the screens settle.
+        resize(&mut keeper, (2670, 1878));
+        assert!(keeper.placing());
+        run(&mut keeper, &duo, &mut at, 5);
+        assert_eq!(shown(&keeper), NORMAL);
+        assert!(!keeper.placing());
+
+        // Another size in the app: the same display, at once.
+        turn(
+            &mut keeper,
+            Some(&at_size(BIGGER)),
+            saw(Some(&duo.client), GRACE),
+            at,
+        )
+        .unwrap();
+        assert_eq!(shown(&keeper), BIGGER);
+        run(&mut keeper, &at_size(BIGGER), &mut at, 30);
+        assert_eq!(keeper.screen.manager.ops.len(), 1);
+        assert!(kept.borrow().is_empty(), "nobody was in System Settings");
+    }
+
+    #[test]
+    fn a_size_from_system_settings_stays_and_one_macos_made_does_not() {
+        let (mut keeper, kept) = sized(FakeDisplays::default());
+        let mut at = Instant::now();
+        run(&mut keeper, &at_size(NORMAL), &mut at, 10);
+        resize(&mut keeper, BIGGER);
+        run(&mut keeper, &at_size(NORMAL), &mut at, 1);
+        assert_eq!(*kept.borrow(), [BIGGER]);
+        // Kept, it is the device's size.
+        run(&mut keeper, &at_size(BIGGER), &mut at, 30);
+        assert_eq!(shown(&keeper), BIGGER);
+        // A device whose choice can't be kept still has it.
+        resize(&mut keeper, (2670, 1878));
+        run(&mut keeper, &at_size(BIGGER), &mut at, 30);
+        assert_eq!(shown(&keeper), (2670, 1878));
+
+        // Another screen is plugged in, and macOS has its own idea.
+        kept.borrow_mut().clear();
+        resize(&mut keeper, BIGGER);
+        keeper.screen.manager.another = true;
+        run(&mut keeper, &at_size(NORMAL), &mut at, 5);
+        assert_eq!(shown(&keeper), NORMAL);
+        assert!(kept.borrow().is_empty());
+        assert_eq!(keeper.screen.manager.ops.len(), 1);
+    }
+
+    /// Going through the sizes while the display is still being put in place
+    /// keeps that display: each size gets its own tries.
+    #[test]
+    fn sizes_chosen_in_quick_succession_keep_the_display() {
+        let (mut keeper, _) = sized(FakeDisplays::default());
+        let mut at = Instant::now();
+        for size in [NORMAL, BIGGER, (2670, 1878), NORMAL] {
+            run(&mut keeper, &at_size(size), &mut at, 2);
+            assert_eq!(shown(&keeper), size);
+        }
+        assert_eq!(keeper.screen.manager.ops.len(), 1);
+    }
+
+    #[test]
+    fn a_size_macos_refuses_gets_a_display_of_its_own_once() {
+        let (mut keeper, _) = sized(FakeDisplays {
+            refuses_sizes: true,
+            recreate_on_change: true,
+            ..Default::default()
+        });
+        let mut at = Instant::now();
+        run(&mut keeper, &at_size(NORMAL), &mut at, 60);
+        assert_eq!(shown(&keeper), NORMAL);
+        assert_eq!(keeper.screen.manager.ops.len(), 2, "one more display");
+        let offered = |keeper: &Keeper<FakeDisplays>| {
+            let displays = &keeper.screen.manager;
+            displays.sizes[&displays.online[0].id].clone()
+        };
+        assert_eq!(offered(&keeper), [NORMAL]);
+        // So does the next one, without asking for it in vain first.
+        run(&mut keeper, &at_size(BIGGER), &mut at, 1);
+        assert_eq!((shown(&keeper), offered(&keeper)), (BIGGER, vec![BIGGER]));
+
+        // Not even that one has its size: it is left alone.
+        keeper.release().unwrap();
+        keeper.screen.manager.ops.clear();
+        let turn_away = |keeper: &mut Keeper<FakeDisplays>| resize(keeper, (1920, 1080));
+        for _ in 0..60 {
+            run(&mut keeper, &at_size(NORMAL), &mut at, 1);
+            turn_away(&mut keeper);
+        }
+        assert_eq!(keeper.screen.manager.ops.len(), 2);
+    }
+
+    #[test]
+    fn a_display_macos_refuses_is_tried_again_without_retina() {
+        let (mut keeper, _) = sized(FakeDisplays {
+            fail_create: Some(DisplayError::NotOnline(9)),
+            ..Default::default()
+        });
+        let mut at = Instant::now();
+        run(&mut keeper, &at_size(NORMAL), &mut at, 4);
+        keeper.screen.manager.fail_create = None;
+        run(&mut keeper, &at_size(NORMAL), &mut at, 60);
+        let kinds: Vec<_> = keeper
+            .screen
+            .manager
+            .ops
+            .iter()
+            .map(|op| match op {
+                Op::Create(spec) => (spec.plain, spec.sizes.len()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, [(false, 3), (true, 1), (false, 3)]);
+        assert_eq!(shown(&keeper), NORMAL);
     }
 
     #[test]
@@ -1796,7 +2208,7 @@ mod tests {
         keeper.screen.manager.refuses_moves = false;
         at += Duration::from_secs(1);
         turn(&mut keeper, Some(&duo), saw(Some(&duo.client), GRACE), at).unwrap();
-        assert_eq!(keeper.screen.manager.side(), Some(Side::Right));
+        assert_eq!(side_of(*keeper.screen.active().unwrap()), Some(Side::Right));
     }
 
     #[test]

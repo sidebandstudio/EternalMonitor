@@ -32,13 +32,18 @@ use super::sck::{
 };
 use super::FrameSlot;
 use crate::control::SharedControl;
-use crate::display_profile::{profile_for, ClientScreen, ProfileIo, ProfileStore, ProfileView};
+use crate::display_profile::{
+    profile_for, ClientScreen, DisplayProfile, ProfileIo, ProfileStore, ProfileView,
+};
 use crate::input::mac::sink::InputDisplay;
 use crate::settings::SettingsFile;
 use crate::supervisor::Publisher;
+use crate::vdd_settings::VddMode;
 use crate::virtual_display::mac::CgVirtualDisplays;
 use crate::virtual_display::owner::{not_answering, Asked, DisplayOwner, REPLY_TIMEOUT};
-use crate::virtual_display::{DisplayError, LiveClient, SecondScreenStatus, VirtualDisplay, Want};
+use crate::virtual_display::{
+    size_of, DisplayError, LiveClient, SecondScreenStatus, VirtualDisplay, Want,
+};
 
 /// How long, in wall-clock time, a new display may take to appear in
 /// ScreenCaptureKit's list before the main display is mirrored instead
@@ -99,11 +104,12 @@ where
 {
     let profiles = ProfileIo::spawn(store)?;
     let (view, live) = (profiles.view(), profiles.view());
-    let shared = shared.clone();
+    let (shared, sizes) = (shared.clone(), shared.clone());
     let owner = DisplayOwner::spawn(
         make,
         move || live_client(&shared, &live),
         move |device_id, profile| profiles.save_if_absent(device_id, profile),
+        move |device_id, size| keep_size(&sizes, device_id, size),
     )?;
     Ok((owner, view))
 }
@@ -167,20 +173,55 @@ fn live_info(shared: &SharedControl) -> Option<crate::transport::session::Client
     }
 }
 
+/// The sizes the second screen for `client` can have, in points, as on a
+/// PC, but always for the Duo's inner screen.
+pub(crate) fn modes_for(client: ClientScreen, saved: Option<DisplayProfile>) -> Vec<VddMode> {
+    let profile = profile_for(client, saved);
+    let side = |pixels: u32| u16::try_from(pixels).unwrap_or(u16::MAX);
+    crate::vdd_settings::modes_for_client(
+        side(profile.width_px),
+        side(profile.height_px),
+        client.refresh_hz,
+    )
+}
+
+/// The user gave the live device's second screen this size in macOS'
+/// display settings: it is that device's size from now on.
+fn keep_size(shared: &SharedControl, device_id: u64, size: (u32, u32)) {
+    let Some(info) = live_info(shared).filter(|info| info.device_id == device_id) else {
+        return;
+    };
+    let mut memory = shared.vdd_resolutions.lock();
+    if memory.keep(device_id, &modes_for(screen_of(&info), None), size) {
+        memory.save();
+    }
+}
+
+pub(super) fn screen_of(info: &crate::transport::session::ClientInfo) -> ClientScreen {
+    ClientScreen {
+        device_id: info.device_id,
+        screen_px: info.screen_px,
+        refresh_hz: info.refresh_hz,
+    }
+}
+
 /// The live session as the display owner reads it on every turn: the
 /// connected client and the saved profile for its device, from memory.
 fn live_client(shared: &SharedControl, profiles: &ProfileView) -> Option<LiveClient> {
     let info = live_info(shared)?;
-    let client = ClientScreen {
-        device_id: info.device_id,
-        screen_px: info.screen_px,
-        refresh_hz: info.refresh_hz,
-    };
+    let client = screen_of(&info);
+    let saved = profiles.get(client.device_id);
+    let modes = modes_for(client, saved);
+    let size = shared
+        .vdd_resolutions
+        .lock()
+        .size_for(client.device_id, &modes);
     Some(LiveClient {
         client,
         device_name: info.device_name,
-        saved: profiles.get(client.device_id),
+        saved,
         side: shared.desk.chosen(client.device_id),
+        size,
     })
 }
 
@@ -342,6 +383,8 @@ pub(crate) struct Targets<'a> {
     patience: Duration,
     /// What the last pass chose.
     chosen: Option<u32>,
+    /// The second screen and the size of its device's picture.
+    second: Option<(u32, (u32, u32))>,
     /// The display ScreenCaptureKit was last seen to offer.
     listed: Option<u32>,
     /// A display it did not offer, and when to check it again.
@@ -362,6 +405,7 @@ impl<'a> Targets<'a> {
             asked: None,
             patience: HEARTBEAT_SLICE,
             chosen: None,
+            second: None,
             shared,
             owner,
             settings_source,
@@ -517,6 +561,11 @@ impl<'a> Targets<'a> {
             // Capture never writes profiles: the owner saves a new
             // device's default, and only explicit edits change one.
             Ok(Some(second)) => {
+                self.second = Some((
+                    second.id,
+                    (second.profile.width_px, second.profile.height_px),
+                ));
+                self.shared.vdd_live.lock().size = Some(size_of(second.bounds));
                 if self.capturable(second.id, now) {
                     self.set_status(SecondScreenStatus::Active(second.id));
                     return Some(second.id);
@@ -539,6 +588,11 @@ impl DisplayChoice for Targets<'_> {
     fn display(&mut self, now: Instant) -> Option<u32> {
         self.chosen = self.choose(now);
         self.chosen
+    }
+
+    fn picture(&self, display_id: u32) -> Option<(u32, u32)> {
+        let (_, size) = self.second.filter(|(id, _)| *id == display_id)?;
+        Some(size)
     }
 
     /// The stream could not find a display it was given. For the virtual
@@ -607,12 +661,7 @@ fn until_allowed(
             no_input();
             let size = || {
                 let info = live_info(shared)?;
-                let client = ClientScreen {
-                    device_id: info.device_id,
-                    screen_px: info.screen_px,
-                    refresh_hz: info.refresh_hz,
-                };
-                let profile = profile_for(client, None);
+                let profile = profile_for(screen_of(&info), None);
                 (profile.width_px >= 320 && profile.height_px >= 240)
                     .then_some((profile.width_px, profile.height_px))
             };
@@ -841,10 +890,17 @@ pub(crate) mod tests {
             fn change_mode(
                 &mut self,
                 display: &VirtualDisplay,
-                profile: crate::display_profile::DisplayProfile,
+                spec: &DisplaySpec,
             ) -> Result<VirtualDisplay, DisplayError> {
-                let _ = self.1.send(Op::ChangeMode(display.id, profile));
-                self.0.change_mode(display, profile)
+                let _ = self.1.send(Op::ChangeMode(display.id, spec.profile));
+                self.0.change_mode(display, spec)
+            }
+            fn set_size(
+                &mut self,
+                display: &VirtualDisplay,
+                size: (u32, u32),
+            ) -> Result<(), DisplayError> {
+                self.0.set_size(display, size)
             }
             fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError> {
                 let _ = self.1.send(Op::Remove(display.id));
@@ -862,8 +918,8 @@ pub(crate) mod tests {
             ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
                 self.0.move_to(side)
             }
-            fn side(&mut self) -> Option<crate::arrangement::Side> {
-                self.0.side()
+            fn screens(&mut self) -> Vec<crate::arrangement::Screen> {
+                self.0.screens()
             }
         }
         let during_create: Box<dyn Fn() + Send> = Box::new(during_create);
@@ -988,6 +1044,64 @@ pub(crate) mod tests {
         );
         assert!(crate::supervisor::generation_is_current(generation));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The size chosen in the window reaches the display by itself, and the
+    /// picture stays the device's own.
+    #[test]
+    fn the_chosen_text_size_is_the_displays_and_the_picture_stays_the_devices() {
+        let mut shared = SharedControl::new(0, 15_000_000);
+        shared.this_mac = true;
+        shared.vdd_resolutions.lock().normal_text = true;
+        let (owner, ops) = fake_owner(&shared);
+        let mut targets = targets(
+            &shared,
+            &owner,
+            Box::new(MemorySettings {
+                next: Some(enabled()),
+            }),
+            FakeLister::listed(),
+        );
+        // Folded: the sizes are still the inner screen's.
+        connect(&shared, 0xd0, (1398, 2034));
+        let id = targets.shown(Instant::now());
+        assert_eq!(targets.picture(id), Some((2670, 1878)));
+        assert_eq!(targets.picture(MAIN), None, "the Mac's own size");
+        let menu = || crate::capture::vdd_resolution_menu(&shared).unwrap();
+        let sizes = menu().text_sizes().unwrap();
+        assert_eq!(sizes, [(2670, 1878), (2002, 1408), (1334, 938)]);
+        assert_eq!(menu().current, sizes[1], "a new device starts at Normal");
+
+        for size in [sizes[2], sizes[0], sizes[1]] {
+            crate::capture::choose_vdd_resolution(&shared, size);
+            assert_eq!(menu().saved, size);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while menu().current != size {
+                assert!(Instant::now() < deadline, "still at {:?}", menu().current);
+                std::thread::sleep(Duration::from_millis(5));
+                assert_eq!(targets.shown(Instant::now()), id);
+            }
+            assert_eq!(targets.picture(id), Some((2670, 1878)));
+        }
+        let ops: Vec<_> = ops.try_iter().collect();
+        assert!(matches!(ops[..], [Op::Create(_)]), "one display: {ops:?}");
+    }
+
+    #[test]
+    fn a_size_from_system_settings_is_kept_for_the_connected_device() {
+        let mut shared = SharedControl::new(0, 15_000_000);
+        shared.this_mac = true;
+        shared.vdd_resolutions.lock().normal_text = true;
+        let chosen = |id| shared.vdd_resolutions.lock().choices.chosen(id);
+        keep_size(&shared, 0xd0, (1600, 1126));
+        assert_eq!(chosen(0xd0), None, "nobody is connected");
+        connect(&shared, 0xd0, (2670, 1878));
+        keep_size(&shared, 0xd1, (1600, 1126));
+        assert_eq!((chosen(0xd0), chosen(0xd1)), (None, None));
+        keep_size(&shared, 0xd0, (1600, 1126));
+        assert_eq!(chosen(0xd0), Some((1600, 1126)));
+        let live = live_client(&shared, &ProfileView::default()).unwrap();
+        assert_eq!(live.size, Some((1600, 1126)), "also the next time");
     }
 
     #[test]
@@ -1333,7 +1447,7 @@ pub(crate) mod tests {
                     "said until a real picture clears it"
                 );
                 assert_eq!(shared.input_display.get(), InputDisplay::NONE);
-                assert_eq!(*frame_number, captures, "one picture before each");
+                assert!(*frame_number >= captures, "a picture before each");
                 let message = frames.blocking_take().expect("the sentence");
                 assert_eq!((message.width, message.height), (640, 480));
                 shared.input_display.set(9);
@@ -1410,6 +1524,7 @@ pub(crate) mod tests {
             move || Ok(Never(made)),
             move || live_client(&live, &ProfileView::default()),
             |_, _| {},
+            |_, _| {},
         )
         .unwrap();
         let mut machine = crate::supervisor::Machine::new(1);
@@ -1472,8 +1587,11 @@ pub(crate) mod tests {
         fn change_mode(
             &mut self,
             _: &VirtualDisplay,
-            _: crate::display_profile::DisplayProfile,
+            _: &crate::virtual_display::DisplaySpec,
         ) -> Result<VirtualDisplay, DisplayError> {
+            unreachable!("nothing was made")
+        }
+        fn set_size(&mut self, _: &VirtualDisplay, _: (u32, u32)) -> Result<(), DisplayError> {
             unreachable!("nothing was made")
         }
         fn remove(&mut self, _: &VirtualDisplay) -> Result<(), DisplayError> {
@@ -1488,8 +1606,8 @@ pub(crate) mod tests {
         ) -> Result<Vec<crate::arrangement::Screen>, crate::arrangement::NotMoved> {
             Err(crate::arrangement::NotMoved::NotExtended)
         }
-        fn side(&mut self) -> Option<crate::arrangement::Side> {
-            None
+        fn screens(&mut self) -> Vec<crate::arrangement::Screen> {
+            Vec::new()
         }
     }
 

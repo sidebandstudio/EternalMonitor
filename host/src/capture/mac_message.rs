@@ -228,6 +228,7 @@ fn append(text: &CFMutableAttributedString, words: &str, points: f64, bold: bool
 
 #[cfg(test)]
 mod tests {
+    use super::super::Taken;
     use super::*;
     use crate::control::SharedControl;
     use crate::i18n::Lang;
@@ -282,21 +283,29 @@ mod tests {
         let publisher = Publisher::live(&shared);
         crate::capture::mac_screen::tests::connect(&shared, 1, (640, 480));
         let (slot, frames) = super::super::frame_slot();
-        let started = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(60);
         let mut frame_number = 40;
+        let mut sent = Vec::new();
         let stopped = run(
             &slot,
             publisher,
             &mut frame_number,
             || Some((640, 480)),
-            || started.elapsed() > Duration::from_millis(1000),
+            || {
+                assert!(Instant::now() < deadline, "not kept alive");
+                if let Taken::Frame(frame) = frames.take_within(Duration::ZERO, &mut None) {
+                    sent.push(frame);
+                }
+                sent.len() == 3
+            },
         );
         assert!(!stopped, "the permission ended it");
-        // One new picture and a keepalive or two, numbered on from before.
-        assert!((42..=44).contains(&frame_number), "{frame_number}");
-        let last = frames.blocking_take().expect("a frame");
-        assert!(last.cached && last.surface.is_none());
-        assert_eq!((last.width, last.height), (640, 480));
+        // One new picture and two keepalives, numbered on from before.
+        let each: Vec<_> = sent.iter().map(|f| (f.frame_number, f.cached)).collect();
+        assert_eq!(each, [(41, false), (42, true), (43, true)]);
+        assert!(sent
+            .iter()
+            .all(|frame| frame.surface.is_none() && (frame.width, frame.height) == (640, 480)));
 
         shared.running.store(false, Ordering::SeqCst);
         assert!(run(&slot, publisher, &mut frame_number, || None, || false));

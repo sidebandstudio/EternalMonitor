@@ -547,12 +547,22 @@ Read back field by field from built events, without posting any:
   layout at start and when macOS says it changed; the input thread uses the last
   one read. A key goes up as the one that went down, whatever the layout is then.
 
-### Virtual displays are not reused across modes
+### The second screen's three sizes on a Mac
+
+A second screen has the same three sizes as on a PC, More room, Normal and Bigger
+text, and starts at Normal. The display is made with all three as modes, so a new
+size doesn't take the display away and the windows stay where they are. macOS
+draws Normal and Bigger text at two pixels a point and the picture is scaled to
+the device's own pixels, so text stays sharp.
+
+macOS doesn't always start a display in the mode wanted, and may pick one without
+Retina. So the app sets the size itself and checks that macOS took it. If it
+didn't, the display is replaced once by one with only that size. A size picked in
+System Settings is kept for that device, like the side.
 
 macOS 26 reportedly can't remove a display whose mode was changed, until the
-process that made it exits. So a new size makes a new display. This still needs a
-check on a real macOS 26; if a display stays behind there, a small helper process
-that owns them is the way out.
+process that made it exits. This still needs a check on a real macOS 26; if a
+display stays behind there, a small helper process that owns them is the way out.
 
 ### What the second screen leaves behind
 

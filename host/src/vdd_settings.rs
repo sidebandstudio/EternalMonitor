@@ -380,6 +380,18 @@ impl ResolutionMemory {
         true
     }
 
+    /// Chosen for the device `device` in macOS' display settings, which can
+    /// list sizes of its own. Whether anything changed.
+    #[cfg(target_os = "macos")]
+    pub fn keep(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        if device == 0 || !usable_size(size) || self.size_for(device, modes) == Some(size) {
+            return false;
+        }
+        let (width, height) = size;
+        self.choices.0.insert(device, Size { width, height });
+        true
+    }
+
     /// Hand the choices to the writer: no disk access here, so the window's
     /// thread, which calls this holding the memory's lock, never waits for
     /// the disk.

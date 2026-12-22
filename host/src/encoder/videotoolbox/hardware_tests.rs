@@ -1598,7 +1598,9 @@ fn sharpness(decoder: &mut ffmpeg_next::decoder::Video, unit: &[u8], page: &[u8]
     decoder.receive_frame(&mut frame).unwrap();
     let (luma, stride, width) = (frame.data(0), frame.stride(0), frame.width() as usize);
     let error: f64 = page
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .map(|(at, pixel)| {
             let want = 16.0 + 219.0 * f64::from(pixel[0]) / 255.0;

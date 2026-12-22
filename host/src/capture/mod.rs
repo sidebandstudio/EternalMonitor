@@ -790,6 +790,11 @@ pub fn connected_vdd_modes(
     shared: &SharedControl,
 ) -> Option<(u64, Vec<crate::vdd_settings::VddMode>)> {
     let info = shared.session.lock().client_info()?;
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        let modes = mac_screen::modes_for(mac_screen::screen_of(&info), None);
+        return Some((info.device_id, modes));
+    }
     let modes =
         crate::vdd_settings::modes_for_client(info.screen_px.0, info.screen_px.1, info.refresh_hz);
     Some((info.device_id, turned_modes(shared, modes)))
@@ -874,7 +879,7 @@ pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
     let mut sizes = crate::vdd_settings::sizes(&modes);
     let chosen = shared.vdd_resolutions.lock().size_for(device, &modes);
     let requested = crate::vdd_settings::requested_mode(&modes, chosen)?;
-    let on = shared.vdd_output.lock().is_some();
+    let on = second_screen_is_on(shared);
     let live = on.then(|| shared.vdd_live.lock().size).flatten();
     let saved = (requested.width, requested.height);
     let current = live.unwrap_or(saved);
@@ -886,6 +891,15 @@ pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
         saved,
         odd,
     })
+}
+
+fn second_screen_is_on(shared: &SharedControl) -> bool {
+    #[cfg(target_os = "macos")]
+    if let crate::virtual_display::SecondScreenStatus::Active(_) = *shared.mac_second_screen.lock()
+    {
+        return true;
+    }
+    shared.vdd_output.lock().is_some()
 }
 
 /// A click on `clicked` in the app's Resolution choice (see [`Click`]).
@@ -977,6 +991,11 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
                 "Second screen resolution for this iPad"
             );
         }
+    }
+    // On a Mac the display's owner sees the choice by itself.
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        return;
     }
     second_screen::settle_again(shared);
 }

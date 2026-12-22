@@ -23,9 +23,9 @@ use objc2_core_graphics::{
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamFrameInfoScreenRect, SCStreamFrameInfoStatus, SCStreamOutput,
-    SCStreamOutputType,
+    SCCaptureResolutionType, SCContentFilter, SCDisplay, SCShareableContent, SCStream,
+    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoScreenRect, SCStreamFrameInfoStatus,
+    SCStreamOutput, SCStreamOutputType,
 };
 use tracing::{info, warn};
 
@@ -257,6 +257,11 @@ impl ScreenStream {
             config.setPixelFormat(settings.pixel_format);
             config.setShowsCursor(settings.shows_cursor);
             config.setQueueDepth(settings.queue_depth as isize);
+            // A second screen's desktop fills the device's picture; its shape
+            // is that of the picture but for a pixel.
+            config.setScalesToFit(true);
+            config.setPreservesAspectRatio(false);
+            config.setCaptureResolution(SCCaptureResolutionType::Best);
             // The decoder assumes BT.709.
             config.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
             (filter, config)
@@ -363,6 +368,11 @@ fn publish_geometry(
     });
 }
 
+/// Whether a display was given another size, not only another place.
+fn resized(before: DisplayBounds, now: DisplayBounds) -> bool {
+    (before.width, before.height) != (now.width, now.height)
+}
+
 /// Captures the chosen display into `slot` until the generation stops, or
 /// the stream fails (returned as the stage's error, see
 /// [`CaptureFailure::into_error`]). When the choice changes, the stream moves
@@ -412,6 +422,7 @@ pub(crate) fn capture_from(
             return Ok(());
         };
         let (mut bounds, pixels) = display_geometry(display_id);
+        let pixels = choice.picture(display_id).unwrap_or(pixels);
         let settings = StreamSettings::new(display_id, pixels, shared.effective_fps());
         let stream = match ScreenStream::start(settings, &display.0, &mut keep_alive) {
             Ok(stream) => stream,
@@ -490,6 +501,9 @@ pub(crate) fn capture_from(
                     return Err(error(failure));
                 }
                 Step::Resend => {
+                    if resized(bounds, display_geometry(display_id).0) {
+                        continue 'stream;
+                    }
                     if let Some(surface) = cached.clone() {
                         publish(surface, now, true, frame_number);
                         pacing.resent(now);
@@ -508,6 +522,10 @@ pub(crate) fn capture_from(
                             if !is_from_display(rect, live) {
                                 warn!(?rect, ?live, "Dropped a frame from another display");
                                 continue;
+                            }
+                            if resized(bounds, live) {
+                                info!(?bounds, ?live, "The display has another size; restarting ScreenCaptureKit capture");
+                                continue 'stream;
                             }
                             bounds = live;
                             publish_geometry(publisher, display_id, bounds, pixels);

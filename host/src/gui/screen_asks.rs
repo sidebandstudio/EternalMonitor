@@ -136,7 +136,7 @@ impl AnalyzerApp {
                     self.put_ipad(side);
                 }
             }
-            (SCREEN_TURN, value) if self.second_screen_shapes() => {
+            (SCREEN_TURN, value) if self.screen_can_turn() => {
                 let orientation = if value == TURN_UPRIGHT {
                     Orientation::Portrait
                 } else {
@@ -212,19 +212,21 @@ impl AnalyzerApp {
         if !self.second_screen_shapes() {
             return state;
         }
-        state.can |= 1 << SCREEN_TURN;
-        let stands = self.stands();
-        state.turn = match stands {
-            Orientation::Landscape => TURN_SIDEWAYS,
-            Orientation::Portrait => TURN_UPRIGHT,
-        };
-        // The setting changes at once, the screen doesn't.
-        self.asks.turning = self.asks.turning.filter(|since| {
-            since.elapsed() < TURNED_BY
-                && (restarting || coming || stands != self.settings_vdd_orientation)
-        });
-        if self.asks.turning.is_some() {
-            state.busy |= 1 << SCREEN_TURN;
+        if self.screen_can_turn() {
+            state.can |= 1 << SCREEN_TURN;
+            let stands = self.stands();
+            state.turn = match stands {
+                Orientation::Landscape => TURN_SIDEWAYS,
+                Orientation::Portrait => TURN_UPRIGHT,
+            };
+            // The setting changes at once, the screen doesn't.
+            self.asks.turning = self.asks.turning.filter(|since| {
+                since.elapsed() < TURNED_BY
+                    && (restarting || coming || stands != self.settings_vdd_orientation)
+            });
+            if self.asks.turning.is_some() {
+                state.busy |= 1 << SCREEN_TURN;
+            }
         }
         let menu = crate::capture::vdd_resolution_menu(&shared);
         if let Some((menu, sizes)) = menu.and_then(|menu| {
@@ -286,12 +288,16 @@ impl AnalyzerApp {
     }
 
     /// Turning and text size belong to a second screen in the iPad's own
-    /// shape.
+    /// shape, which it always has on a Mac.
     pub(super) fn second_screen_shapes(&self) -> bool {
-        self.platform == Platform::Windows
+        (self.platform == Platform::Mac || self.settings_vdd_match)
             && self.screen_mode() == ScreenMode::Second
-            && self.settings_vdd_match
             && self.second_screen_problem().is_none()
+    }
+
+    /// On a Mac it always lies on its side.
+    fn screen_can_turn(&self) -> bool {
+        self.platform == Platform::Windows && self.second_screen_shapes()
     }
 
     /// Whether this iPad fills its screen in Mirror. `None` until someone

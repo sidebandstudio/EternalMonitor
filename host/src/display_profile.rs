@@ -1,5 +1,6 @@
-//! The host-side display profile saved per client device: the mode a
-//! second-screen virtual display is created with for that device.
+//! The host-side display profile saved per client device: the picture a
+//! second-screen virtual display is made for, and the sizes its desktop can
+//! have.
 //!
 //! The iPhone Duo is the reason it exists. Its inner screen is 2670×1878
 //! landscape and its outer screen 1398×2034, and HELLO2 reports whichever
@@ -31,8 +32,9 @@ pub const DUO_INNER: (u32, u32) = (2670, 1878);
 /// The Duo's outer screen, portrait-native as the client reports it.
 pub const DUO_OUTER: (u32, u32) = (1398, 2034);
 
-/// A display mode in pixels. With `hidpi` the desktop is half that in
-/// points (a @2x Retina display), so the pixel sizes are kept even.
+/// The device's own picture in pixels, both sides even. The desktop on it is
+/// one of [`desktop_sizes`], in points; with `hidpi` macOS draws the smaller
+/// ones at twice the pixels, so that text stays sharp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisplayProfile {
     pub width_px: u32,
@@ -42,14 +44,24 @@ pub struct DisplayProfile {
 }
 
 impl DisplayProfile {
-    /// The desktop size in points.
-    pub fn points(&self) -> (u32, u32) {
-        if self.hidpi {
-            (self.width_px / 2, self.height_px / 2)
+    /// How many pixels macOS draws for a point of a desktop of `size`. One
+    /// is enough when the device has a pixel for each.
+    pub fn scale(&self, size: (u32, u32)) -> u32 {
+        if self.hidpi && size.0 < self.width_px {
+            2
         } else {
-            (self.width_px, self.height_px)
+            1
         }
     }
+}
+
+/// The sizes the desktop on such a display can have, in points: More room,
+/// Normal and Bigger text, as on a PC (`vdd_settings::text_sizes`).
+pub fn desktop_sizes(profile: DisplayProfile) -> Vec<(u32, u32)> {
+    let own = (profile.width_px, profile.height_px);
+    let side = |pixels: u32| u16::try_from(pixels).unwrap_or(u16::MAX);
+    let offered = crate::vdd_settings::client_sizes(side(own.0), side(own.1));
+    crate::vdd_settings::text_sizes(&offered).map_or(vec![own], |sizes| sizes.to_vec())
 }
 
 /// What a client said about its screen in HELLO2.
@@ -419,7 +431,10 @@ mod tests {
         for screen in [(1878, 2670), (2670, 1878), (1398, 2034), (2034, 1398)] {
             assert_eq!(profile_for(client(screen, 120), None), INNER, "{screen:?}");
         }
-        assert_eq!(INNER.points(), (1335, 939));
+        let sizes = desktop_sizes(INNER);
+        assert_eq!(sizes, [(2670, 1878), (2002, 1408), (1334, 938)]);
+        let scales: Vec<_> = sizes.iter().map(|size| INNER.scale(*size)).collect();
+        assert_eq!(scales, [1, 2, 2]);
         assert_eq!(fallback_refresh(INNER), Some(60));
     }
 
@@ -435,7 +450,8 @@ mod tests {
                 hidpi: true
             }
         );
-        assert_eq!(profile.points(), (1210, 834));
+        let sizes = desktop_sizes(profile);
+        assert_eq!(sizes, [(2420, 1668), (1814, 1250), (1210, 834)]);
         // Odd panels round down to even pixels; no refresh means 60.
         let odd = profile_for(client((1621, 2161), 0), None);
         assert_eq!(

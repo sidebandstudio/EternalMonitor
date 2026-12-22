@@ -87,13 +87,17 @@ impl DisplayOwner {
     /// that called for it is answered; a save that did not happen is tried
     /// again on a later turn (`Keeper::save_first_profile`).
     ///
-    /// Neither `live` nor `save_first` may touch the disk, or every answer
+    /// `keep_size` keeps a size the user gave a device's display in macOS'
+    /// settings; the next `live` has it.
+    ///
+    /// None of them may touch the disk, or every answer
     /// after them waits for it: the host reads a `ProfileView` and hands
     /// saves to a `ProfileIo` thread (`capture::mac_screen::spawn_owner`).
     pub fn spawn<M, F>(
         make: F,
         mut live: impl FnMut() -> Option<LiveClient> + Send + 'static,
         save_first: impl FnMut(u64, DisplayProfile) + Send + 'static,
+        keep_size: impl FnMut(u64, (u32, u32)) + Send + 'static,
     ) -> std::io::Result<Self>
     where
         M: VirtualDisplayManager + 'static,
@@ -105,8 +109,11 @@ impl DisplayOwner {
         std::thread::Builder::new()
             .name("display-owner".into())
             .spawn(move || {
-                let mut keeper =
-                    make().map(|manager| Keeper::new(manager).saving_first_profiles(save_first));
+                let mut keeper = make().map(|manager| {
+                    Keeper::new(manager)
+                        .saving_first_profiles(save_first)
+                        .keeping_sizes(keep_size)
+                });
                 if let Err(error) = &keeper {
                     tracing::warn!(%error, "Second-screen displays are unavailable");
                 }
@@ -295,6 +302,7 @@ mod tests {
             device_name: "Duo".into(),
             saved: None,
             side: None,
+            size: None,
         }
     }
 
@@ -320,9 +328,16 @@ mod tests {
         fn change_mode(
             &mut self,
             display: &VirtualDisplay,
-            profile: crate::display_profile::DisplayProfile,
+            spec: &super::super::DisplaySpec,
         ) -> Result<VirtualDisplay, DisplayError> {
-            self.0.change_mode(display, profile)
+            self.0.change_mode(display, spec)
+        }
+        fn set_size(
+            &mut self,
+            display: &VirtualDisplay,
+            size: (u32, u32),
+        ) -> Result<(), DisplayError> {
+            self.0.set_size(display, size)
         }
         fn remove(&mut self, display: &VirtualDisplay) -> Result<(), DisplayError> {
             let _ = self.1.send(Op::Remove(display.id));
@@ -340,8 +355,8 @@ mod tests {
         ) -> Result<Vec<crate::arrangement::Screen>, NotMoved> {
             self.0.move_to(side)
         }
-        fn side(&mut self) -> Option<crate::arrangement::Side> {
-            self.0.side()
+        fn screens(&mut self) -> Vec<crate::arrangement::Screen> {
+            self.0.screens()
         }
     }
 
@@ -351,6 +366,7 @@ mod tests {
         let owner = DisplayOwner::spawn(
             move || Ok(Reporting(FakeDisplays::default(), ops_tx)),
             move || session.lock().unwrap().clone(),
+            |_, _| {},
             |_, _| {},
         )
         .unwrap();
@@ -443,6 +459,7 @@ mod tests {
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 io.save_if_absent(device_id, profile);
             },
+            |_, _| {},
         )
         .unwrap();
         (owner, asked, view)
@@ -573,6 +590,7 @@ mod tests {
             },
             || Some(duo()),
             |_, _| {},
+            |_, _| {},
         )
         .unwrap();
         for _ in 0..2 {
@@ -601,6 +619,7 @@ mod tests {
                     })
                 },
                 move || live.lock().unwrap().clone(),
+                |_, _| {},
                 |_, _| {},
             )
             .unwrap();

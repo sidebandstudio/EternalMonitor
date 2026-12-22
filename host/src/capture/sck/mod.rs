@@ -34,7 +34,8 @@ pub const PIXEL_FORMAT_420V: u32 = u32::from_be_bytes(*b"420v");
 pub struct StreamSettings {
     pub display_id: u32,
     /// Output size in pixels: the display's backing size, so a HiDPI
-    /// display is captured at full resolution, not its size in points.
+    /// display is captured at full resolution, not its size in points; or
+    /// [`DisplayChoice::picture`].
     pub width: u32,
     pub height: u32,
     /// `minimumFrameInterval` is 1/fps. macOS 15 defaults it to 1/60, so a
@@ -297,6 +298,12 @@ impl SparsePacing {
 pub trait DisplayChoice {
     /// `None` while there is nobody to capture for.
     fn display(&mut self, now: Instant) -> Option<u32>;
+    /// The size `display_id` is captured in when that isn't its own: a second
+    /// screen's desktop is drawn larger or smaller than the device's screen,
+    /// and always goes there in the device's own pixels.
+    fn picture(&self, _display_id: u32) -> Option<(u32, u32)> {
+        None
+    }
     /// ScreenCaptureKit does not offer `display_id`. Returns whether to
     /// ask again (another display may be chosen) instead of failing.
     fn not_listed(&mut self, display_id: u32, now: Instant) -> bool;

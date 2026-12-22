@@ -10,7 +10,11 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
+use eframe::egui::{
+    self,
+    accesskit::{Role, Toggled},
+    vec2, Key, Vec2,
+};
 use egui_kittest::{
     kittest::{By, NodeT, Queryable},
     Harness, SnapshotResults,
@@ -32,7 +36,7 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
     FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
     MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TURN_UPRIGHT,
+    SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TURN_UPRIGHT,
 };
 
 #[path = "support/window.rs"]
@@ -137,6 +141,7 @@ fn shared() -> SharedControl {
     shared.pairing.lock().set_test_qr_key(QR_KEY);
     // As main.rs leaves it on macOS.
     shared.audio_enabled.store(false, Ordering::SeqCst);
+    shared.vdd_resolutions.lock().normal_text = true;
     shared.desk.seen(0, vec![screen(0, 1512, 982)], None);
     shared
 }
@@ -227,6 +232,7 @@ fn live(shared: &SharedControl, peer: PeerId) {
     connect(shared, peer, Duration::ZERO);
     picture(shared, peer);
     *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+    shared.vdd_live.lock().size = Some((1814, 1250));
 }
 
 fn window(shared: &SharedControl, size: Vec2) -> Harness<'static, AnalyzerApp> {
@@ -361,16 +367,19 @@ fn a_new_device_goes_from_the_code_to_the_second_screen(mac: &Mac, results: &mut
     home.run_steps(12);
     assert!(shows(&home, "Test iPhone is your second screen"));
     // What the Mac host can't do yet isn't offered.
-    for label in [
-        "Graphics tablet",
-        "Sound on PC",
-        "Turn upright",
-        "Text size",
-        "Not now",
-    ] {
+    for label in ["Graphics tablet", "Sound on PC", "Turn upright", "Not now"] {
         assert!(!shows(&home, label), "{label}");
     }
+    let size = |name| home.get_by_role_and_label(Role::RadioButton, name);
+    assert!(shows(&home, "Text size"));
+    let normal = size("Normal").accesskit_node().toggled();
+    assert_eq!(normal, Some(Toggled::True));
     snapshot(&mut home, "mac-second");
+    home.get_by_role_and_label(Role::RadioButton, "Bigger text")
+        .click();
+    home.run_steps(4);
+    let chosen = shared.vdd_resolutions.lock().choices.chosen(DEVICE_ID);
+    assert_eq!(chosen, Some((1210, 834)));
     press(&mut home, "Disconnect");
     assert!(!shared.client_connected());
     results.extend_harness(&mut home);
@@ -506,14 +515,14 @@ fn the_device_asks_for_what_a_mac_can_do(mac: &Mac) {
         (now.modes, now.mode, now.busy),
         (both, MODE_SECOND_SCREEN, 0)
     );
-    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_SIDE);
-    assert_eq!((now.side, now.turn, now.text), (SIDE_RIGHT, 0, 0));
+    assert_eq!(
+        now.can,
+        1 << SCREEN_MODE | 1 << SCREEN_SIDE | 1 << SCREEN_TEXT
+    );
+    assert_eq!((now.side, now.turn), (SIDE_RIGHT, 0));
+    assert_eq!(now.text, TEXT_NORMAL);
 
-    for (kind, value) in [
-        (SCREEN_MODE, MODE_TABLET),
-        (SCREEN_TURN, TURN_UPRIGHT),
-        (SCREEN_TEXT, TEXT_BIGGER),
-    ] {
+    for (kind, value) in [(SCREEN_MODE, MODE_TABLET), (SCREEN_TURN, TURN_UPRIGHT)] {
         let before = device.hears();
         device.tap(kind, value);
         home.run_steps(4);
@@ -522,6 +531,17 @@ fn the_device_asks_for_what_a_mac_can_do(mac: &Mac) {
         assert_eq!(now, before, "{kind}");
     }
     assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+    assert_eq!(asked.try_iter().count(), 0, "the stream goes on");
+
+    // The text size, "Changing" until macOS has set it.
+    device.tap(SCREEN_TEXT, TEXT_BIGGER);
+    home.run_steps(4);
+    let now = device.hears();
+    assert_eq!((now.text, now.busy), (TEXT_NORMAL, 1 << SCREEN_TEXT));
+    shared.vdd_live.lock().size = Some((1210, 834));
+    home.run_steps(4);
+    let now = device.hears();
+    assert_eq!((now.text, now.busy), (TEXT_BIGGER, 0));
     assert_eq!(asked.try_iter().count(), 0, "the stream goes on");
 
     // Mirror, once the stream has restarted, and Fill in it.
@@ -554,7 +574,8 @@ fn the_device_asks_for_what_a_mac_can_do(mac: &Mac) {
     home.run_steps(4);
     let now = device.hears();
     assert_eq!((now.mode, now.busy), (MODE_SECOND_SCREEN, 1 << SCREEN_MODE));
-    assert_eq!(now.can, 1 << SCREEN_MODE, "nothing to move yet");
+    let can = 1 << SCREEN_MODE | 1 << SCREEN_TEXT;
+    assert_eq!(now.can, can, "nothing to move yet");
     // While the Mac is locked it doesn't come, and the device hears why.
     *shared.capture_block.lock() = Some(CaptureBlock::SecureDesktop);
     home.run_steps(4);

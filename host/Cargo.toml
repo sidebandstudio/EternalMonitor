@@ -122,6 +122,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFData",
     "CFDictionary",
     "CFNotificationCenter",
+    "CFNumber",
     "CFString",
     "objc2",
 ] }
