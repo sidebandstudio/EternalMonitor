@@ -58,7 +58,8 @@ enum ManualAddress: Equatable {
     }
 }
 
-/// No addresses or host names. The card and feedback use the same result.
+/// What this iPad found out about a PC that didn't answer. No addresses or
+/// host names. The screen (`Trouble`) and feedback use the same result.
 /// A timeout alone is never evidence of a firewall block.
 enum ConnectionHelp: String, Equatable {
     case visible = "pc_visible"
@@ -83,31 +84,9 @@ enum ConnectionHelp: String, Equatable {
         case .noNetwork: return .pathUnavailable
         case .usbFailed, .noReply(usb: true): return .usb
         case .localNetworkBlocked: return .localNetwork
+        case .otherNetwork: return .otherNetwork
         case .noPicture: return .noPicture
         default: return nil
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .visible: return "We found your PC, but it didn't answer"
-        case .otherNetwork: return "Check the network first"
-        case .offline: return "Your iPad is offline"
-        case .pathUnavailable: return "Check the network connection"
-        case .usb: return "Your PC didn't answer over USB"
-        case .localNetwork: return ConnectionProblem.localNetworkBlocked.title
-        case .noPicture: return "Your PC answered, but no picture arrived"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .visible: return "Open Stream in EternalMonitor on your PC. Look for a firewall warning and choose Fix it if offered. Then try again."
-        case .otherNetwork: return "This address looks like it's on another network. Join the same network as your PC, then scan the QR code on its Stream page."
-        case .offline, .pathUnavailable: return "Join the same Wi-Fi network as your PC, or use a USB cable."
-        case .usb: return "Open EternalMonitor on your PC, then unplug the cable and plug it in again. If that doesn't help, open Apple Devices on your PC and check that it shows your iPad. If asked, tap Trust on your iPad."
-        case .localNetwork: return ConnectionProblem.localNetworkBlocked.detail
-        case .noPicture: return ConnectionProblem.noPicture.detail
         }
     }
 

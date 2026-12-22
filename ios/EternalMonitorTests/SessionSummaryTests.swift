@@ -215,7 +215,6 @@ final class SessionSummaryTests: XCTestCase {
         link.onError?(UDPReceiver.waitingError(.posix(.ENETDOWN), status: .unsatisfied, reason: .notAvailable))
         try await until("ended") { manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .wifiOff)
-        XCTAssertEqual(manager.problem?.title, "Wi-Fi is off")
         XCTAssertEqual(logged(manager, "connection").filter { $0.hasPrefix("Disconnect ") },
                        ["Disconnect state=connecting reason=noNetwork"])
         let line = logged(manager, "summary").first ?? ""
@@ -234,7 +233,6 @@ final class SessionSummaryTests: XCTestCase {
             link.onError?(UDPReceiver.waitingError(.posix(code), status: .satisfied, reason: nil))
             try await until("ended") { manager.state == .disconnected }
             XCTAssertNotEqual(manager.problem, .wifiOff, "\(code)")
-            XCTAssertNotEqual(manager.problem?.title, "Wi-Fi is off", "\(code)")
             XCTAssertEqual(logged(manager, "connection").filter { $0.hasPrefix("Disconnect ") },
                            ["Disconnect state=connecting reason=linkFailed"], "\(code)")
             let line = logged(manager, "summary").first ?? ""
@@ -251,7 +249,6 @@ final class SessionSummaryTests: XCTestCase {
         manager.connect(host: "192.168.1.20", port: 9876)
         links.all.last?.onError?(LinkError(.localNetworkDenied, "UDP path not ready: Local network prohibited"))
         try await until("blocked") { manager.problem == .localNetworkBlocked }
-        XCTAssertEqual(manager.problem?.actions, [.openSettings, .retry])
 
         manager.retry()
         XCTAssertEqual(links.all.count, 2, "a new connection, not the failed one")
@@ -270,6 +267,24 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting)
         XCTAssertNil(manager.problem)
         manager.disconnect()
+    }
+
+    /// Back from Settings, where the switch may be on now: this iPad tries
+    /// again without a tap.
+    func testComingBackFromSettingsTriesAgainAfterLocalNetworkWasOff() async throws {
+        let previous = UserDefaults.standard.object(forKey: "allowUSB")
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previous, forKey: "allowUSB") }
+        let links = Links()
+        let manager = ConnectionManager(udpReceiver: { _ in links.make() })
+        defer { manager.cancel() }
+        manager.connect(host: "192.168.1.20", port: 9876)
+        links.all.last?.onError?(LinkError(.localNetworkDenied, "UDP path not ready: Local network prohibited"))
+        try await until("blocked") { manager.problem == .localNetworkBlocked }
+        manager.handleAppBackgrounded()
+        manager.handleAppForegrounded()
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertNil(manager.problem)
     }
 
     /// Heartbeats stop during a session: after the grace the app ends it as
@@ -317,7 +332,7 @@ final class SessionSummaryTests: XCTestCase {
                 manager.diagnostics.filter { $0.message == "Pairing code required" }.count == round + 1
             }
             let prompt = try XCTUnwrap(manager.pairingPrompt)
-            prompt.code = "123456"
+            prompt.enter("123456")
             manager.submitPairing()
         }
         try await until("paired") { manager.hostInfo != nil }
@@ -358,7 +373,7 @@ final class SessionSummaryTests: XCTestCase {
         let held = DispatchSemaphore(value: 0)
         queue.async { held.wait() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { held.signal() }
-        manager.pairingPrompt?.code = "123456"
+        manager.pairingPrompt?.enter("123456")
         manager.submitPairing()
         manager.cancel()
         let summaries = logged(manager, "summary")

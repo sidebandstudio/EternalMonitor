@@ -219,40 +219,47 @@ enum MovedPC {
         let key = SymmetricKey(data: token)
         let asked = IPv4Address(host)?.rawValue
         let box = LinkBox(link)
-        return await withCheckedContinuation { continuation in
-            let done = OSAllocatedUnfairLock(initialState: false)
-            let finish: @Sendable (WireIdentity?) -> Void = { result in
-                guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
-                box.link.controlQueue.async {
-                    box.link.onControlDatagram = nil
-                    box.link.onListenerReady = nil
-                    box.link.onError = nil
-                    box.link.stop()
+        // The caller no longer needs the answer: nothing more is sent.
+        let stop = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let done = OSAllocatedUnfairLock(initialState: false)
+                let finish: @Sendable (WireIdentity?) -> Void = { result in
+                    guard done.withLock({ finished in defer { finished = true }; return !finished }) else { return }
+                    box.link.controlQueue.async {
+                        box.link.onControlDatagram = nil
+                        box.link.onListenerReady = nil
+                        box.link.onError = nil
+                        box.link.stop()
+                    }
+                    continuation.resume(returning: result)
                 }
-                continuation.resume(returning: result)
-            }
-            link.onControlDatagram = { data in
-                guard case .identity(let identity)? = Wire.parseControl(data)?.message,
-                      identity.version == WireIdentify.version, identity.nonce == nonce else { return }
-                let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
-                guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
-                    return finish(nil)
+                stop.withLock { $0 = { finish(nil) } }
+                link.onControlDatagram = { data in
+                    guard case .identity(let identity)? = Wire.parseControl(data)?.message,
+                          identity.version == WireIdentify.version, identity.nonce == nonce else { return }
+                    let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
+                    guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
+                        return finish(nil)
+                    }
+                    // The PC signs where it receives the stream. An answer for
+                    // another address isn't the saved PC at this one.
+                    if identity.port == port, let asked, identity.addresses.contains(asked) { finish(identity) }
                 }
-                // The PC signs where it receives the stream. An answer for
-                // another address isn't the saved PC at this one.
-                if identity.port == port, let asked, identity.addresses.contains(asked) { finish(identity) }
-            }
-            link.onError = { _ in finish(nil) }
-            link.onListenerReady = { _ in
-                for attempt in 0..<attempts {
-                    box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
-                        if !done.withLock({ $0 }) { box.link.send(request) }
+                link.onError = { _ in finish(nil) }
+                link.onListenerReady = { _ in
+                    for attempt in 0..<attempts {
+                        box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
+                            if !done.withLock({ $0 }) { box.link.send(request) }
+                        }
                     }
                 }
+                // A link that never gets ready ends here too.
+                DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(nil) }
+                if Task.isCancelled || !link.start(host: host) { finish(nil) }
             }
-            // A link that never gets ready ends here too.
-            DispatchQueue.global().asyncAfter(deadline: .now() + interval * Double(attempts) + 0.5) { finish(nil) }
-            if !link.start(host: host) { finish(nil) }
+        } onCancel: {
+            stop.withLock { $0 }?()
         }
     }
 

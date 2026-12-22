@@ -71,7 +71,7 @@ final class ConnectionHelpTests: XCTestCase {
         context.help = .visible
         context.attempts = 3
         context.attemptedTransport = "Wi-Fi"
-        let kind = Feedback.Kind.problem(ConnectionHelp.visible.title)
+        let kind = Feedback.Kind.problem("Your PC is on, but it isn't answering")
         XCTAssertTrue(Feedback.subject(kind, context).contains("pc_visible"))
         let message = Feedback.body(kind, context)
         XCTAssertTrue(message.contains(ConnectionHelp.visible.evidence))
