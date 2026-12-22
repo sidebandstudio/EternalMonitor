@@ -902,7 +902,8 @@ final class USBLinkFailureTests: XCTestCase {
         cables.append(try await plugIn(manager))
         await answer(hostCaps: caps | HelloAck.hostCapTablet)
         try await until("connected") { manager.state == .connected }
-        try say(screen(3, handled: 0, busy: 0), session: 41)
+        // It reads the choice again, now that there is a new session.
+        try say(screen(3, handled: 2, busy: 0), session: 41)
         try await until("tablet") { manager.modeOnItsWay == nil }
         XCTAssertFalse(manager.nowUsingCable)
         XCTAssertNil(manager.problem)
