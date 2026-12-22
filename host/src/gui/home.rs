@@ -893,7 +893,7 @@ fn ways_to_connect(ui: &mut Ui) {
             card(
                 true,
                 tr("Scan the code"),
-                tr("Open EternalMonitor on your iPad and tap Scan QR code."),
+                tr("Open EternalMonitor on your iPad and tap Scan the code."),
             ),
             card(false, tr("Tap this PC"), &open),
             card(false, tr("Plug in a cable"), tr("No Wi-Fi or code needed.")),

@@ -145,7 +145,7 @@
   "Only one copy can work at a time. Quit the other one, and this one starts by itself.": "एक बार में एक ही कॉपी चल सकती है। दूसरी को बंद करें, यह अपने आप शुरू हो जाएगी।",
   "Only this once. It stops anyone else on your Wi-Fi from connecting.": "बस इस बार। इससे आपके Wi-Fi पर कोई और कनेक्ट नहीं कर पाता।",
   "Open Apple Devices to use the cable": "केबल इस्तेमाल करने के लिए Apple Devices खोलें",
-  "Open EternalMonitor on your iPad and tap Scan QR code.": "अपने iPad पर EternalMonitor खोलें और QR कोड स्कैन करें पर टैप करें।",
+  "Open EternalMonitor on your iPad and tap Scan the code.": "अपने iPad पर EternalMonitor खोलें और “कोड स्कैन करें” पर टैप करें।",
   "Open EternalMonitor on {device}. It connects by itself.": "{device} पर EternalMonitor खोलें। यह अपने आप कनेक्ट हो जाएगा।",
   "Open EternalMonitor when Windows starts?": "Windows शुरू होने पर EternalMonitor खोलें?",
   "Open Windows Security": "Windows सुरक्षा खोलें",

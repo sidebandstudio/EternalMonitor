@@ -102,7 +102,7 @@ on your iPad. Tap **Accept**, then **Install**.
      wait a moment. If it says **Couldn't get its address**, type the
      **Address** instead. Tap **Find PCs** to look again. PCs you used before
      stay under **Recent**.
-   - **Scan the QR code.** On the iPad, tap **Scan QR code**, allow the
+   - **Scan the QR code.** On the iPad, tap **Scan the code**, allow the
      camera, and point it at the code in the PC window.
    - **Type the address.** On the PC, open **Settings** and find **Address**
      under **Connection**. Type it into the iPad, then tap **Connect**.

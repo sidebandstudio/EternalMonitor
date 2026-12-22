@@ -353,9 +353,9 @@ fn cable(on_usb: bool, on_wifi: bool, plugged: bool, reachable: bool, installed:
         row(
             Waiting,
             if on_wifi {
-                "Cable detected, still using Wi-Fi. Check Trust on the iPad and tap Connect USB if paused."
+                "Cable detected, still using Wi-Fi. Check Trust on the iPad and tap Use a cable if paused."
             } else {
-                "Unlock your iPad and open EternalMonitor. Tap Connect USB if paused."
+                "Unlock your iPad and open EternalMonitor. Tap Use a cable if paused."
             },
         )
     }

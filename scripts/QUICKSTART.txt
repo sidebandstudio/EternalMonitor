@@ -38,7 +38,7 @@ https://apps.apple.com/app/id6774838098
    stop or restart the stream, or choose Quit to exit EternalMonitor.
 2. Open EternalMonitor on the iPad. The first time, it asks to find devices
    on your local network. Tap Allow.
-3. Tap your PC under "Found on this network". Or tap "Scan QR code" and
+3. Tap your PC under "Found on this network". Or tap "Scan the code" and
    point the iPad at the code in this window. Or type the Address shown
    in this window's Settings and tap "Connect to PC".
 4. The first time, the iPad shows "Pair with your PC". Type the six-digit

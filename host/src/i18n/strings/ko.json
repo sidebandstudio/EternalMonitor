@@ -145,7 +145,7 @@
   "Only one copy can work at a time. Quit the other one, and this one starts by itself.": "한 번에 하나만 실행할 수 있습니다. 다른 쪽을 종료하면 자동으로 시작됩니다.",
   "Only this once. It stops anyone else on your Wi-Fi from connecting.": "이번 한 번만 입력합니다. 같은 Wi-Fi의 다른 사람이 연결하지 못하게 합니다.",
   "Open Apple Devices to use the cable": "케이블을 사용하려면 Apple Devices를 여세요",
-  "Open EternalMonitor on your iPad and tap Scan QR code.": "iPad에서 EternalMonitor를 열고 QR 코드 스캔을 탭하세요.",
+  "Open EternalMonitor on your iPad and tap Scan the code.": "iPad에서 EternalMonitor를 열고 '코드 스캔'을 탭하세요.",
   "Open EternalMonitor on {device}. It connects by itself.": "{device}에서 EternalMonitor를 열면 자동으로 연결됩니다.",
   "Open EternalMonitor when Windows starts?": "Windows가 시작될 때 EternalMonitor를 열까요?",
   "Open Windows Security": "Windows 보안 열기",

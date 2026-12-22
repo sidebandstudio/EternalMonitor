@@ -729,7 +729,7 @@ pub(super) fn usb_summary(
             "Connected",
         ),
         "Waiting for the iPad app" => (
-            "iPad plugged in. Open EternalMonitor on it. If USB is paused, tap Connect USB."
+            "iPad plugged in. Open EternalMonitor on it. If USB is paused, tap Use a cable."
                 .to_string(),
             "Ready",
         ),
