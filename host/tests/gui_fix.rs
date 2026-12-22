@@ -292,6 +292,8 @@ fn snapshot(h: &mut Window, results: &mut SnapshotResults, name: &str) {
     static TAKEN: AtomicU32 = AtomicU32::new(0);
     let taken = TAKEN.fetch_add(1, Ordering::Relaxed) + 1;
     h.input_mut().time = Some(f64::from(taken) * 1000.0);
+    // Where the last button was depends on how far the page had scrolled.
+    h.event(egui::Event::PointerGone);
     h.run_steps(1);
     h.input_mut().time = None;
     h.run_steps(6);
@@ -900,8 +902,15 @@ fn it_fits_in_every_language(results: &mut SnapshotResults) {
         click(&mut h, "The picture freezes, lags or looks wrong");
         passes_until(&pc, "the first try", |world| !world.set.is_empty());
         state(&mut h, "looking", "Watching the picture for 30 seconds");
+        let line = h.get(id("Watching the picture for 30 seconds")).rect();
+        assert!(line.bottom() < SMALLEST.y, "{code}: {line:?} is below");
         pc.0.lock().held = false;
         state(&mut h, "card", "Restart and try it");
+        let button = h.get(id("Restart and try it")).rect();
+        assert!(
+            button.top() > 200.0,
+            "{code}: {button:?} isn't in its place"
+        );
         click(&mut h, "Not now");
         state(&mut h, "failed", NOT_FIXED);
         click(&mut h, "See the report");

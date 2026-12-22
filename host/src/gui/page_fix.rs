@@ -57,7 +57,7 @@ pub(super) struct FixIt {
     /// The graphics card setting before a repair changed it, for Undo.
     before: Before,
     form: Form,
-    /// The state, the number of lines and the buttons drawn last.
+    /// The state, the newest line and the buttons drawn last.
     drawn: Drawn,
     stops: Stops,
     started: Instant,
@@ -92,7 +92,7 @@ struct Form {
 #[derive(Default)]
 struct Drawn {
     state: Option<State>,
-    lines: usize,
+    newest: (usize, bool),
     buttons: Vec<egui::Id>,
 }
 
@@ -480,19 +480,24 @@ impl AnalyzerApp {
             _ => self.putting_back(),
         };
 
+        let changed = self.fix.drawn.state != Some(head.state);
+        if changed {
+            let top = ui.cursor().min;
+            scroll_to(ui, Rect::from_two_pos(top, top - vec2(0.0, 40.0)));
+        }
         self.small_desk(ui, snap, client);
         ui.add_space(8.0);
         let mut press = None;
         let mut buttons = Vec::new();
-        let changed = self.fix.drawn.state != Some(head.state);
-        self.draw_head(ui, &head, changed, &mut buttons, &mut press);
+        self.draw_head(ui, &head, &mut buttons, &mut press);
         ui.add_space(4.0);
         if let Some(view) = &view {
             match head.state {
                 State::Failed => self.report_card(ui, &mut press),
                 State::Sent => sent_card(ui),
                 _ => {
-                    let new = view.lines.len() != self.fix.drawn.lines;
+                    // A change of the state shows the page from its top.
+                    let new = !changed && newest(view) != self.fix.drawn.newest;
                     list(ui, view, new);
                 }
             }
@@ -514,7 +519,7 @@ impl AnalyzerApp {
         }
         self.fix.drawn = Drawn {
             state: Some(head.state),
-            lines: view.as_ref().map_or(0, |view| view.lines.len()),
+            newest: view.as_ref().map(newest).unwrap_or_default(),
             buttons,
         };
         if let (Some(press), Some(view)) = (press, view) {
@@ -707,7 +712,6 @@ impl AnalyzerApp {
         &mut self,
         ui: &mut Ui,
         head: &Head,
-        changed: bool,
         ids: &mut Vec<egui::Id>,
         press: &mut Option<Press>,
     ) {
@@ -716,7 +720,7 @@ impl AnalyzerApp {
             .iter()
             .map(|(_, _, label)| widgets::button_width(ui, None, label) + 7.0)
             .sum();
-        let row = ui.horizontal_top(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             match head.state {
                 State::Looking => widgets::spinner(ui, MARK),
@@ -756,9 +760,6 @@ impl AnalyzerApp {
                 },
             );
         });
-        if changed {
-            scroll_to(ui, &row.response);
-        }
     }
 
     /// What stays, with its Undo, and the way on for whoever still sees the
@@ -918,7 +919,14 @@ fn advice_buttons(advice: &Advice) -> Vec<(Press, Tone, &'static str)> {
 
 // ── The list ────────────────────────────────────────────────────────────────
 
-/// What was checked, is being checked and comes next. `new`: a line began.
+/// The last line's number, and whether it has a note: it grows with one.
+fn newest(view: &View) -> (usize, bool) {
+    let note = view.lines.last().is_some_and(|line| line.note.is_some());
+    (view.lines.len(), note)
+}
+
+/// What was checked, is being checked and comes next. `new`: a line began,
+/// or grew.
 fn list(ui: &mut Ui, view: &View, new: bool) {
     if view.lines.is_empty() {
         return;
@@ -941,7 +949,7 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
                     })
                     .response;
                 if new && at + 1 == view.lines.len() {
-                    scroll_to(ui, &row);
+                    scroll_to(ui, row.rect);
                 }
             }
             for text in &view.ahead {
@@ -1028,14 +1036,14 @@ fn row(
 }
 
 /// Brings something new into view where the window is too low for all of it.
-fn scroll_to(ui: &Ui, response: &Response) {
+fn scroll_to(ui: &Ui, rect: Rect) {
     let still = widgets::moving(ui.ctx(), 1.0) == 0.0;
     let animation = if still {
         egui::style::ScrollAnimation::none()
     } else {
         ui.style().scroll_animation
     };
-    ui.scroll_to_rect_animation(response.rect, None, animation);
+    ui.scroll_to_rect_animation(rect, None, animation);
 }
 
 /// One line of "What's going wrong?", as wide as its card.
