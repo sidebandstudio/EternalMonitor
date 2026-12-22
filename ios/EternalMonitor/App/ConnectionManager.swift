@@ -582,16 +582,18 @@ final class ConnectionManager: ObservableObject {
                 if wish == .connect { self.answerCable(link, "The PC asks for this iPad: connecting over the cable") }
             }
         }
+        // Without an answer it is an older PC. One that answered before gets
+        // more time.
+        let (wait, tries) = (timing.cableAnswerSeconds, cablePCAnswers ? 10 : 1)
         heldCableTask = Task { @MainActor [weak self, weak link] in
-            let wait = self?.timing.cableAnswerSeconds ?? 1
-            for _ in 0..<10 where !answered.withLock({ $0 }) {
+            for _ in 0..<tries {
                 link?.send(Wire.encodeControl(sessionId: 0, msgSeq: 0, message: .call(.quiet)))
                 try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled, let self, let link, self.heldCable === link else { return }
-                guard !answered.withLock({ $0 }), !self.cablePCAnswers else { continue }
-                if cameBack { self.answerCable(link, "The cable is back: answering it again") }
-                return
+                guard !Task.isCancelled, !answered.withLock({ $0 }) else { return }
             }
+            guard let self, let link, self.heldCable === link else { return }
+            self.cablePCAnswers = false
+            if cameBack { self.answerCable(link, "The cable is back: answering it again") }
         }
         link.onClosed = { [weak self, weak link] in
             Task { @MainActor in
@@ -874,7 +876,8 @@ final class ConnectionManager: ObservableObject {
         modeChangeTask = Task { @MainActor [weak self] in
             if isUSB {
                 try? await Task.sleep(for: .seconds(cable))
-                guard let self, !Task.isCancelled else { return }
+                // The user may have disconnected meanwhile.
+                guard let self, !Task.isCancelled, self.screen.changingTo != nil else { return }
                 if self.state == .disconnected, self.reconnectCycleID == nil {
                     // The PC on the cable didn't call again.
                     self.problem = .lost(.pcStoppedResponding)
