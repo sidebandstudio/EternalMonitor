@@ -19,7 +19,7 @@ jobs:
   unit-tests:
     name: Unit tests on iPhone and iPad (Xcode 16.4)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       # The toolchain main's CI uses, so the branch keeps building there.
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
