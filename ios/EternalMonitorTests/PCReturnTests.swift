@@ -643,12 +643,55 @@ final class PCReturnTests: XCTestCase {
         defer { setup.manager.cancel() }
         setup.manager.choosingPC = true
         setup.browser.list([setup.listing])
-        try await settle(0.8)
+        let asked = await Task.detached { [host = setup.host] in host.received(within: 1.5) }.value
+        XCTAssertEqual(asked, [], "the PC is not even asked")
         XCTAssertEqual(setup.tries, 0)
         XCTAssertEqual(setup.manager.state, .disconnected)
         setup.manager.choosingPC = false
         try await stream(setup, from: setup.host)
         XCTAssertEqual(setup.tries, 1)
+    }
+
+    /// A stream that starts with the scanner open takes the screen away.
+    /// The next card watches again.
+    func testAStreamEndsPicking() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        setup.manager.choosingPC = true
+        setup.manager.connect(host: "127.0.0.1", port: setup.host.port)
+        let accepted = await Task.detached { [host = setup.host] in
+            host.acceptSession(authToken: Data(repeating: 0, count: 16))
+        }.value
+        XCTAssertTrue(accepted)
+        try await until("handshake", seconds: 15) { setup.manager.hostInfo != nil }
+        setup.host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: 30) { setup.manager.state == .connected }
+        XCTAssertFalse(setup.manager.choosingPC)
+    }
+
+    /// The watch's try got no reply and moved to where Bonjour has the PC:
+    /// turning reconnect off stops it there too.
+    func testTurningOffReconnectStopsATryThatMoved() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        let moved = FakeUDPHost()
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "127.0.0.1", port: setup.host.port, lastUsed: .now, isUSB: false,
+                             name: "Test PC", found: true),
+        ]
+        let found = pc(port: moved.port)
+        setup.manager.findPCs = { _ in [found] }
+        setup.browser.list([setup.listing])
+        let proved = await Task.detached { [host = setup.host] in host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(proved)
+        let provedThere = await Task.detached { moved.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(provedThere)
+        try await until("moved", seconds: 15) { setup.attempts == 3 && setup.manager.state == .connecting }
+        XCTAssertEqual(setup.tries, 1)
+        UserDefaults.standard.set(false, forKey: "autoReconnect")
+        setup.manager.automaticReconnectChanged()
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertFalse(setup.browser.running)
     }
 
     func testReconnectTurnedBackOnDuringAnAttemptStillWatches() async throws {

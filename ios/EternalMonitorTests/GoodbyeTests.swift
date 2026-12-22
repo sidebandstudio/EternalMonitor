@@ -177,6 +177,14 @@ final class GoodbyeTests: XCTestCase {
         manager.automaticReconnectChanged()
         XCTAssertEqual(manager.state, .connected)
         XCTAssertNil(manager.problem)
+
+        let silent = FakeUDPHost()
+        let started = ConnectionManager(timing: Self.quickReconnects)
+        defer { started.cancel() }
+        started.connect(host: "127.0.0.1", port: silent.port)
+        started.automaticReconnectChanged()
+        XCTAssertEqual(started.state, .connecting)
+        XCTAssertNil(started.problem)
     }
 
     /// The update popup waits for Connect to settle: never between reconnect

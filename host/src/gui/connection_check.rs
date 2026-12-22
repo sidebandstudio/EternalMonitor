@@ -76,16 +76,12 @@ impl Check {
                 // For a specific adapter only the transport knows when it
                 // has actually rebound. Check its current address as-is.
                 let adapters = crate::network::adapters();
-                let present = |address: &str| Some(on_adapter(adapters.as_ref()?, address));
-                // An address the PC still has stays, even when a VPN is now
-                // the way to the internet: the iPad is on the PC's own network.
-                let updated = previous
-                    .rsplit_once(':')
-                    .filter(|_| all && present(&previous) == Some(false))
-                    .and_then(|(_, port)| port.parse::<u16>().ok())
-                    .map(super::detect_local_ip)
-                    .filter(|next| *next != previous);
-                let address_present = present(updated.as_ref().unwrap_or(&previous));
+                let updated = adapters
+                    .as_ref()
+                    .filter(|_| all)
+                    .and_then(|adapters| replacement(adapters, &previous, super::detect_local_ip));
+                let address_present = adapters
+                    .map(|adapters| on_adapter(&adapters, updated.as_ref().unwrap_or(&previous)));
                 #[cfg(windows)]
                 let driver = crate::vdd_device::query_confirmed();
                 #[cfg(not(windows))]
@@ -151,6 +147,21 @@ fn on_adapter(adapters: &[crate::network::Adapter], address: &str) -> bool {
     address
         .parse::<std::net::SocketAddrV4>()
         .is_ok_and(|addr| adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip())))
+}
+
+/// The address to show instead of `previous`, found with `detect`. One the PC
+/// still has stays, even when a VPN is now the way to the internet: the iPad
+/// is on the PC's own network.
+fn replacement(
+    adapters: &[crate::network::Adapter],
+    previous: &str,
+    detect: impl FnOnce(u16) -> String,
+) -> Option<String> {
+    if on_adapter(adapters, previous) {
+        return None;
+    }
+    let port = previous.rsplit_once(':')?.1.parse().ok()?;
+    Some(detect(port)).filter(|next| next != previous)
 }
 
 /// How the connected iPad reaches this PC.
@@ -851,9 +862,17 @@ mod tests {
         };
         let adapters = [adapter(true, "192.0.2.10"), adapter(false, "192.0.2.11")];
         assert!(on_adapter(&adapters, "192.0.2.10:9876"));
+        let vpn = |port| format!("198.51.100.7:{port}");
+        assert_eq!(replacement(&adapters, "192.0.2.10:9876", vpn), None);
         for gone in ["192.0.2.11:9876", "192.0.2.12:9876", "unknown:9876"] {
             assert!(!on_adapter(&adapters, gone), "{gone}");
+            let shown = replacement(&adapters, gone, vpn);
+            assert_eq!(shown.as_deref(), Some("198.51.100.7:9876"), "{gone}");
         }
+        assert_eq!(
+            replacement(&adapters, "192.0.2.12:9876", |_| "192.0.2.12:9876".into()),
+            None
+        );
     }
 
     #[test]

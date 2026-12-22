@@ -362,6 +362,8 @@ final class ConnectionManager: ObservableObject {
     private var pcReturnTry: Task<Void, Never>?
     private var pcReturnLimit: Task<Void, Never>?
     private var pcReturnRetry: Task<Void, Never>?
+    /// The time limit ended the last watch. A new watch clears it.
+    private var pcReturnExpired = false
     /// The PC an automatic try's session must be, for the next attempt and
     /// the current one. The PC proved the pairing just before; a PC gives
     /// the pairing back only when it is new, so the session must give the
@@ -658,6 +660,8 @@ final class ConnectionManager: ObservableObject {
         timeoutTask?.cancel()
         noPictureStreak = NoPictureStreak()
         endPCReturn()
+        // The stream replaces the Connect screen, with any sheet it shows.
+        choosingPC = false
         state = .connected
         streamingSince = Date()
         // A reconnect attempt that streams ends its cycle.
@@ -1592,10 +1596,14 @@ final class ConnectionManager: ObservableObject {
                 return
             }
             self.record(.info, "connection", "It is the saved PC: connecting there")
+            // An automatic try stays one at the new address.
+            let expected = self.attemptPC
             self.disconnect(.pcMoved)
             self.pendingMove = Move(from: (host, port), name: name, token: token)
+            self.pendingPC = expected
             self.explicitPairingToken = token
             self.startAttempt(.udp(host: moved.host, port: moved.port))
+            self.pendingPC = nil
         }
     }
 
@@ -1778,6 +1786,7 @@ final class ConnectionManager: ObservableObject {
         guard savedPairing(host: host, port: port) != nil else { return }
         let name = RecentConnectionStore.shared.entry(host: host, port: port)?.name
             ?? pairingStore.pcName(address: PairingStore.address(host: host, port: port))
+        pcReturnExpired = false
         pcReturn = PCReturn(name: name, host: host, port: port)
         let browser = makePCBrowser()
         browser.onHosts = { [weak self] hosts in self?.pcReturnHeard(hosts) }
@@ -1802,8 +1811,7 @@ final class ConnectionManager: ObservableObject {
             pcReturnLimit = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(limit))
                 guard !Task.isCancelled, let self, self.pcReturn != nil else { return }
-                self.record(.info, "connection", "pc_return result=expired")
-                self.endPCReturn()
+                self.expirePCReturn()
             }
         }
         askPCReturn(after: timing.pcReturnDebounceSeconds)
@@ -1828,10 +1836,7 @@ final class ConnectionManager: ObservableObject {
     /// call starts over.
     private func askPCReturn(after delay: Double) {
         guard let watch = pcReturn, watch.armedAt != nil else { return }
-        guard !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds) else {
-            record(.info, "connection", "pc_return result=expired")
-            return endPCReturn()
-        }
+        guard !watch.expired(at: now(), limit: timing.pcReturnLimitSeconds) else { return expirePCReturn() }
         pcReturnTry?.cancel()
         pcReturnTry = Task { @MainActor [weak self] in
             var wait = delay
@@ -1965,7 +1970,7 @@ final class ConnectionManager: ObservableObject {
             guard !Task.isCancelled, let self, self.isForeground, let watch = self.pcReturn else { return }
             self.pcReturnRetry = nil
             if watch.expired(at: self.now(), limit: self.timing.pcReturnLimitSeconds) {
-                return self.endPCReturn()
+                return self.expirePCReturn()
             }
             self.resumePCReturn()
         }
@@ -1991,6 +1996,12 @@ final class ConnectionManager: ObservableObject {
         watchingForPC = pcReturn?.armedAt != nil
         browser.start()
         askPCReturn(after: timing.pcReturnDebounceSeconds)
+    }
+
+    private func expirePCReturn() {
+        record(.info, "connection", "pc_return result=expired")
+        endPCReturn()
+        pcReturnExpired = true
     }
 
     private func endPCReturn() {
@@ -2097,10 +2108,10 @@ final class ConnectionManager: ObservableObject {
                 if self.showsNoReplyOverWiFi && self.reconnectCycleID == nil {
                     if self.pcReturn != nil {
                         self.armPCReturn()
-                    } else if self.attemptPC == nil {
+                    } else if !self.pcReturnExpired {
                         // Turning reconnect off during the attempt ended its
-                        // watch. It may be on again by now. After the watch's
-                        // own try, the time limit ended it: that stays.
+                        // watch. It may be on again by now. A watch that ran
+                        // out during its own try stays ended.
                         self.refreshPCRecovery()
                     }
                 }
@@ -2331,6 +2342,7 @@ final class ConnectionManager: ObservableObject {
         noVideoFallback = nil
         pairingPrompt = nil
         currentAttempt.withLock { $0 = nil }
+        attemptPC = nil
         timeoutTask?.cancel()
         timeoutTask = nil
         statsFlushTask?.cancel()
