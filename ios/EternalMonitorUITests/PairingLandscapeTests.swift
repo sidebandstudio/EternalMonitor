@@ -1,11 +1,51 @@
 import XCTest
 
-/// On a phone in landscape, or a short one, the number pad covers the sheet's
-/// Pair button, so the navigation bar offers Pair too. iPad never shows it.
+/// An iPhone's screen is short: the code screen keeps its digits, its keys
+/// and what it says about a wrong code on it in both orientations, without
+/// scrolling, also with very large text. iPad has the room for one column.
 final class PairingLandscapeTests: UITestCase {
     override func tearDown() {
         rotate(.portrait)
         super.tearDown()
+    }
+
+    func testTheCodeScreenFitsBothOrientations() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            rotate(.portrait)
+            let app = XCUIApplication()
+            app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES", "-UIPreferredContentSizeCategoryName", size]
+            app.launchEnvironment["EM_UI_PREVIEW"] = "pairing-wrong"
+            launchCleanly(app)
+            XCTAssertTrue(app.buttons["pairing.key.0"].waitForExistence(timeout: 15))
+            assertOnScreen(app, "\(size) portrait")
+            app.buttons["pairing.key.1"].tap()
+            app.buttons["pairing.key.2"].tap()
+
+            rotate(.landscapeLeft)
+            assertTurned(app, to: .landscapeLeft)
+            XCTAssertEqual(app.descendants(matching: .any)["pairing.code"].value as? String, "1 2", "Turning kept no digits")
+            assertOnScreen(app, "\(size) landscape")
+            for digit in ["3", "4", "5", "6"] { app.buttons["pairing.key.\(digit)"].tap() }
+            let error = app.staticTexts["pairing.error"]
+            XCTAssertTrue(error.waitForExistence(timeout: 5), size)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(error.frame), "\(size): the refusal is at \(error.frame)")
+            app.terminate()
+        }
+    }
+
+    /// Every key and digit is inside the window and none covers another.
+    private func assertOnScreen(_ app: XCUIApplication, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        let keys = (0...9).map { app.buttons["pairing.key.\($0)"] } + [app.buttons["pairing.cancel"], app.buttons["pairing.delete"]]
+        let frames = keys.map(\.frame) + [app.descendants(matching: .any)["pairing.code"].frame]
+        for (index, frame) in frames.enumerated() {
+            XCTAssertTrue(window.contains(frame), "\(name): \(frame) is outside \(window)", file: file, line: line)
+            for other in frames[(index + 1)...] {
+                XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(other), "\(name): \(frame) covers \(other)", file: file, line: line)
+            }
+        }
+        for key in keys { XCTAssertTrue(key.isHittable, "\(name): \(key.identifier)", file: file, line: line) }
     }
 
     /// A rotation that did nothing would test the other orientation's
@@ -21,75 +61,5 @@ final class PairingLandscapeTests: UITestCase {
         XCTAssertEqual(result, .completed, "Rotating to \(orientation.isLandscape ? "landscape" : "portrait") did nothing: "
                        + "the window is \(window.frame.size), the device \(XCUIDevice.shared.orientation.rawValue)",
                        file: file, line: line)
-    }
-
-    func testPairStaysReachableAboveTheNumberPad() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
-        continueAfterFailure = false
-        rotate(.landscapeLeft)
-        let app = XCUIApplication()
-        app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES"]
-        app.launchEnvironment["EM_UI_PREVIEW"] = "pairing"
-        launchCleanly(app)
-        assertTurned(app, to: .landscapeLeft)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        app.typeText("123456")
-        let bar = app.buttons["pairing.submitBar"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        XCTAssertTrue(bar.isHittable && bar.isEnabled)
-        XCTAssertLessThan(bar.frame.maxY, app.keyboards.firstMatch.frame.minY)
-
-        rotate(.portrait)
-        assertTurned(app, to: .portrait)
-        let submit = app.buttons["pairing.submit"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 5))
-        // The bar goes, unless the pad still covers the sheet's Pair, as on
-        // a short phone such as the folded iPhone Duo.
-        let settled = NSPredicate { _, _ in
-            let top = app.keyboards.firstMatch.frame.minY
-            return submit.frame.maxY > top ? bar.exists && bar.frame.maxY < top : !bar.exists && submit.isHittable
-        }
-        expectation(for: settled, evaluatedWith: nil)
-        waitForExpectations(timeout: 5)
-    }
-
-    /// The bar says why Pair can't be tapped, and an error shows above the
-    /// field, where the number pad doesn't cover it.
-    func testErrorsAndWaitingStayAboveTheNumberPad() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
-        for state in ["pairing-wrong-code", "pairing-rate-limited", "pairing-submitting"] {
-            rotate(.landscapeLeft)
-            let app = XCUIApplication()
-            app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES"]
-            app.launchEnvironment["EM_UI_PREVIEW"] = state
-            launchCleanly(app)
-            assertTurned(app, to: .landscapeLeft)
-            let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 10), state)
-            let bar = app.buttons["pairing.submitBar"]
-            switch state {
-            case "pairing-submitting":
-                XCTAssertTrue(app.activityIndicators["pairing.submitBar.progress"].waitForExistence(timeout: 5), state)
-                XCTAssertFalse(bar.exists, state)
-            case "pairing-rate-limited":
-                XCTAssertTrue(bar.waitForExistence(timeout: 5), state)
-                XCTAssertTrue(bar.label.hasPrefix("Try again in "), bar.label)
-                XCTAssertFalse(bar.isEnabled, state)
-            default:
-                XCTAssertTrue(bar.waitForExistence(timeout: 5), state)
-                XCTAssertEqual(bar.label, "Pair")
-                XCTAssertTrue(bar.isEnabled, state)
-            }
-            if state != "pairing-submitting" {
-                let error = app.staticTexts["pairing.error"]
-                XCTAssertTrue(error.waitForExistence(timeout: 5), state)
-                XCTAssertLessThan(error.frame.maxY, keyboard.frame.minY, state)
-                XCTAssertTrue(error.isHittable, state)
-            }
-            if let out = ProcessInfo.processInfo.environment["DUO_OUT"] {
-                try? XCUIScreen.main.screenshot().pngRepresentation
-                    .write(to: URL(fileURLWithPath: "\(out)/\(state)-landscape.png"))
-            }
-        }
     }
 }

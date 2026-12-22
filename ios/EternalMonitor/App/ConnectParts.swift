@@ -7,6 +7,7 @@ import SwiftUI
 /// a small window needs the room.
 struct ConnectPage<Content: View>: View {
     var glows = false
+    var margin: CGFloat = 54
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -15,7 +16,7 @@ struct ConnectPage<Content: View>: View {
                 VStack(spacing: 0) { content }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
-                    .padding(.vertical, 54)
+                    .padding(.vertical, margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -117,7 +118,8 @@ struct ConnectButtons<Content: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { content }
+            // iOS 27 squeezes the last button and cuts off its text without the fixed size.
+            HStack(spacing: 12) { content }.fixedSize(horizontal: true, vertical: false)
             VStack(spacing: 10) { content }
         }
     }

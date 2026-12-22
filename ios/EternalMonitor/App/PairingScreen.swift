@@ -12,23 +12,22 @@ struct PairingScreen: View {
     @State private var shakes: CGFloat = 0
     /// The refused code, while it shakes.
     @State private var leaving = ""
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        ConnectPage {
-            ConnectTitle(text: L("Type the code on your PC"), size: 30)
-            Text(pc.map { L("It's showing on \($0) now. You only do this once.") }
-                 ?? L("It's showing on your PC now. You only do this once."))
-                .font(.app(17, relativeTo: .body))
-                .foregroundStyle(Theme.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
-
-            digits
-                .padding(.top, 28)
-            status
-                .frame(minHeight: 20)
-                .padding(.vertical, 12)
-            keypad
+        GeometryReader { geometry in
+            let size = geometry.size
+            if DeviceNoun.isPhone && (min(size.width, size.height) < 560 || textSize.isAccessibilitySize) {
+                phone(wide: size.width > size.height)
+            } else {
+                ConnectPage {
+                    title
+                    digits
+                        .padding(.top, 28)
+                    status
+                    keypad
+                }
+            }
         }
         .background(HardwareKeys(enter: model.enter, delete: model.delete, cancel: cancel).accessibilityHidden(true))
         .onChange(of: model.code) { _, _ in if model.isDue() { submit() } }
@@ -52,6 +51,32 @@ struct PairingScreen: View {
         .accessibilityIdentifier("pairing.sheet")
     }
 
+    /// On a small screen the digits and the keys stay put, side by side when
+    /// it is wide. The text above them scrolls when it is large.
+    private func phone(wide: Bool) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 0))
+        return layout {
+            VStack(spacing: 0) {
+                ConnectPage(margin: 16) { title }
+                digits
+                status
+            }
+            keypad
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+    }
+
+    @ViewBuilder private var title: some View {
+        ConnectTitle(text: L("Type the code on your PC"), size: 30)
+        Text(pc.map { L("It's showing on \($0) now. You only do this once.") }
+             ?? L("It's showing on your PC now. You only do this once."))
+            .font(.app(17, relativeTo: .body))
+            .foregroundStyle(Theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 10)
+    }
+
     private var shown: [Character] { Array(model.code.isEmpty ? leaving : model.code) }
 
     private var digits: some View {
@@ -65,7 +90,7 @@ struct PairingScreen: View {
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(wrong ? Theme.danger : Theme.text)
                     .frame(maxWidth: 58, minHeight: 72)
-                    .frame(width: 58)
+                    .frame(width: DeviceNoun.isPhone ? nil : 58)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -85,7 +110,7 @@ struct PairingScreen: View {
         }
     }
 
-    @ViewBuilder private var status: some View {
+    private var status: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let remaining = model.remaining(at: context.date)
             if remaining > 0 {
@@ -96,6 +121,8 @@ struct PairingScreen: View {
                 message(error)
             }
         }
+        .frame(minHeight: 20)
+        .padding(.vertical, 12)
     }
 
     private func message(_ text: String) -> some View {
