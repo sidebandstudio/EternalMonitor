@@ -139,7 +139,6 @@ impl Server {
                 Ok(listener) => listener,
                 Err(error) => {
                     warn!(%address, %error, "The browser viewer is off: it could not follow the chosen network");
-                    server.serving.send_replace(None);
                     return;
                 }
             };
