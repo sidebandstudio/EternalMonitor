@@ -90,6 +90,37 @@ final class KeyboardCollapseTests: XCTestCase {
         wait(for: [settled], timeout: 5)
     }
 
+    /// The panel opens over a held key, a held modifier and the on-screen
+    /// keyboard: the PC hears that they are up, and the keyboard is still
+    /// wanted when the panel closes.
+    func testThePanelReleasesEveryKeyAndKeepsTheKeyboardWanted() {
+        relay.toggleRemoteModifier(0xE0)
+        relay.pressesBegan([HardwarePress(.keyboardA)], with: nil)
+        relay.pressesBegan([HardwarePress(.keyboardLeftShift)], with: nil)
+        func held() -> Set<UInt16> {
+            events.filter { $0.kind == 4 }.reduce(into: []) { held, event in
+                if event.phase == 0 { held.insert(event.keycode) } else { held.remove(event.keycode) }
+            }
+        }
+        XCTAssertTrue(held().isSuperset(of: [0x04, 0xE1]), "\(held())")
+        relay.active = false
+        XCTAssertEqual(held(), [])
+        settle()
+        XCTAssertEqual(dismissals, 0, "it waits for the panel")
+        XCTAssertFalse(input.isFirstResponder)
+        // Nothing reaches the PC while the panel has the keys.
+        let before = events.count
+        relay.pressesBegan([HardwarePress(.keyboardB)], with: nil)
+        relay.insertRemoteText("b")
+        XCTAssertEqual(events.count, before)
+        relay.active = true
+        relay.keyboardVisible = true
+        relay.updateKeyboardPresentation()
+        XCTAssertTrue(input.isFirstResponder)
+        relay.pressesBegan([HardwarePress(.keyboardB)], with: nil)
+        XCTAssertEqual(held(), [0x05])
+    }
+
     func testHideKeyboardKeyStillCloses() {
         keyboardFrame(height: 400)
         keyboardFrame(height: barHeight)
