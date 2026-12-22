@@ -4,7 +4,7 @@ Released [date set at release].
 
 EternalMonitor looks new on both sides, and the everyday things take fewer
 steps. Your paired PCs and settings stay. For everything here, update both the
-PC and the iPad. One old and one new app still work together, without the new
+PC and the iPad. An older app on one side keeps working, without the new
 parts.
 
 ### A new home on your PC
@@ -51,8 +51,18 @@ parts.
 - Move the iPad to another side, turn it, and change the text size.
 - If something breaks, try **Fix it** first and tell us what it said.
 
+### What works differently now
+
+- On the PC, choose the mode on the first page while your iPad is connected.
+  A click on the icon near the clock opens the small window, a double click
+  opens the app. Turning streaming off is in **Settings > Advanced**.
+- The code on the PC changes every 10 minutes. Paired iPads stay paired.
+- On the iPad, the frame rate starts as **Automatic**, and the app connects to
+  your last PC when you open it. You can turn that off in Settings.
+
 This is a Beta. To go back, install the current version from
-eternalmonitor.dev over it. Your settings stay.
+eternalmonitor.dev over it. Your pairings and settings stay. Choices that are
+new in 0.4 are forgotten.
 
 ## EternalMonitor v0.3.8
 
