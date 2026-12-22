@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
+use eframe::egui::{self, accesskit::Live, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::control::{
@@ -35,8 +35,10 @@ const OPENS: Vec2 = vec2(820.0, 640.0);
 const SMALLEST: Vec2 = vec2(760.0, 560.0);
 const TOKEN: [u8; 16] = [0x22; 16];
 const LOOKING: &str = "Looking for the problem";
+const TRYING: &str = "Trying to fix it";
 const SCREEN_BACK: &str = "Fixed. Your second screen is back";
 const SMOOTH: &str = "Fixed. The picture is smooth again";
+const RIGHT_NOW: &str = "Is the picture right now?";
 const NOT_FIXED: &str = "We couldn't fix this one";
 const ALL_BACK: &str = "Everything is back how it was. Send it to us and a person will look.";
 const STILL: &str = "It's still not right";
@@ -130,7 +132,7 @@ fn live(shared: &SharedControl) {
     eternal_host::capture::second_screen::set_test_second_screen(shared);
 }
 
-/// The iPad says it has shown `pictures`.
+/// The iPad says that `pictures` reached it, and that it shows them.
 fn shows_pictures(shared: &SharedControl, pictures: u32) {
     let mut session = shared.session.lock();
     let id = session.session_id().unwrap();
@@ -142,6 +144,7 @@ fn shows_pictures(shared: &SharedControl, pictures: u32) {
             frames_complete: pictures,
             frags_received: 900,
             rtt_ms_x10: 32,
+            decode_fps_x10: 600,
             ..Default::default()
         }),
         &Fixture(shared),
@@ -189,6 +192,7 @@ fn resumed(stage: ResumeStage) -> SettingsFile {
             problem: Problem::Picture,
             lines: serde_json::from_value(lines).unwrap(),
             card: "AMD Radeon Graphics".into(),
+            froze: true,
             before: Default::default(),
             stage,
         }),
@@ -248,6 +252,11 @@ fn until(h: &mut Window, text: &str) {
         h.run_steps(1);
     }
     h.run_steps(4);
+}
+
+/// Whether a screen reader says it by itself once it shows.
+fn is_read_out(h: &Window, text: &str) -> bool {
+    h.get(id(text)).accesskit_node().live() != Live::Off
 }
 
 fn texts(h: &Window) -> Vec<String> {
@@ -331,6 +340,10 @@ fn fix_it_from_the_button_to_the_report() {
     what_only_the_person_can_do_has_one_button(&mut results);
     settings_leads_here_and_back();
     a_setting_is_saved_once_it_helped();
+    what_nobody_saw_is_saved_on_done(&mut results);
+    a_weak_connection_is_said_first(&mut results);
+    what_stays_after_stop_is_said(&mut results);
+    what_could_not_go_back_is_named(&mut results);
     stop_in_the_middle_leaves_nothing_changed();
     what_did_not_help_becomes_a_report(&mut results);
     the_other_card_needs_a_restart(&mut results);
@@ -370,7 +383,8 @@ fn a_second_screen_comes_back_smaller_and_undo_takes_that_back(results: &mut Sna
         std::thread::sleep(Duration::from_millis(30));
         pc.pass(Duration::from_millis(500));
     }
-    until(&mut h, "Check 3 of 5. You can keep working.");
+    until(&mut h, "Step 3 of 5.");
+    assert!(shows(&h, TRYING), "it changes something from here on");
     assert!(shows(&h, "Installed"));
     snapshot(&mut h, results, "fix-looking");
 
@@ -467,6 +481,10 @@ fn a_no_to_windows_leads_back(results: &mut SnapshotResults) {
     click(&mut h, "My iPad can't find this PC");
     until(&mut h, "Windows will ask for your permission");
     assert!(shows(&h, "Needs you"));
+    assert!(is_read_out(
+        &h,
+        "Click Yes in the window that comes up. This goes on by itself."
+    ));
     snapshot(&mut h, results, "fix-permission");
     assert!(pc.0.lock().set.is_empty());
     click(&mut h, "Not now");
@@ -490,7 +508,6 @@ fn the_cable_waits_for_its_app(results: &mut SnapshotResults) {
     }
     let pc = stand_in(Facts {
         cabled: 1,
-        cabled_ipads: 1,
         ..nobody_connected()
     });
     pc.0.lock().held = true;
@@ -509,6 +526,12 @@ fn the_cable_waits_for_its_app(results: &mut SnapshotResults) {
         &mut h,
         "Install it from the page that opened. This goes on by itself.",
     );
+    // A screen reader says what to do now, not only the title.
+    assert!(is_read_out(
+        &h,
+        "Install it from the page that opened. This goes on by itself."
+    ));
+    assert!(is_read_out(&h, TRYING));
     snapshot(&mut h, results, "fix-cable");
     pc.0.lock().held = false;
     until(&mut h, "Your cable is ready");
@@ -608,6 +631,122 @@ fn a_setting_is_saved_once_it_helped() {
     assert!(!shows(&h, "Restart now"), "no other question");
 }
 
+/// The picture never stopped, so only the person can say whether it is right.
+/// What was tried is saved when they do.
+fn what_nobody_saw_is_saved_on_done(results: &mut SnapshotResults) {
+    for right in [true, false] {
+        let shared = afresh();
+        live(&shared);
+        let pc = stand_in(healthy());
+        let mut h = open(&shared);
+        help(&mut h);
+        click(&mut h, "The picture freezes, lags or looks wrong");
+        until(&mut h, RIGHT_NOW);
+        assert!(!shows(&h, "Undo"), "a restart changes nothing");
+        click(&mut h, STILL);
+        until(&mut h, "Lowering the quality");
+        until(&mut h, RIGHT_NOW);
+        assert!(shows(&h, "The picture quality is lower now"));
+        if right {
+            snapshot(&mut h, results, "fix-right-now");
+        }
+        assert!(pc.0.lock().saved.is_empty());
+        click(&mut h, if right { "Done" } else { "Back" });
+        let (limit, saved) = if right {
+            (10_000_000, vec![Setting::Bitrate(10_000_000)])
+        } else {
+            (20_000_000, vec![])
+        };
+        wait_for("it is decided", || {
+            let world = pc.0.lock();
+            world.saved == saved && world.facts.bitrate_bps == limit
+        });
+        h.run_steps(2);
+        let bitrate = SettingsFile::load().bitrate_mbps;
+        assert_eq!(bitrate, limit as f32 / 1_000_000.0);
+        results.extend_harness(&mut h);
+    }
+}
+
+fn a_weak_connection_is_said_first(results: &mut SnapshotResults) {
+    let shared = afresh();
+    live(&shared);
+    let mut facts = healthy();
+    facts.ipad.as_mut().unwrap().link = Some((10_000, 0, 0, 900));
+    let pc = stand_in(facts);
+    let mut h = open(&shared);
+    help(&mut h);
+    click(&mut h, "The picture freezes, lags or looks wrong");
+    until(&mut h, "The connection to your iPad is weak");
+    snapshot(&mut h, results, "fix-weak");
+    assert!(pc.0.lock().acts.is_empty(), "nothing was tried yet");
+    click(&mut h, "Try to fix it anyway");
+    until(&mut h, RIGHT_NOW);
+    assert_eq!(pc.0.lock().acts.len(), 1);
+
+    // Closer to the router: the same check finds nothing to say.
+    click(&mut h, "Back");
+    help(&mut h);
+    click(&mut h, "The picture freezes, lags or looks wrong");
+    until(&mut h, "Check again");
+    pc.0.lock().facts.ipad.as_mut().unwrap().link = Some((10_000, 0, 0, 60));
+    click(&mut h, "Check again");
+    until(&mut h, RIGHT_NOW);
+    results.extend_harness(&mut h);
+}
+
+/// Windows changed something while the person stopped. That needs Windows'
+/// permission to go back, so the page comes back and says so.
+fn what_stays_after_stop_is_said(results: &mut SnapshotResults) {
+    let shared = afresh();
+    let pc = stand_in(Facts {
+        firewall: Firewall::BlocksApp(9876),
+        ..nobody_connected()
+    });
+    pc.0.lock().busy = true;
+    let mut h = open(&shared);
+    click(&mut h, "My iPad can't find this PC");
+    until(&mut h, "Continue");
+    click(&mut h, "Continue");
+    until(&mut h, "Click Yes when Windows asks.");
+    click(&mut h, "Back");
+    assert!(shows(&h, "Scan the code"), "home at once");
+    pc.0.lock().busy = false;
+    until(&mut h, "You stopped, but one change stays");
+    let allowed = "Windows Firewall now allows EternalMonitor";
+    assert!(shows(&h, allowed));
+    assert!(!shows(&h, STILL) && !shows(&h, "Checking"), "it ended");
+    snapshot(&mut h, results, "fix-stays");
+    click(&mut h, "Undo");
+    until(&mut h, "Continue");
+    click(&mut h, "Continue");
+    until(&mut h, "Everything is back how it was");
+    assert_eq!(pc.0.lock().facts.firewall, Firewall::BlocksApp(9876));
+    click(&mut h, "Done");
+    assert!(shows(&h, "Scan the code"));
+    results.extend_harness(&mut h);
+}
+
+fn what_could_not_go_back_is_named(results: &mut SnapshotResults) {
+    let shared = afresh();
+    live(&shared);
+    let pc = stand_in(healthy());
+    pc.0.lock().freezes = Box::new(|_| true);
+    pc.0.lock().sticks_once = true;
+    let mut h = open(&shared);
+    help(&mut h);
+    click(&mut h, "The picture freezes, lags or looks wrong");
+    until(&mut h, NOT_FIXED);
+    assert!(!shows(&h, ALL_BACK));
+    assert!(shows(&h, "The picture quality is lower now"));
+    assert!(shows(&h, "This couldn't be put back."));
+    snapshot(&mut h, results, "fix-stuck");
+    click(&mut h, "Undo");
+    until(&mut h, ALL_BACK);
+    assert_eq!(pc.0.lock().facts.bitrate_bps, 20_000_000);
+    results.extend_harness(&mut h);
+}
+
 fn stop_in_the_middle_leaves_nothing_changed() {
     for way_out in ["Stop", "Back"] {
         let shared = afresh();
@@ -700,6 +839,9 @@ fn the_other_card_needs_a_restart(results: &mut SnapshotResults) {
     help(&mut h);
     click(&mut h, "The picture freezes, lags or looks wrong");
     until(&mut h, "Try the other graphics card?");
+    // The line it is about is in sight, after a long list as well.
+    let line = h.get(id("The other graphics card")).rect();
+    assert!(line.top() > 0.0 && line.bottom() < OPENS.y, "{line:?}");
     snapshot(&mut h, results, "fix-card");
     click(&mut h, "Restart and try it");
     until(&mut h, NOT_FIXED);
@@ -730,9 +872,13 @@ fn a_start_on_the_other_card_goes_on(results: &mut SnapshotResults) {
     resumed(ResumeStage::Prove).save().unwrap();
     set_test_value(Some(Some("GpuPreference=1;".into())));
     let pc = stand_in(healthy());
-    pc.0.lock().held = true;
+    {
+        let mut world = pc.0.lock();
+        world.runs_on = Some("AMD Radeon Graphics".into());
+        world.held = true;
+    }
     let mut h = open(&shared);
-    assert!(shows(&h, LOOKING), "the page is open again");
+    until(&mut h, TRYING);
     assert!(shows(
         &h,
         "Stop puts your graphics card back, and EternalMonitor restarts."
@@ -803,15 +949,19 @@ fn a_picture_that_keeps_freezing_offers_the_repair(results: &mut SnapshotResults
     live(&shared);
     stand_in(healthy());
     let mut h = open(&shared);
+    // It reports twice a second, and shows nothing new for two of them.
     for stop in 1..=3 {
         assert!(!shows(&h, "The picture keeps freezing"), "stop {stop}");
-        PIPELINE_STATS.lock().encode_frame_count += 100;
-        h.run_steps(1);
-        std::thread::sleep(Duration::from_millis(1550));
-        h.run_steps(1);
-        shows_pictures(&shared, 40 + stop);
-        h.run_steps(1);
+        for _ in 0..6 {
+            PIPELINE_STATS.lock().encode_frame_count += 30;
+            shows_pictures(&shared, 40 + stop);
+            h.run_steps(1);
+            std::thread::sleep(Duration::from_millis(450));
+        }
     }
+    // The pictures go on, and the iPad's background says nothing.
+    shows_pictures(&shared, 100);
+    h.run_steps(1);
     until(&mut h, "It stopped 3 times in the last minute.");
     assert!(shows(&h, "Picture keeps freezing"), "on the desk");
     snapshot(&mut h, results, "home-freezes");
@@ -874,7 +1024,8 @@ fn the_keyboard_is_enough(results: &mut SnapshotResults) {
     until(&mut h, "Stop");
     tab_to(&mut h, "Back");
     pc.0.lock().held = false;
-    until(&mut h, SMOOTH);
+    // It never stopped, so nothing was repaired.
+    until(&mut h, RIGHT_NOW);
     assert!(focused(&h, "Back"));
     results.extend_harness(&mut h);
 }
