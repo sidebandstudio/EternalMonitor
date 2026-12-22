@@ -83,6 +83,8 @@ The iPad reconnects by itself.
   Disconnect.
 - Sound plays on the iPad when this window says "Sound on iPad" and
   "Play PC audio" is on in the iPad app's settings.
+- To stop, click "Disconnect" in this window. A cable then stays quiet until
+  you click "Connect again", or unplug the cable and plug it in again.
 - To only watch, turn off "Control PC" in the iPad app's settings.
 - To draw, turn on "Drawing mode" in the iPad app's settings, then tap
   "Reconnect now to apply". In Clip Studio Paint, choose Preferences, then
@@ -160,4 +162,5 @@ https://eternalmonitor.dev/download.html#feedback.
 
 The stream is not encrypted. Pairing keeps other people's devices out, but
 use EternalMonitor only on a network you trust, such as your home Wi-Fi.
-Keep the QR code private: anyone who scans it can connect.
+Keep the QR code on the screen private: anyone who scans it can connect.
+It changes after each use and every ten minutes.

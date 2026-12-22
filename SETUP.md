@@ -419,8 +419,9 @@ keeps three files up to 2 MiB each; iPad keeps three up to 1 MiB each.
 
 Pairing codes and tokens are redacted from saved support logs and exports.
 Reports still contain PC/device names and local network addresses. Review
-them before posting publicly. Keep the QR code private because anyone who
-scans it can connect.
+them before posting publicly. Keep the QR code private while it's on the
+screen, because anyone who scans it can connect. It changes after each use
+and every ten minutes, so an old picture of it stops working.
 
 Pairing keeps other people on your network from connecting, but the stream
 itself is not encrypted. Use EternalMonitor on networks you trust, such as
