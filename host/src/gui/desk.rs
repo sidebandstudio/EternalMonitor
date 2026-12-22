@@ -1147,9 +1147,13 @@ mod tests {
         moving.go(rect(0.0), 1.05, MOVE);
         assert_eq!(moving.now(1.05, MOVE), halfway);
         assert_eq!(moving.now(2.0, MOVE), rect(0.0));
-        // Without motion it is there at once.
-        moving.go(rect(50.0), 3.0, 0.0);
-        assert_eq!(moving.now(3.0, 0.0), rect(50.0));
+        // With Windows' animations off it is there at once.
+        let ctx = eframe::egui::Context::default();
+        assert_eq!(widgets::moving(&ctx, MOVE), MOVE);
+        widgets::set_reduced_motion(&ctx, true);
+        let seconds = widgets::moving(&ctx, MOVE);
+        moving.go(rect(50.0), 3.0, seconds);
+        assert_eq!(moving.now(3.0, seconds), rect(50.0));
     }
 
     #[test]
