@@ -978,7 +978,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// A second screen on now turns off and on for a new orientation. One
+    /// A second screen on now takes a new orientation at once. One
     /// that started with Windows' own sizes keeps them until its next start
     /// (`capture::reuse_vdd`).
     fn second_screen_turns(&self) -> bool {

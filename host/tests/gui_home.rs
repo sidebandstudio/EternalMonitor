@@ -683,6 +683,11 @@ fn the_button_turns_the_screen_and_says_how_it_stands(pc: &Pc, results: &mut Sna
         .unwrap()
         .current;
     shared.vdd_live.lock().size = Some((width, height));
+    *shared.vdd_prepared.lock() = Some(eternal_host::capture::PreparedModes {
+        device: 0,
+        modes: Vec::new(),
+        settled: None,
+    });
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     assert!(!settle_queued(&shared));
     press(&mut home, "Turn upright");
