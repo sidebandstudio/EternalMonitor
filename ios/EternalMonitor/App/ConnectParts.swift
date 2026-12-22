@@ -46,10 +46,11 @@ struct ConnectTitle: View {
     var body: some View {
         Text(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
-            // Larger, the longest words don't fit across an iPhone.
+            // Larger, the app's name doesn't fit across an iPhone. It needs some of the page's margin too.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, DeviceNoun.isPhone ? -8 : 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("connect.title")
     }
