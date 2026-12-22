@@ -80,9 +80,8 @@ struct Live {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pace {
     Usual,
-    /// This app leaves Windows a few seconds between two changes; `true`
-    /// once the start takes long.
-    Waits(bool),
+    /// This app leaves Windows a few seconds between two changes.
+    Waits,
     /// Windows takes long.
     Slow,
 }
@@ -93,8 +92,9 @@ enum Stage {
     Waiting,
     /// This device asked to connect without the code.
     Pairing(String),
-    /// Connected, without a picture or its second screen yet.
-    Starting(Pace),
+    /// Connected, without a picture or its second screen yet; `true` once
+    /// that takes long, until it is over.
+    Starting(Pace, bool),
     Live,
 }
 
@@ -149,10 +149,10 @@ impl Home {
             let late = now - since >= LATE;
             if waits {
                 self.waited = Some(now);
-                return Stage::Starting(Pace::Waits(late));
+                return Stage::Starting(Pace::Waits, late);
             }
             let slow = late && self.waited.is_none_or(|waited| now - waited >= LATE);
-            return Stage::Starting(if slow { Pace::Slow } else { Pace::Usual });
+            return Stage::Starting(if slow { Pace::Slow } else { Pace::Usual }, late);
         }
         self.starting_since = None;
         self.waited = None;
@@ -236,7 +236,7 @@ impl AnalyzerApp {
             match &stage {
                 Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
                 Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
-                Stage::Starting(pace) => self.starting(ui, *pace),
+                Stage::Starting(pace, late) => self.starting(ui, *pace, *late),
                 Stage::Live => {
                     if let Some(info) = &client.info {
                         self.live(ui, snap, client, info, now);
@@ -359,7 +359,7 @@ impl AnalyzerApp {
             Stage::Waiting if outline => Shows::Outline,
             Stage::Waiting if blocked.is_some() => Shows::Dark,
             Stage::Waiting => Shows::Code(self.home.qr.as_ref().map(|(_, code)| code)),
-            Stage::Pairing(_) | Stage::Starting(_) => Shows::Dark,
+            Stage::Pairing(_) | Stage::Starting(..) => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
@@ -403,7 +403,7 @@ impl AnalyzerApp {
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
             Stage::Live if arriving => (tr("Moving to the cable"), ACCENT, Dot::Live),
             Stage::Live => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
-            Stage::Starting(_) => (tr("Starting"), ACCENT, Dot::Ready),
+            Stage::Starting(..) => (tr("Starting"), ACCENT, Dot::Ready),
             Stage::Pairing(_) => (tr("Waiting for the code"), ACCENT, Dot::Ready),
             Stage::Waiting => match way {
                 Some(way) => (way.status, WARNING, Dot::Idle),
@@ -661,7 +661,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn starting(&mut self, ui: &mut Ui, pace: Pace) {
+    fn starting(&mut self, ui: &mut Ui, pace: Pace, late: bool) {
         let mode = self.screen_mode();
         let doing = match mode {
             ScreenMode::Second => tr("Adding your second screen"),
@@ -679,7 +679,7 @@ impl AnalyzerApp {
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
             let body = match (pace, mode) {
-                (Pace::Waits(_), _) => tr(
+                (Pace::Waits, _) => tr(
                     "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.",
                 ),
                 (Pace::Slow, _) => {
@@ -691,7 +691,7 @@ impl AnalyzerApp {
                 (Pace::Usual, _) => tr("This takes a moment."),
             };
             widgets::wrapped(ui, body, muted);
-            if matches!(pace, Pace::Waits(true) | Pace::Slow) {
+            if late {
                 ui.add_space(14.0);
                 if widgets::button(ui, Tone::Secondary, None, tr("Cancel")).clicked() {
                     self.control.shared.disconnect_ipad();
@@ -1107,7 +1107,7 @@ fn stage_id(stage: &Stage) -> u8 {
     match stage {
         Stage::Waiting => 0,
         Stage::Pairing(_) => 1,
-        Stage::Starting(_) => 2,
+        Stage::Starting(..) => 2,
         Stage::Live => 3,
     }
 }
@@ -1392,7 +1392,7 @@ mod tests {
         );
         assert_eq!(
             stage(&mut home, &info, false, true, 2.0),
-            Stage::Starting(Pace::Usual)
+            Stage::Starting(Pace::Usual, false)
         );
         assert_eq!(stage(&mut home, &info, true, true, 3.0), Stage::Live);
         // Another size restarts the stream and its count of pictures.
@@ -1404,7 +1404,7 @@ mod tests {
         };
         assert_eq!(
             stage(&mut home, &slow, false, true, 5.0),
-            Stage::Starting(Pace::Slow)
+            Stage::Starting(Pace::Slow, true)
         );
     }
 
@@ -1415,18 +1415,19 @@ mod tests {
         let mut home = Home::default();
         let info = ipad(7);
         let mut at = |ready, now| stage(&mut home, &info, true, ready, now);
-        assert_eq!(at(false, 1.0), Stage::Starting(Pace::Usual));
+        assert_eq!(at(false, 1.0), Stage::Starting(Pace::Usual, false));
         assert_eq!(at(true, 2.0), Stage::Live);
         // It takes its time from the click, however long the iPad is in.
-        assert_eq!(at(false, 100.0), Stage::Starting(Pace::Usual));
-        assert_eq!(at(false, 103.0), Stage::Starting(Pace::Usual));
-        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(Pace::Slow));
+        assert_eq!(at(false, 100.0), Stage::Starting(Pace::Usual, false));
+        assert_eq!(at(false, 103.0), Stage::Starting(Pace::Usual, false));
+        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(Pace::Slow, true));
         assert_eq!(at(true, 107.0), Stage::Live);
-        assert_eq!(at(false, 200.0), Stage::Starting(Pace::Usual));
+        assert_eq!(at(false, 200.0), Stage::Starting(Pace::Usual, false));
     }
 
     /// While this app waits between two changes that is what the page says,
-    /// with Cancel once it takes long. Windows' own time counts from then.
+    /// with Cancel from when it takes long to the end. Windows' own time
+    /// counts from the end of the wait.
     #[test]
     fn windows_is_slow_only_once_this_app_no_longer_waits() {
         let mut home = Home::default();
@@ -1441,11 +1442,11 @@ mod tests {
             };
             home.stage(Some(ipad), None, now)
         };
-        assert_eq!(at(true, 2.0), Stage::Starting(Pace::Waits(false)));
-        assert_eq!(at(true, 2.0 + LATE), Stage::Starting(Pace::Waits(true)));
-        assert_eq!(at(true, 11.0), Stage::Starting(Pace::Waits(true)));
-        assert_eq!(at(false, 11.5), Stage::Starting(Pace::Usual));
-        assert_eq!(at(false, 11.0 + LATE), Stage::Starting(Pace::Slow));
+        assert_eq!(at(true, 2.0), Stage::Starting(Pace::Waits, false));
+        assert_eq!(at(true, 2.0 + LATE), Stage::Starting(Pace::Waits, true));
+        assert_eq!(at(true, 11.0), Stage::Starting(Pace::Waits, true));
+        assert_eq!(at(false, 11.5), Stage::Starting(Pace::Usual, true));
+        assert_eq!(at(false, 11.0 + LATE), Stage::Starting(Pace::Slow, true));
     }
 
     /// The cable takes over with a connection of its own, and Wi-Fi that
@@ -1459,7 +1460,7 @@ mod tests {
         let back = ipad(7);
         assert_eq!(
             stage(&mut home, &back, false, true, 12.0),
-            Stage::Starting(Pace::Usual)
+            Stage::Starting(Pace::Usual, false)
         );
         assert_eq!(stage(&mut home, &back, true, true, 13.0), Stage::Live);
         assert_eq!(home.live_for(13.0), 3.0);
