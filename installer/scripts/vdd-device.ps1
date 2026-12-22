@@ -104,8 +104,9 @@ namespace EternalMonitor {
             });
         }
 
-        // Puts the package of this published INF on this device alone, whatever Windows would choose,
-        // and starts it, also when it was off. Returns whether Windows needs a restart to finish.
+        // Puts the package of this published INF on this device, whatever Windows would choose, and
+        // starts it, also when it was off. Returns whether Windows needs a restart to finish. On a
+        // test PC, Windows also moved another device off the driver's older package with it.
         public static bool Install(string id, string inf) {
             return With((set, info) => {
                 Check(SetupDiOpenDeviceInfoW(set, id, IntPtr.Zero, 0, ref info));

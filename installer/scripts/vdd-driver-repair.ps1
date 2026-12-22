@@ -85,7 +85,7 @@ function Add-BundledPackage {
     throw "Windows did not take the driver package: pnputil exited $code."
 }
 
-# Puts the package on this device alone, and starts it. Ends the run when Windows needs a restart for
+# Puts the package on this device, and starts it. Ends the run when Windows needs a restart for
 # that: the device's state says nothing until then, so nothing is taken back.
 function Set-Package([string]$Id, [string]$Package) {
     if (Install-RootDevice $Id (Join-Path $env:windir "INF\$Package")) {
