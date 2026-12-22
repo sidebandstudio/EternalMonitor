@@ -293,7 +293,7 @@
   "Ideas from people using EternalMonitor decide what we build next.": "Ideen von Leuten, die EternalMonitor nutzen, bestimmen, was wir als Nächstes bauen.",
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "Wenn Windows um Erlaubnis fragt, klicke auf „Ja“. EternalMonitor schließt und öffnet sich von selbst wieder.",
   "If it doesn't connect and both are on the same network, use {address}.": "Wenn es sich nicht verbindet und beide im selben Netzwerk sind, nimm {address}.",
-  "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "Öffne in EternalMonitor auf deinem iPad die Einstellungen und stell die Bildrate auf „Automatisch“ oder 120.",
+  "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.": "Öffne auf deinem iPad die Einstellungen von EternalMonitor und stell die Bildrate auf „Automatisch“ oder 120.",
   "In use: {name}.": "In Benutzung: {name}.",
   "Include app and PC details": "App- und PC-Details mitschicken",
   "Installing EternalMonitor {version}": "EternalMonitor {version} wird installiert",

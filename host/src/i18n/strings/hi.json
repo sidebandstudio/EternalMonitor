@@ -293,7 +293,7 @@
   "Ideas from people using EternalMonitor decide what we build next.": "हम आगे क्या बनाएँगे, यह EternalMonitor इस्तेमाल करने वालों के सुझावों से तय होता है।",
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "अगर Windows अनुमति माँगे, तो “हाँ” पर क्लिक करें। EternalMonitor अपने आप बंद होकर फिर से खुलेगा।",
   "If it doesn't connect and both are on the same network, use {address}.": "अगर यह कनेक्ट न हो और दोनों एक ही नेटवर्क पर हों, तो {address} इस्तेमाल करें।",
-  "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "अपने iPad पर EternalMonitor में सेटिंग्स खोलें और फ़्रेम रेट को ऑटोमैटिक या 120 पर रखें।",
+  "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.": "अपने iPad पर EternalMonitor की सेटिंग्स खोलें और फ़्रेम रेट को ऑटोमैटिक या 120 पर रखें।",
   "In use: {name}.": "इस्तेमाल में: {name}।",
   "Include app and PC details": "ऐप और PC की जानकारी शामिल करें",
   "Installing EternalMonitor {version}": "EternalMonitor {version} इंस्टॉल हो रहा है",

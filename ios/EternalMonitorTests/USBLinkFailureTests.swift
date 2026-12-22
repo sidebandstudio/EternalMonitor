@@ -1116,7 +1116,7 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable at once")
     }
 
-    /// A PC set to Graphics tablet turns this iPad down while Control PC is
+    /// A PC set to Graphics tablet turns this iPad down while touch control is
     /// off. The PC may go back to streaming, so the cable is answered again
     /// after a wait, without a tap on the iPad.
     func testATabletRefusalOnTheCableIsTriedAgain() async throws {
@@ -1131,7 +1131,7 @@ final class USBLinkFailureTests: XCTestCase {
         defer { cables.forEach { $0.stop() }; manager.cancel() }
         await refuse(.tabletNeedsInput)
         try await until("the refusal shows") {
-            manager.state == .disconnected && manager.connectionError?.contains("Control PC") == true
+            manager.state == .disconnected && manager.connectionError?.contains("Touch controls the PC") == true
         }
         try await until("the wait starts") { sleeper.requested == [CableHold.tabletSeconds] }
         cables.append(try await plugIn(manager))

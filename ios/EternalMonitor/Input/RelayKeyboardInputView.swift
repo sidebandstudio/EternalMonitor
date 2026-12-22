@@ -15,6 +15,8 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     override var canBecomeFirstResponder: Bool { true }
     override var inputAccessoryView: UIView? { accessory }
     private var modifierButtons: [UInt16: UIButton] = [:]
+    /// Every key with its name in English.
+    private var keyNames: [(button: UIButton, name: String)] = []
     private weak var doneButton: UIButton?
 
     override func resignFirstResponder() -> Bool {
@@ -46,10 +48,11 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
         }
     }
 
-    /// Done and the key toggles' On and Off in the app's language, after a
-    /// switch in Settings.
+    /// Done, the keys' names and the toggles' On and Off in the app's
+    /// language, after a switch in Settings.
     func updateLanguage() {
         doneButton?.configuration?.title = L("Done")
+        for key in keyNames { key.button.accessibilityLabel = L(.init(key.name)) }
         for button in modifierButtons.values {
             button.accessibilityValue = button.isSelected ? L("On") : L("Off")
         }
@@ -115,7 +118,8 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
             configuration.baseForegroundColor = .label
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
             button.configuration = configuration
-            button.accessibilityLabel = label
+            button.accessibilityLabel = L(.init(label))
+            keyNames.append((button, label))
             button.accessibilityIdentifier = "keyboard.key.\(usage)"
             button.semanticContentAttribute = .forceLeftToRight
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

@@ -51,7 +51,7 @@ final class WelcomeTests: UITestCase {
     func testUpgraderWithAChangedSettingSkipsTheWelcomeScreen() {
         let app = XCUIApplication()
         forgetPairings(app)
-        // The earlier version: nothing saved, then Play PC audio turned off.
+        // The earlier version: nothing saved, then Keep screen awake turned off.
         // The argument stands in for the old connect screen; it isn't saved.
         app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
@@ -60,9 +60,9 @@ final class WelcomeTests: UITestCase {
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
-        let audio = app.switches["settings.playPCaudio"]
-        XCTAssertTrue(audio.waitForExistence(timeout: 5))
-        XCTAssertTrue(setSwitch(audio, to: "0"), "\(audio.value ?? "nil")")
+        let awake = app.switches["settings.keepScreenAwake"]
+        XCTAssertTrue(awake.waitForExistence(timeout: 5))
+        XCTAssertTrue(setSwitch(awake, to: "0"), "\(awake.value ?? "nil")")
         app.buttons["settings.done"].tap()
 
         // The update: nothing in the launch arguments says it was used.
@@ -71,10 +71,10 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["welcome.find"].exists)
         settings.tap()
-        XCTAssertTrue(audio.waitForExistence(timeout: 5))
-        XCTAssertEqual(audio.value as? String, "0")
-        // Leave audio on for the tests after this one.
-        XCTAssertTrue(setSwitch(audio, to: "1"), "\(audio.value ?? "nil")")
+        XCTAssertTrue(awake.waitForExistence(timeout: 5))
+        XCTAssertEqual(awake.value as? String, "0")
+        // Leave it on for the tests after this one.
+        XCTAssertTrue(setSwitch(awake, to: "1"), "\(awake.value ?? "nil")")
         app.buttons["settings.done"].tap()
     }
 
@@ -111,7 +111,7 @@ final class WelcomeTests: UITestCase {
         XCTAssertTrue(app.chooseMenuItem("システムの言語"), app.debugDescription)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
         let runSetup = app.buttons["settings.runSetup"]
-        XCTAssertTrue(app.swipeUp(toReveal: runSetup))
+        XCTAssertTrue(app.openAdvanced(toReveal: runSetup))
         runSetup.tap()
         XCTAssertTrue(find.waitForExistence(timeout: 10), app.debugDescription)
         find.tap()
@@ -126,9 +126,7 @@ final class WelcomeTests: UITestCase {
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
-        let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.swipeUp(toReveal: forget))
-        forget.tap()
+        app.forgetPairedPCs()
         app.buttons["settings.done"].tap()
     }
 

@@ -208,7 +208,7 @@ jobs:
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/WelcomeTests -only-testing:EternalMonitorUITests/ControlPanelTests
+          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/SettingsTests -only-testing:EternalMonitorUITests/WelcomeTests -only-testing:EternalMonitorUITests/ControlPanelTests
       - name: Check the ios-test-evidence artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: evidence-scan

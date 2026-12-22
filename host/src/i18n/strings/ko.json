@@ -293,7 +293,7 @@
   "Ideas from people using EternalMonitor decide what we build next.": "다음에 무엇을 만들지는 EternalMonitor를 쓰는 분들의 아이디어로 정합니다.",
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "Windows에서 권한을 요청하면 [예]를 클릭하세요. EternalMonitor가 저절로 닫혔다가 다시 열립니다.",
   "If it doesn't connect and both are on the same network, use {address}.": "연결되지 않고 둘 다 같은 네트워크에 있다면 {address}를 사용하세요.",
-  "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "iPad의 EternalMonitor에서 설정을 열고 [프레임 레이트]를 [자동] 또는 120으로 설정하세요.",
+  "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.": "iPad에서 EternalMonitor의 설정을 열고 [프레임 레이트]를 [자동] 또는 120으로 설정하세요.",
   "In use: {name}.": "사용 중: {name}.",
   "Include app and PC details": "앱과 PC 정보 포함",
   "Installing EternalMonitor {version}": "EternalMonitor {version} 설치 중",

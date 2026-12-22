@@ -293,7 +293,7 @@
   "Ideas from people using EternalMonitor decide what we build next.": "Идеи тех, кто пользуется EternalMonitor, решают, что мы сделаем дальше.",
   "If Windows asks for permission, click Yes. EternalMonitor closes and opens again by itself.": "Если Windows спросит разрешение, нажмите «Да». EternalMonitor сам закроется и откроется снова.",
   "If it doesn't connect and both are on the same network, use {address}.": "Если он не подключается, а оба устройства в одной сети, введите {address}.",
-  "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.": "В EternalMonitor на iPad откройте «Настройки» и выберите для «Частота кадров» значение «Автоматически» или 120.",
+  "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.": "На iPad откройте настройки EternalMonitor и выберите для «Частота кадров» значение «Автоматически» или 120.",
   "In use: {name}.": "Используется: {name}.",
   "Include app and PC details": "Добавить сведения о приложении и ПК",
   "Installing EternalMonitor {version}": "Устанавливается EternalMonitor {version}",
