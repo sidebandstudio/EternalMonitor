@@ -308,9 +308,9 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(settings.pictureFit, .fill, "this iPad does it by itself")
     }
 
-    /// Chosen in Settings while no PC was connected, or with another PC: that
-    /// is newer than what this PC kept.
-    func testFillFromSettingsCountsWithEveryPC() async throws {
+    /// Chosen in an earlier version, which had it in Settings, or with another
+    /// PC: that is newer than what this PC kept.
+    func testThisDevicesFillCountsWithEveryPC() async throws {
         UserDefaults.standard.set("fill", forKey: "pictureFit")
         let desk = FakeUDPHost(), attic = FakeUDPHost()
         let manager = try await stream(desk)
