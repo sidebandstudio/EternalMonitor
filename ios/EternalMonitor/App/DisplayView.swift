@@ -77,8 +77,7 @@ struct DisplayView: View {
 
                 Spacer()
             }
-            // Below the handle.
-            .padding(.top, 44)
+            .padding(.top, StreamControls.belowHandle)
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)

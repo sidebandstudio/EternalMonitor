@@ -67,6 +67,9 @@ final class StreamControlsModel: ObservableObject {
 /// Over the picture and over the graphics tablet: the handle at the top edge,
 /// the panel it opens, and what the PC is changing to.
 struct StreamControls: View {
+    /// From the safe area's top, clear of the handle on every iPad.
+    static let belowHandle: CGFloat = 72
+
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
@@ -292,8 +295,6 @@ private struct ControlsHandle: View {
         .opacity(away ? 0 : 1)
         .offset(y: away && !reduceMotion ? -24 : 0)
         .allowsHitTesting(!away)
-        // In a window on iPadOS 26 a drag in the strip at its top moves the
-        // window. That strip is the safe area; in full screen there is none.
         .ignoresSafeArea(edges: [.horizontal, .bottom])
     }
 
@@ -312,12 +313,9 @@ private struct ControlsHandle: View {
             }
     }
 
-    /// Below the safe area's top. Before iPadOS 26 the system's three dots sit
-    /// there and take the taps, on an iPad without a safe area too.
-    static func top(_ safeArea: CGFloat) -> CGFloat {
-        if #available(iOS 26, *) { return 5 }
-        return 5 + max(0, 24 - safeArea)
-    }
+    /// The top 32 points are iPadOS' own, even where it reports no safe area:
+    /// its three dots take the taps, and since iPadOS 26 a drag moves the window.
+    static func top(_ safeArea: CGFloat) -> CGFloat { 5 + max(0, 32 - safeArea) }
 
     /// Clear of the corners, where iPadOS has its own controls.
     static func x(_ place: Double, _ pull: CGFloat, _ width: CGFloat) -> CGFloat {
@@ -392,7 +390,7 @@ private struct FailureNotice: View {
             .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.surfaceRaised))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
             .padding(.horizontal, 24)
-            .padding(.top, 46)
+            .padding(.top, StreamControls.belowHandle)
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("display.screenFailure")
