@@ -391,7 +391,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **EternalMonitor updates when you stop streaming** | The update is waiting for the stream to end. | Choose **Cancel** to remove it or **Stop and update** to end the stream now. Windows will ask for permission to install. |
 | **The update did not finish** | The update couldn't download or install. You still have the old version. | Click **Try again**. If it fails again, click **Download from the website** and run the installer. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
-| **Audio unavailable: …. Video continues. Turn PC audio off and on to retry.** (… is the reason) | The PC's sound couldn't be captured. Video keeps working. | Open **Settings**, click **Advanced** and turn **PC audio** off and on again. Or click **Sound on iPad** in the PC window twice. |
+| **The sound stopped working. Turn PC audio off and on to try again.** | The PC's sound couldn't be captured. The picture keeps working. | Open **Settings**, click **Advanced** and turn **PC audio** off and on again. Or click **Sound on iPad** in the PC window twice. |
 
 ### Messages from Windows, and problems without a message
 
