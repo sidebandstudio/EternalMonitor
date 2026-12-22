@@ -33,12 +33,14 @@ enum PanelFocus {
         let forward: CGFloat = key == .right || key == .down ? 1 : -1
         func cost(_ to: CGRect) -> CGFloat? {
             let ahead = forward * (sideways ? to.midX - from.midX : to.midY - from.midY)
-            guard ahead > 4 else { return nil }
+            // All of it is on that side, not only its middle.
+            let gap = sideways ? max(to.minX - from.maxX, from.minX - to.maxX) : max(to.minY - from.maxY, from.minY - to.maxY)
+            guard ahead > 0, gap > -4 else { return nil }
             let apart = sideways ? max(0, max(to.minY - from.maxY, from.minY - to.maxY) + 1)
                 : max(0, max(to.minX - from.maxX, from.minX - to.maxX) + 1)
-            // In the same row or column nothing else competes.
             let offset = sideways ? abs(to.midY - from.midY) : abs(to.midX - from.midX)
-            return ahead + apart * 4 + offset / 4
+            // In the same row or column nothing else competes.
+            return ahead + apart * 4 + offset / 4 + (apart > 0 ? 10_000 : 0)
         }
         let near = frames.compactMap { id, frame in cost(frame).map { (id, $0) } }.min { $0.1 < $1.1 }
         // Nothing beside it: the arrows never wrap.
