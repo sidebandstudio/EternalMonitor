@@ -101,7 +101,7 @@ impl AnalyzerApp {
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
-    fn finish_feedback_ask(&mut self) {
+    pub(super) fn finish_feedback_ask(&mut self) {
         if !self.feedback_ask.done {
             self.feedback_ask.finish();
             self.persist_settings();
@@ -402,7 +402,7 @@ fn kind_reply(kind: Kind) -> &'static str {
 }
 
 /// Opens a `mailto:` link in the user's email app.
-fn open_email(ctx: &egui::Context, url: &str) {
+pub(super) fn open_email(ctx: &egui::Context, url: &str) {
     // eframe hands every link to the default web browser on Windows, which
     // may not pass a mailto: link on. Explorer opens it with the app Windows
     // has for email, or asks which one to use.

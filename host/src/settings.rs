@@ -108,6 +108,10 @@ pub struct SettingsFile {
     /// after the relaunch and for Undo.
     #[serde(default, deserialize_with = "read_gpu_switch")]
     pub gpu_switch: Option<crate::gpu_preference::SwitchRecord>,
+    /// A repair that restarts the app on the other graphics card, for the
+    /// next start.
+    #[serde(default, deserialize_with = "read_fix_resume")]
+    pub fix_resume: Option<crate::fix::Resume>,
     /// The window's language: a code such as `de`, `system` for the
     /// Windows display language, or none until one is picked in the app,
     /// when the installer's choice applies (see `i18n::resolve`).
@@ -151,6 +155,12 @@ fn read_window_drawing<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<crate::troubleshooting::WindowDrawing, D::Error> {
     enum_or_default(d, "window_drawing")
+}
+
+fn read_fix_resume<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::fix::Resume>, D::Error> {
+    enum_or_default(d, "fix_resume")
 }
 
 /// An unrecognized switch still has valid Undo data. Only a choice we
@@ -290,6 +300,7 @@ impl Default for SettingsFile {
             star_clicked: false,
             window_drawing: Default::default(),
             gpu_switch: None,
+            fix_resume: None,
             language: None,
         }
     }

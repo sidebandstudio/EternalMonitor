@@ -575,6 +575,7 @@ fn restarted(stage: ResumeStage) -> Resume {
             result: None,
         }],
         card: "Test graphics".into(),
+        before: Default::default(),
         stage,
     }
 }

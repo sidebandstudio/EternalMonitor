@@ -494,7 +494,7 @@ fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.expand(2.5),
@@ -551,6 +551,37 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         painter.circle_filled(pos2(knob_x, rect.center().y), 8.0, knob);
         focus_ring(ui, &response, rect, 11.0);
     }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// One of several choices that wrap to as many rows as they need.
+pub fn chip(ui: &mut Ui, chosen: bool, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(13.0, medium()),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x + 28.0, BUTTON_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, chosen, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let (fill, edge, text) = if chosen {
+        (mix(SURFACE, ACCENT, 9), ACCENT, TEXT)
+    } else {
+        (
+            SURFACE_RAISED.lerp_to_gamma(SURFACE_HOVER, hover),
+            BORDER_STRONG,
+            TEXT,
+        )
+    };
+    ui.painter()
+        .rect(rect, 9.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    focus_ring(ui, &response, rect, 9.0);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 

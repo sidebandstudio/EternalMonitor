@@ -577,9 +577,21 @@ pub fn facts() -> Option<GpuFacts> {
     None
 }
 
-/// Outside Windows there is no value: reads find none and writes fail.
+/// Outside Windows there is no value: reads find none and writes fail,
+/// unless a test gives it one.
 #[cfg(not(windows))]
 pub struct OwnValue;
+
+#[cfg(not(windows))]
+static TEST_VALUE: parking_lot::Mutex<Option<Option<String>>> = parking_lot::Mutex::new(None);
+
+/// For tests: what Windows has for EternalMonitor, kept in memory. `None`
+/// for a Windows that refuses every change.
+#[cfg(not(windows))]
+#[doc(hidden)]
+pub fn set_test_value(value: Option<Option<String>>) {
+    *TEST_VALUE.lock() = value;
+}
 
 #[cfg(not(windows))]
 impl OwnValue {
@@ -591,11 +603,15 @@ impl OwnValue {
 #[cfg(not(windows))]
 impl PreferenceStore for OwnValue {
     fn read(&self) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(TEST_VALUE.lock().clone().flatten())
     }
 
-    fn write(&mut self, _value: Option<&str>) -> Result<(), String> {
-        Err("switching graphics cards needs Windows".into())
+    fn write(&mut self, value: Option<&str>) -> Result<(), String> {
+        match TEST_VALUE.lock().as_mut() {
+            Some(held) => *held = value.map(str::to_string),
+            None => return Err("switching graphics cards needs Windows".into()),
+        }
+        Ok(())
     }
 }
 

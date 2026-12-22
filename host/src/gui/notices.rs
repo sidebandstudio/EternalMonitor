@@ -578,17 +578,17 @@ pub(super) fn second_screen_notice(
             false,
         ),
         (Failed | TaskFailed, VddTaskHealth::TasksMissing, _) => notice(
-            "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Try again.",
+            "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Fix it.",
             true,
             true,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NotInstalled)) => notice(
-            "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Try again.",
+            "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Fix it.",
             true,
             true,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::SignatureBlocked)) => notice(
-            "Windows couldn't verify the display driver's signature, so it won't start it (Windows code 52). Run EternalMonitor-Setup.exe again while connected to the internet to reinstall the driver, then click Try again. You don't need to turn off Secure Boot or Memory Integrity.",
+            "Windows couldn't verify the display driver's signature, so it won't start it (Windows code 52). Run EternalMonitor-Setup.exe again while connected to the internet to reinstall the driver, then click Fix it. You don't need to turn off Secure Boot or Memory Integrity.",
             true,
             true,
         ),
@@ -601,23 +601,23 @@ pub(super) fn second_screen_notice(
             )
         }
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NoDisplay)) => notice(
-            "The display driver is running, but Windows didn't add the second screen. Click Try again. If it keeps happening, restart the PC.",
+            "The display driver is running, but Windows didn't add the second screen. Click Fix it. If it keeps happening, restart the PC.",
             true,
             false,
         ),
         (Failed | TaskFailed, VddTaskHealth::Ok, Some(VddProblem::NotExtended)) => notice(
-            "Windows added the second screen but kept your desktop off it. Click Try again, and while the second screen turns on, press Windows key + P and choose Extend, or choose Extend these displays in Settings > System > Display. EternalMonitor waits 30 seconds, and Windows remembers the choice.",
+            "Windows added the second screen but kept your desktop off it. Click Fix it, and while the second screen turns on, press Windows key + P and choose Extend, or choose Extend these displays in Settings > System > Display. EternalMonitor waits 30 seconds, and Windows remembers the choice.",
             true,
             false,
         ),
         (TaskFailed, VddTaskHealth::Ok, None) => notice(
-            "Part of the EternalMonitor install is missing or blocked. Download EternalMonitor-Setup.exe and run it again to repair it, then click Try again.",
+            "Part of the EternalMonitor install is missing or blocked. Download EternalMonitor-Setup.exe and run it again to repair it, then click Fix it.",
             true,
             true,
         ),
         // Nothing was tried: the update manifest names this PC's hardware.
         (Failed, VddTaskHealth::Ok, None) if failure == Some("hardware_rule") => notice(
-            "On PCs like this one the second screen often doesn't start, so the iPad shows your main screen instead. Click Try again to use the second screen.",
+            "On PCs like this one the second screen often doesn't start, so the iPad shows your main screen instead. Click Fix it to use the second screen.",
             true,
             false,
         ),
@@ -626,13 +626,13 @@ pub(super) fn second_screen_notice(
             if matches!(failure, Some("no_frames" | "duplication_failed")) =>
         {
             notice(
-                "Windows added the second screen, but EternalMonitor couldn't get a picture from it, so the iPad shows your main screen instead. Click Try again. If it keeps happening, restart the PC.",
+                "Windows added the second screen, but EternalMonitor couldn't get a picture from it, so the iPad shows your main screen instead. Click Fix it. If it keeps happening, restart the PC.",
                 true,
                 false,
             )
         }
         (Failed, VddTaskHealth::Ok, None) => notice(
-            "Windows didn't add the second screen in time. Click Try again. If it keeps happening, run EternalMonitor-Setup.exe again to repair the display driver.",
+            "Windows didn't add the second screen in time. Click Fix it. If it keeps happening, run EternalMonitor-Setup.exe again to repair the display driver.",
             true,
             false,
         ),

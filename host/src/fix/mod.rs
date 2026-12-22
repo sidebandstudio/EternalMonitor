@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
-use crate::gpu_preference::Preference;
+use crate::gpu_preference::{Preference, SwitchRecord};
 use crate::updates::OlderSide;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::{DeviceState, VddProblem};
@@ -236,7 +236,17 @@ pub struct Resume {
     pub problem: Problem,
     pub lines: Vec<Line>,
     pub card: String,
+    #[serde(default)]
+    pub before: Before,
     pub stage: ResumeStage,
+}
+
+/// EternalMonitor's graphics card setting in Windows before a repair changed
+/// it, with the record of an earlier switch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    pub value: Option<String>,
+    pub switch: Option<SwitchRecord>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +448,7 @@ impl Session {
             lines,
             card,
             stage,
+            ..
         } = resume;
         Self::spawn(problem, lines, None, changed, move |link, answers| {
             run::resume(pc, link, answers, card, stage)

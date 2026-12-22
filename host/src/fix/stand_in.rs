@@ -37,6 +37,8 @@ pub struct World {
     pub acts: Vec<Act>,
     pub set: Vec<Setting>,
     pub saved: Vec<Setting>,
+    /// The window's end, as [`super::ThisPc`] has it.
+    pub keep: Option<std::sync::mpsc::Sender<Setting>>,
     due: Vec<(Duration, Due)>,
 }
 
@@ -108,6 +110,7 @@ impl World {
             acts: Vec::new(),
             set: Vec::new(),
             saved: Vec::new(),
+            keep: None,
             due: Vec::new(),
         }
     }
@@ -190,6 +193,11 @@ pub struct StandIn(pub Arc<Mutex<World>>);
 impl StandIn {
     pub fn new(facts: Facts) -> Self {
         Self(Arc::new(Mutex::new(World::new(facts))))
+    }
+
+    /// Time goes on by hand while it is [`World::held`].
+    pub fn pass(&self, time: Duration) {
+        self.0.lock().pass(time);
     }
 
     pub fn boxed(&self) -> Box<dyn Pc> {
@@ -284,6 +292,10 @@ impl Pc for StandIn {
     }
 
     fn save(&mut self, setting: &Setting) {
-        self.0.lock().saved.push(setting.clone());
+        let mut world = self.0.lock();
+        world.saved.push(setting.clone());
+        if let Some(keep) = &world.keep {
+            let _ = keep.send(setting.clone());
+        }
     }
 }

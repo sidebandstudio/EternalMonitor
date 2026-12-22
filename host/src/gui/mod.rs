@@ -4,9 +4,12 @@
 //! Automation contract, shared with `scripts/win/Inspect-Host.ps1` and
 //! `tests/gui_snapshots.rs`. Keep these names when changing copy:
 //! - in the bar at the top, "Help" and "Settings", or "Back" on a page
-//!   opened from them; Help offers "Check connection" and "Send feedback";
+//!   opened from them; Help offers "Fix a problem", "Check connection" and
+//!   "Send feedback";
 //! - on the home page while no iPad is connected, the image "QR code", or
 //!   "Connect another iPad" to get it, and "My iPad can't find this PC";
+//! - on "Fix it", its title, "Stop" while it looks, "Done" once it works,
+//!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
 //! - on Settings, the "Streaming", "Address", "USB connection" and "PC audio"
@@ -29,6 +32,7 @@ mod fonts;
 mod home;
 mod icons;
 mod notices;
+mod page_fix;
 mod page_performance;
 mod page_settings;
 mod page_troubleshooting;
@@ -43,6 +47,9 @@ mod update_banner;
 mod update_toast;
 mod widgets;
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use page_fix::set_fix_pc;
 pub use sign_in::ShowRequests;
 
 use std::collections::VecDeque;
@@ -76,6 +83,7 @@ enum Page {
     Home,
     Performance,
     Settings,
+    Fix,
 }
 
 struct StatsSnapshot {
@@ -367,6 +375,7 @@ pub struct AnalyzerApp {
     /// A restarted update waits for decoded video even after its banner is dismissed.
     update_video: update_banner::UpdateVideo,
     connection_check: Option<connection_check::Check>,
+    fix: page_fix::FixIt,
     /// When an iPad last had a session, for the popup's quiet period. Starts
     /// at launch: after a login start, a USB iPad connects within seconds.
     ipad_last_seen: Option<Instant>,
@@ -575,7 +584,7 @@ impl AnalyzerApp {
         *control.shared.encoder_input.lock() = overrides.encoder_input.value;
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
-        Self {
+        let mut app = Self {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
@@ -584,6 +593,7 @@ impl AnalyzerApp {
             updates,
             update_popup_open: false,
             connection_check: None,
+            fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
             ipad_last_seen: Some(popup_now()),
             popup_quiet: popup_quiet(),
             ipad_notice_dismissed: false,
@@ -643,7 +653,9 @@ impl AnalyzerApp {
             sign_in: None,
             offscreen: None,
             startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
-        }
+        };
+        app.resume_fix();
+        app
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the
@@ -719,6 +731,7 @@ impl AnalyzerApp {
             star_clicked: self.star_clicked,
             window_drawing: self.settings_window_drawing,
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
+            fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
         }
     }
@@ -1402,6 +1415,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
+                                Page::Fix => self.fix_page(ui, &snap, &client),
                             }
                             ui.add_space(12.0);
                         });
@@ -1439,6 +1453,7 @@ impl eframe::App for AnalyzerApp {
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
         self.observe_session(&client);
+        self.fix_logic(&client);
         #[cfg(windows)]
         self.tray_controls(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
@@ -1673,8 +1688,10 @@ impl AnalyzerApp {
                     }
                 });
             });
-        if let Some(page) = open {
-            self.page = page;
+        match open {
+            Some(_) if self.page == Page::Fix => self.leave_fix(),
+            Some(page) => self.page = page,
+            None => {}
         }
     }
 
@@ -1682,17 +1699,20 @@ impl AnalyzerApp {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         egui::Popup::menu(&button).gap(4.0).show(|ui| {
             ui.set_min_width(190.0);
-            for (label, check) in [(tr("Check connection"), true), (tr("Send feedback"), false)] {
+            let mut item = |label| {
                 let item =
                     ui.add(egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0)));
                 widgets::automation_id(&item, label);
-                if item.clicked() {
-                    if check {
-                        self.check_connection(snap);
-                    } else {
-                        self.open_feedback();
-                    }
-                }
+                item.clicked()
+            };
+            if item(tr("Fix a problem")) {
+                self.fix_a_problem(None);
+            }
+            if item(tr("Check connection")) {
+                self.check_connection(snap);
+            }
+            if item(tr("Send feedback")) {
+                self.open_feedback();
             }
         });
     }

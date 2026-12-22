@@ -30,6 +30,9 @@ pub enum Icon {
     Back,
     Scan,
     Turn,
+    Cross,
+    Undo,
+    Forward,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -192,6 +195,20 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Back => {
             line(vec![p(9.7, 3.7), p(5.4, 8.0), p(9.7, 12.3)]);
+        }
+        Icon::Forward => {
+            line(vec![p(6.3, 3.7), p(10.6, 8.0), p(6.3, 12.3)]);
+        }
+        Icon::Cross => {
+            line(vec![p(3.8, 3.8), p(12.2, 12.2)]);
+            line(vec![p(12.2, 3.8), p(3.8, 12.2)]);
+        }
+        Icon::Undo => {
+            let mut hook = vec![p(3.0, 6.0), p(9.6, 6.0)];
+            hook.extend(arc(9.6, 9.5, 3.5, -90.0, 90.0));
+            hook.push(p(6.4, 13.0));
+            line(hook);
+            line(vec![p(5.9, 3.0), p(2.9, 6.0), p(5.9, 9.0)]);
         }
         Icon::Scan => {
             for (x, y) in [(2.6_f32, 2.6_f32), (13.4, 2.6), (2.6, 13.4), (13.4, 13.4)] {

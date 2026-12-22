@@ -498,7 +498,7 @@ impl AnalyzerApp {
 
     fn mismatch_banner(&mut self, ui: &mut Ui, side: OlderSide) {
         let (title, body) = crate::updates::mismatch_text(side);
-        let mut action = None;
+        let mut update = false;
         match side {
             OlderSide::Pc => {
                 let available = self.updates.available_version().is_some();
@@ -509,9 +509,7 @@ impl AnalyzerApp {
                     } else {
                         "Check for updates"
                     };
-                    if widgets::button(ui, Tone::Primary, None, label).clicked() {
-                        action = Some(available);
-                    }
+                    update = widgets::button(ui, Tone::Primary, None, label).clicked();
                 });
             }
             OlderSide::Ipad => {
@@ -522,12 +520,20 @@ impl AnalyzerApp {
                 });
             }
         }
-        match action {
-            Some(true) => self.update_action(ui.ctx(), Action::UpdateNow),
-            Some(false) => self.updates.check_now(),
-            None => {}
+        if update {
+            self.update_this_pc(ui.ctx());
         }
         ui.add_space(GAP - 10.0);
+    }
+
+    /// Updates this copy, or looks for the update first. The banner on every
+    /// page shows how it goes.
+    pub(super) fn update_this_pc(&mut self, ctx: &egui::Context) {
+        if self.updates.available_version().is_some() {
+            self.update_action(ctx, Action::UpdateNow);
+        } else {
+            self.updates.check_now();
+        }
     }
 
     /// The rows in Settings → General.
