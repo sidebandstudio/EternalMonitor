@@ -1516,7 +1516,8 @@ fn copy_staging(
         device_context.Map(staging_texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
     }
     let src_pitch = mapped.RowPitch as usize;
-    let src_ptr = mapped.pData as *const u8;
+    // An address, so that the threads that turn a large image can share it.
+    let src = mapped.pData as usize;
     let (width, height) = (size.0 as usize, size.1 as usize);
     // One row at a time: the padding the pitch may leave after a row's
     // pixels need not be initialized, so no slice spans it.
@@ -1524,7 +1525,7 @@ fn copy_staging(
         assert!(row < height);
         // SAFETY: a mapped staging texture of `size` holds `height` rows of
         // `width` BGRA pixels, `RowPitch` apart, until the Unmap.
-        unsafe { std::slice::from_raw_parts(src_ptr.add(row * src_pitch), width * 4) }
+        unsafe { std::slice::from_raw_parts((src + row * src_pitch) as *const u8, width * 4) }
     };
     super::rotation::copy_upright(rotation, source_row, size, buf, row_bytes);
     unsafe {
