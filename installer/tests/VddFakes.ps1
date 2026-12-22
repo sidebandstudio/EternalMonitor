@@ -188,11 +188,14 @@ function Start-Sleep { param([int]$Seconds, [int]$Milliseconds) }
 function Set-Bound($device, [string]$Name) { $device.Inf = $Name; $device.Class = 'Display'; $device.Problem = Get-StartProblem $device }
 function global:pnputil.exe {
     $verb = $args[0]; $package = $args[1]
-    $new = $package -in $bundledFile, 'oem50.inf'
+    # An INF to add is known by its text, as Windows knows it by its content: the scripts can write the
+    # path differently from the test, long where TEMP is a short 8.3 one, as on CI.
+    $text = if ($verb -eq '/add-driver') { [IO.File]::ReadAllText($package) }
+    $new = $package -eq 'oem50.inf' -or $text -eq 'MttVDD 26.12.3'
     Step "$(if ($verb -eq '/add-driver') { 'stage' } else { 'delete' }) $(if ($new) { 'new' } else { 'old' })"
     switch ($verb) {
         '/add-driver' {
-            if ($package -notin $inf, $bundledFile) { throw "Bad add-driver: $args" }
+            if ($text -notin 'MttVDD 25.05.03', 'MttVDD 26.12.3') { throw "Bad add-driver: $args" }
             $global:LASTEXITCODE = if ($new) { $global:EMPC.Stage } else { 0 }
             if ($global:LASTEXITCODE -notin 0, 3010, 259) { return }
             Copy-Item $package "$store\$(if ($new) { 'oem50.inf' } else { 'oem33.inf' })"

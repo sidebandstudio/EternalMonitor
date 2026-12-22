@@ -28,7 +28,8 @@ itself (installer\scripts\vdd-driver-repair.ps1):
  - On a PC without the driver it adds the package and one device.
  - EternalMonitor up to 0.3.8 ran the vendor's 25.05.03 setup. Setup moves that
    device to this package and starts it once. If Windows doesn't take the
-   package or the device doesn't start, the 25.05.03 driver is put back.
+   package, or the device doesn't start or shows no monitor, the 25.05.03
+   driver is put back.
  - A driver another app installed is never changed.
 Windows asks the user to approve the publisher (SignPath Foundation) for each
 package it doesn't have yet. Running the vendor's old setup first would ask

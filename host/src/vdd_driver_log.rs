@@ -567,6 +567,15 @@ mod tests {
             .contains("vdd_log_monitor=report_failed vdd_log_monitor_status=0xc0000001"));
     }
 
+    /// The older driver's log read between two lines of its start: the
+    /// monitor was not begun yet.
+    #[test]
+    fn a_log_that_ends_before_the_monitor_step_names_no_attempt() {
+        let before = WORKED.split("[2026-12-03 10:00:01] [INFO] Creating").next();
+        let log = parse(before.unwrap());
+        assert_eq!((log.adapter, log.monitor), (Step::Pending, Monitor::None));
+    }
+
     /// With debug lines on, the driver's own success line counts.
     #[test]
     fn only_the_drivers_success_line_reads_as_created() {

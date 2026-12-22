@@ -226,6 +226,18 @@ jobs:
           }
           .\scripts\build-installer.ps1 -SignCommand "$env:INSTALLER_SIGN_COMMAND"
 
+      # The build script makes an app-only installer when it finds no driver, for
+      # local builds. A published one always has it. The nightly's source branch
+      # can look for another file than this workflow downloads.
+      - name: Check the installer contains the driver
+        shell: pwsh
+        run: |
+          foreach ($file in "MttVDD.inf", "MttVDD.cat", "MttVDD.dll", "vdd_settings.xml", "LICENSE-VirtualDisplayDriver.txt") {
+              if (!(Test-Path "build\installer-staging\driver\$file")) {
+                  throw "The installer was built without the virtual display driver: $file is missing."
+              }
+          }
+
       - name: Check the Authenticode signatures
         if: vars.ARTIFACT_SIGNING_ACCOUNT != ''
         shell: pwsh
