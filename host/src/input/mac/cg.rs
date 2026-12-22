@@ -6,6 +6,8 @@
 //! only while Accessibility is granted and the Mac is not locked; tests never
 //! create a `CgPoster`.
 
+use std::sync::Arc;
+
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventMouseSubtype, CGEventSource,
@@ -13,7 +15,9 @@ use objc2_core_graphics::{
     CGSessionCopyCurrentDictionary,
 };
 
+use super::current_layout::CurrentLayout;
 use super::display::DisplayBounds;
+use super::layout::KeyLayout;
 use super::{MacEvent, MacInjector, PenStroke, Point};
 use crate::input::neutral::Button;
 use crate::input::InputBlocked;
@@ -309,12 +313,13 @@ pub fn ask_for_accessibility() {
 /// never inherit the state of a real keyboard attached to the Mac.
 pub struct CgPoster {
     source: Option<CFRetained<CGEventSource>>,
+    layout: CurrentLayout,
 }
 
 impl CgPoster {
-    #[allow(clippy::new_without_default)] // Never made by accident.
-    pub fn new() -> Self {
+    pub fn new(layout: CurrentLayout) -> Self {
         Self {
+            layout,
             source: CGEventSource::new(CGEventSourceStateID::Private),
         }
     }
@@ -323,6 +328,10 @@ impl CgPoster {
 impl MacInjector for CgPoster {
     fn blocked(&self) -> Option<InputBlocked> {
         blocked()
+    }
+
+    fn layout(&self) -> Option<Arc<KeyLayout>> {
+        self.layout.get()
     }
 
     fn post(&mut self, event: &MacEvent) {

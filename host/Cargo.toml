@@ -87,6 +87,11 @@ winresource = "0.1"
 cc = "1"
 pkg-config = "0.3"
 
+# macOS reads keyboard layouts on the main thread, which the test harness keeps.
+[[test]]
+name = "mac_keyboard_layouts"
+harness = false
+
 # Direct VideoToolbox encoder (encoder/videotoolbox): CF types for its FFI.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
@@ -111,9 +116,12 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = ["s
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSLocale", "NSString"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CFArray",
     "CFAttributedString",
     "CFCGTypes",
+    "CFData",
     "CFDictionary",
+    "CFNotificationCenter",
     "CFString",
     "objc2",
 ] }

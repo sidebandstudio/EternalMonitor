@@ -18,7 +18,9 @@ The same gestures and keys control a Mac, on the second screen or on the main di
 
 macOS allows this only with Accessibility turned on for EternalMonitor. The Mac's window asks for it in one sentence and notices by itself when it is given. Without it the stream works and the device hides the keyboard and the touch layer; a current iPad app follows a change during a session, an older one at its next connection.
 
-Everything held goes up when the session ends, the connection is lost, the Mac locks or goes to sleep, or the permission is taken away. macOS takes no event while the permission is missing, so what was held then goes up as soon as it is back. A held key doesn't repeat, as on a PC. A shortcut from the on-screen keyboard uses the key's position on a US keyboard.
+Everything held goes up when the session ends, the connection is lost, the Mac locks or goes to sleep, or the permission is taken away. macOS takes no event while the permission is missing, so what was held then goes up as soon as it is back. A held key doesn't repeat, as on a PC.
+
+A shortcut from the on-screen keyboard presses the key that types its letter or sign on the Mac's current layout, so Cmd+A is Cmd+A on a French one. If no key types it there, it uses the key's position on a US keyboard, but a sign never becomes a letter's shortcut. A hardware keyboard's keys always keep their position. An older iPad app sends only positions.
 
 `host/src/input/mac/` turns the wire events into Mac events and records them in tests. Only the app itself, never a test, posts them.
 

@@ -479,6 +479,12 @@ pub struct Pong {
     pub t3_us: u64,
 }
 
+/// In a key event's `modifiers`, beside the held Shift, Control, Option and
+/// Command (bits 0 to 3): the key comes from the on-screen keyboard and stands
+/// for the character it types on a US keyboard, not for its position. The iPad
+/// says it to a Mac only ([`HOSTCAP_MAC`]).
+pub const KEY_TYPED: u8 = 1 << 4;
+
 /// Touch/pencil/mouse/key event, client → host. See the input module for the
 /// coordinate contract (normalized across the displayed video content rect).
 ///

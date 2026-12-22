@@ -75,6 +75,18 @@ pub fn key_flags(kvk: u16) -> u64 {
         | (if function { FLAG_SECONDARY_FN } else { 0 })
 }
 
+/// `flags` with or without Shift, whatever is held.
+pub fn with_shift(flags: u64, shift: bool) -> u64 {
+    let sides = 0x0002 | 0x0004;
+    if !shift {
+        flags & !(FLAG_SHIFT | sides)
+    } else if flags & FLAG_SHIFT == 0 {
+        flags | FLAG_SHIFT | 0x0002
+    } else {
+        flags
+    }
+}
+
 /// `kCGEventFlagMaskAlphaShift`: Caps Lock is on.
 pub const FLAG_ALPHA_SHIFT: u64 = 0x0001_0000;
 pub const KVK_CAPS_LOCK: u16 = 0x39;

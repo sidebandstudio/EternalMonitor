@@ -533,9 +533,17 @@ Read back field by field from built events, without posting any:
 - Text comes one UTF-16 unit at a time. The first half of a pair waits for the
   second, and both go out as one event.
 - Key codes name positions, not letters, as USB's do. A hardware keyboard types
-  its own labels when the Mac uses the same layout. A shortcut from the on-screen
-  keyboard is sent as the key's US position, so on a layout that moves the letter
-  it reaches another key. Windows has the same limit.
+  its own labels when the Mac uses the same layout.
+- A shortcut from the on-screen keyboard is sent as the key's US position too. For
+  a Mac the iPad marks it, and the host looks for the key that types the character
+  on the layout in use: first with Command, where Russian, Greek or Arabic layouts
+  type Latin letters, then without. A digit or sign gets the Shift that layout
+  needs. If no key types it, the US position stands, unless a sign would
+  become a letter's shortcut there: then nothing is pressed. Windows only knows
+  the position.
+- macOS wants its input source calls on the main thread. The main thread reads the
+  layout at start and when macOS says it changed; the input thread uses the last
+  one read. A key goes up as the one that went down, whatever the layout is then.
 
 ### Virtual displays are not reused across modes
 

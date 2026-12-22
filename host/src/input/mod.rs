@@ -327,7 +327,7 @@ fn windows_injections(
                 Button::Middle => Injection::MiddleUp { x, y },
             }]
         }
-        InputIntent::Key { usage, down } => {
+        InputIntent::Key { usage, down, .. } => {
             let Some((scan, extended)) = hid_to_scancode(usage) else {
                 return Vec::new();
             };

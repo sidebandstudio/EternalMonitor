@@ -426,9 +426,10 @@ impl InputThread {
     /// so nothing built on this library posts events by itself.
     #[cfg(target_os = "macos")]
     pub fn controlling_this_mac(display: super::mac::sink::InputDisplay) -> Self {
-        use super::mac::{cg, sink::MacSink};
+        use super::mac::{cg, current_layout::CurrentLayout, sink::MacSink};
+        let layout = CurrentLayout::follow();
         Self::with_sink(Limits::default(), move || {
-            MacSink::new(cg::CgPoster::new(), display, cg::live_bounds)
+            MacSink::new(cg::CgPoster::new(layout), display, cg::live_bounds)
         })
     }
 

@@ -15,19 +15,24 @@
 
 pub mod display;
 pub mod keys;
+pub mod layout;
 pub mod sink;
 #[cfg(target_os = "macos")]
 pub mod watch;
 
 #[cfg(target_os = "macos")]
 pub mod cg;
+#[cfg(target_os = "macos")]
+pub mod current_layout;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::neutral::{Button, InputIntent, NormPoint, PenIntent};
 use super::{InputBlocked, PenPhase};
 use display::{norm_to_display_point, DisplayBounds};
 use keys::{hid_to_kvk, ModifierState, KVK_CAPS_LOCK};
+use layout::{us_character, KeyLayout};
 
 /// A global position in points: a CGEvent location.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,6 +132,11 @@ pub trait MacInjector {
     /// Checked before every batch. While blocked nothing new is posted; see
     /// [`MacInput::check`] for what is held.
     fn blocked(&self) -> Option<InputBlocked>;
+    /// The keyboard layout in use, for shortcuts from the client's on-screen
+    /// keyboard. `None` if macOS didn't say: they keep their US position.
+    fn layout(&self) -> Option<Arc<KeyLayout>> {
+        None
+    }
     fn post(&mut self, event: &MacEvent);
 }
 
@@ -177,12 +187,24 @@ struct PenState {
     skip_stroke: bool,
 }
 
+/// The key pressed for a character, and whether Shift belongs to it on this
+/// layout (`None`: as it is held).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TypedKey {
+    kvk: u16,
+    shift: Option<bool>,
+}
+
 /// One client session's input on the Mac.
 #[derive(Debug, Default)]
 pub struct MacInput {
     modifiers: ModifierState,
     /// Non-modifier keys held down, by kVK.
     keys: std::collections::BTreeSet<u16>,
+    /// The keys held for shortcuts from the on-screen keyboard, by the usage
+    /// that names them. The same key goes up again if the layout changes in
+    /// between.
+    typed: std::collections::BTreeMap<u16, TypedKey>,
     /// Modifier keys held down, by kVK.
     held_modifiers: std::collections::BTreeSet<u16>,
     buttons: std::collections::BTreeSet<Button>,
@@ -279,7 +301,8 @@ impl MacInput {
                     self.release_pointer(&mut events);
                 }
                 for intent in intents {
-                    self.convert(*intent, target, now, &mut events);
+                    let layout = || injector.layout();
+                    self.convert(*intent, target, now, &layout, &mut events);
                 }
             }
             _ => {
@@ -329,7 +352,17 @@ impl MacInput {
                 let at = self.pointer.unwrap_or(Point { x: 0.0, y: 0.0 });
                 self.release_button(button, at, out);
             }
-            InputIntent::Key { usage, down: false } => self.key(usage, false, out),
+            InputIntent::Key {
+                usage,
+                down: false,
+                typed,
+            } => {
+                if typed {
+                    self.release_typed(usage, out);
+                } else {
+                    self.key(usage, false, out);
+                }
+            }
             InputIntent::Pen(pen) => match pen.phase {
                 PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
                     self.pen.skip_stroke = false;
@@ -366,6 +399,7 @@ impl MacInput {
     fn releases(&mut self) -> Vec<MacEvent> {
         let mut events = Vec::new();
         self.release_pointer(&mut events);
+        self.typed.clear();
         for kvk in std::mem::take(&mut self.keys) {
             events.push(MacEvent::Key {
                 kvk,
@@ -398,6 +432,7 @@ impl MacInput {
         intent: InputIntent,
         target: MacTarget,
         now: Instant,
+        layout: &dyn Fn() -> Option<Arc<KeyLayout>>,
         out: &mut Vec<MacEvent>,
     ) {
         match intent {
@@ -434,7 +469,11 @@ impl MacInput {
                     out.push(MacEvent::ScrollPixels { dx: -dx, dy });
                 }
             }
-            InputIntent::Key { usage, down } => self.key(usage, down, out),
+            InputIntent::Key { usage, down, typed } => match (typed, down) {
+                (true, true) => self.press_typed(usage, layout().as_deref(), out),
+                (true, false) => self.release_typed(usage, out),
+                (false, down) => self.key(usage, down, out),
+            },
             InputIntent::Text(unit) => self.text(unit, out),
             InputIntent::Pen(pen) => self.pen(pen, target, now, out),
         }
@@ -467,6 +506,65 @@ impl MacInput {
         } else {
             MacEvent::Key { kvk, down, flags }
         });
+    }
+
+    /// The key that types on this layout what `usage` types on a US keyboard.
+    /// If none does, it is the one in the same place, but never a letter for
+    /// a sign: Cmd+` must not close a window where W sits there.
+    fn typed_key(&self, usage: u16, layout: Option<&KeyLayout>) -> Option<TypedKey> {
+        let held = self.modifiers.flags_for(0);
+        let command = held & keys::FLAG_COMMAND != 0;
+        let us = TypedKey {
+            kvk: hid_to_kvk(usage)?,
+            shift: None,
+        };
+        let Some((layout, character)) =
+            layout.zip(us_character(usage, held & keys::FLAG_SHIFT != 0))
+        else {
+            return Some(us);
+        };
+        match layout.shortcut(character, command) {
+            Some((kvk, shift)) => Some(TypedKey { kvk, shift }),
+            None if !character.is_ascii_alphabetic() && layout.is_letter(us.kvk, command) => None,
+            None => Some(us),
+        }
+    }
+
+    /// A shortcut's key from the on-screen keyboard goes down.
+    fn press_typed(&mut self, usage: u16, layout: Option<&KeyLayout>, out: &mut Vec<MacEvent>) {
+        let Some(key) = self.typed_key(usage, layout) else {
+            return;
+        };
+        if keys::modifier_flag(key.kvk).is_some() || key.kvk == KVK_CAPS_LOCK {
+            return; // They type nothing.
+        }
+        if self.typed.get(&usage).is_some_and(|before| *before != key) {
+            // Its release was lost, and the layout changed since.
+            self.release_typed(usage, out);
+        }
+        self.typed.insert(usage, key);
+        self.keys.insert(key.kvk);
+        out.push(self.typed_event(key, true));
+    }
+
+    fn release_typed(&mut self, usage: u16, out: &mut Vec<MacEvent>) {
+        if let Some(key) = self.typed.remove(&usage) {
+            if self.keys.remove(&key.kvk) {
+                out.push(self.typed_event(key, false));
+            }
+        }
+    }
+
+    fn typed_event(&self, key: TypedKey, down: bool) -> MacEvent {
+        let flags = self.modifiers.flags_for(key.kvk);
+        MacEvent::Key {
+            kvk: key.kvk,
+            down,
+            flags: match key.shift {
+                Some(shift) => keys::with_shift(flags, shift),
+                None => flags,
+            },
+        }
     }
 
     fn move_pointer(&mut self, at: Point, out: &mut Vec<MacEvent>) {
@@ -602,18 +700,22 @@ mod tests {
         KIND_HOVER, KIND_KEY, KIND_PENCIL, KIND_SCROLL, KIND_TEXT, KIND_TOUCH, PHASE_BEGAN,
         PHASE_CANCELLED, PHASE_ENDED, PHASE_MOVED,
     };
-    use eternal_wire::v2::control::InputEvent;
+    use eternal_wire::v2::control::{InputEvent, KEY_TYPED};
     use keys::{FLAG_ALPHA_SHIFT, FLAG_COMMAND, FLAG_SHIFT};
 
     #[derive(Default)]
     struct Recorder {
         events: Vec<MacEvent>,
         blocked: Option<InputBlocked>,
+        layout: Option<Arc<KeyLayout>>,
     }
 
     impl MacInjector for Recorder {
         fn blocked(&self) -> Option<InputBlocked> {
             self.blocked
+        }
+        fn layout(&self) -> Option<Arc<KeyLayout>> {
+            self.layout.clone()
         }
         fn post(&mut self, event: &MacEvent) {
             self.events.push(event.clone());
@@ -697,6 +799,14 @@ mod tests {
         fn key(&mut self, usage: u16, down: bool) -> Vec<MacEvent> {
             let mut e = event(KIND_KEY, if down { PHASE_BEGAN } else { PHASE_ENDED }, 0, 0);
             e.keycode = usage;
+            self.send(&e)
+        }
+
+        /// A key of a shortcut from the on-screen keyboard.
+        fn typed(&mut self, usage: u16, down: bool) -> Vec<MacEvent> {
+            let mut e = event(KIND_KEY, if down { PHASE_BEGAN } else { PHASE_ENDED }, 0, 0);
+            e.keycode = usage;
+            e.modifiers = KEY_TYPED;
             self.send(&e)
         }
     }
@@ -1155,5 +1265,116 @@ mod tests {
         assert_eq!(tilt_unit(-90), -1.0);
         assert_eq!(tilt_unit(30), 0.5);
         assert_eq!(tilt_unit(0), 0.0);
+    }
+
+    const A: u16 = 0x04;
+    const CMD: u16 = 0xe3;
+    const LEFT_CMD: u64 = FLAG_COMMAND | 0x0008;
+    const LEFT_SHIFT: u64 = FLAG_SHIFT | 0x0002;
+
+    #[test]
+    fn a_shortcut_from_the_on_screen_keyboard_follows_the_layout_and_a_hardware_key_does_not() {
+        let mut s = Session::new();
+        s.out.layout = Some(Arc::new(layout::tests::french()));
+        s.key(CMD, true);
+        for (typed, kvk) in [(true, 0x0c), (false, 0x00)] {
+            for down in [true, false] {
+                let events = if typed {
+                    s.typed(A, down)
+                } else {
+                    s.key(A, down)
+                };
+                let flags = LEFT_CMD;
+                assert_eq!(events, [MacEvent::Key { kvk, down, flags }]);
+            }
+        }
+        // The layout is looked at for each key.
+        s.out.layout = None;
+        let us = MacEvent::Key {
+            kvk: 0x00,
+            down: true,
+            flags: LEFT_CMD,
+        };
+        assert_eq!(s.typed(A, true), [us]);
+    }
+
+    #[test]
+    fn a_shortcut_lets_go_of_the_key_it_pressed_if_the_layout_changes_in_between() {
+        let mut s = Session::new();
+        s.key(CMD, true);
+        s.out.layout = Some(Arc::new(layout::tests::french()));
+        s.typed(A, true);
+        s.out.layout = Some(Arc::new(layout::tests::russian()));
+        let up = |kvk| MacEvent::Key {
+            kvk,
+            down: false,
+            flags: LEFT_CMD,
+        };
+        assert_eq!(s.typed(A, false), [up(0x0c)]);
+        assert!(s.typed(A, false).is_empty(), "it is up already");
+
+        // Its release was lost: the next press lets go of it first.
+        s.typed(A, true);
+        s.out.layout = Some(Arc::new(layout::tests::french()));
+        let events = s.typed(A, true);
+        assert_eq!(events[0], up(0x00));
+        assert_eq!(events.len(), 2);
+        // And the end of the session lets go of the last one.
+        s.input.reset(&mut s.out);
+        assert_eq!(s.out.take()[0], up(0x0c));
+        assert!(!s.input.holds());
+        assert!(s.typed(A, false).is_empty());
+    }
+
+    #[test]
+    fn a_shortcut_gets_the_shift_its_sign_needs_on_this_layout() {
+        let mut s = Session::new();
+        s.out.layout = Some(Arc::new(layout::tests::french()));
+        s.key(CMD, true);
+        let key = |kvk, down, flags| [MacEvent::Key { kvk, down, flags }];
+        // `.` needs Shift on a French layout.
+        assert_eq!(s.typed(0x37, true), key(0x2b, true, LEFT_CMD | LEFT_SHIFT));
+        assert_eq!(
+            s.typed(0x37, false),
+            key(0x2b, false, LEFT_CMD | LEFT_SHIFT)
+        );
+        // `"` needs none there; the client holds the one of a US keyboard.
+        s.key(0xe1, true);
+        assert_eq!(s.typed(0x34, true), key(0x14, true, LEFT_CMD));
+        assert_eq!(s.typed(0x34, false), key(0x14, false, LEFT_CMD));
+        // Cmd+Shift+A stays that.
+        assert_eq!(s.typed(A, true), key(0x0c, true, LEFT_CMD | LEFT_SHIFT));
+        assert_eq!(s.typed(A, false), key(0x0c, false, LEFT_CMD | LEFT_SHIFT));
+        // A key that types nothing keeps its place.
+        assert_eq!(s.typed(0x28, true), key(0x24, true, LEFT_CMD | LEFT_SHIFT));
+    }
+
+    #[test]
+    fn a_sign_no_key_types_never_becomes_a_letter() {
+        let mut s = Session::new();
+        // Like a Turkish F layout: W where a US keyboard has the grave.
+        s.out.layout = Some(Arc::new(KeyLayout::new(|kvk, _| {
+            Some(if kvk == 0x32 { 'w' } else { '.' })
+        })));
+        s.key(CMD, true);
+        assert!(s.typed(0x35, true).is_empty());
+        assert!(s.typed(0x35, false).is_empty());
+        assert!(s.input.keys.is_empty());
+    }
+
+    #[test]
+    fn a_shortcut_no_key_types_uses_the_us_position() {
+        let mut s = Session::new();
+        s.out.layout = Some(Arc::new(layout::tests::russian()));
+        s.key(0xe0, true); // Control: no Latin letters then.
+        let events = s.typed(A, true);
+        assert!(matches!(
+            events[..],
+            [MacEvent::Key {
+                kvk: 0x00,
+                down: true,
+                ..
+            }]
+        ));
     }
 }

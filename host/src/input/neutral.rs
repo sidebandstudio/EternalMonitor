@@ -7,7 +7,7 @@
 //! converts these to its own units: `super::resolve` to `SendInput` and
 //! scan codes on Windows, and `super::mac` to CGEvents on macOS.
 
-use eternal_wire::v2::control::InputEvent;
+use eternal_wire::v2::control::{InputEvent, KEY_TYPED};
 
 use super::{
     PenPhase, KIND_HOVER, KIND_KEY, KIND_MOUSE_ABS, KIND_PENCIL, KIND_SCROLL, KIND_TEXT,
@@ -65,6 +65,9 @@ pub enum InputIntent {
     Key {
         usage: u16,
         down: bool,
+        /// It stands for what it types on a US keyboard, not for a position
+        /// (`KEY_TYPED`).
+        typed: bool,
     },
     /// One UTF-16 code unit; an emoji arrives as two.
     Text(u16),
@@ -89,6 +92,8 @@ pub fn resolve_intents(event: &InputEvent) -> Vec<InputIntent> {
     } else {
         Button::Left
     };
+
+    let typed = event.modifiers & KEY_TYPED != 0;
 
     match event.kind {
         KIND_PENCIL => {
@@ -131,10 +136,12 @@ pub fn resolve_intents(event: &InputEvent) -> Vec<InputIntent> {
             PHASE_BEGAN => vec![InputIntent::Key {
                 usage: event.keycode,
                 down: true,
+                typed,
             }],
             PHASE_ENDED | PHASE_CANCELLED => vec![InputIntent::Key {
                 usage: event.keycode,
                 down: false,
+                typed,
             }],
             _ => Vec::new(),
         },
@@ -209,7 +216,18 @@ mod tests {
             resolve_intents(&e),
             [InputIntent::Key {
                 usage: 0xffff,
-                down: true
+                down: true,
+                typed: false
+            }]
+        );
+        e.modifiers = KEY_TYPED | 0b1111;
+        e.phase = PHASE_ENDED;
+        assert_eq!(
+            resolve_intents(&e),
+            [InputIntent::Key {
+                usage: 0xffff,
+                down: false,
+                typed: true
             }]
         );
         e.phase = PHASE_MOVED;
