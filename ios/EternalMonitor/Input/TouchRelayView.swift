@@ -61,6 +61,7 @@ final class RelayTouchUIView: UIView {
     }
 
     private var machine = TouchRelayMachine()
+    var pressure = PencilPressure.shared { didSet { pencil.pressure = pressure } }
     private var pencil = PencilRelayMachine()
     private var pencilTouch: UITouch?
     private var ignoredTouches = Set<UITouch>()
@@ -389,9 +390,13 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.began(at: norm(touch), mask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 1))) }
                 continue
             }
+            let isPencil = touch.type == .pencil
+            if isPencil, let reading = pencilReading(touch, clamp: true) { pressure.began(reading) }
             run(machine.touchBegan(
                 at: norm(touch),
-                isPencil: touch.type == .pencil,
+                isPencil: isPencil,
+                // Known only when it isn't measured; a measured one follows with the first move.
+                pressure: isPencil && pressure.isSteady ? PencilPressure.steadyPressure : 0,
                 timeUs: now
             ))
         }
@@ -433,7 +438,11 @@ final class RelayTouchUIView: UIView {
             if keyboardSupported { onEvents?(pointer.moved(to: norm(touch))) }
             return
         }
-        let force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        var force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        if touch.type == .pencil {
+            if let reading = pencilReading(touch, clamp: true) { pressure.moved(reading) }
+            if pressure.isSteady { force = CGFloat(PencilPressure.steadyPressure) / 1000 }
+        }
         run(machine.touchMoved(
             to: norm(touch),
             centroid: centroid(of: event),
@@ -469,6 +478,7 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.ended(at: norm(touch), remainingMask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 0))) }
                 continue
             }
+            if touch.type == .pencil { pressure.ended(completed: !cancelled) }
             run(machine.touchEnded(at: norm(touch), cancelled: cancelled, timeUs: now))
         }
         let remaining = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
@@ -490,7 +500,8 @@ final class RelayTouchUIView: UIView {
         guard let point = point(location) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
-            timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+            timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
+            expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     @objc private func pencilHovered(_ gesture: UIHoverGestureRecognizer) {
