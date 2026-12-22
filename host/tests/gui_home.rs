@@ -23,6 +23,7 @@ use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
+use eternal_host::vdd_settings::Orientation;
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
     FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
@@ -279,9 +280,11 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
     quick_taps_on_the_ipad_restart_the_stream_once(&pc);
     what_the_pc_cannot_do_stays_as_it_was(&pc);
+    the_ipad_hears_what_came_of_a_turn(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
@@ -673,13 +676,43 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     home.get_by_label("Bigger text").click();
     home.run_steps(4);
     assert!(size().saved.0 * 10 < size().sizes[0].0 * 6, "{:?}", size());
+    while commands.try_recv().is_ok() {}
     home.get_by_label("Turn upright").click();
     home.run_steps(8);
+    assert!(commands.try_recv().is_err(), "the stream goes on");
     let turned = size();
     assert!(turned.saved.0 < turned.saved.1, "{turned:?}");
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The button asks for the turn. What it says next is how the screen stands,
+/// not what was asked: Windows can refuse.
+fn the_button_turns_the_screen_and_says_how_it_stands(pc: &Pc, results: &mut SnapshotResults) {
+    use eternal_host::capture::second_screen::settle_queued;
+    pc.save(second_screen());
+    let shared = shared();
+    live(&shared, cable());
+    let (width, height) = eternal_host::capture::vdd_resolution_menu(&shared)
+        .unwrap()
+        .current;
+    shared.vdd_live.lock().size = Some((width, height));
+    has_the_ipads_sizes(&shared);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(!settle_queued(&shared));
+    press(&mut home, "Turn upright");
+    assert!(settle_queued(&shared), "the second screen is asked to turn");
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Portrait);
+    assert!(shows(&home, "Turn upright") && !shows(&home, "Turn sideways"));
+
+    shared.vdd_live.lock().size = Some((height, width));
+    home.run_steps(4);
+    press(&mut home, "Turn sideways");
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Landscape);
+    assert!(shows(&home, "Turn sideways"));
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -734,8 +767,8 @@ fn has_the_ipads_sizes(shared: &SharedControl) {
     let (device, modes) = eternal_host::capture::connected_vdd_modes(shared).unwrap();
     *shared.vdd_prepared.lock() = Some(eternal_host::capture::PreparedModes {
         device,
-        modes,
-        choice: None,
+        modes: eternal_host::vdd_settings::both_ways(modes),
+        settled: None,
     });
 }
 
@@ -791,12 +824,9 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     has_the_ipads_sizes(&shared);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
-    assert!(turning(&ipad));
-    assert!(shows(&home, "Turn sideways"));
-    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
-    restarted();
-    home.run_steps(4);
     assert!(turning(&ipad), "it stands as before");
+    assert!(shows(&home, "Turn upright"));
+    assert!(commands.try_recv().is_err(), "the stream goes on");
     *shared.vdd_status.lock() = VddStatus::Attaching;
     home.run_steps(4);
     assert!(turning(&ipad), "it is off");
@@ -886,12 +916,12 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
 
     // It comes, but not back once it is turned: nothing says upright then.
     eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    shared.vdd_live.lock().size = Some((2420, 1668));
     has_the_ipads_sizes(&shared);
     home.run_steps(4);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
     home.run_steps(4);
     assert_ne!(ipad.hears().busy & 1 << SCREEN_TURN, 0);
-    restarted();
     *shared.vdd_status.lock() = VddStatus::Failed;
     home.run_steps(4);
     let now = ipad.hears();
@@ -915,6 +945,66 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
     home.run_steps(4);
     assert_eq!(ipad.hears().modes & 1 << MODE_TABLET, 0);
     assert!(!pc.saved().tablet_mode);
+    pc.afresh();
+}
+
+/// A turn asked for on the iPad, through the thread that turns the screen.
+/// The iPad hears that it is on its way, and then how the screen stands: at
+/// once also where Windows refused it, or it was undone for the PC's own
+/// screens. Asked again, it is tried again.
+fn the_ipad_hears_what_came_of_a_turn(pc: &Pc) {
+    use eternal_host::capture::second_screen::fake::FakeDisplay;
+    use std::sync::mpsc::channel;
+    let turning = 1 << SCREEN_TURN;
+    pc.save(second_screen());
+    let shared = shared();
+    live(&shared, cable());
+    has_the_ipads_sizes(&shared);
+    let menu = eternal_host::capture::vdd_resolution_menu(&shared).unwrap();
+    let (sideways, upright) = (menu.current, (menu.current.1, menu.current.0));
+    let display = FakeDisplay::new(Some(Duration::ZERO), Duration::from_secs(5));
+    display.install(&shared, &pc.dir, std::time::SystemTime::now());
+    display.stands_at(&shared, sideways);
+    let (asked, asks) = channel();
+    let (answer, answers) = channel::<Option<bool>>();
+    display.on_settle(move |size| {
+        asked.send(size).unwrap();
+        // Turned, or left as it stood: refused, or undone.
+        match answers.recv().unwrap() {
+            None => (size, false),
+            Some(undone) => ((size.1, size.0), undone),
+        }
+    });
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let mut ipad = Tapper::new(&shared);
+    for (tap, asks_for, comes, hears, says) in [
+        (TURN_UPRIGHT, upright, Some(false), TURN_SIDEWAYS, true),
+        (TURN_UPRIGHT, upright, Some(true), TURN_SIDEWAYS, true),
+        (TURN_UPRIGHT, upright, None, TURN_UPRIGHT, false),
+        (TURN_SIDEWAYS, sideways, None, TURN_SIDEWAYS, false),
+    ] {
+        ipad.tap(SCREEN_TURN, tap);
+        home.run_steps(2);
+        assert_eq!(asks.recv_timeout(Duration::from_secs(5)), Ok(asks_for));
+        home.run_steps(2);
+        assert_eq!(ipad.hears().busy, turning, "{comes:?}: Windows is at it");
+        answer.send(comes).unwrap();
+        let since = Instant::now();
+        while ipad.hears().busy != 0 && since.elapsed() < Duration::from_secs(5) {
+            home.run_steps(1);
+            assert!(
+                ipad.hears().busy != 0 || ipad.hears().turn == hears,
+                "{comes:?}: done is said only with how it stands"
+            );
+        }
+        let now = ipad.hears();
+        assert_eq!((now.busy, now.turn), (0, hears), "{comes:?}");
+        home.run_steps(2);
+        let stays = "Windows didn't change the screen, so it stays as it was.";
+        assert_eq!(shows(&home, stays), says, "{comes:?}");
+        assert!(commands.try_recv().is_err(), "the stream goes on");
+    }
+    assert_eq!(display.toggles(), [], "never off");
     pc.afresh();
 }
 

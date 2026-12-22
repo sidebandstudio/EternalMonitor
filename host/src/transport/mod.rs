@@ -1874,7 +1874,7 @@ mod tests {
             let failed = Err(crate::arrangement::NotMoved::PutBack);
             shared.desk.ask(above);
             shared.desk.done(Some(5), above, &failed);
-            assert!(shared.desk.failed());
+            assert!(shared.desk.failed().is_some());
             let accepted = shared
                 .session
                 .lock()
@@ -1888,7 +1888,7 @@ mod tests {
                 shared.cables.left_alone(Some(5)),
                 "nobody asked for the other"
             );
-            assert!(!shared.desk.failed(), "said to the iPad before");
+            assert!(shared.desk.failed().is_none(), "said to the iPad before");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);
