@@ -126,9 +126,7 @@ final class WelcomeTests: UITestCase {
         let settings = app.buttons["settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
-        let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.openAdvanced(toReveal: forget))
-        forget.tap()
+        app.forgetPairedPCs()
         app.buttons["settings.done"].tap()
     }
 

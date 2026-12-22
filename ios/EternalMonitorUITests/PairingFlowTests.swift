@@ -35,9 +35,7 @@ final class PairingFlowTests: UITestCase {
         XCTAssertFalse(digits.exists)
         capture("pairing-token-reconnect", app: app)
         app.tapControl("display.settings", until: app.navigationBars["Settings"])
-        let forget = app.buttons["settings.forgetPairings"]
-        XCTAssertTrue(app.openAdvanced(toReveal: forget))
-        forget.tap()
+        app.forgetPairedPCs()
         app.buttons["settings.done"].tap()
         disconnect(app)
         app.terminate()

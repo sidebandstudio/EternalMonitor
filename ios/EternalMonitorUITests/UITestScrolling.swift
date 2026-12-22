@@ -44,6 +44,18 @@ extension XCUIApplication {
         return swipeUp(toReveal: element ?? first)
     }
 
+    /// With Settings open: forgets every paired PC and says yes to the question.
+    func forgetPairedPCs() {
+        let forget = buttons["settings.forgetPairings"]
+        XCTAssertTrue(openAdvanced(toReveal: forget))
+        forget.tap()
+        let sure = alerts.buttons["Forget"]
+        XCTAssertTrue(sure.waitForExistence(timeout: 5))
+        sure.tap()
+        let forgotten = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Forgotten"), object: forget)
+        XCTAssertEqual(XCTWaiter().wait(for: [forgotten], timeout: 5), .completed)
+    }
+
     /// Taps the button `label` in the menu just opened. Until the menu has
     /// slid in (from the left in Arabic) its items exist with an infinite
     /// frame, and reading `hittable` of one then fails the test at once
