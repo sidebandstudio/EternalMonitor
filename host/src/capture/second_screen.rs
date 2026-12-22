@@ -854,10 +854,13 @@ pub(crate) fn proving(shared: &SharedControl) -> bool {
     shared.second_screen.lock().proving.is_some()
 }
 
-/// Whether the second screen is on and showed its first picture.
-pub(crate) fn proven(shared: &SharedControl) -> bool {
+/// The pipeline's generation that showed the second screen's first picture,
+/// while it is on.
+pub(crate) fn proven(shared: &SharedControl) -> Option<u64> {
     let active = *shared.vdd_status.lock() == VddStatus::Active;
-    active && shared.second_screen.lock().proven.is_some()
+    let state = shared.second_screen.lock();
+    let (generation, _) = state.proven.as_ref().filter(|_| active)?;
+    Some(*generation)
 }
 
 /// The one log line for a connection that mirrors because the second screen

@@ -10,11 +10,11 @@ use super::{
 };
 use crate::capture::second_screen;
 use crate::control::{GuiControl, SharedControl, SupervisorCommand};
-use crate::firewall::CertainBlock;
+use crate::firewall::{CertainBlock, Report};
 use crate::firewall_fix::{Outcome, Task};
 use crate::gpu_preference::Preference;
 use crate::stats::PIPELINE_STATS;
-use crate::supervisor::StreamStatus;
+use crate::supervisor::{StreamStatus, CURRENT_GENERATION};
 use crate::transport::link::LinkId;
 use crate::vdd_device::DeviceState;
 use crate::vdd_settings::VddMode;
@@ -54,25 +54,17 @@ impl ThisPc {
         if crate::firewall::read_count() < self.firewall_read {
             return Firewall::Unknown;
         }
-        let Some(report) = crate::firewall::latest() else {
-            return Firewall::Unknown;
-        };
-        match report.certain_block() {
-            Some(CertainBlock::Rule { .. }) => Firewall::BlocksApp(report.port),
-            Some(CertainBlock::AllIncoming(_)) => Firewall::BlocksAll,
-            None => match report.verdict() {
-                "allowed" | "off" => Firewall::Open,
-                // The same repair adds the rule.
-                "no_rule" => Firewall::BlocksApp(report.port),
-                _ => Firewall::Unsure,
-            },
-        }
+        crate::firewall::latest().map_or(Firewall::Unknown, |report| does(&report))
     }
 
     fn second(&self) -> Second {
         let shared = &self.control.shared;
         let menu = crate::capture::vdd_resolution_menu(shared);
-        let size = menu.as_ref().map(|menu| menu.saved);
+        let size = match &self.sized {
+            // Also once another iPad is connected, or none.
+            Some((device, modes)) => size_for(shared, *device, modes),
+            None => menu.as_ref().map(|menu| menu.saved),
+        };
         let smaller = menu
             .and_then(|menu| menu.text_sizes())
             .into_iter()
@@ -95,6 +87,27 @@ impl ThisPc {
     }
 }
 
+/// What the firewall does to an iPad.
+fn does(report: &Report) -> Firewall {
+    match report.certain_block() {
+        Some(CertainBlock::Rule { .. }) => Firewall::BlocksApp(report.port),
+        Some(CertainBlock::AllIncoming(_)) => Firewall::BlocksAll,
+        None => match report.verdict() {
+            "allowed" | "off" => Firewall::Open,
+            // The repair for a blocking rule adds the missing one too.
+            "no_rule" => Firewall::NoRule(report.port),
+            _ => Firewall::Unsure,
+        },
+    }
+}
+
+/// The second screen's size for the iPad `device`: chosen, or its own.
+fn size_for(shared: &SharedControl, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
+    let sizes = shared.vdd_resolutions.lock();
+    let own = || modes.first().map(|mode| (mode.width, mode.height));
+    sizes.size_for(device, modes).or_else(own)
+}
+
 /// How far the connected iPad got with the picture; None while there is none
 /// or it is silent.
 pub(crate) fn motion(shared: &SharedControl) -> Option<Motion> {
@@ -114,6 +127,7 @@ pub(crate) fn motion(shared: &SharedControl) -> Option<Motion> {
         ipad,
         reports,
         stream: report.stream_epoch,
+        start: crate::transport::generation_of(report.stream_epoch),
         sent: PIPELINE_STATS.lock().encode_frame_count,
         arrived: report.frames_complete,
         decoding: report.decode_fps_x10 > 0,
@@ -179,6 +193,7 @@ impl Pc for ThisPc {
                 None if port.is_some() => Stream::NoPort,
                 None => Stream::Off,
             },
+            starts: CURRENT_GENERATION.load(Ordering::SeqCst),
             port,
             online: crate::gui::has_address(&stats.listen_addr),
             firewall,
@@ -193,6 +208,7 @@ impl Pc for ThisPc {
             } else {
                 0
             },
+            cable_looks: stats.usb_looks,
             second,
             block,
             target_fps: shared.target_fps.load(Ordering::SeqCst),
@@ -257,8 +273,10 @@ impl Pc for ThisPc {
     fn act(&mut self, act: Act) {
         match act {
             Act::ReadFirewall => self.firewall_read = crate::firewall::recheck_now(),
-            Act::RestartStream => self.control.send_pipeline_start(SupervisorCommand::Restart),
-            Act::StartSecondScreen => self.control.request_restart(),
+            Act::RestartStream => self.control.request_restart_if_on(),
+            Act::StartSecondScreen => self
+                .control
+                .request_pipeline_start(SupervisorCommand::RestartIfOn),
             Act::OpenStore => {
                 crate::gui::open_windows_page(crate::transport::apple_usb::APPLE_DEVICES_STORE_URL);
             }
@@ -286,10 +304,8 @@ impl Pc for ThisPc {
                 }
                 let (device, modes) = self.sized.as_ref().ok_or(Refused::Failed)?;
                 // Saved only once it helped.
-                let mut sizes = shared.vdd_resolutions.lock();
-                sizes.choose(*device, modes, *size);
-                let own = || modes.first().map(|mode| (mode.width, mode.height));
-                if sizes.size_for(*device, modes).or_else(own) != Some(*size) {
+                shared.vdd_resolutions.lock().choose(*device, modes, *size);
+                if size_for(shared, *device, modes) != Some(*size) {
                     return Err(Refused::Failed);
                 }
             }
@@ -319,15 +335,23 @@ mod tests {
     use super::*;
     use crate::capture::tests::connect_ipad;
     use crate::control::VddStatus;
+    use crate::firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
+    use std::sync::mpsc::Receiver;
 
     fn this_pc() -> (ThisPc, SharedControl) {
+        let (pc, shared, _) = with_commands();
+        (pc, shared)
+    }
+
+    fn with_commands() -> (ThisPc, SharedControl, Receiver<SupervisorCommand>) {
         let shared = SharedControl::new(9876, 15_000_000);
+        let (supervisor_tx, commands) = std::sync::mpsc::channel();
         let control = GuiControl {
             shared: shared.clone(),
-            supervisor_tx: std::sync::mpsc::channel().0,
+            supervisor_tx,
         };
         let pc = ThisPc::new(control, std::sync::mpsc::channel().0, || None);
-        (pc, shared)
+        (pc, shared, commands)
     }
 
     /// A look that waits for a lock it holds itself never comes back, and the
@@ -364,6 +388,67 @@ mod tests {
         connect_ipad(&shared, 7, (2420, 1668));
         assert_eq!(size(&shared), Some(before));
         assert_eq!(pc.set(&Setting::Size((1, 1))), Err(Refused::Failed));
+    }
+
+    /// Only turning streaming on starts a stream that is off: it may be the
+    /// person who turned it off meanwhile.
+    #[test]
+    fn a_restart_never_turns_streaming_on() {
+        for act in [Act::RestartStream, Act::StartSecondScreen] {
+            let (mut pc, _, commands) = with_commands();
+            pc.act(act);
+            let sent: Vec<_> = commands.try_iter().collect();
+            assert!(
+                matches!(sent[..], [SupervisorCommand::RestartIfOn]),
+                "{act:?}: {sent:?}"
+            );
+        }
+    }
+
+    fn judged(networks: &[u32], rules: &[(bool, u32)]) -> Report {
+        let exe = std::path::Path::new("eternal-host.exe");
+        let networks: Vec<Profile> = networks
+            .iter()
+            .map(|&bit| Profile {
+                bit,
+                on: true,
+                block_all_inbound: false,
+            })
+            .collect();
+        let rules: Vec<Rule> = rules
+            .iter()
+            .map(|&(allow, bits)| Rule::unscoped("eternal-host.exe", allow, bits))
+            .collect();
+        judge(&networks, &rules, exe, 9876, true, |_| None)
+    }
+
+    #[test]
+    fn what_the_rules_do_to_an_ipad() {
+        let both = [PRIVATE, PUBLIC];
+        for (rules, what) in [
+            (&[(true, PRIVATE), (true, PUBLIC)][..], Firewall::Open),
+            (
+                &[(false, PRIVATE), (false, PUBLIC)],
+                Firewall::BlocksApp(9876),
+            ),
+            (&[], Firewall::NoRule(9876)),
+            (&[(true, PRIVATE)], Firewall::NoRule(9876)),
+            (&[(true, PRIVATE), (false, PUBLIC)], Firewall::Unsure),
+        ] {
+            assert_eq!(does(&judged(&both, rules)), what, "{rules:?}");
+        }
+    }
+
+    #[test]
+    fn the_rules_are_unknown_until_they_are_read_again() {
+        let (mut pc, _) = this_pc();
+        crate::firewall::set_test_report(Some(judged(&[PRIVATE], &[(true, PRIVATE)])));
+        assert_eq!(pc.look().firewall, Firewall::Open);
+        // Asked for, as by [`Act::ReadFirewall`], and not done yet.
+        pc.firewall_read = u64::MAX;
+        let now = pc.look().firewall;
+        crate::firewall::set_test_report(None);
+        assert_eq!(now, Firewall::Unknown);
     }
 
     /// Everything a repair does that starts the stream again, but for the two

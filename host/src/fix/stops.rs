@@ -180,6 +180,7 @@ mod tests {
             reports += 1;
             let motion = Motion {
                 stream,
+                start: Some(1),
                 sent,
                 arrived,
                 reports,
@@ -253,6 +254,7 @@ mod tests {
             let motion = Motion {
                 ipad: 1,
                 stream: 1,
+                start: Some(1),
                 reports: second * 2,
                 sent: u64::from(second) * 60,
                 arrived: 100,

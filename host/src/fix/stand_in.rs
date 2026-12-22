@@ -50,6 +50,14 @@ pub struct World {
     pub busy: bool,
     /// The size the second screen has, which only a start gives it.
     pub size_on: Option<(u32, u32)>,
+    /// A restart begins this much later. Until then everything is as before.
+    pub slow: Duration,
+    /// What the first look at the cables finds after the stream has started:
+    /// how many iPads, and whether Apple's service answers. It comes this long
+    /// after it.
+    pub on_cable: Option<(Duration, usize, bool)>,
+    /// The graphics card has no HEVC, so the video stays H.264.
+    pub no_hevc: bool,
     /// The next look fails as a bug would.
     pub panics: bool,
     pub acts: Vec<Act>,
@@ -66,12 +74,20 @@ enum Due {
     Installed,
     Opened,
     Firewall(Firewall),
+    /// The stream, and the second screen `again`.
+    Restart {
+        again: bool,
+    },
+    Cables(usize, bool),
+    /// Streaming was turned on.
+    On,
 }
 
 /// This PC and its iPad with nothing wrong: second screen, over Wi-Fi.
 pub fn healthy() -> Facts {
     Facts {
         stream: Stream::On,
+        starts: 1,
         port: None,
         online: true,
         firewall: Firewall::Open,
@@ -82,6 +98,7 @@ pub fn healthy() -> Facts {
                 ipad: 1,
                 reports: 20,
                 stream: 1,
+                start: Some(1),
                 sent: 600,
                 arrived: 600,
                 decoding: true,
@@ -94,9 +111,10 @@ pub fn healthy() -> Facts {
         apple_devices: false,
         cabled: 0,
         reachable: 0,
+        cable_looks: 1,
         second: Second {
             status: VddStatus::Active,
-            proven: true,
+            proven: Some(1),
             tasks: VddTaskHealth::Ok,
             problem: None,
             failure: None,
@@ -137,6 +155,9 @@ impl World {
             holds: false,
             busy: false,
             size_on: None,
+            slow: Duration::ZERO,
+            on_cable: None,
+            no_hevc: false,
             panics: false,
             acts: Vec::new(),
             set: Vec::new(),
@@ -148,6 +169,10 @@ impl World {
 
     fn pass(&mut self, time: Duration) {
         self.now += time;
+        let looks = |(_, due): &(Duration, Due)| matches!(due, Due::Cables(..));
+        if !self.due.iter().any(looks) {
+            self.facts.cable_looks += 1;
+        }
         if self
             .leaves
             .as_ref()
@@ -188,7 +213,7 @@ impl World {
                 Due::SecondScreen => {
                     let starts = (self.starts)(&self.facts);
                     let second = &mut self.facts.second;
-                    second.proven = starts;
+                    second.proven = starts.then_some(self.facts.starts);
                     second.failure = self.fails_with.filter(|_| !starts);
                     second.status = if starts {
                         VddStatus::Active
@@ -202,6 +227,17 @@ impl World {
                     self.facts.reachable = self.facts.cabled;
                 }
                 Due::Firewall(firewall) => self.facts.firewall = firewall,
+                Due::Restart { again } => self.restart(again),
+                Due::On => {
+                    self.facts.stream = Stream::On;
+                    self.facts.starts += 1;
+                }
+                Due::Cables(cabled, answers) => {
+                    self.facts.cable_looks += 1;
+                    self.facts.cabled = cabled;
+                    self.facts.apple_service = answers;
+                    self.facts.reachable = if answers { cabled } else { 0 };
+                }
             }
         }
     }
@@ -213,6 +249,7 @@ impl World {
     /// The stream begins again, with counts of its own. A second screen that
     /// failed stays off unless it is tried `again`.
     fn restart(&mut self, again: bool) {
+        self.facts.starts += 1;
         if let Some(motion) = self
             .facts
             .ipad
@@ -221,6 +258,7 @@ impl World {
         {
             *motion = Motion {
                 stream: motion.stream + 1,
+                start: Some(self.facts.starts),
                 sent: 0,
                 arrived: 0,
                 decoding: false,
@@ -229,7 +267,7 @@ impl World {
         }
         self.facts.encoder = match &self.facts.encoder_choice {
             Some(name) => name.clone(),
-            None if self.facts.prefers_hevc => "hevc_nvenc".into(),
+            None if self.facts.prefers_hevc && !self.no_hevc => "hevc_nvenc".into(),
             None => "h264_nvenc".into(),
         };
         let failed = matches!(
@@ -239,7 +277,7 @@ impl World {
         if self.facts.mode == Mode::Second && self.facts.ipad.is_some() && (again || !failed) {
             self.facts.second.failure = None;
             self.facts.second.status = VddStatus::Attaching;
-            self.facts.second.proven = false;
+            self.facts.second.proven = None;
             self.size_on = self.facts.second.size;
             self.later(Duration::from_secs(3), Due::SecondScreen);
         }
@@ -313,8 +351,15 @@ impl Pc for StandIn {
                     world.later(time, Due::Firewall(now));
                 }
             }
-            Act::RestartStream => world.restart(false),
-            Act::StartSecondScreen => world.restart(true),
+            Act::RestartStream | Act::StartSecondScreen => {
+                let again = act == Act::StartSecondScreen;
+                let slow = world.slow;
+                if slow.is_zero() {
+                    world.restart(again);
+                } else {
+                    world.later(slow, Due::Restart { again });
+                }
+            }
             Act::OpenStore => {
                 if let Some(time) = world.installs {
                     world.later(time, Due::Installed);
@@ -345,9 +390,21 @@ impl Pc for StandIn {
             return Err(Refused::Failed);
         }
         world.set.push(setting.clone());
+        if let Setting::Streaming(on) = setting {
+            world.due.retain(|(_, due)| *due != Due::On);
+            if *on {
+                world.later(Duration::from_millis(300), Due::On);
+                if let Some((after, cabled, answers)) = world.on_cable {
+                    world.later(after, Due::Cables(cabled, answers));
+                }
+            } else {
+                world.facts.stream = Stream::Off;
+            }
+        }
+        let hevc = !world.no_hevc;
         let facts = &mut world.facts;
         match setting {
-            Setting::Streaming(on) => facts.stream = if *on { Stream::On } else { Stream::Off },
+            Setting::Streaming(_) => {}
             Setting::Fps(fps) => facts.target_fps = *fps,
             Setting::Bitrate(bps) => {
                 facts.bitrate_bps = *bps;
@@ -357,7 +414,9 @@ impl Pc for StandIn {
             Setting::Encoder(name) => facts.encoder_choice.clone_from(name),
             Setting::Hevc(on) => {
                 facts.prefers_hevc = *on;
-                facts.encoder = if *on { "hevc_nvenc" } else { "h264_nvenc" }.into();
+                if hevc {
+                    facts.encoder = if *on { "hevc_nvenc" } else { "h264_nvenc" }.into();
+                }
             }
             Setting::Size(size) => facts.second.size = Some(*size),
             Setting::Firewall { port, open } => {

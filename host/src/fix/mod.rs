@@ -5,7 +5,10 @@
 //! One repair runs at a time, on a thread of its own ([`Session`]). Each
 //! check reads evidence first. A repair says what it changes, makes the
 //! change, proves that it helped, and otherwise takes it back. What can't be
-//! taken back, or only with Windows' permission, is shown with its Undo.
+//! taken back, or only with Windows' permission, is shown with its Undo. Only
+//! what is newer than the last change proves anything: every start of the
+//! stream, report of the iPad and look at the cables has a number that goes
+//! up. What the person switches meanwhile is theirs, and stays.
 //!
 //! A setting that is only being tried is never saved: it lives in the running
 //! stream alone, and is saved once it helped. An app that ends in the middle
@@ -76,6 +79,8 @@ pub enum Step {
     OtherFormat,
     OtherEncoder,
     OtherCard,
+    /// Not a check: what the person said they see.
+    Sees,
 }
 
 /// Words for the window and the report: an English key with its values.
@@ -153,6 +158,8 @@ pub enum Button {
     Update,
     SecondScreen,
     Mirror,
+    /// The home page, where the text size and the iPad's side are.
+    Home,
     /// The same check once more.
     Again,
 }
@@ -176,6 +183,21 @@ pub enum Ask {
     Connection(Advice),
     /// The app restarts on the other graphics card.
     Card(Card),
+    /// The second screen is on, and something about it isn't right.
+    Sees,
+}
+
+/// What isn't right about a second screen that is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sees {
+    Nothing,
+    Size,
+    Side,
+    Frozen,
+}
+
+impl Sees {
+    pub const ALL: [Self; 4] = [Self::Nothing, Self::Size, Self::Side, Self::Frozen];
 }
 
 /// The graphics card EternalMonitor doesn't use now.
@@ -232,6 +254,9 @@ pub struct View {
     pub stuck: bool,
     /// It was stopped, and something stays: the page has to say so.
     pub stays: bool,
+    /// The other graphics card showed the picture: it stays also when the
+    /// page closes without an answer.
+    pub ran: bool,
     /// The last thing it asked the person to do, for the report.
     pub told: Option<(Text, Text)>,
 }
@@ -249,6 +274,7 @@ impl View {
             froze,
             stuck: false,
             stays: false,
+            ran: false,
             told: None,
         }
     }
@@ -262,6 +288,7 @@ pub enum Answer {
     /// "It's still not right."
     StillWrong,
     Undo,
+    Sees(Sees),
 }
 
 /// What a graphics card change leaves for the app's next start, kept in
@@ -285,6 +312,17 @@ pub struct Resume {
 pub struct Before {
     pub value: Option<String>,
     pub switch: Option<SwitchRecord>,
+    /// What the repair wrote in its place. Any other value there now is the
+    /// person's choice, or is back already.
+    #[serde(default)]
+    pub wrote: Option<String>,
+}
+
+impl Before {
+    /// Whether Windows still has what the repair wrote.
+    pub fn is_ours(&self) -> bool {
+        crate::gpu_preference::read_value().is_ok_and(|value| value == self.wrote)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +356,8 @@ pub enum Firewall {
     Open,
     /// A rule for this app, or none that lets it in, on the stream's port.
     BlocksApp(u16),
+    /// A network in use has no rule for this app.
+    NoRule(u16),
     /// The person's own switch in Windows Security.
     BlocksAll,
 }
@@ -337,8 +377,10 @@ pub struct Motion {
     pub ipad: u64,
     /// The report's number.
     pub reports: u32,
-    /// The stream these counts are for.
+    /// The stream these counts are for, and which start of it that was: see
+    /// [`Facts::starts`]. None for one before the last.
     pub stream: u32,
+    pub start: Option<u64>,
     pub sent: u64,
     pub arrived: u32,
     /// It decoded at least two of them in the second before.
@@ -359,8 +401,8 @@ pub struct Ipad {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Second {
     pub status: VddStatus,
-    /// It showed its first picture.
-    pub proven: bool,
+    /// The start of the stream that showed its first picture.
+    pub proven: Option<u64>,
     pub tasks: VddTaskHealth,
     pub problem: Option<VddProblem>,
     /// Why the last start failed: `second_screen::notice_failure`.
@@ -376,6 +418,8 @@ pub struct Second {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub stream: Stream,
+    /// How often it was started, a restart included.
+    pub starts: u64,
     pub port: Option<(Text, Text)>,
     pub online: bool,
     pub firewall: Firewall,
@@ -389,6 +433,8 @@ pub struct Facts {
     /// service sees.
     pub cabled: usize,
     pub reachable: usize,
+    /// How often the cables were looked at for these.
+    pub cable_looks: u64,
     pub second: Second,
     pub block: Option<CaptureBlock>,
     pub target_fps: u32,
@@ -424,9 +470,10 @@ pub enum Setting {
 pub enum Act {
     /// Read the firewall again; [`Facts::firewall`] is unknown until then.
     ReadFirewall,
-    /// The stream once more. A second screen that failed isn't tried again.
+    /// The stream once more, unless the person turned it off. A second screen
+    /// that failed isn't tried again.
     RestartStream,
-    /// The stream once more, and the second screen if it failed.
+    /// The same, and the second screen if it failed.
     StartSecondScreen,
     OpenStore,
     OpenAppleDevices,
@@ -465,6 +512,8 @@ struct Link {
     view: Mutex<View>,
     stop: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
+    /// What stays of a repair that is over, for the one that takes its place.
+    left: Mutex<Vec<run::Change>>,
     /// Answers given, less those waited for: -1 while the engine waits.
     #[cfg(test)]
     unheard: std::sync::atomic::AtomicI32,
@@ -482,8 +531,8 @@ impl Session {
     /// `agreed`: the button that started this said that Windows will ask, or
     /// that the Store opens. `froze`: the iPad's picture stopped in the last
     /// minute. `after`: the repair before this one, which may still be
-    /// putting something back. `changed` is called after every change of the
-    /// view.
+    /// putting something back: what stays of it keeps its Undo. `changed` is
+    /// called after every change of the view.
     pub fn start(
         problem: Problem,
         agreed: bool,
@@ -493,8 +542,8 @@ impl Session {
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let view = View::new(problem, Vec::new(), froze);
-        Self::spawn(view, after, changed, move |link, answers| {
-            run::run(pc, link, answers, agreed)
+        Self::spawn(view, after, changed, move |link, answers, left| {
+            run::run(pc, link, answers, agreed, left)
         })
     }
 
@@ -513,7 +562,7 @@ impl Session {
             ..
         } = resume;
         let view = View::new(problem, lines, froze);
-        Self::spawn(view, None, changed, move |link, answers| {
+        Self::spawn(view, None, changed, move |link, answers, _| {
             run::resume(pc, link, answers, card, stage)
         })
     }
@@ -522,12 +571,13 @@ impl Session {
         view: View,
         after: Option<Session>,
         changed: impl Fn() + Send + Sync + 'static,
-        work: impl FnOnce(Arc<Link>, mpsc::Receiver<Answer>) + Send + 'static,
+        work: impl FnOnce(Arc<Link>, mpsc::Receiver<Answer>, Vec<run::Change>) + Send + 'static,
     ) -> Self {
         let link = Arc::new(Link {
             view: Mutex::new(view),
             stop: AtomicBool::new(false),
             changed: Box::new(changed),
+            left: Default::default(),
             #[cfg(test)]
             unheard: Default::default(),
         });
@@ -535,13 +585,15 @@ impl Session {
         let thread = std::thread::Builder::new().name("fix-it".into()).spawn({
             let link = link.clone();
             move || {
+                let mut left = Vec::new();
                 if let Some(mut before) = after {
                     before.end();
                     if let Some(thread) = before.thread.take() {
                         let _ = thread.join();
                     }
+                    left = std::mem::take(&mut *before.link.left.lock());
                 }
-                work(link, heard);
+                work(link, heard, left);
             }
         });
         if let Err(error) = &thread {

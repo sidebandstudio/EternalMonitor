@@ -593,6 +593,16 @@ pub fn set_test_value(value: Option<Option<String>>) {
     *TEST_VALUE.lock() = value;
 }
 
+/// For tests: from now on Windows refuses every change of the value it has.
+#[cfg(not(windows))]
+#[doc(hidden)]
+pub fn refuse_test_changes(refuse: bool) {
+    TEST_REFUSES.store(refuse, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+static TEST_REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(not(windows))]
 impl OwnValue {
     pub fn new() -> Result<Self, String> {
@@ -607,7 +617,8 @@ impl PreferenceStore for OwnValue {
     }
 
     fn write(&mut self, value: Option<&str>) -> Result<(), String> {
-        match TEST_VALUE.lock().as_mut() {
+        let refuses = TEST_REFUSES.load(std::sync::atomic::Ordering::SeqCst);
+        match TEST_VALUE.lock().as_mut().filter(|_| !refuses) {
             Some(held) => *held = value.map(str::to_string),
             None => return Err("switching graphics cards needs Windows".into()),
         }

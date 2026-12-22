@@ -19,8 +19,9 @@ pub fn tries_the_card() -> bool {
 }
 
 /// Notes in settings.json that this start tries the other card. The next one
-/// that finds this note puts the card back, and starts the app again on it.
-/// True when it did: this copy has to exit.
+/// that finds this note puts the card back, and starts the app again on it,
+/// but only with a new note: otherwise every start would do the same. True
+/// when it did: this copy has to exit.
 pub fn before_any_graphics() -> bool {
     let mut settings = SettingsFile::load();
     let Some(resume) = settings.fix_resume.clone() else {
@@ -42,7 +43,13 @@ pub fn before_any_graphics() -> bool {
         }
         ResumeStage::Proving => {
             warn!("EternalMonitor ended while it tried the other graphics card");
-            // Whatever fails here, the window tries once more.
+            if !resume.before.is_ours() {
+                // It is back already, or the person picked a card since. This
+                // start has that one: only the report is left.
+                info!("The graphics card setting isn't the repair's any more: it stays");
+                let _ = note(&mut settings, ResumeStage::Back);
+                return false;
+            }
             let back = put_back(&mut settings, &resume)
                 .and_then(|()| note(&mut settings, ResumeStage::Back))
                 .and_then(|()| crate::relaunch::hand_over_now(Reason::GraphicsCard));
@@ -65,7 +72,9 @@ fn put_back(settings: &mut SettingsFile, resume: &Resume) -> Result<(), String> 
         resume.before.switch.clone(),
         |record| {
             settings.gpu_switch = record.clone();
-            settings.save()
+            // The card goes back also when this can't be saved.
+            let _ = settings.save();
+            Ok(())
         },
     )
 }

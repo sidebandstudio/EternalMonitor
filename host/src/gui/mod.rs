@@ -1404,6 +1404,7 @@ impl eframe::App for AnalyzerApp {
             self.tray.set_enabled(false);
             self.record_tray_icon_use();
         }
+        self.fix_exits();
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
