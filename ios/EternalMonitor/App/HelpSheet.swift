@@ -1,11 +1,17 @@
 import SwiftUI
 
-/// One tap from a screen that says something is wrong: what the person was
-/// trying to do, and the report about it, to read and trim before it goes.
-struct HelpSheet: View {
+/// What Get help is about, as it was when it was opened.
+struct HelpRequest: Identifiable {
+    let id = UUID()
     /// What the screen said, in English.
     let problem: String?
     let context: Feedback.Context
+}
+
+/// One tap from a screen that says something is wrong: what the person was
+/// trying to do, and the report about it, to read and trim before it goes.
+struct HelpSheet: View {
+    let request: HelpRequest
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var language = LanguageStore.shared
     @State private var goal: Goal?
@@ -45,6 +51,8 @@ struct HelpSheet: View {
         .presentationCornerRadius(28)
         .tint(Theme.accent)
         .task(id: leavesOutNames) {
+            // The report as it was before the switch must not go.
+            report = nil
             SupportDiagnostics.noteSavedPCs()
             let text = await SupportDiagnostics.shared.report(leavingOutNames: leavesOutNames)
             if !Task.isCancelled { report = text }
@@ -52,8 +60,8 @@ struct HelpSheet: View {
         .feedbackSheet($sending) { result in if result == .sent { sent = true } }
     }
 
-    private var request: FeedbackRequest {
-        .init(kind: .problem(problem ?? "Not said"), context: context,
+    private var feedback: FeedbackRequest {
+        .init(kind: .problem(request.problem ?? "Not said"), context: request.context,
               answers: .init(goal: goal?.title.english, comment: comment),
               route: .current, attachment: report.map { Data($0.utf8) }, leavesOutNames: leavesOutNames)
     }
@@ -85,7 +93,7 @@ struct HelpSheet: View {
                 .focused($typing)
                 .accessibilityIdentifier("help.comment")
             details
-            Button { typing = false; sending = request } label: {
+            Button { typing = false; sending = feedback } label: {
                 if report == nil { ProgressView().tint(Theme.onAccent) } else { Text(L("Send")) }
             }
             .buttonStyle(ConnectButtonStyle(kind: .primary, fills: true))
@@ -126,7 +134,7 @@ struct HelpSheet: View {
             .accessibilityIdentifier("help.leaveOut")
             if showsReport {
                 Rectangle().fill(Theme.border).frame(height: 1)
-                ReportText(text: request.preview)
+                ReportText(text: feedback.preview)
                     .frame(height: 260)
                     .environment(\.layoutDirection, .leftToRight)
                     .transition(.opacity)

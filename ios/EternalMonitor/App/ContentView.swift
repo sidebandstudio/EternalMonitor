@@ -2,12 +2,14 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
+    /// Get help. It stays open, with what was typed, when the PC comes back.
+    @State private var help: HelpRequest?
 
     var body: some View {
         Group {
             switch connectionManager.state {
             case .disconnected, .connecting:
-                ConnectView()
+                ConnectView(help: $help)
             case .connected:
                 if connectionManager.sessionTabletMode {
                     TabletView()
@@ -16,6 +18,7 @@ struct ContentView: View {
                 }
             }
         }
+        .sheet(item: $help) { HelpSheet(request: $0).appLanguage() }
         .overlay(alignment: .top) { CableNotice(shown: connectionManager.nowUsingCable) }
         .appLanguage()
         #if DEBUG

@@ -25,12 +25,17 @@ final class USBStreamTests: UITestCase {
         // The PC keeps dialling over the cable; Disconnect holds until the
         // cable is asked for again.
         XCTAssertFalse(app.buttons["display.hud"].waitForExistence(timeout: 3))
-        capture("usb-disconnected", app: app)
         let useCable = app.buttons["connect.useCable"]
-        let notHere = app.buttons["connect.notHere"]
-        if notHere.waitForExistence(timeout: 1) { notHere.tap() }
-        XCTAssertTrue(useCable.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(useCable.waitForExistence(timeout: 10), app.debugDescription)
         useCable.tap()
+        assertTransport("USB", app: app)
+
+        // Or it comes out and goes in again.
+        app.tapHUDControl("display.disconnect", until: useCable, reveal: .threeFingerTap)
+        cable("STOP")
+        XCTAssertTrue(useCable.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 3)
+        cable("START")
         assertTransport("USB", app: app)
     }
 

@@ -69,6 +69,9 @@ private struct WelcomeDrawing: View {
 
 /// Bonjour is looking: the place where the PC will show up.
 struct LookingScreen: View {
+    /// A cable is in and waits for the user.
+    var cable: (() -> Void)?
+
     var body: some View {
         ConnectPage {
             ConnectTitle(text: L("Looking for your PC"))
@@ -79,7 +82,20 @@ struct LookingScreen: View {
             .modifier(PCCardBackground())
             .frame(maxWidth: 540)
             .padding(.top, 30)
+            if let cable { UseCableButton(kind: .primary, action: cable).padding(.top, 20) }
         }
+    }
+}
+
+/// A cable is in, and Disconnect paused it: back in one tap.
+struct UseCableButton: View {
+    let kind: ConnectButtonStyle.Kind
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label(L("Use the cable"), systemImage: "cable.connector") }
+            .buttonStyle(ConnectButtonStyle(kind: kind))
+            .accessibilityIdentifier("connect.useCable")
     }
 }
 
@@ -103,6 +119,8 @@ struct PCsScreen<Notices: View>: View {
     let connect: (HomePC) -> Void
     let scan: () -> Void
     let notHere: () -> Void
+    /// A cable is in and waits for the user.
+    var cable: (() -> Void)?
 
     var body: some View {
         let listed = pcs.filter { $0.service != nil }.count
@@ -131,6 +149,7 @@ struct PCsScreen<Notices: View>: View {
                 .padding(.top, 30)
             }
             ConnectButtons {
+                if let cable { UseCableButton(kind: .secondary, action: cable) }
                 Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
                     .buttonStyle(ConnectButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("connect.qr")
@@ -156,6 +175,8 @@ struct NoPCScreen<Notices: View>: View {
     let scan: () -> Void
     let type: () -> Void
     let cable: () -> Void
+    /// A cable is in and waits for the user.
+    let cableIsIn: Bool
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 19
 
     var body: some View {
@@ -171,12 +192,14 @@ struct NoPCScreen<Notices: View>: View {
                 tip("power", L("Is the PC on and awake?"), L("EternalMonitor should say \"Ready for your iPad\""))
                 divider
                 tip("wifi", L("Is the PC on the same Wi-Fi?"), L("A wired PC on the same router is fine"))
-                divider
-                Button(action: cable) {
-                    tip("cable.connector", L("In a hurry? Use a cable"), L("Plug this iPad into the PC. No Wi-Fi needed"), opens: true)
+                if !cableIsIn {
+                    divider
+                    Button(action: cable) {
+                        tip("cable.connector", L("In a hurry? Use a cable"), L("Plug this iPad into the PC. No Wi-Fi needed"), opens: true)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("connect.useCable")
                 }
-                .buttonStyle(RowButtonStyle())
-                .accessibilityIdentifier("connect.useCable")
                 ForEach(saved) { pc in
                     divider
                     Button { connect(pc) } label: {
@@ -192,6 +215,7 @@ struct NoPCScreen<Notices: View>: View {
             .frame(maxWidth: 540)
             .padding(.top, 24)
             ConnectButtons {
+                if cableIsIn { UseCableButton(kind: .primary, action: cable) }
                 Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
                     .buttonStyle(ConnectButtonStyle(kind: .secondary))
                     .accessibilityIdentifier("connect.qr")
@@ -387,6 +411,7 @@ struct CableScreen: View {
                 .padding(.top, 12)
                 .accessibilityIdentifier("connect.usbStatus")
             ConnectProgress(text: L("Waiting for the cable")).padding(.top, 22)
+            ConnectText(text: L("Already plugged in? Unplug the cable and plug it in again."))
             Button(L("Back"), action: back)
                 .buttonStyle(ConnectButtonStyle(kind: .quiet))
                 .keyboardShortcut(.cancelAction)
@@ -474,9 +499,9 @@ struct CheckingScreen: View {
         ConnectPage {
             ConnectTitle(text: L("Lost your PC. Checking why"))
             ConnectSteps(steps: [
-                .init(id: 0, text: lost.wired ? L("This iPad is on your network") : L("This iPad is on Wi-Fi"),
-                      state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
-                .init(id: 1, text: L("Your PC is on the same Wi-Fi"), state: lost.onNetwork == true ? .current : .waiting),
+                .init(id: 0, text: network, state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
+                .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi") : L("Waiting for your PC to answer"),
+                      state: lost.onNetwork == true ? .current : .waiting),
             ])
             .padding(.top, 24)
             Button(L("Stop"), action: stop)
@@ -486,6 +511,15 @@ struct CheckingScreen: View {
                 .accessibilityIdentifier("connect.stop")
         }
         .animation(Motion.fade, value: lost)
+    }
+
+    private var network: String {
+        switch lost.network {
+        case "wifi": return L("This iPad is on Wi-Fi")
+        case "wired": return L("This iPad is on your network")
+        // Mobile data or a VPN, once that is known.
+        default: return lost.onNetwork == true ? L("This iPad is online") : L("This iPad is on Wi-Fi")
+        }
     }
 }
 
@@ -521,8 +555,9 @@ struct TroubleScreen: View {
             }
             .padding(.top, 28)
         }
-        .onAppear {
-            AccessibilityNotification.ScreenChanged().post()
+        .onAppear { AccessibilityNotification.ScreenChanged().post() }
+        .onChange(of: [trouble.title.text, trouble.detail.text]) { _, words in
+            AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
     }
 

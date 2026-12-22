@@ -9,16 +9,20 @@ final class ComingBackTests: XCTestCase {
     private let browser = FakePCBrowser()
     private var lost: [LostPC?] = []
     private var watch: AnyCancellable?
+    private var pairings: PairingStore?
 
     override func setUp() async throws {
         let store = RecentConnectionStore.shared
         let saved = store.connections
-        let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC"]
+        let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC",
+                        "returnByCable", "provenPCs"]
             .map { ($0, UserDefaults.standard.object(forKey: $0)) }
         // No cable listener in these tests.
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set(true, forKey: "autoResumeOnForeground")
+        UserDefaults.standard.set(false, forKey: "returnByCable")
+        ProvenPCs.forgetAll()
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in defaults { UserDefaults.standard.set(value, forKey: key) }
@@ -39,6 +43,7 @@ final class ComingBackTests: XCTestCase {
             RecentConnection(host: "127.0.0.1", port: host.port, lastUsed: .now, isUSB: false, name: "Test PC", found: false),
         ]
         let pairings = PairingStore(storage: MemoryPairingStorage())
+        self.pairings = pairings
         if paired {
             try pairings.save(token: Self.token, hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: host.port))
         }
@@ -66,15 +71,17 @@ final class ComingBackTests: XCTestCase {
     }
 
     /// Streams from `host`. With `proves`, the PC shows it holds the pairing
-    /// when the iPad asks in the session, as a PC on this version does.
+    /// when the iPad asks in the session, as a PC on this version does. One
+    /// that did before isn't asked again.
     private func stream(_ manager: ConnectionManager, _ host: FakeUDPHost, proves: Bool = true) async throws {
+        let known = ProvenPCs.contains(PairingStore.address(host: "127.0.0.1", port: host.port), pairing: Self.token)
         manager.connect(host: "127.0.0.1", port: host.port)
         let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         try await until("handshake") { manager.hostInfo != nil }
         host.sendKeyframe(try FakeUDPHost.keyframe())
         try await until("streaming") { manager.state == .connected }
-        if proves {
+        if proves && !known {
             let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
             XCTAssertTrue(asked, "the iPad never asked the PC to prove its pairing")
         }
@@ -207,6 +214,161 @@ final class ComingBackTests: XCTestCase {
         XCTAssertEqual(manager.state, .disconnected)
     }
 
+    // MARK: - What the PC answers after a drop
+
+    /// Whatever the PC says about itself is on screen at once, also over an
+    /// older guess, and nothing is said to be checked any more.
+    func testWhatThePCAnswersIsShown() async throws {
+        let answers: [(HelloStatus, String, ConnectFacts.Obstacle)] = [
+            (.failed, "encoder", .problem(.pcNotStreaming(.failed("encoder")))),
+            (.stopped, "", .problem(.pcNotStreaming(.stopped))),
+            (.restarting, "", .problem(.pcNotStreaming(.restarting))),
+            (.busy, "", .problem(.pcBusy)),
+            (.versionUnsupported, "", .refusal),
+            (.tabletNeedsInput, "", .refusal),
+        ]
+        for (status, reason, obstacle) in answers {
+            for silentFirst in [false, true] {
+                let name = "\(status), silent first \(silentFirst)"
+                let host = FakeUDPHost()
+                let manager = try manager(for: host)
+                defer { manager.cancel() }
+                try await stream(manager, host)
+                host.sendBye(.error)
+                if silentFirst {
+                    try await until("silent") { manager.lostPC?.reason == .lost(.pcStoppedResponding) }
+                    _ = await Task.detached { host.received(within: 0.3) }.value
+                }
+                let answered = await Task.detached {
+                    host.answerIdentify(token: Self.token) && host.acceptSession(status: status, reason: reason)
+                }.value
+                XCTAssertTrue(answered, name)
+                try await until(name, seconds: 2) {
+                    ConnectFacts(manager).obstacle == obstacle && ConnectFacts(manager).screen == .trouble
+                }
+            }
+        }
+    }
+
+    /// The PC's pairings were reset: it answers and can't show the old one.
+    func testAPCWhosePairingWasResetAsksForACodeWithinSeconds() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        try await asksForACodeWithoutThePairing(manager, host)
+    }
+
+    /// A PC that lets anyone in gives the picture back without a code.
+    func testAResetPCThatWantsNoCodeStreamsAgain() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        let asked = await Task.detached { host.answerIdentify(token: Data(33...48)) }.value
+        XCTAssertTrue(asked)
+        try await streamsAgain(manager, host)
+        XCTAssertEqual(host.lastAuthToken.contains { $0 != 0 }, false, "the saved pairing went out")
+    }
+
+    /// Nothing says that this iPad connects by itself when it won't.
+    func testAPCThatCantShowItselfIsPromisedNothing() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, connect: 0.3)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await until("silent") { manager.problem == .noReply(usb: false) }
+        XCTAssertFalse(manager.comesBack(after: .noReply(usb: false)))
+        ProvenPCs.remember(PairingStore.address(host: "127.0.0.1", port: host.port), pairing: Self.token)
+        manager.retry()
+        try await until("silent again") { manager.state == .disconnected && manager.problem == .noReply(usb: false) }
+        XCTAssertTrue(manager.comesBack(after: .noReply(usb: false)))
+    }
+
+    /// Mobile data doesn't reach a PC at home.
+    func testMobileDataIsNotTheHomeNetwork() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        manager.logPath = { _, _ in
+            MovedPC.Path(kind: "cellular", route: .init(interface: "pdp_ip0", direct: false, address: "192.0.2.9", netmask: "255.255.255.255"))
+        }
+        host.sendBye(.error)
+        try await until("no Wi-Fi") { manager.lostPC?.reason == .wifiOff }
+        XCTAssertEqual(manager.lostPC?.onNetwork, false)
+    }
+
+    /// Try again starts over, also while an attempt runs.
+    func testTryAgainDuringAnAttemptStartsAnother() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        let waiting = await Task.detached { host.answerIdentify(token: Self.token) && host.acceptSession(status: .stopped) }.value
+        XCTAssertTrue(waiting)
+        try await until("stopped") { manager.problem == .pcNotStreaming(.stopped) && manager.state == .connecting }
+        let first = host.lastNonce
+        manager.retry()
+        XCTAssertEqual(manager.state, .connecting)
+        try await streamsAgain(manager, host)
+        XCTAssertNotEqual(host.lastNonce, first)
+    }
+
+    // MARK: - The key in the QR code
+
+    /// It pairs once and then runs out: what is saved, and what the PC is
+    /// asked to show later, is the pairing from its answer. A lost answer
+    /// changes nothing, and Try again sends the scanned key again.
+    func testTheScannedKeyIsUsedOnlyUntilThePCAnswers() async throws {
+        let scanned = Data(65...80), lasting = Data(81...96)
+        let host = FakeUDPHost()
+        let address = PairingStore.address(host: "127.0.0.1", port: host.port)
+        let manager = try manager(for: host, connect: 1)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port, token: scanned)
+        try await until("no answer") { manager.state == .disconnected }
+        XCTAssertEqual(try pairings?.token(address: address), Self.token)
+        XCTAssertTrue(manager.attemptPCKnown, "a scanned address isn't mistyped")
+        let first = await Task.detached { host.receivedMessages(within: 0.5) }.value
+        guard case .hello2(let hello)? = first.first else { return XCTFail("no HELLO2: \(first)") }
+        XCTAssertEqual(hello.authToken, scanned)
+
+        manager.retry()
+        let accepted = await Task.detached { host.acceptSession(authToken: lasting) }.value
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(host.lastAuthToken, scanned)
+        try await until("paired") { manager.hostInfo != nil }
+        XCTAssertEqual(try pairings?.token(address: address), lasting)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming") { manager.state == .connected }
+        let asked = await Task.detached { host.answerIdentify(token: lasting) }.value
+        XCTAssertTrue(asked)
+        try await until("the lasting pairing is proved") { ProvenPCs.contains(address, pairing: lasting) }
+        manager.cancel()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let again = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
+        XCTAssertTrue(again)
+        XCTAssertEqual(host.lastAuthToken, lasting)
+    }
+
+    /// An older PC's QR code has its lasting key, which it doesn't send
+    /// again in the answer.
+    func testAnOlderPCsScannedKeyIsSavedOnceItAnswers() async throws {
+        let scanned = Data(65...80)
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, paired: false)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port, token: scanned)
+        let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
+        XCTAssertTrue(accepted)
+        try await until("the session") { manager.hostInfo != nil }
+        XCTAssertEqual(try pairings?.token(address: PairingStore.address(host: "127.0.0.1", port: host.port)), scanned)
+    }
+
     // MARK: - After the attempts ran out
 
     func testAPCThatShowsUpAfterReconnectingGaveUpIsConnected() async throws {
@@ -244,8 +406,8 @@ final class ComingBackTests: XCTestCase {
 
     // MARK: - Opening the app again
 
-    private func reopened(_ host: FakeUDPHost) throws -> ConnectionManager {
-        let manager = try manager(for: host)
+    private func reopened(_ host: FakeUDPHost, connect: Double = 2) throws -> ConnectionManager {
+        let manager = try manager(for: host, connect: connect)
         manager.returnToLastPC()
         return manager
     }
@@ -260,8 +422,93 @@ final class ComingBackTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting)
         XCTAssertTrue(manager.isReturning)
         XCTAssertEqual(manager.attemptPCName, "Test PC")
+        XCTAssertEqual(ConnectFacts(manager).screen, .returning)
+        // Another PC may have the address by now: this one is asked first.
+        let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(asked)
+        XCTAssertFalse(host.helloBeforeIdentify, "the pairing went out before the question")
         try await streamsAgain(manager, host)
         XCTAssertFalse(manager.isReturning)
+    }
+
+    /// Another PC at the address, or this one with its pairings reset: it is
+    /// asked for a session without the saved pairing. If it wants a code,
+    /// the code screen comes, and the pairing of the PC that was there stays.
+    func testOpeningTheAppAgainNeverHandsThePairingToAnotherPC() async throws {
+        let host = FakeUDPHost()
+        let before = try manager(for: host)
+        try await stream(before, host)
+        let manager = try reopened(host)
+        defer { manager.cancel(); before.cancel() }
+        try await asksForACodeWithoutThePairing(manager, host)
+        // The code is for the PC that asks: a new pairing replaces the old.
+        manager.pairingPrompt?.enter("123456")
+        manager.submitPairing()
+        let accepted = await Task.detached { host.acceptSession(hostName: "Other PC") }.value
+        XCTAssertTrue(accepted)
+        try await until("paired again") { manager.hostInfo != nil }
+    }
+
+    /// Answers the question with another pairing, then the attempt with "a
+    /// code, please".
+    private func asksForACodeWithoutThePairing(_ manager: ConnectionManager, _ host: FakeUDPHost) async throws {
+        let refused = await Task.detached {
+            host.answerIdentify(token: Data(33...48)) && host.acceptSession(status: .unauthorized)
+        }.value
+        XCTAssertTrue(refused, "the iPad never asked the PC for a session")
+        XCTAssertEqual(host.lastAuthToken.contains { $0 != 0 }, false, "the saved pairing went out")
+        try await until("the code screen", seconds: 3) { ConnectFacts(manager).screen == .pairing }
+        XCTAssertEqual(try pairings?.token(address: PairingStore.address(host: "127.0.0.1", port: host.port)), Self.token,
+                       "the saved pairing stays until a code replaces it")
+    }
+
+    func testAPCThatIsSilentWhenTheAppOpensIsWaitedFor() async throws {
+        let host = FakeUDPHost()
+        let before = try manager(for: host)
+        try await stream(before, host)
+        let manager = try reopened(host, connect: 0.5)
+        defer { manager.cancel(); before.cancel() }
+        try await until("silent") { manager.problem == .noReply(usb: false) }
+        XCTAssertFalse(host.helloBeforeIdentify)
+        XCTAssertTrue(manager.comesBack(after: .noReply(usb: false)))
+        // The questions so far were asked in vain.
+        _ = await Task.detached { host.received(within: 0.5) }.value
+        browser.list([DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: host.port)])
+        let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(asked)
+        try await streamsAgain(manager, host)
+    }
+
+    /// One that never showed its pairing (an older version) is dialled as
+    /// before, after one short question.
+    func testOpeningTheAppAgainDialsAnOlderPC() async throws {
+        let host = FakeUDPHost()
+        let before = try manager(for: host)
+        try await stream(before, host, proves: false)
+        let manager = try reopened(host)
+        defer { manager.cancel(); before.cancel() }
+        let started = Date()
+        try await streamsAgain(manager, host)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertEqual(host.lastAuthToken, Self.token)
+    }
+
+    /// The cable was used last: no Wi-Fi PC is dialled, whichever was there
+    /// before.
+    func testOpeningTheAppAgainAfterACableSessionWaitsForTheCable() async throws {
+        let host = FakeUDPHost()
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        UserDefaults.standard.set("127.0.0.1", forKey: "lastHost")
+        UserDefaults.standard.set(Int(host.port), forKey: "lastPort")
+        UserDefaults.standard.set(true, forKey: "returnToLastPC")
+        UserDefaults.standard.set(true, forKey: "returnByCable")
+        let manager = try reopened(host)
+        defer { manager.cancel() }
+        XCTAssertEqual(ConnectFacts(manager).screen, .cable)
+        let received = await Task.detached { host.received(within: 1) }.value
+        XCTAssertEqual(received, [])
+        manager.stopWaitingForCable()
+        XCTAssertEqual(ConnectFacts(manager).screen, .looking)
     }
 
     func testOpeningTheAppAgainLeavesAPCThatWasDisconnected() async throws {
@@ -306,6 +553,10 @@ final class ComingBackTests: XCTestCase {
         XCTAssertFalse(manager.pcSeen)
         browser.list([DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: host.port)])
         XCTAssertTrue(manager.pcSeen, "Bonjour lists it")
+        // That it was there before says nothing about now.
+        browser.list([])
+        manager.retry()
+        XCTAssertFalse(manager.pcSeen)
         XCTAssertNil(manager.hostInfo)
 
         let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
@@ -325,7 +576,7 @@ final class ComingBackTests: XCTestCase {
 }
 
 /// An iPad with Wi-Fi off.
-private final class OfflineLink: MediaLink {
+final class OfflineLink: MediaLink {
     let datagrams = MediaDatagrams()
     let controlQueue = DispatchQueue(label: "test.offline-link")
     var onConnectionEstablished: (() -> Void)?

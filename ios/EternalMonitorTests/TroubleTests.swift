@@ -3,7 +3,7 @@ import XCTest
 
 /// What the connect screens say when something is in the way.
 final class TroubleTests: XCTestCase {
-    private let problems: [ConnectionProblem] = [
+    static let problems: [ConnectionProblem] = [
         .noReply(usb: false), .noReply(usb: true), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .receiverNotReady,
         .badAddress("studio"), .pairingCodeAsAddress, .routerAddress, .noNetwork, .wifiOff, .localNetworkBlocked,
         .otherNetwork, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
@@ -14,12 +14,18 @@ final class TroubleTests: XCTestCase {
     ]
 
     func testEveryProblemSaysWhatHappenedAndWhatToDoInPlainWords() {
-        for problem in problems {
+        for problem in Self.problems {
             for known in [true, false] {
                 for comesBack in [true, false] {
                     let trouble = Trouble(problem, pc: "Studio", known: known, comesBack: comesBack)
                     XCTAssertFalse(trouble.title.english.isEmpty, "\(problem)")
                     XCTAssertFalse(trouble.detail.english.isEmpty, "\(problem)")
+                    // A PC that isn't streaming is only shown while it is asked.
+                    let asked = if case .pcNotStreaming = problem { true } else { false }
+                    if !comesBack && !asked {
+                        XCTAssertFalse(trouble.detail.english.contains("We'll connect"), "\(problem) promises what it can't keep")
+                        XCTAssertNil(trouble.waiting, "\(problem)")
+                    }
                     for jargon in ["HELLO", "datagram", "heartbeat", "host", "UDP", "VideoToolbox", "NWError", "POSIX", "session", "DNS"] {
                         XCTAssertFalse("\(trouble.title.english) \(trouble.detail.english)".contains(jargon), "\(problem): \(jargon)")
                     }
@@ -41,10 +47,6 @@ final class TroubleTests: XCTestCase {
             XCTAssertEqual(stopped.action, .retry, "\(problem)")
         }
         XCTAssertNotNil(Trouble(.pcAsleep, comesBack: true).waiting, "a PC without a name is waited for too")
-        for problem in problems where watched.contains(problem) || problem == .pcUpdating(.manual) {
-            let text = Trouble(problem, comesBack: false).detail.english
-            XCTAssertFalse(text.contains("We'll connect"), "\(problem): \(text)")
-        }
     }
 
     /// Each problem's button does the thing its sentence asks for.
@@ -70,6 +72,32 @@ final class TroubleTests: XCTestCase {
         // An address typed for the first time is more likely wrong than asleep.
         XCTAssertEqual(Trouble(silent, known: false).action, .editAddress)
         XCTAssertNotEqual(Trouble(silent, known: false).title, Trouble(silent).title)
+    }
+
+    /// Only a PC that said so is asleep.
+    func testOnlyAPCThatSaidSoIsAsleep() {
+        for problem in Self.problems where problem != .pcAsleep {
+            let trouble = Trouble(problem)
+            XCTAssertFalse(trouble.title.english.contains("sleep"), "\(problem)")
+        }
+        XCTAssertNotEqual(Trouble(.pcAsleep).title, Trouble(.lost(.pcStoppedResponding)).title)
+    }
+
+    func testMobileDataIsNotWiFi() {
+        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).title, Trouble(.wifiOff).title)
+        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).action, .openSettings)
+    }
+
+    /// The same advice a second time wouldn't help.
+    func testNoPictureAgainGivesOtherAdvice() {
+        XCTAssertEqual(Trouble(.noPicture).title, Trouble(.noPicture, again: true).title)
+        XCTAssertNotEqual(Trouble(.noPicture).detail, Trouble(.noPicture, again: true).detail)
+    }
+
+    /// The PC leaves the cable alone after Disconnect, so Try again on this
+    /// iPad alone doesn't bring it back.
+    func testDisconnectOnThePCOverTheCableSaysHowToCarryOn() {
+        XCTAssertNotEqual(Trouble(.pcEndedSession, cable: true).detail, Trouble(.pcEndedSession).detail)
     }
 
     func testAnErrorOnThePCIsNotCalledAStop() {

@@ -44,7 +44,8 @@ final class ConnectScreenTests: UITestCase {
             ("error-network", "connect.openSettings"), ("error-wifi-off", "connect.openSettings"),
             ("searchBlocked", "connect.openSettings"),
             ("error-pairing-code", "connect.type"), ("error-router", "connect.type"), ("mismatch", "connect.updateApp"),
-            ("went-to-sleep", nil), ("asleep", nil), ("not-streaming", nil),
+            ("silent-old", "connect.retry"), ("stopped-on-pc", "connect.retry"), ("error-no-picture-again", "connect.retry"),
+            ("went-to-sleep", nil), ("silent", nil), ("not-streaming", nil),
         ] as [(String, String?)] {
             let app = launch(mode)
             XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 12), mode)
@@ -125,7 +126,7 @@ final class ConnectScreenTests: UITestCase {
     /// Get help asks one question, and shows the report before it goes, with
     /// the PC's name and address out of it unless they are wanted.
     func testHelpShowsTheReportBeforeItGoes() {
-        let app = launch("asleep")
+        let app = launch("silent")
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 12))
         app.buttons["connect.help"].tap()
         let goal = app.buttons["help.goal.mirror"]
@@ -143,6 +144,35 @@ final class ConnectScreenTests: UITestCase {
         capture("help", app)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))
+    }
+
+    /// The PC comes back while someone writes to us: what they typed stays.
+    func testHelpStaysWhenThePCComesBack() {
+        let app = launch("help-back")
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 12), app.debugDescription)
+        comment.tap()
+        comment.typeText("It went dark")
+        // It is back 8 seconds after the launch.
+        Thread.sleep(forTimeInterval: 9)
+        XCTAssertEqual(comment.value as? String, "It went dark")
+        capture("help-pc-back", app)
+        app.buttons["help.cancel"].tap()
+        XCTAssertFalse(comment.waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["connect.help"].exists, "the picture is up")
+        XCTAssertFalse(app.buttons["connect.retry"].exists, "the picture is up")
+    }
+
+    /// A cable that is in and paused is one tap away on every first screen.
+    func testAPausedCableIsOneTapAway() {
+        for mode in ["looking-cable", "found-cable", "none-cable"] {
+            let app = launch(mode)
+            let cable = app.buttons["connect.useCable"]
+            XCTAssertTrue(cable.waitForExistence(timeout: 12), mode)
+            XCTAssertTrue(cable.isHittable, mode)
+            XCTAssertEqual(app.buttons.matching(identifier: "connect.useCable").count, 1, mode)
+            capture(mode, app)
+        }
     }
 
     /// After a long session the star card shows above the PCs. The feedback

@@ -113,6 +113,23 @@ enum ConnectionProblem: Equatable {
         }
     }
 
+    /// It is about the cable, which needs no network.
+    var isAboutTheCable: Bool {
+        switch self {
+        case .noReply(usb: true), .usbFailed, .lost(.cableUnplugged): return true
+        default: return false
+        }
+    }
+
+    /// The PC said so, or showed it: no guess of this iPad replaces it.
+    var isAnswer: Bool {
+        switch self {
+        case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard:
+            return true
+        default: return false
+        }
+    }
+
     /// Why a connect attempt timed out, from how far it got.
     /// A PC that accepted the handshake did answer: no picture after that is
     /// a problem on the PC (screen capture or video encoding), not the network.
@@ -157,6 +174,9 @@ enum ConnectionProblem: Equatable {
     /// PC updates it turns sessions away (Busy), then stops answering until
     /// the new version starts; neither replaces the update as the reason.
     static func kept(_ kept: ConnectionProblem?, after attempt: ConnectionProblem?) -> ConnectionProblem? {
+        // The cable came out or failed: that this iPad has no Wi-Fi either
+        // isn't what to do something about.
+        if kept?.isAboutTheCable == true, attempt?.isAboutTheNetwork == true { return kept }
         if case .pcUpdating = kept, [.pcBusy, .noReply(usb: false), .pcEndedSession, .pcEndedSessionOnError].contains(attempt) {
             return kept
         }
@@ -249,8 +269,11 @@ struct NoPictureStreak: Equatable {
     /// doesn't say where the PC is on Wi-Fi, so an answer over it keeps this.
     private(set) var address: String?
     private(set) var timeouts = 0
+    /// Attempts at that PC without a picture in this series, those before a
+    /// Try again too.
+    private(set) var failures = 0
     /// That PC answered and sent no picture in this series.
-    private(set) var answeredWithoutPicture = false
+    var answeredWithoutPicture: Bool { failures > 0 }
 
     var stopsReconnecting: Bool { timeouts >= Self.limit }
 
@@ -271,7 +294,7 @@ struct NoPictureStreak: Equatable {
     mutating func endedWithoutPicture() {
         guard pc != nil else { return }
         timeouts += 1
-        answeredWithoutPicture = true
+        failures += 1
     }
 
     /// The problem to show for a timeout at `address` (nil over the cable).

@@ -110,13 +110,18 @@ final class ConnectionManager: ObservableObject {
     /// A running session stopped, and this iPad is finding out why.
     @Published private(set) var lostPC: LostPC?
     private var lostCheck: Task<Void, Never>?
+    /// The PC of the current or last attempt showed before that it holds its
+    /// pairing, so this iPad can ask it again and connect by itself.
+    @Published private(set) var attemptPCProves = false
+    /// The attempt's address is one of a home network.
+    @Published private(set) var attemptIsAtHome = true
+    /// Waiting for the cable: the user asked for it, or used it last.
+    @Published private(set) var cableWait: CableWait?
+    enum CableWait { case asked, returning }
     /// The cable just took over from Wi-Fi.
     @Published private(set) var nowUsingCable = false
     private var cableTookOver = false
     private var cableNotice: Task<Void, Never>?
-    /// "host:port" of each PC that proved its pairing there in this launch,
-    /// with that pairing. An automatic reconnect asks it to do so again.
-    private var provenPCs: [String: Data] = [:]
     /// The link failure classified for the current attempt. A link's close
     /// callback that follows its own failure reports this, not a removed cable.
     private var linkFailure: ConnectionProblem?
@@ -138,6 +143,10 @@ final class ConnectionManager: ObservableObject {
     /// The PC answered that it isn't streaming; the attempt waits for it.
     private var waitingForStream = false
     private var explicitPairingToken: Data?
+    /// See `unansweredScan`.
+    private var scannedKey: (address: String, key: Data, at: Date)?
+    /// As long as a PC shows one QR code.
+    private static let scanSeconds = 600.0
     private let pairingStore: PairingStore
     @Published private(set) var diagnostics: [DiagnosticEntry] = []
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
@@ -220,10 +229,17 @@ final class ConnectionManager: ObservableObject {
     private var mediaLink: (any MediaLink)?
     private var usbListener: USBListener?
     private var isForeground = true
+    /// The PC's calls over the cable aren't answered. The listener stays
+    /// open and holds the PC's link without a word: it says that a cable is
+    /// in, and the PC, whose call was taken, doesn't call again.
     private var usbPaused = false
-    /// The cable stopped after attempts without a picture. Unlike a manual
-    /// Disconnect, coming back to the app keeps it stopped until Try again
-    /// or Connect USB.
+    private var heldCable: FramedLink?
+    /// A cable is in, paused: the first screen offers it.
+    @Published private(set) var cableIsIn = false
+    /// When the last link over the paused cable closed, by the uptime clock.
+    private var cableQuietSince: TimeInterval?
+    /// The cable stopped after attempts without a picture. Such a PC closes
+    /// and opens its links by itself, so only the user starts it again.
     private var usbStoppedForNoPicture = false
     /// The PC turned the cable down: it isn't answered until the hold ends
     /// (see `CableHold`). Busy refusals in a row set the wait.
@@ -284,6 +300,8 @@ final class ConnectionManager: ObservableObject {
     private var prevCounters = FrameAssembler.Counters()
     /// True when backgrounding ended a live session — foregrounding may resume it.
     private var resumeOnForeground = false
+    /// That session was over the cable.
+    private var resumeByCable = false
     private var backgroundGoodbyeTask: UIBackgroundTaskIdentifier = .invalid
 
     static let connectionTimeoutSeconds: UInt64 = 10
@@ -325,6 +343,10 @@ final class ConnectionManager: ObservableObject {
         var slowPictureSeconds = 4.0
         /// The pause between two rounds of asking a PC that went away.
         var reconnectAskSeconds = 1.0
+        /// A PC calls again a second after its link closed. Over a paused
+        /// cable, a call after this long means that the cable went out and in
+        /// again, or that someone asked for this iPad on the PC.
+        var cableOutSeconds = 2.5
         /// How long "Now using the cable" shows.
         var cableNoticeSeconds = 4.0
     }
@@ -403,6 +425,9 @@ final class ConnectionManager: ObservableObject {
     private struct ExpectedPC {
         let pairing: Data
         let name: String?
+        /// The PC answered and couldn't show the pairing, which wasn't sent
+        /// to it: it may have been reset, so it may ask for its code.
+        var mayAskForCode = false
 
         func accepts(_ info: ControlChannel.SessionInfo) -> Bool {
             (!PairingStore.valid(info.authToken) || info.authToken == pairing) && (name == nil || info.hostName == name)
@@ -422,12 +447,27 @@ final class ConnectionManager: ObservableObject {
 
     func refreshUSBAvailability() {
         let allowed = UserDefaults.standard.flag(forKey: "allowUSB")
-        guard allowed, isForeground, !usbPaused else {
+        guard allowed, isForeground else {
             usbListener?.stop()
             usbListener = nil
+            letGoOfCable()
             usbStatus = allowed ? "USB: disconnected" : "USB: off"
-            if !allowed, mediaLink?.isUSB == true { beginReconnect(.usbTurnedOff) }
+            if !allowed {
+                cableWait = nil
+                if mediaLink?.isUSB == true { beginReconnect(.usbTurnedOff) }
+            }
             return
+        }
+        if usbPaused {
+            usbStatus = "USB: disconnected"
+        } else {
+            if ["USB: disconnected", "USB: off"].contains(usbStatus) { usbStatus = "USB: waiting for a cable" }
+            if let link = heldCable {
+                heldCable = nil
+                letGoOfCable()
+                link.onClosed = nil
+                acceptUSBLink(link)
+            }
         }
         guard usbListener == nil else { return }
         let listener = USBListener(port: E2E.usbListenPort)
@@ -435,7 +475,7 @@ final class ConnectionManager: ObservableObject {
         listener.onState = { [weak self, weak listener] state in
             Task { @MainActor in
                 guard let self, let listener, self.usbListener === listener else { return }
-                if self.mediaLink?.isUSB == true { return }
+                if self.mediaLink?.isUSB == true || self.usbPaused { return }
                 switch state {
                 case .listening: self.usbStatus = "USB: waiting for a cable"
                 case .failed(let message): self.usbStatus = "USB: unavailable"; self.record(.warning, "usb", message)
@@ -455,9 +495,15 @@ final class ConnectionManager: ObservableObject {
     /// A cable the listener accepted. It takes over from Wi-Fi, including an
     /// automatic reconnect cycle and any attempt that cycle has running.
     func acceptUSBLink(_ link: FramedLink) {
-        guard isForeground, !usbPaused, mediaLink?.isUSB != true else { link.stop(); return }
+        guard isForeground, mediaLink?.isUSB != true else { link.stop(); return }
+        if usbPaused {
+            guard cableCameBack else { return hold(link) }
+            record(.info, "usb", "The cable is back: answering it again")
+            endCableHold()
+            usbPaused = false
+        }
         cableTookOver = state != .disconnected || reconnectCycleID != nil
-        let returning = isReturning && state == .connecting
+        let returning = (isReturning && state == .connecting) || cableWait == .returning
         endReconnectCycle()
         if state != .disconnected {
             E2E.linkSwitch(from: "udp", to: "usb")
@@ -466,6 +512,64 @@ final class ConnectionManager: ObservableObject {
         isReturning = returning
         connect(target: .usb(link))
     }
+
+    /// Whether the PC's call over the paused cable comes after a pause it
+    /// doesn't make by itself (see `Timing.cableOutSeconds`).
+    private var cableCameBack: Bool {
+        guard !usbStoppedForNoPicture, let since = cableQuietSince else { return false }
+        return ProcessInfo.processInfo.systemUptime - since >= timing.cableOutSeconds
+    }
+
+    private func pauseCable() {
+        usbPaused = true
+        cableQuietSince = ProcessInfo.processInfo.systemUptime
+        usbStatus = "USB: disconnected"
+    }
+
+    /// Takes the PC's call and says nothing (see `usbPaused`).
+    private func hold(_ link: FramedLink) {
+        letGoOfCable()
+        heldCable = link
+        cableIsIn = true
+        link.onClosed = { [weak self, weak link] in
+            Task { @MainActor in
+                guard let self, let link, self.heldCable === link else { return }
+                self.letGoOfCable()
+                self.cableQuietSince = ProcessInfo.processInfo.systemUptime
+            }
+        }
+        // It may have closed on the way here.
+        if !link.isOpen { letGoOfCable() }
+    }
+
+    private func letGoOfCable() {
+        cableQuietSince = nil
+        if let link = heldCable {
+            heldCable = nil
+            link.onClosed = nil
+            link.stop()
+        }
+        if cableIsIn { cableIsIn = false }
+    }
+
+    /// The user asked for the cable: it is used at once if it is in. A PC
+    /// that went away is still looked for meanwhile.
+    func useCable() {
+        guard state != .connected else { return }
+        if state == .connecting && lostPC == nil {
+            disconnect()
+            problem = nil
+        }
+        waitForCable(.asked)
+        resumeUSBConnections()
+    }
+
+    private func waitForCable(_ wait: CableWait) {
+        guard UserDefaults.standard.flag(forKey: "allowUSB") else { return }
+        cableWait = wait
+    }
+
+    func stopWaitingForCable() { cableWait = nil }
 
     func resumeUSBConnections() {
         noPictureStreak.restartCount()
@@ -492,10 +596,7 @@ final class ConnectionManager: ObservableObject {
         cableHold = hold
         record(.info, "usb", "The PC turned the cable down (\(reason)); " + (wait.map { "answering it again in \(Int($0.rounded())) s" }
             ?? "answering it again after Try again or Connect USB"))
-        usbPaused = true
-        usbListener?.stop()
-        usbListener = nil
-        usbStatus = "USB: disconnected"
+        pauseCable()
         guard let wait else { return }
         let sleep = timing.cableHoldSleep
         cableHoldTask = Task { @MainActor [weak self] in
@@ -572,37 +673,125 @@ final class ConnectionManager: ObservableObject {
         if !startingPCReturnTry { endPCReturn() }
         isReturning = startingReturn
         attemptPCName = name ?? knownPCName(host: host, port: port)
-        pcSeen = found
-        explicitPairingToken = token
-        if found { foundAddresses.insert(PairingStore.address(host: host, port: port)) }
-        if let token {
-            do { try pairingStore.save(token: token, hostName: "", address: PairingStore.address(host: host, port: port)) }
-            catch { record(.warning, "pairing", "Could not save the scanned pairing on this iPad.") }
-        } else if let remembered = rememberedAddress(host: host, port: port) {
+        let address = PairingStore.address(host: host, port: port)
+        if let token { scannedKey = (address, token, now()) }
+        explicitPairingToken = unansweredScan(at: address)
+        if found { foundAddresses.insert(address) }
+        if explicitPairingToken == nil, let remembered = rememberedAddress(host: host, port: port) {
             connectViaRemembered(from: (host.trimmingCharacters(in: .whitespacesAndNewlines), port), remembered)
             return
         }
         connect(target: .udp(host: host, port: port))
     }
 
+    /// The key of the QR code scanned for `address`, while the PC's answer
+    /// is missing. The answer brings the pairing to save: a newer PC's QR
+    /// code has a key that pairs once and then runs out. Until then an
+    /// attempt after a lost answer goes with the scanned key again.
+    private func unansweredScan(at address: String) -> Data? {
+        guard let scan = scannedKey, scan.address == address, now().timeIntervalSince(scan.at) < Self.scanSeconds else { return nil }
+        return scan.key
+    }
+
     /// Whether opening the app connects to the last PC again: the picture was
     /// up when the app closed, and nobody ended it since.
     private static let returnKey = "returnToLastPC"
 
+    /// The last picture came over the cable. It doesn't say where its PC is
+    /// on Wi-Fi.
+    private static let returnByCableKey = "returnByCable"
+
     /// The app just opened: connect to the PC that was in use, as it was.
+    /// After a cable session that means waiting for the cable.
     func returnToLastPC() {
         guard state == .disconnected, lastTarget == nil, autoReconnectEnabled,
               UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
-              UserDefaults.standard.flag(forKey: Self.returnKey),
-              let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }
+              UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
+        if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
+        guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }
         let saved = UserDefaults.standard.integer(forKey: "lastPort")
         returnTo(host: host, port: UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876)
     }
 
+    /// Connects to the PC that was in use, without a tap. Another PC may have
+    /// its address by now, so a paired PC is asked first to show that it is
+    /// the same one, as after a drop. One that never could (an older version,
+    /// or reached over a VPN or by a name) is dialled as before.
     private func returnTo(host: String, port: UInt16) {
+        let target = (host: host, port: port)
+        guard state == .disconnected else { return }
+        guard unansweredScan(at: PairingStore.address(host: host, port: port)) == nil,
+              homeAddress(host), let token = savedPairing(host: host, port: port) else { return dialReturn(target) }
+        endPCReturn()
+        endReconnectCycle()
+        endLostCheck()
+        let proven = provenPairing(target) != nil
+        lastTarget = target
+        noteAttempt(target)
+        transportMode = "WiFi"
+        pcSeen = false
+        pictureIsSlow = false
+        connectionError = nil
+        problem = nil
+        isReturning = true
+        cableWait = nil
+        state = .connecting
+        let check = UUID()
+        redirectCheck = check
+        record(.info, "connection", "Asking the last PC to show it is the same one")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let answer = await self.askPC(target, token: token, for: proven ? self.timing.connectTimeoutSeconds : 0) { [weak self] in
+                self?.redirectCheck == check
+            }
+            // This iPad's network may be in the way.
+            var failure: ConnectionProblem?
+            if case nil = answer, proven { failure = await LinkCheck.problem(host: host, link: self.makeUDPLink(port)) }
+            guard self.redirectCheck == check else { return }
+            self.redirectCheck = nil
+            self.state = .disconnected
+            switch answer {
+            case .same(let host, let port, let move):
+                // Its video may need another of its addresses.
+                if move != nil || self.rememberedAddress(host: host, port: port) == nil {
+                    self.expect(target, token: token, move: move)
+                }
+                self.dialReturn((host, port))
+            case .other:
+                self.expect(target, token: token, move: nil, mayAskForCode: true)
+                self.dialReturn(target)
+            case nil where proven:
+                self.isReturning = false
+                self.problem = failure ?? .noReply(usb: false)
+                self.refreshPCRecovery()
+                self.recordNoReplyFacts("timeout", watch: self.pcReturn, host: host, port: port)
+            case nil:
+                self.dialReturn(target)
+            }
+            self.pendingPC = nil
+            self.pendingMove = nil
+        }
+    }
+
+    private func dialReturn(_ target: (host: String, port: UInt16)) {
         startingReturn = true
-        connect(host: host, port: port)
+        if explicitPairingToken == nil {
+            connect(host: target.host, port: target.port)
+        } else {
+            // The PC there answered just now (see `expect`).
+            isReturning = true
+            connect(target: .udp(host: target.host, port: target.port))
+        }
         startingReturn = false
+    }
+
+    /// The next attempt goes to the PC paired at `target`, which was asked
+    /// just now. With `mayAskForCode` it couldn't show the pairing, so the
+    /// attempt goes without it.
+    private func expect(_ target: (host: String, port: UInt16), token: Data, move: Move?, mayAskForCode: Bool = false) {
+        pendingPC = ExpectedPC(pairing: token, name: knownPCName(host: target.host, port: target.port), mayAskForCode: mayAskForCode)
+        pendingMove = move
+        explicitPairingToken = mayAskForCode ? Data(count: 16) : token
     }
 
     /// The name of the PC saved or paired at `host:port`.
@@ -616,9 +805,21 @@ final class ConnectionManager: ObservableObject {
     /// `MovedPC.confirm`). One that did once can do it again, so automatic
     /// reconnects ask for it.
     private func proves(host: String, port: UInt16, token: Data) async -> Bool {
-        let same = await MovedPC.confirm(host: host, port: port, token: token, link: makeUDPLink(port))
-        if same { provenPCs[PairingStore.address(host: host, port: port)] = token }
-        return same
+        if case .same = await ask(host: host, port: port, token: token) { return true }
+        return false
+    }
+
+    private func ask(host: String, port: UInt16, token: Data, attempts: Int = 8) async -> MovedPC.Answer {
+        let answer = await MovedPC.ask(host: host, port: port, token: token, link: makeUDPLink(port), attempts: attempts)
+        let isLast = lastTarget.map { $0.host == host && $0.port == port } ?? false
+        switch answer {
+        case .same:
+            ProvenPCs.remember(PairingStore.address(host: host, port: port), pairing: token)
+            if isLast { attemptPCProves = true }
+        case .other: if isLast { attemptPCProves = false }
+        case .silent: break
+        }
+        return answer
     }
 
     /// Where the PC paired at `host:port` showed video after none arrived
@@ -692,6 +893,8 @@ final class ConnectionManager: ObservableObject {
 
     func submitPairing() {
         guard awaitingPairing, let code = pairingPrompt?.submit() else { return }
+        // Whose code it is, the user sees on that PC.
+        attemptPC = nil
         // The code goes in a new HELLO2. The refused one ends here, as on the
         // PC, which wrote a line for its nonce.
         recordSummary(.retriedWithCode)
@@ -704,6 +907,7 @@ final class ConnectionManager: ObservableObject {
         catch { connectionError = "Could not remove saved pairings from this iPad." }
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
+        ProvenPCs.forgetAll()
     }
 
     /// A connection the user or a cable starts. It replaces any automatic
@@ -738,9 +942,11 @@ final class ConnectionManager: ObservableObject {
         // A reconnect attempt that streams ends its cycle.
         endReconnectCycle()
         endLostCheck()
+        cableWait = nil
         isReturning = false
         pictureIsSlow = false
         UserDefaults.standard.set(true, forKey: Self.returnKey)
+        UserDefaults.standard.set(isUSB, forKey: Self.returnByCableKey)
         if isUSB && cableTookOver { showCableNotice() }
         cableTookOver = false
         transportMode = isUSB ? "USB" : "WiFi"
@@ -765,8 +971,7 @@ final class ConnectionManager: ObservableObject {
     /// own. A PC that can is asked again before an automatic reconnect; one
     /// that can't (an older version, or reached over a VPN) is dialled as before.
     private func learnProof(host: String, port: UInt16) {
-        guard let token = savedPairing(host: host, port: port),
-              provenPCs[PairingStore.address(host: host, port: port)] != token else { return }
+        guard provenPairing((host, port)) == nil, let token = savedPairing(host: host, port: port) else { return }
         Task { @MainActor [weak self] in _ = await self?.proves(host: host, port: port, token: token) }
     }
 
@@ -779,6 +984,23 @@ final class ConnectionManager: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.nowUsingCable = false
         }
+    }
+
+    /// What this iPad knows about the PC of an attempt (nil over the cable,
+    /// which says nothing about its PC until it answers).
+    private func noteAttempt(_ target: (host: String, port: UInt16)?, move: Move? = nil) {
+        guard let target else {
+            attemptPCName = nil
+            attemptPCKnown = false
+            attemptPCProves = false
+            return
+        }
+        attemptPCName = move?.name ?? knownPCName(host: target.host, port: target.port) ?? attemptPCName
+        attemptPCKnown = move != nil || unansweredScan(at: PairingStore.address(host: target.host, port: target.port)) != nil
+            || savedPairing(host: target.host, port: target.port) != nil
+            || RecentConnectionStore.shared.entry(host: target.host, port: target.port) != nil
+        attemptPCProves = move != nil || provenPairing(target) != nil
+        attemptIsAtHome = homeAddress(target.host)
     }
 
     /// Starts one attempt. The reconnect cycle calls this directly, so its
@@ -831,11 +1053,14 @@ final class ConnectionManager: ObservableObject {
         let connectionID = UUID()
         currentAttempt.withLock { $0 = connectionID }
         // The cable says nothing about which PC is on it until it answers.
-        attemptPCName = isUSB ? nil : attemptMove?.name ?? knownPCName(host: normalizedHost, port: port) ?? attemptPCName
-        attemptPCKnown = !isUSB && (attemptMove != nil || savedPairing(host: normalizedHost, port: port) != nil
-            || RecentConnectionStore.shared.entry(host: normalizedHost, port: port) != nil)
-        pcSeen = isUSB || attemptMove != nil || attemptPC != nil || foundAddresses.contains(pairingAddress)
+        noteAttempt(isUSB ? nil : (normalizedHost, port), move: attemptMove)
+        // Listed or answered now; that it was found once says nothing.
+        pcSeen = isUSB || attemptMove != nil || attemptPC != nil
+            || discoveryForHelp?.hosts.contains { $0.address == normalizedHost && $0.port == port } == true
         pictureIsSlow = false
+        // Someone who asked for the cable still sees it while the PC that
+        // went away is tried again.
+        if isUSB || reconnectCycleID == nil { cableWait = nil }
         transportMode = isUSB ? "USB" : "WiFi"
         if isUSB { usbStatus = "USB: connecting" }
         fpsCounter = FPSCounter()
@@ -1086,6 +1311,7 @@ final class ConnectionManager: ObservableObject {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
                 if let move = self.attemptMove {
@@ -1099,6 +1325,7 @@ final class ConnectionManager: ObservableObject {
                     self.lastTarget = (normalizedHost, port)
                 }
                 self.sessionAcceptedAt = acceptedAt
+                if case .pcNotStreaming = self.lostPC?.reason { self.lostPC?.reason = nil }
                 if !info.hostName.isEmpty { self.attemptPCName = info.hostName }
                 self.noVideoFallback = !tablet && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
@@ -1129,8 +1356,12 @@ final class ConnectionManager: ObservableObject {
                     self.pairingPrompt = nil
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
-                if PairingStore.valid(info.authToken) {
-                    do { try self.pairingStore.save(token: info.authToken, hostName: info.hostName, address: pairingAddress) }
+                // A PC from before that key takes its lasting one from the QR
+                // code and doesn't send it again.
+                let scanned = isUSB ? nil : self.unansweredScan(at: pairingAddress)
+                if !isUSB { self.scannedKey = nil }
+                if let pairing = PairingStore.valid(info.authToken) ? info.authToken : scanned {
+                    do { try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress) }
                     catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
                 if isUSB {
@@ -1157,14 +1388,17 @@ final class ConnectionManager: ObservableObject {
         channel.onRejected = { [weak self, weak channel] status in
             // Read on the channel's queue, where the refusal was recorded.
             let mismatch = channel?.lastMismatch
+            let pc = channel?.refusedBy ?? ""
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 // Nor did the PC an automatic try reached: no pairing prompt,
                 // and the saved pairing stays.
-                if self.attemptPC != nil, self.attemptMove == nil, status == .unauthorized || status == .rateLimited {
+                if let expected = self.attemptPC, self.attemptMove == nil, status == .unauthorized || status == .rateLimited,
+                   !expected.mayAskForCode || !(pc.isEmpty || expected.name == nil || pc == expected.name) {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
                 // A PC that wants a code didn't take the saved PC's pairing:
@@ -1174,20 +1408,25 @@ final class ConnectionManager: ObservableObject {
                     if self.leaveRememberedAddress(.otherPC, result: "other_pc") { return }
                     self.disconnect(.otherPC)
                     self.problem = .noReply(usb: false)
+                    self.noteSilentPC()
                     return
                 }
                 // Busy passes: the PC is streaming elsewhere, often to this
                 // iPad's own cable session that hasn't closed yet. An
                 // automatic cycle keeps retrying and shows it if it runs out.
                 // Pairing and a version mismatch need the user, so they end it.
-                if status != .busy { self.endReconnectCycle() }
+                if status == .busy {
+                    self.lostPC?.reason = .pcBusy
+                } else {
+                    self.endReconnectCycle()
+                    self.endLostCheck()
+                }
                 if status == .unauthorized || status == .rateLimited {
                     self.timeoutTask?.cancel()
                     self.didExtendTimeout = true
-                    if status == .unauthorized {
-                        do { try self.pairingStore.remove(address: pairingAddress) }
-                        catch { self.record(.warning, "pairing", "Could not clear an expired pairing on this iPad.") }
-                    }
+                    self.scannedKey = nil
+                    // The saved pairing stays until a code replaces it: it
+                    // may belong to another PC that had this address.
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
                     prompt.reject(status)
@@ -1232,6 +1471,7 @@ final class ConnectionManager: ObservableObject {
                 // isn't streaming. If it stops answering, the timeout says so.
                 self.waitingForStream = true
                 self.problem = .pcNotStreaming(wait)
+                self.lostPC?.reason = .pcNotStreaming(wait)
                 self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
             }
         }
@@ -1244,6 +1484,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 if let receiver, receiver.legacyLookingDatagrams > 0 {
                     self.endReconnectCycle()
+                    self.endLostCheck()
                     self.versionMismatch = .pcLegacy
                     self.connectionError = VersionMismatch.pcLegacy.message
                     self.record(.error, "ctrl", "Legacy v1 host detected")
@@ -1273,6 +1514,7 @@ final class ConnectionManager: ObservableObject {
                         self.disconnect(.pcGoodbye)
                         self.reconnectFailure = failure
                         self.problem = failure
+                        self.lostPC?.reason = failure
                     } else {
                         self.beginReconnect(.pcStoppedResponding, failure: failure, end: .pcGoodbye)
                     }
@@ -1284,6 +1526,8 @@ final class ConnectionManager: ObservableObject {
                     self.endLostCheck()
                     if reason == .userDisconnect || reason == .superseded {
                         UserDefaults.standard.set(false, forKey: Self.returnKey)
+                        // An older PC calls again over the cable a second later.
+                        if isUSB { self.pauseCable() }
                     }
                     self.disconnect(.pcGoodbye)
                     self.problem = failure
@@ -1294,6 +1538,7 @@ final class ConnectionManager: ObservableObject {
                     if self.reconnectCycleID != nil {
                         self.disconnect(.pcGoodbye)
                         self.problem = failure
+                        if failure.isAnswer { self.lostPC?.reason = failure }
                     } else {
                         self.beginReconnect(.pcStoppedResponding, failure: failure, end: .pcGoodbye)
                     }
@@ -1614,7 +1859,7 @@ final class ConnectionManager: ObservableObject {
     /// the link: the PC said goodbye) and reconnects if that is on.
     private func beginReconnect(_ reason: ConnectionProblem.LostReason, failure: ConnectionProblem? = nil,
                                 end: AttemptEnd? = nil) {
-        let target = lastTarget
+        let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
         // Support logs keep the original wording so reports stay comparable.
         let logged: String
@@ -1640,7 +1885,22 @@ final class ConnectionManager: ObservableObject {
             return
         }
         // The attempts find out more than that the session ended.
-        startReconnectCycle(to: target, failure: failure == .pcEndedSessionOnError ? nil : failure)
+        startReconnectCycle(to: target, failure: known == .lost(.usbTurnedOff) ? nil : known)
+    }
+
+    /// Where the PC on the cable is on Wi-Fi: the last Wi-Fi PC, if it is the
+    /// same one. As long as the PC on the cable didn't say who it is, that is
+    /// only the PC the cable took over from, or the one used last.
+    private var wifiForCablePC: (host: String, port: UInt16)? {
+        guard let target = lastTarget else { return nil }
+        guard let info = hostInfo else {
+            let defaults = UserDefaults.standard
+            return cableTookOver || (defaults.flag(forKey: Self.returnKey) && !defaults.bool(forKey: Self.returnByCableKey))
+                ? target : nil
+        }
+        let token = PairingStore.valid(info.authToken) ? info.authToken : (try? pairingStore.token(address: "USB")) ?? nil
+        if let token, let saved = savedPairing(host: target.host, port: target.port) { return token == saved ? target : nil }
+        return !info.hostName.isEmpty && info.hostName == knownPCName(host: target.host, port: target.port) ? target : nil
     }
 
     /// Finds out what this iPad can know by itself about the PC that went
@@ -1650,28 +1910,43 @@ final class ConnectionManager: ObservableObject {
     /// again with each attempt, since the network may change meanwhile.
     private func checkWhyLost(_ target: (host: String, port: UInt16), thenSilent: Bool = false) {
         lostCheck?.cancel()
+        lostPC?.isAtHome = homeAddress(target.host)
+        lostPC?.isChecking = true
         lostCheck = Task { @MainActor [weak self] in
             guard let self else { return }
             let failure = await LinkCheck.problem(host: target.host, link: self.makeUDPLink(target.port))
             guard !Task.isCancelled, self.lostPC != nil else { return }
+            defer { if !Task.isCancelled { self.lostPC?.isChecking = false } }
             if let failure {
                 self.lostPC?.onNetwork = false
-                self.lostPC?.reason = failure
+                self.noteNoNetwork(failure)
                 return
             }
             let path = await self.logPath(target.host, target.port)
             guard !Task.isCancelled, self.lostPC != nil else { return }
+            // Mobile data doesn't reach a home network.
+            if path?.kind == "cellular", self.homeAddress(target.host) {
+                self.lostPC?.onNetwork = false
+                self.noteNoNetwork(.wifiOff)
+                return
+            }
             self.lostPC?.onNetwork = true
-            self.lostPC?.wired = path?.kind == "wired"
+            self.lostPC?.network = path?.kind
             // Only a home network's own address says which network it is on.
             if self.homeAddress(target.host), let route = path?.route, MovedPC.onSubnet(target.host, over: route) == false {
-                self.lostPC?.reason = .otherNetwork
+                self.noteNoNetwork(.otherNetwork)
             } else {
                 // Back on the PC's network.
                 if self.lostPC?.reason?.isAboutTheNetwork == true { self.lostPC?.reason = nil }
                 if thenSilent { self.noteSilentPC() }
             }
         }
+    }
+
+    /// This iPad's network is in the way. Not of the cable: that it came out
+    /// stays the thing to do something about.
+    private func noteNoNetwork(_ problem: ConnectionProblem) {
+        if lostPC?.reason?.isAboutTheCable != true { lostPC?.reason = problem }
     }
 
     /// The PC that went away doesn't answer where it was.
@@ -1708,17 +1983,22 @@ final class ConnectionManager: ObservableObject {
                 if let token = self.provenPairing(target) {
                     let wait = Task { try? await Task.sleep(for: .seconds(backoff)) }
                     let window = backoff + self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds
-                    let answer = await self.askLostPC(target, token: token, cycleID: cycleID, for: window)
+                    let answer = await self.askPC(target, token: token, for: window) { [weak self] in
+                        self?.reconnectCycleID == cycleID
+                    }
                     await wait.value
                     guard self.reconnectCycleID == cycleID else { return }
-                    guard let answer else {
+                    switch answer {
+                    case nil:
                         self.reconnectFailure = ConnectionProblem.kept(self.reconnectFailure, after: .noReply(usb: false))
                         continue
+                    case .same(let host, let port, let move)?:
+                        self.expect(target, token: token, move: move)
+                        self.startAttempt(.udp(host: host, port: port))
+                    case .other?:
+                        self.expect(target, token: token, move: nil, mayAskForCode: true)
+                        self.startAttempt(.udp(host: target.host, port: target.port))
                     }
-                    self.pendingPC = ExpectedPC(pairing: token, name: self.knownPCName(host: target.host, port: target.port))
-                    self.pendingMove = answer.move
-                    self.explicitPairingToken = token
-                    self.startAttempt(.udp(host: answer.host, port: answer.port))
                 } else {
                     try? await Task.sleep(for: .seconds(backoff))
                     guard self.reconnectCycleID == cycleID else { return }
@@ -1734,7 +2014,7 @@ final class ConnectionManager: ObservableObject {
                 self.reconnectFailure = ConnectionProblem.kept(self.reconnectFailure, after: self.problem)
                 // What the attempt itself ran into says more than a check.
                 if let failure = self.problem, ConnectionProblem.afterReconnecting(lastAttempt: failure) == failure {
-                    self.lostPC?.reason = failure
+                    if failure.isAboutTheNetwork { self.noteNoNetwork(failure) } else { self.lostPC?.reason = failure }
                 }
             }
             guard let self, self.reconnectCycleID == cycleID else { return }
@@ -1746,30 +2026,41 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// The pairing the PC at `target` proved in this launch, if it is still
-    /// the saved one.
+    /// The pairing the PC at `target` proved before, if it is still the
+    /// saved one.
     private func provenPairing(_ target: (host: String, port: UInt16)) -> Data? {
         guard let token = savedPairing(host: target.host, port: target.port),
-              provenPCs[PairingStore.address(host: target.host, port: target.port)] == token else { return nil }
+              ProvenPCs.contains(PairingStore.address(host: target.host, port: target.port), pairing: token) else { return nil }
         return token
     }
 
-    /// Asks the PC that went away to prove its pairing where it was, and
-    /// once where Bonjour has it now, until it does or `seconds` pass.
-    private func askLostPC(_ target: (host: String, port: UInt16), token: Data, cycleID: UUID, for seconds: Double)
-        async -> (host: String, port: UInt16, move: Move?)? {
+    private enum PCAnswer {
+        /// The PC paired at the target, there or where Bonjour has it now.
+        case same(host: String, port: UInt16, move: Move?)
+        /// A PC answers there and can't show the pairing.
+        case other
+    }
+
+    /// Asks the PC paired at `target` to prove its pairing where it was, and
+    /// once where Bonjour has it now, until it does or `seconds` pass. With
+    /// 0 seconds it is asked once, briefly.
+    private func askPC(_ target: (host: String, port: UInt16), token: Data, for seconds: Double,
+                       while current: () -> Bool) async -> PCAnswer? {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
-        let current = { [weak self] in self?.reconnectCycleID == cycleID }
         var looked = false
         while true {
-            if await proves(host: target.host, port: target.port, token: token) { return (target.host, target.port, nil) }
+            let answer = await ask(host: target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
             guard current() else { return nil }
-            noteSilentPC()
+            let other = if case .other = answer { true } else { false }
+            if seconds == 0 && !other { return nil }
+            if !other { noteSilentPC() }
             if !looked {
                 looked = true
-                if let moved = await movedPC(from: target, while: current) { return (moved.host, moved.port, moved.move) }
+                if let moved = await movedPC(from: target, while: current) { return .same(host: moved.host, port: moved.port, move: moved.move) }
                 guard current() else { return nil }
             }
+            if other { return .other }
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             try? await Task.sleep(for: .seconds(timing.reconnectAskSeconds))
             guard current() else { return nil }
@@ -2002,10 +2293,27 @@ final class ConnectionManager: ObservableObject {
     /// The PC was in use and went away: it may come back by itself.
     private var showsGonePC: Bool {
         switch problem {
-        case .reconnectFailed?, .otherNetwork?, .pcAsleep?, .pcPoweringOff?: return true
+        case .reconnectFailed?, .otherNetwork?, .pcAsleep?, .pcPoweringOff?, .lost(.cableUnplugged)?: return true
         default: return false
         }
     }
+
+    /// Whether this iPad connects by itself once `problem` is out of the way.
+    /// Only a PC that can show it is the same one is connected to without a
+    /// tap; over the cable the PC calls by itself.
+    func comesBack(after problem: ConnectionProblem) -> Bool {
+        switch problem {
+        case .pcNotStreaming: return state == .connecting || reconnectAttempt > 0
+        case .lost(.cableUnplugged): return usbListener != nil && !usbPaused
+        case .pcAsleep, .pcPoweringOff, .pcUpdating:
+            if transportMode == "USB" { return usbListener != nil && !usbPaused }
+        default: break
+        }
+        return attemptPCProves && (watchingForPC || reconnectAttempt > 0)
+    }
+
+    /// The PC answered and sent no picture, again.
+    var noPictureAgain: Bool { noPictureStreak.failures > 1 }
 
     private var autoReconnectEnabled: Bool { UserDefaults.standard.flag(forKey: "autoReconnect") }
 
@@ -2281,7 +2589,8 @@ final class ConnectionManager: ObservableObject {
             self.record(.info, "connection", NoReplyFacts.line(when: when, watch: watch, host: host, port: port, path: path))
             guard when == "timeout", card == self.problemID, self.problem == .noReply(usb: false),
                   self.state == .disconnected else { return }
-            self.connectionHelp = ConnectionHelp.timeout(watch: watch, host: host, port: port, path: path)
+            self.connectionHelp = ConnectionHelp.timeout(watch: watch, host: host, port: port, path: path,
+                                                         homeAddress: self.homeAddress)
         }
     }
 
@@ -2294,9 +2603,11 @@ final class ConnectionManager: ObservableObject {
     /// A state of the connect screens. Nothing is sent.
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
-                 watching: Bool = false, cable: Bool = false) {
+                 watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
+                 noPictures: Int = 0) {
         attemptPCName = pc
         attemptPCKnown = pc != nil
+        attemptPCProves = watching || lost != nil
         pcSeen = seen
         pictureIsSlow = slow
         isReturning = returning
@@ -2310,6 +2621,10 @@ final class ConnectionManager: ObservableObject {
         reconnectAttempt = lost == nil ? 0 : 1
         watchingForPC = watching
         nowUsingCable = cable
+        self.cableIsIn = cableIsIn
+        self.cableWait = cableWait
+        noPictureStreak.answered(by: "preview", pairingToken: Data(), at: nil)
+        for _ in 0..<noPictures { noPictureStreak.endedWithoutPicture() }
     }
     #endif
 
@@ -2402,21 +2717,14 @@ final class ConnectionManager: ObservableObject {
         record(.warning, "connection", "Stopped reconnecting after \(noPictureStreak.timeouts) no-picture timeouts in a row")
         endReconnectCycle()
         if isUSB {
-            usbPaused = true
+            pauseCable()
             usbStoppedForNoPicture = true
-            usbListener?.stop()
-            usbListener = nil
-            usbStatus = "USB: disconnected"
         }
     }
 
     func cancel() {
-        if mediaLink?.isUSB == true {
-            usbPaused = true
-            usbListener?.stop()
-            usbListener = nil
-            usbStatus = "USB: disconnected"
-        }
+        if mediaLink?.isUSB == true { pauseCable() }
+        cableWait = nil
         timeoutTask?.cancel()
         let reconnecting = reconnectCycleID != nil || lostPC != nil
         endReconnectCycle()
@@ -2432,14 +2740,18 @@ final class ConnectionManager: ObservableObject {
     /// Try the last connection again: the cable when that is what failed,
     /// otherwise the last PC address. Cable advice kept after a Wi-Fi
     /// fallback ran out still means the cable, though Wi-Fi was tried last.
+    /// An attempt that is under way starts over.
     func retry() {
-        guard state == .disconnected else { return }
-        let cable = transportMode == "USB" || problem == .usbFailed
+        guard state != .connected else { return }
+        let cable = transportMode == "USB" || (lostPC?.reason ?? problem)?.isAboutTheCable == true
+        if state != .disconnected { disconnect() }
         endReconnectCycle()
+        endLostCheck()
         noPictureStreak.restartCount()
         problem = nil
         connectionError = nil
         if cable {
+            waitForCable(.asked)
             resumeUSBConnections()
         } else if let target = lastTarget {
             connect(host: target.host, port: target.port)
@@ -2499,6 +2811,7 @@ final class ConnectionManager: ObservableObject {
         isForeground = false
         usbListener?.stop()
         usbListener = nil
+        letGoOfCable()
         pausePCReturn()
         // A suspended app can't reconnect. Backgrounding ends an automatic
         // cycle where running out would, and foregrounding resumes it as an
@@ -2513,6 +2826,7 @@ final class ConnectionManager: ObservableObject {
             return
         }
         resumeOnForeground = true
+        resumeByCable = mediaLink?.isUSB == true
         record(.info, "ctrl", "App backgrounded — sending BYE and disconnecting")
         let goodbye = backgroundGoodbyeTask
         disconnect(.appBackground)
@@ -2552,9 +2866,12 @@ final class ConnectionManager: ObservableObject {
         endBackgroundGoodbye()
         isForeground = true
         recheckAppleDevicesSighting()
-        // A hold whose wait ran out in the background ends here.
-        if let hold = cableHold, !hold.holds(at: now()) { endCableHold() }
-        usbPaused = usbStoppedForNoPicture || cableHold != nil
+        // A hold whose wait ran out in the background ends here. Disconnect
+        // holds on.
+        if let hold = cableHold, !hold.holds(at: now()) {
+            endCableHold()
+            usbPaused = usbStoppedForNoPicture
+        }
         refreshUSBAvailability()
         resumePCReturn()
         guard resumeOnForeground else {
@@ -2565,10 +2882,11 @@ final class ConnectionManager: ObservableObject {
             return
         }
         resumeOnForeground = false
-        guard UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
-              state == .disconnected,
-              let target = lastTarget
-        else { return }
+        let byCable = resumeByCable
+        resumeByCable = false
+        guard UserDefaults.standard.flag(forKey: "autoResumeOnForeground"), state == .disconnected else { return }
+        if byCable { return waitForCable(.returning) }
+        guard let target = lastTarget else { return }
         record(.info, "ctrl", "App foregrounded — resuming the interrupted session")
         returnTo(host: target.host, port: target.port)
     }

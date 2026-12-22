@@ -71,9 +71,22 @@ final class FeedbackTests: XCTestCase {
         var request = FeedbackRequest(kind: .problem("Your PC didn't answer"), context: context,
                                       answers: .init(goal: "Mirror my PC", comment: "Black screen"), route: .mail,
                                       attachment: Data("the report".utf8))
-        for part in ["Black screen", "Mirror my PC", "iPad16,3", "the report", Feedback.attachmentNotice] {
-            XCTAssertTrue(request.preview.contains(part), part)
-        }
+        XCTAssertEqual(request.preview, """
+            \(Feedback.attachmentNotice)
+            Black screen
+
+
+            --
+            Trying to: Mirror my PC
+            Problem: Your PC didn't answer
+            App: EternalMonitor 0.3.2 (7) for iPad
+            iPadOS: 26.2
+            iPad: iPad16,3
+            PC app: EternalMonitor 0.3.2
+            Connection: USB
+
+            the report
+            """)
         // With names left out, nothing says they are in it.
         request.leavesOutNames = true
         XCTAssertFalse(request.mailBody.contains(Feedback.attachmentNotice))

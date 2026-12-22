@@ -170,6 +170,9 @@ If the cable was turned off in the iPad app, tap **My PC isn't here**, then
 **Use a cable**. That switches **Allow USB connections** back on in the app's
 settings on the iPad.
 
+After **Disconnect** on the iPad, the cable waits for you: tap
+**Use the cable**, or unplug it and plug it in again.
+
 ## Step 5: Use the iPad as a second screen (optional)
 
 At first the iPad mirrors your main screen. To use it as an extra screen
@@ -325,12 +328,12 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Open EternalMonitor on your PC** | The iPad looked on its network and no PC with EternalMonitor open answered. It keeps looking. | Check that EternalMonitor is open on the PC and both are on the same Wi-Fi, not a guest network. If your PC still doesn't show up, tap **Scan the code**, **Use a cable** or **Type an address**. |
 | **One switch is off** | The iPad isn't allowed to use your local network, so it can't find or reach the PC over Wi-Fi. | Tap **Open Settings** and turn on **Local Network**, or go to **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**. Then come back to the app. A USB cable works without this setting. |
 | **We can't get its address. Scan the code it shows instead.** under a found PC | The iPad saw the PC's name but not its address. | Scan the **QR code** from the PC window, or type its **Address**. |
-| **Your PC seems to be asleep** | The iPad got no reply where the PC was. | Wake your PC and check that EternalMonitor is open. With **Reconnect automatically** on, the iPad connects by itself when a PC you paired is back. Otherwise tap **Try again**. |
+| **Your PC isn't answering** | The iPad got no reply where the PC was. | Wake your PC and check that EternalMonitor is open. With **Reconnect automatically** on, the iPad connects by itself when a PC you paired is back. Otherwise tap **Try again**. |
 | **We can't reach that PC** | Nothing answered at the address you typed. | Check the **Address** in the PC window, and that EternalMonitor is open there. |
 | **Your PC is on, but it isn't answering** | The PC appeared at that address on the same network, but gave no reply. | On the PC, open **Stream**, select **Check connection** and look for a firewall warning. Then try again. |
 | **You're on a different Wi-Fi** or **That PC is on a different network** | The PC's address belongs to another network than the one your iPad is on. | Join the PC's network, then come back to the app. |
-| **This iPad isn't on Wi-Fi** | Your iPad couldn't use the network. | Connect to Wi-Fi or use a USB cable. |
-| **Your PC answered, but no picture came** | The iPad didn't receive a complete picture. | Open **Stream** in EternalMonitor on the PC. If you're using Second screen, choose **Mirror my screen** (**Main display (mirror)** in 0.3.1). If you're already mirroring, click **Restart** on **Stream**. Tap **Try again** on the iPad. After two attempts without a picture, the iPad pauses automatic retries until you retry. |
+| **This iPad isn't on Wi-Fi** | Your iPad has no network, or uses mobile data, which can't reach a PC at home. | Connect to Wi-Fi or use a USB cable. |
+| **Your PC answered, but no picture came** | The iPad didn't receive a complete picture. | Open **Stream** in EternalMonitor on the PC. If you're using Second screen, choose **Mirror my screen** (**Main display (mirror)** in 0.3.1). If you're already mirroring, click **Restart** on **Stream**. Tap **Try again** on the iPad. If it happens again, close EternalMonitor on the PC and open it again. After two attempts without a picture, the iPad pauses automatic retries until you retry. |
 | **Your PC can't share its screen yet** or **The second screen didn't start** | On PCs with two graphics chips, often laptops, Windows only shares the screen from the chip it's connected to. | Look at EternalMonitor on the PC. It shows how to choose the other graphics card. |
 | **That's the code, not the address** | A six-digit number was typed where the address goes. | Type the **Address** from the PC window, for example 192.168.1.20. The iPad asks for the code after it connects. |
 | **That looks like your router** | Nothing answered at an address ending in .1, which is usually the Wi-Fi router. | Type the **Address** shown in the PC window. |
@@ -343,7 +346,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **That isn't the code. Try again.** | The code typed isn't the one the PC shows now. | Type the six digits currently shown on the PC. The code changes when someone clicks **New code** on the PC. |
 | **Too many tries. Try again in … s.** | The PC stops accepting codes from an iPad for a minute after five wrong ones. After ten wrong codes from any iPads in ten minutes, it pauses code pairing for ten minutes and changes the code. | Wait until the button counts down, then enter the code again. If the PC's Stream page says code pairing is paused, scan the QR code, use a USB cable, or click **Resume code pairing** on the PC and type the new code. |
 | **Lost your PC. Checking why** | The PC stopped responding during the stream. The iPad is finding out what happened. | Wait a moment. It then says what to do. |
-| **It was stopped on your PC** | Someone clicked **Stop** on the PC, or closed EternalMonitor. | Tap **Try again** when the PC says **Ready for your iPad**. |
+| **It was stopped on your PC** | Someone clicked **Stop** on the PC, or closed EternalMonitor. | Tap **Try again** when the PC says **Ready for your iPad**. On a cable, connect again on the PC, or unplug the cable and plug it in again. |
 | **Your PC isn't sharing its screen** | EternalMonitor is open on the PC, but streaming is off. | Click **Start streaming** on the PC. The iPad connects by itself. |
 | **Your PC had to stop sharing its screen** | The PC ran into a problem while streaming. The line below says which. | Start streaming again on the PC. The iPad connects by itself. |
 | **The connection ended** | The connection dropped, for example in a Wi-Fi stall, or EternalMonitor restarted itself on the PC. | Tap **Try again**. With **Reconnect automatically** on, the iPad tries again by itself first. |

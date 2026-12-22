@@ -65,12 +65,15 @@ enum ConnectionHelp: String, Equatable {
     case visible = "pc_visible"
     case otherNetwork = "other_network"
     case offline = "no_network"
+    case mobileData = "mobile_data"
     case pathUnavailable = "path_unavailable"
     case usb = "usb_no_reply"
     case localNetwork = "local_network_denied"
     case noPicture = "no_picture"
 
-    static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?) -> Self? {
+    static func timeout(watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?,
+                        homeAddress: (String) -> Bool = MovedPC.isHomeAddress) -> Self? {
+        if path?.kind == "cellular", homeAddress(host) { return .mobileData }
         guard let path, ["wifi", "wired"].contains(path.kind), let route = path.route,
               let local = MovedPC.onSubnet(host, over: route) else { return nil }
         if local && watch?.isListed(host: host, port: port) == true { return .visible }
@@ -95,6 +98,7 @@ enum ConnectionHelp: String, Equatable {
         case .visible: return "PC listed at the tried address on the same network. No reply."
         case .otherNetwork: return "PC not listed. Address outside the local subnet."
         case .offline: return "No usable network path on the iPad."
+        case .mobileData: return "The iPad uses mobile data. The address is one of a home network."
         case .pathUnavailable: return "The iPad couldn't reach that address. Network state unconfirmed."
         case .usb: return "USB connection failed. Check Apple Devices on the PC."
         case .localNetwork: return "iPadOS denied Local Network access."

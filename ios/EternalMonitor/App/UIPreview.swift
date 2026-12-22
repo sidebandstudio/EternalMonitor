@@ -5,8 +5,9 @@ import SwiftUI
 /// for screenshots and design review. Never opens a connection.
 ///
 /// `EM_UI_PREVIEW=` for the connect screens: `welcome|looking|found|two|three|saved|none|searchFailed|searchBlocked|address|cable
-/// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|asleep
-/// |went-to-sleep|other-network|error|error-visible|error-network|error-no-picture|error-pairing-code|error-router|error-updating
+/// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
+/// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back
+/// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-about`.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
@@ -23,10 +24,8 @@ enum UIPreview {
     static var scrollsToAbout: Bool { mode == "settings-about" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
     static var opensFeedback: Bool { mode == "feedback" }
-    static var opensHelp: Bool { mode == "help" }
+    static var opensHelp: Bool { mode == "help" || mode == "help-back" }
     static var opensWelcome: Bool { mode == "welcome" }
-    /// The screen the user opened over the PCs.
-    static var page: String? { mode == "address" ? "address" : mode == "cable" ? "cable" : nil }
     /// What every search finds, instead of searching. The screens over the
     /// PCs keep it empty.
     static var hosts: [DiscoveredHost]? {
@@ -34,14 +33,14 @@ enum UIPreview {
             DiscoveredHost(name: "EternalMonitor (\($0.element))", address: "192.0.2.\($0.offset + 20)", port: 9876)
         }
         switch mode {
-        case "found": return Array(all.prefix(1))
+        case "found", "found-cable": return Array(all.prefix(1))
         case "two": return Array(all.prefix(2))
         case "three": return all
         case "": return nil
         default: return showsBackdrop ? nil : []
         }
     }
-    static var findsNoPC: Bool { mode == "none" || mode == "old-pc" }
+    static var findsNoPC: Bool { mode == "none" || mode == "none-cable" || mode == "old-pc" }
     /// `EM_FEEDBACK_PREPARE_MS` stretches the wait before the feedback sheet,
     /// as collecting diagnostics for Mail can on a real iPad.
     static func feedbackPreparation() async {
@@ -93,7 +92,8 @@ enum UIPreview {
             var lost = LostPC()
             lost.onNetwork = true
             manager.preview(lost: lost)
-        case "asleep": manager.preview(lost: LostPC(reason: .lost(.pcStoppedResponding)))
+        case "silent": manager.preview(lost: LostPC(reason: .lost(.pcStoppedResponding)))
+        case "silent-old": manager.preview(problem: .noReply(usb: false))
         case "went-to-sleep": manager.preview(problem: .pcAsleep, watching: true)
         case "other-network": manager.preview(lost: LostPC(reason: .otherNetwork))
         case "not-streaming": manager.preview(.connecting, problem: .pcNotStreaming(.stopped))
@@ -107,7 +107,22 @@ enum UIPreview {
         case "error-network":
             manager.previewTimeout(.otherNetwork)
         case "error-no-picture":
-            manager.problem = .noPicture
+            manager.preview(problem: .noPicture, noPictures: 1)
+        case "error-no-picture-again":
+            manager.preview(problem: .noPicture, noPictures: 2)
+        case "cable": manager.preview(cableWait: .asked)
+        case "looking-cable", "found-cable", "none-cable": manager.preview(cableIsIn: true)
+        case "cable-out": manager.preview(problem: .lost(.cableUnplugged))
+        case "stopped-on-pc", "stopped-on-pc-cable":
+            manager.preview(problem: .pcEndedSession)
+            if mode == "stopped-on-pc-cable" { manager.transportMode = "USB" }
+        case "help-back":
+            // The PC comes back while Get help is open.
+            manager.preview(problem: .noReply(usb: false))
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(8))
+                manager.preview(.connected)
+            }
         case "error-pairing-code":
             manager.problem = .pairingCodeAsAddress
         case "error-router":

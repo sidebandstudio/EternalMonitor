@@ -27,6 +27,8 @@ final class ControlChannel {
     var onPCNotStreaming: ((HelloStatus, String) -> Void)?
     /// The last refusal's version mismatch, if any. Read inside `onRejected`.
     private(set) var lastMismatch: VersionMismatch?
+    /// The name of the PC that turned this iPad down, if it gave one.
+    private(set) var refusedBy = ""
     /// HELLO2 went unanswered for the whole retry budget.
     var onHandshakeTimeout: (() -> Void)?
     var onHelloAttempt: ((Int, Int) -> Void)?
@@ -288,6 +290,7 @@ final class ControlChannel {
             lastMismatch = helloTemplate.flatMap {
                 VersionMismatch.classify(hostProtocol: ack.acceptedVersion, iPadMin: $0.protoMin, iPadMax: $0.protoMax)
             }
+            refusedBy = ack.hostName
             onRejected?(ack.status)
             return
         }

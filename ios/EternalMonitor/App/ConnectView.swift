@@ -5,6 +5,7 @@ import SwiftUI
 /// One screen at a time, chosen from what `ConnectionManager` says is
 /// happening.
 struct ConnectView: View {
+    @Binding var help: HelpRequest?
     @EnvironmentObject var connectionManager: ConnectionManager
     @EnvironmentObject var settings: AppSettings
     @Environment(\.scenePhase) private var scenePhase
@@ -19,37 +20,30 @@ struct ConnectView: View {
 
     /// The welcome screen was passed, or this is an upgrade.
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
-    /// A screen the user opened over the PCs.
-    @State private var page: Page?
+    /// The user opened the screen for an address.
+    @State private var typesAddress = false
     /// The PCs shown when "My PC isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
     @State private var address = AddressEntry()
     @State private var showSettings = false
     @State private var showQRScanner = false
-    @State private var showHelp = false
     @State private var feedbackRequest: FeedbackRequest?
     @State private var preparingFeedback = false
     @State private var starAsk = StarAsk()
 
-    private enum Page: Equatable { case address, cable }
-
-    private enum Screen: Equatable {
-        case welcome, looking, pcs, none, blocked, address, cable
-        case pairing, returning, connecting, checking, trouble
-    }
-
     var body: some View {
-        let screen = screen
+        let facts = facts
+        let screen = facts.screen
         ZStack {
             Theme.canvas.ignoresSafeArea()
             content(screen)
                 .id(screen)
                 .transition(reduceMotion ? .opacity : .modifier(active: Rise(shown: false), identity: Rise(shown: true)))
             corners(screen)
-            // One thing at a time: only over the resting screens.
-            UpdatePopup(allowed: connectionManager.isIdleOnConnect && didSeeOnboarding && page == nil && !showSettings
-                && !showQRScanner && feedbackRequest == nil && !preparingFeedback && !asksForFeedback)
+            // One thing at a time.
+            UpdatePopup(allowed: facts.offersUpdate && didSeeOnboarding && !showSettings && !showQRScanner && help == nil
+                && feedbackRequest == nil && !preparingFeedback && !asksForFeedback)
         }
         .animation(reduceMotion ? .linear(duration: 0.1) : Motion.screen, value: screen)
         .tint(Theme.accent)
@@ -66,10 +60,11 @@ struct ConnectView: View {
                 scanned(value)
             }, onCancel: { showQRScanner = false })
         }
-        .sheet(isPresented: $showHelp) {
-            HelpSheet(problem: trouble?.title.english, context: connectionManager.feedbackContext).appLanguage()
-        }
         .feedbackSheet($feedbackRequest)
+        .onChange(of: screen) { _, screen in
+            // The trouble screen says so itself, each time it changes.
+            if screen != .trouble { AccessibilityNotification.ScreenChanged().post() }
+        }
         .onChange(of: showQRScanner) { _, shown in connectionManager.choosingPC = shown }
         .onAppear {
             connectionManager.discoveryForHelp = scanner
@@ -81,9 +76,9 @@ struct ConnectView: View {
             #if DEBUG
             if UIPreview.opensSettings { showSettings = true }
             if UIPreview.opensFeedback { startFeedback() }
-            if UIPreview.opensHelp { showHelp = true }
+            if UIPreview.opensHelp { getHelp() }
             if UIPreview.opensWelcome { didSeeOnboarding = false }
-            if let preview = UIPreview.page { page = preview == "cable" ? .cable : .address }
+            if UIPreview.mode == "address" { typesAddress = true }
             #endif
             search()
             offerOldPC()
@@ -107,44 +102,34 @@ struct ConnectView: View {
         .onChange(of: connectionManager.state) { _, state in
             offerOldPC()
             guard state == .connecting, connectionManager.lostPC == nil else { return }
-            page = nil
+            typesAddress = false
             // The cable can connect before the welcome screen is passed.
             didSeeOnboarding = true
         }
-        .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { page = nil } }
+        .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { typesAddress = false } }
     }
 
     // MARK: - Which screen
 
-    private var screen: Screen {
-        if connectionManager.pairingPrompt != nil { return .pairing }
-        let lost = connectionManager.lostPC != nil && connectionManager.hostInfo == nil
-        if connectionManager.state != .disconnected && !lost {
-            if case .pcNotStreaming = connectionManager.problem { return .trouble }
-            return connectionManager.isReturning ? .returning : .connecting
-        }
-        switch page {
-        case .address?: return .address
-        case .cable?: return .cable
-        case nil: break
-        }
-        if lost { return connectionManager.lostPC?.reason == nil ? .checking : .trouble }
-        if trouble != nil { return .trouble }
-        if !didSeeOnboarding { return .welcome }
-        if scanner.searchProblem == .localNetworkOff { return .blocked }
+    private var facts: ConnectFacts {
+        var facts = ConnectFacts(connectionManager)
+        facts.typesAddress = typesAddress
+        facts.welcomed = didSeeOnboarding
+        facts.searchBlocked = scanner.searchProblem == .localNetworkOff
         let ids = Set(pcs.map(\.id))
-        if !ids.isEmpty && !(notMine.map(ids.isSubset) ?? false) { return .pcs }
-        return notMine != nil || scanner.foundNone || scanner.searchProblem != nil ? .none : .looking
+        facts.hasPCs = !ids.isEmpty && !(notMine.map(ids.isSubset) ?? false)
+        facts.foundNone = notMine != nil || scanner.foundNone || scanner.searchProblem != nil
+        return facts
     }
 
-    @ViewBuilder private func content(_ screen: Screen) -> some View {
+    @ViewBuilder private func content(_ screen: ConnectScreen) -> some View {
         switch screen {
         case .welcome: WelcomeScreen(find: { didSeeOnboarding = true })
-        case .looking: LookingScreen()
+        case .looking: LookingScreen(cable: connectionManager.cableIsIn ? useCable : nil)
         case .pcs: pcsScreen
         case .none: noneScreen
         case .blocked: troubleScreen(Trouble(.localNetworkBlocked))
-        case .address: AddressScreen(entry: $address, connect: connect(to:port:), back: { page = nil })
+        case .address: AddressScreen(entry: $address, connect: connect(to:port:), back: { typesAddress = false })
         case .cable: cableScreen
         case .pairing:
             if let model = connectionManager.pairingPrompt {
@@ -166,22 +151,23 @@ struct ConnectView: View {
     /// What is in the way now, if anything.
     private var trouble: Trouble? {
         let manager = connectionManager
-        if let reason = manager.lostPC?.reason {
-            return Trouble(reason, pc: manager.attemptPCName, comesBack: manager.reconnectAttempt > 0)
-        }
-        if let mismatch = manager.versionMismatch, manager.connectionError != nil { return Trouble(mismatch) }
-        if let problem = manager.problem {
+        switch facts.obstacle {
+        case .problem(let problem)?:
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptPCName,
-                           known: manager.attemptPCKnown,
-                           comesBack: manager.watchingForPC || manager.reconnectAttempt > 0 || manager.state == .connecting)
+                           known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
+                           cable: manager.transportMode == "USB", again: manager.noPictureAgain)
+        case .refusal?:
+            return manager.versionMismatch.map(Trouble.init) ?? manager.connectionError.map(Trouble.init(message:))
+        case nil: return nil
         }
-        return manager.connectionError.map(Trouble.init(message:))
     }
 
     private var connectingStatus: String {
         if let slowNote { return slowNote }
         if connectionManager.hostInfo != nil { return L("Almost there") }
-        return connectionManager.transportMode == "USB" ? L("Connecting by cable") : L("Connecting over Wi-Fi")
+        if connectionManager.transportMode == "USB" { return L("Connecting by cable") }
+        // Mobile data and a VPN aren't Wi-Fi.
+        return connectionManager.attemptIsAtHome ? L("Connecting over Wi-Fi") : L("Connecting to your PC")
     }
 
     /// The PC answered; why there is no picture yet.
@@ -213,12 +199,13 @@ struct ConnectView: View {
 
     private var pcsScreen: some View {
         PCsScreen(pcs: pcs, notices: { notices }, connect: connect(to:),
-                  scan: { showQRScanner = true }, notHere: { notMine = Set(pcs.map(\.id)) })
+                  scan: { showQRScanner = true }, notHere: { notMine = Set(pcs.map(\.id)) },
+                  cable: connectionManager.cableIsIn ? useCable : nil)
     }
 
     private var noneScreen: some View {
         NoPCScreen(saved: saved, notices: { notices }, connect: connect(to:), scan: { showQRScanner = true },
-                   type: { page = .address }, cable: useCable)
+                   type: { typesAddress = true }, cable: useCable, cableIsIn: connectionManager.cableIsIn)
     }
 
     private func connect(to pc: HomePC) {
@@ -230,7 +217,7 @@ struct ConnectView: View {
     }
 
     private func connect(to host: String, port: UInt16) {
-        page = nil
+        typesAddress = false
         connectionManager.connect(host: host, port: port)
     }
 
@@ -259,20 +246,23 @@ struct ConnectView: View {
 
     private func useCable() {
         settings.allowUSB = true
-        if connectionManager.usbStatus == "USB: disconnected" { connectionManager.resumeUSBConnections() }
-        page = .cable
+        connectionManager.useCable()
     }
 
     private var cableScreen: some View {
         CableScreen(status: USBStatusText.describe(connectionManager.usbStatus,
                                                    appleDevicesUnreachable: connectionManager.appleDevicesUnreachable != nil),
-                    back: { page = nil })
+                    back: connectionManager.stopWaitingForCable)
     }
 
     // MARK: - Trouble
 
     private func troubleScreen(_ trouble: Trouble) -> some View {
-        TroubleScreen(trouble: trouble, act: act, useCable: useCable, help: { showHelp = true })
+        TroubleScreen(trouble: trouble, act: act, useCable: useCable, help: getHelp)
+    }
+
+    private func getHelp() {
+        help = HelpRequest(problem: trouble?.title.english, context: connectionManager.feedbackContext)
     }
 
     private func act(_ action: Trouble.Action) {
@@ -282,7 +272,7 @@ struct ConnectView: View {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .editAddress:
             goHome()
-            page = .address
+            typesAddress = true
         case .updateThisApp: IPadUpdate.open()
         }
     }
@@ -297,7 +287,7 @@ struct ConnectView: View {
 
     // MARK: - Corners
 
-    private func corners(_ screen: Screen) -> some View {
+    private func corners(_ screen: ConnectScreen) -> some View {
         HStack {
             if screen == .trouble || (screen == .none && notMine != nil && !pcs.isEmpty) {
                 CornerButton(symbol: "chevron.backward", label: L("Back"), id: "connect.back") {

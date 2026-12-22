@@ -54,7 +54,7 @@ extension View {
             case .mail:
                 MailComposer(request: request, closed: closed).ignoresSafeArea()
             case .copy:
-                FeedbackCopySheet(request: request)
+                FeedbackCopySheet(request: request).appLanguage()
             }
         }
     }
@@ -99,6 +99,7 @@ private struct MailComposer: UIViewControllerRepresentable {
 struct FeedbackCopySheet: View {
     let request: FeedbackRequest
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var language = LanguageStore.shared
     @State private var copied: String?
 
     private var text: String { Feedback.fullText(request.kind, request.context, answers: request.answers) }
@@ -108,11 +109,11 @@ struct FeedbackCopySheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Mail isn't set up on this iPad")
+                        Text(L("Mail isn't set up on this iPad"))
                             .font(.app(20, .semibold, relativeTo: .title3))
                             .foregroundStyle(Theme.text)
                             .accessibilityIdentifier("feedback.copyTitle")
-                        Text("We're a small studio and we read every message. Copy this message, add what's on your mind, and send it to \(Feedback.email) from any email app.")
+                        Text(L("We're a small studio and we read every message. Copy this message, add what's on your mind, and send it to \(Feedback.email) from any email app."))
                             .font(.app(15, relativeTo: .callout))
                             .foregroundStyle(Theme.textMuted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -131,7 +132,7 @@ struct FeedbackCopySheet: View {
                             UIPasteboard.general.string = text
                             copied = "message"
                         } label: {
-                            Label(copied == "message" ? "Message copied" : "Copy message", systemImage: "doc.on.doc")
+                            Label(copied == "message" ? L("Message copied") : L("Copy message"), systemImage: "doc.on.doc")
                         }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("feedback.copyMessage")
@@ -140,7 +141,7 @@ struct FeedbackCopySheet: View {
                             UIPasteboard.general.string = Feedback.email
                             copied = "address"
                         } label: {
-                            Label(copied == "address" ? "Address copied" : "Copy email address", systemImage: "envelope")
+                            Label(copied == "address" ? L("Address copied") : L("Copy email address"), systemImage: "envelope")
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         .accessibilityIdentifier("feedback.copyAddress")
@@ -152,15 +153,15 @@ struct FeedbackCopySheet: View {
                                 UIPasteboard.general.string = String(decoding: report, as: UTF8.self)
                                 copied = "report"
                             } label: {
-                                Label(copied == "report" ? "Technical details copied" : "Copy technical details", systemImage: "doc.on.doc")
+                                Label(copied == "report" ? L("Technical details copied") : L("Copy technical details"), systemImage: "doc.on.doc")
                             }
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("feedback.copyReport")
                         } else {
-                            Text("To add diagnostics, open Settings, then Diagnostics, tap Copy diagnostics and paste them into your email.")
+                            Text(L("To add diagnostics, open Settings, then Diagnostics, tap Copy diagnostics and paste them into your email."))
                         }
                         if Distribution.current == .testFlight {
-                            Text("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback.")
+                            Text(L("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback."))
                         }
                     }
                     .font(.app(13, relativeTo: .footnote))
@@ -170,7 +171,7 @@ struct FeedbackCopySheet: View {
                 .padding(24)
             }
             .background(Theme.canvas.ignoresSafeArea())
-            .navigationTitle("Send feedback")
+            .navigationTitle(L("Send feedback"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
