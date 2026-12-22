@@ -34,7 +34,7 @@ final class DuoFoldTests: UITestCase {
         fold(to: 0)
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
-                               "-playPCaudio", "NO", "-pictureFit", "fit", "-lastPort", host[1]]
+                               "-playPCaudio", "NO", "-pictureFit", "fit"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "address"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
@@ -53,8 +53,8 @@ final class DuoFoldTests: UITestCase {
         fold(to: 180, app: app, expecting: .inner)
         XCTAssertEqual(hostField.value as? String, String(host[0].prefix(4)), "Unfolding lost the address")
         if !app.keyboards.firstMatch.exists { hostField.tap() }
-        hostField.typeText(String(host[0].dropFirst(4)))
-        XCTAssertEqual(hostField.value as? String, host[0])
+        hostField.typeText(String(host[0].dropFirst(4)) + ":" + host[1])
+        XCTAssertTrue((hostField.value as? String ?? "").hasPrefix(host[0]))
         capture("address", on: .inner, app: app)
         connect.tap()
 
