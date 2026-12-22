@@ -74,10 +74,10 @@ final class KeyboardRelayTests: UITestCase {
         // The picture has them again after that.
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
-        app.typeKey("a", modifierFlags: [])
+        app.typeKey(.leftArrow, modifierFlags: [])
         let relayed = NSPredicate { _, _ in
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
-            return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 30, extended: false }")
+            return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 75, extended: true }")
         }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: relayed, object: nil)], timeout: 10), .completed)
     }
