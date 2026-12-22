@@ -186,6 +186,10 @@ impl Paint {
     }
 
     unsafe fn font(&self, text: &str, size: f32, weight: i32) -> HFONT {
+        self.font_named(face(text), size, weight)
+    }
+
+    unsafe fn font_named(&self, name: &str, size: f32, weight: i32) -> HFONT {
         CreateFontW(
             -self.px(size),
             0,
@@ -200,7 +204,7 @@ impl Paint {
             CLIP_DEFAULT_PRECIS.0 as u32,
             ANTIALIASED_QUALITY.0 as u32,
             DEFAULT_PITCH.0 as u32,
-            &HSTRING::from(face(text)),
+            &HSTRING::from(name),
         )
     }
 
@@ -409,8 +413,8 @@ pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT
     });
 }
 
-/// The characters of `text` its font doesn't have, or None where Windows
-/// lacks that font.
+/// The characters the font `text` is drawn in doesn't have, or None where
+/// Windows lacks the font meant for it.
 #[cfg(test)]
 pub(super) fn missing(text: &str) -> Option<String> {
     unsafe {
@@ -421,18 +425,21 @@ pub(super) fn missing(text: &str) -> Option<String> {
             height: 0.0,
             rtl: false,
         };
-        let font = paint.font(text, 14.0, 400);
-        let old = SelectObject(paint.dc, font);
+        let meant = paint.font_named(face(text), 14.0, 400);
+        let old = SelectObject(paint.dc, meant);
         let mut name = [0; 64];
         let length = GetTextFaceW(paint.dc, Some(&mut name)) as usize;
         let name = String::from_utf16_lossy(&name[..length]);
+        let installed = name.trim_end_matches('\0').eq_ignore_ascii_case(face(text));
+
+        let drawn = paint.font(text, 14.0, 400);
+        SelectObject(paint.dc, drawn);
         let has = |c: char| {
             let mut glyphs = [0; 2];
             let units: Vec<u16> = c.encode_utf16(&mut [0; 2]).to_vec();
-            let text = windows::core::PCWSTR(units.as_ptr());
             GetGlyphIndicesW(
                 paint.dc,
-                text,
+                windows::core::PCWSTR(units.as_ptr()),
                 units.len() as i32,
                 glyphs.as_mut_ptr(),
                 GGI_MARK_NONEXISTING_GLYPHS,
@@ -441,10 +448,10 @@ pub(super) fn missing(text: &str) -> Option<String> {
         };
         let missing = text.chars().filter(|&c| !has(c)).collect();
         SelectObject(paint.dc, old);
-        let _ = DeleteObject(font);
+        for font in [meant, drawn] {
+            let _ = DeleteObject(font);
+        }
         let _ = DeleteDC(paint.dc);
-        name.trim_end_matches('\0')
-            .eq_ignore_ascii_case(face(text))
-            .then_some(missing)
+        installed.then_some(missing)
     }
 }

@@ -745,6 +745,7 @@ mod tests {
                 }
             }
             for text in texts.into_iter().filter(|text| !text.is_empty()) {
+                assert_ne!(paint::face(text), "Geist", "{text}");
                 // None on a Windows without that language's font.
                 if let Some(missing) = paint::missing(text) {
                     assert_eq!(missing, "", "{text} in {}", paint::face(text));
