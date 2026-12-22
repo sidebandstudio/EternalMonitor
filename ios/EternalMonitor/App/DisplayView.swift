@@ -336,8 +336,9 @@ struct DisplayView: View {
             Group {
                 if DeviceNoun.isPhone {
                     // With no room for the word on one line, the dot stands alone.
+                    // The fixed size keeps iOS 27 from wrapping a word that fits.
                     ViewThatFits(in: .horizontal) {
-                        signalStatus
+                        signalStatus.fixedSize()
                         signalDot
                     }
                 } else {
