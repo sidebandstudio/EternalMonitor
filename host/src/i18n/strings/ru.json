@@ -192,6 +192,7 @@
   "Your iPad is connected.": "iPad подключён.",
   "Your iPad shows your main screen until this is fixed.": "Пока это не исправлено, iPad показывает главный экран.",
   "Your screen may blink once. That's normal.": "Экран может один раз мигнуть. Это нормально.",
+  "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.": "Экраны только что изменились. ПК подождёт несколько секунд, прежде чем менять их снова.",
   "{device} is your drawing tablet": "{device} — ваш планшет для рисования",
   "{device} is your second screen": "{device} — ваш второй экран",
   "{device} shows this screen": "{device} показывает этот экран",

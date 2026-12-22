@@ -192,6 +192,7 @@
   "Your iPad is connected.": "iPad 已连接。",
   "Your iPad shows your main screen until this is fixed.": "在解决之前，iPad 会显示主屏幕。",
   "Your screen may blink once. That's normal.": "屏幕可能会闪一下，这是正常现象。",
+  "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.": "屏幕刚刚有变化。电脑会等几秒钟再进行下一次更改。",
   "{device} is your drawing tablet": "{device} 是你的数位板",
   "{device} is your second screen": "{device} 是你的第二屏幕",
   "{device} shows this screen": "{device} 正在显示此屏幕",

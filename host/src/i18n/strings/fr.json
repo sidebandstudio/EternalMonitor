@@ -192,6 +192,7 @@
   "Your iPad is connected.": "Votre iPad est connecté.",
   "Your iPad shows your main screen until this is fixed.": "Votre iPad affiche votre écran principal en attendant.",
   "Your screen may blink once. That's normal.": "Votre écran peut clignoter une fois. C’est normal.",
+  "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.": "Vos écrans viennent de changer. Votre PC attend quelques secondes avant de les modifier à nouveau.",
   "{device} is your drawing tablet": "{device} est votre tablette à dessin",
   "{device} is your second screen": "{device} est votre second écran",
   "{device} shows this screen": "{device} affiche cet écran",

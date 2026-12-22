@@ -174,7 +174,7 @@ struct ConnectView: View {
     /// The PC answered; why there is no picture yet.
     private var slowNote: String? {
         if let card = connectionManager.pcGraphicsCard { return card.short }
-        return connectionManager.pictureIsSlow ? L("Windows is taking its time. Your PC is still working on it.") : nil
+        return connectionManager.pictureIsSlow ? L("Your PC is still working on it.") : nil
     }
 
     // MARK: - The PCs

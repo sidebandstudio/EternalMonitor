@@ -1767,6 +1767,9 @@ pub(crate) enum Command {
 pub(crate) struct Worker {
     queue: Mutex<Queue>,
     wake: Condvar,
+    /// The next change waits out [`MIN_TOGGLE_GAP`]: this app takes its
+    /// time, not Windows.
+    waits: std::sync::atomic::AtomicBool,
     /// Held across each Enable. Quitting takes it after setting
     /// [`Queue::quitting`], so no Enable runs or starts once it has.
     enable: Mutex<()>,
@@ -2705,6 +2708,15 @@ pub(crate) fn settle_again(shared: &SharedControl) {
     }
 }
 
+/// The second screen comes a few seconds later, so that Windows doesn't add
+/// and remove it in quick succession.
+pub(crate) fn waits_on_purpose(shared: &SharedControl) -> bool {
+    shared
+        .vdd_worker
+        .waits
+        .load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// What [`settle_again`] asked for is still to come. Once it isn't, the
 /// second screen stands as it will: Windows may have refused the change.
 pub(crate) fn settling(shared: &SharedControl) -> bool {
@@ -3204,13 +3216,19 @@ fn wait_for_toggle_gap(
          remove it in quick succession"
     );
     let until = driver.now() + delay;
-    while driver.now() < until {
-        if !go_on() {
-            return false;
-        }
+    let waits = |on| {
+        let few_seconds = delay <= MIN_TOGGLE_GAP;
+        let waits = &shared.vdd_worker.waits;
+        waits.store(on && few_seconds, std::sync::atomic::Ordering::SeqCst);
+    };
+    waits(true);
+    let mut goes_on = go_on();
+    while goes_on && driver.now() < until {
         driver.sleep(until.saturating_duration_since(driver.now()).min(WAIT_STEP));
+        goes_on = go_on();
     }
-    go_on()
+    waits(false);
+    goes_on
 }
 
 #[cfg(windows)]
@@ -4467,7 +4485,15 @@ mod tests {
     #[test]
     fn the_display_is_never_turned_on_within_the_gap_after_it_was_turned_off() {
         let shared = second_screen_selected();
-        let on_sleep = |_| {};
+        // The home page says so for as long as it is this app that waits.
+        let waited = Cell::new(Duration::ZERO);
+        let on_sleep = |now: Duration| {
+            // At the very end it is still about to look at the time.
+            if now != MIN_TOGGLE_GAP {
+                assert_eq!(waits_on_purpose(&shared), now < MIN_TOGGLE_GAP, "{now:?}");
+            }
+            waited.set(now);
+        };
         let driver = FakeDriver::new(secs(3.0), Some(Duration::ZERO), &on_sleep);
         // The grace period ended and the next generation turned it off.
         shared.second_screen.lock().note_toggle(driver.now());
@@ -4476,6 +4502,8 @@ mod tests {
         attach(&shared, &driver, ATTACH_TIMEOUT);
         let toggles = driver.toggles.borrow().clone();
         assert_eq!(toggles, vec![(MIN_TOGGLE_GAP + secs(3.0), true)]);
+        assert!(waited.get() > secs(9.0));
+        assert!(!waits_on_purpose(&shared));
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Active);
     }
 

@@ -192,6 +192,7 @@
   "Your iPad is connected.": "iPadは接続中です。",
   "Your iPad shows your main screen until this is fixed.": "解決するまで、iPadにはメインの画面が表示されます。",
   "Your screen may blink once. That's normal.": "画面が一度点滅することがありますが、正常です。",
+  "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.": "画面の構成が変わったばかりです。PCは数秒待ってから、もう一度変更します。",
   "{device} is your drawing tablet": "{device}はペンタブレットです",
   "{device} is your second screen": "{device}はセカンドスクリーンです",
   "{device} shows this screen": "{device}にこの画面を表示中",

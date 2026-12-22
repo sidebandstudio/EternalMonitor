@@ -56,6 +56,8 @@ pub(super) struct Home {
     cable_since: Option<f64>,
     /// The first picture, or a second screen, has been on its way since.
     starting_since: Option<f64>,
+    /// When this app last waited for that by itself.
+    waited: Option<f64>,
     /// "What happened" about the second screen is open.
     explain: bool,
     /// Windows refused to open the app when it starts.
@@ -74,15 +76,25 @@ struct Live {
     seen: f64,
 }
 
+/// How a start gets on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Usual,
+    /// This app leaves Windows a few seconds between two changes; `true`
+    /// once the start takes long.
+    Waits(bool),
+    /// Windows takes long.
+    Slow,
+}
+
 /// Where a connection stands.
 #[derive(Debug, PartialEq, Eq)]
 enum Stage {
     Waiting,
     /// This device asked to connect without the code.
     Pairing(String),
-    /// Connected, without a picture or its second screen yet; `true` once
-    /// that takes long.
-    Starting(bool),
+    /// Connected, without a picture or its second screen yet.
+    Starting(Pace),
     Live,
 }
 
@@ -94,6 +106,8 @@ struct Connected<'a> {
     /// What the chosen mode needs is there: a second screen once Windows has
     /// it, or has failed to add it.
     ready: bool,
+    /// The second screen waits on purpose.
+    waits: bool,
 }
 
 impl Home {
@@ -102,6 +116,7 @@ impl Home {
             info,
             picture,
             ready,
+            waits,
         }) = ipad
         else {
             self.starting_since = None;
@@ -131,9 +146,16 @@ impl Home {
                 Some(_) => now,
                 None => now - info.connected_at.elapsed().as_secs_f64(),
             });
-            return Stage::Starting(now - since >= LATE);
+            let late = now - since >= LATE;
+            if waits {
+                self.waited = Some(now);
+                return Stage::Starting(Pace::Waits(late));
+            }
+            let slow = late && self.waited.is_none_or(|waited| now - waited >= LATE);
+            return Stage::Starting(if slow { Pace::Slow } else { Pace::Usual });
         }
         self.starting_since = None;
+        self.waited = None;
         self.live
             .get_or_insert(Live {
                 ipad: info.device_id,
@@ -214,7 +236,7 @@ impl AnalyzerApp {
             match &stage {
                 Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
                 Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
-                Stage::Starting(late) => self.starting(ui, *late),
+                Stage::Starting(pace) => self.starting(ui, *pace),
                 Stage::Live => {
                     if let Some(info) = &client.info {
                         self.live(ui, snap, client, info, now);
@@ -255,6 +277,8 @@ impl AnalyzerApp {
                 info,
                 picture,
                 ready,
+                waits: self.screen_mode() == ScreenMode::Second
+                    && crate::capture::second_screen::waits_on_purpose(&self.control.shared),
             }),
             asking.as_deref(),
             now,
@@ -637,7 +661,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn starting(&mut self, ui: &mut Ui, late: bool) {
+    fn starting(&mut self, ui: &mut Ui, pace: Pace) {
         let mode = self.screen_mode();
         let doing = match mode {
             ScreenMode::Second => tr("Adding your second screen"),
@@ -654,15 +678,20 @@ impl AnalyzerApp {
         });
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            let body = match (late, mode) {
-                (true, _) => {
+            let body = match (pace, mode) {
+                (Pace::Waits(_), _) => tr(
+                    "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.",
+                ),
+                (Pace::Slow, _) => {
                     tr("Windows is taking its time. Nothing is wrong yet, this keeps trying.")
                 }
-                (false, ScreenMode::Second) => tr("Your screen may blink once. That's normal."),
-                (false, _) => tr("This takes a moment."),
+                (Pace::Usual, ScreenMode::Second) => {
+                    tr("Your screen may blink once. That's normal.")
+                }
+                (Pace::Usual, _) => tr("This takes a moment."),
             };
             widgets::wrapped(ui, body, muted);
-            if late {
+            if matches!(pace, Pace::Waits(true) | Pace::Slow) {
                 ui.add_space(14.0);
                 if widgets::button(ui, Tone::Secondary, None, tr("Cancel")).clicked() {
                     self.control.shared.disconnect_ipad();
@@ -1342,6 +1371,7 @@ mod tests {
             info,
             picture,
             ready,
+            waits: false,
         };
         // Asking for the code no longer matters once it is in.
         home.stage(Some(ipad), Some("Test iPad"), now)
@@ -1358,7 +1388,7 @@ mod tests {
         );
         assert_eq!(
             stage(&mut home, &info, false, true, 2.0),
-            Stage::Starting(false)
+            Stage::Starting(Pace::Usual)
         );
         assert_eq!(stage(&mut home, &info, true, true, 3.0), Stage::Live);
         // Another size restarts the stream and its count of pictures.
@@ -1370,7 +1400,7 @@ mod tests {
         };
         assert_eq!(
             stage(&mut home, &slow, false, true, 5.0),
-            Stage::Starting(true)
+            Stage::Starting(Pace::Slow)
         );
     }
 
@@ -1381,14 +1411,37 @@ mod tests {
         let mut home = Home::default();
         let info = ipad(7);
         let mut at = |ready, now| stage(&mut home, &info, true, ready, now);
-        assert_eq!(at(false, 1.0), Stage::Starting(false));
+        assert_eq!(at(false, 1.0), Stage::Starting(Pace::Usual));
         assert_eq!(at(true, 2.0), Stage::Live);
         // It takes its time from the click, however long the iPad is in.
-        assert_eq!(at(false, 100.0), Stage::Starting(false));
-        assert_eq!(at(false, 103.0), Stage::Starting(false));
-        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(true));
+        assert_eq!(at(false, 100.0), Stage::Starting(Pace::Usual));
+        assert_eq!(at(false, 103.0), Stage::Starting(Pace::Usual));
+        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(Pace::Slow));
         assert_eq!(at(true, 107.0), Stage::Live);
-        assert_eq!(at(false, 200.0), Stage::Starting(false));
+        assert_eq!(at(false, 200.0), Stage::Starting(Pace::Usual));
+    }
+
+    /// While this app waits between two changes that is what the page says,
+    /// with Cancel once it takes long. Windows' own time counts from then.
+    #[test]
+    fn windows_is_slow_only_once_this_app_no_longer_waits() {
+        let mut home = Home::default();
+        let info = ipad(7);
+        assert_eq!(stage(&mut home, &info, true, true, 1.0), Stage::Live);
+        let mut at = |waits, now| {
+            let ipad = Connected {
+                info: &info,
+                picture: true,
+                ready: false,
+                waits,
+            };
+            home.stage(Some(ipad), None, now)
+        };
+        assert_eq!(at(true, 2.0), Stage::Starting(Pace::Waits(false)));
+        assert_eq!(at(true, 2.0 + LATE), Stage::Starting(Pace::Waits(true)));
+        assert_eq!(at(true, 11.0), Stage::Starting(Pace::Waits(true)));
+        assert_eq!(at(false, 11.5), Stage::Starting(Pace::Usual));
+        assert_eq!(at(false, 11.0 + LATE), Stage::Starting(Pace::Slow));
     }
 
     /// The cable takes over with a connection of its own, and Wi-Fi that
@@ -1402,7 +1455,7 @@ mod tests {
         let back = ipad(7);
         assert_eq!(
             stage(&mut home, &back, false, true, 12.0),
-            Stage::Starting(false)
+            Stage::Starting(Pace::Usual)
         );
         assert_eq!(stage(&mut home, &back, true, true, 13.0), Stage::Live);
         assert_eq!(home.live_for(13.0), 3.0);
