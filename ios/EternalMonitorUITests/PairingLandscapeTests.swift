@@ -34,6 +34,35 @@ final class PairingLandscapeTests: UITestCase {
         }
     }
 
+    /// The number pad has no Go key, so Connect itself has to stay in sight.
+    func testTheAddressScreensConnectStaysAboveTheKeyboard() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
+        for language in ["en", "de", "ru", "ar"] {
+            rotate(.portrait)
+            let app = XCUIApplication()
+            app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES", "-appLanguage", language]
+            app.launchEnvironment["EM_UI_PREVIEW"] = "address"
+            launchCleanly(app)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+                rotate(orientation)
+                assertTurned(app, to: orientation)
+                for field in ["connect.host", "connect.port"] {
+                    app.textFields[field].tap()
+                    let clear = NSPredicate { _, _ in
+                        let keyboard = app.keyboards.firstMatch.frame
+                        return !keyboard.isEmpty && [app.textFields[field], app.buttons["connect.button"]].allSatisfy {
+                            $0.frame.minY >= 0 && $0.frame.maxY <= keyboard.minY
+                        }
+                    }
+                    let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 8)
+                    XCTAssertEqual(result, .completed, "\(language) \(field) \(orientation.rawValue): the keyboard covers something")
+                }
+            }
+            app.terminate()
+        }
+    }
+
     /// Every key and digit is inside the window and none covers another.
     private func assertOnScreen(_ app: XCUIApplication, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch.frame

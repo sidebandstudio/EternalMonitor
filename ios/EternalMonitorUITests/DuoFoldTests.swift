@@ -176,7 +176,8 @@ final class DuoFoldTests: UITestCase {
 
     private func launchPreview(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0"]
+        app.launchArguments = ["-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-allowUSB", "NO",
+                               "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0"]
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         launchCleanly(app)
         return app
