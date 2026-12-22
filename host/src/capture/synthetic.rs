@@ -23,7 +23,7 @@ use tracing::info;
 use super::pointer::{convert_shape, PointerImage, Position, SHAPE_COLOR};
 use super::{frame_budget_for, heartbeat, keepalive_due, FrameSlot, RawFrame, IDLE_KEEPALIVE};
 use crate::control::SharedControl;
-use crate::stats::PIPELINE_STATS;
+use crate::supervisor::Publisher;
 
 const DEFAULT_WIDTH: u32 = 1280;
 const DEFAULT_HEIGHT: u32 = 720;
@@ -76,8 +76,9 @@ pub fn run_capture_loop(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // End-to-end tests with a fake virtual display: mirror or capture the
     // second screen as DXGI capture would, and prove it with the first frame.
+    let publisher = Publisher::new(&shared, generation);
     #[cfg(debug_assertions)]
-    let Some(mut proving) = super::second_screen::fake::capture_second_screen(&shared, generation) else {
+    let Some(mut proving) = super::second_screen::fake::capture_second_screen(publisher) else {
         return Ok(());
     };
     #[cfg(debug_assertions)]
@@ -96,12 +97,17 @@ pub fn run_capture_loop(
     let mut resumed = false;
 
     info!(width, height, "Synthetic capture source active");
-    *shared.capture_geometry.lock() = Some(crate::input::CaptureGeometry {
-        left: 0,
-        top: 0,
-        width,
-        height,
-    });
+    {
+        let mut geometry = shared.capture_geometry.lock();
+        publisher.publish(|_| {
+            *geometry = Some(crate::input::CaptureGeometry {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            });
+        });
+    }
 
     // Absolute deadlines preserve the requested source rate. The macOS timer
     // avoids normal sleep coalescing without burning an entire CPU core.
@@ -109,7 +115,7 @@ pub fn run_capture_loop(
     let mut next_deadline = Instant::now();
     let mut pointer = std::env::var("ETERNAL_SYNTH_POINTER")
         .is_ok_and(|v| v.trim() == "1")
-        .then(|| PointerScene::new(&shared, width, height));
+        .then(|| PointerScene::new(publisher, width, height));
     // `ETERNAL_SYNTH_STILL=1`: the first picture, then only what DXGI sends
     // for a desktop that never changes.
     let mut still: Option<Arc<Vec<u8>>> = None;
@@ -133,7 +139,7 @@ pub fn run_capture_loop(
         let mut cached = false;
         let data = if let Some(scene) = pointer.as_mut() {
             cached = shared.client_draws_pointer();
-            scene.tick(&shared, &mut buffers, frame_start, frame_number)
+            scene.tick(publisher, &mut buffers, frame_start, frame_number)
         } else {
             let data = match still.as_ref() {
                 Some(picture)
@@ -162,8 +168,9 @@ pub fn run_capture_loop(
         };
 
         if let Some(data) = data {
-            PIPELINE_STATS.lock().record_capture(width, height);
-            heartbeat(&shared.hb_capture_frame_ms);
+            if !super::note_frame(publisher, (width, height)) {
+                continue;
+            }
 
             slot.publish(RawFrame {
                 frame_number: *frame_number,
@@ -174,7 +181,7 @@ pub fn run_capture_loop(
                 cached,
             });
             if !std::mem::replace(&mut resumed, true) {
-                super::recovery::note_capture_resumed(&shared);
+                super::recovery::note_capture_resumed(publisher);
             }
             #[cfg(debug_assertions)]
             if std::mem::take(&mut proving) {
@@ -209,11 +216,11 @@ struct PointerScene {
 }
 
 impl PointerScene {
-    fn new(shared: &SharedControl, width: u32, height: u32) -> Self {
+    fn new(publisher: Publisher, width: u32, height: u32) -> Self {
         let mut picture = super::frame_buffer((width * 4) as usize * height as usize);
         render_synthetic_frame(&mut picture, width, height, 0);
         let image = arrow();
-        shared.pointer.set_shape(image.clone());
+        publisher.shared.pointer.set_shape(publisher, image.clone());
         info!(width, height, "Synthetic pointer over a still picture");
         Self {
             width,
@@ -227,19 +234,21 @@ impl PointerScene {
 
     fn tick(
         &mut self,
-        shared: &SharedControl,
+        publisher: Publisher,
         buffers: &mut [Arc<Vec<u8>>; 3],
         now: Instant,
         frame_number: &mut u64,
     ) -> Option<Arc<Vec<u8>>> {
+        let shared = publisher.shared;
         self.step = self.step.wrapping_add(1);
         let (x, y) = pointer_path(self.step, self.width, self.height);
-        shared.pointer.set_position(Position {
+        let position = Position {
             visible: true,
             x,
             y,
             host_time_us: crate::clock::host_now_us(),
-        });
+        };
+        shared.pointer.set_position(publisher, position);
         let draws = shared.client_draws_pointer();
         let due = !draws
             || self

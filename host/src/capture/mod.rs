@@ -17,6 +17,7 @@ use tracing::{error, info};
 use crate::control::SharedControl;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::control::{CaptureTarget, VddStatus};
+use crate::supervisor::Publisher;
 #[cfg(windows)]
 use crate::vdd_device::DeviceState;
 
@@ -960,14 +961,27 @@ pub struct VddLive {
     pub size: Option<(u32, u32)>,
 }
 
+/// A frame of `size` goes to the encoder. False once the pipeline is over:
+/// reading it back can wait on the driver until then, and its size is not
+/// the next stream's.
+fn note_frame(publisher: Publisher, (width, height): (u32, u32)) -> bool {
+    let noted = publisher.publish(|stats| {
+        stats.record_capture(width, height);
+        heartbeat(&publisher.shared.hb_capture_frame_ms);
+    });
+    noted.is_some()
+}
+
 /// The second screen `display` is at `size`, as capture saw it when its
 /// duplication started or after a resize: the size the app shows. A size
 /// changed in Windows' display settings is left as it is and not saved;
 /// the next settle uses the choice saved in the app.
 #[cfg(any(windows, test))]
-fn note_vdd_size(shared: &SharedControl, display: &str, size: (u32, u32)) {
+fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
+    let shared = publisher.shared;
     if shared.vdd_output.lock().as_deref() == Some(display) {
-        shared.vdd_live.lock().size = Some(size);
+        let mut live = shared.vdd_live.lock();
+        publisher.publish(|_| live.size = Some(size));
     }
 }
 
@@ -1231,10 +1245,10 @@ pub(crate) fn client_connected(shared: &SharedControl) -> bool {
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn reconcile_virtual_display(
     target: &CaptureTarget,
-    shared: &SharedControl,
-    generation: u64,
+    publisher: Publisher,
 ) -> Option<CaptureTarget> {
-    if !capture_is_current(shared, generation) {
+    let shared = publisher.shared;
+    if !capture_is_current(shared, publisher.generation) {
         return None;
     }
     match target {
@@ -1262,7 +1276,7 @@ pub(crate) fn reconcile_virtual_display(
             // managed monitor, and the stream moves onto it this way once it
             // attaches. Reuse that output rather than turning it on again.
             let attached = second_screen::reusable_output(shared).and_then(|name| {
-                listing::outputs(shared)
+                listing::outputs_for(publisher)
                     .into_iter()
                     .find(|output| !output.is_primary && output.device_name == name)
             });
@@ -1272,15 +1286,8 @@ pub(crate) fn reconcile_virtual_display(
                     && (connected || shared.second_screen.lock().keep_without_viewer())
                 {
                     let proof_output = (output.adapter_id, output.device_name.clone());
-                    second_screen::start_proving_on(
-                        shared,
-                        generation,
-                        Instant::now(),
-                        Some(proof_output),
-                    );
-                    // Kept from before: the connected iPad's modes and
-                    // choice are checked against it (see `reuse_vdd`).
-                    second_screen::note_kept_met(shared);
+                    // Listing the outputs can outlast this pipeline.
+                    second_screen::start_proving_kept(publisher, proof_output)?;
                     return Some(CaptureTarget::Output(output.device_name));
                 }
             }
@@ -1288,9 +1295,11 @@ pub(crate) fn reconcile_virtual_display(
             // A viewer that arrived meanwhile may already have claimed it.
             {
                 let mut status = shared.vdd_status.lock();
-                if *status != VddStatus::Attaching {
-                    *status = VddStatus::WaitingForClient;
-                }
+                publisher.publish(|_| {
+                    if *status != VddStatus::Attaching {
+                        *status = VddStatus::WaitingForClient;
+                    }
+                })?;
             }
             if !connected {
                 info!(
@@ -1305,7 +1314,10 @@ pub(crate) fn reconcile_virtual_display(
         }
         other => {
             // Any non-virtual target: ensure the virtual display is off.
-            *shared.vdd_status.lock() = VddStatus::Inactive;
+            {
+                let mut status = shared.vdd_status.lock();
+                publisher.publish(|_| *status = VddStatus::Inactive)?;
+            }
             second_screen::request_release(shared);
             Some(other.clone())
         }
@@ -1504,7 +1516,7 @@ pub fn run_capture_stage(
     }
     let guard = CloseOnExit(slot.handle());
     let result = recovery::run_until_unblocked(
-        &shared,
+        Publisher::new(&shared, generation),
         |frame_number| {
             hold_for_tablet(&shared, generation);
             let result = run_platform_loop(&guard.0, shared.clone(), generation, frame_number);
@@ -1631,9 +1643,8 @@ fn wait_while_blocked_on(
         }
         if at >= next_look {
             next_look = at + DISPLAY_LOOK;
-            if *shared.capture_block.lock() == Some(recovery::CaptureBlock::NoDisplay)
-                && display_back()
-            {
+            let block = *shared.capture_block.lock();
+            if block == Some(recovery::CaptureBlock::NoDisplay) && display_back() {
                 return true;
             }
         }
@@ -1716,7 +1727,26 @@ mod tests {
 
     use parking_lot::Mutex;
 
-    use crate::control::SharedControl;
+    use crate::control::{CaptureTarget, SharedControl};
+    use crate::stats::PipelineStats;
+    use crate::supervisor::Publisher;
+
+    /// [`super::reconcile_virtual_display`] as the running pipeline
+    /// `generation` calls it.
+    pub(crate) fn reconcile_virtual_display(
+        target: &CaptureTarget,
+        shared: &SharedControl,
+        generation: u64,
+    ) -> Option<CaptureTarget> {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        let publisher = Publisher {
+            shared,
+            generation,
+            stats: &Mutex::new(stats),
+        };
+        super::reconcile_virtual_display(target, publisher)
+    }
 
     /// Log lines `run` writes on this thread.
     fn logged(run: impl FnOnce()) -> String {
@@ -2240,12 +2270,13 @@ mod tests {
     fn the_app_shows_the_size_duplication_starts_at() {
         let shared = streaming_second_screen();
         shared.vdd_live.lock().size = Some((2266, 1488));
-        super::note_vdd_size(&shared, "virtual", (1510, 992));
+        let live = Publisher::live(&shared);
+        super::note_vdd_size(live, "virtual", (1510, 992));
         assert_eq!(
             super::vdd_resolution_menu(&shared).unwrap().current,
             (1510, 992)
         );
-        super::note_vdd_size(&shared, "other", (800, 600));
+        super::note_vdd_size(live, "other", (800, 600));
         assert_eq!(
             super::vdd_resolution_menu(&shared).unwrap().current,
             (1510, 992)
@@ -2531,7 +2562,6 @@ mod tests {
     }
 
     use super::*;
-    use crate::control::CaptureTarget;
     use std::cell::Cell;
 
     /// The LUIDs of the hybrid laptop of the 0.3.4 beta report.
@@ -3026,6 +3056,27 @@ mod tests {
         ));
         assert_eq!(elapsed.get(), Duration::from_millis(600));
         assert_eq!(looks.get(), 0);
+    }
+
+    /// Reading a frame back can hang in the driver past Stop or a restart.
+    /// The next stream shows its own frame rate and size, and its watchdog
+    /// hears only its own frames.
+    #[test]
+    fn a_retired_captures_late_frame_is_not_counted_for_the_live_stream() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let shared = SharedControl::new(0, 1);
+        let live = Publisher::live(&shared);
+        assert!(note_frame(live, (1920, 1080)));
+        shared.hb_capture_frame_ms.store(7, Relaxed);
+        assert!(!note_frame(live.replaced(), (1080, 1920)));
+        {
+            let stats = live.stats.lock();
+            assert_eq!(stats.capture_frame_count, 1);
+            assert_eq!(stats.capture_resolution, (1920, 1080));
+        }
+        assert_eq!(shared.hb_capture_frame_ms.load(Relaxed), 7);
+        assert!(note_frame(live, (1920, 1080)));
+        assert_ne!(shared.hb_capture_frame_ms.load(Relaxed), 7);
     }
 
     #[test]
