@@ -1,0 +1,55 @@
+import XCTest
+@testable import EternalMonitor
+
+/// How many pictures a second this iPad asks the PC for.
+@MainActor
+final class FrameRateTests: XCTestCase {
+    override func setUp() async throws {
+        let saved = ["targetFPS", "allowUSB", "drawingMode"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        UserDefaults.standard.set(false, forKey: "drawingMode")
+        UserDefaults.standard.removeObject(forKey: "targetFPS")
+        addTeardownBlock { @MainActor in
+            for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) }
+        }
+    }
+
+    /// Someone who never chose gets Automatic, and a number that was chosen
+    /// before there was one stays.
+    func testAutomaticIsTheDefaultAndAChosenNumberStays() {
+        XCTAssertEqual(AppSettings().targetFPS, FrameRate.automatic)
+        for fps in [30, 60, 120] {
+            UserDefaults.standard.set(fps, forKey: "targetFPS")
+            XCTAssertEqual(AppSettings().targetFPS, fps)
+        }
+        UserDefaults.standard.set(45, forKey: "targetFPS")
+        XCTAssertEqual(AppSettings().targetFPS, FrameRate.automatic)
+        AppSettings().targetFPS = 30
+        AppSettings().targetFPS = FrameRate.automatic
+        XCTAssertEqual(AppSettings().targetFPS, FrameRate.automatic)
+    }
+
+    /// Automatic asks for what the screen can do, never more. The PC sends
+    /// the lower of that and its own setting.
+    func testAutomaticAsksForWhatTheScreenCanDo() {
+        let plain = DrawingProfile(enabled: false, isUSB: false)
+        XCTAssertEqual(plain.preferredFPS(FrameRate.automatic, maximum: 120), 120)
+        XCTAssertEqual(plain.preferredFPS(FrameRate.automatic, maximum: 60), 60)
+        XCTAssertEqual(plain.preferredFPS(60, maximum: 120), 60)
+        XCTAssertEqual(DrawingProfile(enabled: true, isUSB: true).preferredFPS(FrameRate.automatic, maximum: 120), 120)
+    }
+
+    /// What the PC hears when the iPad connects.
+    func testThePCHearsTheChoice() async throws {
+        for (choice, expected) in [(nil, UIScreen.main.maximumFramesPerSecond), (30, 30)] as [(Int?, Int)] {
+            UserDefaults.standard.set(choice, forKey: "targetFPS")
+            let host = FakeUDPHost()
+            let manager = ConnectionManager()
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession() }.value
+            XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+            XCTAssertEqual(host.lastHello.map { Int($0.preferredFPS) }, expected)
+            manager.cancel()
+        }
+    }
+}

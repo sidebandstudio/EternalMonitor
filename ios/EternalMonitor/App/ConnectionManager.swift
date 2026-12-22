@@ -3220,6 +3220,14 @@ struct FPSCounter {
 
 // MARK: - Settings
 
+/// How many pictures a second this iPad asks for. The PC sends the lower of
+/// this and its own setting.
+enum FrameRate {
+    /// Up to what the screen can do, so the PC decides.
+    static let automatic = 0
+    static let choices = [30, 60, 120]
+}
+
 final class AppSettings: ObservableObject {
     @Published var playPCaudio: Bool {
         didSet { UserDefaults.standard.set(playPCaudio, forKey: "playPCaudio") }
@@ -3251,6 +3259,7 @@ final class AppSettings: ObservableObject {
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
+    /// One of `FrameRate.choices`, or automatic (default).
     @Published var targetFPS: Int {
         didSet { UserDefaults.standard.set(targetFPS, forKey: "targetFPS") }
     }
@@ -3372,6 +3381,6 @@ private extension UserDefaults {
 
     func frameRatePreference() -> Int {
         let fps = integer(forKey: "targetFPS")
-        return [30, 60, 120].contains(fps) ? fps : 60
+        return FrameRate.choices.contains(fps) ? fps : FrameRate.automatic
     }
 }
