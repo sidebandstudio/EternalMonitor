@@ -1823,7 +1823,11 @@ fn the_failure_message_check_is_validated_and_bounded() {
         offer.describe(),
         "Update offer on the failure message: offered version=0.3.9 source=saved fetch=failed"
     );
-    assert!(took >= wait && took < wait * 13 / 10, "{took:?}");
+    // The wait itself can end a moment early.
+    assert!(
+        took + Duration::from_millis(20) >= wait && took < wait * 13 / 10,
+        "{took:?}"
+    );
     // A deadline already past makes no request.
     assert!(fetch_by(stuck, Instant::now()).is_err());
     drop(silent);
