@@ -194,6 +194,8 @@ final class SettingsTests: UITestCase {
         XCTAssertEqual(app.inputs, before)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+        // The iPhone Duo's simulator passes on no hardware keys.
+        if EMHingeAvailable() { return }
         app.typeKey(.leftArrow, modifierFlags: [])
         let sent = NSPredicate { _, _ in app.inputs ?? 0 > before ?? 0 }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,

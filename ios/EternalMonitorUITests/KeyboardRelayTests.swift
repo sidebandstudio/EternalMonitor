@@ -74,6 +74,8 @@ final class KeyboardRelayTests: UITestCase {
         // The picture has them again after that.
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+        // The iPhone Duo's simulator passes on no hardware keys.
+        if EMHingeAvailable() { return }
         app.typeKey(.leftArrow, modifierFlags: [])
         let relayed = NSPredicate { _, _ in
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }

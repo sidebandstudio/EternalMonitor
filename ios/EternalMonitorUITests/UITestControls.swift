@@ -65,8 +65,7 @@ extension XCUIApplication {
     var inputs: Int? { probe("inputs") }
 
     /// Types on the hardware keyboard. The iPhone Duo's simulator passes on
-    /// arrows and Space but no letters, so there the text goes in as from the
-    /// screen.
+    /// none of its keys, so there the text goes in as from the screen.
     func typeKeys(_ keys: String, into field: XCUIElement) {
         if EMHingeAvailable() { return field.typeText(keys) }
         for key in keys { typeKey(String(key), modifierFlags: []) }

@@ -230,7 +230,8 @@ final class ControlPanelTests: UITestCase {
     }
 
     /// A hardware keyboard goes through the panel.
-    func testTheKeyboardWorksThePanel() {
+    func testTheKeyboardWorksThePanel() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second")
         app.openControls()
         let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow, left = XCUIKeyboardKey.leftArrow
