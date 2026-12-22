@@ -39,8 +39,8 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SA
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput1,
     IDXGIOutputDuplication, IDXGIResource, DXGI_ADAPTER_DESC1, DXGI_ERROR_ACCESS_LOST,
-    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-    DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_DESC,
+    DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
 };
 
 /// Parse a null-terminated UTF-16 fixed array (DXGI `DeviceName` / `Description`) to a String.
@@ -341,6 +341,7 @@ fn run_active_capture_loop(
         width = frame_width,
         height = frame_height,
         ?rotation,
+        refresh_hz = note_screen_rate(publisher, &dupl_desc),
         "Desktop duplication dimensions"
     );
     if second_screen {
@@ -1091,6 +1092,7 @@ fn run_active_capture_loop(
                 // otherwise CopyResource silently no-ops on a size mismatch and the iPad freezes.
                 let new_desc = unsafe { duplication.as_ref().expect("re-created above").GetDesc() };
                 let (new_w, new_h) = (new_desc.ModeDesc.Width, new_desc.ModeDesc.Height);
+                note_screen_rate(publisher, &new_desc);
                 // Turning the screen in Windows' settings may keep the mode's
                 // size and change only the rotation; the frames change shape.
                 let new_rotation = Rotation::from_dxgi(new_desc.Rotation.0);
@@ -1398,6 +1400,24 @@ fn unavailable_or_error(
         }),
         None => Box::new(error),
     }
+}
+
+/// A refresh rate as Windows gives it, such as 59940/1000, to the nearest
+/// whole number; 0 for none.
+fn whole_hz(numerator: u32, denominator: u32) -> u32 {
+    let half = u64::from(denominator) / 2;
+    (u64::from(numerator) + half)
+        .checked_div(denominator.into())
+        .map_or(0, |hz| hz.min(1000) as u32)
+}
+
+/// How many pictures a second the captured screen shows, 0 if Windows doesn't
+/// say. Smoother doesn't plan for more.
+fn note_screen_rate(publisher: Publisher, duplication: &DXGI_OUTDUPL_DESC) -> u32 {
+    let rate = duplication.ModeDesc.RefreshRate;
+    let hz = whole_hz(rate.Numerator, rate.Denominator);
+    publisher.publish(|_| publisher.shared.picture.lock().screen_shows(hz));
+    hz
 }
 
 /// Build the BGRA staging-texture descriptor for CPU readback at the given dimensions. Factored
@@ -1807,6 +1827,29 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoother_learns_how_many_pictures_the_captured_screen_shows() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
+        let shared = SharedControl::new(0, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let smoother = crate::picture::Picture::Smoother;
+        shared.picture.lock().choose(Some(smoother));
+        for (numerator, denominator, hz, fps) in [
+            (59_940, 1000, 60, 60),
+            (144_000, 1001, 144, 120),
+            (75, 1, 75, 75),
+            (0, 0, 0, 120),
+        ] {
+            let mut duplication = DXGI_OUTDUPL_DESC::default();
+            duplication.ModeDesc.RefreshRate = DXGI_RATIONAL {
+                Numerator: numerator,
+                Denominator: denominator,
+            };
+            let noted = note_screen_rate(Publisher::live(&shared), &duplication);
+            assert_eq!((noted, shared.host_fps()), (hz, fps));
+        }
+    }
 
     /// Native: GDI reads the primary display at its own size, as opaque BGRA
     /// in a capture buffer, and nothing at another size or turned on its

@@ -386,6 +386,18 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
         window.run_steps(4);
         window.get_by_label(says);
     }
+
+    // The monitor gives less than Smoother asks for.
+    let (shared, mut window) = settings(quiet(), OPENS);
+    connect(&shared, 120, 120);
+    shared.picture.lock().screen_shows(60);
+    choose(&mut window, "Smoother");
+    window.get_by_label("Your monitor shows 60 pictures a second, so your iPad can't show more.");
+    assert_eq!(shared.host_fps(), 60);
+    shared.picture.lock().screen_shows(144);
+    window.run_steps(4);
+    window.get_by_label("Steadier movement for video and games.");
+    assert_eq!(shared.host_fps(), 120);
 }
 
 fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {

@@ -1,7 +1,7 @@
 //! Settings > Picture: Automatic, Sharper or Smoother. Each stands for a
 //! frame rate and a quality limit, the same two numbers as under Advanced.
 //! None changes how the bitrate adapts (`transport::abr`), and Sharper and
-//! Smoother give way where a connection would look worse with them than with
+//! Smoother give way where the iPad would look worse with them than with
 //! Automatic, the app's default:
 //!
 //! - Sharper raises only the limit. A stream starts where Automatic's does
@@ -9,11 +9,13 @@
 //!   that fails costs a moment of lost picture and a lower bitrate after it,
 //!   so it is tried once: the limit stays below it until the iPad connects
 //!   again.
-//! - Smoother doubles the frame rate at Automatic's limit. Twice as many
-//!   pictures share what a slow connection carries, and each would be
-//!   blurrier, so once the bitrate falls below that limit the stream goes on
-//!   at Automatic's frame rate until the iPad connects again. Going back and
-//!   forth would open the encoder again each time.
+//! - Smoother doubles the frame rate at Automatic's limit: twice as many
+//!   pictures share the same data, and each is less sharp. That is only worth
+//!   it while they come and the connection carries them. So the stream never
+//!   plans for more than the captured screen shows, and it rests at
+//!   Automatic's frame rate while far fewer come (a film, a slow PC) or the
+//!   connection is too slow. Each rest ends by itself, and lasts longer than
+//!   the one before, because every change opens the encoder again.
 
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,17 @@ const AUTOMATIC_BPS: u32 = 15_000_000;
 /// A step up that fails does so within this time, as the bitrate controller
 /// counts it. A drop later on is a connection that got worse.
 const STEP_HOLDS: Duration = Duration::from_secs(30);
+/// One bad moment lowers the bitrate once. A connection that is too slow
+/// lowers it again within this time, also after it climbed back in between.
+const FALLS_AGAIN: Duration = Duration::from_secs(90);
+/// Pictures further apart than this are a screen that stands still. Those of
+/// a film are closer.
+const STILL: Duration = Duration::from_millis(50);
+/// Movement this long tells how many pictures come.
+const JUDGED_OVER: Duration = Duration::from_secs(3);
+/// The first rest at Automatic's frame rate, and the longest.
+const REST: Duration = Duration::from_secs(60);
+const REST_MOST: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,16 +79,57 @@ impl Picture {
     }
 }
 
-/// The chosen picture and what the connected iPad's connection has shown it
-/// can't carry.
+/// Why the iPad gets Automatic's picture, or close to it, with Sharper or
+/// Smoother chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instead {
+    Connection,
+    /// The captured screen shows only this many pictures a second.
+    Screen(u32),
+    /// Far fewer pictures come than Smoother has room for.
+    FewPictures,
+}
+
+/// Smoother at Automatic's frame rate for a while.
+#[derive(Debug, Default)]
+struct Rest {
+    since: Option<Instant>,
+    lasts: Duration,
+}
+
+impl Rest {
+    fn begin(&mut self, now: Instant) {
+        self.lasts = (self.lasts * 2).clamp(REST, REST_MOST);
+        self.since = Some(now);
+    }
+
+    fn end_if_over(&mut self, now: Instant) {
+        self.since = self
+            .since
+            .filter(|&since| now.saturating_duration_since(since) < self.lasts);
+    }
+}
+
+/// The chosen picture and what the captured screen, this PC and the
+/// connected iPad's connection have shown they can't do.
 #[derive(Debug, Default)]
 pub struct LivePicture {
     chosen: Option<Picture>,
     bitrate_bps: u32,
     /// When the bitrate last rose, and from where.
     rose: Option<(Instant, u32)>,
-    /// The bitrate has been below Automatic's limit in this session.
-    slow: bool,
+    /// When the bitrate last fell below Automatic's limit, or further.
+    fell: Option<Instant>,
+    /// The connection is too slow for Smoother. This rest counts from when
+    /// the bitrate is back at Automatic's limit.
+    slow: Rest,
+    /// Too few pictures come for Smoother.
+    few: Rest,
+    /// The newest picture, and how many came over how much movement.
+    newest: Option<Instant>,
+    came: (u32, Duration),
+    /// How many pictures a second the captured screen shows, 0 if unknown.
+    screen_hz: u32,
     /// The most this session's connection carried, once it failed at more.
     carried_bps: Option<u32>,
 }
@@ -87,15 +141,27 @@ impl LivePicture {
             // The limit's own change moves the bitrate next.
             self.rose = None;
             self.carried_bps = None;
+            self.few = Rest::default();
         }
     }
 
     /// The frame rate the PC offers for `fps`, the one set.
     pub fn fps(&self, fps: u32) -> u32 {
-        if self.chosen == Some(Picture::Smoother) && self.slow {
+        if self.chosen != Some(Picture::Smoother) {
+            fps
+        } else if self.slow.since.is_some() || self.few.since.is_some() {
             fps.min(DEFAULT_TARGET_FPS)
         } else {
-            fps
+            fps.min(self.screen_fps())
+        }
+    }
+
+    /// The most that Smoother makes of the captured screen: never less than
+    /// Automatic. Windows says 119 for some screens with 120.
+    fn screen_fps(&self) -> u32 {
+        match self.screen_hz {
+            0 | 115.. => Picture::Smoother.fps(),
+            hz => hz.max(DEFAULT_TARGET_FPS),
         }
     }
 
@@ -107,21 +173,77 @@ impl LivePicture {
         }
     }
 
-    /// Sharper or Smoother is chosen, and this connection gets Automatic's
-    /// picture instead.
-    pub fn as_automatic(&self) -> bool {
-        match self.chosen {
-            Some(Picture::Sharper) => {
+    /// What keeps the chosen Sharper or Smoother from showing now.
+    pub fn instead(&self) -> Option<Instead> {
+        let slow = match self.chosen? {
+            Picture::Automatic => return None,
+            Picture::Sharper => {
                 self.bitrate_bps < AUTOMATIC_BPS || self.carried_bps == Some(AUTOMATIC_BPS)
             }
-            Some(Picture::Smoother) => self.slow,
-            _ => false,
+            Picture::Smoother if self.screen_fps() < Picture::Smoother.fps() => {
+                return Some(Instead::Screen(self.screen_hz));
+            }
+            Picture::Smoother => self.slow.since.is_some(),
+        };
+        if slow {
+            Some(Instead::Connection)
+        } else {
+            self.few.since.map(|_| Instead::FewPictures)
         }
+    }
+
+    /// Capture started on a screen that shows `hz` pictures a second, 0 if
+    /// Windows doesn't say.
+    pub fn screen_shows(&mut self, hz: u32) {
+        self.screen_hz = hz;
+    }
+
+    /// A new picture, taken `at`, goes to the encoder, which plans for `fps`.
+    pub(crate) fn picture_came(&mut self, at: Instant, fps: u32) {
+        let gap = self
+            .newest
+            .replace(at)
+            .map(|newest| at.saturating_duration_since(newest));
+        if self.chosen != Some(Picture::Smoother) || fps <= DEFAULT_TARGET_FPS {
+            self.came = Default::default();
+            return;
+        }
+        let Some(gap) = gap.filter(|&gap| gap <= STILL) else {
+            return;
+        };
+        self.came.0 += 1;
+        self.came.1 += gap;
+        if self.came.1 >= JUDGED_OVER {
+            let (pictures, moving) = std::mem::take(&mut self.came);
+            if f64::from(pictures) < 0.75 * f64::from(fps) * moving.as_secs_f64() {
+                self.few.begin(at);
+            }
+        }
+    }
+
+    /// The iPad reported, about twice a second: a rest may be over.
+    pub(crate) fn reported(&mut self, now: Instant) {
+        if self.bitrate_bps < AUTOMATIC_BPS {
+            if let Some(since) = self.slow.since.as_mut() {
+                *since = now;
+            }
+        } else {
+            self.slow.end_if_over(now);
+        }
+        self.few.end_if_over(now);
     }
 
     /// The bitrate adapted to `bitrate_bps`.
     pub(crate) fn adapted(&mut self, bitrate_bps: u32, now: Instant) {
-        self.slow |= bitrate_bps < AUTOMATIC_BPS;
+        if bitrate_bps < self.bitrate_bps.min(AUTOMATIC_BPS) {
+            let again = self
+                .fell
+                .replace(now)
+                .is_some_and(|fell| now.saturating_duration_since(fell) < FALLS_AGAIN);
+            if again && self.slow.since.is_none() {
+                self.slow.begin(now);
+            }
+        }
         if bitrate_bps > self.bitrate_bps {
             self.rose = Some((now, self.bitrate_bps));
         } else if let Some((at, from)) = self.rose.take() {
@@ -138,9 +260,16 @@ impl LivePicture {
         self.rose = None;
     }
 
-    /// An iPad connected: its connection is judged from here.
-    pub(crate) fn ipad_connected(&mut self) {
-        self.slow = self.bitrate_bps < AUTOMATIC_BPS;
+    /// An iPad connected: its connection is judged from here. The bitrate
+    /// stays from the one before. Below Automatic's limit, Smoother waits
+    /// only until it is back there.
+    pub(crate) fn ipad_connected(&mut self, now: Instant) {
+        self.slow = Rest {
+            since: (self.bitrate_bps < AUTOMATIC_BPS).then_some(now),
+            lasts: Duration::ZERO,
+        };
+        self.few = Rest::default();
+        self.fell = None;
         self.rose = None;
         self.carried_bps = None;
     }
@@ -181,33 +310,88 @@ mod tests {
         }
     }
 
-    /// Ten minutes over WiFi that carries `capacity_bps`: the bitrate and
-    /// frame rate at each report, twice a second.
+    /// The real bitrate controller and a connection that carries so many
+    /// Mbps, a report every half second.
+    struct Sim {
+        picture: Picture,
+        abr: AbrController,
+        live: LivePicture,
+        report: ReceiverReport,
+        now: Instant,
+        tunnel_drops: u64,
+    }
+
+    impl Sim {
+        fn new(picture: Picture) -> Self {
+            let abr = AbrController::new(picture.limit_bps(), true);
+            let mut live = LivePicture::default();
+            live.choose(Some(picture));
+            live.stream_started(abr.current_bps());
+            Self {
+                picture,
+                abr,
+                live,
+                report: ReceiverReport::default(),
+                now: Instant::now(),
+                tunnel_drops: 0,
+            }
+        }
+
+        fn connect(&mut self, usb: bool) {
+            self.abr.new_session(usb.then_some(self.tunnel_drops));
+            self.live.ipad_connected(self.now);
+            self.report = ReceiverReport::default();
+        }
+
+        /// Bitrate and frame rate at each report. `carries` says how many
+        /// Mbps in each second.
+        fn run(
+            &mut self,
+            seconds: u32,
+            usb: bool,
+            carries: impl Fn(u32) -> u32,
+        ) -> Vec<(u32, u32)> {
+            (1..seconds * 2)
+                .map(|half_second| {
+                    self.now += Duration::from_millis(500);
+                    let sent = self.abr.current_bps() / 20_000;
+                    let arrived = sent.min(carries(half_second / 2) * 50);
+                    self.report.frags_received += arrived;
+                    if usb {
+                        self.tunnel_drops += u64::from(arrived < sent);
+                    } else {
+                        self.report.frags_lost += sent - arrived;
+                    }
+                    self.report.frames_complete += 30;
+                    self.report.highest_seq += 30;
+                    self.live.reported(self.now);
+                    self.abr
+                        .set_ceiling(self.live.limit_bps(self.picture.limit_bps()));
+                    let tunnel = usb.then_some(self.tunnel_drops);
+                    let decision = self.abr.on_report(&self.report, tunnel, 30, self.now);
+                    if decision.changed {
+                        self.live.adapted(decision.target_bps, self.now);
+                    }
+                    (self.abr.current_bps(), self.live.fps(self.picture.fps()))
+                })
+                .collect()
+        }
+    }
+
+    /// Ten minutes over WiFi that carries `capacity_bps`.
     fn stream(picture: Picture, capacity_bps: u32) -> Vec<(u32, u32)> {
-        let start = Instant::now();
-        let mut abr = AbrController::new(picture.limit_bps(), true);
-        let mut live = LivePicture::default();
-        live.choose(Some(picture));
-        live.stream_started(abr.current_bps());
-        live.ipad_connected();
-        let mut report = ReceiverReport::default();
-        (1..1200)
-            .map(|half_second| {
-                let now = start + Duration::from_millis(500 * half_second);
-                let sent = abr.current_bps() / 20_000;
-                let arrived = sent.min(capacity_bps / 20_000);
-                report.frags_received += arrived;
-                report.frags_lost += sent - arrived;
-                report.frames_complete += 30;
-                report.highest_seq += 30;
-                abr.set_ceiling(live.limit_bps(picture.limit_bps()));
-                let decision = abr.on_report(&report, None, 30, now);
-                if decision.changed {
-                    live.adapted(decision.target_bps, now);
-                }
-                (abr.current_bps(), live.fps(picture.fps()))
-            })
-            .collect()
+        let mut sim = Sim::new(picture);
+        sim.connect(false);
+        sim.run(600, false, |_| capacity_bps / 1_000_000)
+    }
+
+    fn changes(rates: &[(u32, u32)]) -> usize {
+        rates.windows(2).filter(|w| w[0].1 != w[1].1).count()
+    }
+
+    /// The seconds of `rates` at 120.
+    fn smooth(rates: &[(u32, u32)]) -> usize {
+        rates.iter().filter(|&&(_, fps)| fps == 120).count() / 2
     }
 
     #[test]
@@ -239,43 +423,166 @@ mod tests {
     }
 
     #[test]
-    fn smoother_gives_way_once_where_pictures_would_get_blurry() {
-        for mbps in [2, 5, 9, 14] {
-            let smoother = stream(Picture::Smoother, mbps * 1_000_000);
-            let automatic = stream(Picture::Automatic, mbps * 1_000_000);
-            for ((bitrate, fps), (same, _)) in smoother.iter().zip(&automatic) {
-                assert_eq!(bitrate, same, "{mbps} Mbps");
-                assert!(*fps == 60 || *bitrate == AUTOMATIC_BPS, "{mbps} Mbps");
-            }
-            // From 120 fps, which the slowest leave at the first report.
-            let rates: Vec<u32> = [120]
-                .into_iter()
-                .chain(smoother.iter().map(|&(_, fps)| fps))
-                .collect();
-            let changes = rates.windows(2).filter(|w| w[0] != w[1]).count();
-            assert_eq!(changes, 1, "{mbps} Mbps");
+    fn smoother_gives_way_on_a_connection_that_stays_too_slow() {
+        for (mbps, within) in [(2, 5), (5, 5), (9, 5), (14, 60)] {
+            let mut sim = Sim::new(Picture::Smoother);
+            sim.connect(false);
+            let hour = sim.run(3600, false, |_| mbps);
+            assert!(smooth(&hour[..120]) <= within, "{mbps} Mbps: {hour:?}");
+            // And comes back for a try that costs little, if at all.
+            assert!(smooth(&hour) <= 90, "{mbps} Mbps: {}", smooth(&hour));
+            assert!(changes(&hour) <= 13, "{mbps} Mbps: {}", changes(&hour));
         }
-        assert!(stream(Picture::Smoother, 40_000_000)
-            .iter()
-            .all(|&(_, fps)| fps == 120));
+        let steady = stream(Picture::Smoother, 40_000_000);
+        assert!(steady.iter().all(|&(_, fps)| fps == 120));
+    }
+
+    #[test]
+    fn smoother_stays_through_one_bad_second_and_is_back_after_a_bad_minute() {
+        let mut sim = Sim::new(Picture::Smoother);
+        sim.connect(false);
+        let hour = sim.run(3600, false, |second| if second == 600 { 5 } else { 100 });
+        assert_eq!(changes(&hour), 0);
+
+        let mut sim = Sim::new(Picture::Smoother);
+        sim.connect(false);
+        let bad = sim.run(60, false, |_| 5);
+        assert_eq!(bad.last().unwrap().1, 60);
+        assert_eq!(sim.live.instead(), Some(Instead::Connection));
+        // Four steps up, then a minute at the full bitrate.
+        let good = sim.run(3600, false, |_| 100);
+        assert_eq!(changes(&good), 1);
+        assert!(smooth(&good) > 3600 - 180, "{}", smooth(&good));
+        assert_eq!(sim.live.instead(), None);
+    }
+
+    #[test]
+    fn smoother_does_not_go_back_and_forth_on_a_connection_that_keeps_dipping() {
+        for every in [30, 60, 120, 300] {
+            let mut sim = Sim::new(Picture::Smoother);
+            sim.connect(false);
+            let hour = sim.run(3600, false, |second| {
+                if second % every >= every - 4 {
+                    5
+                } else {
+                    100
+                }
+            });
+            let changes = changes(&hour);
+            assert!(changes <= 13, "every {every} s: {changes}");
+        }
     }
 
     #[test]
     fn the_next_ipad_starts_over() {
-        let now = Instant::now();
+        // Weak Wi-Fi, then a cable: the bitrate climbs from where it was, and
+        // 120 comes with the last step.
+        let mut sim = Sim::new(Picture::Smoother);
+        sim.connect(false);
+        let weak = sim.run(600, false, |_| 5);
+        assert_eq!(weak.last(), Some(&(4_000_000, 60)));
+        sim.connect(true);
+        let cable = sim.run(600, true, |_| 300);
+        assert_eq!(changes(&cable), 1);
+        let full = cable
+            .iter()
+            .position(|&(bitrate, _)| bitrate == AUTOMATIC_BPS);
+        let smooth = cable.iter().position(|&(_, fps)| fps == 120);
+        assert_eq!(smooth, full.map(|at| at + 1), "with the next report");
+        // Sharper forgets what the last connection carried.
+        let mut sim = Sim::new(Picture::Sharper);
+        sim.connect(false);
+        sim.run(120, false, |_| 22);
+        assert_eq!(sim.live.limit_bps(30_000_000), 20_000_000);
+        sim.connect(false);
+        assert_eq!(sim.live.limit_bps(30_000_000), 30_000_000);
+    }
+
+    #[test]
+    fn a_dip_long_ago_does_not_keep_smoother_from_starting() {
+        let mut sim = Sim::new(Picture::Automatic);
+        sim.connect(false);
+        sim.run(60, false, |_| 5);
+        sim.run(600, false, |_| 100);
+        sim.live.choose(Some(Picture::Smoother));
+        assert_eq!(sim.live.fps(120), 120);
+    }
+
+    #[test]
+    fn smoother_makes_no_more_pictures_than_the_screen_shows() {
         let mut live = LivePicture::default();
         live.choose(Some(Picture::Smoother));
         live.stream_started(AUTOMATIC_BPS);
-        live.adapted(12_000_000, now);
-        live.adapted(AUTOMATIC_BPS, now + Duration::from_secs(20));
-        assert_eq!(live.fps(120), 60);
-        assert!(live.as_automatic());
-        live.ipad_connected();
+        for (hz, fps) in [
+            (0, 120),
+            (60, 60),
+            (30, 60),
+            (75, 75),
+            (119, 120),
+            (144, 120),
+        ] {
+            live.screen_shows(hz);
+            assert_eq!(live.fps(120), fps, "{hz} Hz");
+            let instead = (fps < 120).then_some(Instead::Screen(hz));
+            assert_eq!(live.instead(), instead, "{hz} Hz");
+        }
+        // Set by hand, 120 stays.
+        live.screen_shows(60);
+        live.choose(None);
         assert_eq!(live.fps(120), 120);
-        // The bitrate stays between sessions: still slow.
-        live.adapted(12_000_000, now + Duration::from_secs(60));
-        live.ipad_connected();
-        assert_eq!(live.fps(120), 60);
+    }
+
+    /// Pictures `per_second` for `seconds`, as the encoder takes them: no
+    /// more than the frame rate offered.
+    fn pictures(live: &mut LivePicture, now: &mut Instant, per_second: u32, seconds: u32) -> u32 {
+        let end = *now + Duration::from_secs(seconds.into());
+        let mut changes = 0;
+        while *now < end {
+            let fps = live.fps(120);
+            *now += Duration::from_secs(1) / per_second.min(fps);
+            live.picture_came(*now, fps);
+            live.reported(*now);
+            changes += u32::from(live.fps(120) != fps);
+        }
+        changes
+    }
+
+    #[test]
+    fn smoother_rests_while_far_fewer_pictures_come() {
+        for (per_second, rests) in [(120, false), (100, false), (60, true), (24, true)] {
+            let (mut live, mut now) = (LivePicture::default(), Instant::now());
+            live.choose(Some(Picture::Smoother));
+            live.stream_started(AUTOMATIC_BPS);
+            pictures(&mut live, &mut now, per_second, 5);
+            let instead = rests.then_some(Instead::FewPictures);
+            assert_eq!(live.instead(), instead, "{per_second} pictures a second");
+            assert_eq!(live.fps(120), if rests { 60 } else { 120 });
+        }
+    }
+
+    #[test]
+    fn smoother_tries_again_after_a_film_and_less_often_during_a_long_one() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        live.choose(Some(Picture::Smoother));
+        live.stream_started(AUTOMATIC_BPS);
+        let changes = pictures(&mut live, &mut now, 24, 2 * 3600);
+        assert!(changes < 30, "{changes}");
+        pictures(&mut live, &mut now, 120, REST_MOST.as_secs() as u32 + 1);
+        assert_eq!(live.fps(120), 120);
+        assert_eq!(pictures(&mut live, &mut now, 120, 600), 0);
+    }
+
+    #[test]
+    fn a_screen_that_stands_still_is_not_a_slow_one() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        live.choose(Some(Picture::Smoother));
+        live.stream_started(AUTOMATIC_BPS);
+        // Typing and a blinking cursor, with a scroll now and then.
+        for _ in 0..200 {
+            assert_eq!(pictures(&mut live, &mut now, 8, 5), 0);
+            assert_eq!(pictures(&mut live, &mut now, 120, 1), 0);
+        }
+        assert_eq!(live.instead(), None);
     }
 
     #[test]
@@ -287,7 +594,7 @@ mod tests {
         live.adapted(12_000_000, now + Duration::from_secs(1));
         assert_eq!(live.fps(120), 120);
         assert_eq!(live.limit_bps(30_000_000), 30_000_000);
-        assert!(!live.as_automatic());
+        assert_eq!(live.instead(), None);
     }
 
     #[test]

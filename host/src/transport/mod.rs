@@ -1352,10 +1352,11 @@ async fn act(
             audio_lost = report.audio_packets_lost,
             "Receiver report"
         );
-        let ceiling = shared
-            .picture
-            .lock()
-            .limit_bps(shared.bitrate_bps.load(Ordering::SeqCst));
+        let ceiling = {
+            let mut picture = shared.picture.lock();
+            picture.reported(Instant::now());
+            picture.limit_bps(shared.bitrate_bps.load(Ordering::SeqCst))
+        };
         // A lowered ceiling clamps the rung immediately; that decision must
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
@@ -1548,7 +1549,7 @@ async fn execute_actions(
         shared
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
-        shared.picture.lock().ipad_connected();
+        shared.picture.lock().ipad_connected(Instant::now());
         *shared.target_addr.lock() = target;
         shared.desk.connected();
         if let Some(info) = info {
@@ -2300,6 +2301,124 @@ mod tests {
             "the queue refused some at first ({first} of {chunk_count})"
         );
         assert!(rounds > 1);
+    }
+
+    /// Settings > Picture and the stream, over Wi-Fi: the bitrate reaches
+    /// Picture, what Picture says reaches the frame rate and the limit, and a
+    /// new iPad starts over.
+    #[tokio::test]
+    // The slot only keeps other tests out; nothing on this test's runtime
+    // takes it.
+    #[allow(clippy::await_holding_lock)]
+    async fn picture_follows_the_connection_and_starts_over_with_the_next_ipad() {
+        use crate::picture::{Instead, Picture};
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let ago = |seconds| Instant::now() - Duration::from_secs(seconds);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
+        shared.pairing.lock().required = false;
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let links = TransportLinks::new(socket, &shared);
+        let (tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor { tx, generation: 1 };
+        let ipad = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 9)));
+        let hello = |client_nonce| {
+            ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce,
+                listen_port: 9,
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: 0,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "picture test".into(),
+                device_id: 0,
+                preferred_fps: 120,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            })
+        };
+        let report = |frags_received, frags_lost| {
+            ControlMessage::ReceiverReport(ReceiverReport {
+                stream_epoch: 1,
+                highest_seq: frags_received,
+                frames_complete: frags_received,
+                frags_received,
+                frags_lost,
+                ..ReceiverReport::default()
+            })
+        };
+        // A bitrate that climbed to 20 Mbps, as the controller does it.
+        let climbed = || {
+            let mut abr = AbrController::new(30_000_000, true);
+            for half_second in 0..40 {
+                let clean = ReceiverReport {
+                    stream_epoch: 1,
+                    highest_seq: half_second,
+                    frags_received: half_second * 100,
+                    ..ReceiverReport::default()
+                };
+                let at = ago(20) + Duration::from_millis(500) * half_second;
+                abr.on_report(&clean, None, 30, at);
+            }
+            assert_eq!(abr.current_bps(), 20_000_000);
+            abr
+        };
+        let mut state = loop_state();
+        let hears = async |state: &mut LoopState, message| {
+            let id = shared.session.lock().session_id().unwrap_or(0);
+            let id = if matches!(message, ControlMessage::Hello2(_)) {
+                0
+            } else {
+                id
+            };
+            let actions = shared
+                .session
+                .lock()
+                .handle_control(ipad, id, message, &config, now());
+            act(actions, state, &links, &shared, &config, &supervisor).await;
+        };
+
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Smoother));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(1)).await;
+        assert_eq!(config.stream_config().fps, 120);
+        // It dipped a moment ago, and loses pictures again.
+        shared.picture.lock().adapted(12_000_000, ago(20));
+        shared.picture.lock().adapted(15_000_000, ago(5));
+        hears(&mut state, report(100, 50)).await;
+        assert_eq!(state.abr.current_bps(), 10_000_000);
+        assert_eq!(shared.picture.lock().instead(), Some(Instead::Connection));
+        assert_eq!(shared.effective_fps(), 60);
+        assert_eq!(config.stream_config().fps, 60);
+
+        // Sharper: the step to 20 Mbps fails.
+        shared.target_fps.store(60, Ordering::SeqCst);
+        shared.bitrate_bps.store(30_000_000, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Sharper));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(2)).await;
+        shared.picture.lock().adapted(20_000_000, ago(5));
+        state.abr = climbed();
+        hears(&mut state, report(4000, 1000)).await;
+        // It isn't tried again while this iPad is connected.
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(shared.abr_current_bps.load(Ordering::SeqCst), 15_000_000);
+        hears(&mut state, hello(3)).await;
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(state.abr.current_bps(), 20_000_000);
     }
 
     /// A cable pulled while a key and a mouse button are down ends the USB

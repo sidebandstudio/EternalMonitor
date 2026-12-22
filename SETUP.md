@@ -247,8 +247,9 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
 - **Picture:** in the PC window's **Settings**, **Automatic** picks the best for
   your Wi-Fi or cable. **Sharper** makes text crisper, best on a cable or strong
   Wi-Fi. **Smoother** makes video and games move more steadily, on an iPad whose
-  screen can show it. If your connection is too slow for either, your iPad gets
-  **Automatic** until it connects again. You can change this while you're
+  screen can show it. With **Mirror**, your PC's monitor has to show more than
+  60 pictures a second, too. If your connection is too slow for either, your
+  iPad gets **Automatic** for a while. You can change this while you're
   connected.
 - **Sound:** PC audio plays on the iPad when the PC window says **Sound on
   iPad** and **Play PC audio** is on in the app's settings on the iPad.

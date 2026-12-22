@@ -8,8 +8,8 @@ use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot};
-use crate::i18n::{self, tr, Lang};
-use crate::picture::Picture;
+use crate::i18n::{self, tr, trf, Lang};
+use crate::picture::{Instead, Picture};
 use crate::transport::session::ClientInfo;
 
 impl AnalyzerApp {
@@ -121,8 +121,8 @@ impl AnalyzerApp {
     fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let fixed = self.overrides.target_fps.env();
         let current = self.picture().filter(|_| fixed.is_none());
-        let held_back = client.info.is_some() && self.control.shared.picture.lock().as_automatic();
-        let text = picture_text(current, client.info.as_ref(), held_back);
+        let instead = self.control.shared.picture.lock().instead();
+        let text = picture_text(current, client.info.as_ref(), instead);
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
             (Some(Picture::Sharper), tr("Sharper")),
@@ -130,7 +130,7 @@ impl AnalyzerApp {
         ];
         let width = widgets::segmented_width(ui, &options.map(|(_, label)| label));
         let mut picked = current;
-        widgets::setting_row(ui, tr("Picture"), text, width, |ui| {
+        widgets::setting_row(ui, tr("Picture"), &text, width, |ui| {
             ui.add_enabled_ui(fixed.is_none(), |ui| {
                 widgets::segmented(ui, "picture", &mut picked, &options);
             });
@@ -252,23 +252,38 @@ pub(super) const NO_CODE_WARNING: &str = "Any iPad on your network can now conne
 fn picture_text(
     picture: Option<Picture>,
     ipad: Option<&ClientInfo>,
-    held_back: bool,
-) -> &'static str {
-    match picture {
+    instead: Option<Instead>,
+) -> String {
+    let instead = instead.filter(|_| ipad.is_some());
+    let text = match picture {
         None => tr("Your own settings, from Advanced. Choosing one here replaces them."),
         Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
-        Some(_) if held_back => {
+        Some(Picture::Smoother)
+            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) =>
+        {
+            tr("The screen of this iPad can't show it, so it looks like Automatic.")
+        }
+        Some(Picture::Smoother)
+            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
+        {
+            tr("In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.")
+        }
+        Some(_) if instead == Some(Instead::Connection) => {
             tr("Your connection is too slow for this right now, so your iPad gets Automatic.")
         }
         Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
-        Some(Picture::Smoother) => match ipad {
-            Some(ipad) if ipad.refresh_hz != 0 && ipad.refresh_hz < 120 => {
-                tr("The screen of this iPad can't show it, so it looks like Automatic.")
+        Some(Picture::Smoother) => match instead {
+            Some(Instead::Screen(hz)) => {
+                return trf(
+                    "Your monitor shows {count} pictures a second, so your iPad can't show more.",
+                    &[("count", &hz.to_string())],
+                );
             }
-            Some(ipad) if ipad.preferred_fps != 0 && ipad.preferred_fps < 120 => {
-                tr("In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.")
+            Some(Instead::FewPictures) => {
+                tr("Your PC has fewer pictures to show right now, so it looks like Automatic.")
             }
             _ => tr("Steadier movement for video and games."),
         },
-    }
+    };
+    text.to_owned()
 }

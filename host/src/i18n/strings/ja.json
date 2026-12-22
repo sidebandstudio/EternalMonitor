@@ -407,6 +407,8 @@
   "The picture may lag and the PC may run hot. Update your graphics driver from NVIDIA, AMD or Intel, then click Restart.": "映像が遅れたり、PCが熱くなったりすることがあります。NVIDIA、AMD、Intelのグラフィックドライバーをアップデートしてから、「再起動」をクリックしてください。",
   "The processor encodes it instead, so the picture may lag and the PC may run hot.": "代わりにプロセッサがエンコードしているため、映像が遅れたり、PCが熱くなったりすることがあります。",
   "The screen of this iPad can't show it, so it looks like Automatic.": "このiPadの画面では表示できないため、「自動」と同じ見え方になります。",
+  "Your monitor shows {count} pictures a second, so your iPad can't show more.": "モニターの表示は毎秒{count}枚のため、iPadでもそれ以上は表示できません。",
+  "Your PC has fewer pictures to show right now, so it looks like Automatic.": "今はPCから届く画像が少ないため、「自動」と同じ見え方になります。",
   "The second screen isn't installed. Download EternalMonitor-Setup.exe and run it again to add it, then click Try again.": "セカンドスクリーンがインストールされていません。EternalMonitor-Setup.exe をダウンロードしてもう一度実行し、追加してから「再試行」をクリックしてください。",
   "The second screen's display driver isn't installed. Download EternalMonitor-Setup.exe and run it again to reinstall it, then click Try again.": "セカンドスクリーンのディスプレイドライバーがインストールされていません。EternalMonitor-Setup.exe をダウンロードしてもう一度実行し、再インストールしてから「再試行」をクリックしてください。",
   "The second screen's display driver stopped with an error (Windows code {code}). Restart the PC, then run EternalMonitor-Setup.exe again to repair it.": "セカンドスクリーンのディスプレイドライバーがエラーで停止しました（Windowsコード {code}）。PCを再起動してから、EternalMonitor-Setup.exe をもう一度実行して修復してください。",
