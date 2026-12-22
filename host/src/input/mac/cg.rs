@@ -266,6 +266,10 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
     }
 }
 
+/// macOS' names in the session dictionary.
+const SCREEN_IS_LOCKED: &str = "CGSSessionScreenIsLocked";
+const ON_CONSOLE: &str = "kCGSSessionOnConsoleKey";
+
 /// Whether the console session's screen is locked. Read from the session
 /// dictionary, which needs no permission.
 pub fn screen_locked() -> bool {
@@ -290,7 +294,7 @@ pub fn screen_locked() -> bool {
             .map(bool::from)
     };
     // Another user's session is on the screen after fast user switching.
-    says("CGSSessionScreenIsLocked") == Some(true) || says("kCGSSessionOnConsoleKey") == Some(false)
+    says(SCREEN_IS_LOCKED) == Some(true) || says(ON_CONSOLE) == Some(false)
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -374,6 +378,27 @@ impl MacInjector for CgPoster {
 mod tests {
     //! Builds every event and reads it back. Nothing is posted.
     use super::*;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        /// `kCGSessionOnConsoleKey` in CGSession.h.
+        static kCGSSessionOnConsoleKey: &'static objc2_core_foundation::CFString;
+    }
+
+    /// A misspelled key is never there, and a locked Mac would then count as
+    /// unlocked. macOS has a constant for one; the process that locks the
+    /// screen has the other in it.
+    #[test]
+    fn a_locked_screen_is_read_under_macos_own_names() {
+        // SAFETY: a constant of the framework.
+        assert_eq!(unsafe { kCGSSessionOnConsoleKey }.to_string(), ON_CONSOLE);
+        let login = std::fs::read(
+            "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
+        )
+        .unwrap();
+        let name = [b"\0", SCREEN_IS_LOCKED.as_bytes(), b"\0"].concat();
+        assert!(login.windows(name.len()).any(|bytes| bytes == name));
+    }
     use crate::input::mac::keys::{FLAG_COMMAND, FLAG_SHIFT};
 
     fn source() -> CFRetained<CGEventSource> {
