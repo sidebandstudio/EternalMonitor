@@ -1,16 +1,15 @@
 import XCTest
 
-/// The HUD's picture button switches the live stream between Fit and Fill,
-/// and the choice is still there after the app reopens.
+/// The Fit tile switches the live stream between Fit and Fill, and the choice
+/// is still there after the app reopens.
 final class PictureFitTests: UITestCase {
-    func testHUDButtonSwitchesFitAndFillAndPersists() {
+    func testTheFitTileSwitchesFitAndFillAndPersists() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let environment = ProcessInfo.processInfo.environment
         let app = XCUIApplication()
-        // VoiceOver keeps the HUD up, so its button stays where it was.
         let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
-                         "-playPCaudio", "NO", "-assumeVoiceOver", "YES"]
+                         "-playPCaudio", "NO"]
         // Start from Fit. Only this launch passes it: the relaunch must read
         // what the button saved.
         app.launchArguments = arguments + ["-pictureFit", "fit"]
@@ -18,31 +17,32 @@ final class PictureFitTests: UITestCase {
         launchCleanly(app)
         defer { app.terminate() }
 
-        let fill = button(app, "Fill the screen")
-        XCTAssertTrue(fill.waitForExistence(timeout: 15))
+        let shown = tile(app, "Show everything")
+        app.openControls()
+        XCTAssertTrue(shown.waitForExistence(timeout: 5))
         // The synthetic 16:9 picture sits between bars in portrait.
         XCTAssertTrue(waitForPicture(filled: false), "Fit did not show bars above and below the picture")
         capture("picture-fit", app: app)
 
-        fill.tap()
-        let fit = button(app, "Show the whole picture")
-        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        shown.tap()
+        XCTAssertTrue(tile(app, "Fill the screen").waitForExistence(timeout: 5))
         XCTAssertTrue(waitForPicture(filled: true), "Fill did not cover the bars")
         capture("picture-fill", app: app)
 
         app.terminate()
         app.launchArguments = arguments
         launchCleanly(app)
-        XCTAssertTrue(button(app, "Show the whole picture").waitForExistence(timeout: 15), "Fill was not saved")
+        app.openControls()
+        XCTAssertTrue(tile(app, "Fill the screen").waitForExistence(timeout: 5), "Fill was not saved")
         XCTAssertTrue(waitForPicture(filled: true), "Fill was saved but not drawn after reopening")
 
-        button(app, "Show the whole picture").tap()
-        XCTAssertTrue(button(app, "Fill the screen").waitForExistence(timeout: 5))
+        tile(app, "Fill the screen").tap()
+        XCTAssertTrue(shown.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForPicture(filled: false), "Fit did not come back")
     }
 
-    private func button(_ app: XCUIApplication, _ label: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier == 'display.pictureFit' AND label == %@", label)).firstMatch
+    private func tile(_ app: XCUIApplication, _ value: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'display.pictureFit' AND value == %@", value)).firstMatch
     }
 
     /// A quarter of the way down a portrait iPad is a bar in Fit (theme

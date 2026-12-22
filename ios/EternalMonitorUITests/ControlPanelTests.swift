@@ -1,0 +1,148 @@
+import XCTest
+
+/// The handle and the panel over a made-up PC that answers what is asked
+/// (`EM_UI_PREVIEW=second|mirror|draw`), or one too old for it (`display`).
+final class ControlPanelTests: UITestCase {
+    private func launch(_ preview: String, _ environment: [String: String] = [:], _ arguments: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-pictureFit", "fit",
+                               "-controlPC", "YES", "-controlsFound", "YES", "-controls.handle", "0.5"] + arguments
+        app.launchEnvironment = environment
+        app.launchEnvironment["EM_UI_PREVIEW"] = preview
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        return app
+    }
+
+    private func wait(_ element: XCUIElement, _ format: String, _ value: String, timeout: TimeInterval = 5) {
+        let predicate = NSPredicate(format: format, value)
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout),
+                       .completed, "\(element): \(element.exists ? "\(element.label), \(element.value ?? "")" : "gone")")
+    }
+
+    func testEveryChoiceIsMadeAndConfirmed() {
+        let app = launch("second")
+        app.openControls()
+        let turn = app.buttons["display.turn"]
+        XCTAssertEqual(turn.label, "Upright")
+        turn.tap()
+        wait(turn, "label == %@", "Sideways")
+        app.buttons["display.text.3"].tap()
+        wait(app.buttons["display.text.3"], "isSelected == true AND value == %@", "Bigger and easier to tap")
+        app.buttons["display.position"].tap()
+        app.buttons["display.side.1"].tap()
+        XCTAssertTrue(app.buttons["display.side.1"].isSelected)
+        app.buttons["display.done"].tap()
+        wait(app.buttons["display.position"], "value == %@", "Left of PC")
+        // To Mirror: the panel stays, with that mode's tiles.
+        app.buttons["display.mode.2"].tap()
+        let fit = app.buttons["display.pictureFit"]
+        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["display.text.3"].exists)
+        XCTAssertFalse(app.buttons["display.position"].exists)
+        wait(app.buttons["display.mode.2"], "isSelected == true AND label == %@", "Mirror")
+        XCTAssertEqual(fit.value as? String, "Show everything")
+        fit.tap()
+        wait(fit, "value == %@", "Fill the screen")
+        // To the tablet, which replaces the picture under the panel.
+        app.buttons["display.mode.3"].tap()
+        XCTAssertTrue(app.buttons["tablet.area"].waitForExistence(timeout: 5))
+        app.closeControls()
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+    }
+
+    /// With the panel closed there is only the picture, until the PC is done.
+    func testAChangeOfModeShowsUntilThePCIsDone() {
+        let app = launch("mirror", ["EM_UI_PC_SLOW": "4000"])
+        app.openControls()
+        app.buttons["display.mode.1"].tap()
+        let coming = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
+        XCTAssertTrue(coming.waitForExistence(timeout: 5))
+        XCTAssertEqual(coming.label, "Adding your second screen")
+        XCTAssertTrue(coming.waitForNonExistence(timeout: 15))
+        app.openControls()
+        XCTAssertTrue(app.buttons["display.mode.1"].isSelected)
+    }
+
+    func testAPCThatCouldNotDoItSaysSoOnce() {
+        let app = launch("second", ["EM_UI_PC_REFUSES": "1"])
+        app.openControls()
+        app.buttons["display.mode.2"].tap()
+        let sentence = app.descendants(matching: .any)["display.screenFailure"].firstMatch
+        XCTAssertTrue(sentence.waitForExistence(timeout: 5))
+        XCTAssertEqual(sentence.label, "Your PC couldn't change to Mirror.")
+        XCTAssertTrue(app.buttons["display.mode.1"].isSelected)
+        XCTAssertTrue(sentence.waitForNonExistence(timeout: 12))
+    }
+
+    /// Only what this iPad does by itself, and where the rest is.
+    func testAnOlderPC() {
+        let app = launch("display")
+        app.openControls()
+        for shown in ["display.sound", "display.pictureFit", "display.stayAwake", "display.settings", "display.disconnect"] {
+            XCTAssertTrue(app.buttons[shown].exists, shown)
+        }
+        for hidden in ["display.mode.1", "display.turn", "display.position", "display.text.1"] {
+            XCTAssertFalse(app.buttons[hidden].exists, hidden)
+        }
+        let sentence = NSPredicate(format: "label CONTAINS %@", "use EternalMonitor on your PC")
+        XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
+    }
+
+    /// The handle slides out of the way and stays there. Pulled down it
+    /// opens the panel. Neither it nor the strip beside it is dead for the
+    /// PC's picture: beside the handle, touches go to the picture.
+    func testTheHandleSlidesAndPullsDown() {
+        let app = launch("second")
+        let start = app.controlsHandle.frame
+        XCTAssertEqual(start.midX, app.frame.midX, accuracy: 2)
+        XCTAssertGreaterThan(start.minY, 0, "the very edge is iPadOS' own")
+        let handle = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: -200, dy: 0)))
+        XCTAssertFalse(app.controlPanel.exists)
+        XCTAssertEqual(app.controlsHandle.frame.midX, start.midX - 200, accuracy: 20)
+        let moved = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        moved.press(forDuration: 0.05, thenDragTo: moved.withOffset(CGVector(dx: 0, dy: 90)))
+        XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 5))
+    }
+
+    /// It is out of the way while someone draws, and comes back after.
+    func testTheHandleLeavesWhileSomethingIsHeld() {
+        let app = launch("second", [:], ["-uiTestProbe", "YES"])
+        let picture = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // The test can't look while its own finger is down: the app counts.
+        picture.press(forDuration: 1.2)
+        let probe = app.descendants(matching: .any)["debug.probe"].firstMatch
+        wait(probe, "value CONTAINS %@", "handleLeft=1")
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+        // A tap leaves it where it is.
+        picture.tap()
+        wait(probe, "value CONTAINS %@", "handleLeft=1")
+    }
+
+    /// A hardware keyboard goes through the panel and closes it.
+    func testTheKeyboardWorksThePanel() {
+        let app = launch("second")
+        app.openControls()
+        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow
+        // First Second screen, then Sound, then Upright.
+        for key in [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
+        app.typeKey(.return, modifierFlags: [])
+        wait(app.buttons["display.turn"], "label == %@", "Sideways")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.controlPanel.waitForNonExistence(timeout: 5))
+    }
+
+    /// In the largest text everything in the panel can still be reached.
+    func testTheLargestTextScrollsToDisconnect() {
+        let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        app.openControls()
+        let disconnect = app.buttons["display.disconnect"]
+        for _ in 0..<8 where !disconnect.isHittable { app.controlPanel.swipeUp() }
+        XCTAssertTrue(disconnect.isHittable)
+        XCTAssertLessThanOrEqual(app.controlPanel.frame.maxY, app.frame.maxY)
+        disconnect.tap()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+    }
+}
