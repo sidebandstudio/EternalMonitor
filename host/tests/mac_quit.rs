@@ -9,8 +9,10 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use eternal_host::settings::SettingsFile;
 use eternal_wire::v2::control::{
-    encode_control, parse_control, ControlMessage, Hello2, CAP_DECODE_H264, FEATURE_SUPPORTS_NACK,
+    encode_control, parse_control, ControlMessage, Hello2, HelloStatus, CAP_DECODE_H264,
+    FEATURE_SUPPORTS_NACK,
 };
 
 fn wait(what: &str, mut done: impl FnMut() -> bool) {
@@ -74,7 +76,11 @@ fn every_quit_runs_the_whole_teardown() {
         std::fs::write(app_dir.join("diagnostics-upload-disabled"), "test").unwrap();
         std::fs::write(
             app_dir.join("settings.json"),
-            r#"{"require_pairing":false}"#,
+            serde_json::to_vec(&SettingsFile {
+                require_pairing: false,
+                ..SettingsFile::default()
+            })
+            .unwrap(),
         )
         .unwrap();
         let log = app_dir.join("logs").join("eternal-host-session.log");
@@ -143,7 +149,9 @@ fn every_quit_runs_the_whole_teardown() {
         };
         wait("the device connects", || {
             device.send_to(&hello, ("127.0.0.1", port)).unwrap();
-            hears(|message| matches!(message, ControlMessage::HelloAck(_)))
+            hears(
+                |message| matches!(message, ControlMessage::HelloAck(ack) if ack.status == HelloStatus::Ok),
+            )
         });
 
         quit(&host.app);
