@@ -1,13 +1,53 @@
-# EternalMonitor 0.3.8: What to Test
+# EternalMonitor 0.4.0: What to Test
 
-### Windows fixes for Second screen
+EternalMonitor looks new on both sides, and the everyday things take fewer
+steps. Your paired PCs and settings stay. For everything here, update both the
+PC and the iPad. One old and one new app still work together, without the new
+parts.
 
-- Clicking **Stop** in the app or tray now removes the virtual monitor even
-  when EternalMonitor stays open. The monitor also disappears if the
-  stream fails and needs a manual restart.
-- If a connection drops briefly, the iPad still has 10 seconds to reconnect
-  without moving your windows.
-- Second screen can start on PCs where Windows PowerShell is missing from
-  the system search path.
+### A new home on your PC
 
-Install this update on the PC. Your current iPad app keeps working.
+- The first page shows your desk. Drag the iPad to where it stands, and
+  windows move across that edge.
+- Choose **Second screen**, **Mirror** or **Graphics tablet** right there.
+- **Text size** has three steps, from more room for windows to easier to tap.
+- Click the icon near the clock for a small window with the most important
+  switches.
+
+### Controls on the iPad
+
+- Tap the small handle at the top of the picture. Change the mode, the
+  position, the text size, the sound and more without going to the PC.
+- Turn the second screen upright or sideways. It takes about a second.
+- Settings are short now. What you rarely need is under **Advanced**.
+
+### Fix it
+
+- Something doesn't work? On the PC, choose **Fix it** and say what you see:
+  the iPad can't find the PC, the cable or the second screen doesn't work, or
+  the picture freezes.
+- It checks one thing after the other, repairs what it can and tells you what
+  helped. If nothing did, everything goes back to how it was.
+
+### Smoother and steadier
+
+- **Smoother** shows up to 120 pictures a second on an iPad with ProMotion.
+  **Automatic** picks a good balance by itself.
+- Monitors keep their own refresh rate while the second screen is on.
+- After a crash or a restart, the second screen comes back by itself.
+
+### Also new since 0.3.8
+
+- Use the iPad as a **graphics tablet** while you look at your PC's own
+  monitor, with Apple Pencil or a finger.
+- The connect screens say what is wrong and what to do next, and find your PC
+  again when it wakes up.
+
+### Please try
+
+- Update both apps, connect as usual, and tell us what was unclear.
+- Move the iPad to another side, turn it, and change the text size.
+- If something breaks, try **Fix it** first and tell us what it said.
+
+This is a Beta. To go back, install the current version from
+eternalmonitor.dev over it. Your settings stay.
