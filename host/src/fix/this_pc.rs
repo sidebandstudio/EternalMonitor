@@ -68,12 +68,14 @@ impl ThisPc {
             .flatten()
             .filter(|offered| size.is_some_and(|size| offered.0 < size.0))
             .collect();
+        // Each lock on its own: what is asked below takes them again.
         let status = *shared.vdd_status.lock();
+        let problem = *shared.vdd_problem.lock();
         Second {
             status,
             proven: second_screen::proven(shared),
             tasks: crate::vdd::task_health(),
-            problem: *shared.vdd_problem.lock(),
+            problem,
             failure: second_screen::notice_failure(shared),
             unsupported: second_screen::windows_unsupported(shared),
             size,
@@ -104,20 +106,15 @@ impl Pc for ThisPc {
                 session.last_report(),
             )
         };
-        let (mode, prefers_hevc, encoder_choice, block, target_fps, bitrate_bps) = (
-            if shared.tablet_requested.load(Ordering::SeqCst) {
-                Mode::Tablet
-            } else if shared.second_screen_chosen() {
-                Mode::Second
-            } else {
-                Mode::Mirror
-            },
-            shared.hevc_enabled.load(Ordering::SeqCst),
-            shared.encoder_override.lock().clone(),
-            *shared.capture_block.lock(),
-            shared.target_fps.load(Ordering::SeqCst),
-            shared.bitrate_bps.load(Ordering::SeqCst),
-        );
+        let mode = if shared.tablet_requested.load(Ordering::SeqCst) {
+            Mode::Tablet
+        } else if shared.second_screen_chosen() {
+            Mode::Second
+        } else {
+            Mode::Mirror
+        };
+        let encoder_choice = shared.encoder_override.lock().clone();
+        let block = *shared.capture_block.lock();
         let second = self.second();
         let firewall = self.firewall();
         // The stats lock last, with nothing else held.
@@ -162,11 +159,11 @@ impl Pc for ThisPc {
             cabled_ipads: stats.usb_ipads,
             second,
             block,
-            target_fps,
-            bitrate_bps,
+            target_fps: shared.target_fps.load(Ordering::SeqCst),
+            bitrate_bps: shared.bitrate_bps.load(Ordering::SeqCst),
             encoder: stats.active_encoder.clone(),
             encoder_choice,
-            prefers_hevc,
+            prefers_hevc: shared.hevc_enabled.load(Ordering::SeqCst),
         }
     }
 
@@ -266,5 +263,38 @@ impl Pc for ThisPc {
         } else {
             let _ = self.keep.send(setting.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::SharedControl;
+
+    fn this_pc() -> (ThisPc, SharedControl) {
+        let shared = SharedControl::new(9876, 15_000_000);
+        let control = GuiControl {
+            shared: shared.clone(),
+            supervisor_tx: std::sync::mpsc::channel().0,
+        };
+        let pc = ThisPc::new(control, std::sync::mpsc::channel().0, || None);
+        (pc, shared)
+    }
+
+    /// A look that waits for a lock it holds itself never comes back, and the
+    /// stream and the window wait with it.
+    #[test]
+    fn a_look_comes_back_and_keeps_no_lock() {
+        let (mut pc, shared) = this_pc();
+        let (looked, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            pc.look();
+            let _ = looked.send(());
+        });
+        let seen = seen.recv_timeout(Duration::from_secs(10));
+        assert!(seen.is_ok(), "the look never comes back");
+        assert!(shared.vdd_problem.try_lock().is_some());
+        assert!(shared.encoder_override.try_lock().is_some());
+        assert!(shared.capture_block.try_lock().is_some());
     }
 }
