@@ -36,13 +36,13 @@ struct Trouble: Equatable {
 
     /// `help`: what this iPad found out about a PC that didn't answer. `pc`:
     /// its name. `known`: it was used before. `comesBack`: this iPad
-    /// connects by itself once the PC is there, so no Try again is needed.
-    /// `cable`: the PC was on the cable. `again`: it sent no picture before
-    /// either.
+    /// connects by itself once the PC is there. No Try again is needed then,
+    /// unless nothing asks the PC meanwhile (`tryAgain`). `cable`: the PC was
+    /// on the cable. `again`: it sent no picture before either.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: String? = nil, known: Bool = true,
-         comesBack: Bool = false, cable: Bool = false, again: Bool = false) {
+         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0)" } ?? "Waiting for your PC"
-        let retry: Action? = comesBack ? nil : .retry
+        let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
         case .noReply(usb: false) where help == .otherNetwork, .otherNetwork:
             self.init("wifi", known ? "You're on a different Wi-Fi" : "That PC is on a different network",
@@ -78,7 +78,7 @@ struct Trouble: Equatable {
                       waiting: waiting, action: retry)
         case .lost(.cableUnplugged):
             self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",
-                      waiting: comesBack ? "Waiting for the cable" : nil, action: retry)
+                      waiting: comesBack ? "Waiting for the cable" : nil, action: comesBack ? nil : .retry)
         case .lost(.usbTurnedOff):
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
                       waiting: waiting, action: retry)
@@ -122,7 +122,7 @@ struct Trouble: Equatable {
                       "Disconnect that one first, then try again.")
         case .pcUpdating(.reconnecting) where comesBack:
             self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
-                      "We'll connect as soon as it's back.", waiting: waiting, action: nil)
+                      "We'll connect as soon as it's back.", waiting: waiting, action: retry)
         case .pcUpdating(.reconnecting), .pcUpdating(.manual):
             self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
                       "Try again once EternalMonitor is open on it.")

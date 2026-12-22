@@ -708,29 +708,78 @@ final class USBLinkFailureTests: XCTestCase {
         let (manager, first) = try await streamOverCable(timing: timing)
         var cables = [first]
         defer { cables.forEach { $0.stop() }; manager.cancel() }
-        for ended in ["here", "on the PC"] {
-            if ended == "here" {
-                manager.cancel()
-            } else {
-                let bye = try EMLinkFramer.encode(Wire.encodeControl(sessionId: 41, msgSeq: 9, message: .bye(.userDisconnect)))
-                _ = bye.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
-                try await until("ended on the PC") { manager.state == .disconnected }
-                XCTAssertEqual(manager.problem, .pcEndedSession)
+        manager.cancel()
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .disconnected, "the PC's own dial")
+        XCTAssertTrue(manager.cableIsIn)
+        // The cable comes out.
+        shutdown(peer, SHUT_RDWR)
+        try await until("the cable is out") { !manager.cableIsIn }
+        try await Task.sleep(for: .seconds(0.7))
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .connecting, "the cable is back")
+    }
+
+    /// The iPad locks between Disconnect and the cable. A PC whose cable
+    /// stayed in calls soon after the iPad is back: that call still waits.
+    func testTheCableConnectsAfterDisconnectAndALock() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        // Foregrounding must not open the app's real USB listener port.
+        setenv("EM_USB_PORT", "0", 1)
+        defer { unsetenv("EM_USB_PORT") }
+        var timing = answering
+        timing.cableOutSeconds = 0.5
+        timing.cableOutAtOpeningSeconds = 1.5
+        for out in ["before the lock", "while it is locked"] {
+            let (manager, first) = try await streamOverCable(timing: timing)
+            var cables = [first]
+            defer { cables.forEach { $0.stop() }; manager.cancel() }
+            manager.cancel()
+            if out == "before the lock" { try await Task.sleep(for: .seconds(0.7)) }
+            manager.handleAppBackgrounded()
+            manager.handleAppForegrounded()
+            if out == "while it is locked" {
+                cables.append(try await plugIn(manager))
+                XCTAssertEqual(manager.state, .disconnected, "the cable may have stayed in")
+                XCTAssertTrue(manager.cableIsIn)
+                manager.handleAppBackgrounded()
+                XCTAssertFalse(manager.cableIsIn)
+                manager.handleAppForegrounded()
+                try await Task.sleep(for: .seconds(1.7))
             }
             cables.append(try await plugIn(manager))
-            XCTAssertEqual(manager.state, .disconnected, "the PC's own dial, ended \(ended)")
-            XCTAssertTrue(manager.cableIsIn)
-            // The cable comes out.
-            shutdown(peer, SHUT_RDWR)
-            try await until("the cable is out") { !manager.cableIsIn }
-            try await Task.sleep(for: .seconds(0.7))
-            cables.append(try await plugIn(manager))
-            XCTAssertEqual(manager.state, .connecting, "the cable is back, ended \(ended)")
-            await answer()
-            try await until("the session") { manager.hostInfo != nil }
-            try sendKeyframeOverCable()
-            try await until("streaming") { manager.state == .connected }
+            XCTAssertEqual(manager.state, .connecting, "the cable went out \(out)")
         }
+    }
+
+    /// Stop on the PC, then Start: the PC calls over the cable by itself, or
+    /// once someone clicks Connect again. Either is answered at once.
+    func testAPCThatEndedTheSessionOverTheCableIsAnsweredWhenItCalls() async throws {
+        let (manager, first) = try await streamOverCable(timing: answering)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        try sayGoodbye(.userDisconnect)
+        try await until("ended on the PC") { manager.state == .disconnected }
+        XCTAssertEqual(manager.problem, .pcEndedSession)
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .connecting)
+        await answer()
+        try await until("the session") { manager.hostInfo != nil }
+        try sendKeyframeOverCable()
+        try await until("streaming") { manager.state == .connected }
+        // Another device has the PC now: its calls are only held.
+        try sayGoodbye(.superseded)
+        try await until("another device took over") { manager.state == .disconnected }
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertTrue(manager.cableIsIn)
+    }
+
+    private func sayGoodbye(_ reason: ByeReason) throws {
+        let bye = try EMLinkFramer.encode(Wire.encodeControl(sessionId: 41, msgSeq: 9, message: .bye(reason)))
+        _ = bye.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
     }
 
     /// The cable came out of a session of another PC than the last one on

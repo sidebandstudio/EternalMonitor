@@ -102,6 +102,9 @@ final class ConnectionManager: ObservableObject {
     /// The PC was used or paired before, so it is worth waiting for.
     @Published private(set) var attemptPCKnown = false
     @Published private(set) var pcSeen = false
+    /// Bonjour lists the PC being waited for, and it is asked whether it is
+    /// back. One that isn't asked can't be noticed, and Try again stays.
+    @Published private(set) var isAskingPC = false
     /// The PC answered a while ago and is still there, without a picture.
     @Published private(set) var pictureIsSlow = false
     /// The attempt puts back what was there before, without a tap.
@@ -243,8 +246,9 @@ final class ConnectionManager: ObservableObject {
     private var heldCableTask: Task<Void, Never>?
     /// A cable is in, paused: the first screen offers it.
     @Published private(set) var cableIsIn = false
-    /// When the last link over the paused cable closed, by the uptime clock.
-    private var cableQuietSince: TimeInterval?
+    /// From when on, by the uptime clock, a call over the paused cable means
+    /// that the cable is back. None while the PC's link is held.
+    private var cableBackFrom: TimeInterval?
     /// The cable stopped after attempts without a picture. Such a PC closes
     /// and opens its links by itself, so only the user starts it again.
     private var usbStoppedForNoPicture = false
@@ -354,6 +358,9 @@ final class ConnectionManager: ObservableObject {
         /// cable, a call after this long means that the cable went out and in
         /// again, or that someone asked for this iPad on the PC.
         var cableOutSeconds = 2.5
+        /// The same once this app is open again. A PC whose cable stayed in
+        /// can take about five seconds to call then.
+        var cableOutAtOpeningSeconds = 7.0
         /// How long the PC has to answer that this iPad is disconnected. An
         /// older one never does.
         var cableAnswerSeconds = 1.0
@@ -423,7 +430,12 @@ final class ConnectionManager: ObservableObject {
     var makePCBrowser: () -> any PCBrowser = { BonjourPCBrowser() }
     /// The PC watched for, its search (stopped in the background), the
     /// task asking its listings, and the time limit.
-    private var pcReturn: PCReturn?
+    private var pcReturn: PCReturn? {
+        didSet {
+            let asking = pcReturn?.candidates.isEmpty == false
+            if isAskingPC != asking { isAskingPC = asking }
+        }
+    }
     private var pcReturnBrowser: (any PCBrowser)?
     private var pcReturnPaused = false
     private var pcReturnTry: Task<Void, Never>?
@@ -475,6 +487,7 @@ final class ConnectionManager: ObservableObject {
         }
         if usbPaused {
             usbStatus = "USB: disconnected"
+            if heldCable == nil && cableBackFrom == nil { expectCable(after: timing.cableOutAtOpeningSeconds) }
         } else {
             if ["USB: disconnected", "USB: off"].contains(usbStatus) { usbStatus = "USB: waiting for a cable" }
             if let link = heldCable {
@@ -527,13 +540,17 @@ final class ConnectionManager: ObservableObject {
     /// Whether an older PC's call over the paused cable comes after a pause
     /// it doesn't make by itself (see `Timing.cableOutSeconds`).
     private var cableCameBack: Bool {
-        guard !usbStoppedForNoPicture, let since = cableQuietSince else { return false }
-        return ProcessInfo.processInfo.systemUptime - since >= timing.cableOutSeconds
+        guard !usbStoppedForNoPicture, let from = cableBackFrom else { return false }
+        return ProcessInfo.processInfo.systemUptime >= from
+    }
+
+    private func expectCable(after seconds: Double) {
+        cableBackFrom = ProcessInfo.processInfo.systemUptime + seconds
     }
 
     private func pauseCable() {
         usbPaused = true
-        cableQuietSince = ProcessInfo.processInfo.systemUptime
+        expectCable(after: timing.cableOutSeconds)
         usbStatus = "USB: disconnected"
     }
 
@@ -580,11 +597,14 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in
                 guard let self, let link, self.heldCable === link else { return }
                 self.letGoOfCable()
-                self.cableQuietSince = ProcessInfo.processInfo.systemUptime
+                self.expectCable(after: self.timing.cableOutSeconds)
             }
         }
         // It may have closed on the way here.
-        if !link.isOpen { letGoOfCable() }
+        if !link.isOpen {
+            letGoOfCable()
+            expectCable(after: timing.cableOutSeconds)
+        }
     }
 
     /// Connects over the cable that was held.
@@ -602,7 +622,7 @@ final class ConnectionManager: ObservableObject {
     private func letGoOfCable() {
         heldCableTask?.cancel()
         heldCableTask = nil
-        cableQuietSince = nil
+        cableBackFrom = nil
         if let link = heldCable {
             heldCable = nil
             link.onClosed = nil
@@ -1746,9 +1766,9 @@ final class ConnectionManager: ObservableObject {
                     self.screen.end()
                     if ![.hostSleeping, .hostPoweringOff].contains(reason) {
                         UserDefaults.standard.set(false, forKey: Self.returnKey)
-                        // The PC keeps calling over the cable. Not after its
-                        // Stop (`userDisconnect`): its next call says that it
-                        // streams again.
+                        // The PC keeps calling over the cable, or has another
+                        // device now. After its Stop (`userDisconnect`) its
+                        // next call is waited for: it streams again then.
                         if isUSB, reason != .userDisconnect { self.pauseCable() }
                     }
                     self.disconnect(.pcGoodbye)
@@ -2544,6 +2564,10 @@ final class ConnectionManager: ObservableObject {
         return attemptPCProves && (watchingForPC || reconnectAttempt > 0)
     }
 
+    /// Whether nothing asks the PC while this iPad waits for it, because
+    /// Bonjour doesn't list it: Try again does.
+    var needsTryAgain: Bool { transportMode != "USB" && reconnectAttempt == 0 && !isAskingPC }
+
     /// The PC answered and sent no picture, again.
     var noPictureAgain: Bool { noPictureStreak.failures > 1 }
 
@@ -3044,7 +3068,10 @@ final class ConnectionManager: ObservableObject {
         isForeground = false
         usbListener?.stop()
         usbListener = nil
+        // A cable that was out stays known as out.
+        let cableIsOut = cableCameBack
         letGoOfCable()
+        if cableIsOut { expectCable(after: 0) }
         pausePCReturn()
         // A suspended app can't reconnect. Backgrounding ends an automatic
         // cycle where running out would, and foregrounding resumes it as an

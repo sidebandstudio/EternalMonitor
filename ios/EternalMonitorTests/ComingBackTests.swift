@@ -471,9 +471,12 @@ final class ComingBackTests: XCTestCase {
         try await until("silent") { manager.problem == .noReply(usb: false) }
         XCTAssertFalse(host.helloBeforeIdentify)
         XCTAssertTrue(manager.comesBack(after: .noReply(usb: false)))
+        // Off Bonjour's list nothing asks it, so Try again stays until then.
+        XCTAssertTrue(manager.needsTryAgain)
         // The questions so far were asked in vain.
         _ = await Task.detached { host.received(within: 0.5) }.value
         browser.list([DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: host.port)])
+        XCTAssertFalse(manager.needsTryAgain)
         let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
         XCTAssertTrue(asked)
         try await streamsAgain(manager, host)
