@@ -141,10 +141,12 @@ struct UpdateBannerModel: Equatable {
 
     let version: String
     let build: Int
+    var note: String? = nil
 
     var title: String { "A new version is ready in TestFlight" }
     var detail: String {
-        "Version \(version), build \(build). In TestFlight, turn on Automatic Updates to get new versions without asking."
+        let change = note ?? "In TestFlight, turn on Automatic Updates to get new versions without asking."
+        return "Version \(version), build \(build) for iPad. \(change)"
     }
 
     static func make(
@@ -159,7 +161,7 @@ struct UpdateBannerModel: Equatable {
            now.timeIntervalSince(dismissed.at) < dismissInterval, dismissed.at <= now {
             return nil
         }
-        return UpdateBannerModel(version: available.version, build: available.build)
+        return UpdateBannerModel(version: available.version, build: available.build, note: UpdateManifest.shortNote(available.note))
     }
 }
 

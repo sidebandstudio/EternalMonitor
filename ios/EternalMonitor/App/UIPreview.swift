@@ -4,14 +4,15 @@ import SwiftUI
 /// Debug builds only: put the UI in a state that normally needs a live PC,
 /// for screenshots and design review. Never opens a connection.
 ///
-/// `EM_UI_PREVIEW=display|quality|restoring|needs-windows-11|connecting|error|error-no-picture|error-pairing-code|error-router|error-updating|error-local-network|error-wifi-off|mismatch|pairing|settings|settings-about|feedback|recent|old-pc|searchFailed|searchBlocked|setup|setup-blocked`.
+/// `EM_UI_PREVIEW=display|quality|restoring|needs-windows-11|connecting|error|error-visible|error-network|usb-paused|error-no-picture|error-pairing-code|error-router|error-updating|error-local-network|error-wifi-off|mismatch|pairing|settings|settings-about|feedback|recent|old-pc|searchFailed|searchBlocked|setup|setup-blocked`.
 /// `setup` opens first-run setup whatever the saved state (launch with
 /// `-didSeeOnboarding NO`); `setup-blocked` also fails its search as if
 /// Local Network were off.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
-/// Launch with `-allowUSB NO` so the USB listener stays off as well.
+/// Launch with `-allowUSB NO` to keep the USB listener off. For usb-paused,
+/// use `-allowUSB YES` and `EM_USB_PORT=0` so it can resume on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
     static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" }
@@ -66,6 +67,12 @@ enum UIPreview {
             manager.state = .connecting
         case "error":
             manager.problem = .noReply(usb: false)
+        case "error-visible":
+            manager.previewTimeout(.visible)
+        case "error-network":
+            manager.previewTimeout(.otherNetwork)
+        case "usb-paused":
+            manager.previewPausedCable()
         case "error-no-picture":
             manager.problem = .noPicture
         case "error-pairing-code":

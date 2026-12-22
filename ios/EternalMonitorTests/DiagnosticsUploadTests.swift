@@ -34,6 +34,31 @@ final class DiagnosticsUploadTests: XCTestCase {
         XCTAssertFalse(upload.enabled)
     }
 
+    func testTimeoutSummaryAloneCanPassTheConnectionInfoFilter() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let config = DiagnosticsUpload.Configuration(endpoint: URL(string: "https://upload.invalid/v1/events")!, ingestKey: "write-only", allowHTTP: false)
+        let upload = DiagnosticsUpload(directory: directory, configuration: config, defaults: defaults, automaticallyFlush: false)
+        defer { upload.shutdown() }
+        let facts = NoReplyFacts.line(when: "timeout", watch: nil, host: "pc.local", port: 9876, path: nil)
+        for line in [facts, facts + " pc.local", facts + "\n", facts.replacingOccurrences(of: "timeout", with: "watch_end"),
+                     facts.replacingOccurrences(of: "path=unknown", with: "path=pc.local")] {
+            upload.record(level: "info", category: "connection", message: line, timestamp: Date())
+        }
+        upload.record(level: "info", category: "ctrl", message: facts, timestamp: Date())
+        _ = await upload.status()
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        let events = try files.flatMap { try JSONDecoder().decode(DiagnosticsUpload.Batch.self, from: Data(contentsOf: $0)).events }
+        XCTAssertEqual(events.map(\.message), [facts])
+        upload.setEnabled(false)
+        upload.record(level: "info", category: "connection", message: facts, timestamp: Date())
+        _ = await upload.status()
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
+
     func testOutboxLeavesOutThePCName() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = UUID().uuidString

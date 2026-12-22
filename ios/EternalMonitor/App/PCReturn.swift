@@ -8,7 +8,7 @@ protocol PCBrowser: AnyObject {
     /// resolving among them, without an address.
     var onHosts: (([DiscoveredHost]) -> Void)? { get set }
     /// Called when Bonjour can't search, as with Local Network off.
-    var onSearchFailed: (() -> Void)? { get set }
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)? { get set }
     func start()
     func stop()
 }
@@ -17,7 +17,7 @@ protocol PCBrowser: AnyObject {
 @MainActor
 final class BonjourPCBrowser: PCBrowser {
     var onHosts: (([DiscoveredHost]) -> Void)?
-    var onSearchFailed: (() -> Void)?
+    var onSearchFailed: ((NetworkScanner.SearchProblem) -> Void)?
     private let scanner = NetworkScanner()
     private var watch: AnyCancellable?
     private var failure: AnyCancellable?
@@ -39,7 +39,10 @@ final class BonjourPCBrowser: PCBrowser {
 
     func start() {
         watch = Self.listings(of: scanner).sink { [weak self] hosts in self?.onHosts?(hosts) }
-        failure = scanner.$searchProblem.compactMap { $0 }.sink { [weak self] _ in self?.onSearchFailed?() }
+        // A restarted scan must not replay the previous failure.
+        failure = scanner.$searchProblem.dropFirst().compactMap { $0 }.sink { [weak self] problem in
+            self?.onSearchFailed?(problem)
+        }
         scanner.startScan()
     }
 
@@ -157,6 +160,12 @@ struct PCReturn {
         return heardAny && !searchFailed && !maybeSeenWithoutAddress ? "no" : "unknown"
     }
 
+    /// Whether the PC is listed at `host:port` now. One that left the list
+    /// since may have closed.
+    func isListed(host: String, port: UInt16) -> Bool {
+        listed.values.contains { $0.address == host && $0.port == port }
+    }
+
     /// Whether a listing of the PC was at `host:port`: `unknown` when one
     /// had no address, `-` when it wasn't listed.
     func listedAtFact(host: String, port: UInt16) -> String {
@@ -176,6 +185,14 @@ struct PCReturn {
 /// same_subnet=yes|no|unknown path=wifi|wired|cellular|other|unknown`.
 /// `same_subnet` is known only over a direct Wi-Fi or Ethernet path.
 enum NoReplyFacts {
+    /// Only the fixed, anonymous timeout fields may leave the device with
+    /// diagnostic sharing on. No raw addresses, names or extra text.
+    static func isTimeoutSummary(_ message: String) -> Bool {
+        guard message.hasPrefix("no_reply_facts when=timeout "), message.utf8.count <= 160 else { return false }
+        let pattern = #"\Ano_reply_facts when=timeout listed=(yes|no|unknown) listed_at_tried=(yes|no|unknown|-) same_subnet=(yes|no|unknown) path=(wifi|wired|other|cellular|unknown)\z"#
+        return message.range(of: pattern, options: .regularExpression) != nil
+    }
+
     /// `watch` is the watch for the PC, nil if none ran; `path` is how
     /// this iPad reaches `host:port` now, nil if no path was ready.
     static func line(when: String, watch: PCReturn?, host: String, port: UInt16, path: MovedPC.Path?) -> String {

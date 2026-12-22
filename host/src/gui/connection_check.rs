@@ -1,0 +1,926 @@
+//! The Stream page's manual connection check. The status of a cable,
+//! driver or firewall never stands in for a picture on the other device.
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, Frame, Margin, Stroke};
+
+use super::icons::Icon;
+use super::page_stream::{
+    apple_devices_action, firewall_fix_action, firewall_fix_offered, INSTALLER_URL,
+};
+use super::theme::*;
+use super::widgets::{self, Tone};
+use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot, StreamState};
+use crate::control::VddStatus;
+use crate::firewall;
+use crate::network::ListenOn;
+use crate::updates::{self, OlderSide};
+use crate::vdd::VddTaskHealth;
+use crate::vdd_device::DeviceState;
+
+const LIMIT: Duration = Duration::from_secs(8);
+const BETA_PAGE: &str = "https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta";
+
+#[derive(Default)]
+struct Readings {
+    address_present: Option<bool>,
+    driver: Option<DeviceState>,
+    address_update: Option<(String, String)>,
+}
+
+impl Readings {
+    // A network change, restart, or another refresh can win the race.
+    // Never replace a more recent Address or an adapter-specific binding.
+    fn apply_address(&mut self, choice: &ListenOn, displayed: &mut String) {
+        if let Some((before, after)) = self.address_update.take() {
+            if *choice == ListenOn::All && *displayed == before {
+                *displayed = after;
+            }
+        }
+    }
+}
+
+pub(super) struct Check {
+    started: Instant,
+    /// The firewall's read count once it has read the policy for this check.
+    firewall_read: u64,
+    pending: Option<Receiver<Readings>>,
+    readings: Readings,
+    beta: Option<(&'static str, Beta)>,
+}
+
+enum Beta {
+    Looking {
+        started: Instant,
+        rx: Receiver<Result<Option<String>, updates::UpdateError>>,
+    },
+    Available(String),
+    NoMatch,
+    Failed,
+}
+
+impl Check {
+    pub(super) fn start(snap: &StatsSnapshot, choice: &ListenOn) -> Self {
+        let firewall_read = firewall::recheck_now();
+        let (tx, rx) = mpsc::channel();
+        let previous = snap.listen_addr.clone();
+        let all = *choice == ListenOn::All;
+        // Configuration Manager and adapter enumeration may block. Dropping
+        // the dialog drops the receiver. Late results can't replace a recheck.
+        let worker = std::thread::Builder::new()
+            .name("connection-check".into())
+            .spawn(move || {
+                // All binds to 0.0.0.0, so changing networks doesn't force
+                // the stream to rebind or refresh its displayed address.
+                // For a specific adapter only the transport knows when it
+                // has actually rebound. Check its current address as-is.
+                let adapters = crate::network::adapters();
+                let updated = adapters
+                    .as_ref()
+                    .filter(|_| all)
+                    .and_then(|adapters| replacement(adapters, &previous, super::detect_local_ip));
+                let address_present = adapters
+                    .map(|adapters| on_adapter(&adapters, updated.as_ref().unwrap_or(&previous)));
+                #[cfg(windows)]
+                let driver = crate::vdd_device::query_confirmed();
+                #[cfg(not(windows))]
+                let driver = None;
+                let _ = tx.send(Readings {
+                    address_present,
+                    driver,
+                    address_update: updated.map(|address| (previous, address)),
+                });
+            });
+        Self {
+            started: Instant::now(),
+            firewall_read,
+            pending: worker.ok().map(|_| rx),
+            readings: Readings::default(),
+            beta: None,
+        }
+    }
+
+    fn poll(&mut self) -> bool {
+        let expired = self.started.elapsed() >= LIMIT;
+        // The window can stay minimized past the deadline even if the
+        // worker already queued a result from the previous network.
+        if expired {
+            self.pending = None;
+        } else if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(readings) => {
+                    self.readings = readings;
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.pending = None,
+            }
+        }
+        if let Some((issue, Beta::Looking { started, rx })) = &self.beta {
+            // A lookup can start long after the adapter check. Bound the
+            // whole operation, including redirects, and ignore late replies.
+            let next = if started.elapsed() >= LIMIT {
+                Some(Beta::Failed)
+            } else {
+                match rx.try_recv() {
+                    Ok(Ok(Some(version))) => Some(Beta::Available(version)),
+                    Ok(Ok(None)) => Some(Beta::NoMatch),
+                    Err(TryRecvError::Empty) => None,
+                    _ => Some(Beta::Failed),
+                }
+            };
+            if let Some(beta) = next {
+                self.beta = Some((*issue, beta));
+            }
+        }
+        !expired && !self.firewall_ready()
+    }
+
+    fn firewall_ready(&self) -> bool {
+        !cfg!(windows) || firewall::read_count() >= self.firewall_read
+    }
+}
+
+/// Whether an adapter that is up has the `ip:port` address.
+fn on_adapter(adapters: &[crate::network::Adapter], address: &str) -> bool {
+    address
+        .parse::<std::net::SocketAddrV4>()
+        .is_ok_and(|addr| adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip())))
+}
+
+/// The address to show instead of `previous`, found with `detect`. One the PC
+/// still has stays, even when a VPN is now the way to the internet: the iPad
+/// is on the PC's own network.
+fn replacement(
+    adapters: &[crate::network::Adapter],
+    previous: &str,
+    detect: impl FnOnce(u16) -> String,
+) -> Option<String> {
+    if on_adapter(adapters, previous) {
+        return None;
+    }
+    let port = previous.rsplit_once(':')?.1.parse().ok()?;
+    Some(detect(port)).filter(|next| next != previous)
+}
+
+/// How the connected iPad reaches this PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Link {
+    None,
+    Wifi,
+    Usb,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Good,
+    Waiting,
+    Unknown,
+    Attention,
+    Checking,
+}
+
+impl State {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Good => "Ready",
+            Self::Waiting => "Waiting",
+            Self::Unknown => "Not checked",
+            Self::Attention => "Needs attention",
+            Self::Checking => "Checking",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    None,
+    Firewall(u16),
+    Apple(bool),
+    Installer,
+    Start,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    icon: Icon,
+    title: &'static str,
+    state: State,
+    detail: &'static str,
+    action: Action,
+    issue: Option<&'static str>,
+}
+
+impl Row {
+    fn new(icon: Icon, title: &'static str, state: State, detail: &'static str) -> Self {
+        Self {
+            icon,
+            title,
+            state,
+            detail,
+            action: Action::None,
+            issue: None,
+        }
+    }
+    fn action(mut self, action: Action) -> Self {
+        self.action = action;
+        self
+    }
+    fn issue(mut self, issue: &'static str) -> Self {
+        self.issue = Some(issue);
+        self
+    }
+}
+
+fn network(
+    stream: StreamState,
+    listed: bool,
+    present: Option<bool>,
+    active_wifi: bool,
+    checking: bool,
+) -> Row {
+    use State::*;
+    let row = |status, detail| Row::new(Icon::Activity, "Network", status, detail);
+    match stream {
+        StreamState::Off => row(
+            Attention,
+            "Streaming is off. Start it so your iPad can connect.",
+        )
+        .action(Action::Start),
+        StreamState::WaitingForPort => row(
+            Attention,
+            "Windows couldn't open the stream port. Click Done to see details on Stream.",
+        ),
+        StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => row(
+            Waiting,
+            "The stream is changing. Check again once it settles.",
+        ),
+        _ if active_wifi => row(Good, "Your iPad connected over the network."),
+        _ if checking => row(Checking, "Looking for the PC address on an active adapter…"),
+        _ if present == Some(false) => row(
+            Attention,
+            "The PC address is unavailable. Reconnect the PC to your network, then check again.",
+        ),
+        _ if present.is_none() => row(
+            Unknown,
+            "Could not confirm a local address. Check the PC's network connection.",
+        ),
+        _ if !listed => row(
+            Attention,
+            "Discovery is unavailable. Scan the QR code on Stream instead.",
+        ),
+        _ => row(
+            Good,
+            "This PC has a local address and is advertising on the network.",
+        ),
+    }
+}
+
+fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) -> Row {
+    use State::*;
+    let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
+    match link {
+        // Whatever the rules say, this iPad got through. No repair needed.
+        Link::Wifi => return row(Good, "Your iPad is connected through it."),
+        Link::Usb => {
+            return row(
+                Unknown,
+                "Not needed over USB. Unplug the cable to check Wi-Fi.",
+            )
+        }
+        Link::None => {}
+    }
+    if waiting {
+        return row(Checking, "Reading the active Windows Firewall rules…");
+    }
+    match report {
+        Some(r) if firewall_fix_offered(Some(r)) => row(
+            Attention,
+            "A rule blocks EternalMonitor. Fix it asks Windows for permission.",
+        )
+        .action(Action::Firewall(r.port))
+        .issue("firewall"),
+        Some(r) if r.certain_block().is_some() => row(
+            Attention,
+            "Windows blocks incoming connections. Check your network policy or use USB.",
+        )
+        .issue("firewall"),
+        Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => row(
+            Good,
+            "No Windows Firewall block detected. Other security apps aren't checked.",
+        ),
+        _ => row(
+            Unknown,
+            "Could not confirm the firewall rules for this network.",
+        ),
+    }
+}
+
+fn cable(on_usb: bool, on_wifi: bool, plugged: bool, reachable: bool, installed: bool) -> Row {
+    use State::*;
+    let row = |status, detail| Row::new(Icon::Plug, "USB cable", status, detail);
+    if on_usb {
+        row(Good, "Your iPad connected over USB.")
+    } else if !plugged {
+        row(Waiting, "No cable detected. USB is optional on Wi-Fi.")
+    } else if !reachable {
+        row(
+            Attention,
+            if on_wifi {
+                "Cable detected, still using Wi-Fi. Keep Apple Devices open on this PC."
+            } else {
+                "Keep Apple Devices open on the PC and unlock your iPad."
+            },
+        )
+        .action(Action::Apple(installed))
+        .issue("usb_service")
+    } else {
+        row(
+            Waiting,
+            if on_wifi {
+                "Cable detected, still using Wi-Fi. Check Trust on the iPad and tap Connect USB if paused."
+            } else {
+                "Unlock your iPad and open EternalMonitor. Tap Connect USB if paused."
+            },
+        )
+    }
+}
+
+fn display(
+    status: VddStatus,
+    tasks: VddTaskHealth,
+    device: Option<DeviceState>,
+    unsupported: bool,
+    checking: bool,
+) -> Row {
+    use State::*;
+    use VddStatus::*;
+    let row = |status, detail| Row::new(Icon::Display, "Second screen", status, detail);
+    if status == Active {
+        return row(Good, "Windows is using the virtual display.");
+    }
+    if unsupported {
+        return row(Waiting, "Use Mirror my screen on this version of Windows.");
+    }
+    if status == Attaching {
+        return row(Checking, "Windows is starting the display…");
+    }
+    if tasks == VddTaskHealth::NotResponding {
+        return row(
+            Attention,
+            "A driver task is not responding. Restart the PC before trying again.",
+        );
+    }
+    if tasks == VddTaskHealth::TasksMissing {
+        return row(
+            Attention,
+            "Windows could not find the display tasks. Run Setup again to repair them.",
+        )
+        .action(Action::Installer)
+        .issue("second_screen_tasks");
+    }
+    if checking {
+        return row(Checking, "Checking for the virtual display driver…");
+    }
+    match device {
+        Some(DeviceState::Missing | DeviceState::NoDriver | DeviceState::Problem(1 | 18 | 28)) => {
+            row(
+                Attention,
+                "Windows could not find the display driver. Run Setup to install it.",
+            )
+            .action(Action::Installer)
+        }
+        Some(DeviceState::Problem(52)) => row(
+            Attention,
+            "Windows blocked the driver's signature. Use Mirror my screen for now.",
+        ),
+        _ if status == TaskFailed => row(
+            Attention,
+            "A display task failed. Click Done to see the repair steps on Stream.",
+        )
+        .issue("second_screen_tasks"),
+        _ if status == Failed => row(
+            Attention,
+            "The display didn't start. Click Done to see the warning on Stream.",
+        )
+        .issue("second_screen"),
+        // The driver is deliberately disabled while there is no receiver.
+        Some(
+            DeviceState::Problem(22)
+            | DeviceState::NotStarted
+            | DeviceState::NoMonitor
+            | DeviceState::Ready,
+        ) => row(
+            Waiting,
+            "Driver installed. Connect an iPad and select Second screen to test it.",
+        ),
+        Some(DeviceState::Problem(_)) => row(
+            Attention,
+            "Windows reported a display driver problem. Check Device Manager.",
+        ),
+        None => row(
+            Unknown,
+            "Couldn't verify the display driver. Mirroring doesn't require it.",
+        ),
+    }
+}
+
+fn versions(connected: bool, mismatch: Option<OlderSide>) -> Row {
+    use State::*;
+    let row = |status, detail| Row::new(Icon::Tablet, "App compatibility", status, detail);
+    if connected {
+        return row(Good, "The PC and iPad apps connected successfully.");
+    }
+    match mismatch {
+        Some(OlderSide::Pc) => {
+            row(Attention, "Update the Windows app, then reconnect.").issue("version")
+        }
+        Some(_) => row(
+            Attention,
+            "Update EternalMonitor on your iPad, then reconnect.",
+        )
+        .issue("version"),
+        None => row(
+            Waiting,
+            "Try connecting to check whether the two apps work together.",
+        ),
+    }
+}
+
+fn summary(rows: &[Row]) -> String {
+    let mut text = String::from("Connection check");
+    for row in rows {
+        text.push_str(&format!("\n{}: {}", row.title, row.state.label()));
+        if let Some(issue) = row.issue {
+            text.push_str(&format!(" [{issue}]"))
+        }
+    }
+    text
+}
+
+impl AnalyzerApp {
+    pub(super) fn draw_connection_check(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) {
+        let Some(mut check) = self.connection_check.take() else {
+            return;
+        };
+        let waiting = check.poll();
+        let reading = check.pending.is_some();
+        if waiting || reading || matches!(check.beta, Some((_, Beta::Looking { .. }))) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        let connected = client.info.is_some();
+        let link = match connected {
+            true if client.on_usb() => Link::Usb,
+            true => Link::Wifi,
+            false => Link::None,
+        };
+        let wifi = link == Link::Wifi;
+        let shared = &self.control.shared;
+        if check.readings.address_update.is_some() {
+            let choice = shared.listen_on.lock().clone();
+            check
+                .readings
+                .apply_address(&choice, &mut super::PIPELINE_STATS.lock().listen_addr);
+        }
+        // Only offer a repair after the firewall reader has refreshed.
+        let report = if check.firewall_ready() {
+            firewall::latest()
+        } else {
+            None
+        };
+        let status = *shared.vdd_status.lock();
+        let rows = [
+            network(
+                StreamState::of(snap, client),
+                snap.mdns_active,
+                check.readings.address_present,
+                wifi,
+                reading,
+            ),
+            firewall_row(report.as_ref(), waiting, link),
+            cable(
+                client.on_usb(),
+                wifi,
+                snap.usb_cabled_devices > 0 || snap.usb_devices > 0,
+                snap.usb_service_reachable,
+                snap.apple_devices_installed,
+            ),
+            display(
+                status,
+                crate::vdd::task_health(),
+                check.readings.driver,
+                crate::capture::second_screen::windows_unsupported(shared),
+                reading,
+            ),
+            versions(connected, updates::recent_mismatch()),
+        ];
+        let mut done = false;
+        let mut recheck = false;
+        let mut feedback = false;
+        let mut start = false;
+        let modal = egui::Modal::new(egui::Id::new("connection-check"))
+            .backdrop_color(Color32::from_black_alpha(175))
+            .frame(
+                Frame::new()
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0, BORDER_STRONG))
+                    .corner_radius(16.0)
+                    .inner_margin(Margin::same(22)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 80.0).clamp(300.0, 570.0));
+                widgets::card_header(ui, "Connection check", |ui| {
+                    done = widgets::button(ui, Tone::Secondary, None, "Done").clicked();
+                });
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("connection-results")
+                    .max_height((ctx.content_rect().height() - 188.0).max(120.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for row in &rows {
+                            widgets::divider(ui);
+                            let (icon, color) = match row.state {
+                                State::Attention => (Icon::Warning, WARNING),
+                                State::Good => (Icon::Check, ACCENT),
+                                State::Checking => (Icon::Activity, TEXT_MUTED),
+                                _ => (row.icon, TEXT_MUTED),
+                            };
+                            let width = match row.action {
+                                Action::Apple(_) => 174.0,
+                                Action::Start | Action::Installer => 148.0,
+                                _ => 114.0,
+                            };
+                            widgets::icon_row(
+                                ui,
+                                icon,
+                                color,
+                                row.title,
+                                row.detail,
+                                width,
+                                |ui| match row.action {
+                                    Action::Firewall(port) => firewall_fix_action(
+                                        ui,
+                                        crate::firewall_fix::progress(),
+                                        port,
+                                    ),
+                                    Action::Apple(installed) => apple_devices_action(ui, installed),
+                                    Action::Start => {
+                                        start = widgets::button(
+                                            ui,
+                                            Tone::Secondary,
+                                            None,
+                                            "Start streaming",
+                                        )
+                                        .clicked()
+                                    }
+                                    Action::Installer => {
+                                        widgets::link(ui, "Download installer", INSTALLER_URL);
+                                    }
+                                    Action::None => {
+                                        widgets::badge(ui, row.state.label(), color);
+                                    }
+                                },
+                            );
+                        }
+                        if let Some(issue) =
+                            rows.iter().rev().filter_map(|row| row.issue).find(|issue| {
+                                matches!(
+                                    *issue,
+                                    "second_screen_tasks" | "second_screen" | "usb_service"
+                                )
+                            })
+                        {
+                            widgets::divider(ui);
+                            check.beta_row(ui, issue, &self.updates);
+                        }
+                    });
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    recheck = widgets::button_ex(
+                        ui,
+                        Tone::Secondary,
+                        Some(Icon::Refresh),
+                        "Check again",
+                        !(waiting || reading),
+                        0.0,
+                    )
+                    .clicked();
+                    feedback =
+                        widgets::button(ui, Tone::Ghost, Some(Icon::Mail), "Get help").clicked();
+                });
+            });
+        if start {
+            self.run_header_command(
+                crate::control::SupervisorCommand::Start,
+                snap.stream_start_attempt,
+            );
+        }
+        if feedback {
+            self.open_check_feedback(summary(&rows));
+        } else if !done && !modal.should_close() {
+            self.connection_check = Some(if recheck {
+                // Missing driver tasks stay reported: Setup, which puts them
+                // back, closes this app first.
+                Check::start(snap, &self.control.shared.listen_on.lock())
+            } else {
+                check
+            });
+        }
+    }
+}
+
+impl Check {
+    fn beta_row(&mut self, ui: &mut egui::Ui, issue: &'static str, seen: &updates::Updater) {
+        if self.beta.as_ref().is_some_and(|(key, _)| *key != issue) {
+            self.beta = None;
+        }
+        let status = self.beta.as_ref().map(|(_, status)| status);
+        let mut lookup = false;
+        match status {
+            None => widgets::setting_row(
+                ui,
+                "Beta fixes",
+                "Check for a test build for this problem. Nothing installs automatically.",
+                138.0,
+                |ui| {
+                    lookup =
+                        widgets::button(ui, Tone::Secondary, None, "Check for a fix").clicked();
+                },
+            ),
+            Some(Beta::Looking { .. }) => {
+                ui.label(muted("Checking for a matching Beta…"));
+            }
+            Some(Beta::NoMatch) => {
+                ui.label(muted("No matching Beta fix is listed for this version."));
+            }
+            Some(Beta::Failed) => {
+                widgets::setting_row(
+                    ui,
+                    "Beta fixes",
+                    "Couldn't check for a Beta fix. Check your internet connection.",
+                    112.0,
+                    |ui| {
+                        lookup = widgets::button(ui, Tone::Secondary, None, "Try again").clicked();
+                    },
+                );
+            }
+            Some(Beta::Available(version)) => {
+                let message = format!("Beta {version} may help. Check the version before installing. Beta builds can have bugs.");
+                widgets::setting_row(ui, "Optional Beta", &message, 110.0, |ui| {
+                    widgets::link(ui, "View Beta", BETA_PAGE);
+                });
+            }
+        }
+        if lookup {
+            let (tx, rx) = mpsc::channel();
+            let highest = seen.highest_beta();
+            let worker = std::thread::Builder::new()
+                .name("beta-fix".into())
+                .spawn(move || {
+                    let _ = tx.send(updates::beta_fix(issue, highest.as_deref()));
+                });
+            self.beta = Some((
+                issue,
+                if worker.is_ok() {
+                    Beta::Looking {
+                        started: Instant::now(),
+                        rx,
+                    }
+                } else {
+                    Beta::Failed
+                },
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run on a networked Windows machine in an isolated test process.
+    /// Reads only. Does not start a stream or invoke repair actions.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads this PC's network adapters, firewall policy and display driver"]
+    fn native_connection_check() {
+        let mut snap = StatsSnapshot::take();
+        // A previous network's display address, with the current port.
+        snap.listen_addr = "192.0.2.10:9876".into();
+        firewall::watch(9876);
+        for _ in 0..2 {
+            let mut check = Check::start(&snap, &ListenOn::All);
+            while check.poll() || check.pending.is_some() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(check.readings.address_present, Some(true));
+            check
+                .readings
+                .apply_address(&ListenOn::All, &mut snap.listen_addr);
+            assert_ne!(snap.listen_addr, "192.0.2.10:9876");
+            assert!(snap.listen_addr.ends_with(":9876"));
+            assert!(check.firewall_ready());
+            let policy = firewall::latest().expect("read the active firewall policy");
+            assert_eq!(policy.port, 9876);
+            let driver = check
+                .readings
+                .driver
+                .expect("read the display device state");
+            println!("Firewall check completed. Display driver state is {driver:?}.");
+        }
+    }
+
+    #[test]
+    fn address_refresh_respects_newer_results_and_adapter_selection() {
+        let before = "unknown:9888";
+        let after = "192.0.2.83:9888";
+        for (choice, current, expected) in [
+            (ListenOn::All, before, after),
+            (ListenOn::All, "192.0.2.7:9888", "192.0.2.7:9888"),
+            (ListenOn::Tailscale, before, before),
+            (ListenOn::Adapter("Ethernet".into()), before, before),
+        ] {
+            let mut displayed = current.to_owned();
+            let mut readings = Readings {
+                address_update: Some((before.to_owned(), after.to_owned())),
+                ..Default::default()
+            };
+            readings.apply_address(&choice, &mut displayed);
+            assert_eq!(displayed, expected);
+            assert!(readings.address_update.is_none());
+        }
+    }
+
+    #[test]
+    fn queued_adapter_results_expire_while_the_window_is_minimized() {
+        let before = "192.0.2.10:9876";
+        let after = "192.0.2.11:9876";
+        for (age, expected) in [(Duration::ZERO, after), (LIMIT, before)] {
+            let (tx, rx) = mpsc::channel();
+            let mut check = Check {
+                started: Instant::now() - age,
+                firewall_read: 0,
+                pending: Some(rx),
+                readings: Readings::default(),
+                beta: None,
+            };
+            tx.send(Readings {
+                address_present: Some(true),
+                address_update: Some((before.into(), after.into())),
+                ..Default::default()
+            })
+            .unwrap();
+            check.poll();
+            assert!(check.pending.is_none());
+            let mut displayed = before.to_owned();
+            check.readings.apply_address(&ListenOn::All, &mut displayed);
+            assert_eq!(displayed, expected);
+            assert_eq!(
+                check.readings.address_present,
+                (age < LIMIT).then_some(true)
+            );
+        }
+    }
+
+    #[test]
+    fn beta_lookup_has_its_own_deadline_and_drops_late_results() {
+        let (tx, rx) = mpsc::channel();
+        let mut check = Check {
+            started: Instant::now() - LIMIT,
+            firewall_read: 0,
+            pending: None,
+            readings: Readings::default(),
+            beta: Some((
+                "second_screen_tasks",
+                Beta::Looking {
+                    started: Instant::now(),
+                    rx,
+                },
+            )),
+        };
+        check.poll();
+        let Some((_, Beta::Looking { started, .. })) = &mut check.beta else {
+            panic!("stale adapter deadline canceled a new lookup");
+        };
+        *started -= LIMIT;
+        check.poll();
+        assert!(matches!(check.beta, Some((_, Beta::Failed))));
+        assert!(tx.send(Ok(Some("1.0.0-beta.1".into()))).is_err());
+    }
+
+    #[test]
+    fn only_evidence_of_a_working_connection_gets_a_ready_label() {
+        let port = network(StreamState::WaitingForPort, false, None, false, false);
+        assert_eq!(port.state, State::Attention);
+        assert!(!port.detail.contains("Another app"));
+        assert_eq!(versions(false, None).state, State::Waiting);
+        assert_eq!(versions(true, Some(OlderSide::Pc)).state, State::Good);
+        assert_eq!(versions(false, Some(OlderSide::Pc)).state, State::Attention);
+        assert_eq!(firewall_row(None, false, Link::None).state, State::Unknown);
+        assert_eq!(firewall_row(None, true, Link::None).action, Action::None);
+        // An iPad on the network got through, whatever the last reading said.
+        for waiting in [false, true] {
+            let through = firewall_row(None, waiting, Link::Wifi);
+            assert_eq!((through.state, through.action), (State::Good, Action::None));
+            // The cable doesn't use it: nothing to repair, and nothing known.
+            let cable = firewall_row(None, waiting, Link::Usb);
+            assert_eq!((cable.state, cable.action), (State::Unknown, Action::None));
+        }
+        assert_eq!(
+            network(StreamState::Ready, true, None, false, false).state,
+            State::Unknown
+        );
+        assert_eq!(
+            network(StreamState::Ready, false, Some(true), false, false).state,
+            State::Attention
+        );
+        assert_eq!(
+            network(StreamState::Ready, true, Some(true), false, false).state,
+            State::Good
+        );
+        assert_eq!(
+            network(StreamState::Off, true, Some(true), false, false).action,
+            Action::Start
+        );
+    }
+
+    #[test]
+    fn an_address_the_pc_still_has_is_kept() {
+        let adapter = |up, ip: &str| crate::network::Adapter {
+            name: String::new(),
+            kind: crate::network::Kind::Other,
+            up,
+            gateway: false,
+            ipv4: vec![ip.parse().unwrap()],
+        };
+        let adapters = [adapter(true, "192.0.2.10"), adapter(false, "192.0.2.11")];
+        assert!(on_adapter(&adapters, "192.0.2.10:9876"));
+        let vpn = |port| format!("198.51.100.7:{port}");
+        assert_eq!(replacement(&adapters, "192.0.2.10:9876", vpn), None);
+        for gone in ["192.0.2.11:9876", "192.0.2.12:9876", "unknown:9876"] {
+            assert!(!on_adapter(&adapters, gone), "{gone}");
+            let shown = replacement(&adapters, gone, vpn);
+            assert_eq!(shown.as_deref(), Some("198.51.100.7:9876"), "{gone}");
+        }
+        assert_eq!(
+            replacement(&adapters, "192.0.2.12:9876", |_| "192.0.2.12:9876".into()),
+            None
+        );
+    }
+
+    #[test]
+    fn help_contains_only_the_status_and_problem_codes() {
+        let text = summary(&[
+            firewall_row(None, false, Link::None),
+            versions(false, Some(OlderSide::Pc)),
+            cable(false, false, true, false, false),
+        ]);
+        assert_eq!(
+            text,
+            "Connection check\nWindows Firewall: Not checked\nApp compatibility: Needs attention [version]\nUSB cable: Needs attention [usb_service]"
+        );
+    }
+
+    #[test]
+    fn cable_presence_is_not_evidence_of_a_usb_session() {
+        let row = cable(false, true, true, true, true);
+        assert!(row.detail.contains("still using Wi-Fi"));
+        assert_eq!(row.state, State::Waiting);
+        assert_eq!(
+            cable(false, false, false, false, false).action,
+            Action::None
+        );
+        assert_eq!(
+            cable(false, true, true, false, true).action,
+            Action::Apple(true)
+        );
+        assert_eq!(cable(true, false, true, false, false).state, State::Good);
+    }
+
+    #[test]
+    fn inactive_driver_is_expected_and_unsupported_windows_gets_no_reinstall_loop() {
+        let idle = |device| display(VddStatus::Inactive, VddTaskHealth::Ok, device, false, false);
+        assert_eq!(idle(None).state, State::Unknown);
+        assert_eq!(idle(Some(DeviceState::Problem(22))).state, State::Waiting);
+        assert_eq!(idle(Some(DeviceState::Missing)).action, Action::Installer);
+        let tasks = |unsupported| {
+            display(
+                VddStatus::TaskFailed,
+                VddTaskHealth::TasksMissing,
+                None,
+                unsupported,
+                false,
+            )
+        };
+        assert_eq!(tasks(true).action, Action::None);
+        assert_eq!(tasks(false).action, Action::Installer);
+        assert!(summary(&[tasks(false)]).contains("[second_screen_tasks]"));
+    }
+}

@@ -34,6 +34,9 @@ enum Feedback {
         var connection: String?
         /// The diagnostics upload ID, which finds this iPad's rows.
         var supportID: String? = nil
+        var help: ConnectionHelp?
+        var attempts = 0
+        var attemptedTransport: String?
 
         @MainActor static func current(pcVersion: String?, connection: String?) -> Context {
             let info = Bundle.main.infoDictionary
@@ -63,7 +66,9 @@ enum Feedback {
 
     /// "EternalMonitor 0.3.2 (7) for iPad: Problem", so the studio can sort mail.
     static func subject(_ kind: Kind, _ context: Context) -> String {
-        "EternalMonitor \(context.appVersion) (\(context.build)) for iPad: \(kind.label)"
+        let base = "EternalMonitor \(context.appVersion) (\(context.build)) for iPad: \(kind.label)"
+        guard case .problem = kind, let help = context.help else { return base }
+        return base + " [" + help.rawValue + "]"
     }
 
     /// Said first in Mail whenever the Diagnostics report is attached, since
@@ -81,6 +86,9 @@ enum Feedback {
         }
         if case .problem(let title) = kind {
             lines.append("Problem: \(title)")
+            if let help = context.help { lines.append("Evidence: \(help.evidence)") }
+            if let transport = context.attemptedTransport { lines.append("Last attempt: \(transport)") }
+            if context.attempts > 0 { lines.append("Attempts: \(context.attempts)") }
         }
         lines.append("App: EternalMonitor \(context.appVersion) (\(context.build)) for iPad")
         lines.append("iPadOS: \(context.systemVersion)")

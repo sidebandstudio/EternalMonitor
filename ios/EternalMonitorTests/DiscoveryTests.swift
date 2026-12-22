@@ -45,6 +45,33 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(DiscoveredHost.resolved(name: "PC", port: 0, addresses: [ipv4("10.0.0.5")]).port, 9876)
     }
 
+    func testBonjourSkipsLoopbackAndKeepsLookingForThePC() {
+        let unusable = [Data([1, 2]), ipv4("127.0.0.1"), ipv4("127.2.3.4"), ipv4("0.0.0.0")]
+        let pending = DiscoveredHost.resolved(name: "PC", port: 9876, addresses: unusable)
+        XCTAssertNil(pending.address)
+        XCTAssertTrue(pending.finding)
+        let resolved = DiscoveredHost.resolved(name: "PC", port: 9988, addresses: unusable + [ipv4("10.0.0.7")])
+        XCTAssertEqual(resolved.address, "10.0.0.7")
+        XCTAssertEqual(resolved.port, 9988)
+        XCTAssertFalse(resolved.finding)
+        XCTAssertNil(NetworkScanner.ipv4Address(hostName: "127.0.0.1"))
+        XCTAssertEqual(NetworkScanner.ipv4Address(hostName: "192.0.2.4"), "192.0.2.4")
+    }
+
+    func testDifferentPortsAtOneAddressRemainAvailableDuringLookup() {
+        let scanner = NetworkScanner()
+        let name = MovedPC.serviceName(pcName: "Studio")
+        let saved = DiscoveredHost(name: name, address: "192.168.1.20", port: 9888)
+        scanner.merge(saved)
+        scanner.merge(DiscoveredHost(name: "Another app", address: "192.168.1.20", port: 9876))
+        let moved = MovedPC.newAddress(pcName: "Studio", host: "192.168.1.20", port: 9876, found: scanner.claims)
+        XCTAssertEqual(moved?.port, 9888)
+        XCTAssertEqual(scanner.hosts.count, 2)
+        scanner.merge(DiscoveredHost(name: name, address: "192.168.1.21", port: 9899))
+        XCTAssertEqual(scanner.hosts.count, 2)
+        XCTAssertFalse(scanner.hosts.contains(saved))
+    }
+
     func testAPCStillBeingFoundNeverReplacesOneWithAnAddress() {
         let scanner = NetworkScanner()
         scanner.merge(DiscoveredHost.resolved(name: "PC", port: 9876, addresses: [ipv6("fe80::1")]))
