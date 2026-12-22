@@ -372,6 +372,8 @@ pub struct AnalyzerApp {
     /// pairing reset).
     settings_error: Option<String>,
     settings_start_on_boot: bool,
+    /// The one question after the first picture hasn't been answered.
+    ask_start_on_boot: bool,
     settings_keep_running_in_tray: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
@@ -585,6 +587,7 @@ impl AnalyzerApp {
             settings_fps_target: fps_target,
             settings_error: None,
             settings_start_on_boot: start_on_boot,
+            ask_start_on_boot: persisted.ask_start_on_boot,
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
@@ -695,6 +698,7 @@ impl AnalyzerApp {
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
+            ask_start_on_boot: self.ask_start_on_boot,
             keep_running_in_tray: self.settings_keep_running_in_tray,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,

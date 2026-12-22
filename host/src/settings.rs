@@ -61,6 +61,10 @@ pub struct SettingsFile {
     #[serde(default, deserialize_with = "read_orientation")]
     pub vdd_orientation: crate::vdd_settings::Orientation,
     pub start_on_boot: bool,
+    /// A new install that hasn't answered "Open EternalMonitor when Windows
+    /// starts?" yet, asked once after the first picture.
+    #[serde(default)]
+    pub ask_start_on_boot: bool,
     /// Closing the window leaves the host in the system tray. On unless
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
@@ -259,6 +263,7 @@ impl Default for SettingsFile {
             vdd_match_resolution: true,
             vdd_orientation: Default::default(),
             start_on_boot: false,
+            ask_start_on_boot: false,
             keep_running_in_tray: true,
             tray_icon_used: false,
             feedback_sessions: 0,
@@ -272,6 +277,16 @@ impl Default for SettingsFile {
 }
 
 impl SettingsFile {
+    /// What a new install starts with, besides the defaults: a second screen
+    /// where Windows can add one (`windows_11`), else a mirror, and the one
+    /// question. Settings saved by any earlier run stay as they are.
+    pub fn start_new_install(&mut self, windows_11: bool) {
+        if windows_11 {
+            self.capture_display = Some(crate::control::CAPTURE_VIRTUAL_SENTINEL.into());
+        }
+        self.ask_start_on_boot = true;
+    }
+
     /// Upgrade old settings once, before networking starts. An invalid or
     /// missing secret is replaced; entropy failures never disable pairing.
     pub fn ensure_auth_token(&mut self) -> Result<[u8; 16], getrandom::Error> {
@@ -375,8 +390,8 @@ fn settings_path() -> Option<PathBuf> {
 
 static FRESH_INSTALL: AtomicBool = AtomicBool::new(false);
 
-/// Notes whether this is a fresh install, when the window opens first-run
-/// setup. Call first thing at launch: the single-instance check, the
+/// Notes whether this is a fresh install, which starts with
+/// [`SettingsFile::start_new_install`]. Call first thing at launch: the single-instance check, the
 /// session log and diagnostics create the settings folder and files in it.
 pub fn note_launch() {
     let fresh = app_data_dir().is_some_and(|dir| holds_nothing(&dir));
@@ -403,6 +418,30 @@ fn holds_nothing(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_install_starts_with_a_second_screen_only_on_windows_11() {
+        for (windows_11, target) in [
+            (true, crate::control::CaptureTarget::VirtualExtended),
+            (false, crate::control::CaptureTarget::PrimaryAuto),
+        ] {
+            let mut settings = SettingsFile::default();
+            settings.start_new_install(windows_11);
+            let text = serde_json::to_string(&settings).unwrap();
+            let saved: SettingsFile = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                crate::control::CaptureTarget::from_setting(saved.capture_display.as_deref()),
+                target
+            );
+            assert!(saved.ask_start_on_boot);
+        }
+        // Saved before the question existed: a mirror stays a mirror, and
+        // nothing is asked.
+        let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
+        let old: SettingsFile = serde_json::from_str(old).unwrap();
+        assert_eq!(old.capture_display, None);
+        assert!(!old.ask_start_on_boot);
+    }
 
     #[test]
     fn old_settings_default_packet_size_and_new_settings_round_trip() {
