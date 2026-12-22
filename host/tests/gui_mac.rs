@@ -200,6 +200,10 @@ fn connect(shared: &SharedControl, peer: PeerId, ago: Duration) {
 
 /// The device says it shows pictures.
 fn picture(shared: &SharedControl, peer: PeerId) {
+    pictures(shared, peer, 40);
+}
+
+fn pictures(shared: &SharedControl, peer: PeerId, shown: u32) {
     let mut session = shared.session.lock();
     let id = session.session_id().unwrap();
     session.handle_control(
@@ -207,7 +211,7 @@ fn picture(shared: &SharedControl, peer: PeerId) {
         id,
         ControlMessage::ReceiverReport(ReceiverReport {
             stream_epoch: 1,
-            frames_complete: 40,
+            frames_complete: shown,
             frags_received: 900,
             rtt_ms_x10: 32,
             ..Default::default()
@@ -317,6 +321,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
+    a_picture_that_stops_offers_no_repair(&mac);
     what_is_in_the_way_has_one_button(&mac, &mut results);
     a_known_device_is_waited_for_by_name(&mac, &mut results);
     the_other_pages_speak_of_a_mac(&mac, &mut results);
@@ -850,12 +855,35 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     press(&mut window, "Back");
     press(&mut window, "Back");
     press(&mut window, "Help");
-    // It checks Windows Firewall, Apple Devices and the display driver.
-    assert!(!shows(&window, "Check connection"));
+    // They are about Windows Firewall, Apple Devices and the display driver.
+    for windows_only in ["Check connection", "Fix a problem"] {
+        assert!(!shows(&window, windows_only), "{windows_only}");
+    }
     press(&mut window, "Send feedback");
     window.get_by_role_and_label(Role::CheckBox, "Include app and Mac details");
     no_windows_wording(&mut window, "Send feedback");
     results.extend_harness(&mut window);
+    mac.afresh();
+}
+
+/// "Fix it" repairs what goes wrong on a PC, so a Mac doesn't offer it.
+fn a_picture_that_stops_offers_no_repair(mac: &Mac) {
+    let shared = shared();
+    live(&shared, wifi());
+    let mut home = window(&shared, OPENS);
+    for stop in 1..=4 {
+        for _ in 0..6 {
+            PIPELINE_STATS.lock().encode_frame_count += 30;
+            pictures(&shared, wifi(), 40 + stop);
+            home.run_steps(1);
+            std::thread::sleep(Duration::from_millis(450));
+        }
+    }
+    home.run_steps(4);
+    assert!(shows(&home, "Test iPhone is your second screen"));
+    for offer in ["Fix it", "Picture keeps freezing"] {
+        assert!(!shows(&home, offer), "{offer}");
+    }
     mac.afresh();
 }
 
@@ -1066,7 +1094,12 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
     };
     absent(
         &window,
-        &["Graphics tablet", "Check connection", "Skip setup"],
+        &[
+            "Graphics tablet",
+            "Check connection",
+            "Fix a problem",
+            "Skip setup",
+        ],
     );
     press(&mut window, "Settings");
     open_advanced(&mut window);

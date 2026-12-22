@@ -118,7 +118,23 @@ fn the_source_and_the_english_file_agree() {
                         .map(|c| (c[1].to_string(), unescape(&c[2]))),
                 );
                 let text = other.replace_all(&text, "");
-                literals.extend(literal.captures_iter(&text).map(|c| unescape(&c[1])));
+                let here: Vec<_> = literal
+                    .captures_iter(&text)
+                    .map(|c| unescape(&c[1]))
+                    .collect();
+                // What a repair says is a `fix::Text`, translated where it is
+                // shown. The goals of its report are too.
+                if ["fix/run.rs", "fix/report.rs", "gui/port_notice.rs"]
+                    .iter()
+                    .any(|file| path.ends_with(file))
+                {
+                    translated.extend(
+                        here.iter()
+                            .filter(|text| english.contains_key(*text))
+                            .cloned(),
+                    );
+                }
+                literals.extend(here);
             }
         }
     }

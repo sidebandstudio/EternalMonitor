@@ -562,6 +562,9 @@ final class ComingBackTests: XCTestCase {
         XCTAssertFalse(manager.pcSeen)
         XCTAssertNil(manager.hostInfo)
 
+        // The first attempt's HELLO2s still wait there. An answer to one of
+        // them reaches nobody.
+        _ = await Task.detached { host.helloAttempts(within: 0.4) }.value
         let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
         XCTAssertTrue(accepted)
         try await until("handshake") { manager.hostInfo != nil }

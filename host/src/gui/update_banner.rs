@@ -548,7 +548,7 @@ impl AnalyzerApp {
             Platform::Windows => crate::updates::mismatch_text(side),
             Platform::Mac => mac_mismatch_text(side),
         };
-        let mut action = None;
+        let mut update = false;
         match side {
             // The Mac host has no updates to offer (no Windows installer, no
             // download page for it): it says what is older, and that's all.
@@ -570,9 +570,7 @@ impl AnalyzerApp {
                 let width = buttons_width(ui, &[website, label]);
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
                     widgets::link(ui, website, WEBSITE_DOWNLOAD);
-                    if widgets::button(ui, Tone::Primary, None, label).clicked() {
-                        action = Some(available);
-                    }
+                    update = widgets::button(ui, Tone::Primary, None, label).clicked();
                 });
             }
             OlderSide::Ipad => {
@@ -583,12 +581,20 @@ impl AnalyzerApp {
                 });
             }
         }
-        match action {
-            Some(true) => self.update_action(ui.ctx(), Action::UpdateNow),
-            Some(false) => self.updates.check_now(),
-            None => {}
+        if update {
+            self.update_this_pc(ui.ctx());
         }
         ui.add_space(GAP - 10.0);
+    }
+
+    /// Updates this copy, or looks for the update first. The banner on every
+    /// page shows how it goes.
+    pub(super) fn update_this_pc(&mut self, ctx: &egui::Context) {
+        if self.updates.available_version().is_some() {
+            self.update_action(ctx, Action::UpdateNow);
+        } else {
+            self.updates.check_now();
+        }
     }
 
     /// The rows in Settings > Advanced. The Mac host shows only its version:

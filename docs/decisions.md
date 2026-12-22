@@ -619,6 +619,13 @@ is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 - The iPad follows the capabilities for as long as the session lasts. The panel's
   words come from `ScreenControls.isMac`, which stays between two sessions.
 
+### No "Fix it" on a Mac
+
+Its repairs are for Windows: the firewall, Apple Devices, the display driver, the
+graphics card, and settings of the encoders there. A Mac's window therefore shows
+none of its buttons. What a Mac needs has a notice with its own button: a permission,
+"Try again" for the second screen, or "Reopen EternalMonitor".
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.

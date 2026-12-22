@@ -536,6 +536,14 @@ pub(crate) fn note_hardware(description: &str) {
     NAMES.write().note_hardware(description);
 }
 
+/// `text` without the names uploads leave out, for a report whose sender
+/// leaves them out too.
+pub(crate) fn leave_out_names(text: &str) -> String {
+    let names = NAMES.read();
+    let lines: Vec<String> = text.lines().map(|line| redact(line, &names)).collect();
+    lines.join("\n")
+}
+
 /// `line` without the names in `names`. A log line's time and level stay.
 /// The user's and the PC's names go first, then device names in what is
 /// left, so a device name never cuts a profile path short.

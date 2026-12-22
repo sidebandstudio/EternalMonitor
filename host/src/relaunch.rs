@@ -274,6 +274,12 @@ impl Restart {
         self.failed
     }
 
+    /// The change the last restart was for is taken back: nothing is left to
+    /// restart for.
+    pub fn forget_failure(&mut self) {
+        self.failed = None;
+    }
+
     /// Runs `hand_over` on its own thread unless a restart already waits or
     /// an update hands over; then says which.
     pub fn begin(

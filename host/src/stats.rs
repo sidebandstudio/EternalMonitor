@@ -82,6 +82,8 @@ pub struct PipelineStats {
     pub usb_devices: usize,
     pub usb_cabled_devices: usize,
     pub usb_ipads: usize,
+    /// How often the cables were looked at, in this app run.
+    pub usb_looks: u64,
     pub usb_link_state: String,
 
     pub apple_devices_installed: bool,
@@ -157,6 +159,7 @@ impl PipelineStats {
             usb_link_state: "Checking Apple device service".into(),
             usb_cabled_devices: 0,
             usb_ipads: 0,
+            usb_looks: 0,
             apple_devices_installed: false,
             usb_frames_dropped: 0,
             target_addr: String::new(),
@@ -193,6 +196,7 @@ impl PipelineStats {
         self.gpu_detection_stalled = previous.gpu_detection_stalled;
         self.driver_update_vendors = previous.driver_update_vendors;
         self.mdns_active = previous.mdns_active;
+        self.usb_looks = previous.usb_looks;
         self.stream_status = previous.stream_status;
         self.stream_start_attempt = previous.stream_start_attempt;
         previous.audio

@@ -872,6 +872,7 @@ async fn supervise(
             stats.usb_service_reachable = true;
             stats.usb_devices = 1;
             stats.usb_ipads = 1;
+            stats.usb_looks += 1;
             stats.usb_link_state = "Waiting for direct test listener".into();
         }
         let alone = cables.plugged_in(DIRECT, 0);
@@ -1008,6 +1009,7 @@ async fn supervise_devices(
                     stats.usb_ipads = cabled.ipads
                         + devices.iter().filter(|device| device.is_ipad()).count();
                     stats.apple_devices_installed = cabled.apple_devices_installed;
+                    stats.usb_looks += 1;
                     if !available { stats.usb_link_state = "Apple device service unavailable".into(); }
                     else if devices.is_empty() { stats.usb_link_state = "Waiting for an iPad".into(); }
                     else if ![LINK_USED, LINK_QUIET].contains(&stats.usb_link_state.as_str()) {

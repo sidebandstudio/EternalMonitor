@@ -9,7 +9,7 @@ config never blocks or degrades a PC or iPad that works.** It may only
   default (a shorter wait would fail PCs and iPads that are slow but work),
 - start Second screen sessions in the mirror on narrowly named hardware
   where the second screen is known not to start, which the user can always
-  override with Try again,
+  override with Fix it or Try again,
 - choose how the PC's window draws (DX12 or Vulkan, on its own graphics
   card) on a named graphics vendor and driver range, from the next launch,
   below the user's own choice and the PC's memory of renderers that crashed.
@@ -110,11 +110,11 @@ off slow connections and could stop the iPad's automatic reconnects.
 On a matching PC in Second screen mode, the first connection of an app run
 saves a `hardware_rule` failure without turning the driver on, so it is
 handled like a failure the PC remembers: the iPad gets the mirror, the
-home page shows the notice with Try again, and the host tries by itself
+home page shows the notice with Fix it, and the host tries by itself
 after the usual waits (1 h, then 6 h, …).
 
 A PC where the second screen has shown a picture, with or without a rule
-then, or where Try again was clicked, is exempt from every rule for good
+then, or where Fix it or Try again started it, is exempt from every rule for good
 (`second-screen-rule.json`, keyed by its graphics cards, so a driver or
 Windows update keeps it): a rule never moves a PC that works into the
 mirror. Mirror mode is never affected, and Second screen is never hidden.

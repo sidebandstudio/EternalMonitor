@@ -1,6 +1,7 @@
 //! What the home page says while another program holds the stream's port.
 
-use crate::i18n::{tr, trf};
+use crate::fix::{say, Text};
+use crate::i18n::tr;
 use crate::startup::port::{Held, HeldBy};
 
 /// What the notice says, naming the program when Windows does. None while
@@ -8,37 +9,36 @@ use crate::startup::port::{Held, HeldBy};
 /// itself. None too while Windows has refused the port only a few times with
 /// no program on it. The port and the rest of what Windows said are in the
 /// log.
-pub(super) fn port_notice_text(held: &Held) -> Option<(String, String)> {
-    let in_the_way = tr("Another program is in the way").to_string();
+pub(super) fn port_notice(held: &Held) -> Option<(Text, Text)> {
+    let in_the_way = say("Another program is in the way");
     Some(match &held.by {
         HeldBy::OtherCopy => (
-            tr("EternalMonitor is already running").into(),
-            tr("Only one copy can work at a time. Quit the other one, and this one starts by itself.").into(),
+            say("EternalMonitor is already running"),
+            say("Only one copy can work at a time. Quit the other one, and this one starts by itself."),
         ),
         HeldBy::Program(program) => (
             in_the_way,
-            trf(
-                "{program} uses the connection your iPad needs. Quit {program}, and this starts by itself.",
-                &[("program", program)],
-            ),
+            say("{program} uses the connection your iPad needs. Quit {program}, and this starts by itself.").with("program", program),
         ),
         HeldBy::Windows | HeldBy::WindowsService | HeldBy::Unknown => (
             in_the_way,
-            tr("It uses the connection your iPad needs. Restart the PC to free it.").into(),
+            say("It uses the connection your iPad needs. Restart the PC to free it."),
         ),
         HeldBy::Blocked { ipv6, .. } => (
-            tr("Windows won't let your iPad in").into(),
+            say("Windows won't let your iPad in"),
             match ipv6.as_deref() {
-                Some(HeldBy::Program(program)) => trf(
-                    "{program} or a security app may be using the connection. Quit it, and this starts by itself.",
-                    &[("program", program)],
-                ),
-                _ => tr("A firewall or security app can do this. Allow EternalMonitor in it.").into(),
+                Some(HeldBy::Program(program)) => say("{program} or a security app may be using the connection. Quit it, and this starts by itself.").with("program", program),
+                _ => say("A firewall or security app can do this. Allow EternalMonitor in it."),
             },
         ),
         // Checked again before anything is said.
         HeldBy::ThisCopy | HeldBy::Refused => return None,
     })
+}
+
+/// [`port_notice`] in the window's language.
+pub(super) fn port_notice_text(held: &Held) -> Option<(String, String)> {
+    port_notice(held).map(|(title, body)| (title.shown(), body.shown()))
 }
 
 /// The Mac window's: macOS doesn't say which program has the port.
@@ -51,6 +51,7 @@ pub(super) fn mac_port_notice_text(held: &Held) -> Option<(String, String)> {
         )),
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

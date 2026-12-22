@@ -1773,7 +1773,7 @@ fn pick_new_virtual_output<'a>(before: &[String], now: &'a [OutputInfo]) -> Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use parking_lot::Mutex;
@@ -2188,7 +2188,7 @@ mod tests {
     }
 
     /// An iPad with the id `device_id` and the panel `(w, h)` connects.
-    pub(super) fn connect_ipad(shared: &SharedControl, device_id: u64, panel: (u16, u16)) {
+    pub(crate) fn connect_ipad(shared: &SharedControl, device_id: u64, panel: (u16, u16)) {
         connect_ipad_at(shared, device_id, panel, 60);
     }
 

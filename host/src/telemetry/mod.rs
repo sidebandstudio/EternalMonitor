@@ -14,6 +14,7 @@ use std::{
 mod periodic;
 mod redact;
 use periodic::Periodic;
+pub(crate) use redact::leave_out_names;
 #[cfg(any(windows, test))]
 pub(crate) use redact::note_audio_device;
 pub(crate) use redact::note_client_device;
