@@ -390,10 +390,11 @@ impl ResolutionMemory {
     }
 }
 
-/// Writes the resolution record on a thread of its own, as the second screen
-/// record is written (#137). The newest content is kept until it is on disk:
-/// a write that fails is tried again after [`RECORD_RETRY`], and at quit.
-/// Newer content replaces older content not written yet.
+/// Writes a small record on a thread of its own, as the second screen
+/// record is written (#137): resolutions, sides, the driver's last start. The
+/// newest content is kept until it is on disk: a write that fails is tried
+/// again after [`RECORD_RETRY`], and at quit. Newer content replaces older
+/// content not written yet.
 pub struct RecordSaver {
     state: parking_lot::Mutex<RecordSaving>,
     /// Wakes the writer: content to write.
@@ -403,7 +404,7 @@ pub struct RecordSaver {
     write: fn(&Path, &str) -> io::Result<()>,
 }
 
-/// The pause before a failed write of the resolution record is tried again.
+/// The pause before a failed write of a record is tried again.
 pub const RECORD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Default)]
@@ -461,11 +462,11 @@ impl RecordSaver {
         if start {
             let saver = std::sync::Arc::clone(self);
             let spawned = std::thread::Builder::new()
-                .name("resolution-save".into())
+                .name("record-save".into())
                 .spawn(move || saver.run());
             if let Err(error) = spawned {
                 self.state.lock().running = false;
-                tracing::warn!(%error, "Could not start saving the second screen resolution");
+                tracing::warn!(%error, "Could not start saving a second screen setting");
             }
         }
     }
@@ -493,7 +494,7 @@ impl RecordSaver {
                     if !state.failed {
                         tracing::warn!(
                             %error,
-                            "Could not save the second screen resolution — trying again"
+                            "Could not save a second screen setting — trying again"
                         );
                     }
                     state.failed = true;
@@ -848,11 +849,39 @@ pub fn load_record(path: &Path) -> Option<CursorRecord> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-pub fn save_record(path: &Path, record: &CursorRecord) -> io::Result<()> {
-    replace(
-        path,
-        &serde_json::to_string(record).map_err(io::Error::other)?,
-    )
+/// The record of the driver's last start: at once for this host, and in its
+/// file, if any, for a relaunched one.
+#[derive(Debug, Default)]
+pub struct CursorMemory {
+    latest: Option<CursorRecord>,
+    path: Option<std::path::PathBuf>,
+    pub saver: std::sync::Arc<RecordSaver>,
+}
+
+impl CursorMemory {
+    pub fn open(path: std::path::PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            ..Default::default()
+        }
+    }
+
+    /// The driver started. The record goes to the writer: the second screen,
+    /// which is coming up, never waits for the disk. A crash before it is
+    /// written leaves the record of an earlier start, which says nothing
+    /// about this one ([`running_cursor`]).
+    pub fn note(&mut self, record: CursorRecord) {
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&record)) {
+            self.saver.queue(path.clone(), text);
+        }
+        self.latest = Some(record);
+    }
+
+    /// The last start this host noted, or the one in the file.
+    pub fn record(&self) -> Option<CursorRecord> {
+        let kept = || load_record(self.path.as_deref()?);
+        self.latest.clone().or_else(kept)
+    }
 }
 
 /// Whether the installed driver reads `<cursor>` at all: releases from
@@ -2723,6 +2752,11 @@ mod tests {
             arrival,
         };
         let run = |arrival| DriverRun::Running(start(arrival));
+        let save = |path: &Path, record: &CursorRecord| {
+            let mut memory = CursorMemory::open(path.to_path_buf());
+            memory.note(record.clone());
+            assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        };
         let ours = render(&modes_for_client(1668, 2420, 60), None);
         let cursor = starting_cursor(Some(&ours), true, false);
 
@@ -2730,7 +2764,7 @@ mod tests {
         let record = record_after_enable(DriverRun::Off, run(10), Some(&ours), cursor).unwrap();
         assert_eq!(record.cursor, hardware(128, 128));
         assert_eq!(record.settings_sha256.len(), 64);
-        save_record(&path, &record).unwrap();
+        save(&path, &record);
         assert_eq!(
             running_cursor(load_record(&path).as_ref(), run(10)),
             hardware(128, 128)
@@ -2785,7 +2819,7 @@ mod tests {
             let cursor = starting_cursor(Some(&users), true, false);
             let record =
                 record_after_enable(DriverRun::Off, run(arrival), Some(&users), cursor).unwrap();
-            save_record(&path, &record).unwrap();
+            save(&path, &record);
             let running = running_cursor(load_record(&path).as_ref(), run(arrival));
             assert_eq!(running, hardware(max, max));
             let DriverCursor::Hardware(caps) = running else {
@@ -2809,6 +2843,51 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert_eq!(load_record(&path), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second screen comes up while the disk stands still: the start is
+    /// known at once, and on disk by the time the app has quit. A host
+    /// relaunched after a crash before that finds an earlier start's record,
+    /// and takes the pointer for unknown.
+    #[test]
+    fn a_driver_start_is_known_before_it_is_on_disk() {
+        static DISK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        fn waits(path: &Path, text: &str) -> io::Result<()> {
+            let _disk = DISK.lock();
+            write_record(path, text)
+        }
+        let dir = temp_dir("vdd-cursor-background-test");
+        let path = dir.join(CURSOR_RECORD);
+        let started = |arrival| CursorRecord {
+            instance: DriverInstance {
+                boot_id: 205,
+                arrival,
+            },
+            settings_sha256: String::new(),
+            cursor: hardware(128, 128),
+        };
+        let pointer = |memory: &CursorMemory, arrival| {
+            let running = DriverRun::Running(started(arrival).instance);
+            running_cursor(memory.record().as_ref(), running)
+        };
+        let mut memory = CursorMemory {
+            saver: std::sync::Arc::new(RecordSaver::with_writer(waits)),
+            ..CursorMemory::open(path.clone())
+        };
+        memory.note(started(10));
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+
+        let disk = DISK.lock();
+        memory.note(started(11));
+        assert_eq!(pointer(&memory, 11), hardware(128, 128));
+        assert_eq!(load_record(&path), Some(started(10)), "not written yet");
+        let relaunched = CursorMemory::open(path.clone());
+        assert_eq!(pointer(&relaunched, 11), DriverCursor::Unknown);
+
+        drop(disk);
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        assert_eq!(pointer(&relaunched, 11), hardware(128, 128));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review r5: only a driver seen off before the Enable started in it.

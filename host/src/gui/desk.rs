@@ -16,7 +16,7 @@ use qrcode::{Color as QrModule, QrCode};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot};
-use crate::arrangement::{nearest_side, Screen, Side};
+use crate::arrangement::{between, nearest_side, Screen, Side};
 use crate::i18n::tr;
 
 /// The size the picture is laid out on.
@@ -440,9 +440,10 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
     let ipad = desk.movable.then(|| {
         let at = to_window(motion.ipad.now(time, seconds));
         let response = ui.interact(at, id.with("ipad"), Sense::click_and_drag());
-        (held, put) = moved_by_user(ui, &response, desk.side, |at| {
-            ((at - origin) / scale).to_pos2()
-        });
+        // Between two of the PC's screens it is on no side yet: every one,
+        // also the one it is drawn on, is a move.
+        let side = (!between(desk.screens)).then_some(desk.side);
+        (held, put) = moved_by_user(ui, &response, side, |at| ((at - origin) / scale).to_pos2());
         response
     });
 
@@ -542,7 +543,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
 fn moved_by_user(
     ui: &Ui,
     response: &Response,
-    side: Side,
+    side: Option<Side>,
     to_canvas: impl Fn(Pos2) -> Pos2,
 ) -> (Option<Pos2>, Option<Side>) {
     if response.clicked() || response.drag_started() {
@@ -562,7 +563,7 @@ fn moved_by_user(
         let put = response
             .interact_pointer_pos()
             .map(|at| side_at(to_canvas(at)))
-            .filter(|put| *put != side);
+            .filter(|put| Some(*put) != side);
         return (None, put);
     }
     if response.hovered() {
@@ -593,7 +594,7 @@ fn moved_by_user(
         .find(|(key, _)| input.consume_key(egui::Modifiers::NONE, *key))
         .map(|(_, side)| side)
     });
-    (None, put.filter(|put| *put != side))
+    (None, put.filter(|put| Some(*put) != side))
 }
 
 pub(super) fn side_name(side: Side) -> &'static str {
