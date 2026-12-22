@@ -1,6 +1,6 @@
 # The Rust jobs from ci.yml, for feat/0.4-mac-host only. ci.yml runs on main
-# and pull requests, and this branch has neither. No artifacts are uploaded and
-# no secrets are used: the repository is public.
+# and pull requests, and this branch has neither. Its only artifact is the
+# window pictures, checked as in ci.yml: the repository is public.
 name: Mac host (Rust)
 
 on:
@@ -122,4 +122,18 @@ jobs:
       - name: Test workspace (includes synthetic end-to-end stream)
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Check the host-gui-snapshots artifact for secret values
+        # Artifacts are public and not masked like the job log.
+        id: snapshot-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN host/tests/snapshots/
+      - name: Retain GUI comparison images
+        if: always() && steps.snapshot-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-gui-snapshots
+          path: host/tests/snapshots/
+          retention-days: 7
