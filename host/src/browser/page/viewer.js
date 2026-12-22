@@ -17,6 +17,7 @@ const WORDS = {
   pairing_off: 'Turn on pairing in EternalMonitor on the PC. A browser needs it.',
   rate_limited: 'Too many wrong codes. Wait a little, then try again.',
   busy: 'Another device is viewing this PC. Disconnect it first.',
+  tablet_mode: 'The PC is set to Graphics tablet, which has no picture. Choose Mirror or Second screen there.',
   stopped: 'Streaming is stopped on the PC. Start it there, then connect again.',
   restarting: 'The PC is restarting its stream. Try again in a moment.',
   failed: 'The PC could not start its stream. Check EternalMonitor there.',

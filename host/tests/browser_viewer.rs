@@ -1102,6 +1102,25 @@ fn a_view_lasts_through_a_restart_at_another_size_and_ends_with_a_stop() {
     }
 }
 
+/// Graphics tablet has no picture for a browser to show.
+#[test]
+fn a_pc_set_as_a_tablet_says_so() {
+    let host = Host::start();
+    let mut browser = host.paired(json!({ "remember": true }));
+    let kept = browser.ready()["saved"].clone();
+    browser.pictures(5);
+    host.shared.tablet_requested.store(true, Ordering::SeqCst);
+    host.command(SupervisorCommand::Restart);
+    assert_eq!(browser.ended(), "reconnect");
+    let code = host.code();
+    let deadline = Instant::now() + SOON;
+    while host.returning(&kept).refused() != "tablet_mode" {
+        assert!(Instant::now() < deadline, "never in tablet mode");
+    }
+    assert_eq!(host.paired(json!({})).refused(), "tablet_mode");
+    assert_eq!(host.code(), code, "a code is not spent on it");
+}
+
 #[test]
 fn quitting_tells_the_browser() {
     let mut host = Host::start();
