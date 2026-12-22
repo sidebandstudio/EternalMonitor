@@ -2,9 +2,10 @@ import XCTest
 
 /// On a phone in landscape, or a short one, the number pad covers the sheet's
 /// Pair button, so the navigation bar offers Pair too. iPad never shows it.
-final class PairingLandscapeTests: XCTestCase {
+final class PairingLandscapeTests: UITestCase {
     override func tearDown() {
         rotate(.portrait)
+        super.tearDown()
     }
 
     /// XCUIDevice rotates every simulator but the iPhone Duo, which follows
@@ -40,8 +41,7 @@ final class PairingLandscapeTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "pairing"
-        app.launch()
-        defer { app.terminate() }
+        launchCleanly(app)
         assertTurned(app, to: .landscapeLeft)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.typeText("123456")
@@ -73,7 +73,7 @@ final class PairingLandscapeTests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES"]
             app.launchEnvironment["EM_UI_PREVIEW"] = state
-            app.launch()
+            launchCleanly(app)
             assertTurned(app, to: .landscapeLeft)
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.waitForExistence(timeout: 10), state)
@@ -101,7 +101,6 @@ final class PairingLandscapeTests: XCTestCase {
                 try? XCUIScreen.main.screenshot().pngRepresentation
                     .write(to: URL(fileURLWithPath: "\(out)/\(state)-landscape.png"))
             }
-            app.terminate()
         }
     }
 }
