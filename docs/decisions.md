@@ -729,6 +729,12 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   size instead. If Smoother has to rest there about as soon, it has the iPad's own pixels
   back and rests: less work didn't help. A film, and one with a resolution of its own, only makes
   it rest.
+- A rest of Smoother lasts a minute, and twice as long each further time, up to ten
+  minutes. After two minutes of movement at its frame rate the next rest is a short one
+  again: a moment now and then is no PC that is too slow. A rest for a slow connection
+  needs three such minutes. It ends only once the bitrate is back, so after two the
+  picture would change up to thirty times an hour on a connection that falls every four
+  minutes.
 - Windows doesn't say who set a scale. The app notes the one it had and its own in
   `vdd-scale.json` before it sets it, and puts the first back only while the display
   still has exactly its own. The note stays until the display is seen with the first

@@ -7020,9 +7020,9 @@ mod tests {
         for (every, rests) in [
             (None, 0),
             (Some(1810), 60),
-            (Some(610), 1500),
-            (Some(310), 2650),
-            (Some(250), 2500),
+            (Some(610), 330),
+            (Some(310), 700),
+            (Some(250), 800),
         ] {
             let (own, resting, changes) = hour(every, [120, 117]);
             let seen = format!("{every:?}: {own} s sharp, {resting} s at 60, {changes} changes");
