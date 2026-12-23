@@ -88,12 +88,15 @@ struct ConnectText: View {
 /// Something is going on: a spinner and what it is.
 struct ConnectProgress: View {
     let text: String
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
         HStack(spacing: 12) {
             ProgressView().tint(Theme.accent)
             Text(text)
                 .font(.app(17, relativeTo: .body))
+                // Larger, a long word breaks on an iPhone.
+                .dynamicTypeSize(...(low ? .accessibility1 : DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }

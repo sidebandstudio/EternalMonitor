@@ -18,7 +18,8 @@ struct WelcomeScreen: View {
             ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
             Text(sub)
                 .font(.app(19, relativeTo: .title3))
-                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility4 : .accessibility5))
+                // The website's address in one piece.
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
                 .lineSpacing(4)
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -254,6 +255,8 @@ struct NoPCScreen<Notices: View>: View {
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
+            // Larger, the app's name doesn't fit beside the icon on an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             Spacer(minLength: 0)
             if opens {
                 Image(systemName: "chevron.forward")
@@ -462,6 +465,8 @@ struct ReturningScreen: View {
                     Text(pc)
                         .font(.app(22, .semibold, relativeTo: .title3))
                         .foregroundStyle(Theme.text)
+                        .lineLimit(DeviceNoun.isPhone ? 1 : nil)
+                        .minimumScaleFactor(DeviceNoun.isPhone ? 0.4 : 1)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ConnectProgress(text: status).frame(minHeight: 54)
