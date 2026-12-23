@@ -237,7 +237,9 @@ final class DuoFoldTests: UITestCase {
             for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
                 fold(to: degrees, app: app, expecting: screen)
                 XCTAssertTrue(app.controlPanel.exists, "\(mode) \(page): the panel closed at \(Int(degrees))°")
-                XCTAssertTrue(control.isHittable, "\(mode) \(page) at \(Int(degrees))°")
+                // On a slow machine the panel still slides into place here.
+                let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
+                XCTAssertEqual(XCTWaiter().wait(for: [reachable], timeout: 5), .completed, "\(mode) \(page) at \(Int(degrees))°")
                 capture("panel-\(mode)-\(page)-\(Int(degrees))", on: screen, app: app)
             }
             // The tool is saved, so another run may have left either.
