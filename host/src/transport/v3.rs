@@ -407,6 +407,20 @@ struct Live {
     session_id: u32,
 }
 
+/// Pairing with an [`Offer`].
+struct Offers {
+    pairing: PairingHost<PeerId>,
+    /// The open one, the v2 token it is for, and until when it's given.
+    shown: Option<(Offer, Option<Id16>, Instant)>,
+}
+
+impl Offers {
+    fn close(&mut self) {
+        self.pairing.close();
+        self.shown = None;
+    }
+}
+
 pub struct V3Host {
     sessions: HostSessions<PeerId>,
     creds: Credentials,
@@ -423,12 +437,12 @@ pub struct V3Host {
     pairing_before: PairingHost<PeerId>,
     /// The QR the PC shows, and until when.
     qr: Option<(QrPayload, Instant)>,
-    /// Pairing with an [`Offer`], in the same way.
-    offers: PairingHost<PeerId>,
+    offers: Offers,
+    /// Those to iPads on the cable: one that moves over Wi-Fi meanwhile keeps
+    /// its own.
+    cable_offers: Offers,
     /// Pairing with the typed code.
     codes: CodeHost<PeerId>,
-    /// The open offer, the v2 token it is for, and until when it's given.
-    offered: Option<(Offer, Option<Id16>, Instant)>,
     /// Records the writer is adding.
     adding: Vec<Id16>,
     /// A job came back with the store closed: it stays closed until the
@@ -500,6 +514,10 @@ impl V3Host {
                 Box::new(eternal_wire::v3::SystemRandom::default()),
             )
         };
+        let offers = || Offers {
+            pairing: pairing(PairMethod::Offer),
+            shown: None,
+        };
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
             creds: Credentials {
@@ -515,14 +533,14 @@ impl V3Host {
             pairing: pairing(PairMethod::Qr),
             pairing_before: pairing(PairMethod::Qr),
             qr: None,
-            offers: pairing(PairMethod::Offer),
+            offers: offers(),
+            cable_offers: offers(),
             codes: CodeHost::new(
                 PairingConfig::default(),
                 host_id,
                 env!("CARGO_PKG_VERSION"),
                 Box::new(eternal_wire::v3::SystemRandom::default()),
             ),
-            offered: None,
             adding: Vec::new(),
             store_closed: false,
             queued: Vec::new(),
@@ -627,7 +645,10 @@ impl V3Host {
             {
                 return Some(answer);
             }
-            let v2 = hello || session.connections() == Connections::Both && !names_v3;
+            // On the cable an iPad also says that it stays disconnected.
+            let call = source.link.is_usb()
+                && control.is_some_and(|(kind, ..)| kind == PacketType::Call as u8);
+            let v2 = hello || call || session.connections() == Connections::Both && !names_v3;
             return (!v2).then_some(actions);
         }
         let at = self.at(now);
@@ -657,7 +678,8 @@ impl V3Host {
             for pairing in [
                 &mut self.pairing,
                 &mut self.pairing_before,
-                &mut self.offers,
+                &mut self.offers.pairing,
+                &mut self.cable_offers.pairing,
                 &mut self.codes.pairing,
             ] {
                 // A message 1 doesn't say which QR it is for.
@@ -835,15 +857,21 @@ impl V3Host {
             Some(pairing) => pairing.lock().offers(source, hello)?,
             None => None,
         };
-        let shown = self
-            .offered
+        let at = self.at(now);
+        let offers = if over_cable {
+            &mut self.cable_offers
+        } else {
+            &mut self.offers
+        };
+        let shown = offers
+            .shown
             .take()
-            .filter(|(_, held, until)| *held == token && now < *until && self.offers.is_open());
-        let (offer, _, _) = self.offered.insert(match shown {
+            .filter(|(_, held, until)| *held == token && now < *until && offers.pairing.is_open());
+        let (offer, _, _) = offers.shown.insert(match shown {
             Some(shown) => shown,
             None => {
-                self.offers.set_host_name(&config.host_name());
-                let offer = self.offers.offer(self.at(now), token.as_ref());
+                offers.pairing.set_host_name(&config.host_name());
+                let offer = offers.pairing.offer(at, token.as_ref());
                 (offer, token, now + OFFER_SHOWN)
             }
         });
@@ -916,10 +944,10 @@ impl V3Host {
         }
     }
 
-    /// The offer the PC gave last stops working.
+    /// The offers the PC gave last stop working.
     fn close_offers(&mut self) {
         self.offers.close();
-        self.offered = None;
+        self.cable_offers.close();
     }
 
     /// Ends every QR, offer and code exchange, and drops every pairing that
@@ -932,7 +960,8 @@ impl V3Host {
         for pairing in [
             &mut self.pairing,
             &mut self.pairing_before,
-            &mut self.offers,
+            &mut self.offers.pairing,
+            &mut self.cable_offers.pairing,
         ] {
             pairing.abandon();
         }
@@ -1435,7 +1464,8 @@ impl V3Host {
                     for pairing in [
                         &mut self.pairing,
                         &mut self.pairing_before,
-                        &mut self.offers,
+                        &mut self.offers.pairing,
+                        &mut self.cable_offers.pairing,
                         &mut self.codes.pairing,
                     ] {
                         if pairing.method() == method {
@@ -1467,7 +1497,8 @@ impl V3Host {
         let mut out = self.sessions.poll(at);
         self.pairing.poll(at);
         self.pairing_before.poll(at);
-        self.offers.poll(at);
+        self.offers.pairing.poll(at);
+        self.cable_offers.pairing.poll(at);
         self.codes.poll(at);
         if now >= self.next_expire_check && !self.expiring {
             self.next_expire_check = now + EXPIRE_CHECK;

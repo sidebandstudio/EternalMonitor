@@ -640,7 +640,7 @@ pub enum Line {
     /// The iPad hasn't said a word.
     #[default]
     Open,
-    /// It said hello, so it connects or is connected.
+    /// It said hello, or something sealed, so it connects or is connected.
     Used,
     /// It said it is disconnected and waits for its user.
     Quiet,
@@ -754,12 +754,14 @@ impl FramedLink {
     /// The iPad sent `datagram`.
     pub fn heard(&self, datagram: &[u8]) {
         use eternal_wire::v2::{classify, control, Classified, PacketType};
+        use eternal_wire::v3::wire::{classify as classify_v3, V3Kind};
         let line = match classify(datagram) {
             Classified::Control(PacketType::Hello2) => Line::Used,
             Classified::Control(PacketType::Call) => match control::parse_control(datagram) {
                 Ok((_, control::ControlMessage::Call(control::CallWish::Quiet))) => Line::Quiet,
                 _ => return,
             },
+            _ if classify_v3(datagram) != V3Kind::Other => Line::Used,
             _ => return,
         };
         *self.line.lock() = line;
@@ -954,6 +956,27 @@ mod tests {
     use super::*;
     use eternal_wire::v2::control::{encode_control, ControlMessage, Ping};
     use eternal_wire::v2::media::MEDIA_HEADER_SIZE;
+
+    /// What an iPad says on the cable tells whether it uses the line.
+    #[tokio::test]
+    async fn a_line_with_a_sealed_connection_is_used() {
+        use eternal_wire::v2::control::CallWish;
+        let (ours, _theirs) = tokio::io::duplex(1024);
+        let force_idr = Arc::new(AtomicBool::new(false));
+        let link = FramedLink::connect(ours, PeerId::usb(3), force_idr)
+            .await
+            .unwrap();
+        let quiet = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
+        for sealed in [eternal_wire::v3::SEALED_TYPE, 0x41] {
+            let mut datagram = [0; 64];
+            datagram[..4].copy_from_slice(&[b'E', b'M', 2, sealed]);
+            assert_ne!(link.line(), Line::Used);
+            link.heard(&datagram);
+            assert_eq!(link.line(), Line::Used);
+            link.heard(&quiet);
+            assert_eq!(link.line(), Line::Quiet);
+        }
+    }
 
     #[tokio::test]
     async fn a_writable_socket_can_yield_without_counting_a_wait() {
