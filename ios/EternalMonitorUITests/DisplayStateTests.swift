@@ -36,13 +36,18 @@ final class DisplayStateTests: UITestCase {
             let expected = NSPredicate(format: "value == %@", value)
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: tile)], timeout: 5), .completed)
         }
+        /// A small iPhone shows it only after some scrolling.
+        func press(_ button: String) {
+            XCTAssertTrue(app.swipeUp(toReveal: app.buttons[button]))
+            app.buttons[button].tap()
+        }
         func resetArea() {
             app.openControls()
             app.buttons["tablet.area"].tap()
-            app.buttons["tablet.reset"].tap()
+            press("tablet.reset")
         }
         resetArea()
-        app.buttons["display.done"].tap()
+        press("display.done")
         set("tablet.moveOnly", to: "Off")
         set("tablet.tool", to: "Apple Pencil")
         app.closeControls()
@@ -59,7 +64,7 @@ final class DisplayStateTests: UITestCase {
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0.5)
         capture("tablet-area")
-        app.buttons["display.done"].tap()
+        press("display.done")
         app.closeControls()
         // The tap that closed the panel pressed nothing, nor does one beside
         // the smaller area.
@@ -94,7 +99,7 @@ final class DisplayStateTests: UITestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         checkPresses(3)
         resetArea()
-        app.buttons["display.done"].tap()
+        press("display.done")
         set("tablet.tool", to: "Apple Pencil")
         capture("tablet-landscape")
         app.tapControl("display.disconnect", until: app.buttons["settings.button"])
