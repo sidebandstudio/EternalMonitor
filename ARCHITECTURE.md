@@ -149,6 +149,46 @@ libraries' own log lines are never kept.
 `scripts/browser_viewer_check.js` runs the page in Chrome, WebKit or Firefox, by
 hand. Neither covers real Wi-Fi or a real display driver.
 
+## Camera
+
+An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
+either side: its pictures and messages are the bodies of a private connection's
+records, and that connection isn't there. On a Mac and on Windows 10 there is no such camera,
+and the app doesn't mention one.
+
+```
+iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
+camera/receiver → camera/fit → shared memory → camera DLL → Windows' camera service → programs
+```
+
+- `camera/` is the DLL that Windows' camera service loads. It hands programs the
+  host's newest picture in 1920x1080, 1280x720 or 640x480, or a still one while
+  there is none. It makes no connection and starts nothing.
+- `proto/src/camera/feed.rs` lays out the memory they share: three places for
+  each size, so that a program never waits for the host nor sees half a picture.
+  The other section tells the host which size a program takes.
+- `host/src/camera/pc_camera.rs` makes the camera for this user with
+  `MFCreateVirtualCamera`. It stays in the programs' lists while the app is
+  closed, and shows the still picture then. Setup only registers the DLL.
+- `host/src/camera/wishes.rs` decides whom to ask. A program takes pictures: every
+  device that may is told, and asks. The first yes wins. No message starts a
+  camera: the PC says what is wanted, and a tap on the device does the rest.
+- `ios/EternalMonitor/Camera/` asks, takes, encodes in hardware and sends. It
+  stops when the app leaves the screen, when the program lets go, and three
+  seconds after the PC falls silent.
+
+A lost piece is asked for again for up to 80 ms, which a call notices less than a
+gap; a picture that builds on a lost one is never shown. The device sends less
+when pieces get lost, 720 lines instead of 1080 when that isn't enough or it gets
+warm, and never more than 8 pieces at once, so that the second screen goes first.
+
+Setup gives the DLL a name from its contents, because Windows' service holds a
+used one for up to a minute: an update puts the new one beside it and changes
+where the class points.
+
+`cargo run -p eternal-host --example test_camera -- start` shows a moving picture
+without a device, where the DLL is registered.
+
 ## Loss repair and adaptive bitrate
 
 The host retains exact first-transmission datagrams in a per-session history,
