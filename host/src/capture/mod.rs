@@ -273,12 +273,13 @@ pub(crate) fn frame_budget_for(target_fps: u32) -> Duration {
 /// 58.9 pictures a second of 60 and 115.7 of 120, and the iPad showed the
 /// missing ones as small jerks. So each round is due one budget after the
 /// one before was due, however late that sleep ended.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 #[derive(Debug, Default)]
 pub(crate) struct Pace {
     due: Option<Instant>,
 }
 
+#[cfg(any(windows, test))]
 impl Pace {
     /// How long to wait, `now`, at the end of a round that began at `began`.
     /// After a round that ran late by a whole budget, and after a break, the
