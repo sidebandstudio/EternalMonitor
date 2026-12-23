@@ -511,3 +511,43 @@ fn a_copy_finds_its_request_and_keeps_the_users_arguments() {
     let os: Vec<std::ffi::OsString> = vec![crate::autostart::SIGN_IN_ARG.into()];
     assert!(own_args(os).is_empty());
 }
+
+/// A Mac's app opens again once the old one has ended, and not before.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_opens_again_after_it_has_ended() {
+    use super::mac_impl::{bundle, open_after};
+    use std::path::Path;
+
+    let app = Path::new("/Applications/EternalMonitor.app");
+    assert_eq!(
+        bundle(&app.join("Contents/MacOS/EternalMonitor")),
+        Some(app)
+    );
+    assert_eq!(bundle(Path::new("/src/target/debug/eternal-host")), None);
+
+    let opened = std::env::temp_dir().join(format!("em-reopen {}", std::process::id()));
+    let mut old = std::process::Command::new("/bin/cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut shell = open_after(old.id(), Path::new("/usr/bin/touch"), &opened).unwrap();
+    std::thread::sleep(secs(0.6));
+    assert!(!opened.exists(), "the old one still runs");
+    drop(old.stdin.take());
+    old.wait().unwrap();
+    assert!(shell.wait().unwrap().success());
+    assert!(opened.exists());
+    std::fs::remove_file(&opened).unwrap();
+
+    // The first try fails, as the folder isn't there yet.
+    let folder = std::env::temp_dir().join(format!("em-reopen late {}", std::process::id()));
+    let opened = folder.join("app");
+    let mut shell = open_after(old.id(), Path::new("/usr/bin/touch"), &opened).unwrap();
+    std::thread::sleep(secs(0.8));
+    std::fs::create_dir(&folder).unwrap();
+    assert!(shell.wait().unwrap().success());
+    assert!(opened.exists());
+    std::fs::remove_file(&opened).unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+}

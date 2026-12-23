@@ -31,7 +31,10 @@ impl AnalyzerApp {
             if self.tablet_mode() {
                 tr("Graphics tablet sends input only. Video and audio are off.")
             } else {
-                "Live measurements from capture, encoding and the network on this PC."
+                self.platform.says(
+                    "Live measurements from capture, encoding and the network on this PC.",
+                    "Live measurements from capture, encoding and the network on this Mac.",
+                )
             },
             |ui| {
                 let label = if copied { "Copied" } else { "Copy logs" };

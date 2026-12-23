@@ -104,6 +104,9 @@ sustained clean reports step up, and the GUI slider caps the ladder.
 The host advertises `_eternaldisplay._udp` (TXT: `version`, `proto=2`,
 `platform`), re-upserting every 60 s. The v0.1.x refresh unregistered
 first, which created a periodic discovery hole. Exit sends goodbye packets.
+On a Mac, macOS announces the service (`dns_sd.h`) and the app has no
+responder: a second one that answers for the Mac's own name makes macOS rename
+the Mac. Devices read the name from System Settings, not the host name.
 Multicast-filtering networks still exist, so manual IP and the QR code stay
 first-class.
 
@@ -482,10 +485,176 @@ So the host learns of a stall, credits a repair only when the browser has it, an
 can tell where a new stream begins. A browser that does not count repairs gets no
 credit for them.
 
+## v0.4 decisions: the Mac host
+
+### Promise only what works
+
+The host names what it can do in the HELLO_ACK (`host_caps`). On a Mac those
+things come and go: Accessibility is needed for touch, Pencil and keyboard,
+Screen Recording for the picture and the sound. So a Mac names
+only what works at that moment, and an iPad that sets `FEATURE_LIVE_HOST_CAPS`
+also gets the current set in every heartbeat, so its controls appear and go away
+during a session. An older iPad reads them when it connects, and learns of a
+change at its next connection. `HOSTCAP_MAC` lets the iPad name the keys as a Mac
+does and send Command as Command.
+
+Without Screen Recording the host streams a still picture of one sentence that
+says what to do. It is ordinary video, so every iPad version shows it, and nobody
+sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
+
+A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
+macOS decides what input the lock screen takes, which is none from here.
+
+### Another process silences the Mac
+
+While its sound plays on the device, a Mac is silent. A Core Audio process tap
+could do that, and ends with the app, but needs a second permission, and without
+it delivers silence rather than an error. Muting the output needs none, and
+ScreenCaptureKit takes the sound before the output's volume. A mute outlives the
+app that set it, though. So a second copy of the program sets it, and takes it back
+when its standard input ends: when the device leaves, the app quits, or the app
+crashes. It leaves alone what the user muted before or turned up since, and follows
+the sound to another output.
+
+### Our own VideoToolbox session, not FFmpeg's
+
+Measured in October 2026 on an M1 Max with macOS 15.7, at 2670x1878:
+
+| | FFmpeg | Own `VTCompressionSession` |
+| --- | --- | --- |
+| Frames held in the encoder | 4-15 | 2-5 |
+| Encode latency, HEVC at 60 fps (median) | 134 ms | 35-40 ms |
+| HEVC level at 120 fps | 5.1, one too low | 5.2, legal |
+| Changing the bitrate | reopen: 60-150 ms without packets | one property, under 1 ms, no gap |
+| ScreenCaptureKit's surfaces | copied | taken as they are |
+
+Low-latency rate control stays off: at this size it drops every frame that
+arrives while it is busy. `RealTime=false` through FFmpeg stalled for up to 33 s
+under load. H.264 stops at 60 fps, since full size at 120 has no legal level
+below 6.0 and the hardware reaches about 85.
+
+### What CGEvent needs
+
+Read back field by field from built events, without posting any:
+
+- A tablet event's subtype is set before its other fields. Set later, it wipes
+  them; without it they are not stored.
+- Device IDs are 16-bit. Mouse pressure is 8-bit and tablet pressure about
+  16-bit, so both are set: some apps read one, some the other.
+- Tilt runs from -1 to 1 for 60 degrees either way.
+- Modifiers and Caps Lock are "flags changed" events, not key down and up, and
+  events from a private source carry no flags unless the host sets them. That
+  goes for the pointer's events too: an app reads Cmd-click, Shift-drag and
+  Control-scroll from the click, the drag and the scroll themselves.
+- Text comes one UTF-16 unit at a time. The first half of a pair waits for the
+  second, and both go out as one event.
+- Key codes name positions, not letters, as USB's do. A hardware keyboard types
+  its own labels when the Mac uses the same layout.
+- A shortcut from the on-screen keyboard is sent as the key's US position too. For
+  a Mac the iPad marks it, and the host looks for the key that types the character
+  on the layout in use: first with Command, where Russian, Greek or Arabic layouts
+  type Latin letters, then without. A digit or sign gets the Shift that layout
+  needs. If no key types it, the US position stands, unless a sign would
+  become a letter's shortcut there: then nothing is pressed. Windows only knows
+  the position.
+- macOS wants its input source calls on the main thread. The main thread reads the
+  layout at start and when macOS says it changed; the input thread uses the last
+  one read. A key goes up as the one that went down, whatever the layout is then.
+
+### The second screen's three sizes on a Mac
+
+A second screen has the same three sizes as on a PC, More room, Normal and Bigger
+text. An iPad starts at Normal, an iPhone Duo at Bigger: at Normal the menu bar and
+the pointer are hard to see on its small screen. The display is made with all three as modes, so a new
+size doesn't take the display away and the windows stay where they are. macOS
+draws Normal and Bigger text at two pixels a point and the picture is scaled to
+the device's own pixels, so text stays sharp.
+
+macOS doesn't always start a display in the mode wanted, and may pick one without
+Retina. So the app sets the size itself and checks that macOS took it. If it
+didn't, the display is replaced once by one with only that size. A size picked in
+System Settings is kept for that device, like the side.
+
+macOS 26 reportedly can't remove a display whose mode was changed, until the
+process that made it exits. This still needs a check on a real macOS 26; if a
+display stays behind there, a small helper process that owns them is the way out.
+
+### What the second screen leaves behind
+
+Nothing of its arrangement is saved. The app remembers which side of the Mac each
+device stands on (`ipad-sides.json`) and puts the new display there each time, for
+the login session, never permanently. It moves only that display, except where it
+stood between two of the Mac's own screens: those close the gap. macOS keeps one
+arrangement for each set of screens, so the one with only the Mac's own screens
+isn't touched and is back as soon as the second screen is gone. When macOS moves
+the display while the screens settle, the side is asked for again a few times, for
+about 12 seconds. Once it has stood there, a move is the user's, made in System
+Settings, and is kept.
+
+### Trying again, and when to stop
+
+A second screen that macOS doesn't make, or takes away again, is tried four times
+with growing pauses (2, 5 and 15 s), because each try makes every screen blink.
+The device mirrors the main screen meanwhile. Then the window says so and offers
+Try again. A display that stood for a minute counts as good and starts the count
+anew, and so does another device, or one that comes back after a minute or more. A
+connection that only breaks off for a moment doesn't. Whatever happens, eight
+failures in an hour are the end until the user clicks Try again, or turns the second
+screen or streaming off and on.
+
+A stream that keeps failing is restarted six times in a minute at most, as on
+Windows. There it then ends until someone clicks Start. A Mac's video encoder can be
+stuck for a minute and come back by itself, so on a Mac with a device connected the
+tries go on, one a minute, and the window says so. The device is told that the Mac
+restarts, and connects again. A minute of running well ends this.
+
+A pause that macOS makes in capture (locked, asleep, another user) is waited out.
+Stop Sharing in macOS' own menu is the user's wish: streaming stops, and only
+Start brings it back.
+
+With no device connected nothing is captured, so macOS shows no recording sign.
+While one is connected the app opts out of App Nap. The display and the Mac still
+go to sleep as the user set them, which is what the Windows host does.
+
+### Every quit is the same
+
+After Cmd+Q, Quit in the Dock, a sign-out and a shutdown, macOS ends the process
+itself and never comes back to `main`. So on a Mac the teardown runs from
+`eframe`'s `on_exit`, which all of them reach. A termination signal closes the
+window first, and runs the teardown without it if it doesn't close in 5 seconds.
+
+### The screen controls on a Mac
+
+The iPad's panel asks the computer to change the screen, and the computer says what
+is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
+
+- It offers second screen and mirror, the side of the desk, and Fill in mirror.
+  Its state never names the tablet, turning or text size, so the panel doesn't show
+  them. The panel leaves sound out while the capabilities don't name it: a Mac's
+  sound comes with the same permission as its picture.
+- Every wish goes the same way as this window's own buttons: the mode and Fill as on
+  the home page, the side through `capture::put_device`, and asking for the second
+  screen again after macOS refused it through `capture::try_second_screen_again`. A
+  restart alone would leave the count of failed tries as it is.
+- The second screen is not "on its way" while the Mac is locked or its display is
+  asleep. It only comes after that, and the heartbeat's notice already says why.
+- `session_caps()` in `transport/session.rs` makes the capabilities for the HELLO_ACK
+  and for the heartbeats that replace them. It takes `HOSTCAP_SCREEN_CONTROLS` away
+  for a device that can't ask, so no heartbeat offers it the panel.
+- The iPad follows the capabilities for as long as the session lasts. The panel's
+  words come from `ScreenControls.isMac`, which stays between two sessions.
+
+### No "Fix it" on a Mac
+
+Its repairs are for Windows: the firewall, Apple Devices, the display driver, the
+graphics card, and settings of the encoders there. A Mac's window therefore shows
+none of its buttons. What a Mac needs has a notice with its own button: a permission,
+"Try again" for the second screen, or "Reopen EternalMonitor".
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
 - FEC, encryption, zero-copy GPU capture and dirty-rectangle encoding.
-- Native macOS screen capture via ScreenCaptureKit; macOS currently supplies synthetic capture.
+- On a Mac: updates, and a Mirror choice of its own.
 - A first-party signed display driver.
 - Public App Store distribution; testers use TestFlight or source builds.

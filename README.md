@@ -192,8 +192,10 @@ same `FFMPEG_DIR`. `scripts\package.ps1` builds a bare zip.
 <details>
 <summary><b>macOS development loop</b> (no Windows needed)</summary>
 
-On macOS the host swaps screen capture for a synthetic test pattern. The
-protocol, encoder, transport and supervisor all run for real.
+On macOS, `ETERNAL_CAPTURE=synthetic` swaps screen capture for a test pattern
+and never controls the Mac, so it needs no permissions. The protocol, encoder,
+transport and supervisor all run for real. Without it the host shows and
+controls this Mac, as [the Mac app](packaging/macos/README.md) does.
 
 ```bash
 brew install ffmpeg@7 pkgconf xcodegen
@@ -251,7 +253,7 @@ streaming system test on every pull request.
 | `ETERNAL_FPS` | Override the host frame rate; the iPad's preference still caps it |
 | `ETERNAL_INPUT` | Encoder input: `automatic` (default: BGRA for NVIDIA, YUV420 for others), `yuv420`, `auto` or `bgra` |
 | `ETERNAL_MAX_DGRAM` | Media datagram size, 576 to 1400 bytes |
-| `ETERNAL_CAPTURE` | `synthetic` swaps DXGI for a generated test pattern |
+| `ETERNAL_CAPTURE` | `synthetic` swaps screen capture for a generated test pattern; on a Mac it also turns control off |
 | `ETERNAL_SYNTH_SIZE` | Synthetic capture size as `WxH`, 16x16 to 7680x4320 (default 1280x720) |
 | `ETERNAL_AUDIO` | `synthetic` selects the deterministic audio test source |
 | `ETERNAL_HEADLESS` | `1` runs without the window; Ctrl+C shuts down cleanly |
