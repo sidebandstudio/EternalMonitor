@@ -2153,8 +2153,11 @@ fn synthetic_stream_end_to_end_v2() {
             Classified::Control(_) => {
                 if let Ok((_, ControlMessage::Heartbeat(hb))) = parse_control(bytes) {
                     heartbeats_seen += 1;
-                    assert_eq!(hb.stream_config.width, SYNTH_W as u16);
-                    assert_eq!(hb.stream_config.height, SYNTH_H as u16);
+                    // The size is known once the capture has started.
+                    if first_frame_checked {
+                        assert_eq!(hb.stream_config.width, SYNTH_W as u16);
+                        assert_eq!(hb.stream_config.height, SYNTH_H as u16);
+                    }
                 }
             }
             Classified::Media { .. } => {

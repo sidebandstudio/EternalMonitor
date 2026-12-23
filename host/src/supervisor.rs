@@ -526,7 +526,9 @@ pub fn run(
     let mut generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
     let mut machine = Machine::new(generation);
     let mut pipeline = None;
-    if crate::startup::port::check(listen_port) {
+    // A socket already bound to the port is this host's own.
+    let ours = shared.stream_socket.lock().is_some();
+    if ours || crate::startup::port::check(listen_port) {
         pipeline = Some(spawn_generation(
             generation,
             listen_port,
