@@ -330,7 +330,51 @@ impl Restart {
 #[cfg(windows)]
 pub use windows_impl::{hand_over_now, take_over_if_requested};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use mac_impl::hand_over_now;
+
+/// macOS opens an app once: a shell outlives this process and then opens the
+/// app again, as Finder does, so that its permissions are its own.
+#[cfg(target_os = "macos")]
+mod mac_impl {
+    use std::os::unix::process::CommandExt;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+
+    use super::Reason;
+
+    pub fn hand_over_now(_reason: Reason) -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let app = bundle(&exe).ok_or("this copy doesn't run from an app bundle")?;
+        open_after(std::process::id(), Path::new("/usr/bin/open"), app)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `X.app` of `X.app/Contents/MacOS/x`.
+    pub(super) fn bundle(exe: &Path) -> Option<&Path> {
+        exe.ancestors()
+            .nth(3)
+            .filter(|app| app.extension().is_some_and(|ext| ext == "app"))
+    }
+
+    /// Runs `open` with `app` once the process `pid` has ended, and a second
+    /// time if that fails: macOS can still be putting the old one away.
+    pub(super) fn open_after(pid: u32, open: &Path, app: &Path) -> std::io::Result<Child> {
+        const WAIT: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+"$2" "$3" || { sleep 2; exec "$2" "$3"; }"#;
+        Command::new("/bin/sh")
+            .args(["-c", WAIT, "reopen", &pid.to_string()])
+            .args([open, app])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn hand_over_now(_reason: Reason) -> Result<(), String> {
     Err("restarting EternalMonitor needs Windows".into())
 }

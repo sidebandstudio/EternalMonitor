@@ -1,0 +1,26 @@
+EternalMonitor for Mac
+
+It makes your iPhone or iPad a second screen for this Mac.
+You need a Mac with an Apple chip and macOS 14 or newer.
+
+1. Drag EternalMonitor to Applications and open it there.
+
+2. Open EternalMonitor on your iPhone or iPad, in the same Wi-Fi or with a
+   cable, and scan the code the Mac shows.
+
+3. The window asks for what it needs, one thing at a time. Each is a switch in
+   System Settings, Privacy & Security:
+
+   Screen Recording   so that it can show the screen on your device. macOS wants
+                      the app opened again after that; the window has a button.
+   Local Network      so that your device finds this Mac. Not needed with a cable.
+   Accessibility      so that touches on your device work on the Mac. Without it
+                      you only see the picture.
+
+To remove it, quit it and move it to the Trash. Your settings are in the folder
+Library/Application Support/EternalMonitor in your home folder.
+
+The licences of what is in the app are in EternalMonitor.app, in
+Contents/Resources/Licences.txt.
+
+Questions: hello@sideband.studio

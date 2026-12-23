@@ -4,6 +4,8 @@
 pub mod arrangement;
 pub mod audio;
 pub mod autostart;
+#[cfg(target_os = "macos")]
+pub mod bonjour;
 #[cfg(feature = "browser-viewer")]
 pub mod browser;
 pub mod capture;
@@ -14,6 +16,8 @@ pub mod deck;
 pub mod diagnostics;
 pub mod discovery;
 pub mod display_guard;
+#[cfg(any(target_os = "macos", test))]
+pub mod display_profile;
 pub mod encoder;
 pub mod feedback;
 pub mod firewall;
@@ -25,6 +29,8 @@ pub mod gui;
 pub mod handoff;
 pub mod i18n;
 pub mod input;
+#[cfg(target_os = "macos")]
+pub mod local_network;
 pub mod log_repeat;
 pub mod logging;
 pub mod network;
@@ -50,6 +56,8 @@ pub mod vdd_device;
 pub mod vdd_driver_log;
 pub mod vdd_settings;
 pub mod vdd_snapshot;
+#[cfg(any(target_os = "macos", test))]
+pub mod virtual_display;
 
 #[cfg(windows)]
 pub mod gpu;

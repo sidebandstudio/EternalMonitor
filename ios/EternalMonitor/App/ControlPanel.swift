@@ -32,6 +32,8 @@ struct ControlPanel: View, Equatable {
         var hasDeck = false
         var pc: String?
         var link = Link.wifi(bars: 4)
+        /// The computer's sound can come along.
+        var hasSound = true
         var soundHere = true
         var hasKeyboard = false
         var keyboardShown = false
@@ -70,8 +72,19 @@ struct ControlPanel: View, Equatable {
 
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
     private var screen: ScreenControls { facts.screen }
+    private var mac: Bool { screen.isMac }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
+    /// A Mac's screen can't be turned, and has no text size to set.
+    private var turnComes: Bool { comes && !mac }
+    /// What the computer never has isn't there to press.
+    private var modes: [ScreenControls.Mode] { mac ? [.secondScreen, .mirror] : ScreenControls.Mode.allCases }
+    /// A Mac has two tiles, and one more for each thing it can do now.
+    private var tilesInARow: Int {
+        guard mac, !narrow else { return narrow ? 2 : 4 }
+        let more = [facts.hasSound, facts.hasKeyboard, screen.mode == .secondScreen && facts.hasBars && !comes]
+        return min(4, 2 + more.filter { $0 }.count)
+    }
 
     var body: some View {
         FitOrScroll {
@@ -130,30 +143,30 @@ struct ControlPanel: View, Equatable {
     private var tiles: some View {
         VStack(spacing: 10) {
             if screen.isSupported {
-                EqualColumns(count: narrow ? 1 : 3, spacing: 10) {
-                    ForEach(ScreenControls.Mode.allCases, id: \.self) { mode in
-                        ModeCard(mode: mode, selected: screen.mode == mode, wide: narrow,
+                EqualColumns(count: narrow ? 1 : modes.count, spacing: 10) {
+                    ForEach(modes, id: \.self) { mode in
+                        ModeCard(mode: mode, mac: mac, selected: screen.mode == mode, wide: narrow,
                                  enabled: screen.offers(mode), focused: focus == .mode(mode)) { act(.mode(mode)) }
                             .panelItem(.mode(mode), frames)
                     }
                 }
-                if !screen.offers(.tablet) {
+                if !mac, !screen.offers(.tablet) {
                     note(L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect."), "info.circle")
                 }
             }
-            EqualColumns(count: narrow ? 2 : 4, spacing: 10) {
+            EqualColumns(count: tilesInARow, spacing: 10) {
                 if facts.isTablet, screen.mode ?? .tablet == .tablet {
                     tabletTiles
                 } else {
                     streamTiles
                 }
             }
-            if screen.mode == .secondScreen, comes || screen.can(.text) { textRow }
+            if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
             if facts.pcDecides {
                 note(L("To change the mode or the text size, use EternalMonitor on your PC."), "info.circle")
             }
             if let failure = facts.failure {
-                note(failure.sentence, "exclamationmark.triangle", Theme.warning)
+                note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning)
                     .accessibilityIdentifier("display.screenFailure")
             }
             foot.padding(.top, 2)
@@ -161,26 +174,28 @@ struct ControlPanel: View, Equatable {
     }
 
     @ViewBuilder private var streamTiles: some View {
-        tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC"),
-             facts.soundHere ? "speaker.wave.2" : "speaker.slash", on: facts.soundHere, id: "display.sound")
+        if facts.hasSound {
+            tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC"),
+                 facts.soundHere ? "speaker.wave.2" : "speaker.slash", on: facts.soundHere, id: "display.sound")
+        }
         if facts.hasKeyboard {
             tile(.keyboard, L("Keyboard"), facts.keyboardShown ? L("Showing") : L("Hidden"), "keyboard",
                  on: facts.keyboardShown, id: "display.keyboard")
         }
         if screen.mode == .secondScreen {
-            if comes || screen.turn != nil {
+            if turnComes || screen.turn != nil {
                 let upright = screen.turn == .upright
                 tile(.turn, upright ? L("Sideways") : L("Upright"), upright ? L("Turn it back") : L("Tall screen"),
                      upright ? "rectangle.landscape.rotate" : "rectangle.portrait.rotate", on: upright,
                      changing: screen.isChanging(.turn), enabled: screen.can(.turn) && !comes, id: "display.turn")
             }
-            tile(.position, L("Position"), screen.side?.words ?? " ", "rectangle.on.rectangle",
+            tile(.position, L("Position"), screen.side?.words(mac: mac) ?? " ", "rectangle.on.rectangle",
                  changing: screen.isChanging(.side), enabled: screen.can(.side) && !comes, id: "display.position")
             if facts.hasBars, !comes { pictureTile }
+            if mac { stayAwakeTile }
         } else {
             pictureTile
-            tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
-                 on: facts.staysAwake, id: "display.stayAwake")
+            stayAwakeTile
         }
     }
 
@@ -188,6 +203,11 @@ struct ControlPanel: View, Equatable {
         tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
              facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
              on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
+    }
+
+    private var stayAwakeTile: some View {
+        tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
+             on: facts.staysAwake, id: "display.stayAwake")
     }
 
     @ViewBuilder private var tabletTiles: some View {
@@ -336,7 +356,7 @@ struct ControlPanel: View, Equatable {
             Text(L("Where is this iPad?"))
                 .font(.app(18, .semibold, relativeTo: .headline))
                 .accessibilityAddTraits(.isHeader)
-            Text(L("Tap the side of your PC it sits on."))
+            Text(mac ? L("Tap the side of your Mac it sits on.") : L("Tap the side of your PC it sits on."))
                 .font(.app(15, relativeTo: .subheadline))
                 .foregroundStyle(Theme.textMuted)
             // The desk: left is left in every language.
@@ -344,7 +364,7 @@ struct ControlPanel: View, Equatable {
                 GridRow { gap; place(.above, 92, 44); gap }
                 GridRow {
                     place(.left, 52, 58)
-                    Text(L("PC"))
+                    Text(mac ? "Mac" : L("PC"))
                         .font(.app(14, .medium, relativeTo: .footnote))
                         .lineLimit(1)
                         .minimumScaleFactor(0.4)
@@ -358,14 +378,14 @@ struct ControlPanel: View, Equatable {
             }
             .environment(\.layoutDirection, .leftToRight)
             .padding(.top, 10)
-            Text(screen.isChanging(.side) ? L("Changing…") : screen.side?.words ?? " ")
+            Text(screen.isChanging(.side) ? L("Changing…") : screen.side?.words(mac: mac) ?? " ")
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 4)
                 .accessibilityIdentifier("display.side")
                 // The chosen side says the same. Between monitors none is.
                 .accessibilityHidden(screen.side != .between)
-            if let failure = facts.failure { note(failure.sentence, "exclamationmark.triangle", Theme.warning) }
+            if let failure = facts.failure { note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning) }
             done
         }
         .multilineTextAlignment(.center)
@@ -390,7 +410,7 @@ struct ControlPanel: View, Equatable {
         }
         .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .side(side)))
         .disabled(!screen.can(.side))
-        .accessibilityLabel(side.words)
+        .accessibilityLabel(side.words(mac: mac))
         .accessibilityValue(chosen && screen.isChanging(.side) ? L("Changing…") : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("display.side.\(side.rawValue)")
@@ -463,12 +483,12 @@ struct ControlPanel: View, Equatable {
 // MARK: - Words
 
 extension ScreenControls.Side {
-    var words: String {
+    func words(mac: Bool) -> String {
         switch self {
-        case .left: L("Left of PC")
-        case .right: L("Right of PC")
-        case .above: L("Above PC")
-        case .below: L("Below PC")
+        case .left: mac ? L("Left of Mac") : L("Left of PC")
+        case .right: mac ? L("Right of Mac") : L("Right of PC")
+        case .above: mac ? L("Above Mac") : L("Above PC")
+        case .below: mac ? L("Below Mac") : L("Below PC")
         case .between: L("Between your monitors")
         }
     }
@@ -493,37 +513,37 @@ extension ScreenControls.Mode {
         }
     }
 
-    var detail: String {
+    func detail(mac: Bool) -> String {
         switch self {
         case .secondScreen: L("More room for your windows")
-        case .mirror: L("Same picture as your PC")
+        case .mirror: mac ? L("Same picture as your Mac") : L("Same picture as your PC")
         case .tablet: L("Draw here, watch your PC")
         }
     }
 
     /// While the PC changes to it.
-    var coming: String {
+    func coming(mac: Bool) -> String {
         switch self {
         case .secondScreen: L("Adding your second screen")
-        case .mirror: L("Showing your PC")
+        case .mirror: mac ? L("Showing your Mac") : L("Showing your PC")
         case .tablet: L("Getting your tablet ready")
         }
     }
 }
 
 extension ScreenControls.Failure {
-    var sentence: String {
+    func sentence(mac: Bool) -> String {
         switch kind {
         case .mode:
             switch ScreenControls.Mode(rawValue: value) {
-            case .secondScreen: L("Your PC couldn't add the second screen.")
+            case .secondScreen: mac ? L("Your Mac couldn't add the second screen.") : L("Your PC couldn't add the second screen.")
             case .tablet: L("Your PC couldn't change to Graphics tablet.")
-            default: L("Your PC couldn't change to Mirror.")
+            default: mac ? L("Your Mac couldn't change to Mirror.") : L("Your PC couldn't change to Mirror.")
             }
-        case .side: L("Your PC couldn't move this screen.")
+        case .side: mac ? L("Your Mac couldn't move this screen.") : L("Your PC couldn't move this screen.")
         case .turn: L("Your PC couldn't turn this screen.")
         case .text: L("Your PC couldn't change the text size.")
-        case .fit: L("Your PC couldn't change the picture.")
+        case .fit: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
         }
     }
 }
@@ -555,6 +575,7 @@ extension ControlPanel.Facts.Link {
 
 private struct ModeCard: View {
     let mode: ScreenControls.Mode
+    let mac: Bool
     let selected: Bool
     /// One below the other, with the picture at the side.
     let wide: Bool
@@ -571,7 +592,7 @@ private struct ModeCard: View {
                     Text(mode.title)
                         .font(.app(16, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
-                    Text(mode.detail)
+                    Text(mode.detail(mac: mac))
                         .font(.app(14, relativeTo: .subheadline))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -586,7 +607,7 @@ private struct ModeCard: View {
                                       border: selected ? Theme.accent : Theme.border, focused: focused))
         .disabled(!enabled)
         .accessibilityLabel(mode.title)
-        .accessibilityHint(mode.detail)
+        .accessibilityHint(mode.detail(mac: mac))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("display.mode.\(mode.rawValue)")
     }

@@ -255,6 +255,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NONE,
                 frames_sent: None,
+                host_caps: None,
             }),
         ),
         (
@@ -266,6 +267,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_PC_LOCKED,
                 frames_sent: None,
+                host_caps: None,
             }),
         ),
         (
@@ -317,6 +319,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NONE,
                 frames_sent: Some(1234),
+                host_caps: None,
             }),
         ),
         (
@@ -328,6 +331,19 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NO_DISPLAY,
                 frames_sent: Some(77),
+                host_caps: None,
+            }),
+        ),
+        (
+            "heartbeat_live_host_caps",
+            0x1234_5678,
+            57,
+            ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 987_654_321,
+                stream_config: stream_config(),
+                notice: NOTICE_NONE,
+                frames_sent: Some(1234),
+                host_caps: Some(HOSTCAP_MAC | HOSTCAP_KEYBOARD),
             }),
         ),
         (

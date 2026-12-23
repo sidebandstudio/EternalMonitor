@@ -14,7 +14,7 @@ use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL, DEFAULT_TARGET_FPS,
 };
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::picture::{Instead, Picture};
 use eternal_host::settings::SettingsFile;
@@ -120,7 +120,7 @@ fn window_and_commands(
         .with_step_dt(dt)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     window.run_steps(4);
     press(&mut window, "Settings");
     window.run_steps(20);

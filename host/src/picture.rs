@@ -193,7 +193,7 @@ impl LivePicture {
     }
 
     /// Capture started on a screen that shows `hz` pictures a second, 0 if
-    /// Windows doesn't say.
+    /// Windows or macOS doesn't say.
     pub fn screen_shows(&mut self, hz: u32) {
         self.screen_hz = hz;
     }
