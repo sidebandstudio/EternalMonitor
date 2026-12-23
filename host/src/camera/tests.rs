@@ -998,6 +998,51 @@ fn a_camera_that_gives_no_picture_is_turned_off() {
     device.is_seen(&programs, 90);
 }
 
+/// This app stands still for as long as no picture may be missing. Gives the
+/// device, whose pictures wait here if it `sends_on`.
+fn stands_still(sends_on: bool) -> (TestDevice, TestPrograms) {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    let busy = programs.1.clone();
+    let busy = lock(&busy);
+    let end = Instant::now() + NO_PICTURE_FOR + LOOK_EVERY;
+    while Instant::now() < end {
+        let is_busy = {
+            let seen = lock(&programs.0);
+            seen.pictures > seen.done
+        };
+        if sends_on || !is_busy {
+            device.film(90);
+        } else {
+            std::thread::sleep(PICTURE_TIME);
+        }
+    }
+    drop(busy);
+    (device, programs)
+}
+
+#[test]
+fn the_camera_stays_on_when_this_app_stood_still() {
+    let (mut device, programs) = stands_still(true);
+    let wish = device.wanted.wish;
+    device.is_seen(&programs, 170);
+    device.hear();
+    assert_eq!(device.wanted.wish, wish);
+}
+
+#[test]
+fn without_a_picture_it_is_turned_off_all_the_same() {
+    let (mut device, _programs) = stands_still(false);
+    device.until("the end", |device| device.wanted.wish == 0);
+    let name = "iPad".into();
+    device.shows(Status::NoPicture { device: name });
+}
+
 /// How long Stop takes on a PC that needs 45 ms more for each picture.
 #[test]
 #[ignore = "measures; cargo test -p eternal-host --lib camera::tests::measure -- --ignored --nocapture"]
@@ -1151,19 +1196,31 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
 /// question.
 #[test]
 fn a_program_that_joins_for_a_moment_is_not_asked_about() {
-    let (camera, programs) = started();
-    let mut device = TestDevice::connect(&camera, "iPad");
-    takes(&programs, Some(1));
-    device.until("the wish", |device| device.wanted.wish > 0);
-    device.starts(1);
-    device.is_seen(&programs, 90);
+    in_time(|| {
+        let (camera, programs) = started();
+        let mut device = TestDevice::connect(&camera, "iPad");
+        takes(&programs, Some(1));
+        device.until("the wish", |device| device.wanted.wish > 0);
+        device.starts(1);
+        device.is_seen(&programs, 90);
 
-    share(&programs, &["Call", "Another"]);
-    device.films_for(ASK_AFTER / 2);
-    takes(&programs, Some(1));
-    device.films_for(LOOK_EVERY * 4);
-    assert_eq!(device.wanted.other, None);
-    device.is_seen(&programs, 150);
+        let start = Instant::now();
+        share(&programs, &["Call", "Another"]);
+        while start.elapsed() < ASK_AFTER / 2 {
+            device.film(90);
+        }
+        takes(&programs, Some(1));
+        if start.elapsed() >= ASK_AFTER {
+            return false;
+        }
+        let end = Instant::now() + LOOK_EVERY * 4;
+        while Instant::now() < end {
+            device.film(90);
+        }
+        assert_eq!(device.wanted.other, None);
+        device.is_seen(&programs, 150);
+        true
+    });
 }
 
 /// Short looks are no wish, however close they are.
