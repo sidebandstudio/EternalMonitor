@@ -4,7 +4,9 @@ use std::ptr::NonNull;
 
 use eternal_wire::camera::feed::{feed_bytes, section_names, Pictures, Wish, WISH_BYTES};
 use windows::core::{HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_FILE_INVALID, ERROR_SUCCESS, HANDLE, HLOCAL,
+};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
 };
@@ -87,8 +89,13 @@ impl View {
             }
             checked += info.RegionSize;
         }
+        // It fails for a file with a longer name, too, with another error.
+        let mut file = [0; 260];
         // SAFETY: as above.
-        unsafe { GetMappedFileNameW(GetCurrentProcess(), start.cast(), &mut [0; 260]) == 0 }
+        unsafe {
+            GetMappedFileNameW(GetCurrentProcess(), start.cast(), &mut file) == 0
+                && GetLastError() == ERROR_FILE_INVALID
+        }
     }
 }
 

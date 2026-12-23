@@ -1,6 +1,6 @@
 //! Keep the root window's close paths distinct, and own its Windows tray icon.
 
-mod menu;
+pub(super) mod menu;
 #[cfg(windows)]
 mod popup;
 
@@ -324,8 +324,8 @@ mod imp {
         }
 
         /// A note next to the clock.
-        pub(in crate::gui) fn note(&self, title: &'static str, body: &'static str) {
-            icons::show_tray_hint(super::menu::label(title), super::menu::label(body));
+        pub(in crate::gui) fn note(&self, title: &str, body: &str) {
+            icons::show_tray_hint(title, body);
         }
 
         /// Whether the icon was used, or the note about it shown, since the
