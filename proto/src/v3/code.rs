@@ -294,7 +294,8 @@ struct Exchange<A> {
 /// What [`CodeHost::handle_msg1`] made of a pairing message 1.
 pub struct Heard<A> {
     pub out: Vec<PairOutput<A>>,
-    /// The code was wrong, with the iPad's nonce.
+    /// The code was wrong, with the random part the host gave this one
+    /// exchange: the iPad's own may come again.
     pub wrong: Option<Id16>,
 }
 
@@ -472,7 +473,7 @@ impl<A: PeerAddr> CodeHost<A> {
                     // One try for each exchange.
                     self.pairing.close();
                     heard.out.clear();
-                    heard.wrong = Some(exchange.nonce);
+                    heard.wrong = Some(*nonce_r);
                     Refusal::Wrong
                 }
             };

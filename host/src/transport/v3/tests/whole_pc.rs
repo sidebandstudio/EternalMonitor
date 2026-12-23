@@ -547,6 +547,19 @@ fn each_pause_for_typed_codes_is_twice_as_long() {
     assert_eq!(pause(&mut pc), 10, "the person asked for another code");
 }
 
+/// Each wrong code counts by itself, also when the iPad's random part is the
+/// same every time.
+#[test]
+fn every_wrong_code_counts() {
+    let mut pc = Pc::new("counts");
+    let wrong = pc.pairing.lock().code() % 999_999 + 1;
+    for n in 0..CODE_BUDGET as u8 {
+        pc.now += Duration::from_secs(1);
+        assert_eq!(pc.type_code(wifi(10 + n), wrong, 1), Err(Refusal::Wrong));
+    }
+    assert!(pc.pairing.lock().code_pairing_paused(pc.now).is_some());
+}
+
 /// The cable pairs without a code, but not while the PC is locked. An iPad
 /// that has a key connects there all the same.
 #[test]

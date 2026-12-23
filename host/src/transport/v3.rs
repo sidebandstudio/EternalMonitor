@@ -646,8 +646,8 @@ impl V3Host {
                 let heard = self
                     .codes
                     .handle_msg1(at, &source, datagram, code, &self.creds);
-                if let (Some(nonce), Some(pairing)) = (heard.wrong, config.pairing()) {
-                    pairing.lock().wrong_code(source, nonce, now);
+                if let (Some(exchange), Some(pairing)) = (heard.wrong, config.pairing()) {
+                    pairing.lock().wrong_code(source, exchange, now);
                 }
                 self.apply_pairing(heard.out, config, now, &mut actions);
                 return Some(actions);
