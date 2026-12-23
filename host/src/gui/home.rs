@@ -892,7 +892,7 @@ impl AnalyzerApp {
                     Some(known) => Some(about(
                         &known.name,
                         |device| trf("Back to {device}", device),
-                        tr("Back to your iPad"),
+                        || tr("Back to your iPad"),
                     )),
                     // Forgotten since, but its cable needs no pairing.
                     None => app.can_connect_again(snap).then(|| tr("Back").to_string()),
@@ -952,7 +952,7 @@ impl AnalyzerApp {
             name => about(
                 name,
                 |device| trf("Type this code on {device}", device),
-                tr("Type this code on your iPad"),
+                || tr("Type this code on your iPad"),
             ),
         };
         let (mut resume, mut not_mine, mut show) = (false, false, false);
@@ -1102,7 +1102,7 @@ impl AnalyzerApp {
                     about(
                         name,
                         |device| trf("{device} is your second screen", device),
-                        tr("Your iPad is your second screen"),
+                        || tr("Your iPad is your second screen"),
                     ),
                     if self.control.shared.desk.between() {
                         tr("It's between your monitors. Drag it if it sits somewhere else on your desk.")
@@ -1114,7 +1114,7 @@ impl AnalyzerApp {
                     about(
                         name,
                         |device| trf("{device} shows this screen", device),
-                        tr("Your iPad shows this screen"),
+                        || tr("Your iPad shows this screen"),
                     ),
                     mirror_text(
                         self.platform,
@@ -1127,7 +1127,7 @@ impl AnalyzerApp {
                     about(
                         name,
                         |device| trf("{device} is your drawing tablet", device),
-                        tr("Your iPad is your drawing tablet"),
+                        || tr("Your iPad is your drawing tablet"),
                     ),
                     tr("Draw on the iPad and watch this screen."),
                 ),
@@ -1185,7 +1185,7 @@ impl AnalyzerApp {
             &about(
                 &info.device_name,
                 |device| trf("{device} has your buttons", device),
-                tr("Your iPad has your buttons"),
+                || tr("Your iPad has your buttons"),
             ),
             tr("Press them there. Here you choose what each one does."),
         );
@@ -1605,20 +1605,21 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
 }
 
 /// iPadOS tells apps every iPad's name is "iPad", unless Apple allows more.
+/// iOS does the same with "iPhone".
 pub(super) fn has_own_name(device: &str) -> bool {
-    device.trim() != "iPad"
+    !matches!(device.trim(), "iPad" | "iPhone")
 }
 
 /// A sentence with the device's own name in it, or `unnamed` without one.
 pub(super) fn about(
     device: &str,
     named: impl FnOnce(&[(&str, &str)]) -> String,
-    unnamed: &'static str,
+    unnamed: impl FnOnce() -> &'static str,
 ) -> String {
     if has_own_name(device) {
         named(&[("device", &i18n::name_in_text(device))])
     } else {
-        unnamed.to_string()
+        i18n::about_device(is_iphone(device), unnamed).to_string()
     }
 }
 
@@ -1869,16 +1870,27 @@ mod tests {
     }
 
     #[test]
-    fn an_ipad_without_a_name_of_its_own_is_yours() {
+    fn a_device_without_a_name_of_its_own_is_yours() {
         let shows = |device| {
             about(
                 device,
                 |device| trf("{device} shows this screen", device),
-                tr("Your iPad shows this screen"),
+                || tr("Your iPad shows this screen"),
             )
         };
         assert_eq!(shows("iPad"), "Your iPad shows this screen");
         assert_eq!(shows("Kitchen iPad"), "Kitchen iPad shows this screen");
+        assert_eq!(shows("Sam's iPhone"), "Sam's iPhone shows this screen");
+        // Whoever the window's other texts are for.
+        for owner_has_iphone in [false, true] {
+            i18n::for_iphone(owner_has_iphone);
+            assert_eq!(shows("iPad"), "Your iPad shows this screen");
+            let iphone = shows("iPhone");
+            assert_eq!(iphone, "Your iPhone shows this screen");
+            let id = i18n::automation(&iphone).unwrap().id;
+            assert_eq!(id, "Your iPad shows this screen");
+        }
+        i18n::for_iphone(false);
     }
 
     /// The code in the window carries a key that runs out, never the one

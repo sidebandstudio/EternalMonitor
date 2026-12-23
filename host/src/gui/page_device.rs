@@ -413,7 +413,7 @@ impl AnalyzerApp {
             let body = about(
                 &device.name,
                 |device| trf("{device} stays as it was.", device),
-                tr("Your iPad stays as it was."),
+                || tr("Your iPad stays as it was."),
             );
             ui.add_space(6.0);
             problem_card(ui, heading, &body, |_| {});
@@ -441,7 +441,7 @@ impl AnalyzerApp {
                 &about(
                     &device.name,
                     |device| trf("{device} has your buttons", device),
-                    tr("Your iPad has your buttons"),
+                    || tr("Your iPad has your buttons"),
                 ),
                 tr("To change its settings here, open the menu on it and choose \"Show the screen here\"."),
             ),

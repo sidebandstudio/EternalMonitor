@@ -1362,18 +1362,21 @@ impl AnalyzerApp {
     }
 
     fn paired_with(&self, device: &NewPairing) -> String {
-        let ipad = tr("Paired with an iPad");
+        let ipad = || tr("Paired with an iPad");
         match device.name.as_str() {
-            "" => self.platform.says(ipad, tr("Paired with a device")).into(),
+            "" => self
+                .platform
+                .says(ipad(), tr("Paired with a device"))
+                .into(),
             name => home::about(name, |device| trf("Paired with {device}", device), ipad),
         }
     }
 
     /// What the question before Remove says: the others that pair again too.
     fn remove_question(&self, device: &NewPairing) -> (String, String) {
-        let ipad = tr("Remove this iPad?");
+        let ipad = || tr("Remove this iPad?");
         let title = match device.name.as_str() {
-            "" => self.platform.says(ipad, tr("Remove this device?")).into(),
+            "" => self.platform.says(ipad(), tr("Remove this device?")).into(),
             name => home::about(name, |device| trf("Remove {device}?", device), ipad),
         };
         let mut text = tr("It can only connect after pairing again.").to_owned();

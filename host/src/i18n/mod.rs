@@ -19,7 +19,7 @@ pub mod bidi;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -328,11 +328,15 @@ fn parse(json: &str) -> BTreeMap<String, String> {
     serde_json::from_str(json).expect("the compiled-in strings are valid JSON")
 }
 
-/// The table of `lang`, about an iPad or about an iPhone.
+/// The table of `lang` about the owner's device.
 fn table(lang: Lang) -> &'static Table {
+    table_about(lang, IPHONE.with(Cell::get))
+}
+
+/// The table of `lang`, about an iPad or about an iPhone.
+fn table_about(lang: Lang, iphone: bool) -> &'static Table {
     static TABLES: [[OnceLock<Table>; 2]; 11] = [const { [const { OnceLock::new() }; 2] }; 11];
     let index = Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0);
-    let iphone = IPHONE.with(Cell::get);
     TABLES[index][usize::from(iphone)].get_or_init(|| {
         // Built once per language and kept for the process: a few kilobytes.
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
@@ -401,6 +405,23 @@ pub fn window() -> Lang {
 /// Whom the texts are for from now on: someone with an iPhone, or an iPad.
 pub fn for_iphone(iphone: bool) {
     IPHONE.with(|now| now.set(iphone));
+    WINDOW_IPHONE.store(iphone, Ordering::Relaxed);
+}
+
+static WINDOW_IPHONE: AtomicBool = AtomicBool::new(false);
+
+/// Whom the window's texts are for, for text that another thread shows.
+pub fn window_for_iphone() -> bool {
+    WINDOW_IPHONE.load(Ordering::Relaxed)
+}
+
+/// What `text` gives about an iPhone or an iPad that need not be the owner's
+/// device: another one that pairs, or one that was used before.
+pub fn about_device<T>(iphone: bool, text: impl FnOnce() -> T) -> T {
+    let owner = IPHONE.replace(iphone);
+    let text = text();
+    IPHONE.set(owner);
+    text
 }
 
 pub fn is_rtl() -> bool {
@@ -531,13 +552,22 @@ pub fn join(sentences: &[&str]) -> String {
     shown
 }
 
+/// The table with the translation `shown`, and its key. It may be about
+/// another device than the owner's, see [`about_device`].
+fn translation(shown: &str) -> Option<(&'static Table, &'static str)> {
+    let iphone = IPHONE.with(Cell::get);
+    [iphone, !iphone].into_iter().find_map(|iphone| {
+        let table = table_about(active(), iphone);
+        Some((table, *table.keys.get(shown)?))
+    })
+}
+
 /// The English of `shown` and its reading order, when it is a translation.
 fn lookup(shown: &str) -> Option<(String, String)> {
     DRAWN
         .with(|drawn| drawn.borrow().get(shown).cloned())
         .or_else(|| {
-            let table = table(active());
-            let key = *table.keys.get(shown)?;
+            let (table, key) = translation(shown)?;
             let logical = table.logical.get(key).copied().unwrap_or(key);
             Some((key.to_string(), logical.to_string()))
         })
@@ -586,16 +616,11 @@ pub fn automation(shown: &str) -> Option<Automation> {
 /// `shown` in reading order, when it is a right-to-left translation; for
 /// widgets that wrap it (see [`bidi::wrap`]).
 pub fn logical(shown: &str) -> Option<&'static str> {
-    let lang = active();
-    if !lang.is_rtl() {
+    if !is_rtl() {
         return None;
     }
-    let table = table(lang);
-    table
-        .keys
-        .get(shown)
-        .and_then(|key| table.logical.get(key))
-        .copied()
+    let (table, key) = translation(shown)?;
+    table.logical.get(key).copied()
 }
 
 /// `shown`, right-to-left text [`tr`] or [`trf`] drew, in reading order;
