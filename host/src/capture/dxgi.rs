@@ -21,8 +21,8 @@ use super::{
     acquired, client_connected, composite_pointer, frame_budget_for, frame_buffer, heartbeat,
     idle_heartbeat, keepalive_allowed, keepalive_due, nap_unless, pointer_apart, pointer_place,
     read_back_image, reconcile_virtual_display, recovery_poll, redraw_cached, resolve_target,
-    Acquired, FrameSlot, FrameUse, IdleGate, OutputInfo, Picture, PointerPlace, RawFrame, Redraw,
-    StartPicture, ACQUIRE_TIMEOUT_MS, FPS_WINDOW, FRAME_PADDING, PICTURE_HOLD,
+    Acquired, FrameSlot, FrameUse, IdleGate, OutputInfo, Pace, Picture, PointerPlace, RawFrame,
+    Redraw, StartPicture, ACQUIRE_TIMEOUT_MS, FPS_WINDOW, FRAME_PADDING, PICTURE_HOLD,
 };
 use crate::control::{CaptureTarget, SharedControl};
 use crate::gpu_preference::Outcome;
@@ -402,6 +402,7 @@ fn run_active_capture_loop(
     let mut idle_since: Option<Instant> = None;
     let mut picture = Picture::default();
     let mut start_picture = StartPicture::new(Instant::now());
+    let mut pace = Pace::default();
     // ACCESS_LOST from a call after the acquire (ReleaseFrame, the staging
     // Map). It is handled as if the next acquire had returned it: before,
     // it ended the capture loop and restarted the pipeline.
@@ -1142,15 +1143,18 @@ fn run_active_capture_loop(
             }
         }
 
-        // Frame pacing — sleep remainder of budget
-        let frame_elapsed = frame_start.elapsed();
-        if frame_elapsed < frame_budget {
-            std::thread::sleep(frame_budget - frame_elapsed);
-        } else {
+        // Frame pacing — sleep the remainder of the budget
+        let wait = pace.wait(frame_start, Instant::now(), frame_budget);
+        if wait.is_zero() {
             debug!(
-                over_budget_us = (frame_elapsed - frame_budget).as_micros(),
+                over_budget_us = frame_start
+                    .elapsed()
+                    .saturating_sub(frame_budget)
+                    .as_micros(),
                 "Frame over budget"
             );
+        } else {
+            std::thread::sleep(wait);
         }
     }
 

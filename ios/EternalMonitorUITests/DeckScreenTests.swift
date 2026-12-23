@@ -4,7 +4,7 @@ import XCTest
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
     private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
-                        named name: String? = nil) -> XCUIApplication {
+                        named name: String? = nil, drawing: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES"]
@@ -12,6 +12,7 @@ final class DeckScreenTests: UITestCase {
         app.launchEnvironment["EM_UI_DECK"] = trouble
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
         app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
+        app.launchEnvironment["EM_UI_PC_DRAWING"] = drawing ? "1" : nil
         launchCleanly(app)
         return app
     }
@@ -78,7 +79,8 @@ final class DeckScreenTests: UITestCase {
     }
 
     private func wasPressed(_ button: XCUIElement, within seconds: Double) -> Bool {
-        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "No answer"), object: button)
+        // Each is there for a moment only, and a busy Mac doesn't look often.
+        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", ["Waiting", "No answer"]), object: button)
         return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
     }
 
@@ -106,6 +108,23 @@ final class DeckScreenTests: UITestCase {
         XCTAssertFalse(app.buttons["deck.5"].exists)
         app.buttons["display.tab.deck"].tap()
         XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 5))
+    }
+
+    /// A PC with buttons that turned Drawing mode on: its switch is under the
+    /// other tab, and the note waits behind the panel.
+    func testThePanelHasTheButtonsAndWhatThePCTurnedOn() {
+        let app = launch("deck-panel", drawing: true)
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["display.note.off"].exists)
+        app.buttons["display.tab.screen"].tap()
+        let drawing = app.switches["display.drawingMode"]
+        XCTAssertTrue(drawing.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.swipeUp(toReveal: drawing))
+        XCTAssertEqual(drawing.value as? String, "1")
+        capture("deck-panel-drawing")
+        app.closeControls()
+        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 5))
+        capture("deck-note")
     }
 
     /// The panel was last on the buttons, and this PC is from before them.

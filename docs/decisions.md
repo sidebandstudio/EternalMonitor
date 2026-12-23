@@ -120,11 +120,13 @@ heartbeat to a device with `FEATURE_COMPUTER`, for a cable and for a rename
 in between. So a rename breaks nothing, and older apps go on with the network
 name. Both sides cut the shown name to 40 characters, take out line breaks and
 direction marks, and refuse one without a visible character. That rule is
-`eternal_wire::name`, and `proto/testdata/names.txt` holds the device to it. The
-device remembers the name with the kind of computer, also from `platform`, for
-when the computer isn't there; its list shows what each service announces. One
-that says neither is shown as before. Two of the same name and kind have the
-network name beside them everywhere.
+`eternal_wire::name`, and `proto/testdata/names.txt` holds the device to it. A
+device's own name, changed on its page in the window, follows it too, and has 64
+bytes at most: HELLO2 has no room for more. The device remembers the computer's
+name with its kind, also from `platform`, for when the computer isn't there; its
+list shows what each service announces. One that says neither is shown as
+before. Two of the same name and kind have the network name beside them
+everywhere.
 
 Until its owner changes it, a Windows PC is called after its account's first
 name ("Sam's PC", or "Sam's laptop" with a battery), and a Mac as in System

@@ -389,7 +389,7 @@ final class ConnectScreenTests: UITestCase {
     /// leaves the choice alone; only choosing from its menu changes it.
     func testScrollingFromARowWithAMenuKeepsTheChoice() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-settingsOnPC", "NO"]
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         let settings = app.buttons["settings.button"]
@@ -523,7 +523,7 @@ final class ConnectScreenTests: UITestCase {
 
     func testFrameRatePreference() {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-targetFPS", "60", "-allowUSB", "NO"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-targetFPS", "60", "-allowUSB", "NO", "-settingsOnPC", "NO"]
         launchCleanly(app)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()
@@ -537,7 +537,7 @@ final class ConnectScreenTests: UITestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "settings-fps120"; shot.lifetime = .keepAlways; add(shot)
         app.terminate()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-settingsOnPC", "NO"]
         launchCleanly(app)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
         app.buttons["settings.button"].tap()

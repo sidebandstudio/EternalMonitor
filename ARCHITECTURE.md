@@ -76,6 +76,7 @@ Rust and Swift share golden vectors and stable packet-type registry tests.
 | PING / PONG | Min-RTT clock estimate for end-to-end latency |
 | INPUT_EVENT | Normalized mouse/touch events, HID keys and UTF-16 text |
 | POINTER_SHAPE / POINTER_STATE | The Mirror's pointer image (chunked premultiplied BGRA and an invert mask) and its position, at most once a frame budget, for an iPad that draws the pointer itself (feature bit 5, host capability bit 6); the video then leaves the pointer out. The Second screen does the same when the running virtual display driver started with a hardware cursor (as the host's settings file sets it), which the host knows from its record of that start (boot and device arrival); a pointer image larger than that cursor's caps stays in the video. When the host can't tell, it does as 0.3.4: no pointer messages, and the pointer in the video. |
+| DEVICE_STATE / DEVICE_ASK | The device's own settings as kind and value pairs, sent after each change and with every heartbeat, and the changes the PC's user asked for, repeated until the device has read them (feature bit 11, host capability bit 12). The device decides and answers with what it has; a PC that isn't paired hears no settings and can change none. Unknown kinds are skipped, so a new setting needs no new message |
 | Audio | Sequenced Opus packets with discontinuity and capture timing |
 | BYE | User, background or shutdown teardown; the host ending a silent session |
 
@@ -149,6 +150,43 @@ libraries' own log lines are never kept.
 `host/tests/browser_viewer.rs` runs the host against a WebRTC peer.
 `scripts/browser_viewer_check.js` runs the page in Chrome, WebKit or Firefox, by
 hand. Neither covers real Wi-Fi or a real display driver.
+
+## Camera
+
+An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
+either side: its pictures and messages are the bodies of a private connection's
+records, and that connection isn't there. Setup doesn't install its DLL yet
+either. On a Mac and on Windows 10 there is no such camera, and the app doesn't
+mention one.
+
+```
+iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
+camera/receiver → camera/fit → shared memory → camera DLL → Windows' camera service → programs
+```
+
+- `camera/` is the DLL that Windows' camera service loads. It hands programs the
+  host's newest picture in 1920x1080, 1280x720 or 640x480, or a still one while
+  there is none. It makes no connection and starts nothing.
+- `proto/src/camera/feed.rs` lays out the memory they share: three places for
+  each size, so that a program never waits for the host nor sees half a picture.
+  The other section tells the host which size a program takes.
+- `host/src/camera/pc_camera.rs` makes the camera for this user with
+  `MFCreateVirtualCamera`. It stays in the programs' lists while the app is
+  closed, and shows the still picture then.
+- `host/src/camera/wishes.rs` decides whom to ask. A program takes pictures: every
+  device that may is told, and asks. The first yes wins. No message starts a
+  camera: the PC says what is wanted, and a tap on the device does the rest.
+- `ios/EternalMonitor/Camera/` asks, takes, encodes in hardware and sends. It
+  stops when the app leaves the screen, when the program lets go, and three
+  seconds after the PC falls silent.
+
+A piece missing for 5 ms counts as lost, not as out of order. It is asked for again
+for up to 80 ms, which a call notices less than a gap; a picture that builds on a lost one is never shown. The device sends less
+when pieces get lost, 720 lines instead of 1080 when that isn't enough or it gets
+warm, and never more than 8 pieces at once, so that the second screen goes first.
+
+`cargo run -p eternal-host --example test_camera -- start` shows a moving picture
+without a device, where the DLL is registered.
 
 ## Loss repair and adaptive bitrate
 
