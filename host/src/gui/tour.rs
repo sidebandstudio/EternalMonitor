@@ -62,6 +62,8 @@ struct IpadsTour {
 }
 
 struct Run {
+    /// It came from the offer.
+    offered: bool,
     steps: Vec<Step>,
     at: usize,
     mode: ScreenMode,
@@ -175,8 +177,9 @@ impl AnalyzerApp {
             self.persist_settings();
         }
         let (offer, asked) = match &self.tour.now {
-            // One tour at a time, and that one was asked for just now.
-            Now::On(_) if value == TOUR_ON => (false, false),
+            // One tour at a time: this one makes room, and is offered afterwards
+            // unless it was before.
+            Now::On(run) if value == TOUR_ON => (!run.offered, false),
             // It began after the iPad's was over.
             Now::On(_) => return,
             Now::OnIpad(ipads) => (ipads.offer, ipads.asked),
@@ -241,6 +244,7 @@ impl AnalyzerApp {
         };
         self.tour.said = None;
         self.tour.now = Now::On(Run {
+            offered,
             steps,
             at: 0,
             mode,

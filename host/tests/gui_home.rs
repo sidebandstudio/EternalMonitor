@@ -2014,6 +2014,20 @@ fn the_tour_waits_for_the_ipads_own(pc: &Pc, results: &mut SnapshotResults) {
     assert!(!shows(&home, TOUR_OFFER), "it is offered once");
     results.extend_harness(&mut home);
 
+    // The iPad's begins late, when this one is on by itself already.
+    let shared = new_install(pc);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 6);
+    assert!(shows(&home, TOUR_SIDE));
+    ipad.tap(SCREEN_TOUR, TOUR_ON);
+    seconds(&mut home, 1);
+    assert!(!shows(&home, TOUR_SIDE));
+    ipad.tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 3);
+    assert!(shows(&home, TOUR_OFFER), "the rest of it isn't lost");
+    results.extend_harness(&mut home);
+
     let shared = new_install(pc);
     let mut ipad = Tapper::new(&shared, IPAD_ID);
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
