@@ -535,14 +535,7 @@ impl SettingsFile {
                 // Atomic tmp+rename: a crash mid-write must never leave a
                 // truncated settings.json (load() would silently reset every
                 // preference to defaults).
-                #[cfg(target_os = "macos")]
-                let result = replace_file(path, &text);
-                #[cfg(not(target_os = "macos"))]
-                let result = {
-                    let tmp = path.with_extension("json.tmp");
-                    fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path))
-                };
-                if let Err(error) = result {
+                if let Err(error) = replace_file(path, &text) {
                     warn!(
                         path = %path.display(),
                         error = %error,
@@ -566,7 +559,6 @@ impl SettingsFile {
 /// and is renamed over `path`; then, on macOS and Linux, the directory is
 /// synced so the rename survives a power loss. A failed write removes its
 /// temporary file and leaves `path` as it was.
-#[cfg(any(target_os = "macos", test))]
 pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
