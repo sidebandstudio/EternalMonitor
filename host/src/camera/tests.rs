@@ -148,6 +148,8 @@ struct Outcome {
 }
 
 const DELAY: Duration = Duration::from_millis(3);
+/// A short wait lasts this long on Windows.
+const WAIT: Duration = Duration::from_millis(16);
 
 /// Sends `pictures` through a network that loses what `lost` names, by a
 /// piece's order of sending.
@@ -189,6 +191,7 @@ fn send_from(
         outcome.longest = outcome.longest.max(since);
     };
     let mut next_picture = start;
+    let mut tick_at = start;
     let mut made = 0;
     let (mut sent, mut lost, mut again) = (0, 0, 0);
     let mut send = |network: &mut Network, pieces: Vec<Vec<u8>>| {
@@ -222,7 +225,11 @@ fn send_from(
             again += pieces.len() as u64;
             send(&mut network, pieces);
         }
-        let mut shown = receiver.tick(now, &mut picture);
+        let mut shown = false;
+        if now >= tick_at {
+            tick_at = now + WAIT;
+            shown = receiver.tick(now, &mut picture);
+        }
         while let Some((&(at, order), _)) = network.to_pc.first_key_value() {
             if at > now {
                 break;
@@ -300,7 +307,8 @@ fn a_lost_piece_is_sent_again_in_time() {
     // Without a picture's last piece, it comes together with the next one, and
     // only the newer of the two is shown.
     assert!(outcome.shown.len() >= 80, "{}", outcome.shown.len());
-    assert!(outcome.longest <= 2 * PICTURE_TIME + 2 * DELAY);
+    // The next picture shows that the last piece is lost; then two waits.
+    assert!(outcome.longest <= 3 * PICTURE_TIME, "{:?}", outcome.longest);
     let shown = numbers(&outcome.shown, 90);
     assert!(shown.last() >= Some(&89), "{shown:?}");
     assert!(outcome.whole_asked <= 1, "{}", outcome.whole_asked);
@@ -358,6 +366,37 @@ fn pictures_from_before_and_from_nowhere_are_nothing() {
         assert_eq!(shown, 1);
         assert_eq!((picture.width(), picture.height()), size);
     }
+}
+
+/// The pieces of six pictures, from the app in the iPad simulator: red on the
+/// left, a little lighter each time, and blue on the right.
+#[test]
+fn pictures_of_an_ipad_arrive_with_their_colours() {
+    let now = Instant::now();
+    let mut receiver = Receiver::new(1, now).unwrap();
+    let (mut picture, mut fit) = (Video::empty(), Fit::default());
+    let size = SIZES[1];
+    let mut to = vec![0; size.bytes()];
+    let mut shown = 0;
+    for piece in include_str!("../../tests/fixtures/ipad_camera.txt").lines() {
+        let byte = |at| u8::from_str_radix(&piece[at..at + 2], 16).unwrap();
+        let piece: Vec<_> = (0..piece.len()).step_by(2).map(byte).collect();
+        if !receiver.piece(&piece, now, &mut picture) {
+            continue;
+        }
+        fit.draw(&picture, size, &mut to).unwrap();
+        let (width, rows) = (size.width as usize, size.height as usize);
+        let near = |at: usize, expected: [u8; 3]| {
+            let colour = (rows + rows / 4) * width + at;
+            let seen = [to[rows / 2 * width + at], to[colour], to[colour + 1]];
+            let close = seen.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 4);
+            assert!(close, "picture {shown}: {seen:?}, not {expected:?}");
+        };
+        near(width / 4, [63 + shown * 10, 102, 240]);
+        near(width * 3 / 4, [32, 240, 118]);
+        shown += 1;
+    }
+    assert_eq!(shown, 6);
 }
 
 /// What is left of a camera on a bad network, and what it costs this PC.
