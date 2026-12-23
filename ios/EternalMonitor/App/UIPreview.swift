@@ -12,7 +12,7 @@ import SwiftUI
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
-/// opens the panel at once.
+/// opens the panel at once, and `EM_UI_TOUR=1` lets the short tour come.
 /// `names|names-alike|names-long|names-arabic` list computers with the names
 /// their owners gave them, and `names-older` one without such a name.
 /// `EM_UI_GIVEN_NAME` gives the PC of every other mode one, and
@@ -41,6 +41,7 @@ enum UIPreview {
         default: nil
         }
     }
+    static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.

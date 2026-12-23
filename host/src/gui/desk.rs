@@ -457,6 +457,8 @@ impl Motion {
 /// What came of drawing the desk.
 pub(super) struct Shown {
     pub outer: Rect,
+    /// Where the iPad is drawn.
+    pub ipad: Rect,
     /// The side the user just put the iPad on.
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
@@ -604,7 +606,12 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
         widgets::automation_id(&response, tr("QR code"));
     }
     ui.data_mut(|data| data.insert_temp(id, motion));
-    Shown { outer, put, rename }
+    Shown {
+        outer,
+        ipad: rect,
+        put,
+        rename,
+    }
 }
 
 /// Where the user holds the iPad now, and the side they put it on. Escape

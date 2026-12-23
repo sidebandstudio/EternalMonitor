@@ -36,7 +36,8 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
     FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
     MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TURN_UPRIGHT,
+    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON,
+    TURN_UPRIGHT,
 };
 
 #[path = "support/window.rs"]
@@ -327,6 +328,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
+    the_short_tour_speaks_of_a_mac(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     a_picture_that_stops_offers_no_repair(&mac);
     what_is_in_the_way_has_one_button(&mac, &mut results);
@@ -705,6 +707,100 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     *shared.input_blocked.lock() = Some(InputBlocked::ScreenLocked);
     home.run_steps(4);
     assert_eq!(buttons(&home, open), 0, "a locked Mac needs nothing");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+const TOUR_SIDE: &str = "Drag your device to the side it sits on";
+const TOUR_OFFER: &str = "Two things to try on this Mac?";
+
+/// It comes with the Mac's own picture, not with the sentence that stands for
+/// it, and explains only what this window has.
+fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let seconds = |home: &mut Harness<'_, AnalyzerApp>, seconds: usize| home.run_steps(seconds * 4);
+    let device = || {
+        let shared = shared();
+        let mut device = screen(1512, 1210, 834);
+        device.ipad = true;
+        let screens = vec![screen(0, 1512, 982), device];
+        shared.desk.seen(0, screens, Some(DEVICE_ID));
+        live(&shared, wifi());
+        shared
+    };
+    SettingsFile {
+        tour_due: true,
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let shared = device();
+    *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+    let mut home = window(&shared, OPENS);
+    seconds(&mut home, 8);
+    assert!(shows(&home, ASK_PICTURE) && !shows(&home, TOUR_SIDE));
+    assert!(SettingsFile::load().tour_due, "it is still to come");
+    // Then one card at a time.
+    *shared.capture_block.lock() = None;
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    seconds(&mut home, 8);
+    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_SIDE));
+    *shared.input_blocked.lock() = None;
+    seconds(&mut home, 5);
+    assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
+    snapshot(&mut home, "mac-tour-side");
+    press(&mut home, "Already correct");
+    let stands_at = |home: &mut Harness<'_, AnalyzerApp>, left: f32| {
+        let windows = &mut home.input_mut().viewports;
+        let window = windows.entry(egui::ViewportId::ROOT).or_default();
+        window.outer_rect = Some(egui::Rect::from_min_size(egui::pos2(left, 80.0), OPENS));
+        home.run_steps(4);
+    };
+    stands_at(&mut home, 300.0);
+    assert!(shows(&home, "Now drag this window onto your device"));
+    stands_at(&mut home, 1400.0);
+    press(&mut home, "Next");
+    press(&mut home, "Help");
+    assert!(shows(
+        &home,
+        "With \"Send feedback\" you can tell us what went wrong"
+    ));
+    assert_eq!(buttons(&home, "Send feedback"), 1);
+    assert_eq!(buttons(&home, "Fix a problem"), 0);
+    snapshot(&mut home, "mac-tour-help");
+    press(&mut home, "Done");
+    results.extend_harness(&mut home);
+
+    // After the device's own it is offered, once nothing else is asked.
+    let shared = device();
+    let mut home = window(&shared, OPENS);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    let mut tapper = Tapper::new(&shared, DEVICE_ID);
+    tapper.tap(SCREEN_TOUR, TOUR_ON);
+    home.run_steps(1);
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, "It comes after the tour on your device"));
+    tapper.tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 1);
+    assert!(shows(&home, TOUR_SIDE), "asked for, it comes");
+    results.extend_harness(&mut home);
+
+    SettingsFile {
+        tour_due: true,
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let shared = device();
+    let mut home = window(&shared, OPENS);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    Tapper::new(&shared, DEVICE_ID).tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 4);
+    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_OFFER));
+    *shared.input_blocked.lock() = None;
+    seconds(&mut home, 3);
+    assert!(shows(&home, TOUR_OFFER));
+    snapshot(&mut home, "mac-tour-offer");
     results.extend_harness(&mut home);
     mac.afresh();
 }

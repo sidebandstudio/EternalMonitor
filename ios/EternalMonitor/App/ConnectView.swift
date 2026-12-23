@@ -76,8 +76,9 @@ struct ConnectView: View {
             connectionManager.discoveryForHelp = scanner
             scanner.searchesUntilStopped = true
             address.fill(from: settings)
-            if !didSeeOnboarding && !FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings) {
-                didSeeOnboarding = true
+            if !didSeeOnboarding {
+                let new = FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings)
+                if new { UserDefaults.standard.set(true, forKey: Tour.waitsKey) } else { didSeeOnboarding = true }
             }
             #if DEBUG
             if UIPreview.opensSettings { showSettings = true }

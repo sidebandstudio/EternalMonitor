@@ -27,7 +27,8 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
     FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
     MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
+    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -297,6 +298,15 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_code_nobody_here_asked_for_is_replaced(&pc);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
+    the_short_tour_is_done_in_the_window(&pc, &mut results);
+    the_tour_waits_for_the_ipads_own(&pc, &mut results);
+    with_less_motion_the_tour_is_in_place_at_once(&pc);
+    what_comes_in_between_ends_the_tour(&pc);
+    escape_lets_go_before_it_skips_the_tour(&pc);
+    help_brings_the_tour_after_the_ipads(&pc);
+    the_ipads_tour_ends_with_its_connection(&pc);
+    the_window_stays_when_its_place_is_gone(&pc);
+    an_answered_card_leaves_nothing_under_the_pointer(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -363,6 +373,8 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
             name: IPAD.into()
         })
     );
+    // The row below glides up first.
+    seconds(&mut home, 2);
     snapshot(&mut home, "home-second");
 
     press(&mut home, "Disconnect");
@@ -1277,6 +1289,434 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
 /// Every state at the default size, the smallest and twice the scale, and
 /// the two movements frame by frame, for review.
 /// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_home -- --ignored`
+const TOUR_SIDE: &str = "Drag the iPad to the side it sits on";
+const TOUR_WINDOW: &str = "Now drag this window onto your iPad";
+const TOUR_THERE: &str = "There it is. Any window can do that";
+const TOUR_HELP: &str = "Something wrong one day? Click Help";
+const TOUR_FIXES: &str = "\"Fix a problem\" looks for the cause and repairs what it can";
+const TOUR_OFFER: &str = "Two things to try on this PC?";
+
+/// A new install, with an iPad right of its screen.
+fn new_install(pc: &Pc) -> SharedControl {
+    pc.save(SettingsFile {
+        ask_start_on_boot: true,
+        tour_due: true,
+        ..second_screen()
+    });
+    let shared = shared();
+    let mut ipad = pc_screen(1920, 1210, 834);
+    ipad.ipad = true;
+    let screens = vec![pc_screen(0, 1920, 1080), ipad];
+    shared.desk.seen(0, screens, Some(IPAD_ID));
+    live(&shared, wifi());
+    shared
+}
+
+/// The window's corner is there on the desktop.
+fn stands_at(home: &mut Harness<'_, AnalyzerApp>, left: f32) {
+    let root = home
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default();
+    root.outer_rect = Some(egui::Rect::from_min_size(egui::pos2(left, 80.0), OPENS));
+    home.run_steps(2);
+}
+
+fn seconds(home: &mut Harness<'_, AnalyzerApp>, seconds: usize) {
+    home.run_steps(seconds * 4);
+}
+
+/// Where "Next" sends the window.
+fn sent_by_next(home: &mut Harness<'_, AnalyzerApp>) -> Option<egui::Pos2> {
+    home.get_by_role_and_label(Role::Button, "Next").click();
+    let mut to = None;
+    for _ in 0..4 {
+        home.run_steps(1);
+        let output = &home.output().viewport_output[&egui::ViewportId::ROOT];
+        to = to.or(output.commands.iter().find_map(|command| match command {
+            egui::ViewportCommand::OuterPosition(at) => Some(*at),
+            _ => None,
+        }));
+    }
+    to
+}
+
+fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    home.run_steps(2);
+    assert!(!shows(&home, TOUR_SIDE), "the iPad may have one of its own");
+    seconds(&mut home, 4);
+    assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
+    assert!(!shows(&home, START_QUESTION), "one thing at a time");
+    assert!(!pc.saved().tour_due, "it comes once");
+    snapshot(&mut home, "home-tour-side");
+
+    home.get_by_role_and_label(Role::Slider, SIDE).focus();
+    // Then the arrow keys are its own.
+    home.run_steps(2);
+    home.key_press(Key::ArrowLeft);
+    home.run_steps(1);
+    assert!(shows(&home, TOUR_SIDE), "the iPad gets there first");
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(IPAD_ID), Side::Left);
+
+    stands_at(&mut home, 300.0);
+    assert!(shows(&home, TOUR_WINDOW) && shows(&home, "2 of 3"));
+    snapshot(&mut home, "home-tour-window");
+    // A little of it isn't there yet.
+    stands_at(&mut home, 1300.0);
+    assert!(shows(&home, TOUR_WINDOW));
+    stands_at(&mut home, 1700.0);
+    assert!(shows(&home, TOUR_THERE));
+    snapshot(&mut home, "home-tour-there");
+    let to = sent_by_next(&mut home);
+    assert_eq!(to, Some(egui::pos2(300.0, 80.0)), "back to its place");
+
+    assert!(shows(&home, TOUR_HELP) && shows(&home, "3 of 3"));
+    snapshot(&mut home, "home-tour-help");
+    press(&mut home, "Help");
+    assert!(shows(&home, TOUR_FIXES));
+    snapshot(&mut home, "home-tour-help-open");
+    press(&mut home, "Done");
+    assert!(shows(&home, "That's all. Help can show you this again"));
+    seconds(&mut home, 5);
+    assert!(!shows(&home, "That's all. Help can show you this again"));
+    assert!(shows(&home, START_QUESTION));
+
+    // Again from Help. Escape skips it.
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, TOUR_SIDE));
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+    assert!(!shows(&home, TOUR_SIDE));
+    assert!(shows(&home, "OK. It stays in Help if you want it later"));
+    results.extend_harness(&mut home);
+
+    // Mirror has nothing to drag.
+    pc.save(SettingsFile {
+        tour_due: true,
+        ..mirror()
+    });
+    let shared = self::shared();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+    seconds(&mut home, 5);
+    assert!(shows(&home, TOUR_HELP) && shows(&home, "1 of 1"));
+    press(&mut home, "Skip");
+    assert!(!shows(&home, TOUR_HELP));
+    results.extend_harness(&mut home);
+
+    // Asked for before an iPad is there, it comes with the picture.
+    pc.afresh();
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, "It comes once your iPad shows a picture"));
+    live(&shared, wifi());
+    seconds(&mut home, 6);
+    assert!(shows(&home, TOUR_SIDE));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Never two at once: the iPad's goes first, and this one is only offered.
+fn the_tour_waits_for_the_ipads_own(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = new_install(pc);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    ipad.tap(SCREEN_TOUR, TOUR_ON);
+    seconds(&mut home, 12);
+    assert_eq!(ipad.hears().busy, 0);
+    for hidden in [TOUR_SIDE, TOUR_OFFER, START_QUESTION] {
+        assert!(!shows(&home, hidden), "{hidden}");
+    }
+    ipad.tap(SCREEN_TOUR, TOUR_DONE);
+    home.run_steps(2);
+    assert!(!shows(&home, TOUR_OFFER), "a moment to look up");
+    seconds(&mut home, 2);
+    assert!(shows(&home, TOUR_OFFER));
+    snapshot(&mut home, "home-tour-offer");
+    press(&mut home, "Show me");
+    assert!(shows(&home, TOUR_WINDOW) && shows(&home, "1 of 2"));
+    // Asked for again on the iPad, that one is on.
+    ipad.tap(SCREEN_TOUR, TOUR_ON);
+    seconds(&mut home, 1);
+    assert!(!shows(&home, TOUR_WINDOW));
+    ipad.tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 6);
+    assert!(!shows(&home, TOUR_OFFER), "it is offered once");
+    results.extend_harness(&mut home);
+
+    let shared = new_install(pc);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    ipad.tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 3);
+    press(&mut home, "No thanks");
+    assert!(shows(&home, "OK. It stays in Help if you want it later"));
+    seconds(&mut home, 6);
+    assert!(!shows(&home, TOUR_OFFER) && !shows(&home, TOUR_SIDE));
+    assert!(shows(&home, START_QUESTION));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Nothing glides there, so its words are never cut off at the window's edge
+/// on the way.
+fn with_less_motion_the_tour_is_in_place_at_once(pc: &Pc) {
+    std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    seconds(&mut home, 5);
+    press(&mut home, "Already correct");
+    stands_at(&mut home, 300.0);
+    stands_at(&mut home, 1700.0);
+    home.get_by_role_and_label(Role::Button, "Next").click();
+    let mut seen = 0;
+    for _ in 0..4 {
+        home.run_steps(1);
+        if shows(&home, TOUR_HELP) {
+            let skip = home.get_by_role_and_label(Role::Button, "Skip").rect();
+            assert!(skip.right() < OPENS.x - 12.0, "{skip:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+    pc.afresh();
+}
+
+/// It goes away without a word, and doesn't come back by itself.
+fn what_comes_in_between_ends_the_tour(pc: &Pc) {
+    type Comes = fn(&SharedControl, &mut Harness<'_, AnalyzerApp>);
+    let between: [(&str, Comes); 4] = [
+        ("the connection goes", |shared, home| {
+            shared.disconnect_ipad();
+            seconds(home, 1);
+            live(shared, wifi());
+        }),
+        ("another mode", |_, home| {
+            home.get_by_label("Mirror").click();
+            seconds(home, 1);
+            home.get_by_label("Second screen").click();
+        }),
+        ("the second screen fails", |shared, home| {
+            *shared.vdd_status.lock() = VddStatus::Failed;
+            seconds(home, 1);
+            *shared.vdd_status.lock() = VddStatus::Active;
+        }),
+        ("another window of the app", |_, home| {
+            press(home, "Help");
+            press(home, "Send feedback");
+            home.key_press(Key::Escape);
+        }),
+    ];
+    for (what, comes) in between {
+        let shared = new_install(pc);
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        seconds(&mut home, 5);
+        assert!(shows(&home, TOUR_SIDE), "{what}");
+        comes(&shared, &mut home);
+        for _ in 0..8 {
+            seconds(&mut home, 1);
+            for gone in [
+                TOUR_SIDE,
+                TOUR_OFFER,
+                "That's all. Help can show you this again",
+            ] {
+                assert!(!shows(&home, gone), "{what}: {gone}");
+            }
+        }
+        restarted();
+    }
+    pc.afresh();
+}
+
+/// The iPad goes back to its side, and the tour goes on.
+fn escape_lets_go_before_it_skips_the_tour(pc: &Pc) {
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 5);
+    let from = home
+        .get_by_role_and_label(Role::Slider, SIDE)
+        .rect()
+        .center();
+    let left = egui::pos2(OPENS.x - from.x, from.y);
+    home.drag_at(from);
+    home.run_steps(1);
+    for at in [from - vec2(40.0, 0.0), left] {
+        home.hover_at(at);
+        home.run_steps(1);
+    }
+    home.key_press(Key::Escape);
+    home.run_steps(2);
+    home.drop_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(IPAD_ID), Side::Right);
+    assert!(shows(&home, TOUR_SIDE), "the drag ends, not the tour");
+    // Whoever types a name on this page leaves the field with it.
+    type_name(&mut home, "DESK-PC", "Main PC");
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+    assert!(!shows(&home, NAME));
+    assert!(shows(&home, TOUR_SIDE), "the field is left, not the tour");
+    home.key_press(Key::Escape);
+    home.run_steps(2);
+    assert!(!shows(&home, TOUR_SIDE));
+    pc.afresh();
+}
+
+/// Never both, also when Help asks for this one.
+fn help_brings_the_tour_after_the_ipads(pc: &Pc) {
+    let after = "It comes after the tour on your iPad";
+    for end in [TOUR_DONE, TOUR_BROKEN_OFF] {
+        let shared = new_install(pc);
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        ipad.tap(SCREEN_TOUR, TOUR_ON);
+        seconds(&mut home, 2);
+        press(&mut home, "Help");
+        press(&mut home, "Show the short tour");
+        assert!(shows(&home, after));
+        seconds(&mut home, 8);
+        assert!(!shows(&home, after) && !shows(&home, TOUR_SIDE));
+        ipad.tap(SCREEN_TOUR, end);
+        seconds(&mut home, 1);
+        assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
+        // Said late or twice, it is about the one that is over.
+        ipad.tap(SCREEN_TOUR, end);
+        seconds(&mut home, 1);
+        assert!(shows(&home, TOUR_SIDE));
+    }
+    // The iPad has shown its own before, and shows it again.
+    pc.save(SettingsFile {
+        tour_due: false,
+        ..pc.saved()
+    });
+    let shared = shared();
+    live(&shared, wifi());
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    ipad.tap(SCREEN_TOUR, TOUR_ON);
+    seconds(&mut home, 1);
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, after) && !shows(&home, TOUR_SIDE));
+    pc.afresh();
+}
+
+/// Its last word can be lost with the connection. The same iPad is back in a
+/// new one at once, and no pass sees it gone.
+fn the_ipads_tour_ends_with_its_connection(pc: &Pc) {
+    for asked in [false, true] {
+        let shared = new_install(pc);
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        ipad.tap(SCREEN_TOUR, TOUR_ON);
+        seconds(&mut home, 2);
+        if asked {
+            press(&mut home, "Help");
+            press(&mut home, "Show the short tour");
+        }
+        let again = shared.session.lock().handle_control(
+            wifi(),
+            0,
+            hello(77, TOKEN),
+            &Fixture(&shared),
+            Instant::now(),
+        );
+        assert!(again.new_target.is_some());
+        picture(&shared, wifi());
+        seconds(&mut home, 8);
+        assert_eq!(shows(&home, START_QUESTION), !asked);
+        assert_eq!(shows(&home, TOUR_SIDE), asked);
+    }
+    pc.afresh();
+}
+
+/// The monitor it came from was switched off, and the iPad moved up.
+fn the_window_stays_when_its_place_is_gone(pc: &Pc) {
+    let shared = new_install(pc);
+    let ipad = |left| {
+        let mut screen = pc_screen(left, 1210, 834);
+        screen.ipad = true;
+        screen
+    };
+    let main = pc_screen(0, 1920, 1080);
+    let two = vec![main, pc_screen(1920, 1920, 1080), ipad(3840)];
+    shared.desk.seen(0, two, Some(IPAD_ID));
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 5);
+    press(&mut home, "Already correct");
+    stands_at(&mut home, 2500.0);
+    stands_at(&mut home, 4000.0);
+    shared.desk.seen(0, vec![main, ipad(1920)], Some(IPAD_ID));
+    stands_at(&mut home, 2100.0);
+    assert!(shows(&home, TOUR_THERE));
+    assert_eq!(sent_by_next(&mut home), None);
+    assert!(shows(&home, TOUR_HELP), "and the tour goes on there");
+    pc.afresh();
+}
+
+/// "Disconnect" is below the cards. It doesn't move up under a pointer that
+/// has just clicked one away.
+fn an_answered_card_leaves_nothing_under_the_pointer(pc: &Pc) {
+    let disconnect = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Button, "Disconnect")
+            .rect()
+    };
+    for size in [OPENS, SMALLEST] {
+        for (answer, moves) in [
+            ("Show me", true),
+            ("Show me", false),
+            ("No thanks", true),
+            ("Not now", true),
+            ("Not now", false),
+        ] {
+            let what = format!("{answer} at {size:?}, the pointer moves: {moves}");
+            let shared = new_install(pc);
+            if answer == "Not now" {
+                pc.save(SettingsFile {
+                    tour_due: false,
+                    ..pc.saved()
+                });
+            }
+            let (mut home, _commands) = window(&shared, size, 1.0);
+            Tapper::new(&shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_DONE);
+            seconds(&mut home, 4);
+            let before = disconnect(&home);
+            let at = home.get_by_role_and_label(Role::Button, answer).rect();
+            home.get_by_role_and_label(Role::Button, answer).click();
+            home.run_steps(3);
+            assert!(home.query_by_label(answer).is_none(), "{what}");
+            assert_eq!(disconnect(&home), before, "{what}: it stays");
+            if moves {
+                home.hover_at(at.center() - vec2(30.0, 0.0));
+                home.run_steps(3);
+            } else {
+                seconds(&mut home, 2);
+            }
+            assert!(disconnect(&home).top() < before.top() - 40.0, "{what}");
+        }
+    }
+    // Nothing is under the pointer where a key did it.
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    Tapper::new(&shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 4);
+    let before = disconnect(&home);
+    home.get_by_role_and_label(Role::Button, "Show me").focus();
+    home.run_steps(1);
+    home.key_press(Key::Enter);
+    home.run_steps(2);
+    assert!(disconnect(&home).top() < before.top() - 40.0);
+    pc.afresh();
+}
+
 #[test]
 #[ignore = "writes review images; run explicitly"]
 fn review_home() {

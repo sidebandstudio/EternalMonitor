@@ -54,6 +54,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Next | Siguiente | التالي | 下一步 | आगे | Далее | 次へ | Avançar | Suivant | Weiter | 다음 |
 | Back | Atrás | رجوع | 返回 | पीछे | Назад | 戻る | Voltar | Retour | Zurück | 뒤로 |
 | Skip | Omitir | تخطٍّ | 跳过 | छोड़ें | Пропустить | スキップ | Pular | Passer | Überspringen | 건너뛰기 |
+| Show the short tour | Mostrar el recorrido breve | عرض الجولة القصيرة | 显示简短导览 | छोटा टूर दिखाएँ | Показать короткий обзор | 短いツアーを表示 | Mostrar o tour rápido | Afficher la visite rapide | Kurze Tour zeigen | 짧은 둘러보기 표시 |
+| Already correct | Ya está bien | الموضع صحيح | 已经正确 | पहले से सही है | Уже верно | このままでよい | Já está certo | Déjà correct | Stimmt schon | 이미 맞음 |
 | Done | Listo | تم | 完成 | हो गया | Готово | 完了 | Concluído | Terminé | Fertig | 완료 |
 | Download | Descargar | تنزيل | 下载 | डाउनलोड करें | Скачать | ダウンロード | Baixar | Télécharger | Herunterladen | 다운로드 |
 | Cable | cable | كابل | 线缆 | केबल | кабель | ケーブル | cabo | câble | Kabel | 케이블 |

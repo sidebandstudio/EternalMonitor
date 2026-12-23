@@ -94,6 +94,10 @@ pub struct SettingsFile {
     /// starts?" yet, asked once after the first picture.
     #[serde(default)]
     pub ask_start_on_boot: bool,
+    /// The short tour comes with the first picture: on a new install, or
+    /// asked for in Help while no iPad was there.
+    #[serde(default)]
+    pub tour_due: bool,
     /// An iPad without a size of its own chosen gets Normal text on the
     /// second screen, not the size with the most room. Only on a PC that
     /// started with it: older versions kept no list of the iPads they had
@@ -380,6 +384,7 @@ impl Default for SettingsFile {
             vdd_orientation: Default::default(),
             start_on_boot: false,
             ask_start_on_boot: false,
+            tour_due: false,
             new_ipads_normal_text: false,
             last_ipad: None,
             ipad_fit: Vec::new(),
@@ -412,12 +417,13 @@ impl SettingsFile {
 
     /// What a new install starts with, besides the defaults: a second screen
     /// where Windows can add one (`windows_11`), else a mirror, Normal text,
-    /// and the one question. Settings saved by any earlier run stay as they are.
+    /// the one question and the short tour. Settings saved by any earlier run stay as they are.
     pub fn start_new_install(&mut self, windows_11: bool) {
         if windows_11 {
             self.capture_display = Some(crate::control::CAPTURE_VIRTUAL_SENTINEL.into());
         }
         self.ask_start_on_boot = true;
+        self.tour_due = true;
         self.new_ipads_normal_text = true;
     }
 
@@ -659,14 +665,14 @@ mod tests {
                 crate::control::CaptureTarget::from_setting(saved.capture_display.as_deref()),
                 target
             );
-            assert!(saved.ask_start_on_boot && saved.new_ipads_normal_text);
+            assert!(saved.ask_start_on_boot && saved.tour_due && saved.new_ipads_normal_text);
         }
         // Saved before the question existed: a mirror stays a mirror, and
         // nothing is asked.
         let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
         let old: SettingsFile = serde_json::from_str(old).unwrap();
         assert_eq!(old.capture_display, None);
-        assert!(!old.ask_start_on_boot && !old.new_ipads_normal_text);
+        assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
     }
 
     #[test]

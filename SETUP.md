@@ -252,6 +252,9 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
 - **Open the controls:** tap the small bar at the top of the picture, or pull
   it down. A tap with **three fingers** works too. Slide the bar sideways if it
   covers something. Tap beside the controls to close them.
+- **A short tour** comes once with the first picture after a new install. To see
+  it again, choose **Show the short tour** under **Help** on the PC, or in
+  **Settings** on the iPad.
 - **Change the screen from the iPad:** the controls switch between **Second
   screen**, **Mirror** and **Graphics tablet**. In Second screen they also have
   **Text size**, **Upright** and **Position**. In Mirror, **Fit** shows the whole
