@@ -6,7 +6,8 @@ tablet** needs the iPad app from TestFlight for now.
 
 ### Setup and the app are signed
 
-- Windows now shows who made EternalMonitor: the publisher is **ali younes**.
+- Windows now shows who made EternalMonitor: the publisher is **Ali Younes**,
+  the developer behind Sideband Studio.
 - **Windows protected your PC** can still appear for a while, until Windows
   knows the new signature. If you downloaded Setup from eternalmonitor.dev,
   click **More info**, then **Run anyway**.
