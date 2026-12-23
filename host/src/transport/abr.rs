@@ -54,7 +54,7 @@ const EMPTIES_AT: f64 = 0.85;
 /// Pictures that wait at least this long in every report for `WAITS_ON` are a
 /// queue that stays (see [`Tried`]). On an iPad's Wi-Fi in order, 95 of 100
 /// reports say 16 ms or less.
-pub(super) const WAITS: Duration = Duration::from_millis(50);
+const WAITS: Duration = Duration::from_millis(50);
 const WAITS_ON: Duration = Duration::from_secs(3);
 /// While the PC sends less than this share of the bitrate, a desktop where
 /// little moves, what arrives says nothing about how much would.
@@ -331,6 +331,7 @@ impl AbrController {
             return (false, None);
         }
         self.not_ours += queue.longest;
+        self.failed_probes = 0;
         let back = clamp_to_ladder(tried.from_bps, self.ceiling_bps);
         self.tried = None;
         (false, Some(back))

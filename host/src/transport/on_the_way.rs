@@ -8,21 +8,10 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use super::abr::WAITS;
 use super::session::REPORT_INTERVAL_MS;
 
 /// More than two seconds at 120 pictures a second.
 const PICTURES: usize = 256;
-/// After so many reports, five seconds, in which pictures wait long and all
-/// about as long, that is the way itself: the iPad moved to another access
-/// point, or a VPN came between. A queue doesn't stay as it is: the PC sends
-/// less after three seconds (see [`super::abr`]). The iPad's round trip says
-/// so only after a minute.
-const LEVEL: usize = 10;
-/// Pictures more than one apart, at 30 a second.
-const LEVEL_WITHIN: Duration = Duration::from_millis(40);
-/// No way is longer.
-const LONGEST_WAY: Duration = Duration::from_millis(400);
 const BEAT: Duration = Duration::from_millis(REPORT_INTERVAL_MS as u64);
 /// A report that comes this much too soon for a beat still counts for it, so
 /// one after a lost report is not taken for a late one.
@@ -39,10 +28,6 @@ pub struct OnTheWay {
     /// The number of each picture not known to have begun to arrive, and
     /// when its first fragment went out.
     sent: VecDeque<(u32, Instant)>,
-    /// How long the way itself is, if longer than the iPad's round trip.
-    way: Duration,
-    /// How long pictures were on their way by the latest reports, while long.
-    latest: VecDeque<Duration>,
     beat: Beat,
 }
 
@@ -103,7 +88,7 @@ impl OnTheWay {
     }
 
     /// How long the oldest picture that has not begun to arrive waits, beyond
-    /// the way itself, by a report that came at `now`.
+    /// the round trip, by a report that came at `now`.
     pub fn reported(
         &mut self,
         epoch: u32,
@@ -115,41 +100,16 @@ impl OnTheWay {
         if epoch != self.epoch {
             return Duration::ZERO;
         }
-        while let Some(&(seq, sent)) = self.sent.front() {
+        while let Some(&(seq, _)) = self.sent.front() {
             if highest_seq.wrapping_sub(seq) >= u32::MAX / 2 {
                 break;
             }
-            // It has arrived, so the way is no longer than this.
-            self.way = self.way.min(now.saturating_duration_since(sent));
             self.sent.pop_front();
         }
-        let Some(&(_, sent)) = self.sent.front() else {
-            self.latest.clear();
-            return Duration::ZERO;
-        };
-        let took = now.saturating_duration_since(sent);
-        let waits = took.saturating_sub(late + self.way.max(round_trip));
-        if waits < WAITS {
-            self.latest.clear();
-            return waits;
-        }
-        self.latest.push_back(took);
-        if self.latest.len() > LEVEL {
-            self.latest.pop_front();
-        }
-        let shortest = self.latest.iter().min().copied().unwrap_or(took);
-        let level = self
-            .latest
-            .iter()
-            .all(|&other| other <= shortest + LEVEL_WITHIN);
-        if self.latest.len() < LEVEL || !level || shortest > LONGEST_WAY {
-            return waits;
-        }
-        // The reports take the longer way as well.
-        self.beat.start_here();
-        self.way = shortest;
-        self.latest.clear();
-        took - shortest
+        self.sent.front().map_or(Duration::ZERO, |&(_, sent)| {
+            now.saturating_duration_since(sent)
+                .saturating_sub(late + round_trip)
+        })
     }
 }
 
@@ -195,63 +155,46 @@ mod tests {
         }
     }
 
-    /// What the PC makes of each report, with a picture every 10 ms and a way
-    /// of `one_way(beat)` ms there and as much back.
-    fn waits_with(one_way: impl Fn(u32) -> u32) -> Vec<Duration> {
-        let (mut way, start, mut seq) = (OnTheWay::default(), Instant::now(), 0);
-        (1..=120u32)
-            .map(|beat| {
-                let (reports, takes) = (beat * 500, one_way(beat));
-                while seq * 10 < reports + takes {
-                    way.sent(1, seq, start + MS * 10 * seq);
-                    seq += 1;
-                }
-                let came = start + MS * (reports + takes);
-                way.reported(1, (reports - takes) / 10, MS * 3, came)
-            })
-            .collect()
-    }
-
+    /// The iPad moved to another access point, or a VPN came between. Its round
+    /// trip says so only after a minute.
     #[test]
     fn a_way_that_gets_longer_is_no_queue() {
         for longer in [30, 60, 90] {
-            // Longer from beat 21 on, and short again from beat 81.
-            let one_way = |beat| {
-                if (21..=80).contains(&beat) {
+            let (mut way, start, mut seq) = (OnTheWay::default(), Instant::now(), 0);
+            let mut abr = AbrController::new(15_000_000, true);
+            abr.datagrams_of(1200);
+            let (mut rates, mut waits) = (vec![], vec![]);
+            for beat in 1..=200u32 {
+                // Longer from beat 21 on, and short again from beat 121.
+                let one_way = if (21..=120).contains(&beat) {
                     longer
                 } else {
                     1
+                };
+                let came = beat * 500 + one_way;
+                while seq * 10 < came {
+                    way.sent(1, seq, start + MS * 10 * seq);
+                    seq += 1;
                 }
-            };
-            let waits = waits_with(one_way);
-            let long = |waits: &&Duration| **waits >= WAITS;
-            let after = |beat: usize| waits[beat - 1..].iter().filter(long).count();
-            assert_eq!(after(1) - after(21), 0, "{longer}: {waits:?}");
-            assert!(after(21) <= 10, "{longer}: {waits:?}");
-            assert_eq!(after(41), 0, "{longer}: {waits:?}");
-        }
-        // Then a queue counts from the way as it is.
-        let mut way = OnTheWay::default();
-        let start = Instant::now();
-        way.way = MS * 120;
-        way.sent(1, 1, start);
-        way.reported(1, 0, MS * 3, start + MS * 5);
-        assert_eq!(way.way, MS * 120, "one just sent says nothing");
-        way.reported(1, 1, MS * 3, start + MS * 505);
-        way.sent(1, 2, start + MS * 1000);
-        way.reported(1, 2, MS * 3, start + MS * 1005);
-        assert_eq!(way.way, MS * 5);
-        // One that grows, or is longer than any way, stays a queue.
-        for (first, more) in [(100, 20), (600, 0)] {
-            let mut way = OnTheWay::default();
-            for report in 0..40u32 {
-                let now = start + MS * 1000 + MS * 500 * report;
-                let took = MS * (first + more * report);
-                way.sent(1, report, now - took);
-                way.sent.retain(|(seq, _)| *seq == report);
-                let waits = way.reported(1, report.wrapping_sub(1), MS * 3, now);
-                assert_eq!(waits, took - MS * 3);
+                let (arrived, now) = ((beat * 500 - one_way) / 10, start + MS * came);
+                let waiting = way.reported(1, arrived, MS * 3, now);
+                waits.push(abr.pictures_wait(waiting, now));
+                let report = ReceiverReport {
+                    stream_epoch: 1,
+                    highest_seq: arrived,
+                    frags_received: beat * 700,
+                    ..ReceiverReport::default()
+                };
+                abr.on_report(&report, None, 50, now);
+                rates.push(abr.current_bps());
             }
+            // Two times seven seconds at most: the reports got late as well, and
+            // that shows after 20 s. Half of them with one step less.
+            let long = waits.iter().filter(|&&wait| wait >= MS * 50).count();
+            assert!(long <= 28, "{longer}: {waits:?}");
+            assert!(rates.iter().all(|&bps| bps >= 12_000_000), "{rates:?}");
+            let below = rates.iter().filter(|&&bps| bps < 15_000_000).count();
+            assert!(below <= 14, "{longer}: {rates:?}");
         }
     }
 
