@@ -24,7 +24,8 @@ use eternal_wire::camera::wire::{self, Doing, Side, State, Wanted};
 
 use super::Program;
 
-/// A device's connection, as whoever carries the messages numbers it.
+/// A device, as whoever carries the messages numbers it: the same in each of
+/// its connections.
 pub type Device = u64;
 
 /// What the app shows about the camera.

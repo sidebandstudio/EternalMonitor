@@ -1135,7 +1135,8 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.sendFromApp(hello()) }
         var renewals = 0
         connection.onRenewed = { renewals += 1 }
-        let first = try take(key, id: 41)
+        let first = try take(key, id: 41, rights: [.screen, .camera])
+        let camera = try XCTUnwrap(queue.sync { connection.cameraWay })
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
         XCTAssertEqual(renewals, 0)
         try give(.pong(WirePong(t1Us: 1, t2Us: 1, t3Us: 1)), first.sealer)
@@ -1146,9 +1147,13 @@ final class PrivateConnectionTests: XCTestCase {
         _ = sent()
         while queue.sync(execute: { toPC.isEmpty }), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         let second = try queue.sync { try TestResponder(msg1: XCTUnwrap(toPC.last), kDev: key.kDev, hostId: host) }
-        let (msg2, session) = second.writeMsg2(.accept(accept(77)))
-        let (sealer, _) = try XCTUnwrap(session).responder(sessionId: 77)
+        let (msg2, session) = second.writeMsg2(.accept(accept(77, rights: [.screen, .camera])))
+        let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
         queue.sync { connection.receive(Data(msg2)) }
+        // So does a running camera.
+        _ = sent()
+        camera(CameraMessage.state, Data([7]))
+        XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
         try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
         let datagram = try XCTUnwrap(queue.sync { toApp.last })
         let (after, message) = try XCTUnwrap(App.parseControl(datagram))

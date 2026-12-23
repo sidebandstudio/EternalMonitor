@@ -657,23 +657,28 @@ struct TestDevice {
 impl TestDevice {
     fn connect(camera: &Camera, name: &str) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(1);
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let mut device = Self {
+            number: NUMBER.fetch_add(1, Ordering::Relaxed),
+            camera: camera.clone(),
+            inbox: std::sync::mpsc::channel().1,
+            wanted: Wanted::default(),
+            films: None,
+            other: None,
+        };
+        device.has_a_new_session(name);
+        device
+    }
+
+    fn has_a_new_session(&mut self, name: &str) {
         let (send, inbox) = std::sync::mpsc::channel();
-        camera.came(
-            number,
+        self.inbox = inbox;
+        self.camera.came(
+            self.number,
             name.into(),
             Box::new(move |kind, body| {
                 let _ = send.send((kind, body.to_vec()));
             }),
         );
-        Self {
-            number,
-            camera: camera.clone(),
-            inbox,
-            wanted: Wanted::default(),
-            films: None,
-            other: None,
-        }
     }
 
     fn hear(&mut self) {
@@ -858,6 +863,24 @@ fn stop_and_a_lost_connection_end_the_picture() {
     again.until("the question again", |device| device.wanted.wish > 0);
     assert_ne!(again.wanted.wish, answered);
     again.shows(Status::Asking);
+}
+
+/// The private connection begins a new session by itself after half a day.
+#[test]
+fn a_new_session_of_the_same_device_goes_on_with_the_camera() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    let answered = std::mem::take(&mut device.wanted).wish;
+    device.has_a_new_session("iPad");
+    device.until("the wish", |device| device.wanted.wish > 0);
+    assert_eq!(device.wanted.wish, answered, "asked anew");
+    assert!(!is_dark(&programs));
+    device.is_seen(&programs, 170);
 }
 
 /// While this PC is busy with one picture, `waiting` more come, and `then`

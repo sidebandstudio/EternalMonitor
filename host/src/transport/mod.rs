@@ -1653,7 +1653,9 @@ fn follow_camera(shared: &SharedControl) {
     };
     shared
         .camera_sessions
-        .follow(&shared.camera, &sessions, camera::way);
+        .follow(&shared.camera, &sessions, |session| {
+            camera::way(shared, session)
+        });
 }
 
 /// Tells a client that shows it what this computer is called and what kind it

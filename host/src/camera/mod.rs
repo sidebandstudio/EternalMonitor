@@ -195,7 +195,8 @@ impl Camera {
         Self::start(settings.camera_for_calls, make)
     }
 
-    /// A device that can be a camera connected, over a private connection.
+    /// A device that can be a camera connected, over a private connection, or
+    /// has a new one in place of its last.
     pub fn came(&self, device: Device, name: String, send: SendTo) {
         self.tell(Event::Came(device, name, send));
     }
@@ -485,8 +486,10 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             }
             Event::Heard(..) | Event::Pieces => {}
             Event::Came(device, name, send) => {
-                self.devices.insert(device, send);
-                self.wishes.came(device, name);
+                // Or it has a new connection. What it said still counts.
+                if self.devices.insert(device, send).is_none() {
+                    self.wishes.came(device, name);
+                }
                 self.changed(now);
             }
             Event::Left(device) => {

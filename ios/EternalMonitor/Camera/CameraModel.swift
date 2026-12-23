@@ -290,9 +290,9 @@ enum StaysAwake {
 
 #if DEBUG
 extension CameraModel {
-    /// Whether Settings show the switch: with the first PC that can have the
-    /// camera. Until then only for screenshots.
-    static var isOffered: Bool { UIPreview.mode.hasPrefix("camera") }
+    /// Whether a PC can have the camera at all, and Settings show the switch.
+    /// Until then only for screenshots and tests.
+    nonisolated(unsafe) static var isOffered = UIPreview.mode.hasPrefix("camera")
 
     /// The real camera, or for screenshots a picture made here.
     static func make() -> CameraModel {
@@ -332,7 +332,7 @@ extension CameraModel {
 }
 #else
 extension CameraModel {
-    static let isOffered = false
+    nonisolated static let isOffered = false
 
     static func make() -> CameraModel { CameraModel() }
 }

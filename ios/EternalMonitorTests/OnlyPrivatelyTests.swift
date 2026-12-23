@@ -23,7 +23,7 @@ private final class MemoryPairings: PairingStorage {
 private class OtherPC: @unchecked Sendable {
     let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
     private(set) var port: UInt16 = 0
-    private let lock = NSLock()
+    fileprivate let lock = NSLock()
     private var heard: [Data] = []
     private var isOpen = true
     var answer: (Data) -> [Data] = { _ in [] }
@@ -84,8 +84,10 @@ private class OtherPC: @unchecked Sendable {
 /// The PC itself: it says who it is, shows its key and takes a session.
 private final class SealedPC: OtherPC, @unchecked Sendable {
     private var session: (Sealer, Opener)?
+    /// What the iPad said since, each with its type.
+    private var said: [(kind: UInt8, body: [UInt8])] = []
 
-    init(host: Id16, key: ClientKey, name: String = "Test PC") {
+    init(host: Id16, key: ClientKey, name: String = "Test PC", rights: DeviceRights = []) {
         super.init()
         let port = port
         answer = { [unowned self] data in
@@ -103,13 +105,15 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
                 for part in [Array(bytes[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
                 return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
             case V3.sealedType:
-                guard let session, let record = try? session.1.open(bytes),
-                      case .confirm? = try? SessionMessage.parse(innerType: record.innerType, body: record.body) else { return [] }
+                guard let session, let record = try? session.1.open(bytes) else { return [] }
+                lock.withLock { said.append((record.innerType, record.body)) }
+                guard case .confirm? = try? SessionMessage.parse(innerType: record.innerType, body: record.body) else { return [] }
                 let ack = SessionMessage.confirmAck(SlotStatus(held: [(key.devId, .active)]))
                 return [Data(try! session.0.seal(innerType: ack.innerType, body: ack.encodeBody()))]
             default:
                 guard let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) else { return [] }
                 var accept = Accept()
+                accept.rights = rights
                 accept.sessionId = 41
                 accept.heartbeatIntervalMs = 1000
                 accept.reportIntervalMs = 500
@@ -127,6 +131,14 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
     }
 
     func sealer() throws -> Sealer { try XCTUnwrap(session).0 }
+    func heard(_ kind: UInt8) -> [[UInt8]] { lock.withLock { said.filter { $0.kind == kind }.map(\.body) } }
+
+    func showPicture() throws {
+        for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) {
+            let bytes = [UInt8](datagram)
+            say(Data(try sealer().seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
+        }
+    }
 }
 
 /// An iPad that has, or had, a sealed pairing with its PC speaks to it that way
@@ -328,6 +340,33 @@ final class OnlyPrivatelyTests: XCTestCase {
 
     /// The picture was up and the PC went quiet; what answers after that has
     /// no key.
+    /// Through the whole app and back, and nobody's while it is switched off
+    /// for everybody.
+    func testASessionCarriesTheCameraOnceItIsOffered() async throws {
+        addTeardownBlock { CameraModel.isOffered = false }
+        XCTAssertFalse(CameraModel.isOffered)
+        for isOffered in [false, true] {
+            CameraModel.isOffered = isOffered
+            let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera])
+            pc.start(); defer { pc.stop() }
+            let manager = try app(for: pc); defer { manager.cancel() }
+            manager.connect(host: "127.0.0.1", port: pc.port)
+            try await until("the session") { manager.hostInfo != nil }
+            let wanted: [UInt8] = [1, 0, 0, 0, 0xD0, 2, 0, 0, 0, 0, 0, 0, 0]
+            pc.say(Data(try pc.sealer().seal(innerType: CameraMessage.wanted, body: wanted)))
+            // It comes after that.
+            try pc.showPicture()
+            try await until("the picture") { manager.state == .connected }
+            XCTAssertEqual(manager.camera.phase, isOffered ? .asking : .idle)
+            if isOffered {
+                XCTAssertEqual(manager.camera.pc, "Test PC")
+                try await until("the answer") { !pc.heard(CameraMessage.state).isEmpty }
+            } else {
+                XCTAssertEqual(pc.heard(CameraMessage.state), [])
+            }
+        }
+    }
+
     func testAfterADropOnlyThePCItselfGoesOn() async throws {
         let pc = SealedPC(host: host, key: real), port = pc.port
         let lock = NSLock()
@@ -345,10 +384,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertNil(manager.notPrivate)
         XCTAssertEqual(KnownPCs.privatePCs(called: ["Test PC"]), [host], "by the name it gave inside")
-        for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) {
-            let bytes = [UInt8](datagram)
-            pc.say(Data(try pc.sealer().seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
-        }
+        try pc.showPicture()
         try await until("the picture") { manager.state == .connected }
         lock.withLock { gone = true }
         try await until("the question") { manager.problem == .notRecognized }
