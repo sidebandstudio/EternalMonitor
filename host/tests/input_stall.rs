@@ -11,7 +11,6 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eternal_host::control::SharedControl;
 use eternal_host::input::{hold, CaptureGeometry, KIND_KEY, PHASE_BEGAN};
 use eternal_host::transport;
 use eternal_host::transport::beat::Watch;
@@ -20,6 +19,10 @@ use eternal_wire::v2::control::{
     CAP_DECODE_H264, FEATURE_WANTS_INPUT,
 };
 use tokio::sync::mpsc;
+
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 /// A HID usage Windows has no scan code for: the relay injects nothing.
 const NO_KEY: u16 = 0x01;
@@ -125,11 +128,7 @@ fn input_windows_holds_never_stops_the_transport_loop() {
     let unbound = SocketAddr::from(([127, 0, 0, 1], 0));
     let mut ipad = Ipad::new(unbound, 1);
     let mut other = Ipad::new(unbound, 2);
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap();
-    let shared = SharedControl::new(port, 10_000_000);
+    let (port, shared) = on_a_free_port(10_000_000);
     shared.pairing.lock().required = false;
     shared.running.store(true, Ordering::SeqCst);
     *shared.capture_geometry.lock() = Some(CaptureGeometry {

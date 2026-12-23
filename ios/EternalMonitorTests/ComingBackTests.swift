@@ -35,6 +35,20 @@ final class ComingBackTests: XCTestCase {
         XCTAssertTrue(condition(), description)
     }
 
+    /// The PC's first picture, sent again until it shows, as a PC does when it
+    /// is asked: on a slow computer its parts can arrive too far apart.
+    private func shows(_ description: String, _ manager: ConnectionManager, _ host: FakeUDPHost) async throws {
+        let frame = try FakeUDPHost.keyframe(), deadline = Date().addingTimeInterval(20)
+        var seq: UInt32 = 0
+        while manager.state != .connected, Date() < deadline {
+            seq += 1
+            host.sendFrame(frame, seq: seq, isKeyframe: true)
+            let next = Date().addingTimeInterval(0.5)
+            while manager.state != .connected, Date() < next { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        XCTAssertEqual(manager.state, .connected, description)
+    }
+
     /// For a PC at `host`, saved as "Test PC" and, unless `paired` is false,
     /// paired. Loopback counts as a home network here.
     private func manager(for host: FakeUDPHost, paired: Bool = true, backoff: Double = 0.05, connect: Double = 2,
@@ -79,8 +93,7 @@ final class ComingBackTests: XCTestCase {
         let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         try await until("handshake") { manager.hostInfo != nil }
-        host.sendKeyframe(try FakeUDPHost.keyframe())
-        try await until("streaming") { manager.state == .connected }
+        try await shows("streaming", manager, host)
         if proves && !known {
             let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
             XCTAssertTrue(asked, "the iPad never asked the PC to prove its pairing")
@@ -93,8 +106,7 @@ final class ComingBackTests: XCTestCase {
         let accepted = await Task.detached { host.acceptSession(authToken: Data(repeating: 0, count: 16)) }.value
         XCTAssertTrue(accepted, "the iPad never tried the PC again")
         try await until("handshake") { manager.hostInfo != nil }
-        host.sendKeyframe(try FakeUDPHost.keyframe())
-        try await until("streaming again") { manager.state == .connected }
+        try await shows("streaming again", manager, host)
     }
 
     // MARK: - Reconnecting to the same PC
@@ -343,8 +355,7 @@ final class ComingBackTests: XCTestCase {
         XCTAssertEqual(host.lastAuthToken, scanned)
         try await until("paired") { manager.hostInfo != nil }
         XCTAssertEqual(try pairings?.token(address: address), lasting)
-        host.sendKeyframe(try FakeUDPHost.keyframe())
-        try await until("streaming") { manager.state == .connected }
+        try await shows("streaming", manager, host)
         let asked = await Task.detached { host.answerIdentify(token: lasting) }.value
         XCTAssertTrue(asked)
         try await until("the lasting pairing is proved") { ProvenPCs.contains(address, pairing: lasting) }
@@ -550,11 +561,16 @@ final class ComingBackTests: XCTestCase {
         let host = FakeUDPHost()
         UserDefaults.standard.set("127.0.0.1", forKey: "lastHost")
         UserDefaults.standard.set(Int(host.port), forKey: "lastPort")
-        UserDefaults.standard.set(true, forKey: "returnToLastPC")
-        for key in ["autoReconnect", "autoResumeOnForeground"] {
-            UserDefaults.standard.set(false, forKey: key)
-            XCTAssertEqual(try reopened(host).state, .disconnected, key)
-            UserDefaults.standard.set(true, forKey: key)
+        // As the switch "Connect by itself" shows it: on while one part is.
+        for (reconnect, resume) in [(false, false), (true, false), (false, true)] {
+            // `cancel` is a Disconnect, which ends the return.
+            UserDefaults.standard.set(true, forKey: "returnToLastPC")
+            UserDefaults.standard.set(reconnect, forKey: "autoReconnect")
+            UserDefaults.standard.set(resume, forKey: "autoResumeOnForeground")
+            let manager = try reopened(host)
+            defer { manager.cancel() }
+            XCTAssertEqual(AppSettings().connectsByItself, reconnect || resume)
+            XCTAssertEqual(manager.state != .disconnected, reconnect || resume, "\(reconnect) \(resume)")
         }
         // A tapped PC isn't a return.
         let tapped = try manager(for: host)
@@ -593,8 +609,7 @@ final class ComingBackTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertTrue(manager.pictureIsSlow, "the PC is there, and slow")
-        host.sendKeyframe(try FakeUDPHost.keyframe())
-        try await until("streaming") { manager.state == .connected }
+        try await shows("streaming", manager, host)
         XCTAssertFalse(manager.pictureIsSlow)
     }
 }

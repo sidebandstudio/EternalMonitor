@@ -22,6 +22,10 @@ use eternal_wire::v2::control::{
 };
 use tokio::sync::mpsc;
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 const KEY_A: u16 = 0x04;
 const KEY_B: u16 = 0x05;
 /// The scan code Windows gets for A.
@@ -179,11 +183,7 @@ fn a_restart_while_windows_holds_input_never_releases_the_new_generations_keys()
     socket
         .set_read_timeout(Some(Duration::from_millis(20)))
         .unwrap();
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap();
-    let shared = SharedControl::new(port, 10_000_000);
+    let (port, shared) = on_a_free_port(10_000_000);
     shared.pairing.lock().required = false;
     *shared.capture_geometry.lock() = Some(CaptureGeometry {
         left: 0,
