@@ -33,6 +33,8 @@ enum Wire {
         case pointerState = 0x1D
         case screenAsk = 0x1E
         case screenState = 0x1F
+        case deviceAsk = 0x22
+        case deviceState = 0x23
         case inputEvent = 0x20
         case call = 0x21
         case identify = 0x1A
@@ -285,6 +287,9 @@ struct Hello2: Equatable {
     /// the screen (`ScreenAsk`), and answers for itself on a cable
     /// (`CallWish`). Bit 9 is taken by the Mac app.
     static let featureScreenControls: UInt16 = 1 << 10
+    /// This device says how its own settings are (`DeviceState`), and
+    /// changes them for a PC with `HelloAck.hostCapDeviceSettings`.
+    static let featureDeviceSettings: UInt16 = 1 << 11
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -350,6 +355,8 @@ struct HelloAck: Equatable {
     /// The PC takes `ScreenAsk` and says how the screen is (`ScreenState`).
     /// Bit 10 is taken by the Mac app.
     static let hostCapScreenControls: UInt16 = 1 << 11
+    /// The PC shows this device's settings and asks to change them (`DeviceAsk`).
+    static let hostCapDeviceSettings: UInt16 = 1 << 12
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
@@ -445,6 +452,52 @@ struct ScreenState: Equatable {
     var turn: UInt8 = 0
     var text: UInt8 = 0
     var fit: UInt8 = 0
+}
+
+/// One change someone made on the PC to this device's settings.
+struct DeviceWish: Equatable {
+    var number: UInt32
+    /// The `DeviceState.revision` it was made from.
+    var revision: UInt32
+    /// `DeviceSettings.Kind`, and its value.
+    var kind: UInt8
+    var value: Data
+}
+
+/// PC → device: every change this device hasn't answered yet.
+struct DeviceAsk: Equatable {
+    static let maxCount = 32
+    static let maxValue = Hello2.maxNameLength
+    var version: UInt8 = DeviceState.version
+    var wishes: [DeviceWish]
+}
+
+/// One of this device's settings, as the PC hears it.
+struct DeviceSetting: Equatable {
+    var kind: UInt8
+    var can = true
+    var value: Data
+}
+
+/// Device → PC: how its own settings are. They are kept here, so this is
+/// what is true.
+struct DeviceState: Equatable {
+    /// Later versions add kinds. Each side skips what it doesn't know.
+    static let version: UInt8 = 1
+    /// This PC is paired and may change them.
+    static let allows: UInt8 = 1 << 0
+    /// This device sends input in this session, whatever its HELLO2 said.
+    static let sendsInput: UInt8 = 1 << 1
+
+    var version = Self.version
+    var flags: UInt8 = 0
+    /// As `Hello2.preferredFPS`, and it replaces that.
+    var preferredFPS: UInt8 = 0
+    /// The newest wish read in this session.
+    var handled: UInt32 = 0
+    /// Goes up with each change made on this device.
+    var revision: UInt32 = 0
+    var settings: [DeviceSetting] = []
 }
 
 /// Said on a cable outside a session, where only the PC can open the line.
@@ -632,6 +685,8 @@ enum ControlMessage: Equatable {
     case screenAsk(ScreenAsk)
     case screenState(ScreenState)
     case call(CallWish)
+    case deviceAsk(DeviceAsk)
+    case deviceState(DeviceState)
 
     var packetType: Wire.PacketType {
         switch self {
@@ -653,6 +708,8 @@ enum ControlMessage: Equatable {
         case .screenAsk: return .screenAsk
         case .screenState: return .screenState
         case .call: return .call
+        case .deviceAsk: return .deviceAsk
+        case .deviceState: return .deviceState
         }
     }
 }
@@ -789,6 +846,25 @@ extension Wire {
             body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit])
         case .call(let wish):
             body.append(wish.rawValue)
+        case .deviceAsk(let ask):
+            precondition((1...DeviceAsk.maxCount).contains(ask.wishes.count))
+            body.append(contentsOf: [ask.version, UInt8(ask.wishes.count)])
+            for wish in ask.wishes {
+                body.appendLE(wish.number)
+                body.appendLE(wish.revision)
+                body.append(wish.kind)
+                body.appendValue(wish.value)
+            }
+        case .deviceState(let s):
+            precondition(s.settings.count <= DeviceAsk.maxCount)
+            body.append(contentsOf: [s.version, s.flags, s.preferredFPS])
+            body.appendLE(s.handled)
+            body.appendLE(s.revision)
+            body.append(UInt8(s.settings.count))
+            for setting in s.settings {
+                body.append(contentsOf: [setting.kind, setting.can ? 1 : 0])
+                body.appendValue(setting.value)
+            }
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -947,6 +1023,25 @@ extension Wire {
         case .call:
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)
+        case .deviceAsk:
+            guard let version = r.readU8(), let count = r.readU8(), (1...DeviceAsk.maxCount).contains(Int(count)) else { return nil }
+            var wishes: [DeviceWish] = []
+            for _ in 0..<count {
+                guard let number = r.readU32(), let revision = r.readU32(), let kind = r.readU8(),
+                      let value = r.readValue() else { return nil }
+                wishes.append(DeviceWish(number: number, revision: revision, kind: kind, value: value))
+            }
+            message = .deviceAsk(DeviceAsk(version: version, wishes: wishes))
+        case .deviceState:
+            guard let version = r.readU8(), let flags = r.readU8(), let fps = r.readU8(), let handled = r.readU32(),
+                  let revision = r.readU32(), let count = r.readU8(), Int(count) <= DeviceAsk.maxCount else { return nil }
+            var settings: [DeviceSetting] = []
+            for _ in 0..<count {
+                guard let kind = r.readU8(), let can = r.readU8(), let value = r.readValue() else { return nil }
+                settings.append(DeviceSetting(kind: kind, can: can & 1 != 0, value: value))
+            }
+            message = .deviceState(DeviceState(version: version, flags: flags, preferredFPS: fps, handled: handled,
+                                               revision: revision, settings: settings))
         case .media, .mediaFec, .audio, .error:
             return nil
         }
@@ -1137,6 +1232,12 @@ private struct WireReader {
         return UInt64(low) | (UInt64(high) << 32)
     }
 
+    /// A device setting's length-prefixed value.
+    mutating func readValue() -> Data? {
+        guard let len = readU8(), Int(len) <= DeviceAsk.maxValue else { return nil }
+        return take(Int(len)).map { Data($0) }
+    }
+
     /// Length-prefixed UTF-8 string, max 64 bytes.
     mutating func readName() -> String? {
         guard let len = readU8(), Int(len) <= Hello2.maxNameLength,
@@ -1162,6 +1263,12 @@ private extension Data {
     mutating func appendLE(_ value: UInt64) {
         appendLE(UInt32(value & 0xFFFF_FFFF))
         appendLE(UInt32(value >> 32))
+    }
+
+    mutating func appendValue(_ value: Data) {
+        precondition(value.count <= DeviceAsk.maxValue)
+        append(UInt8(value.count))
+        append(value)
     }
 
     /// UTF-8 prefix of `source` that fits `max` bytes without splitting a

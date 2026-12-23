@@ -39,6 +39,8 @@ final class ControlChannel {
     /// How the screen is, from a PC with `HelloAck.hostCapScreenControls`,
     /// and the message's number.
     var onScreenState: ((ScreenState, UInt32) -> Void)?
+    /// The PC wants some of this device's settings changed.
+    var onDeviceAsk: ((DeviceAsk) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -262,6 +264,10 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
             onScreenState?(state, header.msgSeq)
+        case .deviceAsk(let ask):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapDeviceSettings != 0 else { return }
+            onDeviceAsk?(ask)
         default:
             break
         }
@@ -345,6 +351,13 @@ final class ControlChannel {
         queue.async { [self] in
             guard sessionId != 0, hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
             sendMessage(.screenAsk(ask))
+        }
+    }
+
+    func sendDeviceState(_ state: DeviceState) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapDeviceSettings != 0 else { return }
+            sendMessage(.deviceState(state))
         }
     }
 

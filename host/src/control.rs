@@ -140,6 +140,8 @@ pub struct SharedControl {
     pub power: Arc<crate::power::Signal>,
     /// What the iPad asks of the screen, and what it hears back.
     pub screen_controls: Arc<crate::screen_controls::ScreenControls>,
+    /// The connected device's own settings, and what the window asks of them.
+    pub device_settings: Arc<crate::device_settings::DeviceSettings>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
@@ -290,6 +292,7 @@ impl SharedControl {
             transport_beat: Default::default(),
             power: Default::default(),
             screen_controls: Default::default(),
+            device_settings: Default::default(),
             cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
