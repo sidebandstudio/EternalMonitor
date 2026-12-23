@@ -668,8 +668,6 @@ pub(super) fn declined(status: HelloStatus, reason: &str) -> Declined {
 /// Why a HELLO2 can't start a session ([`Session::closed_to_clients`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Closed {
-    /// Turned away with Busy, logged with this line.
-    Busy(&'static str),
     /// Not answered at all, logged with this line.
     Silent(&'static str),
     /// Told why, once it passes the pairing check.
@@ -747,12 +745,12 @@ pub struct Session {
     last_end: Option<(u32, EndReason)>,
     /// Receiver reports so far, of every session.
     reports: u32,
-    /// An update is taking over: new clients are turned away (`Busy`) until it
-    /// either closes the host or gives up. Changed only under the session lock,
+    /// An update is taking over: new clients go unanswered until it either
+    /// closes the host or gives up. Changed only under the session lock,
     /// together with the check that nobody is streaming.
     updating: bool,
     /// The stream stopped for good ([`Self::shut_down`]) and no transport
-    /// has resumed since: new clients are turned away, as nothing would
+    /// has resumed since: new clients go unanswered, as nothing would
     /// serve them.
     stream_stopped: bool,
     /// Windows said the PC is going down, and when ([`Self::power_down`]).
@@ -879,7 +877,6 @@ impl Session {
     pub(super) fn open_to_v3(&self, now: Instant) -> Result<(), Option<Declined>> {
         match self.closed_to_clients(now) {
             Some(Closed::Silent(_)) => Err(None),
-            Some(Closed::Busy(_)) => Err(Some(declined(HelloStatus::Busy, ""))),
             Some(Closed::NotStreaming(_)) | None => Ok(()),
         }
     }
@@ -1179,7 +1176,7 @@ impl Session {
 
     /// Starts an update handoff. Atomic with admission: call with the session
     /// lock held; a client either got in before (and this returns `false`) or
-    /// is refused until [`Self::end_update`]. With `stop_stream` (the user
+    /// goes unanswered until [`Self::end_update`]. With `stop_stream` (the user
     /// chose Stop and update) a client that got in loses its session here and
     /// is told the host is shutting down.
     pub fn begin_update(&mut self, stop_stream: bool) -> bool {
@@ -1303,7 +1300,7 @@ impl Session {
     /// stops, or of one an update stopped that no tick reported yet. A
     /// session it stops is told why by the transport on its way out; the
     /// iPad used to hear nothing, and showed a lost signal or an unplugged
-    /// cable. Until a transport resumes, new clients are turned away.
+    /// cable. Until a transport resumes, new clients go unanswered.
     pub fn shut_down(&mut self, now: Instant, why: StreamStop) -> Option<SessionEnd> {
         self.stream_stopped = true;
         let state = match why {
@@ -1376,17 +1373,18 @@ impl Session {
     /// Why a HELLO2 can't start a session now, if it can't: an update is
     /// about to close the host, no stream runs (the supervisor says why), or
     /// the stream stopped and its transport is on its way out (the app
-    /// quits). The first and last are turned away with Busy before anything
-    /// else is looked at; a retry once the stream runs again works.
+    /// quits). The first and last go unanswered, as when the PC goes down: the
+    /// iPad asks again, and over the cable sees the link close. After Busy it
+    /// would leave the cable alone for 30 s, and miss the app opening again.
     fn closed_to_clients(&self, now: Instant) -> Option<Closed> {
         if self.going_down(now) {
             Some(Closed::Silent("Client unanswered while the PC goes down"))
         } else if self.updating {
-            Some(Closed::Busy("Client turned away while an update starts"))
+            Some(Closed::Silent("Client unanswered while an update starts"))
         } else if let Some(state) = self.not_streaming {
             Some(Closed::NotStreaming(state))
         } else if self.stream_stopped {
-            Some(Closed::Busy("Client turned away while the stream stops"))
+            Some(Closed::Silent("Client unanswered while the stream stops"))
         } else {
             None
         }
@@ -1890,10 +1888,6 @@ impl Session {
         if let Some(Closed::Silent(why)) = closed {
             info!(peer = %source, "{why}");
             return actions;
-        }
-        if let Some(Closed::Busy(why)) = closed {
-            info!(peer = %source, "{why}");
-            return self.refuse(source, HelloStatus::Busy, &hello, hello_len, config, now);
         }
 
         // Keep credentials locked through authorization, rotation and ACK creation:
@@ -3761,33 +3755,33 @@ mod tests {
         let now = Instant::now();
         let peer = addr([10, 0, 0, 5], 50000);
 
-        // Nobody streaming: the handoff starts and new clients are turned away.
+        // Nobody streaming: the handoff starts and new clients go unanswered.
         let mut session = Session::new(1);
         assert!(session.begin_update(false));
-        let refused = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
-        assert!(refused.new_target.is_none());
+        let unanswered = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
+        assert!(unanswered.replies.is_empty());
+        assert!(unanswered.new_target.is_none());
         assert!(!session.is_active(), "no stream for the update to cut");
 
-        // The handoff failed: the same client is admitted again.
+        // The handoff failed: the same client, still asking, is admitted.
         session.end_update();
-        let admitted = session.handle_control(peer, 0, hello(2, 50000), &TestConfig, now);
+        let admitted = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
         assert_eq!(admitted.new_target, Some(peer));
 
         // A client that got in first wins: the handoff does not start.
         assert!(!session.begin_update(false));
-        let still = session.handle_control(peer, 0, hello(2, 50000), &TestConfig, now);
+        let still = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
         assert_eq!(parse_ack(&still.replies[0].1).status, HelloStatus::Ok);
         assert!(session.tick(&TestConfig, false, now).replies.is_empty());
 
         // Unless the user chose Stop and update: that stream ends in the same
-        // step, and the next client is turned away.
+        // step, and the next client goes unanswered.
         let id = session.session_id().unwrap();
         assert!(session.begin_update(true));
         assert!(!session.is_active());
         let other = addr([10, 0, 0, 6], 50000);
-        let refused = session.handle_control(other, 0, hello(3, 50000), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
+        let unanswered = session.handle_control(other, 0, hello(3, 50000), &TestConfig, now);
+        assert!(unanswered.replies.is_empty());
         // The next tick tells the iPad, once.
         let ticked = session.tick(&TestConfig, false, now);
         assert!(ticked.client_lost);
@@ -6085,22 +6079,28 @@ mod tests {
 
     /// A HELLO2 that arrives after the stream stopped, before its transport
     /// noticed (up to a liveness tick), used to open a session nothing would
-    /// serve: no heartbeats, and the PC counted it as connected. It is turned
-    /// away until a transport resumes.
+    /// serve: no heartbeats, and the PC counted it as connected. Then it was
+    /// told Busy, and an iPad on the cable left the PC alone for 30 s while
+    /// the app opened again. Now it goes unanswered until a transport
+    /// resumes, and the same HELLO2 sent again gets in.
     #[test]
-    fn a_hello_after_the_stream_stopped_is_turned_away_until_it_runs_again() {
+    fn a_hello_after_the_stream_stopped_goes_unanswered_until_it_runs_again() {
         let now = Instant::now();
-        let peer = addr([10, 0, 0, 5], 50000);
-        let mut session = Session::new(500);
-        assert_eq!(session.shut_down(now, StreamStop::User), None);
-        let refused = session.handle_control(peer, 0, identified_hello(7, 77), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
-        assert!(!session.is_active());
+        for peer in [addr([10, 0, 0, 5], 50000), PeerId::usb(17)] {
+            for why in [StreamStop::User, StreamStop::Quit] {
+                let mut session = Session::new(500);
+                assert_eq!(session.shut_down(now, why), None);
+                let hello = identified_hello(7, 77);
+                let unanswered = session.handle_control(peer, 0, hello.clone(), &TestConfig, now);
+                assert!(unanswered.replies.is_empty(), "{peer} {why:?}");
+                assert!(!session.is_active());
 
-        session.transport_resumed(now, false);
-        let admitted = session.handle_control(peer, 0, identified_hello(8, 77), &TestConfig, now);
-        assert_eq!(admitted.new_target, Some(peer));
-        assert!(session.is_active());
+                session.transport_resumed(now, false);
+                let admitted = session.handle_control(peer, 0, hello, &TestConfig, now);
+                assert_eq!(admitted.new_target, Some(peer));
+                assert!(session.is_active());
+            }
+        }
     }
 
     /// A transport starting after a stop retires the stop's goodbye only if
@@ -6134,8 +6134,7 @@ mod tests {
             session.take_goodbye().is_some(),
             "the current goodbye is kept"
         );
-        let refused = admit(&mut session, 4);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
+        assert!(admit(&mut session, 4).replies.is_empty());
 
         // Stopped once the transport ran: kept, for the transport to send.
         let mut session = Session::new(500);
@@ -7671,22 +7670,22 @@ mod tests {
     }
 
     /// Stop ends the session and closes the PC to clients; the supervisor
-    /// then says why, and a HELLO2 hears it instead of Busy. A quit, which
-    /// no supervisor state follows, still turns it away with Busy.
+    /// then says why, and a HELLO2 hears it. A quit, which no supervisor
+    /// state follows, leaves it unanswered.
     #[test]
-    fn a_stop_is_answered_with_why_not_busy() {
+    fn a_stop_is_answered_with_why_and_a_quit_not_at_all() {
         let config = pair_config(true);
         let mut session = Session::new(10);
         let now = Instant::now();
         session.shut_down(now, StreamStop::Quit);
-        let busy = pair_send(
+        let unanswered = pair_send(
             &mut session,
             &config,
             addr([192, 0, 2, 1], 50000),
             paired_hello(1, FEATURE_STANDBY_STATUS),
             now,
         );
-        assert_eq!(pair_ack(&busy).status, HelloStatus::Busy);
+        assert!(unanswered.replies.is_empty());
         session.shut_down(now, StreamStop::User);
         let ack = pair_ack(&ask_while(
             &mut session,
@@ -7698,7 +7697,7 @@ mod tests {
     }
 
     #[test]
-    fn the_version_and_update_refusals_come_first() {
+    fn the_version_and_an_update_come_before_why_nothing_streams() {
         let config = pair_config(true);
         let mut session = Session::new(10);
         let mut old = paired_hello(1, FEATURE_STANDBY_STATUS);
@@ -7712,13 +7711,13 @@ mod tests {
         ));
         assert_eq!(ack.status, HelloStatus::VersionUnsupported);
         assert!(session.begin_update(false));
-        let ack = pair_ack(&ask_while(
+        let unanswered = ask_while(
             &mut session,
             &config,
             NotStreaming::Stopped,
             paired_hello(2, FEATURE_STANDBY_STATUS),
-        ));
-        assert_eq!(ack.status, HelloStatus::Busy);
+        );
+        assert!(unanswered.replies.is_empty());
     }
 
     /// A session kept across a restart stays, and its iPad's repeated
