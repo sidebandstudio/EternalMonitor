@@ -18,6 +18,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
+    // Setup asks for this before it takes the camera's DLL away.
+    #[cfg(windows)]
+    eternal_host::camera::pc_camera::remove_if_requested();
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.

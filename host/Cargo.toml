@@ -79,6 +79,10 @@ pkg-config = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 eternal-host = { path = ".", features = ["test-hooks"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# The camera DLL, loaded without registering it.
+eternal-camera = { path = "../camera" }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
 
@@ -89,7 +93,9 @@ features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
@@ -99,6 +105,7 @@ features = [
     "Win32_System_Ole",
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
