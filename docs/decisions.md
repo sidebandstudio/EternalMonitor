@@ -677,6 +677,38 @@ graphics card, and settings of the encoders there. A Mac's window therefore show
 none of its buttons. What a Mac needs has a notice with its own button: a permission,
 "Try again" for the second screen, or "Reopen EternalMonitor".
 
+## v0.4 decisions: Windows
+
+### Text sizes at the iPad's own pixels
+
+The second screen's three text sizes used to be three sizes of the display, two of
+which the iPad enlarged. Text looked soft at Normal, where new iPads start. Now the
+display has the iPad's own pixels at all three, and Windows draws text at 100, 150
+or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
+
+- Windows' settings page sets the scale of one display with two calls Microsoft
+  doesn't document. `display_scale` uses the same two. An answer that makes no sense,
+  or a scale that isn't there half a second later, gives the smaller sizes back for
+  that iPad until the app starts anew.
+- Windows keeps the scale for the display, not for the iPad: every iPad looks like the
+  same monitor to it. So the app sets it each time it sets the mode, and puts back
+  what it found before it turns the display off, for an iPad that needs no scale, and
+  when it quits. If the app is ended by force, Windows keeps the last one until then.
+- The scale of the PC's own monitors is never set: `set_step` checks that the display
+  is the virtual one.
+- What someone sets in Windows' display settings stays. The app sees it within two
+  seconds, keeps it for that iPad, and highlights a text size only if it is one of the
+  three. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  Windows' scale is left alone.
+- After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
+  at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the
+  size an earlier version sets for the same choice.
+- More pixels take more work. With only the processor to encode, the smaller sizes
+  stay. A graphics card that sends less than 90 % of the pictures for three seconds of
+  movement gets them back too. That is kept in `vdd-too-slow.json` for the encoder,
+  the size and the frame rate, until the app or a graphics driver is updated, or
+  someone picks a text size.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
