@@ -10,6 +10,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui,
 };
 use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+use eternal_wire::v3::Zeroizing;
 use qrcode::QrCode;
 use tracing::warn;
 
@@ -78,7 +79,7 @@ pub(super) struct Home {
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
-    qr: Option<(String, QrCode)>,
+    qr: Option<(Zeroizing<String>, QrCode)>,
     room: Option<Room>,
 }
 
@@ -269,7 +270,7 @@ impl Home {
 
 /// What the QR code says: this PC's address and, while pairing is on, a key
 /// that runs out. With v3 on, what a v3 iPad pairs with too.
-fn link(address: &str, shared: &SharedControl) -> Result<String, getrandom::Error> {
+fn link(address: &str, shared: &SharedControl) -> Result<Zeroizing<String>, getrandom::Error> {
     let key = {
         let mut pairing = shared.pairing.lock();
         let required = pairing.required;
@@ -278,9 +279,9 @@ fn link(address: &str, shared: &SharedControl) -> Result<String, getrandom::Erro
             .transpose()?
     };
     if let Some(link) = crate::transport::v3::qr_link(shared, address, key) {
-        return Ok(link.to_string());
+        return Ok(link);
     }
-    let mut link = format!("eternaldisplay://{address}");
+    let mut link = Zeroizing::new(format!("eternaldisplay://{address}"));
     if let Some(key) = key {
         link.push_str("?t=");
         link.push_str(&crate::pairing::token_hex(&key));
@@ -1693,11 +1694,11 @@ mod tests {
         shared.pairing.lock().configure(true, lasting);
         let shown = link("192.0.2.10:9876", &shared).unwrap();
         let key = shown.strip_prefix("eternaldisplay://192.0.2.10:9876?t=");
-        assert_eq!(key.map(str::len), Some(32), "{shown}");
+        assert_eq!(key.map(str::len), Some(32), "{shown:?}");
         assert!(!shown.contains(&crate::pairing::token_hex(&lasting)));
         shared.pairing.lock().required = false;
         assert_eq!(
-            link("192.0.2.10:9876", &shared).unwrap(),
+            *link("192.0.2.10:9876", &shared).unwrap(),
             "eternaldisplay://192.0.2.10:9876"
         );
     }
