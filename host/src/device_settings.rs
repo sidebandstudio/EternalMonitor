@@ -1,16 +1,16 @@
 //! The connected device's own settings, shown and changed in the window.
 //!
 //! The device keeps them and is always right: what it says is how they are.
-//! A change made here is a wish. It shows at once, is asked for until the
-//! device has read it, and goes back when the device didn't do it, can't be
-//! reached, or left ([`crate::screen_controls`] is the same the other way
-//! round).
+//! A change made here is a wish. It is asked for until the device has read it
+//! ([`crate::screen_controls`] is the same the other way round). Only the
+//! device can say that it didn't happen. When it leaves first, nobody here
+//! knows, and what it says when it is back is how it is.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
-    newer_wish, DeviceAsk, DeviceSetting, DeviceState, DeviceWish, DEVICE_ALLOWS,
+    newer_wish, DeviceAsk, DeviceSetting, DeviceState, DeviceWish, DEVICE_ALLOWS, DEVICE_NAME,
     DEVICE_SETTINGS_VERSION,
 };
 use parking_lot::Mutex;
@@ -19,23 +19,24 @@ use crate::screen_controls::Asker;
 
 /// A device that is there answers within a moment.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(6);
+/// It says how it is every second, so one that did lately is there.
+const SPEAKS_WITHIN: Duration = Duration::from_millis(2500);
 
-/// A change that didn't come about.
+/// A change that the device didn't make: it says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub kind: u8,
     pub value: Vec<u8>,
-    /// What the device has instead, as far as it said.
-    pub is: Option<Vec<u8>>,
-    pub why: Why,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Why {
-    /// The device read it, and it is as it was.
-    Kept,
-    /// It went away, or stopped answering.
-    Left,
+/// What a device said of its settings, and what it was asked since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// This computer may change them. If not, there are none here.
+    pub allows: bool,
+    pub settings: Vec<DeviceSetting>,
+    /// What is on its way, by kind, and since when.
+    pub wishes: BTreeMap<u8, (Vec<u8>, Instant)>,
 }
 
 type Wake = Box<dyn Fn() + Send + Sync>;
@@ -52,8 +53,9 @@ struct State {
     /// Shows the window what changed.
     wake: Option<Wake>,
     device: Option<Asker>,
-    /// What the device last said, in this session.
+    /// What the device last said in this session, and when.
     heard: Option<DeviceState>,
+    heard_at: Option<Instant>,
     number: u32,
     waiting: BTreeMap<u8, Waiting>,
     failures: Vec<Failure>,
@@ -82,19 +84,18 @@ impl DeviceSettings {
             if newer_wish(wish.number, said.handled) {
                 return true;
             }
-            let is = value_of(&said.settings, *kind);
-            if is != Some(&wish.value) {
-                failures.push(Failure {
-                    kind: *kind,
-                    value: std::mem::take(&mut wish.value),
-                    is: is.cloned(),
-                    why: Why::Kept,
-                });
+            // It writes a name its own way, and an empty one is the name it
+            // had at first.
+            let made = *kind == DEVICE_NAME
+                || value_of(&said.settings, *kind).is_some_and(|is| *is == wish.value);
+            if !made {
+                failures.push(wish.failed(*kind));
             }
             false
         });
         let news = state.heard.as_ref() != Some(&said);
         state.heard = Some(said);
+        state.heard_at = Some(Instant::now());
         if news {
             state.wake();
         }
@@ -133,7 +134,7 @@ impl DeviceSettings {
     pub fn ask(&self, device: Option<Asker>) -> Option<DeviceAsk> {
         let mut state = self.state.lock();
         state.meet(device);
-        state.give_up(|wish| wish.since.elapsed() >= ANSWERS_WITHIN);
+        state.give_up_on_the_old();
         let mut wishes: Vec<_> = state
             .waiting
             .iter()
@@ -151,25 +152,26 @@ impl DeviceSettings {
         })
     }
 
-    /// The settings of the device with this session, with what is on its way
-    /// already in place. `None` until it has said them, or if this computer
-    /// may not change them.
-    pub fn shown(&self, session: u32) -> Option<Vec<DeviceSetting>> {
+    /// What the device with this session said. `None` until it has.
+    pub fn said(&self, session: u32) -> Option<Said> {
         let state = self.state.lock();
-        let heard = state
-            .heard
-            .as_ref()
-            .filter(|heard| heard.flags & DEVICE_ALLOWS != 0)?;
         if state.device.map(|device| device.session) != Some(session) {
             return None;
         }
-        let mut settings = heard.settings.clone();
-        for setting in &mut settings {
-            if let Some(wish) = state.waiting.get(&setting.kind) {
-                setting.value.clone_from(&wish.value);
-            }
-        }
-        Some(settings)
+        let heard = state.heard.as_ref()?;
+        let allows = heard.flags & DEVICE_ALLOWS != 0;
+        let wishes = state.waiting.iter();
+        Some(Said {
+            allows,
+            settings: if allows {
+                heard.settings.clone()
+            } else {
+                Vec::new()
+            },
+            wishes: wishes
+                .map(|(kind, wish)| (*kind, (wish.value.clone(), wish.since)))
+                .collect(),
+        })
     }
 
     /// What didn't come about since the last call.
@@ -201,29 +203,44 @@ impl State {
         if self.device == device {
             return;
         }
-        self.give_up(|_| true);
+        if !self.waiting.is_empty() {
+            self.waiting.clear();
+            self.wake();
+        }
         self.device = device;
         self.heard = None;
+        self.heard_at = None;
         self.number = 0;
     }
 
-    fn give_up(&mut self, over: impl Fn(&Waiting) -> bool) {
-        let before = self.failures.len();
-        let said = self.heard.as_ref().map(|heard| &heard.settings[..]);
-        self.waiting.retain(|kind, wish| {
-            let over = over(wish);
-            if over {
-                self.failures.push(Failure {
-                    kind: *kind,
-                    value: std::mem::take(&mut wish.value),
-                    is: said.and_then(|said| value_of(said, *kind)).cloned(),
-                    why: Why::Left,
-                });
+    /// Asking longer is no use. A device that still speaks hasn't read it.
+    /// From a silent one nobody knows.
+    fn give_up_on_the_old(&mut self) {
+        let speaks = self
+            .heard_at
+            .is_some_and(|heard| heard.elapsed() < SPEAKS_WITHIN);
+        let before = self.waiting.len();
+        let Self {
+            waiting, failures, ..
+        } = self;
+        waiting.retain(|kind, wish| {
+            let old = wish.since.elapsed() >= ANSWERS_WITHIN;
+            if old && speaks {
+                failures.push(wish.failed(*kind));
             }
-            !over
+            !old
         });
-        if self.failures.len() != before {
+        if self.waiting.len() != before {
             self.wake();
+        }
+    }
+}
+
+impl Waiting {
+    fn failed(&mut self, kind: u8) -> Failure {
+        Failure {
+            kind,
+            value: std::mem::take(&mut self.value),
         }
     }
 }
@@ -256,9 +273,25 @@ mod tests {
         }
     }
 
-    fn touch(settings: &DeviceSettings) -> Option<u8> {
-        let shown = settings.shown(IPAD.session)?;
-        value_of(&shown, DEVICE_TOUCH).map(|value| value[0])
+    /// Touch as the device said it last, and as it is asked for.
+    fn touch(settings: &DeviceSettings) -> (Option<u8>, Option<u8>) {
+        let Some(said) = settings.said(IPAD.session) else {
+            return (None, None);
+        };
+        (
+            value_of(&said.settings, DEVICE_TOUCH).map(|value| value[0]),
+            said.wishes.get(&DEVICE_TOUCH).map(|(value, _)| value[0]),
+        )
+    }
+
+    /// Time passes for what is asked, and `silent` since the device spoke.
+    fn later(settings: &DeviceSettings, silent: Duration) {
+        let mut state = settings.state.lock();
+        let ago = |time| Instant::now().checked_sub(time).unwrap();
+        for wish in state.waiting.values_mut() {
+            wish.since = ago(ANSWERS_WITHIN);
+        }
+        state.heard_at = Some(ago(silent));
     }
 
     fn numbers(ask: Option<DeviceAsk>) -> Vec<(u32, u8, u32)> {
@@ -269,20 +302,20 @@ mod tests {
     }
 
     #[test]
-    fn a_change_shows_at_once_and_is_asked_for_until_the_device_has_read_it() {
+    fn a_change_is_asked_for_until_the_device_has_read_it() {
         let settings = DeviceSettings::default();
-        assert_eq!(settings.shown(IPAD.session), None);
+        assert_eq!(settings.said(IPAD.session), None);
         settings.hear(IPAD, said(0, 4, DEVICE_OFF));
         assert_eq!(numbers(settings.ask(Some(IPAD))), []);
 
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         settings.choose(DEVICE_SCREEN_ON, vec![DEVICE_OFF]);
-        assert_eq!(touch(&settings), Some(DEVICE_ON));
+        assert_eq!(touch(&settings), (Some(DEVICE_OFF), Some(DEVICE_ON)));
         let both = [(1, DEVICE_TOUCH, 4), (2, DEVICE_SCREEN_ON, 4)];
         assert_eq!(numbers(settings.ask(Some(IPAD))), both);
         // The device's regular word, sent before it read any of this.
         settings.hear(IPAD, said(0, 4, DEVICE_OFF));
-        assert_eq!(touch(&settings), Some(DEVICE_ON));
+        assert_eq!(touch(&settings), (Some(DEVICE_OFF), Some(DEVICE_ON)));
         assert_eq!(numbers(settings.ask(Some(IPAD))), both);
 
         settings.hear(IPAD, said(1, 5, DEVICE_ON));
@@ -290,11 +323,11 @@ mod tests {
             numbers(settings.ask(Some(IPAD))),
             [(2, DEVICE_SCREEN_ON, 4)]
         );
-        assert_eq!(touch(&settings), Some(DEVICE_ON));
+        assert_eq!(touch(&settings), (Some(DEVICE_ON), None));
         assert_eq!(settings.take_failures(), []);
         // Changed on the device: this side follows.
         settings.hear(IPAD, said(1, 6, DEVICE_OFF));
-        assert_eq!(touch(&settings), Some(DEVICE_OFF));
+        assert_eq!(touch(&settings), (Some(DEVICE_OFF), None));
     }
 
     #[test]
@@ -304,42 +337,68 @@ mod tests {
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         settings.choose(DEVICE_TOUCH, vec![DEVICE_OFF]);
-        assert_eq!(touch(&settings), Some(DEVICE_OFF));
         assert_eq!(numbers(settings.ask(Some(IPAD))), [(2, DEVICE_TOUCH, 1)]);
         // It read the first only.
         settings.hear(IPAD, said(1, 2, DEVICE_ON));
-        assert_eq!(touch(&settings), Some(DEVICE_OFF));
+        assert_eq!(touch(&settings), (Some(DEVICE_ON), Some(DEVICE_OFF)));
         settings.hear(IPAD, said(2, 3, DEVICE_OFF));
+        assert_eq!(touch(&settings), (Some(DEVICE_OFF), None));
         assert_eq!(settings.take_failures(), []);
     }
 
+    fn touch_not_on() -> Failure {
+        Failure {
+            kind: DEVICE_TOUCH,
+            value: vec![DEVICE_ON],
+        }
+    }
+
     #[test]
-    fn what_the_device_keeps_goes_back() {
+    fn what_the_device_keeps_is_a_failure() {
         let settings = DeviceSettings::default();
         settings.hear(IPAD, said(0, 1, DEVICE_OFF));
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         settings.hear(IPAD, said(1, 1, DEVICE_OFF));
-        assert_eq!(touch(&settings), Some(DEVICE_OFF));
-        let failure = Failure {
-            kind: DEVICE_TOUCH,
-            value: vec![DEVICE_ON],
-            is: Some(vec![DEVICE_OFF]),
-            why: Why::Kept,
-        };
-        assert_eq!(settings.take_failures(), [failure]);
+        assert_eq!(touch(&settings), (Some(DEVICE_OFF), None));
+        assert_eq!(settings.take_failures(), [touch_not_on()]);
         assert_eq!(settings.take_failures(), []);
     }
 
+    /// An empty name is the one the device had at first, and it takes away
+    /// what can't be seen.
+    #[test]
+    fn a_name_the_device_wrote_its_own_way_is_no_failure() {
+        for typed in ["", "Desk\u{200b}"] {
+            let settings = DeviceSettings::default();
+            let named = |handled, name: &str| {
+                let mut state = said(handled, handled, DEVICE_OFF);
+                state.settings.push(DeviceSetting {
+                    kind: DEVICE_NAME,
+                    can: true,
+                    value: name.into(),
+                });
+                state
+            };
+            settings.hear(IPAD, named(0, "Studio"));
+            settings.choose(DEVICE_NAME, typed.into());
+            assert_eq!(numbers(settings.ask(Some(IPAD))), [(1, DEVICE_NAME, 0)]);
+            settings.hear(IPAD, named(1, "Desk"));
+            assert_eq!(settings.take_failures(), [], "{typed:?}");
+            assert_eq!(numbers(settings.ask(Some(IPAD))), []);
+        }
+    }
+
+    /// The answer can have been lost on the way, so nothing is claimed.
     #[test]
     fn a_change_ends_with_the_session_it_was_made_in() {
         let settings = DeviceSettings::default();
         settings.hear(IPAD, said(0, 1, DEVICE_OFF));
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         assert_eq!(numbers(settings.ask(None)), []);
-        assert_eq!(settings.shown(IPAD.session), None);
-        let failure = &settings.take_failures()[0];
-        assert_eq!(failure.why, Why::Left);
-        assert_eq!(failure.is, Some(vec![DEVICE_OFF]));
+        assert_eq!(settings.said(IPAD.session), None);
+        assert_eq!(settings.take_failures(), []);
+        // Nobody is there to ask.
+        settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
 
         // Back again: nothing of before is asked for.
         let again = Asker {
@@ -349,25 +408,26 @@ mod tests {
         };
         settings.hear(again, said(0, 1, DEVICE_OFF));
         assert_eq!(numbers(settings.ask(Some(again))), []);
-        assert_eq!(settings.shown(IPAD.session), None);
-        assert!(settings.shown(12).is_some());
+        assert_eq!(settings.said(IPAD.session), None);
+        assert!(settings.said(12).unwrap().wishes.is_empty());
     }
 
     #[test]
-    fn a_silent_device_is_given_up() {
-        let settings = DeviceSettings::default();
-        settings.hear(IPAD, said(0, 1, DEVICE_OFF));
-        settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
-        settings
-            .state
-            .lock()
-            .waiting
-            .get_mut(&DEVICE_TOUCH)
-            .unwrap()
-            .since = Instant::now().checked_sub(ANSWERS_WITHIN).unwrap();
-        assert_eq!(numbers(settings.ask(Some(IPAD))), []);
-        assert_eq!(touch(&settings), Some(DEVICE_OFF));
-        assert_eq!(settings.take_failures()[0].why, Why::Left);
+    fn a_device_that_never_answers_is_given_up() {
+        for (silent, failures) in [
+            // It speaks, and says that it hasn't read it.
+            (Duration::ZERO, vec![touch_not_on()]),
+            // It doesn't. Perhaps it did it.
+            (SPEAKS_WITHIN, vec![]),
+        ] {
+            let settings = DeviceSettings::default();
+            settings.hear(IPAD, said(0, 1, DEVICE_OFF));
+            settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
+            later(&settings, silent);
+            assert_eq!(numbers(settings.ask(Some(IPAD))), []);
+            assert_eq!(touch(&settings), (Some(DEVICE_OFF), None));
+            assert_eq!(settings.take_failures(), failures);
+        }
     }
 
     #[test]
@@ -387,6 +447,7 @@ mod tests {
         settings.hear(IPAD, state);
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         assert_eq!(numbers(settings.ask(Some(IPAD))), []);
-        assert_eq!(settings.shown(IPAD.session), None);
+        let said = settings.said(IPAD.session).unwrap();
+        assert!(!said.allows && said.settings.is_empty());
     }
 }
