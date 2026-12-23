@@ -448,14 +448,17 @@ fn without_a_pencil_there_is_no_tool_to_choose(pc: &Pc) {
     let mut ipad = Ipad::new(&shared);
     let mut app = window(&shared, OPENS, 1.0);
     press(&mut app, "iPad settings");
-    assert!(shows(&app, "Draw with") && shows(&app, "Drawing mode"));
+    let rows = ["Draw with", "Drawing mode", "Drawing area"];
+    let shown = |app: &Harness<'_, AnalyzerApp>| {
+        rows.map(|row| app.query_all_by_label(row).next().is_some())
+    };
+    assert_eq!(shown(&app), [true; 3]);
     let settings = &mut ipad.said.settings;
     settings.retain(|s| ![DEVICE_DRAW_WITH, DEVICE_DRAWING_MODE].contains(&s.kind));
     ipad.said.revision += 1;
     ipad.say();
     app.run_steps(4);
-    assert!(!shows(&app, "Draw with") && !shows(&app, "Drawing mode"));
-    assert!(shows(&app, "Drawing area"));
+    assert_eq!(shown(&app), [false, false, true]);
 }
 
 fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
