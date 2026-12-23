@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "연결하려면 iPhone 또는 iPad의 앱을 업데이트하세요",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "iPhone 또는 iPad의 앱이 이 Mac의 EternalMonitor보다 이전 버전이라 연결할 수 없습니다. 기기의 App Store에서 EternalMonitor를 업데이트하세요. 베타를 쓴다면 TestFlight에서 업데이트하세요.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "설정에서 고른 옵션으로는 Mac의 비디오 인코더가 비디오를 인코딩하지 못했습니다. 화면이 늦거나 Mac이 뜨거워질 수 있습니다. 먼저 권장 옵션으로 돌아가세요.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "화면이 늦거나 Mac이 뜨거워질 수 있습니다. [다시 시작]을 클릭해 Mac의 비디오 인코더를 다시 시도하세요."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "화면이 늦거나 Mac이 뜨거워질 수 있습니다. [다시 시작]을 클릭해 Mac의 비디오 인코더를 다시 시도하세요.",
+  "“Put my device on the left”": "“내 기기를 왼쪽에 둬”",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT는 아직 연결할 수 없습니다. 데스크톱 앱이 필요합니다. 브라우저에서는 이 Mac에 접근할 수 없습니다.",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "EternalMonitor를 제거하기 전에 여기에서 에이전트 연결을 해제하세요.",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "기기의 연결 상태와 설정을 보고 홈 페이지에 있는 항목을 바꿀 수 있습니다. 화면을 보거나 기기를 연결할 수는 없습니다.",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "켜져 있었지만 다시 시작하지 못했습니다. 켜거나 PC를 다시 시작하세요.",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "켜져 있었지만 다시 시작하지 못했습니다. 켜거나 Mac을 다시 시작하세요.",
+  "Not found on this Mac": "이 Mac에서 찾을 수 없음",
+  "Connect {agent}": "{agent} 연결",
+  "Disconnect {agent}": "{agent} 연결 해제",
+  "Undo: {change}": "실행 취소: {change}",
+  "Saved, but not showing now": "저장되었지만 지금은 표시되지 않음",
+  "Changed again since": "그 후에 다시 변경됨",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Claude의 설정 파일이 읽기 전용이라 EternalMonitor가 변경하지 않았습니다."
 }

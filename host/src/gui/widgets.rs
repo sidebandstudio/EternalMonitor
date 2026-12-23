@@ -737,6 +737,18 @@ pub fn segmented<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str)],
 ) -> bool {
+    segmented_of(ui, id, value, options, None)
+}
+
+/// [`segmented`], where a screen reader also says what the choice is for, as
+/// for one of several that look the same.
+pub fn segmented_of<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    options: &[(T, &str)],
+    of: Option<&str>,
+) -> bool {
     let font = FontId::new(13.0, medium());
     let galleys: Vec<_> = options
         .iter()
@@ -817,7 +829,13 @@ pub fn segmented<T: PartialEq + Copy>(
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, label)
         });
-        automation_id(&response, label);
+        match (of, i18n::automation(label)) {
+            (Some(of), Some(names)) => {
+                let named = |text| format!("{of}: {text}");
+                set_automation(&response, &named(names.id), &named(names.name));
+            }
+            _ => automation_id(&response, label),
+        }
         let hover = ui.ctx().animate_bool_with_time(
             response.id.with("hover"),
             response.hovered() && !selected,

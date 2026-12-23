@@ -14,19 +14,20 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Semaphore};
 use tracing::debug;
 
-use super::{Agents, Answer};
+use super::bridge::Asked;
+use super::{Agents, Answer, ANSWERED_WITHIN};
 
 /// A request comes at once, or never.
 const ASKED_WITHIN: Duration = Duration::from_secs(5);
-/// The window has its own, shorter limit for each change.
-const ANSWERED_WITHIN: Duration = Duration::from_secs(58);
+/// The window answers in time by itself. This is for one that is stuck.
+const STUCK_AFTER: Duration = ANSWERED_WITHIN.saturating_add(Duration::from_secs(3));
 /// The helper reads its answer and leaves.
 const LEAVES_WITHIN: Duration = Duration::from_secs(2);
 const LONGEST: u64 = 128 * 1024;
-const AT_ONCE: usize = 16;
+const AT_ONCE: usize = 64;
 
 const NOT_OPEN: &str = "EternalMonitor isn't open on this computer, or its switch for AI agents is off. The person can open it and look under Settings, Use with your AI agent.";
-const NO_ANSWER: &str = "EternalMonitor didn't answer. Try again in a moment.";
+const NO_ANSWER: &str = "EternalMonitor didn't answer. What it hadn't begun, it won't do any more. Call get_status to see how the screen is now.";
 
 /// It has no `Debug`, so that no log can show the key.
 #[derive(Serialize, Deserialize)]
@@ -88,21 +89,17 @@ pub fn listen(agents: Arc<Agents>, address: PathBuf) -> io::Result<Listening> {
         let _inside = runtime.enter();
         Door::open(address)?
     };
-    let (stop, mut stopped) = oneshot::channel::<()>();
+    let (stop, stopped) = oneshot::channel::<()>();
     let places = Arc::new(Semaphore::new(AT_ONCE));
     let thread = std::thread::Builder::new()
         .name("ai-agents".into())
         .spawn(move || {
-            runtime.block_on(async move {
+            let answers = async {
                 loop {
                     let Ok(place) = Arc::clone(&places).acquire_owned().await else {
                         return;
                     };
-                    let came = tokio::select! {
-                        _ = &mut stopped => return,
-                        came = door.next() => came,
-                    };
-                    match came {
+                    match door.next().await {
                         Ok(stream) => {
                             let agents = Arc::clone(&agents);
                             tokio::spawn(async move {
@@ -117,6 +114,13 @@ pub fn listen(agents: Arc<Agents>, address: PathBuf) -> io::Result<Listening> {
                             tokio::time::sleep(Duration::from_millis(250)).await;
                         }
                     }
+                }
+            };
+            // Whoever stops it waits for this thread: nothing may hold it.
+            runtime.block_on(async {
+                tokio::select! {
+                    _ = stopped => {}
+                    () = answers => {}
                 }
             });
         })?;
@@ -135,14 +139,21 @@ async fn serve(
     let mut limited = (&mut stream).take(LONGEST);
     let read = limited.read_until(b'\n', &mut line);
     tokio::time::timeout(ASKED_WITHIN, read).await??;
+    let until = tokio::time::Instant::now() + STUCK_AFTER;
     let request: Request = serde_json::from_slice(&line)?;
     let answer = match agents.request(&request) {
         Err(why) => Err(why),
         Ok(None) => Ok(Value::Null),
-        Ok(Some(answer)) => match tokio::time::timeout(ANSWERED_WITHIN, answer).await {
-            Ok(Ok(answer)) => answer,
-            // Switched off or disconnected meanwhile, or the window is stuck.
-            _ => Err(NO_ANSWER.into()),
+        Ok(Some(answer)) => tokio::select! {
+            answer = tokio::time::timeout_at(until, answer) => match answer {
+                Ok(Ok(answer)) => answer,
+                // Switched off or disconnected meanwhile, or the window is
+                // stuck.
+                _ => Err(NO_ANSWER.into()),
+            },
+            // The helper says nothing more, so it has gone. With this the
+            // window sees that nobody waits any more.
+            _ = stream.read_u8() => return Ok(()),
         },
     };
     let mut said = serde_json::to_vec(&match answer {
@@ -159,7 +170,7 @@ async fn serve(
 }
 
 /// Asks the open app. The error is for the agent.
-pub fn ask(address: &Path, request: &Request) -> Answer {
+pub fn ask(address: &Path, request: &Request, asked: &Asked) -> Answer {
     let stream = match connect(address) {
         Ok(stream) => stream,
         Err(error) => {
@@ -167,7 +178,7 @@ pub fn ask(address: &Path, request: &Request) -> Answer {
             return Err(NOT_OPEN.into());
         }
     };
-    match exchange(stream, request) {
+    match exchange(stream, request, asked) {
         Ok(Said::Ok(value)) => Ok(value),
         Ok(Said::Error(why)) => Err(why),
         Err(error) => {
@@ -177,15 +188,38 @@ pub fn ask(address: &Path, request: &Request) -> Answer {
     }
 }
 
-fn exchange(mut stream: impl io::Read + io::Write, request: &Request) -> io::Result<Said> {
+/// Closing the stream, at the latest when this returns, tells the app that
+/// nobody waits any more.
+fn exchange(
+    mut stream: impl io::Read + io::Write + Waits,
+    request: &Request,
+    asked: &Asked,
+) -> io::Result<Said> {
     let mut line = serde_json::to_vec(request)?;
     line.push(b'\n');
     stream.write_all(&line)?;
     stream.flush()?;
     line.clear();
-    io::BufRead::read_until(&mut io::BufReader::new(stream), b'\n', &mut line)?;
+    let mut part = [0; 4096];
+    while line.last() != Some(&b'\n') {
+        if asked.cancelled() || asked.at.elapsed() > STUCK_AFTER {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if stream.has_more()? {
+            match stream.read(&mut part)? {
+                0 => break,
+                read => line.extend(&part[..read]),
+            }
+        }
+    }
     Ok(serde_json::from_slice(&line)?)
 }
+
+trait Waits {
+    /// Waits a moment at most. True when a read returns at once.
+    fn has_more(&self) -> io::Result<bool>;
+}
+const MOMENT: Duration = Duration::from_millis(20);
 
 #[cfg(unix)]
 use unix::{connect, Door};
@@ -239,6 +273,24 @@ mod unix {
         std::os::unix::net::UnixStream::connect(address)
     }
 
+    impl Waits for std::os::unix::net::UnixStream {
+        fn has_more(&self) -> io::Result<bool> {
+            use std::os::fd::AsRawFd;
+            let mut end = libc::pollfd {
+                fd: self.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            match unsafe { libc::poll(&mut end, 1, MOMENT.as_millis() as i32) } {
+                -1 => match io::Error::last_os_error() {
+                    error if error.kind() == io::ErrorKind::Interrupted => Ok(false),
+                    error => Err(error),
+                },
+                ready => Ok(ready > 0),
+            }
+        }
+    }
+
     fn own_user() -> u32 {
         unsafe { libc::geteuid() }
     }
@@ -261,7 +313,7 @@ mod windows_pipe {
         GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
         TOKEN_USER,
     };
-    use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, PeekNamedPipe};
     use windows::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -390,6 +442,18 @@ mod windows_pipe {
             ));
         }
         Ok(pipe)
+    }
+
+    impl Waits for File {
+        fn has_more(&self) -> io::Result<bool> {
+            let mut there = 0;
+            let pipe = HANDLE(self.as_raw_handle());
+            unsafe { PeekNamedPipe(pipe, None, 0, None, Some(&mut there), None) }?;
+            if there == 0 {
+                std::thread::sleep(MOMENT);
+            }
+            Ok(there > 0)
+        }
     }
 
     /// Whether the other end is this program too.

@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "接続するにはiPhoneまたはiPadのアプリをアップデートしてください",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "iPhoneまたはiPadのアプリが、このMacのEternalMonitorより古いため、接続できません。デバイスのApp StoreでEternalMonitorをアップデートしてください。ベータ版をお使いの場合はTestFlightでアップデートしてください。",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "設定で選んだ内容では、Macのビデオエンコーダーが映像をエンコードできませんでした。映像が遅れたり、Macが熱くなったりすることがあります。まず、おすすめの設定に戻してください。",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "映像が遅れたり、Macが熱くなったりすることがあります。「再起動」をクリックして、Macのビデオエンコーダーをもう一度試してください。"
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "映像が遅れたり、Macが熱くなったりすることがあります。「再起動」をクリックして、Macのビデオエンコーダーをもう一度試してください。",
+  "“Put my device on the left”": "「自分のデバイスを左に置いて」",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPTはまだ接続できません。デスクトップアプリが必要になります。ブラウザからはこのMacにアクセスできません。",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "EternalMonitorをアンインストールする前に、ここでエージェントを切断してください。",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "デバイスの接続と設定を確認し、ホーム画面にある項目を変更できます。画面を見ることや、デバイスを接続することはできません。",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "オンになっていましたが、再び開始できませんでした。オンにするか、PCを再起動してください。",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "オンになっていましたが、再び開始できませんでした。オンにするか、Macを再起動してください。",
+  "Not found on this Mac": "このMacで見つかりません",
+  "Connect {agent}": "{agent}を接続",
+  "Disconnect {agent}": "{agent}を切断",
+  "Undo: {change}": "元に戻す：{change}",
+  "Saved, but not showing now": "保存済みですが、今は表示されていません",
+  "Changed again since": "その後また変更されました",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Claudeの設定ファイルは読み取り専用のため、EternalMonitorは変更しませんでした。"
 }

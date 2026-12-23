@@ -99,7 +99,7 @@ impl AnalyzerApp {
         let mut clicked = false;
         widgets::setting_row(
             ui,
-            tr(super::page_agents::TITLE),
+            tr(super::page_agents::AGENTS_TITLE),
             tr("Tell Claude what to change, instead of clicking."),
             widgets::button_width(ui, None, open),
             |ui| {
@@ -107,7 +107,7 @@ impl AnalyzerApp {
             },
         );
         if clicked {
-            self.open_agents();
+            self.open_agents(ui);
         }
     }
 

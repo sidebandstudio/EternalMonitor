@@ -1656,7 +1656,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
-                                Page::Agents => self.agents_page(ui),
+                                Page::Agents => self.agents_page(ui, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
                             }
                             ui.add_space(12.0);

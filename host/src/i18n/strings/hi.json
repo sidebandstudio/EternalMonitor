@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "कनेक्ट करने के लिए अपने iPhone या iPad का ऐप अपडेट करें",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "आपके iPhone या iPad का ऐप इस Mac के EternalMonitor से पुराना है, इसलिए वे कनेक्ट नहीं हो सकते। अपने डिवाइस पर App Store में EternalMonitor अपडेट करें, या बीटा में हों तो TestFlight में।",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "सेटिंग्स में चुने गए विकल्पों के साथ Mac का वीडियो एन्कोडर वीडियो एन्कोड नहीं कर सका, इसलिए तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। पहले सुझाए गए विकल्पों पर लौटें।",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। Mac का वीडियो एन्कोडर फिर से आज़माने के लिए “रीस्टार्ट करें” पर क्लिक करें।"
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। Mac का वीडियो एन्कोडर फिर से आज़माने के लिए “रीस्टार्ट करें” पर क्लिक करें।",
+  "“Put my device on the left”": "“मेरे डिवाइस को बाईं ओर रखो”",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT अभी कनेक्ट नहीं हो सकता। इसके लिए उसका डेस्कटॉप ऐप चाहिए होगा: ब्राउज़र से वह इस Mac तक नहीं पहुँच सकता।",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "EternalMonitor को अनइंस्टॉल करने से पहले अपने एजेंट यहाँ डिस्कनेक्ट करें।",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "वे देखते हैं कि आपका डिवाइस कैसे कनेक्टेड और सेट है, और होम पेज की चीज़ें बदल सकते हैं। वे आपकी स्क्रीन नहीं देख सकते और डिवाइस कनेक्ट नहीं कर सकते।",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "यह चालू था, लेकिन फिर से शुरू नहीं हो सका। इसे चालू करें या अपना PC रीस्टार्ट करें।",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "यह चालू था, लेकिन फिर से शुरू नहीं हो सका। इसे चालू करें या अपना Mac रीस्टार्ट करें।",
+  "Not found on this Mac": "इस Mac पर नहीं मिला",
+  "Connect {agent}": "{agent} को कनेक्ट करें",
+  "Disconnect {agent}": "{agent} को डिस्कनेक्ट करें",
+  "Undo: {change}": "पहले जैसा करें: {change}",
+  "Saved, but not showing now": "सेव है, लेकिन अभी दिख नहीं रहा",
+  "Changed again since": "इसके बाद फिर बदला गया",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Claude की सेटिंग फ़ाइल सिर्फ़ पढ़ने के लिए है, इसलिए EternalMonitor ने उसे नहीं बदला।"
 }

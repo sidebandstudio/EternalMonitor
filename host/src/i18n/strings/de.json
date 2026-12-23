@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "Aktualisiere die App auf deinem iPhone oder iPad zum Verbinden",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "Die App auf deinem iPhone oder iPad ist älter als EternalMonitor auf diesem Mac, deshalb können sie sich nicht verbinden. Aktualisiere EternalMonitor auf dem Gerät im App Store oder in TestFlight, wenn du bei der Beta dabei bist.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "Der Video-Encoder des Mac konnte mit den gewählten Einstellungen kein Video kodieren, deshalb kann das Bild verzögert sein und der Mac heiß werden. Geh zuerst zurück zu den empfohlenen Einstellungen.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Das Bild kann verzögert sein und der Mac heiß werden. Klicke auf „Neu starten“, um den Video-Encoder des Mac noch einmal zu versuchen."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Das Bild kann verzögert sein und der Mac heiß werden. Klicke auf „Neu starten“, um den Video-Encoder des Mac noch einmal zu versuchen.",
+  "“Put my device on the left”": "„Setz mein Gerät nach links“",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT lässt sich noch nicht verbinden. Es wird seine Desktop-App brauchen: Im Browser kann es diesen Mac nicht erreichen.",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "Trenne deine Agenten hier, bevor du EternalMonitor deinstallierst.",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "Sie sehen, wie dein Gerät verbunden und eingestellt ist, und können ändern, was auf der Startseite steht. Sie können deinen Bildschirm nicht sehen und kein Gerät verbinden.",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "Das war an, konnte aber nicht wieder starten. Schalte es ein oder starte deinen PC neu.",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "Das war an, konnte aber nicht wieder starten. Schalte es ein oder starte deinen Mac neu.",
+  "Not found on this Mac": "Auf diesem Mac nicht gefunden",
+  "Connect {agent}": "{agent} verbinden",
+  "Disconnect {agent}": "{agent} trennen",
+  "Undo: {change}": "Rückgängig: {change}",
+  "Saved, but not showing now": "Gespeichert, aber gerade nicht zu sehen",
+  "Changed again since": "Seitdem wieder geändert",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Die Einstellungsdatei von Claude ist schreibgeschützt, deshalb hat EternalMonitor sie nicht geändert."
 }

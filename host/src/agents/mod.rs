@@ -30,6 +30,9 @@ use tools::Ask;
 
 /// In the app data folder: the switch, the connected agents and their changes.
 pub const RECORD: &str = "agents.json";
+/// From when an agent asked until it hears what came of it. Agents wait a
+/// minute at most, and nothing begins after they stopped waiting.
+pub const ANSWERED_WITHIN: Duration = Duration::from_secs(50);
 /// Changes kept for the list.
 const KEPT: usize = 50;
 /// Requests that wait for the window at once.
@@ -65,7 +68,8 @@ pub struct Connection {
     key: String,
     /// Off: it may only look.
     pub may_change: bool,
-    /// It has called since it was connected.
+    /// It has called since it was connected, or since the last update, which
+    /// ends the helper it had.
     pub seen: bool,
 }
 
@@ -82,11 +86,24 @@ pub struct Made {
     pub before: u8,
     pub after: u8,
     pub undone: bool,
+    /// Something else was chosen since, here or on the device. That stays.
+    #[serde(default)]
+    pub overruled: bool,
 }
+
+impl Made {
+    fn stands(&self) -> bool {
+        !self.undone && !self.overruled
+    }
+}
+
+pub(crate) const UPDATING: &str = "EternalMonitor is being updated and opens again by itself. If these tools don't answer after that, ask the person to close you completely and open you again.";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Record {
+    /// Of the app that wrote it.
+    version: String,
     on: bool,
     agents: BTreeMap<Agent, Connection>,
     /// The oldest first.
@@ -99,6 +116,7 @@ pub type Answer = Result<Value, String>;
 pub struct Call {
     pub agent: Agent,
     pub ask: Ask,
+    pub asked: Instant,
     pub reply: oneshot::Sender<Answer>,
 }
 
@@ -117,6 +135,9 @@ struct State {
     calls: VecDeque<Call>,
     recent: Recent,
     listening: Option<channel::Listening>,
+    /// It was on, but the channel couldn't be opened at this start.
+    kept_off: bool,
+    updating: bool,
 }
 
 /// When the latest changes were asked for, the oldest first.
@@ -147,6 +168,13 @@ impl Agents {
             }),
             Err(_) => Record::default(),
         };
+        let mut record: Record = record;
+        if record.version != env!("CARGO_PKG_VERSION") {
+            record.version = env!("CARGO_PKG_VERSION").into();
+            for connection in record.agents.values_mut() {
+                connection.seen = false;
+            }
+        }
         let mut state = self.0.lock();
         state.record = record;
         state.path = Some(path);
@@ -157,12 +185,32 @@ impl Agents {
     pub fn attach(self: &Arc<Self>, wake: impl Fn() + Send + Sync + 'static) {
         self.0.lock().wake = Some(Box::new(wake));
         if self.on() && !self.listen() {
-            self.0.lock().record.on = false;
+            let mut state = self.0.lock();
+            state.record.on = false;
+            state.kept_off = true;
         }
     }
 
     pub fn on(&self) -> bool {
         self.0.lock().record.on
+    }
+
+    /// It was on when the app closed, and could not be turned on again.
+    pub fn kept_off(&self) -> bool {
+        self.0.lock().kept_off
+    }
+
+    /// The app closes for an update. Who waits hears that, and so does
+    /// everyone who asks from here on.
+    pub fn closes_for_update(&self) {
+        let calls = {
+            let mut state = self.0.lock();
+            state.updating = true;
+            std::mem::take(&mut state.calls)
+        };
+        for call in calls {
+            let _ = call.reply.send(Err(UPDATING.into()));
+        }
     }
 
     /// False when it couldn't be turned on.
@@ -174,6 +222,7 @@ impl Agents {
         let ended = {
             let mut state = self.0.lock();
             state.record.on = on;
+            state.kept_off = false;
             state.save();
             if on {
                 None
@@ -295,9 +344,13 @@ impl Agents {
         if ask.changes() && !may_change {
             return Err("This agent may only look, not change anything. The person can allow it in EternalMonitor: Settings, Use with your AI agent.".into());
         }
+        if state.updating {
+            return Err(UPDATING.into());
+        }
         if state.wake.is_none() {
             return Err("EternalMonitor has no window open to do this.".into());
         }
+        state.calls.retain(|call| !call.reply.is_closed());
         if state.calls.len() >= WAITING {
             return Err(
                 "EternalMonitor is still busy with earlier requests. Try again in a moment.".into(),
@@ -321,7 +374,12 @@ impl Agents {
             "An AI agent asks"
         );
         let (reply, answer) = oneshot::channel();
-        state.calls.push_back(Call { agent, ask, reply });
+        state.calls.push_back(Call {
+            agent,
+            ask,
+            asked: Instant::now(),
+            reply,
+        });
         state.wake();
         Ok(Some(answer))
     }
@@ -354,9 +412,51 @@ impl Agents {
             before,
             after,
             undone: false,
+            overruled: false,
         });
         state.save();
         id
+    }
+
+    /// The change `id` didn't happen after all.
+    pub(crate) fn forget(&self, id: u64) {
+        let mut state = self.0.lock();
+        state.record.changes.retain(|made| made.id != id);
+        state.save();
+    }
+
+    /// What the changes that stand have set on `device`: the newest of each
+    /// kind.
+    pub(crate) fn standing(&self, device: u64) -> BTreeMap<u8, u8> {
+        let state = self.0.lock();
+        let changes = state.record.changes.iter();
+        changes
+            .filter(|made| made.device == device && made.stands())
+            .map(|made| (made.kind, made.after))
+            .collect()
+    }
+
+    /// The changes [`Self::standing`] speaks of, by their numbers.
+    pub(crate) fn standing_ids(&self) -> Vec<u64> {
+        let state = self.0.lock();
+        let changes = state.record.changes.iter();
+        let newest: BTreeMap<_, _> = changes
+            .filter(|made| made.stands())
+            .map(|made| ((made.device, made.kind), made.id))
+            .collect();
+        newest.into_values().collect()
+    }
+
+    /// Something else was chosen than the changes of `kind` on `device` have
+    /// set, so none of them is there to be undone.
+    pub(crate) fn overrule(&self, device: u64, kind: u8) {
+        let mut state = self.0.lock();
+        for made in &mut state.record.changes {
+            if (made.device, made.kind) == (device, kind) && made.stands() {
+                made.overruled = true;
+            }
+        }
+        state.save();
     }
 
     pub(crate) fn undone(&self, id: u64) {
@@ -374,10 +474,12 @@ pub fn can_undo(changes: &[Made], id: u64) -> bool {
     let Some(made) = changes.iter().find(|made| made.id == id) else {
         return false;
     };
-    !made.undone
+    made.stands()
         && tools::can_be_set(made.kind, made.before)
         && !changes.iter().any(|other| {
-            other.id > id && !other.undone && (other.device, other.kind) == (made.device, made.kind)
+            other.id > id
+                && other.stands()
+                && (other.device, other.kind) == (made.device, made.kind)
         })
 }
 
@@ -396,22 +498,70 @@ impl State {
         let Some(path) = &self.path else { return };
         let saved = serde_json::to_string_pretty(&self.record)
             .map_err(std::io::Error::other)
-            .and_then(|text| replace_file(path, &text));
+            .and_then(|text| replace_file(path, text.as_bytes()));
         if let Err(error) = saved {
             warn!(%error, "Could not save the record of AI agents");
         }
     }
 }
 
-/// Never leaves half a file.
-fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+/// Never leaves half a file, nor a second one. Who may read and write `path`
+/// stays as it is; a new file is only this user's.
+fn replace_file(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+    let new = std::path::PathBuf::from(new);
+    let replaced = write_new(&new, path, text).and_then(|()| put_in_place(&new, path));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    replaced
+}
+
+fn write_new(new: &std::path::Path, path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(new)?;
+    #[cfg(unix)]
+    if let Ok(old) = std::fs::metadata(path) {
+        file.set_permissions(old.permissions())?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    std::io::Write::write_all(&mut file, text)
+}
+
+#[cfg(not(windows))]
+fn put_in_place(new: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::rename(new, path)
+}
+
+/// A renamed file would get the folder's rights: Windows gives it those of
+/// the file it replaces.
+#[cfg(windows)]
+fn put_in_place(new: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::{ReplaceFileW, REPLACE_FILE_FLAGS};
+    if !path.exists() {
+        return std::fs::rename(new, path);
+    }
+    let (path, new) = (HSTRING::from(path), HSTRING::from(new));
+    unsafe {
+        ReplaceFileW(
+            &path,
+            &new,
+            PCWSTR::null(),
+            REPLACE_FILE_FLAGS(0),
+            None,
+            None,
+        )
+    }?;
+    Ok(())
 }
 
 fn fingerprint(key: &str) -> String {

@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "Обновите приложение на iPhone или iPad, чтобы подключиться",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "Приложение на iPhone или iPad старее, чем EternalMonitor на этом Mac, поэтому они не могут подключиться. Обновите EternalMonitor на устройстве в App Store или в TestFlight, если у вас бета-версия.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "Видеокодер Mac не смог кодировать видео с параметрами из настроек, поэтому изображение может запаздывать, а Mac нагреваться. Сначала вернитесь к рекомендуемым параметрам.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Изображение может запаздывать, а Mac нагреваться. Нажмите «Перезапустить», чтобы снова попробовать видеокодер Mac."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Изображение может запаздывать, а Mac нагреваться. Нажмите «Перезапустить», чтобы снова попробовать видеокодер Mac.",
+  "“Put my device on the left”": "«Поставь моё устройство слева»",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT пока нельзя подключить. Понадобится его приложение для компьютера: из браузера он не может обратиться к этому Mac.",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "Отключите здесь своих агентов, прежде чем удалять EternalMonitor.",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "Они видят, как подключено и настроено ваше устройство, и могут менять то, что есть на главной странице. Они не видят ваш экран и не могут подключить устройство.",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "Это было включено, но не смогло запуститься снова. Включите или перезагрузите ПК.",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "Это было включено, но не смогло запуститься снова. Включите или перезагрузите Mac.",
+  "Not found on this Mac": "Не найдено на этом Mac",
+  "Connect {agent}": "Подключить {agent}",
+  "Disconnect {agent}": "Отключить {agent}",
+  "Undo: {change}": "Вернуть как было: {change}",
+  "Saved, but not showing now": "Сохранено, но сейчас не видно",
+  "Changed again since": "Потом изменено ещё раз",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Файл настроек Claude доступен только для чтения, поэтому EternalMonitor его не изменил."
 }

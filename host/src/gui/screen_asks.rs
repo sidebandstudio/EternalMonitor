@@ -201,13 +201,7 @@ impl AnalyzerApp {
         if state.mode != MODE_SECOND_SCREEN {
             return state;
         }
-        state.side = match shared.desk.side(info.device_id) {
-            _ if shared.desk.between() => SIDE_BETWEEN,
-            Side::Left => SIDE_LEFT,
-            Side::Right => SIDE_RIGHT,
-            Side::Above => SIDE_ABOVE,
-            Side::Below => SIDE_BELOW,
-        };
+        state.side = side_shown(&shared, info.device_id);
         if on {
             state.can |= 1 << SCREEN_SIDE;
         }
@@ -323,6 +317,24 @@ impl AnalyzerApp {
         self.ipad_fit.retain(|fit| fit.ipad != ipad);
         self.ipad_fit.push(IpadFit { ipad, fill });
         self.settings_dirty_at = Some(Instant::now());
+    }
+}
+
+/// Where the desk has this iPad.
+pub(super) fn side_shown(shared: &crate::control::SharedControl, ipad: u64) -> u8 {
+    if shared.desk.between() {
+        SIDE_BETWEEN
+    } else {
+        side_number(shared.desk.side(ipad))
+    }
+}
+
+pub(super) fn side_number(side: Side) -> u8 {
+    match side {
+        Side::Left => SIDE_LEFT,
+        Side::Right => SIDE_RIGHT,
+        Side::Above => SIDE_ABOVE,
+        Side::Below => SIDE_BELOW,
     }
 }
 

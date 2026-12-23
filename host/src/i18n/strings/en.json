@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "Update the app on your iPhone or iPad to connect",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.",
+  "“Put my device on the left”": "“Put my device on the left”",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "Disconnect your agents here before you uninstall EternalMonitor.",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "This was on, but couldn't start again. Turn it on, or restart your PC.",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "This was on, but couldn't start again. Turn it on, or restart your Mac.",
+  "Not found on this Mac": "Not found on this Mac",
+  "Connect {agent}": "Connect {agent}",
+  "Disconnect {agent}": "Disconnect {agent}",
+  "Undo: {change}": "Undo: {change}",
+  "Saved, but not showing now": "Saved, but not showing now",
+  "Changed again since": "Changed again since",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Claude's settings file is read-only, so EternalMonitor didn't change it."
 }

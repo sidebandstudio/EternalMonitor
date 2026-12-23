@@ -7,16 +7,19 @@
 //! before the app finds them, and passes each call on ([`super::channel`]).
 
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::{channel, tools, Answer};
 
-/// Before the name of the app's channel.
-pub const ARG: &str = "--agent";
+/// Before the name of the app's channel. The updater ends the processes started
+/// with it.
+pub const ARG: &str = eternal_updater::AGENT_HELPER;
 /// Where the agent's settings keep its key: not among the arguments, which
 /// other programs can list.
 pub const KEY: &str = "ETERNAL_AGENT_KEY";
@@ -33,6 +36,31 @@ const KEEP_MS: u64 = 60 * 60 * 1000;
 /// Longer than any request an agent has for this server.
 const LONGEST: u64 = 64 * 1024;
 
+/// One request of an agent.
+pub struct Asked {
+    /// Since then it waits.
+    pub at: Instant,
+    cancelled: AtomicBool,
+}
+
+impl Asked {
+    pub fn now() -> Self {
+        Self {
+            at: Instant::now(),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// The agent doesn't wait for it any more.
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
 /// Runs the helper instead of the app, if that is what was asked for.
 pub fn run_if_requested() {
     let mut args = std::env::args().skip(1);
@@ -42,7 +70,7 @@ pub fn run_if_requested() {
     let place = args.next().unwrap_or_default();
     let key = std::env::var(KEY).unwrap_or_default();
     let address = crate::settings::app_data_dir().map(|dir| channel::address(&dir, &place));
-    let ask = move |tool: Option<&str>, arguments: Value| {
+    let ask = move |tool: Option<&str>, arguments: Value, asked: &Asked| {
         let address = address
             .as_ref()
             .ok_or("EternalMonitor has no folder for this user.")?;
@@ -51,7 +79,7 @@ pub fn run_if_requested() {
             tool: tool.map(str::to_owned),
             arguments,
         };
-        channel::ask(address, &request)
+        channel::ask(address, &request, asked)
     };
     serve(std::io::stdin().lock(), std::io::stdout(), ask);
     // The agent has gone: no answer has anywhere to go.
@@ -63,11 +91,13 @@ pub fn run_if_requested() {
 pub fn serve(
     mut input: impl BufRead,
     output: impl Write + Send + 'static,
-    ask: impl Fn(Option<&str>, Value) -> Answer + Send + Sync + 'static,
+    ask: impl Fn(Option<&str>, Value, &Asked) -> Answer + Send + Sync + 'static,
 ) -> Vec<JoinHandle<()>> {
     let output = Arc::new(Mutex::new(output));
     let ask = Arc::new(ask);
     let mut running = Vec::new();
+    // The tool calls among them, by the agent's number for each.
+    let mut calls: Vec<(Value, Arc<Asked>)> = Vec::new();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -80,20 +110,30 @@ pub fn serve(
         }
         match respond(&line) {
             Next::Nothing => {}
+            Next::Cancel(id) => {
+                for (_, asked) in calls.iter().filter(|(call, _)| *call == id) {
+                    asked.cancel();
+                }
+            }
             Next::Say(answer) => say(&output, &answer),
             // Whether the app hears of it changes nothing for the agent.
             Next::Meet(answer) => {
                 say(&output, &answer);
                 let ask = Arc::clone(&ask);
                 running.push(std::thread::spawn(move || {
-                    let _ = ask(None, Value::Null);
+                    let _ = ask(None, Value::Null, &Asked::now());
                 }));
             }
             Next::Call(call) => {
                 let (output, ask) = (Arc::clone(&output), Arc::clone(&ask));
+                let asked = Arc::new(Asked::now());
+                calls.retain(|(_, asked)| Arc::strong_count(asked) > 1);
+                calls.push((call.id.clone(), Arc::clone(&asked)));
                 running.push(std::thread::spawn(move || {
-                    let answer = ask(Some(&call.tool), call.arguments.clone());
-                    say(&output, &call.answer(answer));
+                    let answer = ask(Some(&call.tool), call.arguments.clone(), &asked);
+                    if !asked.cancelled() {
+                        say(&output, &call.answer(answer));
+                    }
                 }));
             }
         }
@@ -109,6 +149,8 @@ fn say(output: &Mutex<impl Write>, message: &Value) {
 
 enum Next {
     Nothing,
+    /// The agent no longer waits for the request of this number.
+    Cancel(Value),
     Say(Value),
     /// The agent introduced itself.
     Meet(Value),
@@ -146,12 +188,15 @@ fn respond(line: &[u8]) -> Next {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         return Next::Say(failed(&Value::Null, -32600, "This is not a request."));
     };
-    // A notification: nothing here waits for one.
-    let Some(id) = message.get("id") else {
-        return Next::Nothing;
-    };
     let none = Value::Null;
     let params = message.get("params").unwrap_or(&none);
+    // Without a number it is a notification, which has no answer.
+    let Some(id) = message.get("id") else {
+        return match params.get("requestId") {
+            Some(id) if method == "notifications/cancelled" => Next::Cancel(id.clone()),
+            _ => Next::Nothing,
+        };
+    };
     if method == "initialize" {
         let asked = params.get("protocolVersion").and_then(Value::as_str);
         let version = LEGACY

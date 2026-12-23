@@ -9,6 +9,7 @@ use eternal_wire::v2::control::{
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
+use super::bridge::Asked;
 use super::channel::Request;
 use super::tools::{self, Ask};
 use super::*;
@@ -16,7 +17,7 @@ use super::*;
 /// What the helper says to `lines`, when the app answers with `ask`.
 fn says(
     lines: &[Value],
-    ask: impl Fn(Option<&str>, Value) -> Answer + Send + Sync + 'static,
+    ask: impl Fn(Option<&str>, Value, &Asked) -> Answer + Send + Sync + 'static,
 ) -> Vec<Value> {
     #[derive(Clone, Default)]
     struct Out(Arc<Mutex<Vec<u8>>>);
@@ -40,7 +41,7 @@ fn says(
         .collect()
 }
 
-fn not_asked(tool: Option<&str>, _: Value) -> Answer {
+fn not_asked(tool: Option<&str>, _: Value, _: &Asked) -> Answer {
     assert_eq!(tool, None, "the app is only told that the agent is there");
     Ok(Value::Null)
 }
@@ -140,7 +141,7 @@ fn what_is_no_request_this_server_knows_gets_an_error() {
 #[test]
 fn a_tool_call_gives_what_the_app_answers() {
     let call = |id, params| request(id, "tools/call", params);
-    let ask = |tool: Option<&str>, arguments: Value| match tool {
+    let ask = |tool: Option<&str>, arguments: Value, _: &Asked| match tool {
         Some("get_status") => Ok(json!({"two": "lines\nhere"})),
         Some(_) => Err(format!("no: {arguments}")),
         None => Ok(Value::Null),
@@ -174,7 +175,7 @@ fn a_tool_call_gives_what_the_app_answers() {
 fn a_slow_call_holds_up_no_other_answer() {
     let (go, wait) = mpsc::channel::<()>();
     let wait = Mutex::new(wait);
-    let ask = move |tool: Option<&str>, _| {
+    let ask = move |tool: Option<&str>, _: Value, _: &Asked| {
         if tool == Some("change_screen") {
             wait.lock().recv().unwrap();
         }
@@ -203,6 +204,28 @@ fn a_slow_call_holds_up_no_other_answer() {
     for running in bridge::serve(input, Reads(go, Vec::new()), ask) {
         running.join().unwrap();
     }
+}
+
+/// A call the agent gave up ends, and has no answer.
+#[test]
+fn a_cancelled_call_is_not_answered() {
+    let ask = |_: Option<&str>, _: Value, asked: &Asked| {
+        while !asked.cancelled() {
+            assert!(asked.at.elapsed() < ANSWERED_WITHIN, "never cancelled");
+            std::thread::yield_now();
+        }
+        Ok(json!({}))
+    };
+    let said = says(
+        &[
+            request(1, "tools/call", json!({"name": "change_screen"})),
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}),
+            request(2, "ping", json!({})),
+        ],
+        ask,
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["id"], 2);
 }
 
 #[test]
@@ -269,7 +292,7 @@ fn the_screen_is_told_in_words_with_what_is_possible() {
         ..Default::default()
     };
     assert_eq!(
-        tools::screen(&state),
+        tools::screen(&state, &[(SCREEN_TEXT, TEXT_BIGGER)]),
         json!({
             "now": {"mode": "second_screen", "side": "between"},
             "can_change_to": {
@@ -277,6 +300,7 @@ fn the_screen_is_told_in_words_with_what_is_possible() {
                 "side": ["left", "right", "above", "below"],
             },
             "changing": ["side"],
+            "set_but_not_showing": {"text_size": "bigger"},
         })
     );
 }
@@ -321,16 +345,15 @@ fn only_a_connected_agent_is_heard_and_only_as_far_as_it_may() {
     assert!(!agents.connection(Agent::Claude).unwrap().seen);
     assert!(agents.request(&asks("one", None)).unwrap().is_none());
     assert!(agents.connection(Agent::Claude).unwrap().seen);
-    assert!(agents
-        .request(&asks("one", Some("change_screen")))
-        .unwrap()
-        .is_some());
+    let change = agents.request(&asks("one", Some("change_screen")));
+    assert!(change.as_ref().unwrap().is_some());
 
     agents.set_may_change(Agent::Claude, false);
     for changes in ["change_screen", "undo_change"] {
         assert!(agents.request(&asks("one", Some(changes))).is_err());
     }
-    assert!(agents.request(&asks("one", Some("get_status"))).is_ok());
+    let status = agents.request(&asks("one", Some("get_status")));
+    assert!(status.is_ok());
     assert_eq!(agents.calls().len(), 2);
 
     // Connected again it has a new key, and the same permission.
@@ -465,7 +488,7 @@ fn a_request_crosses_the_channel_while_it_is_on() {
     agents.attach(move || {
         let _ = wake.lock().send(());
     });
-    let ask = |key: &str, tool| channel::ask(&address, &asks(key, tool));
+    let ask = |key: &str, tool| channel::ask(&address, &asks(key, tool), &Asked::now());
     let off = ask("one", Some("get_status")).unwrap_err();
     assert!(off.contains("isn't open"), "{off}");
 
@@ -498,6 +521,138 @@ fn a_request_crosses_the_channel_while_it_is_on() {
     assert!(agents.set_on(true), "it opens again");
     assert_eq!(ask("one", None), Ok(Value::Null));
     agents.set_on(false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Agents that are on, with Claude as "one", and the address of their channel.
+fn listening(name: &str) -> (std::path::PathBuf, Arc<Agents>, std::path::PathBuf) {
+    let dir = folder(name);
+    let place = format!("{name}-{}", std::process::id());
+    let address = channel::address(&dir, &place);
+    let agents = Arc::new(Agents::default());
+    agents.open(&dir, place);
+    agents.connected(Agent::Claude, "one");
+    agents.attach(|| {});
+    assert!(agents.set_on(true));
+    (dir, agents, address)
+}
+
+/// Opens the channel as a program that says nothing.
+fn says_nothing(address: &std::path::Path) -> impl Sized {
+    #[cfg(unix)]
+    return std::os::unix::net::UnixStream::connect(address).unwrap();
+    #[cfg(windows)]
+    loop {
+        let mut open = std::fs::OpenOptions::new();
+        match open.read(true).write(true).open(address) {
+            // Every pipe that waits is taken for a moment.
+            Err(error) if error.raw_os_error() == Some(231) => std::thread::yield_now(),
+            opened => return opened.unwrap(),
+        }
+    }
+}
+
+#[test]
+fn silent_connections_hold_up_neither_an_agent_nor_the_switch() {
+    let (dir, agents, address) = listening("silent");
+    let silent: Vec<_> = (0..40).map(|_| says_nothing(&address)).collect();
+    let start = Instant::now();
+    let hello = channel::ask(&address, &asks("one", None), &Asked::now());
+    assert_eq!(hello, Ok(Value::Null));
+    agents.set_on(false);
+    // They would be let go after five seconds.
+    assert!(start.elapsed() < Duration::from_secs(4), "{start:?}");
+    drop(silent);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The window begins nothing for an agent that doesn't wait any more.
+#[test]
+fn the_window_sees_when_an_agent_has_gone() {
+    let (dir, agents, address) = listening("gone");
+    let asked = Arc::new(Asked::now());
+    let waits = {
+        let (address, asked) = (address.clone(), Arc::clone(&asked));
+        std::thread::spawn(move || {
+            channel::ask(&address, &asks("one", Some("change_screen")), &asked)
+        })
+    };
+    let call = loop {
+        if let Some(call) = agents.calls().pop_front() {
+            break call;
+        }
+        std::thread::yield_now();
+    };
+    assert!(!call.reply.is_closed());
+    asked.cancel();
+    assert!(waits.join().unwrap().is_err());
+    let start = Instant::now();
+    while !call.reply.is_closed() {
+        assert!(start.elapsed() < Duration::from_secs(20), "nobody told it");
+        std::thread::yield_now();
+    }
+    agents.set_on(false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn who_waits_when_the_app_closes_for_an_update_hears_what_to_do() {
+    let (dir, agents, _) = listening("update");
+    let mut waits = agents
+        .request(&asks("one", Some("get_status")))
+        .unwrap()
+        .unwrap();
+    agents.closes_for_update();
+    let why = waits.try_recv().unwrap().unwrap_err();
+    assert!(why.contains("close you completely and open you again"));
+    let later = agents.request(&asks("one", Some("get_status")));
+    assert_eq!(later.map(|_| ()).unwrap_err(), why);
+    agents.set_on(false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An update ends the helper an agent had, and it may need a restart to get
+/// another.
+#[test]
+fn a_connected_agent_has_to_call_again_after_an_update() {
+    let (dir, agents, _) = listening("version");
+    assert!(agents.request(&asks("one", None)).is_ok());
+    agents.set_on(false);
+    let seen = || {
+        let later = Agents::default();
+        later.open(&dir, "version".into());
+        later.connection(Agent::Claude).unwrap().seen
+    };
+    assert!(seen(), "the same version");
+    let path = dir.join(RECORD);
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["version"] = "0.0.1".into();
+    std::fs::write(&path, record.to_string()).unwrap();
+    assert!(!seen());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_channel_that_cannot_open_at_the_start_leaves_the_switch_off_and_says_so() {
+    let (dir, agents, _) = listening("kept");
+    let place = agents.place();
+    let second = Arc::new(Agents::default());
+    #[cfg(windows)]
+    second.open(&dir, place);
+    #[cfg(not(windows))]
+    {
+        // Longer than a socket file's path can be.
+        let _ = place;
+        let far = dir.join("x".repeat(120));
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::copy(dir.join(RECORD), far.join(RECORD)).unwrap();
+        second.open(&far, "kept".into());
+    }
+    second.attach(|| {});
+    assert!(!second.on() && second.kept_off());
+    agents.set_on(false);
+    second.set_on(false);
+    assert!(!second.kept_off(), "the person has seen it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

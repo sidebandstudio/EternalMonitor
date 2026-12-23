@@ -871,5 +871,18 @@
   "Update the app on your iPhone or iPad to connect": "更新 iPhone 或 iPad 上的应用才能连接",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "iPhone 或 iPad 上的应用比这台 Mac 上的 EternalMonitor 旧，所以无法连接。请在设备的 App Store 中更新 EternalMonitor；如果你参加了测试，请在 TestFlight 中更新。",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "Mac 的视频编码器无法使用“设置”中所选的选项编码视频，所以画面可能有延迟，Mac 可能发热。请先恢复推荐的选项。",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "画面可能有延迟，Mac 可能发热。点击“重新启动”，再次尝试 Mac 的视频编码器。"
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "画面可能有延迟，Mac 可能发热。点击“重新启动”，再次尝试 Mac 的视频编码器。",
+  "“Put my device on the left”": "“把我的设备放到左侧”",
+  "ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac.": "ChatGPT 目前还不能连接。以后需要使用它的桌面应用：在浏览器中它无法访问这台 Mac。",
+  "Disconnect your agents here before you uninstall EternalMonitor.": "卸载 EternalMonitor 之前，请先在这里断开你的智能体。",
+  "They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device.": "它们能看到设备的连接方式和设置，并能更改主页上的选项。它们看不到你的屏幕，也不能连接设备。",
+  "This was on, but couldn't start again. Turn it on, or restart your PC.": "此功能原本已开启，但未能重新启动。请将其开启，或重启电脑。",
+  "This was on, but couldn't start again. Turn it on, or restart your Mac.": "此功能原本已开启，但未能重新启动。请将其开启，或重启 Mac。",
+  "Not found on this Mac": "未在这台 Mac 上找到",
+  "Connect {agent}": "连接 {agent}",
+  "Disconnect {agent}": "断开 {agent}",
+  "Undo: {change}": "撤销：{change}",
+  "Saved, but not showing now": "已保存，但目前未显示",
+  "Changed again since": "之后又有更改",
+  "Claude's settings file is read-only, so EternalMonitor didn't change it.": "Claude 的设置文件是只读的，因此 EternalMonitor 没有更改它。"
 }
