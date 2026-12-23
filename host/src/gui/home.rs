@@ -180,8 +180,17 @@ impl Home {
         Stage::Live
     }
 
+    /// This iPad shows what it should, and nothing is on its way.
+    pub(super) fn is_live(&self, info: &ClientInfo) -> bool {
+        self.starting_since.is_none()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.connected_at == info.connected_at)
+    }
+
     /// How long the iPad has shown a picture.
-    fn live_for(&self, now: f64) -> f64 {
+    pub(super) fn live_for(&self, now: f64) -> f64 {
         self.live.as_ref().map_or(0.0, |live| now - live.since)
     }
 }
@@ -427,7 +436,7 @@ impl AnalyzerApp {
         };
         let screens = shared.desk.screens();
         let pc = crate::discovery::hostname().unwrap_or_else(|| tr("This PC").to_string());
-        let put = desk::show(
+        let (put, rect) = desk::show(
             ui,
             &Desk {
                 screens: &screens,
@@ -449,8 +458,10 @@ impl AnalyzerApp {
             },
             scale,
         );
+        self.tour.ipad = (*stage == Stage::Live && extended && !small).then_some(rect);
         if let Some(side) = put {
             crate::capture::second_screen::put_ipad(&shared, side);
+            self.tour.put(now);
         }
     }
 
@@ -781,8 +792,11 @@ impl AnalyzerApp {
             // Already on: nothing to ask.
             self.answer_start_on_boot(false);
         }
+        self.tour_offer(ui, now);
         let wait = ASK_AFTER - self.home.live_for(now);
-        if self.ask_start_on_boot && wait <= 0.0 {
+        if self.tour_comes_first() {
+            // One thing at a time.
+        } else if self.ask_start_on_boot && wait <= 0.0 {
             self.start_on_boot_question(ui);
             ui.add_space(12.0);
         } else if self.ask_start_on_boot {
@@ -1299,7 +1313,7 @@ pub(super) fn split(
     });
 }
 
-fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     let shown = widgets::appear(ui, ui.id().with(id), 0.24);
     ui.add_space((1.0 - shown) * 8.0);
     ui.scope(|ui| {

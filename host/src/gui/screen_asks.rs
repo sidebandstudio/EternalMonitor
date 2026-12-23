@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::control::{
     ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
     FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN, SIDE_LEFT,
-    SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN,
+    SIDE_LEFT, SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use tracing::info;
 
@@ -78,7 +78,7 @@ impl AnalyzerApp {
         for wish in shared.screen_controls.waiting(asker) {
             // One restart at a time: of the taps made meanwhile only the
             // last is carried out after it. The rest needs the new stream.
-            if wish.kind != SCREEN_FIT && self.asks.restarting() {
+            if !matches!(wish.kind, SCREEN_FIT | SCREEN_TOUR) && self.asks.restarting() {
                 continue;
             }
             self.carry_out(wish, info);
@@ -141,6 +141,7 @@ impl AnalyzerApp {
                 }
             }
             (SCREEN_FIT, value) => self.set_fills(info.device_id, value == FIT_FILL),
+            (SCREEN_TOUR, value) => self.tour_on_ipad(value),
             _ => {}
         }
     }
