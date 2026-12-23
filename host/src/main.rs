@@ -23,6 +23,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Setup asks for this before it takes the camera's DLL away.
     #[cfg(windows)]
     eternal_host::camera::pc_camera::remove_if_requested();
+    // The helper an AI agent starts, with no window, settings or log either.
+    eternal_host::agents::bridge::run_if_requested();
     #[cfg(target_os = "macos")]
     eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
@@ -254,6 +256,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         shared.desk.open(&dir);
         shared.refresh_rates.open(&dir);
+        if let Some(place) = eternal_host::agents::channel::place() {
+            shared.agents.open(&dir, place);
+        }
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());

@@ -49,6 +49,11 @@ const HOST_EXIT_WAIT: Duration = Duration::from_secs(60);
 /// it starts again: Setup's exit code, or why Setup did not run.
 pub const RESULT_FILE: &str = "update-result.txt";
 
+/// The first word on the command line of the app's helper for an AI agent
+/// (`agents::bridge` in the host). It runs as long as the agent does and holds
+/// nothing that could get lost.
+pub const AGENT_HELPER: &str = "--agent";
+
 /// Why the helper did not run Setup, as written in [`RESULT_FILE`].
 pub mod reason {
     /// The installer or the host could not be checked, so no `ready`.
@@ -295,7 +300,19 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         // and can outlive the host while it turns the virtual display off.
         // Setup's /CLOSEAPPLICATIONS does not close such a process and would
         // then fail on the locked executable. Wait for every copy, within
-        // the same budget; one still running means not installing.
+        // the same budget; one still running means not installing. An AI
+        // agent's helper would stay as long as the agent: it is ended first.
+        match end_agent_helpers(&args.app) {
+            Ok(helpers) => {
+                for ended in helpers {
+                    log.note(&match ended {
+                        Ok(()) => "ended the helper of an AI agent".to_string(),
+                        Err(error) => format!("cannot end the helper of an AI agent: {error}"),
+                    });
+                }
+            }
+            Err(error) => log.note(&format!("cannot end the helpers of AI agents: {error}")),
+        }
         match others_closed(&args.app, deadline) {
             Ok(()) => {}
             Err(OthersRunning::Unknown(error)) => log.note(&format!(
@@ -441,6 +458,43 @@ impl Host {
     }
 }
 
+/// Ends the processes running the installed `app` as an AI agent's helper, and
+/// no other. One it can't end, because it has just left, say, holds up none of
+/// the others.
+#[cfg(windows)]
+pub fn end_agent_helpers(app: &Path) -> io::Result<Vec<io::Result<()>>> {
+    let mut helpers = win::processes_running(app)?;
+    // One that ended by itself meanwhile has no command line any more.
+    helpers.retain(|process| win::command_line(process).is_ok_and(|line| is_agent_helper(&line)));
+    Ok(helpers.iter().map(win::end).collect())
+}
+
+#[cfg(not(windows))]
+pub fn end_agent_helpers(app: &Path) -> Result<Vec<io::Result<()>>, String> {
+    let mut helpers = unix_processes_running(app)?;
+    helpers.retain(|(_, first)| first == AGENT_HELPER);
+    let end = |(pid, _): &(u32, String)| match unsafe {
+        libc::kill(*pid as libc::pid_t, libc::SIGTERM)
+    } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    Ok(helpers.iter().map(end).collect())
+}
+
+/// Whether this Windows command line has [`AGENT_HELPER`] right after the
+/// program.
+#[cfg(any(windows, test))]
+fn is_agent_helper(line: &str) -> bool {
+    let line = line.trim_start();
+    let after = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map(|(_, after)| after),
+        None => line.split_once([' ', '\t']).map(|(_, after)| after),
+    };
+    let first = after.and_then(|after| after.split_whitespace().next());
+    first.is_some_and(|word| word.trim_matches('"') == AGENT_HELPER)
+}
+
 /// Why [`others_closed`] could not report that every copy closed.
 #[derive(Debug)]
 enum OthersRunning {
@@ -481,9 +535,10 @@ fn others_closed(app: &Path, deadline: Instant) -> Result<(), OthersRunning> {
 }
 
 /// Processes whose command line runs `app`, for the Unix test builds: as the
-/// program, or as the script an interpreter runs.
+/// program, or as the script an interpreter runs. With each, its first
+/// argument.
 #[cfg(not(windows))]
-fn unix_processes_running(app: &Path) -> Result<Vec<u32>, String> {
+fn unix_processes_running(app: &Path) -> Result<Vec<(u32, String)>, String> {
     let listing = Command::new("ps")
         .args(["-axo", "pid=,stat=,args="])
         .output()
@@ -496,9 +551,10 @@ fn unix_processes_running(app: &Path) -> Result<Vec<u32>, String> {
             let mut fields = line.split_whitespace();
             let pid: u32 = fields.next()?.parse().ok()?;
             let stat = fields.next()?;
-            let args: Vec<&str> = fields.take(2).collect();
-            let runs = args.first() == Some(&app.as_str()) || args.get(1) == Some(&app.as_str());
-            (runs && pid != me && !stat.starts_with('Z')).then_some(pid)
+            let args: Vec<&str> = fields.take(3).collect();
+            let at = args.iter().take(2).position(|arg| *arg == app)?;
+            let first = args.get(at + 1).copied().unwrap_or_default();
+            (pid != me && !stat.starts_with('Z')).then(|| (pid, first.to_owned()))
         })
         .collect())
 }
@@ -630,6 +686,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn only_the_first_word_after_the_program_makes_an_agents_helper() {
+        for line in [
+            r#""C:\Program Files\EternalMonitor\EternalMonitor-host.exe" --agent ab12"#,
+            r"C:\Apps\EternalMonitor-host.exe --agent ab12",
+            r#""C:\Apps\EternalMonitor-host.exe"  "--agent" ab12"#,
+        ] {
+            assert!(is_agent_helper(line), "{line}");
+        }
+        for line in [
+            r#""C:\Program Files\EternalMonitor\EternalMonitor-host.exe""#,
+            r#""C:\Program Files\--agent x\EternalMonitor-host.exe" 9876"#,
+            r"C:\Apps\EternalMonitor-host.exe --failure-reporter --agent",
+            r"C:\Apps\EternalMonitor-host.exe --agents",
+            "",
+        ] {
+            assert!(!is_agent_helper(line), "{line}");
+        }
     }
 
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
