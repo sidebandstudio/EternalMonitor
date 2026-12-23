@@ -158,22 +158,28 @@ paths=sorted(shots.glob('*.png'))
 # The tablet test deliberately turns every pixel off. Check that exact
 # attachment for black, keeping the ordinary UI check for all other shots.
 blank=set()
+# The PC's own picture with white words on it: no accent of ours is there.
+plain=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
-        if test.get('testIdentifier') != 'DisplayStateTests/testTabletAreaBlankAndReturn()':
-            continue
         for attachment in test.get('attachments', []):
-            if attachment.get('suggestedHumanReadableName', '').startswith('tablet-blank_'):
+            shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
+            if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
+            if shot == ('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'):
+                plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank else ['--assert-ui']
+    check=[] if path.name in blank | plain else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
         sys.exit(result.stderr)
-    if path.name in blank and json.loads(result.stdout)['mean_luminance'] > 0.1:
+    # The handle stays, and iOS 17 shows its own bar a little longer after a tap.
+    if path.name in blank and json.loads(result.stdout)['mean_luminance'] > 0.2:
         sys.exit('FAIL: the blank tablet surface should be black')
+    if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
+        sys.exit('FAIL: the picture under the words is black')
 PY
 fi
 echo "Result bundle: $RESULT"
