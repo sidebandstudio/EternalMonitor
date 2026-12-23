@@ -205,6 +205,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pairing.log_code();
         pairing.log_if_off();
     }
+    shared.computer.restore(persisted.computer_name.as_deref());
+    shared
+        .computer
+        .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.
     let overrides = eternal_host::troubleshooting::Overrides::from_process(&persisted)
@@ -357,6 +361,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    #[cfg(not(target_os = "macos"))]
+    let computer = shared.computer.clone();
     let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     if !headless {
         shared.screen_controls.expect_window();
@@ -366,7 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     #[cfg(not(target_os = "macos"))]
-    let mdns = discovery::advertise_service(listen_port, on_browse);
+    let mdns = discovery::advertise_service(listen_port, computer, on_browse);
     #[cfg(target_os = "macos")]
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 

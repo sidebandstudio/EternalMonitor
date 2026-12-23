@@ -138,6 +138,7 @@ async fn serve(
                 let actions = shared.session.lock().restart_tick(&config, super::now());
                 carry_out(links, shared, actions).await;
                 super::send_screen_state(links, shared).await;
+                super::send_computer(links, shared).await;
                 super::call_ipads(links, shared).await;
             }
             // A Stop during a restart pause ends a session no transport

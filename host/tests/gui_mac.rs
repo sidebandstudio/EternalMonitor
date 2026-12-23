@@ -329,6 +329,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     let mac = Mac::new();
     let mut results = SnapshotResults::new();
     a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
+    the_mac_gets_the_name_its_user_gives_it(&mac, &mut results);
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
@@ -409,6 +410,27 @@ fn a_new_device_goes_from_the_code_to_the_second_screen(mac: &Mac, results: &mut
     snapshot(&mut home, "mac-starting-late");
     press(&mut home, "Cancel");
     assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+fn the_mac_gets_the_name_its_user_gives_it(mac: &Mac, results: &mut SnapshotResults) {
+    let tap = |home: &Harness<'_, AnalyzerApp>| -> String {
+        let card = home.get_by_label("Tap this Mac");
+        card.accesskit_node().data().description().unwrap().into()
+    };
+    let shared = shared();
+    let mut home = window(&shared, OPENS);
+    assert_eq!(tap(&home), "Tap Test Mac on your iPhone or iPad.");
+    press(&mut home, "Rename this Mac");
+    no_windows_wording(&mut home, "the name");
+    snapshot(&mut home, "mac-name-box");
+    home.get_by_role_and_label(Role::TextInput, "Name of this Mac")
+        .type_text("Studio");
+    home.run_steps(4);
+    press(&mut home, "Save");
+    assert_eq!(shared.computer.shown(), "Studio");
+    assert_eq!(tap(&home), "Tap Studio on your iPhone or iPad.");
     results.extend_harness(&mut home);
     mac.afresh();
 }

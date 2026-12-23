@@ -16,6 +16,7 @@ struct SettingsView: View {
     @Environment(\.openHelp) private var openHelp
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @State private var showsAdvanced = false
@@ -39,7 +40,7 @@ struct SettingsView: View {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
                     if connectionManager.pcHasSettings {
-                        SettingsMoved(pc: connectionManager.hostInfo?.hostName, isMac: connectionManager.sessionHostIsMac)
+                        SettingsMoved(pc: connectionManager.sessionComputer?.fullInText, isMac: connectionManager.sessionHostIsMac)
                         connecting
                         help
                         SettingsCard { rest }

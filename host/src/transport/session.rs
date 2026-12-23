@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
-    clean_name, newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason,
-    HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
-    ScreenState, StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_DEVICE_SETTINGS,
+    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, HelloAck,
+    HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState,
+    StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_COMPUTER, FEATURE_DEVICE_SETTINGS,
     FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
     FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
     HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
-    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MAX_NAME_LEN, MIN_MEDIA_DGRAM,
 };
 use tracing::{info, warn};
 
@@ -1347,7 +1347,7 @@ impl Session {
         }
         let name = crate::device_settings::value_of(&state.settings, DEVICE_NAME)
             .and_then(|name| std::str::from_utf8(name).ok())
-            .map(clean_name)
+            .map(|name| eternal_wire::name::clean(name, Some(MAX_NAME_LEN)))
             .filter(|name| !name.is_empty() && *name != session.info.device_name);
         if let Some(name) = name {
             crate::telemetry::note_client_device(&name);
@@ -1376,6 +1376,13 @@ impl Session {
                 device: session.info.device_id,
                 after: session.after,
             })
+    }
+
+    /// Whether the connected client shows the computer's name and kind.
+    pub(crate) fn shows_computer(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|session| session.info.feature_caps & FEATURE_COMPUTER != 0)
     }
 
     fn handle_nack(&mut self, nack: Nack, now: Instant) -> Actions {
@@ -1634,6 +1641,7 @@ impl Session {
                             | FEATURE_STANDBY_STATUS
                             | FEATURE_SCREEN_CONTROLS
                             | FEATURE_DEVICE_SETTINGS
+                            | FEATURE_COMPUTER
                             | eternal_wire::v2::control::FEATURE_CHECKS_UPDATES)
                 } else {
                     hello.feature_caps

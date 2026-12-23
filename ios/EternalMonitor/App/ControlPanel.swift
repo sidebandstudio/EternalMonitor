@@ -29,7 +29,7 @@ struct ControlPanel: View, Equatable {
         /// The PC is too old to change its screen from here.
         var pcDecides = false
         var isTablet = false
-        var pc: String?
+        var pc: Computer?
         var link = Link.wifi(bars: 4)
         /// The computer's sound can come along.
         var hasSound = true
@@ -331,11 +331,12 @@ struct ControlPanel: View, Equatable {
         return layout {
             HStack(spacing: 10) {
                 StatusDot(color: facts.link.isGood ? Theme.accent : Theme.warning, size: 8)
-                Text(facts.link.words(pc: facts.pc))
-                    .font(.app(14, relativeTo: .subheadline))
-                    .foregroundStyle(Theme.textMuted)
-                    .lineLimit(2)
+                if let kind = facts.pc?.kind { Image(systemName: kind.symbol).accessibilityLabel(kind.words) }
+                // A long name gives way to how the link is.
+                Text(facts.link.words(pc: facts.pc)).lineLimit(1).truncationMode(.middle)
             }
+            .font(.app(14, relativeTo: .subheadline))
+            .foregroundStyle(Theme.textMuted)
             .padding(.leading, 4)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("display.signal")
@@ -573,8 +574,8 @@ extension ControlPanel.Facts.Link {
         }
     }
 
-    func words(pc: String?) -> String {
-        let pc = pc ?? L("Your PC")
+    func words(pc: Computer?) -> String {
+        let pc = pc?.fullInText ?? L("Your PC")
         return switch self {
         case .cable: L("\(pc), cable")
         case .wifi(3...): L("\(pc), strong Wi-Fi")

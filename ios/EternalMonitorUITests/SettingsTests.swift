@@ -131,10 +131,10 @@ final class SettingsTests: UITestCase {
     /// Drawing mode controls the PC too, so whenever it is on there is a way to
     /// turn it off here: the note, the panel, and Settings with or without a PC.
     func testDrawingModeTurnedOnFromThePC() {
-        let app = launch("mirror", moved: true, ["EM_UI_PC_DRAWING": "1"])
+        let app = launch("mirror", moved: true, ["EM_UI_PC_DRAWING": "1", "EM_UI_GIVEN_NAME": "Main PC"])
         let note = app.staticTexts["display.note"], off = app.buttons["display.note.off"]
         XCTAssertTrue(off.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(note.label, "Drawing mode is on. Apple Pencil and keyboard control STUDIO-PC")
+        XCTAssertEqual(note.label, "Drawing mode is on. Apple Pencil and keyboard control Main PC")
         capture("drawing-from-pc", app)
         app.openControls()
         let inPanel = app.switches["display.drawingMode"]
@@ -144,6 +144,7 @@ final class SettingsTests: UITestCase {
         capture("drawing-in-panel", app)
         let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
         app.tapControl("display.settings", until: moved)
+        XCTAssertTrue(moved.label.contains("Main PC"), moved.label)
         let inSettings = app.switches["settings.drawingMode"]
         XCTAssertTrue(app.swipeUp(toReveal: inSettings))
         capture("drawing-in-settings", app)

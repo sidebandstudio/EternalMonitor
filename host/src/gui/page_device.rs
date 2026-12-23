@@ -11,10 +11,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eframe::egui::{
     self, vec2, Align, Frame, Layout, Margin, Rect, Sense, Shape, Stroke, Ui, WidgetInfo,
 };
+use eternal_wire::name;
 use eternal_wire::v2::control::{
-    clean_name, COMMAND_CONTROL, COMMAND_WINDOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA,
-    DEVICE_DRAWING_MODE, DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_NAME,
-    DEVICE_ON, DEVICE_SCREEN_ON, DEVICE_TOUCH, DRAW_FINGER, DRAW_PENCIL, FEATURE_DEVICE_SETTINGS,
+    COMMAND_CONTROL, COMMAND_WINDOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA, DEVICE_DRAWING_MODE,
+    DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_NAME, DEVICE_ON,
+    DEVICE_SCREEN_ON, DEVICE_TOUCH, DRAW_FINGER, DRAW_PENCIL, FEATURE_DEVICE_SETTINGS,
     MAX_NAME_LEN,
 };
 
@@ -26,7 +27,7 @@ use super::widgets::{self, Dot, GAP, ROW_INSET};
 use super::{AnalyzerApp, ClientSnapshot, Platform, ScreenMode};
 use crate::control::VddStatus;
 use crate::device_settings::Failure;
-use crate::i18n::{tr, trf};
+use crate::i18n::{self, tr, trf};
 use crate::picture::{Instead, Picture};
 use crate::settings::KnownSetting;
 use crate::transport::session::ClientInfo;
@@ -40,8 +41,6 @@ const LIT: Duration = Duration::from_millis(1600);
 const ON_ITS_WAY: Duration = Duration::from_millis(400);
 /// What the iPad itself lets one choose, in percent.
 const AREAS: std::ops::RangeInclusive<u8> = 20..=100;
-/// Longer names don't fit anywhere they are shown.
-const NAME_LENGTH: usize = 40;
 
 /// What the page keeps between frames.
 #[derive(Default)]
@@ -58,9 +57,9 @@ pub(super) struct DevicePage {
     chosen: BTreeMap<u8, Vec<u8>>,
     failure: Option<Failure>,
     /// The new name, while it is typed.
-    naming: Option<String>,
-    /// The name's field gets the keyboard once.
-    naming_starts: bool,
+    naming: Option<widgets::Typing>,
+    /// It was typed: the pencil gets the keyboard back.
+    named: bool,
     advanced_open: bool,
 }
 
@@ -70,6 +69,7 @@ impl DevicePage {
         self.changed.clear();
         self.failure = None;
         self.naming = None;
+        self.named = false;
     }
 }
 
@@ -328,7 +328,7 @@ impl AnalyzerApp {
                         (ACCENT, Dot::Live, tr("Connected over Wi-Fi").to_owned())
                     };
                     let typed = self.device.naming.as_ref().filter(|_| device.live());
-                    if typed.is_some_and(|name| is_full(name)) {
+                    if typed.is_some_and(|typing| is_full(&typing.name)) {
                         widgets::wrapped(ui, tr("It can't be longer than this."), muted);
                         return;
                     }
@@ -347,33 +347,46 @@ impl AnalyzerApp {
         let can = device.live() && device.settings.iter().any(|s| s.kind == DEVICE_NAME);
         // A name half typed waits while the iPad is gone for a moment.
         let naming = if can { self.device.naming.take() } else { None };
-        let Some(mut typed) = naming else {
+        let typed = naming.as_ref().map(|typing| typing.name.as_str());
+        let names: Vec<_> = typed.into_iter().chain([device.name.as_str()]).collect();
+        draw_names(ui.ctx(), &names);
+        let Some(mut typing) = naming else {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let room = ui.available_width() - 40.0;
                 ui.scope(|ui| {
                     ui.set_max_width(room);
-                    widgets::truncated(ui, &device.name, title);
+                    let name = &device.name;
+                    let label = widgets::truncated(ui, &i18n::bidi::visual_name(name), title);
+                    ui.ctx()
+                        .accesskit_node_builder(label.id, |node| node.set_value(name.as_str()));
                 });
-                if can && widgets::icon_button(ui, Icon::Pencil, tr("Rename")).clicked() {
-                    self.device.naming = Some(device.name.clone());
-                    self.device.naming_starts = true;
+                if can {
+                    let pencil = widgets::icon_button(ui, Icon::Pencil, tr("Rename"));
+                    if std::mem::take(&mut self.device.named) {
+                        pencil.request_focus();
+                    }
+                    if pencil.clicked() {
+                        self.device.naming = Some(widgets::Typing::new(device.name.clone()));
+                    }
                 }
             });
             return;
         };
-        let focus = std::mem::take(&mut self.device.naming_starts);
         let label = self
             .platform
             .says(tr("Name of this iPad"), tr("Name of this device"));
-        match widgets::name_field(ui, &mut typed, label, NAME_LENGTH, focus) {
+        let answer = widgets::name_field(ui, &mut typing, widgets::Named::As(label));
+        self.device.named = answer.is_some();
+        match answer {
             None => {
+                let typed = &mut typing.name;
                 typed.truncate(typed.floor_char_boundary(MAX_NAME_LEN));
-                self.device.naming = Some(typed);
+                self.device.naming = Some(typing);
             }
             Some(false) => {}
             Some(true) => {
-                let name = clean_name(&typed);
+                let name = name::clean(&typing.name, Some(MAX_NAME_LEN));
                 if name != device.name {
                     self.want(DEVICE_NAME, name.into_bytes());
                 }
@@ -385,7 +398,8 @@ impl AnalyzerApp {
 
     fn device_card(&mut self, ui: &mut Ui, device: &Device) {
         let platform = self.platform;
-        let named = [("device", device.name.as_str())];
+        let name = i18n::name_in_text(&device.name);
+        let named = [("device", name.as_str())];
         if let Some(failure) = &self.device.failure {
             let heading = match (failure.kind, failure.value.first()) {
                 (DEVICE_TOUCH, Some(&DEVICE_ON)) => tr("Touch was not turned on"),
@@ -769,7 +783,7 @@ fn not_connected(last_seen: Option<u64>) -> String {
 
 /// The name has as many letters as it can have, or as much of a message.
 fn is_full(name: &str) -> bool {
-    name.chars().count() >= NAME_LENGTH || name.len() + 4 > MAX_NAME_LEN
+    name.chars().count() >= name::MAX_CHARS || name.len() + 4 > MAX_NAME_LEN
 }
 
 /// What the chosen picture does, and what keeps the connected iPad from

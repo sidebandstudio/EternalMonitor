@@ -178,6 +178,8 @@ pub struct SharedControl {
     pub agents: Arc<crate::agents::Agents>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
+    /// What iPads call this computer.
+    pub computer: Arc<crate::computer_name::ComputerName>,
     /// The links of browsers viewing this PC (`transport::browser`).
     #[cfg(feature = "browser-viewer")]
     pub browsers: Arc<crate::transport::browser::BrowserLinks>,
@@ -353,6 +355,7 @@ impl SharedControl {
             device_settings: Default::default(),
             agents: Default::default(),
             cables: Default::default(),
+            computer: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),

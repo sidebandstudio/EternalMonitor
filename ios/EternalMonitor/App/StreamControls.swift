@@ -143,6 +143,7 @@ struct StreamControls: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage("tablet.scale") private var scale = 1.0
@@ -238,7 +239,7 @@ struct StreamControls: View {
 
             // The open panel has the switch itself.
             if !model.isOpen, let note = connection.note {
-                ChangeNotice(note: note, pc: connection.hostInfo?.hostName) { connection.takeBack() }
+                ChangeNotice(note: note, pc: connection.sessionComputer?.fullInText) { connection.takeBack() }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity)
             }
@@ -254,7 +255,7 @@ struct StreamControls: View {
             if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
         }
         .onChange(of: connection.note, initial: true) { _, note in
-            if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.hostInfo?.hostName)).post() }
+            if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.sessionComputer?.fullInText)).post() }
         }
         .onChange(of: model.takesInput, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
         .onDisappear { connection.noteCanBeSeen = false }
@@ -312,7 +313,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
-            pc: connection.hostInfo?.hostName,
+            pc: connection.sessionComputer,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

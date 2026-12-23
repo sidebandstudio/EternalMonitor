@@ -99,6 +99,13 @@ final class ConnectionManager: ObservableObject {
     /// What the connect screens say about the attempt, from what really
     /// happened: the PC's name, once this iPad knows it, and how far it got.
     @Published private(set) var attemptPCName: String?
+    /// The same computer as its owner knows it, for showing.
+    var attemptComputer: Computer? { attemptPCName.map(computers.computer) }
+    /// The computer that accepted the session.
+    var sessionComputer: Computer? { hostInfo.map { computers.computer(attemptPCName ?? $0.hostName) } }
+    /// The name of the PC that was tapped last or answered since, and its
+    /// address. Another one may be saved for that address.
+    private var knownBy: (address: String, name: String)?
     /// The PC was used or paired before, so it is worth waiting for.
     @Published private(set) var attemptPCKnown = false
     @Published private(set) var pcSeen = false
@@ -140,7 +147,7 @@ final class ConnectionManager: ObservableObject {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
-            | Hello2.featureScreenControls | Hello2.featureDeviceSettings
+            | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -152,6 +159,7 @@ final class ConnectionManager: ObservableObject {
     /// As long as a PC shows one QR code.
     private static let scanSeconds = 600.0
     private let pairingStore: PairingStore
+    private let computers: ComputerNames
     @Published private(set) var diagnostics: [DiagnosticEntry] = []
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
@@ -489,10 +497,11 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil) {
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil) {
         self.timing = timing
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
+        self.computers = computers ?? .shared
     }
 
     func refreshUSBAvailability() {
@@ -1192,8 +1201,10 @@ final class ConnectionManager: ObservableObject {
         guard state == .disconnected else { return }
         if !startingPCReturnTry { endPCReturn() }
         isReturning = startingReturn
-        attemptPCName = name ?? knownPCName(host: host, port: port)
         let address = PairingStore.address(host: host, port: port)
+        // One saved without a name is listed by its address.
+        if let name, name != host { knownBy = (address, name) }
+        attemptPCName = attemptName(host: host, port: port) ?? name
         if let token { scannedKey = (address, token, now()) }
         explicitPairingToken = unansweredScan(at: address)
         if found { foundAddresses.insert(address) }
@@ -1315,6 +1326,22 @@ final class ConnectionManager: ObservableObject {
         explicitPairingToken = mayAskForCode ? Data(count: 16) : token
     }
 
+    /// What the PC of an attempt at `host:port` is called: the one that was
+    /// tapped or answered there, else the one saved for the address.
+    private func attemptName(host: String, port: UInt16) -> String? {
+        let address = PairingStore.address(host: host, port: port)
+        return knownBy.flatMap { $0.address == address ? $0.name : nil } ?? knownPCName(host: host, port: port)
+    }
+
+    /// The PC of this attempt says what it is called, whatever is saved. One
+    /// that Bonjour lists with a number, as a second one of that name, stays
+    /// that one.
+    private func noteAnswer(from name: String, at address: String?) {
+        guard !name.isEmpty else { return }
+        if attemptPCName.map({ $0 != name && Computer.withoutNumber($0) == name }) != true { attemptPCName = name }
+        if let address, let attemptPCName { knownBy = (address, attemptPCName) }
+    }
+
     /// The name of the PC saved or paired at `host:port`.
     private func knownPCName(host: String, port: UInt16) -> String? {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1428,6 +1455,7 @@ final class ConnectionManager: ObservableObject {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
+        computers.forgetAll()
         do { try pairingStore.forgetAll() } catch { return false }
         return true
     }
@@ -1520,7 +1548,7 @@ final class ConnectionManager: ObservableObject {
             attemptPCProves = false
             return
         }
-        attemptPCName = move?.name ?? knownPCName(host: target.host, port: target.port) ?? attemptPCName
+        attemptPCName = move?.name ?? attemptName(host: target.host, port: target.port) ?? attemptPCName
         attemptPCKnown = move != nil || unansweredScan(at: PairingStore.address(host: target.host, port: target.port)) != nil
             || savedPairing(host: target.host, port: target.port) != nil
             || RecentConnectionStore.shared.entry(host: target.host, port: target.port) != nil
@@ -1855,7 +1883,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 self.sessionAcceptedAt = acceptedAt
                 if case .pcNotStreaming = self.lostPC?.reason { self.lostPC?.reason = nil }
-                if !info.hostName.isEmpty { self.attemptPCName = info.hostName }
+                self.noteAnswer(from: info.hostName, at: isUSB ? nil : pairingAddress)
                 self.noVideoFallback = !tablet && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
@@ -1946,6 +1974,7 @@ final class ConnectionManager: ObservableObject {
                     self.noteSilentPC()
                     return
                 }
+                self.noteAnswer(from: pc, at: isUSB ? nil : pairingAddress)
                 // Busy passes: the PC is streaming elsewhere, often to this
                 // iPad's own cable session that hasn't closed yet. An
                 // automatic cycle keeps retrying and shows it if it runs out.
@@ -2158,6 +2187,12 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.hearDeviceAsk(ask)
+            }
+        }
+        channel.onComputer = { [weak self] computer in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }), let host = self.hostInfo?.hostName else { return }
+                self.computers.heard(self.attemptPCName ?? host, name: computer.name, kind: Computer.Kind(computer.kind))
             }
         }
         channel.onStreamConfig = { [weak self, weak assembler] config in
@@ -3188,7 +3223,8 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0) {
+                 noPictures: Int = 0, signalLost: Bool = false) {
+        self.signalLost = signalLost
         attemptPCName = pc
         attemptPCKnown = pc != nil
         attemptPCProves = watching || lost != nil
@@ -3952,6 +3988,20 @@ extension RecentConnection {
         recents.filter { recent in
             recent.isUSB || !discovered.contains { $0.address == recent.host && $0.port == recent.port }
         }
+    }
+
+    /// When `host`, one of the PCs in `listed`, was last used, also by cable.
+    /// Its name says so: another PC may have had its address.
+    static func lastUsed(_ host: DiscoveredHost, in recents: [RecentConnection], listed: [DiscoveredHost]) -> Date? {
+        recents.first { recent in
+            // A cable entry has the PC's name as its host.
+            guard let name = recent.isUSB ? recent.host : recent.name else { return recent.host == host.address }
+            // Of two with one name, the one that is still where it was.
+            func isThere(_ pc: DiscoveredHost) -> Bool {
+                pc.address == recent.host && Computer.withoutNumber(pc.pcName) == Computer.withoutNumber(name)
+            }
+            return listed.contains(where: isThere) ? isThere(host) : host.pcName == name
+        }?.lastUsed
     }
 }
 

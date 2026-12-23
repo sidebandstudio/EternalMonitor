@@ -66,13 +66,13 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertEqual(take(&settings, Self.wish(9, .frameRate, 120), Self.wish(10, .drawingArea, 40)), [.frameRate, .drawingArea])
     }
 
+    /// By the rule for every name (`ComputerTests`).
     func testANameIsOneCleanLineThatFits() {
-        XCTAssertEqual(DeviceName.clean("  Sam's\u{0007} iPad\n"), "Sam's iPad")
+        XCTAssertEqual(DeviceName.clean("  Sam's\u{0007}iPad\n"), "Sam's iPad")
         XCTAssertEqual(DeviceName.clean("\u{200B} \u{200D}\u{202E}"), "", "nobody could see it")
-        XCTAssertEqual(DeviceName.clean("Desk\u{200B}"), "Desk")
-        let long = DeviceName.clean(String(repeating: "👩‍👩‍👧", count: 9))
+        let long = DeviceName.clean(String(repeating: "🖥", count: 40))
         XCTAssertLessThanOrEqual(long.utf8.count, Hello2.maxNameLength)
-        XCTAssertEqual(Set(long), ["👩‍👩‍👧"], "no half of a character")
+        XCTAssertTrue(long.hasSuffix("…"))
     }
 
     // MARK: - In a session

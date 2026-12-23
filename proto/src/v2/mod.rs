@@ -75,6 +75,9 @@ pub enum PacketType {
     /// Client → host: how those are now. Sent only to hosts with
     /// [`control::HOSTCAP_DEVICE_SETTINGS`].
     DeviceState = 0x23,
+    /// Host → client: what the computer is and what its owner calls it. Sent
+    /// only to clients with [`control::FEATURE_COMPUTER`].
+    Computer = 0x25,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -107,6 +110,7 @@ impl PacketType {
             0x21 => Self::Call,
             0x22 => Self::DeviceAsk,
             0x23 => Self::DeviceState,
+            0x25 => Self::Computer,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,

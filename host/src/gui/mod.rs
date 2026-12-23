@@ -45,6 +45,7 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+mod name_box;
 mod notices;
 mod page_agents;
 mod page_device;
@@ -896,6 +897,7 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            computer_name: self.control.shared.computer.chosen(),
             mac_second_screen: on_disk.mac_second_screen,
             mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
@@ -1262,6 +1264,7 @@ impl AnalyzerApp {
             language = language.code(),
             "Window language changed"
         );
+        self.control.shared.computer.suggest(language);
         self.pending_language = Some(language);
         ctx.request_repaint();
     }

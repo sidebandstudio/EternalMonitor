@@ -698,23 +698,39 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A name to type, with Save and Cancel. `true` once it is to be saved, by
-/// Enter too, and `false` once it isn't. `label` is its accessible name.
-pub fn name_field(
-    ui: &mut Ui,
-    name: &mut String,
-    label: &str,
-    longest: usize,
-    focus: bool,
-) -> Option<bool> {
+/// A name while it is typed in a [`name_field`].
+pub struct Typing {
+    pub name: String,
+    /// It has had the keyboard since it opened.
+    began: bool,
+}
+
+impl Typing {
+    pub fn new(name: String) -> Self {
+        Self { name, began: false }
+    }
+}
+
+/// What a screen reader calls a [`name_field`].
+pub enum Named<'a> {
+    /// This text, which is on the screen.
+    By(egui::Id),
+    As(&'a str),
+}
+
+/// A name to type, with Cancel and Save. `true` once it is to be saved, by
+/// Enter too, and `false` once it isn't. It has the keyboard when it opens,
+/// with everything selected: the first key replaces the name. What opened it
+/// gets the keyboard back from the caller.
+pub fn name_field(ui: &mut Ui, typing: &mut Typing, named: Named<'_>) -> Option<bool> {
     let mut done = None;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.0;
-        let (save, cancel) = (tr("Save"), tr("Cancel"));
-        let buttons = button_width(ui, None, save) + button_width(ui, None, cancel) + 14.0;
-        let width = (ui.available_width() - buttons - 26.0).clamp(120.0, 260.0);
-        let id = ui.id().with("name-field");
-        let edge = if ui.memory(|memory| memory.has_focus(id)) {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (cancel, save) = (tr("Cancel"), tr("Save"));
+        let buttons = button_width(ui, None, cancel) + button_width(ui, None, save);
+        let width = (ui.available_width() - buttons - 36.0).clamp(120.0, 260.0);
+        let id = ui.id().with("field");
+        let edge = if !typing.began || ui.memory(|memory| memory.has_focus(id)) {
             ACCENT
         } else {
             BORDER_STRONG
@@ -726,29 +742,39 @@ pub fn name_field(
             .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(name)
+                    egui::TextEdit::singleline(&mut typing.name)
                         .id(id)
                         .frame(Frame::NONE)
-                        .char_limit(longest)
-                        .font(FontId::new(BODY, FontFamily::Proportional))
+                        .char_limit(eternal_wire::name::MAX_CHARS)
+                        .font(FontId::new(BODY, medium()))
                         .desired_width(width),
                 )
             })
             .inner;
-        field
-            .ctx
-            .accesskit_node_builder(field.id, |node| node.set_label(label));
-        if focus {
+        let field = match named {
+            Named::By(text) => field.labelled_by(text),
+            Named::As(name) => {
+                ui.ctx()
+                    .accesskit_node_builder(field.id, |node| node.set_label(name));
+                field
+            }
+        };
+        if !std::mem::replace(&mut typing.began, true) {
             field.request_focus();
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let [start, end] = [0, typing.name.chars().count()].map(egui::text::CCursor::new);
+            let all = egui::text::CCursorRange::two(start, end);
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), id);
         }
-        if field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if button(ui, Tone::Ghost, None, cancel).clicked() {
+            done = Some(false);
+        }
+        if button(ui, Tone::Primary, None, save).clicked() || entered {
             done = Some(true);
         }
-        if button(ui, Tone::Primary, None, save).clicked() {
-            done = Some(true);
-        }
-        let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
-        if button(ui, Tone::Ghost, None, cancel).clicked() || escaped {
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             done = Some(false);
         }
     });

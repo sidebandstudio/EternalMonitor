@@ -102,13 +102,39 @@ sustained clean reports step up, and the GUI slider caps the ladder.
 ### mDNS/DNS-SD, best effort, manual IP as the guaranteed path
 
 The host advertises `_eternaldisplay._udp` (TXT: `version`, `proto=2`,
-`platform`), re-upserting every 60 s. The v0.1.x refresh unregistered
+`platform`, `name`), re-upserting every 60 s. The v0.1.x refresh unregistered
 first, which created a periodic discovery hole. Exit sends goodbye packets.
 On a Mac, macOS announces the service (`dns_sd.h`) and the app has no
 responder: a second one that answers for the Mac's own name makes macOS rename
 the Mac. Devices read the name from System Settings, not the host name.
 Multicast-filtering networks still exist, so manual IP and the QR code stay
 first-class.
+
+### A computer has two names
+
+The network name finds it: it is in the Bonjour service name and in the
+HELLO_ACK, and iPads keep pairings and saved addresses under it. The other
+name is the one its owner gave it, only for showing. It is the TXT entry
+`name`, and a COMPUTER message at the start of a session and with each
+heartbeat to a device with `FEATURE_COMPUTER`, for a cable and for a rename
+in between. So a rename breaks nothing, and older apps go on with the network
+name. Both sides cut the shown name to 40 characters, take out line breaks and
+direction marks, and refuse one without a visible character. That rule is
+`eternal_wire::name`, and `proto/testdata/names.txt` holds the device to it. A
+device's own name, changed on its page in the window, follows it too, and has 64
+bytes at most: HELLO2 has no room for more. The device remembers the computer's
+name with its kind, also from `platform`, for when the computer isn't there; its
+list shows what each service announces. One that says neither is shown as
+before. Two of the same name and kind have the network name beside them
+everywhere.
+
+Until its owner changes it, a Windows PC is called after its account's first
+name ("Sam's PC", or "Sam's laptop" with a battery), and a Mac as in System
+Settings. An account that may be nobody's, or whose first name can't be told
+from the family name, leaves the network name. The name is announced without
+asking; the box to change it says who sees it. On a Mac the rename changes
+the TXT record of the service macOS announces (`bonjour.rs`), never the
+service itself.
 
 ## Virtual display
 

@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 61,
+            Self.vectors.count, 62,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -665,6 +665,27 @@ final class WireProtocolGoldenTests: XCTestCase {
         var long = try vector("device_ask")
         long[27] = 65
         XCTAssertNil(Wire.parseControl(long))
+    }
+
+    /// The name a computer's owner gave it, and what it is.
+    func testComputerVector() throws {
+        let data = try vector("computer")
+        let (header, message) = try XCTUnwrap(Wire.parseControl(data))
+        XCTAssertEqual(message, .computer(WireComputer(kind: WireComputer.windows, name: "Main PC \u{1F5A5}\u{FE0F}")))
+        XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data)
+        XCTAssertEqual(Hello2.featureComputer, 1 << 14)
+        // Cut between two letters where it is written, refused when read.
+        let long = Wire.encodeControl(sessionId: 1, msgSeq: 1, message: .computer(.init(kind: 1, name: String(repeating: "كم", count: 90))))
+        guard case .computer(let cut)? = Wire.parseControl(long)?.message else { return XCTFail("not read") }
+        XCTAssertEqual(cut.name.utf8.count, WireComputer.maxNameLength)
+        var tooLong = long
+        tooLong[17] = 161
+        tooLong.append(0x61)
+        tooLong[4] += 1
+        XCTAssertNil(Wire.parseControl(tooLong))
+        var broken = data
+        broken[18] = 0xFF
+        XCTAssertNil(Wire.parseControl(broken), "not text")
     }
 
     func testKeyframeRequestVector() throws {

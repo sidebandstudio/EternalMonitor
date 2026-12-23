@@ -179,7 +179,7 @@ pub fn from_system_tag(tag: &str) -> Lang {
 }
 
 #[cfg(windows)]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 
@@ -203,14 +203,14 @@ fn system_tag() -> Option<String> {
 /// The first of the languages chosen in System Settings, as an app without
 /// its own list gets it.
 #[cfg(target_os = "macos")]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     objc2_foundation::NSLocale::preferredLanguages()
         .firstObject()
         .map(|tag| tag.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     None
 }
 
@@ -357,6 +357,30 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     };
     remember(&shown, &english, &text);
     shown
+}
+
+/// `name`, which may be in Arabic, for a value of [`trf`]. In an Arabic
+/// window that puts it in order itself.
+pub fn name_in_text(name: &str) -> String {
+    if is_rtl() {
+        name.to_string()
+    } else {
+        bidi::visual_name(name)
+    }
+}
+
+/// `key` with its placeholders filled in, in `lang` and in reading order, for
+/// text that this window doesn't draw.
+pub fn text_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let mut text = match lang {
+        Lang::En => key,
+        lang => table(lang).logical.get(key).copied().unwrap_or(key),
+    }
+    .to_string();
+    for (name, value) in args {
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    text
 }
 
 /// Sentences that [`tr`] and [`trf`] gave, one after the other. In Arabic they

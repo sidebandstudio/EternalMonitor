@@ -8,11 +8,18 @@ final class ConnectScreenTests: UITestCase {
     private let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>",
                              "-feedbackLongSessions", "0"]
 
-    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false) -> XCUIApplication {
+    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false, given: String? = nil, twin: Bool = false,
+                        card: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = (cable ? arguments.map { $0 == "NO" ? "YES" : $0 } : arguments) + more
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        app.launchEnvironment["EM_UI_CARD"] = card
+        if let given {
+            app.launchEnvironment["EM_UI_GIVEN_NAME"] = given
+            app.launchEnvironment["EM_UI_PLATFORM"] = "macos"
+            if twin { app.launchEnvironment["EM_UI_TWIN"] = "1" }
+        }
         launchCleanly(app)
         return app
     }
@@ -59,7 +66,7 @@ final class ConnectScreenTests: UITestCase {
         }
     }
 
-    /// One PC is one large button; several are one each. "My PC isn't here"
+    /// One PC is one large button; several are one each. "It isn't here"
     /// opens the other ways, and Back returns.
     func testThePCsAreTheButtons() {
         var app = launch("found")
@@ -76,6 +83,85 @@ final class ConnectScreenTests: UITestCase {
         app = launch("two")
         XCTAssertTrue(app.buttons["connect.pc"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertEqual(app.buttons.matching(identifier: "connect.pc").count, 2)
+    }
+
+    /// Every screen about a computer says which one, by the name its owner
+    /// gave it and by what it is.
+    func testEachScreenSaysWhichComputer() {
+        var app = launch("names")
+        let pcs = app.buttons.matching(identifier: "connect.pc")
+        XCTAssertTrue(pcs.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(), ["Main PC. Windows PC", "Sam's MacBook Pro. Mac"])
+        app = launch("names-alike")
+        XCTAssertTrue(pcs.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(),
+                       ["Sam's PC. Windows PC, DESKTOP-7Q2, used today", "Sam's PC. Windows PC, DESKTOP-K41, new here"])
+        for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
+                              ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
+                              ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
+            app = launch(mode, given: "Main Mac")
+            XCTAssertTrue(app.staticTexts[title ?? "Main Mac"].waitForExistence(timeout: 12), mode)
+            XCTAssertTrue(app.staticTexts["Mac"].exists, mode)
+        }
+        app = launch("stopped-on-pc", given: "Main Mac")
+        let other = app.buttons["connect.other"]
+        XCTAssertTrue(other.waitForExistence(timeout: 12), "the other computer is there to use")
+        XCTAssertEqual(other.label, "Connect to Sam's MacBook Pro")
+    }
+
+    /// With two computers of one name and kind, the network name says which
+    /// one a screen is about, wherever it names one.
+    func testTwoOfOneNameAreToldApartEverywhere() {
+        for mode in ["returning", "connecting", "checking", "silent", "stopped-on-pc", "pairing", "reconnecting"] {
+            let app = launch(mode, given: "Sam's Mac", twin: true)
+            XCTAssertTrue(app.staticTexts["Mac, STUDIO-PC"].waitForExistence(timeout: 12), mode)
+            guard mode == "stopped-on-pc" else { continue }
+            let other = app.buttons["connect.other"]
+            XCTAssertTrue(other.waitForExistence(timeout: 12))
+            capture("twin-\(mode)", app)
+            XCTAssertEqual(other.label, "Connect to Sam's Mac (DESKTOP-K41)")
+        }
+    }
+
+    /// While a picture is held, the way to another computer is one tap away.
+    func testReconnectingLetsAnotherComputerBeUsed() {
+        let app = launch("reconnecting", given: "Main Mac")
+        XCTAssertTrue(app.staticTexts["Reconnecting to Main Mac"].waitForExistence(timeout: 12))
+        capture("which-reconnecting", app)
+        useAnother(app)
+    }
+
+    /// One tap is enough once the card takes touches.
+    private func useAnother(_ app: XCUIApplication) {
+        let pc = app.buttons["connect.pc"], button = app.buttons["display.useAnother"]
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        Thread.sleep(forTimeInterval: 1)
+        button.tap()
+        XCTAssertTrue(pc.waitForExistence(timeout: 12))
+    }
+
+    /// The card can come up under a finger or a Pencil that is drawing.
+    func testAStrokeNeverUsesAnotherComputer() {
+        // The other computer is there, so its button leads to the list.
+        var app = launch("reconnecting", given: "Main Mac")
+        let button = app.buttons["display.useAnother"], card = app.staticTexts["display.reconnecting"]
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        let spot = button.frame
+        // One that was already going when it came, and ends on the button once
+        // that takes taps.
+        app = launch("reconnecting-touched", given: "Main Mac")
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 12))
+        XCTAssertFalse(card.exists)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).press(forDuration: 2)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2), "the stroke pressed the button")
+        useAnother(app)
+        // And one that begins while the card has just come.
+        app = launch("reconnecting", given: "Main Mac", card: "untouchable")
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        for _ in 0..<2 { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2))
+        XCTAssertTrue(card.exists)
     }
 
     /// A PC used before is offered though the search doesn't list it.
@@ -232,6 +318,8 @@ final class ConnectScreenTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "old-pc"
+        // No PC saved by an earlier test, which would be offered instead.
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         let card = app.descendants(matching: .any)["connect.oldPC"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), app.debugDescription)

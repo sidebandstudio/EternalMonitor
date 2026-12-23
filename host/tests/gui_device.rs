@@ -437,8 +437,8 @@ fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
     press(&mut app, "Rename");
     let field = app.get_by_role_and_label(Role::TextInput, "Name of this iPad");
     assert!(field.accesskit_node().is_focused());
-    app.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
-    app.event(egui::Event::Text("  Studio iPad ".into()));
+    // The first key replaces what was there.
+    app.event(egui::Event::Text("  Studio  iPad ".into()));
     snapshot(&mut app, "device-rename");
     app.key_press(Key::Enter);
     app.run_steps(4);
@@ -446,13 +446,26 @@ fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
     assert_eq!(ipad.answer(), [(DEVICE_NAME, b"Studio iPad".to_vec())]);
     app.run_steps(2);
     assert!(shows(&app, "Studio iPad"));
+    let pencil = |app: &Harness<'_, AnalyzerApp>| {
+        let pencil = app.get_by_role_and_label(Role::Button, "Rename");
+        pencil.accesskit_node().is_focused()
+    };
+    assert!(pencil(&app), "it has the keyboard again");
 
     press(&mut app, "Rename");
     app.event(egui::Event::Text("x".into()));
     app.key_press(Key::Escape);
     app.run_steps(4);
     assert!(shows(&app, "Studio iPad"));
+    assert!(pencil(&app));
     assert!(ipad.answer().is_empty());
+
+    // A screen reader puts a name in Arabic in order itself.
+    let arabic = "\u{645}\u{643}\u{62a}\u{628} 2";
+    ipad.set(DEVICE_NAME, arabic.into());
+    ipad.say();
+    app.run_steps(4);
+    assert!(shows(&app, arabic));
     results.extend_harness(&mut app);
 }
 

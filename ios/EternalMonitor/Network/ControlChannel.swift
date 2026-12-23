@@ -42,6 +42,9 @@ final class ControlChannel {
     var onScreenState: ((ScreenState, UInt32) -> Void)?
     /// The PC wants some of this device's settings changed.
     var onDeviceAsk: ((DeviceAsk) -> Void)?
+    /// What the computer is called, when the session starts and with every
+    /// heartbeat.
+    var onComputer: ((WireComputer) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -270,6 +273,9 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapDeviceSettings != 0 else { return }
             onDeviceAsk?(ask)
+        case .computer(let computer):
+            guard header.sessionId == sessionId, sessionId != 0 else { return }
+            onComputer?(computer)
         default:
             break
         }

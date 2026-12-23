@@ -826,6 +826,17 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     ] {
         vectors.push((name, encode_control(0, 57, &ControlMessage::Call(wish))));
     }
+    vectors.push((
+        "computer",
+        encode_control(
+            0x1234_5678,
+            59,
+            &ControlMessage::Computer(Computer {
+                kind: COMPUTER_WINDOWS,
+                name: "Main PC \u{1F5A5}\u{FE0F}".to_string(),
+            }),
+        ),
+    ));
     vectors
 }
 
@@ -972,6 +983,7 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::Call as u8, 0x21);
     assert_eq!(PacketType::DeviceAsk as u8, 0x22);
     assert_eq!(PacketType::DeviceState as u8, 0x23);
+    assert_eq!(PacketType::Computer as u8, 0x25);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
     assert_eq!(PacketType::Identity as u8, 0x1B);

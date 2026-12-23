@@ -711,6 +711,7 @@ pub async fn start_sender(
                 let actions = shared.session.lock().tick(&config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
                 send_screen_state(&links, &shared).await;
+                send_computer(&links, &shared).await;
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
@@ -1385,6 +1386,7 @@ async fn act(
         state.retransmit_ring.clear();
         state.fault.clear();
     }
+    let started = actions.new_target.is_some();
     if let Some(target) = actions.new_target {
         abr_session_started(&mut state.abr, target.link);
     }
@@ -1430,6 +1432,9 @@ async fn act(
     hear_device(shared, actions.device_state.take());
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
+        if started {
+            send_computer(links, shared).await;
+        }
         return;
     }
     if actions.force_idr || actions.new_target.is_some() {
@@ -1488,6 +1493,9 @@ async fn act(
         apply_bitrate(decision, links, shared, config).await;
     }
     execute_actions(actions, links, shared, supervisor).await;
+    if started {
+        send_computer(links, shared).await;
+    }
     send_pointer(&mut state.pointer, links, shared).await;
 }
 
@@ -1542,6 +1550,19 @@ async fn ask_device(links: &TransportLinks, shared: &SharedControl) {
         return;
     };
     let message = ControlMessage::DeviceAsk(ask);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Tells a client that shows it what this computer is called and what kind it
+/// is. The next heartbeat repeats it, with a new name too.
+async fn send_computer(links: &TransportLinks, shared: &SharedControl) {
+    if !shared.session.lock().shows_computer() {
+        return;
+    }
+    let message = ControlMessage::Computer(shared.computer.told());
     let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
@@ -2385,6 +2406,84 @@ mod tests {
             }
         }
         assert_eq!(changes, [12_000_000]);
+    }
+
+    /// A 0.4 iPad hears the PC's name as soon as it connects, and a new name
+    /// while it is. An older one hears only what it knows.
+    #[tokio::test]
+    // The slot only keeps other tests out; nothing on this test's runtime
+    // takes it.
+    #[allow(clippy::await_holding_lock)]
+    async fn a_connected_ipad_hears_what_the_pc_is_called() {
+        use eternal_wire::v2::control::{parse_control, FEATURE_COMPUTER};
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        for features in [FEATURE_COMPUTER, 0] {
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
+            shared.pairing.lock().required = false;
+            shared.computer.choose("Main PC");
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: false,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            let links = TransportLinks::new(socket, &shared);
+            let (tx, _supervisor_rx) = std_mpsc::channel();
+            let supervisor = StreamSupervisor { tx, generation: 1 };
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let ipad = PeerId::udp(client.local_addr().unwrap());
+            let hello = ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: 1,
+                listen_port: 9,
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: features,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "name test".into(),
+                device_id: 0,
+                preferred_fps: 0,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            });
+            let actions = shared
+                .session
+                .lock()
+                .handle_control(ipad, 0, hello, &config, now());
+            let mut state = loop_state();
+            act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            shared.computer.choose("Brother's PC");
+            send_computer(&links, &shared).await;
+            // The last thing sent, to know that nothing else comes.
+            links.send_to(b"end", ipad).await.unwrap();
+            let mut heard = Vec::new();
+            let mut buffer = [0u8; 2048];
+            loop {
+                let received = client.recv_from(&mut buffer);
+                let (len, _) = tokio::time::timeout(Duration::from_secs(5), received)
+                    .await
+                    .expect("the host answers")
+                    .unwrap();
+                if &buffer[..len] == b"end" {
+                    break;
+                }
+                match parse_control(&buffer[..len]) {
+                    Ok((_, ControlMessage::HelloAck(_))) => heard.push("answer".to_string()),
+                    Ok((_, ControlMessage::Computer(computer))) => heard.push(computer.name),
+                    _ => {}
+                }
+            }
+            if features == 0 {
+                assert_eq!(heard, ["answer"]);
+            } else {
+                assert_eq!(heard, ["answer", "Main PC", "Brother's PC"]);
+            }
+        }
     }
 
     /// Review r2: the USB tunnel's control queue takes 64 datagrams and

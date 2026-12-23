@@ -116,19 +116,9 @@ enum DeviceName {
         return own.isEmpty ? system : own
     }
 
-    /// One line without control characters, no longer than fits a message. It
-    /// neither starts nor ends with what can't be seen (`clean_name` on the PC).
+    /// The rule for every name somebody types, and no longer than fits a
+    /// message.
     static func clean(_ name: String) -> String {
-        var line = String(String.UnicodeScalarView(name.unicodeScalars.filter { $0.properties.generalCategory != .control }))
-            .trimmingCharacters(in: unseen)
-        while line.utf8.count > Hello2.maxNameLength { line.removeLast() }
-        return line.trimmingCharacters(in: unseen)
+        Computer.clean(name, maxBytes: Hello2.maxNameLength) ?? ""
     }
-
-    /// Spaces, and what only joins or directs the letters beside it.
-    private static let unseen = CharacterSet.whitespacesAndNewlines
-        .union(CharacterSet(charactersIn: "\u{AD}\u{FEFF}"))
-        .union(CharacterSet(charactersIn: "\u{200B}"..."\u{200F}"))
-        .union(CharacterSet(charactersIn: "\u{202A}"..."\u{202E}"))
-        .union(CharacterSet(charactersIn: "\u{2060}"..."\u{206F}"))
 }
