@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use eternal_host::capture::second_screen::{self, fake::FakeDisplay};
-use eternal_host::control::{CaptureTarget, VddStatus};
+use eternal_host::control::{CaptureTarget, SharedControl, VddStatus};
 use eternal_host::network::ListenOn;
 use eternal_host::supervisor::CURRENT_GENERATION;
 
@@ -38,8 +38,7 @@ pub(super) struct Host {
 
 impl Host {
     pub(super) fn start(display: &FakeDisplay, memory: &Path, wall: SystemTime) -> Self {
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+        let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
         shared.pairing.lock().required = false;
         // No such network, so only this machine reaches it.
         *shared.listen_on.lock() = ListenOn::Adapter("only this machine".into());

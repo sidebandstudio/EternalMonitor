@@ -5,7 +5,6 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eternal_host::control::SharedControl;
 use eternal_host::transport::link::{read_datagram, read_preamble, write_datagram, PeerId};
 use eternal_host::transport::session::{ConfigSource, StageFailure, StreamStop};
 use eternal_host::transport::{self};
@@ -14,6 +13,10 @@ use eternal_wire::v2::control::{
     CAP_DECODE_H264, MODE_TABLET, SCREEN_MODE,
 };
 use tokio::sync::mpsc;
+
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 /// The tests share ETERNAL_USB_DIRECT; run them one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -61,14 +64,6 @@ fn hello() -> ControlMessage {
 
 fn is_bye(bytes: &[u8], reason: ByeReason) -> bool {
     matches!(parse_control(bytes), Ok((_, ControlMessage::Bye(said))) if said == reason)
-}
-
-/// The transport binds every address, so the port must be free on all.
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
 }
 
 /// How the stream ends.
@@ -129,8 +124,7 @@ fn udp_heard(end: End, stop: Stop) -> Vec<Vec<u8>> {
         .unwrap();
     runtime.block_on(async {
         let ipad = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         shared.running.store(true, Ordering::SeqCst);
         let peer = PeerId::udp(ipad.local_addr().unwrap());
@@ -263,8 +257,7 @@ fn a_stop_during_startup_still_says_goodbye() {
         .unwrap();
     let goodbyes = runtime.block_on(async {
         let ipad = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         // The new generation's `running`, re-armed before its threads start.
         shared.running.store(true, Ordering::SeqCst);
@@ -365,8 +358,7 @@ fn usb_goodbye(end: End, reason: ByeReason) {
             "ETERNAL_USB_DIRECT",
             listener.local_addr().unwrap().to_string(),
         );
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         shared.running.store(true, Ordering::SeqCst);
         let (_nal_tx, nal_rx) = mpsc::channel(4);
