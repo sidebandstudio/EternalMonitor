@@ -643,16 +643,17 @@ impl AnalyzerApp {
         }
         widgets::rule(ui);
 
-        let (code, required, paused, older) = {
+        let (code, needed, paused, older) = {
             let pairing = self.control.shared.pairing.lock();
             (
                 format!("{:06}", pairing.code()),
-                pairing.required,
+                // A private connection starts with it, whatever that switch says.
+                pairing.required || pairing.is_private(),
                 pairing.code_pairing_paused(Instant::now()),
                 pairing.older_paused(Instant::now()),
             )
         };
-        let text = match (required, paused) {
+        let text = match (needed, paused) {
             (false, _) => platform
                 .says(
                     tr("Not needed. Ask new iPads for a code is off."),
@@ -672,18 +673,18 @@ impl AnalyzerApp {
         let open = {
             let now = Instant::now();
             let mut pairing = self.control.shared.pairing.lock();
-            if required && paused.is_none() && widgets::in_front(ui) {
+            if needed && paused.is_none() && widgets::in_front(ui) {
                 pairing.code_is_shown(now);
             }
             pairing.code_counts(now)
         };
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
-            if required && paused.is_some() {
+            if needed && paused.is_some() {
                 resume =
                     widgets::button(ui, Tone::Secondary, None, tr("Show a new code")).clicked();
-            } else if required && !open {
+            } else if needed && !open {
                 show = widgets::button(ui, Tone::Secondary, None, tr("Show the code")).clicked();
-            } else if required {
+            } else if needed {
                 rotate = widgets::icon_button(ui, Icon::Refresh, tr("New code")).clicked();
                 ui.label(mono(format!("{} {}", &code[..3], &code[3..]), 16.0));
             }

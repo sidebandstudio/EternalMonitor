@@ -720,6 +720,9 @@ pub trait ConfigSource {
 /// How long a device turned away without the pairing code counts as waiting
 /// for its user to type it.
 const ASKING_FOR: Duration = Duration::from_secs(180);
+/// How long the question for the code stays up once the PC has v3, however
+/// often a device asks meanwhile. Nobody answered it then, which is a no.
+const QUESTION_FOR: Duration = Duration::from_secs(120);
 /// Longest device name shown before the device has paired, in characters.
 const ASKING_NAME: usize = 40;
 
@@ -728,6 +731,8 @@ struct Asking {
     name: String,
     device: u64,
     at: Instant,
+    /// Since when the window asks.
+    since: Instant,
 }
 
 /// Whether the app that sent `hello` can connect the private way.
@@ -1215,11 +1220,15 @@ impl Session {
 
     /// The name of the device whose user has the pairing code to type now:
     /// it was turned away without it in the last [`ASKING_FOR`], and hasn't
-    /// connected since. Empty for one that says none.
+    /// connected since. Empty for one that says none. Once the PC has v3 it
+    /// is over after [`QUESTION_FOR`].
     pub fn asking_for_code(&self, now: Instant) -> Option<&str> {
+        let is_v2 = self.connections == Connections::V2;
+        let since = |at| now.saturating_duration_since(at);
         self.asking
             .as_ref()
-            .filter(|asking| now.saturating_duration_since(asking.at) < ASKING_FOR)
+            .filter(|asking| since(asking.at) < ASKING_FOR)
+            .filter(|asking| is_v2 || since(asking.since) < QUESTION_FOR)
             .map(|asking| asking.name.as_str())
     }
 
@@ -1235,14 +1244,19 @@ impl Session {
     /// Once the PC has v3 it doesn't do so at will
     /// ([`Questions`](crate::pairing::Questions)).
     fn ask_for_code(&mut self, name: String, device: u64, now: Instant) {
-        if self.connections == Connections::V2
-            || self.asking_for_code(now).is_some()
-            || self.questions.allow(now)
-        {
+        let is_v2 = self.connections == Connections::V2;
+        let is_open = self.asking_for_code(now).is_some();
+        let asked_since = self.asking.as_ref().map(|asking| asking.since);
+        if let Some(since) = asked_since.filter(|_| !is_open && !is_v2) {
+            self.asking = None;
+            self.questions.refused(since + QUESTION_FOR);
+        }
+        if is_v2 || is_open || self.questions.allow(now) {
             self.asking = Some(Asking {
                 name,
                 device,
                 at: now,
+                since: asked_since.filter(|_| is_open).unwrap_or(now),
             });
         }
     }
