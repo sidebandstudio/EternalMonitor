@@ -65,7 +65,8 @@ for y in Int(rect.minY)..<Int(rect.maxY) {
         luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b
         if max(r, max(g, b)) < 16 { black += 1 }
         if r > 200 && g > 80 && g < 170 && b < 90 { amber += 1 }
-        if r > 190 && g > 220 && b < 140 { lime += 1 }
+        // Also behind a question of iOS 17, which takes a fifth of its light.
+        if r > 150 && g > 180 && g > r && b < 140 { lime += 1 }
         if r > 200 && g >= 170 && g < 210 && b < 90 { yellow += 1 }
         count += 1
     }
