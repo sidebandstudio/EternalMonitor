@@ -17,6 +17,7 @@
 //! Evolution rule: bodies are append-only. Decoders MUST ignore trailing bytes
 //! they do not understand, so fields can be appended without a version bump.
 
+use super::talk::{Talk, TalkPiece};
 use super::{CommonPrefix, PacketType, WireError};
 
 /// Size of the control header (common prefix included).
@@ -67,6 +68,13 @@ pub const FEATURE_LIVE_HOST_CAPS: u16 = 1 << 9;
 /// Fill with a [`ScreenAsk`], and shows the [`ScreenState`] it gets back. It
 /// also answers a call over its cable with a [`CallWish`].
 pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
+/// The device can show buttons that act on the computer, and talks about
+/// them in [`Talk`]. Bit 11 is taken by another change in review.
+pub const FEATURE_DECK: u16 = 1 << 12;
+/// The device shows only its buttons in this session, no picture: the host
+/// sends it none and adds no second screen for it. Only with
+/// [`FEATURE_DECK`].
+pub const FEATURE_ONLY_DECK: u16 = 1 << 13;
 /// The device shows what the computer is called and whether it is a Windows
 /// PC or a Mac, from a [`Computer`]. Without it, it knows the network name in
 /// [`HelloAck::host_name`] only.
@@ -108,6 +116,10 @@ pub const HOSTCAP_MAC: u16 = 1 << 10;
 /// The host takes a [`ScreenAsk`] and sends a [`ScreenState`]. Set only for a
 /// device with [`FEATURE_SCREEN_CONTROLS`].
 pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
+/// The host has buttons for the device and takes its presses. Set only for a
+/// paired device with [`FEATURE_DECK`]. Bits 12 and 13 are taken by other
+/// changes in review.
+pub const HOSTCAP_DECK: u16 = 1 << 14;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -818,6 +830,10 @@ impl CallWish {
     }
 }
 
+/// Flags of a [`Talk`] body: a piece follows, and it is its message's last.
+const TALK_PIECE: u8 = 1 << 0;
+const TALK_LAST: u8 = 1 << 1;
+
 /// One parsed control message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlMessage {
@@ -839,6 +855,7 @@ pub enum ControlMessage {
     ScreenAsk(ScreenAsk),
     ScreenState(ScreenState),
     Call(CallWish),
+    Talk(Talk),
     Computer(Computer),
 }
 
@@ -863,6 +880,7 @@ impl ControlMessage {
             Self::ScreenAsk(_) => PacketType::ScreenAsk,
             Self::ScreenState(_) => PacketType::ScreenState,
             Self::Call(_) => PacketType::Call,
+            Self::Talk(_) => PacketType::Talk,
             Self::Computer(_) => PacketType::Computer,
         }
     }
@@ -1067,6 +1085,17 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             ]);
         }
         ControlMessage::Call(wish) => body.push(*wish as u8),
+        ControlMessage::Talk(talk) => {
+            body.extend_from_slice(&talk.got.to_le_bytes());
+            match &talk.piece {
+                Some(piece) => {
+                    body.push(TALK_PIECE | if piece.last { TALK_LAST } else { 0 });
+                    body.extend_from_slice(&piece.number.to_le_bytes());
+                    body.extend_from_slice(&piece.data);
+                }
+                None => body.push(0),
+            }
+        }
         ControlMessage::Computer(computer) => {
             let name = truncated(&computer.name, MAX_COMPUTER_NAME_LEN);
             body.extend_from_slice(&[computer.kind, name.len() as u8]);
@@ -1405,6 +1434,21 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Call => ControlMessage::Call(
             CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
         ),
+        PacketType::Talk => {
+            let got = r.u32()?;
+            let flags = r.u8()?;
+            let piece = if flags & TALK_PIECE != 0 {
+                let number = r.u32()?;
+                Some(TalkPiece {
+                    number,
+                    last: flags & TALK_LAST != 0,
+                    data: r.take(r.remaining())?.to_vec(),
+                })
+            } else {
+                None
+            };
+            ControlMessage::Talk(Talk { got, piece })
+        }
         PacketType::Computer => ControlMessage::Computer(Computer {
             kind: r.u8()?,
             name: r.name(MAX_COMPUTER_NAME_LEN)?,

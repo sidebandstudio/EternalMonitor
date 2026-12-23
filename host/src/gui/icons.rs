@@ -35,6 +35,66 @@ pub enum Icon {
     Forward,
     Fit,
     Pencil,
+    Plus,
+    Grid,
+    Microphone,
+    Muted,
+    Music,
+    Next,
+    Previous,
+    Keys,
+    Folder,
+    Globe,
+    Paste,
+    Save,
+    Search,
+    Camera,
+    Record,
+    Live,
+    Scene,
+    Chat,
+    Game,
+    Star,
+    Heart,
+    Lightning,
+}
+
+impl Icon {
+    /// The window's drawing for one of [`crate::deck::source::SYMBOLS`].
+    pub fn of_button(symbol: &str) -> Self {
+        match symbol {
+            "volume" => Self::Speaker,
+            "muted" => Self::Muted,
+            "microphone" => Self::Microphone,
+            "music" => Self::Music,
+            "play" => Self::Play,
+            "next" => Self::Next,
+            "back" => Self::Previous,
+            "keys" => Self::Keys,
+            "folder" => Self::Folder,
+            "web" => Self::Globe,
+            "copy" => Self::Copy,
+            "paste" => Self::Paste,
+            "undo" => Self::Undo,
+            "save" => Self::Save,
+            "search" => Self::Search,
+            "add" => Self::Plus,
+            "close" => Self::Cross,
+            "reload" => Self::Refresh,
+            "full_screen" => Self::Fit,
+            "camera" => Self::Camera,
+            "record" => Self::Record,
+            "live" => Self::Live,
+            "scene" => Self::Scene,
+            "chat" => Self::Chat,
+            "mail" => Self::Mail,
+            "game" => Self::Game,
+            "star" => Self::Star,
+            "heart" => Self::Heart,
+            "lightning" => Self::Lightning,
+            _ => Self::Grid,
+        }
+    }
 }
 
 /// Paint `icon` centred in `rect`.
@@ -245,6 +305,163 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                     line(vec![p(x + dx, y), p(x, y), p(x, y + dy)]);
                 }
             }
+        }
+        Icon::Plus => {
+            line(vec![p(8.0, 3.0), p(8.0, 13.0)]);
+            line(vec![p(3.0, 8.0), p(13.0, 8.0)]);
+        }
+        Icon::Grid => {
+            for x in [2.2, 9.0] {
+                for y in [2.2, 9.0] {
+                    outline(r(x, y, x + 4.8, y + 4.8), 1.3);
+                }
+            }
+        }
+        Icon::Microphone => {
+            outline(r(5.6, 1.6, 10.4, 9.6), 2.4);
+            line(arc(8.0, 7.2, 4.6, 0.0, 180.0));
+            line(vec![p(8.0, 11.8), p(8.0, 14.4)]);
+        }
+        Icon::Muted => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(1.8, 6.0),
+                    p(4.6, 6.0),
+                    p(8.2, 2.8),
+                    p(8.2, 13.2),
+                    p(4.6, 10.0),
+                    p(1.8, 10.0),
+                ],
+                stroke,
+            ));
+            line(vec![p(10.8, 6.0), p(14.6, 10.0)]);
+            line(vec![p(14.6, 6.0), p(10.8, 10.0)]);
+        }
+        Icon::Music => {
+            line(vec![p(5.8, 12.0), p(5.8, 3.6), p(13.0, 2.2), p(13.0, 10.6)]);
+            painter.circle_stroke(p(4.0, 12.0), 1.8 * unit, stroke);
+            painter.circle_stroke(p(11.2, 10.6), 1.8 * unit, stroke);
+        }
+        Icon::Next | Icon::Previous => {
+            let x = |x: f32| if icon == Icon::Next { x } else { 16.0 - x };
+            painter.add(Shape::closed_line(
+                vec![p(x(4.0), 3.4), p(x(10.8), 8.0), p(x(4.0), 12.6)],
+                stroke,
+            ));
+            line(vec![p(x(12.8), 3.4), p(x(12.8), 12.6)]);
+        }
+        Icon::Keys => {
+            outline(r(1.2, 3.6, 14.8, 12.4), 1.8);
+            for x in [4.2, 6.8, 9.4, 12.0] {
+                painter.circle_filled(p(x, 6.6), 0.75 * unit, color);
+            }
+            line(vec![p(5.0, 9.6), p(11.0, 9.6)]);
+        }
+        Icon::Folder => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(1.8, 3.4),
+                    p(6.2, 3.4),
+                    p(7.8, 5.2),
+                    p(14.2, 5.2),
+                    p(14.2, 12.8),
+                    p(1.8, 12.8),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Globe => {
+            painter.circle_stroke(p(8.0, 8.0), 6.2 * unit, stroke);
+            line(vec![p(1.8, 8.0), p(14.2, 8.0)]);
+            painter.add(Shape::ellipse_stroke(
+                p(8.0, 8.0),
+                vec2(2.7, 6.2) * unit,
+                stroke,
+            ));
+        }
+        Icon::Paste => {
+            outline(r(3.0, 3.0, 13.0, 14.4), 1.8);
+            outline(r(5.8, 1.6, 10.2, 4.4), 1.0);
+        }
+        Icon::Save => {
+            line(vec![p(8.0, 1.8), p(8.0, 9.6)]);
+            line(vec![p(5.0, 6.6), p(8.0, 9.6), p(11.0, 6.6)]);
+            line(vec![
+                p(5.0, 4.6),
+                p(2.6, 4.6),
+                p(2.6, 14.0),
+                p(13.4, 14.0),
+                p(13.4, 4.6),
+                p(11.0, 4.6),
+            ]);
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(7.0, 7.0), 4.6 * unit, stroke);
+            line(vec![p(10.4, 10.4), p(14.0, 14.0)]);
+        }
+        Icon::Camera => {
+            outline(r(1.4, 4.0, 10.4, 12.0), 1.8);
+            painter.add(Shape::closed_line(
+                vec![p(10.4, 7.0), p(14.6, 4.6), p(14.6, 11.4), p(10.4, 9.0)],
+                stroke,
+            ));
+        }
+        Icon::Record => {
+            painter.circle_stroke(p(8.0, 8.0), 6.2 * unit, stroke);
+            painter.circle_filled(p(8.0, 8.0), 3.0 * unit, color);
+        }
+        Icon::Live => {
+            painter.circle_filled(p(8.0, 8.0), 1.5 * unit, color);
+            for radius in [3.6, 6.4] {
+                line(arc(8.0, 8.0, radius, -45.0, 45.0));
+                line(arc(8.0, 8.0, radius, 135.0, 225.0));
+            }
+        }
+        Icon::Scene => {
+            outline(r(1.4, 2.8, 8.8, 13.2), 1.4);
+            outline(r(10.8, 2.8, 14.6, 7.0), 1.0);
+            outline(r(10.8, 9.0, 14.6, 13.2), 1.0);
+        }
+        Icon::Chat => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(1.8, 2.8),
+                    p(14.2, 2.8),
+                    p(14.2, 11.0),
+                    p(7.4, 11.0),
+                    p(4.2, 14.0),
+                    p(4.2, 11.0),
+                    p(1.8, 11.0),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Game => {
+            outline(r(1.4, 4.4, 14.6, 12.0), 3.4);
+            line(vec![p(5.0, 6.8), p(5.0, 9.8)]);
+            line(vec![p(3.5, 8.3), p(6.5, 8.3)]);
+            painter.circle_filled(p(10.2, 9.4), 0.9 * unit, color);
+            painter.circle_filled(p(12.0, 7.2), 0.9 * unit, color);
+        }
+        Icon::Star => paint_star(painter, p(8.0, 8.4), 6.6 * unit, 0.0, color, false),
+        Icon::Heart => {
+            let mut heart = arc(5.0, 6.0, 3.2, 150.0, 360.0);
+            heart.extend(arc(11.0, 6.0, 3.2, 180.0, 390.0));
+            heart.push(p(8.0, 14.0));
+            painter.add(Shape::closed_line(heart, stroke));
+        }
+        Icon::Lightning => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(9.4, 1.4),
+                    p(3.2, 9.2),
+                    p(7.4, 9.2),
+                    p(6.6, 14.6),
+                    p(12.8, 6.8),
+                    p(8.6, 6.8),
+                ],
+                stroke,
+            ));
         }
     }
 }

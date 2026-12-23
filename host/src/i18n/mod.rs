@@ -408,24 +408,13 @@ pub fn begin_pass() {
 /// isolated, so a device name or a number keeps its own order.
 pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let lang = active();
-    let mut text = table(lang)
-        .logical
-        .get(key)
-        .copied()
-        .unwrap_or(key)
-        .to_string();
-    let mut english = key.to_string();
-    for (name, value) in args {
-        english = english.replace(&format!("{{{name}}}"), value);
-        let value = if lang.is_rtl() {
-            // A translation is given as it is drawn.
-            let value = logical(value).unwrap_or(value);
-            format!("{}{value}{}", bidi::FSI, bidi::PDI)
-        } else {
-            (*value).to_string()
-        };
-        text = text.replace(&format!("{{{name}}}"), &value);
-    }
+    // A translation is given as it is drawn.
+    let read: Vec<_> = args
+        .iter()
+        .map(|(name, value)| (*name, logical(value).unwrap_or(value)))
+        .collect();
+    let text = spoken(lang, key, &read);
+    let english = filled(key, args);
     let shown = if lang.is_rtl() {
         bidi::visual(&text)
     } else {
@@ -433,6 +422,24 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     };
     remember(&shown, &english, &text);
     shown
+}
+
+/// `key` in `lang` with its placeholders filled in, in reading order: for a
+/// device, which can speak another language than the window and lays out
+/// Arabic itself.
+pub fn spoken(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    if !lang.is_rtl() {
+        return text_in(lang, key, args);
+    }
+    let apart: Vec<_> = args
+        .iter()
+        .map(|(name, value)| (*name, format!("{}{value}{}", bidi::FSI, bidi::PDI)))
+        .collect();
+    let args: Vec<_> = apart
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    text_in(lang, key, &args)
 }
 
 /// `name`, which may be in Arabic, for a value of [`trf`]. In an Arabic
@@ -445,14 +452,13 @@ pub fn name_in_text(name: &str) -> String {
     }
 }
 
-/// `key` with its placeholders filled in, in `lang` and in reading order, for
-/// text that this window doesn't draw.
+/// [`spoken`] with nothing around the values, for text that is kept.
 pub fn text_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let mut text = match lang {
-        Lang::En => key,
-        lang => table(lang).logical.get(key).copied().unwrap_or(key),
-    }
-    .to_string();
+    filled(table(lang).logical.get(key).copied().unwrap_or(key), args)
+}
+
+fn filled(text: &str, args: &[(&str, &str)]) -> String {
+    let mut text = text.to_string();
     for (name, value) in args {
         text = text.replace(&format!("{{{name}}}"), value);
     }
