@@ -20,6 +20,7 @@ pub use windows_impl::{remove, remove_if_requested, PcCamera};
 mod windows_impl {
     use std::ffi::c_void;
     use std::ptr::NonNull;
+    use std::time::Duration;
 
     use eternal_wire::camera::feed::{
         feed_bytes, section_names, Pictures, Wish, CAMERA_NAME, CLASS_ID, SLOTS, USER_ATTRIBUTE,
@@ -33,7 +34,7 @@ mod windows_impl {
     use windows::Win32::Media::MediaFoundation::{
         IMFVirtualCamera, MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser,
         MFVirtualCameraLifetime, MFVirtualCameraLifetime_System, MFVirtualCameraType,
-        MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_LITE, MF_VERSION,
+        MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_LITE, MF_E_INVALIDREQUEST, MF_VERSION,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -129,20 +130,30 @@ mod windows_impl {
     /// The argument Setup starts the app with before it removes the DLL.
     const REMOVE_ARG: &str = "--remove-camera";
 
+    /// Setup waits for the removal, and Windows' camera service may hang.
+    const REMOVE_WITHIN: Duration = Duration::from_secs(10);
+
     /// Runs `REMOVE_ARG`, when this process was started for it, and ends it.
     pub fn remove_if_requested() {
         if std::env::args_os()
             .nth(1)
             .is_some_and(|arg| arg == REMOVE_ARG)
         {
-            std::process::exit(i32::from(remove().is_err()));
+            let (done, removed) = std::sync::mpsc::channel();
+            std::thread::spawn(move || done.send(remove()));
+            let removed = removed.recv_timeout(REMOVE_WITHIN);
+            std::process::exit(i32::from(!matches!(removed, Ok(Ok(())))));
         }
     }
 
-    /// Takes the camera out of every program's list.
+    /// Takes the camera out of every program's list, if it is there.
     pub fn remove() -> std::result::Result<(), Problem> {
         // SAFETY: an object of our own.
-        unsafe { find_or_make()?.Remove() }.map_err(problem)
+        match unsafe { find_or_make()?.Remove() } {
+            // Never started, so in no list.
+            Err(error) if error.code() == MF_E_INVALIDREQUEST => Ok(()),
+            removed => removed.map_err(problem),
+        }
     }
 
     fn problem(error: Error) -> Problem {

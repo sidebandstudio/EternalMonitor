@@ -273,6 +273,7 @@ Type: files; Name: "{app}\driver\installed-by-eternalmonitor.txt"
 
 [Code]
 var
+  InstallBegan: Boolean;
   VddInstallFailed: Boolean;
   VddTasksFailed: Boolean;
 #ifdef IncludeDriver
@@ -306,13 +307,15 @@ begin
   Result := Windows.Build >= FirstWindows11Build;
 end;
 
-{ Removes every camera DLL but the current one. The camera service may still hold
-  one: Windows moves it, and deletes it when the PC next starts. }
-procedure RemoveCameraFiles(const Current: String);
+{ Removes every camera DLL but the registered one. The camera service may still
+  hold one: Windows moves it, and deletes it when the PC next starts. }
+procedure RemoveCameraFiles;
 var
   Found: TFindRec;
-  Path, Aside: String;
+  Current, Path, Aside: String;
 begin
+  if RegQueryStringValue(HKLM64, '{#CameraClass}\InprocServer32', '', Current) then
+    Current := ExtractFileName(Current);
   if not FindFirst(ExpandConstant('{app}\EternalMonitor-camera-*.dll'), Found) then
     Exit;
   try
@@ -342,7 +345,7 @@ begin
       ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
     Log('Could not remove the camera');
   RegDeleteKeyIncludingSubkeys(HKLM64, '{#CameraClass}');
-  RemoveCameraFiles('');
+  RemoveCameraFiles;
 end;
 
 const
@@ -358,8 +361,18 @@ begin
     if not SaveStringToFile(ExpandConstant('{app}\language.txt'),
         ExpandConstant('{cm:AppLanguageCode}'), False) then
       Log('Could not save the language choice');
-  if CurStep = ssPostInstall then
-    RemoveCameraFiles('{#CameraDll}');
+  if CurStep = ssInstall then
+    InstallBegan := True;
+end;
+
+{ Also after an install that failed and was taken back. }
+procedure DeinitializeSetup;
+begin
+  if not InstallBegan then
+    Exit;
+  RemoveCameraFiles;
+  { Only when nothing else is in it. }
+  RemoveDir(ExpandConstant('{app}'));
 end;
 
 { Windows' Restart Manager, which also closes the app for an update. }
