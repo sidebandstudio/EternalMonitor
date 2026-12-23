@@ -1,6 +1,7 @@
 //! Fingers through the host's own input thread into two small windows of this
 //! test: one takes pointer messages, as newer programs do, and one leaves
-//! them to Windows, which makes mouse messages and gestures of them. It needs
+//! them to Windows, which makes mouse messages and gestures of them. Then
+//! into one in each corner of each monitor. It needs
 //! a signed-in session that nobody uses, so it only runs when asked for:
 //!
 //!     cargo test -p eternal-host --test windows_touch -- --ignored --nocapture
@@ -15,12 +16,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eternal_host::input::windows_inject::{become_per_monitor_dpi_aware, virtual_screen};
-use eternal_host::input::{CaptureGeometry, InputThread, Touch};
-use eternal_wire::v2::control::{Finger, FingerPhase, Fingers};
-use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use eternal_host::input::{
+    CaptureGeometry, InputThread, Touch, KIND_PENCIL, PHASE_BEGAN, PHASE_ENDED, PHASE_MOVED,
+};
+use eternal_wire::v2::control::{Finger, FingerPhase, Fingers, InputEvent};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    Ellipse, GetDC, GetStockObject, ReleaseDC, HBRUSH, WHITE_BRUSH,
+    Ellipse, EnumDisplayMonitors, GetDC, GetStockObject, ReleaseDC, HBRUSH, HDC, HMONITOR,
+    WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -35,12 +39,11 @@ use windows::Win32::UI::Input::Pointer::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorInfo, GetCursorPos,
-    GetForegroundWindow, GetWindowRect, PeekMessageW, RegisterClassW, SetCursorPos, ShowWindow,
-    WindowFromPoint, CURSORINFO, CURSOR_SHOWING, MSG, PM_REMOVE, PT_TOUCH, SW_SHOWNOACTIVATE,
-    WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_GESTURE, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    GetForegroundWindow, PeekMessageW, RegisterClassW, SetCursorPos, ShowWindow, WindowFromPoint,
+    CURSORINFO, CURSOR_SHOWING, MSG, PM_REMOVE, PT_TOUCH, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
+    WM_CONTEXTMENU, WM_GESTURE, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not in the features the host has.
@@ -451,6 +454,61 @@ fn drive(new: CaptureGeometry, old: CaptureGeometry) {
     tips.fingers.clear();
     tips.say();
 
+    // The Pencil comes down beside a finger, and only then its end is heard.
+    tips.put(120, 0.3, 0.5);
+    tips.say();
+    pause(60);
+    take();
+    let mut events = 0;
+    let mut pencil = |phase, x: f64| {
+        events += 1;
+        let event = InputEvent {
+            input_ver: 2,
+            kind: KIND_PENCIL,
+            phase,
+            buttons: u8::from(phase != PHASE_ENDED),
+            event_id: events,
+            x_norm: (x * 65_535.0) as u16,
+            y_norm: 40_000,
+            pressure_x1000: 500,
+            scroll_dx: 0,
+            scroll_dy: 0,
+            keycode: 0,
+            modifiers: 0,
+            client_time_us: u64::from(events) * 8_000,
+            tilt_x: 0,
+            tilt_y: 0,
+        };
+        injector.relay(1, event, new, false);
+        pause(8);
+    };
+    pencil(PHASE_BEGAN, 0.6);
+    tips.cancel(120);
+    tips.say();
+    for step in 0..20 {
+        pencil(PHASE_MOVED, 0.6 + 0.01 * f64::from(step));
+    }
+    pencil(PHASE_ENDED, 0.8);
+    pause(200);
+    let seen = take();
+    println!("the Pencil beside a finger that ends: {:?}", kinds(&seen));
+    expect(
+        "the Pencil's down, up",
+        (
+            count(&seen, |s| matches!(s, Seen::Down(_))),
+            count(&seen, lifted),
+        ),
+        (1, 1),
+    );
+    pause(1000);
+    tips.put(121, 0.5, 0.5);
+    tips.say();
+    pause(60);
+    tips.lift(121);
+    tips.say();
+    pause(200);
+    expect("a tap after the Pencil", count(&take(), lifted), 1);
+
     tips.put(112, 0.5, 0.5);
     tips.say();
     pause(60);
@@ -589,13 +647,14 @@ fn kinds(seen: &[(Instant, Seen)]) -> Vec<(Seen, usize)> {
 
 fn unnamed(output: CaptureGeometry) -> Option<(Duration, Seen)> {
     let screen = virtual_screen();
+    let (x, y) = middle(output);
     let touch = POINTER_TOUCH_INFO {
         pointerInfo: POINTER_INFO {
             pointerType: PT_TOUCH,
             pointerFlags: POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
             ptPixelLocation: POINT {
-                x: output.left + output.width as i32 / 2 - screen.left,
-                y: output.top + output.height as i32 / 2 - screen.top,
+                x: x - screen.left,
+                y: y - screen.top,
             },
             ..Default::default()
         },
@@ -621,6 +680,155 @@ fn unnamed(output: CaptureGeometry) -> Option<(Duration, Seen)> {
     end
 }
 
+fn middle(place: CaptureGeometry) -> (i32, i32) {
+    (
+        place.left + place.width as i32 / 2,
+        place.top + place.height as i32 / 2,
+    )
+}
+
+fn displays() -> Vec<CaptureGeometry> {
+    unsafe extern "system" fn add(_: HMONITOR, _: HDC, area: *mut RECT, to: LPARAM) -> BOOL {
+        let area = &*area;
+        (*(to.0 as *mut Vec<CaptureGeometry>)).push(CaptureGeometry {
+            left: area.left,
+            top: area.top,
+            width: (area.right - area.left) as u32,
+            height: (area.bottom - area.top) as u32,
+        });
+        true.into()
+    }
+    let mut displays: Vec<CaptureGeometry> = Vec::new();
+    let to = LPARAM(std::ptr::from_mut(&mut displays) as isize);
+    assert!(unsafe { EnumDisplayMonitors(None, None, Some(add), to) }.as_bool());
+    displays
+}
+
+/// A display, and a corner of it as parts of its width and height.
+type Corner = (CaptureGeometry, f64, f64);
+
+fn corners() -> Vec<Corner> {
+    let all = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+    displays()
+        .into_iter()
+        .flat_map(|display| all.map(|(x, y)| (display, x, y)))
+        .collect()
+}
+
+/// Where a window of the test covers a corner.
+fn covers((display, x, y): Corner) -> CaptureGeometry {
+    let size = 200;
+    CaptureGeometry {
+        left: display.left + (f64::from(display.width - size) * x) as i32,
+        top: display.top + (f64::from(display.height - size) * y) as i32,
+        width: size,
+        height: size,
+    }
+}
+
+/// A tap on the last pixel of each corner, where what the finger covers goes
+/// past the desktop or on to the next display.
+fn tap_corners() {
+    println!("desktop {:?}", virtual_screen());
+    let thread = InputThread::default();
+    let injector = thread.begin(Default::default());
+    for (n, corner) in corners().into_iter().enumerate() {
+        let (display, right, bottom) = corner;
+        let mut tips = Fingertips {
+            injector: &injector,
+            output: display,
+            session: 1,
+            number: 2 * n as u32,
+            fingers: Vec::new(),
+        };
+        tips.put(n as u8, right, bottom);
+        tips.say();
+        pause(60);
+        tips.lift(n as u8);
+        tips.say();
+        pause(150);
+        let seen = take();
+        println!(
+            "corner {right}, {bottom} of {display:?}: {:?}",
+            kinds(&seen)
+        );
+        let downs = count(&seen, |s| matches!(s, Seen::Down(_)));
+        expect(
+            "a tap in a corner: down, up",
+            (downs, count(&seen, lifted)),
+            (1, 1),
+        );
+    }
+    drop(injector);
+    assert!(thread.finish(Duration::from_secs(5)));
+}
+
+/// Shows a window of the test at each place while `drive` runs.
+fn on_windows(places: Vec<(PCWSTR, CaptureGeometry)>, drive: impl FnOnce() + Send + 'static) {
+    let windows: Vec<_> = places
+        .iter()
+        .map(|(name, place)| unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0),
+                *name,
+                w!("Touch test, closes by itself"),
+                WS_POPUP,
+                place.left,
+                place.top,
+                place.width as i32,
+                place.height as i32,
+                None,
+                None,
+                GetModuleHandleW(None).unwrap(),
+                None,
+            )
+            .unwrap();
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            window
+        })
+        .collect();
+    // A real mouse (page 1, usage 2) or keyboard (6), also in the background.
+    let devices = [2, 6].map(|usage| user32::RawDevice {
+        page: 1,
+        usage,
+        flags: 0x100,
+        target: windows[0],
+    });
+    let size = std::mem::size_of::<user32::RawDevice>() as u32;
+    assert_ne!(
+        unsafe { user32::RegisterRawInputDevices(devices.as_ptr(), 2, size) },
+        0
+    );
+    // Nobody else's window may get a finger.
+    let ours = windows.iter().zip(&places).all(|(window, (_, place))| {
+        let ((x, y), right) = (middle(*place), place.left + place.width as i32 - 1);
+        let bottom = place.top + place.height as i32 - 1;
+        [(x, y), (place.left, place.top), (right, place.top)]
+            .into_iter()
+            .chain([(place.left, bottom), (right, bottom)])
+            .all(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == *window)
+    });
+    let driver = std::thread::spawn(move || {
+        assert!(ours, "something covers a window of the test");
+        pause(400);
+        drive();
+    });
+    let mut message = MSG::default();
+    while !driver.is_finished() {
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
+        std::thread::sleep(Duration::from_micros(500));
+    }
+    for window in windows {
+        let _ = unsafe { DestroyWindow(window) };
+    }
+    take();
+    if let Err(panic) = driver.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[test]
 #[ignore = "touches the screen of a signed-in session"]
 fn fingers_reach_both_kinds_of_programs() {
@@ -640,95 +848,39 @@ fn fingers_reach_both_kinds_of_programs() {
     let mut cursor = POINT::default();
     let _ = unsafe { GetCursorPos(&mut cursor) };
 
-    let (width, height) = (480, 420);
-    let geometry = move |left| CaptureGeometry {
+    let (new, old) = (w!("EternalTouchNew"), w!("EternalTouchOld"));
+    for (name, procedure) in [
+        (
+            new,
+            new_program as unsafe extern "system" fn(_, _, _, _) -> _,
+        ),
+        (old, old_program),
+    ] {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: unsafe { GetModuleHandleW(None) }.unwrap().into(),
+            hbrBackground: HBRUSH(unsafe { GetStockObject(WHITE_BRUSH) }.0),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        assert_ne!(unsafe { RegisterClassW(&class) }, 0);
+    }
+    let in_front = unsafe { GetForegroundWindow() };
+    let [left, right] = [120, 620].map(|left| CaptureGeometry {
         left,
         top: 120,
-        width: width as u32,
-        height: height as u32,
-    };
-    let windows = unsafe {
-        let instance = GetModuleHandleW(None).unwrap();
-        for (name, procedure) in [
-            (
-                w!("EternalTouchNew"),
-                new_program as unsafe extern "system" fn(_, _, _, _) -> _,
-            ),
-            (w!("EternalTouchOld"), old_program),
-        ] {
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(procedure),
-                hInstance: instance.into(),
-                hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
-                lpszClassName: name,
-                ..Default::default()
-            };
-            assert_ne!(RegisterClassW(&class), 0);
-        }
-        [(w!("EternalTouchNew"), 120), (w!("EternalTouchOld"), 620)].map(|(name, left)| {
-            let window = CreateWindowExW(
-                WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0),
-                name,
-                w!("Touch test, closes by itself"),
-                WS_POPUP,
-                left,
-                120,
-                width,
-                height,
-                None,
-                None,
-                instance,
-                None,
-            )
-            .unwrap();
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            window
-        })
-    };
-    // A real mouse (page 1, usage 2) or keyboard (6), also in the background.
-    let devices = [2, 6].map(|usage| user32::RawDevice {
-        page: 1,
-        usage,
-        flags: 0x100,
-        target: windows[0],
+        width: 480,
+        height: 420,
     });
-    let size = std::mem::size_of::<user32::RawDevice>() as u32;
-    assert_ne!(
-        unsafe { user32::RegisterRawInputDevices(devices.as_ptr(), 2, size) },
-        0
-    );
-
-    for window in windows {
-        let middle = unsafe {
-            let mut area = Default::default();
-            let _ = GetWindowRect(window, &mut area);
-            POINT {
-                x: (area.left + area.right) / 2,
-                y: (area.top + area.bottom) / 2,
-            }
-        };
-        let there = unsafe { WindowFromPoint(middle) };
-        println!("window at {middle:?} is ours: {}", there == window);
-    }
-    let driver = std::thread::spawn(move || {
-        pause(400);
-        drive(geometry(120), geometry(620));
+    let run = std::panic::catch_unwind(|| {
+        on_windows(vec![(new, left), (old, right)], move || drive(left, right));
+        let places = corners().into_iter().map(|corner| (new, covers(corner)));
+        on_windows(places.collect(), tap_corners);
     });
-    let in_front = unsafe { GetForegroundWindow() };
-    let mut message = MSG::default();
-    while !driver.is_finished() {
-        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-            unsafe { DispatchMessageW(&message) };
-        }
-        std::thread::sleep(Duration::from_micros(500));
+    let _ = unsafe { SetCursorPos(cursor.x, cursor.y) };
+    if let Err(panic) = run {
+        std::panic::resume_unwind(panic);
     }
-    unsafe {
-        for window in windows {
-            let _ = DestroyWindow(window);
-        }
-        let _ = SetCursorPos(cursor.x, cursor.y);
-    }
-    driver.join().unwrap();
     expect(
         "the program in front stays",
         unsafe { GetForegroundWindow() } == in_front,
