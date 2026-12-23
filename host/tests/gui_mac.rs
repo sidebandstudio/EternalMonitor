@@ -954,7 +954,7 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
         drop(session);
         picture(shared, cable());
     };
-    let everything = vec2(OPENS.x, 1100.0);
+    let everything = vec2(OPENS.x, 720.0);
 
     known_device().save().unwrap();
     let shared = shared();
