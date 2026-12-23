@@ -1775,7 +1775,9 @@ impl AnalyzerApp {
     fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         self.tour.help = Some(button.rect);
+        let mut stands = false;
         let menu = egui::Popup::menu(&button).gap(4.0).show(|ui| {
+            stands = !ui.is_sizing_pass();
             ui.set_min_width(190.0);
             let mut item = |label| {
                 let item =
@@ -1796,6 +1798,7 @@ impl AnalyzerApp {
                 self.tour.asked = true;
             }
         });
+        let menu = menu.filter(|_| stands);
         self.tour.menu = menu.map(|menu| menu.response.rect);
     }
 

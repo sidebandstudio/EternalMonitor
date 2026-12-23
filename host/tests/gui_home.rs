@@ -294,6 +294,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_code_nobody_here_asked_for_is_replaced(&pc);
     the_short_tour_is_done_in_the_window(&pc, &mut results);
     the_tour_waits_for_the_ipads_own(&pc, &mut results);
+    with_less_motion_the_tour_is_in_place_at_once(&pc);
     what_comes_in_between_ends_the_tour(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
@@ -1471,6 +1472,31 @@ fn the_tour_waits_for_the_ipads_own(pc: &Pc, results: &mut SnapshotResults) {
     assert!(!shows(&home, TOUR_OFFER) && !shows(&home, TOUR_SIDE));
     assert!(shows(&home, START_QUESTION));
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Nothing glides there, so its words are never cut off at the window's edge
+/// on the way.
+fn with_less_motion_the_tour_is_in_place_at_once(pc: &Pc) {
+    std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    seconds(&mut home, 5);
+    press(&mut home, "Already correct");
+    stands_at(&mut home, 300.0);
+    stands_at(&mut home, 1700.0);
+    home.get_by_role_and_label(Role::Button, "Next").click();
+    let mut seen = 0;
+    for _ in 0..4 {
+        home.run_steps(1);
+        if shows(&home, TOUR_HELP) {
+            let skip = home.get_by_role_and_label(Role::Button, "Skip").rect();
+            assert!(skip.right() < OPENS.x - 12.0, "{skip:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
     pc.afresh();
 }
 

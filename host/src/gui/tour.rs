@@ -435,7 +435,7 @@ fn bubble(
         .show(ctx, |ui| {
             let shown = widgets::appear(ui, id.with("shown"), 0.18);
             ui.set_opacity(if hidden { 0.0 } else { shown });
-            Frame::new()
+            let words = Frame::new()
                 .fill(ACCENT)
                 .corner_radius(12.0)
                 .inner_margin(Margin {
@@ -488,22 +488,25 @@ fn bubble(
                         }
                     });
                 });
-            shown
+            if look == Look::Points {
+                let rect = words.response.rect;
+                let x = point.x.clamp(rect.left() + 18.0, rect.right() - 18.0);
+                let top = rect.top();
+                ui.painter().add(Shape::convex_polygon(
+                    vec![
+                        pos2(x - 8.0, top + 0.5),
+                        pos2(x, top - 7.0),
+                        pos2(x + 8.0, top + 0.5),
+                    ],
+                    ACCENT,
+                    Stroke::NONE,
+                ));
+            }
+            words.response.rect
         });
-    if look == Look::Points {
-        let rect = area.response.rect;
-        let x = point.x.clamp(rect.left() + 18.0, rect.right() - 18.0);
-        let top = rect.top();
-        ctx.layer_painter(area.response.layer_id)
-            .add(Shape::convex_polygon(
-                vec![
-                    pos2(x - 8.0, top + 0.5),
-                    pos2(x, top - 7.0),
-                    pos2(x + 8.0, top + 0.5),
-                ],
-                ACCENT.gamma_multiply(area.inner),
-                Stroke::NONE,
-            ));
+    // Other words are still placed by the size of the ones before.
+    if (area.inner.center().x - area.response.rect.center().x).abs() > 1.0 {
+        ctx.request_discard("the tour says something else");
     }
     press
 }
