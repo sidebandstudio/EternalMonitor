@@ -245,17 +245,21 @@ pub(super) fn apply(
             set,
             "Second screen scale"
         );
-        if !set && scale.is_text() {
+        if set {
+            shared.sharp_text.taken(size);
+        } else if scale.is_text() {
             // It may still come: nobody else set one in this moment.
             let own = shared.vdd_live.lock().held.own.clone();
             if let Some((_, own)) = own {
-                driver.set_scale(name, own.before);
-                note(shared, None);
+                if !bring_back(shared, driver, name, own) {
+                    let now = driver.scales(name).and_then(|(_, now)| now.step_now());
+                    let set = now.unwrap_or(own.set);
+                    note(shared, Some((name.to_string(), Own { set, ..own })));
+                }
             }
             shared.sharp_text.refused(size, away());
             return false;
-        }
-        if !set && away() {
+        } else if away() {
             shared.sharp_text.refused(size, true);
         }
     }
@@ -285,11 +289,13 @@ fn set(
         let read = driver.scales(name).filter(|(at, _)| *at == size);
         read.map(|(_, scales)| scales)
     };
-    let own = shared.vdd_live.lock().held.own.clone();
-    let before = own.map_or(found, |(_, own)| own.before);
+    let earlier = shared.vdd_live.lock().held.own.clone();
+    let before = earlier.as_ref().map_or(found, |(_, own)| own.before);
     let own = Own { before, set: step };
     note(shared, Some((name.to_string(), own)));
     if !driver.set_scale(name, step) {
+        // The display still has what was noted for it.
+        note(shared, earlier.map(|(_, own)| (name.to_string(), own)));
         return now();
     }
     let until = driver.now() + TAKES;
@@ -300,6 +306,28 @@ fn set(
         }
         driver.sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether the display `name` has the scale from before the app's first
+/// change again. The note stays until it does.
+#[cfg(any(windows, test, debug_assertions))]
+fn bring_back(shared: &SharedControl, driver: &impl Driver, name: &str, own: Own) -> bool {
+    if !driver.set_scale(name, own.before) {
+        return false;
+    }
+    let is_back = || {
+        let now = driver.scales(name).map(|(_, now)| now);
+        now.is_some_and(|now| now.step_now() == Some(now.nearest(own.before)))
+    };
+    let until = driver.now() + TAKES;
+    while !is_back() {
+        if driver.now() >= until {
+            return false;
+        }
+        driver.sleep(Duration::from_millis(50));
+    }
+    note(shared, None);
+    true
 }
 
 /// The scale Windows had before the app's first change, unless someone set
@@ -315,16 +343,16 @@ pub(super) fn put_back(shared: &SharedControl, driver: &impl Driver) {
         return;
     };
     let ours = driver.scales(&name).map(|(_, now)| is_ours(&now, own));
-    let done = ours == Some(true) && driver.set_scale(&name, own.before);
+    let done = ours == Some(true) && bring_back(shared, driver, &name, own);
     info!(
         step = own.before,
         ?ours,
         done,
         "Put the second screen's scale back"
     );
-    if done || ours == Some(false) {
+    if ours == Some(false) {
         note(shared, None);
-    } else {
+    } else if !done {
         shared.vdd_live.lock().held.own = Some((None, own));
     }
 }
@@ -334,10 +362,11 @@ pub(super) fn put_back(shared: &SharedControl, driver: &impl Driver) {
 /// the text sizes no longer fit this PC as they did, or fit again.
 #[cfg(any(windows, test, debug_assertions))]
 pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
-    if !shared.sharp_text.is_on()
-        || !streaming_on_it(shared)
-        || shared.second_screen.lock().desktop_away()
-    {
+    if !shared.sharp_text.is_on() || !streaming_on_it(shared) {
+        return;
+    }
+    if shared.second_screen.lock().desktop_away() {
+        shared.sharp_text.stands(None);
         return;
     }
     if shared.sharp_text.desktop_is_back() {
@@ -351,8 +380,12 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
         return;
     };
     let size = (settled.mode.width, settled.mode.height);
-    // Another size, set in Windows or by a game: its own scale, not ours.
-    let Some((_, scales)) = driver.scales(&name).filter(|(at, _)| *at == size) else {
+    // Another size, set in Windows or by a game: its own scale, not ours, and
+    // no size to give up for Smoother.
+    let scales = driver.scales(&name).filter(|(at, _)| *at == size);
+    let text = settled.scale.is_text() && scales.is_some();
+    shared.sharp_text.stands(text.then_some(size));
+    let Some((_, scales)) = scales else {
         return;
     };
     let mut by_hand = false;
@@ -374,9 +407,9 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
         return;
     };
     let mut again = by_hand || wanted != settled;
-    if !again && wanted.scale.is_text() {
+    if !again {
         let (fps, planned) = (shared.effective_fps(), shared.planned_fps());
-        again = shared.sharp_text.look(size, fps, planned, driver.now());
+        again = shared.sharp_text.look(fps, planned, driver.now());
     }
     if again {
         settle_again(shared);

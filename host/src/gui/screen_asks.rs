@@ -239,7 +239,8 @@ impl AnalyzerApp {
         if let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) {
             state.can |= 1 << SCREEN_TEXT;
             state.text = menu.text.map_or(0, |text| text as u8 + 1);
-            if menu.current == menu.saved && menu.saved_text.is_none_or(|text| !menu.can_pick(text))
+            if menu.current == menu.saved
+                && menu.saved_text.is_none_or(|text| menu.text == Some(text))
             {
                 self.asks.resizing = None;
             } else if self

@@ -1614,6 +1614,7 @@ async fn act(
     }
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
+        shared.sharp_text.touched(Instant::now());
         // A click on Map to, or an unplugged monitor, can precede the next
         // liveness tick. Don't send the user's stroke to the wrong screen in
         // that window.
@@ -2276,6 +2277,11 @@ mod tests {
             shared.desk.ask(above);
             shared.desk.done(Some(5), above, &failed);
             assert!(shared.desk.failed().is_some());
+            // Windows took no scale for the iPad's pixels.
+            let own = (1920, 1080);
+            shared.sharp_text.turn_on();
+            shared.sharp_text.refused(own, false);
+            assert!(!crate::sharp_text::fits(&shared, own));
             let accepted = shared
                 .session
                 .lock()
@@ -2290,6 +2296,7 @@ mod tests {
                 "nobody asked for the other"
             );
             assert!(shared.desk.failed().is_none(), "said to the iPad before");
+            assert!(crate::sharp_text::fits(&shared, own), "tried again");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);
@@ -3316,6 +3323,7 @@ mod tests {
                 tilt_y: 0,
             })
         };
+        assert!(!shared.sharp_text.was_touched());
         for event in [press(1, KIND_KEY, 0x04), press(2, KIND_MOUSE_ABS, 0)] {
             let pressed =
                 shared
@@ -3324,6 +3332,7 @@ mod tests {
                     .handle_control(cable, session_id, event, &config, now());
             act(pressed, &mut state, &links, &shared, &config, &supervisor).await;
         }
+        assert!(shared.sharp_text.was_touched(), "no moment to change it");
         // Windows takes input on the input thread.
         let injected = |count: usize| {
             let started = Instant::now();
