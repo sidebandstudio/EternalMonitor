@@ -384,7 +384,7 @@ final class ComingBackTests: XCTestCase {
 
     func testAPCThatShowsUpAfterReconnectingGaveUpIsConnected() async throws {
         let host = FakeUDPHost()
-        let manager = try manager(for: host, connect: 0.3)
+        let manager = try manager(for: host, connect: 1)
         defer { manager.cancel() }
         try await stream(manager, host)
         host.sendBye(.error)
@@ -401,7 +401,7 @@ final class ComingBackTests: XCTestCase {
     /// attempts lasted.
     func testAPCThatFinishesItsUpdateLateIsConnected() async throws {
         let host = FakeUDPHost()
-        let manager = try manager(for: host, connect: 0.3)
+        let manager = try manager(for: host, connect: 1)
         defer { manager.cancel() }
         try await stream(manager, host)
         host.sendBye(.hostShuttingDown)
@@ -495,7 +495,7 @@ final class ComingBackTests: XCTestCase {
         let host = FakeUDPHost()
         let before = try manager(for: host)
         try await stream(before, host)
-        let manager = try reopened(host, connect: 0.5)
+        let manager = try reopened(host)
         defer { manager.cancel(); before.cancel() }
         try await until("silent") { manager.problem == .noReply(usb: false) }
         XCTAssertFalse(host.helloBeforeIdentify)

@@ -28,6 +28,8 @@ extension XCUIApplication {
             // The middle of a row that is half off the sheet can count as
             // hittable, and a tap there closes the sheet or presses Done.
             if let row, row.midY - 22 >= top, row.midY + 22 <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            // It can also go while the row was given its time.
+            guard list.exists else { continue }
             let back = row.map { $0.midY - 22 < top } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: frame.height * (back ? 0.35 : 0.65)))
