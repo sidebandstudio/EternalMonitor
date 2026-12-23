@@ -336,6 +336,7 @@
         </div>
       </div>
       <img class="pencil" id="pencil" src="assets/hardware/pencil.webp" alt="" width="84" height="1473" loading="lazy" decoding="async">
+      <p class="draw-hint" aria-hidden="true" data-i18n="index.draw.hint">Draw here</p>
       <p class="container draw-note" data-i18n="index.draw.note">Apple Pencil (USB‑C) can tilt, but pressing harder won’t change the line width.</p>
     </section>
 
@@ -413,6 +414,7 @@
             <button type="button" role="tab" id="fix-t4" aria-controls="fix-4" aria-selected="false" tabindex="-1" data-i18n="index.fix.cable">The cable doesn’t work</button>
           </div>
           <div class="fix-run" data-ui>
+            <p class="fix-bar"><img src="assets/icon.png" alt="" width="22" height="22" loading="lazy" decoding="async"><b>EternalMonitor</b><span data-i18n="index.fix.window">Fix it demo</span></p>
             <div class="fix-desk" aria-hidden="true">
               <span class="fx-mon"><span><img src="assets/world/bay.webp" width="1600" height="901" alt="" loading="lazy" decoding="async"></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
               <span class="fx-pad"><span><img src="assets/world/beach.webp" width="1000" height="563" alt="" loading="lazy" decoding="async"><i></i></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span>
@@ -491,7 +493,7 @@
               </span>
             </span>
           </button>
-          <p class="duo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8l-4 4 4 4M17 8l4 4-4 4M3 12h18"/></svg><span data-i18n="index.family.fold">Try unfolding it</span></p>
+          <p class="duo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l-6 6 6 6M3 12h18"/></svg><span data-i18n="index.family.fold">Try unfolding it</span></p>
         </div>
         <div class="family-foot">
           <div><h3>EternalMonitor for Mac</h3><p data-i18n="index.family.mac">Give your Mac a second screen with iPad or iPhone Duo.</p></div>
@@ -578,7 +580,7 @@
                 <a href="download.html" class="btn btn-primary btn-lg" data-i18n="common.downloadWindows">Download for Windows</a>
                 <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary btn-lg" data-i18n="index.hero.getIpad">Get the iPad app</a>
               </div>
-              <p class="get-req"><span data-i18n="common.req.windows">Windows 11 or Windows 10 version 1809 or later (64‑bit)</span><span data-i18n="common.req.ipados">iPadOS 17 or later</span></p>
+              <p class="get-req"><span data-i18n="index.get.req">Windows 11 or Windows 10 version 1809 or later (64‑bit). On Windows 10, Mirror works on all PCs. Second screen works on some.</span><span data-i18n="common.req.ipados">iPadOS 17 or later (all iPads from 2018 onward and 2017 iPad Pro models)</span></p>
             </div>
             <div class="get-later">
               <p class="get-soon" data-i18n="index.get.soon">Coming soon</p>
@@ -596,16 +598,16 @@
           <div>
             <details><summary data-i18n="index.faq.free.q">Is it free?</summary><div><p data-i18n="index.faq.free.a">Yes. Both apps are free and open source. You don’t need an account.</p></div></details>
             <details><summary data-i18n="index.faq.mac.q">Can I use it with my Mac?</summary><div><p data-i18n="index.faq.mac.answer"><a href="#coming">EternalMonitor for Mac</a> is coming for iPad and iPhone Duo. We’re testing it privately now.</p></div></details>
-            <details><summary data-i18n="index.faq.duo.q">Can I use iPhone Duo as a second screen?</summary><div><p data-i18n="index.faq.duo.a">We’re testing a separate app called EternalMonitor Duo. You’ll be able to try it through Apple’s TestFlight app.</p></div></details>
+            <details><summary data-i18n="index.faq.duo.q">Can I use iPhone Duo as a second screen?</summary><div><p data-i18n="index.faq.duo.a">We’re testing a separate app called EternalMonitor Duo for iPhone Duo. It doesn’t work on other iPhones.</p></div></details>
             <details><summary data-i18n="index.faq.usb.q">Should I use a cable or Wi‑Fi?</summary><div><p data-i18n="index.faq.usb.a">Start with Wi‑Fi. A USB cable can give you a steadier picture and charge your iPad. For USB, keep the free Apple Devices app open on your PC. You’ll need Windows 11 or Windows 10 version 22H2.</p></div></details>
             <details><summary data-i18n="index.faq.compare.q">How does it compare with Sidecar, Duet Display and spacedesk?</summary><div><p data-i18n="index.faq.compare.a">EternalMonitor is free and works with Windows. See our <a href="sidecar-for-windows.html">Mac comparison</a> or <a href="alternatives.html">compare Windows apps</a>.</p></div></details>
           </div>
           <div>
             <details><summary data-i18n="index.faq.draw.q">Can I draw in my art app?</summary><div><p data-i18n="index.faq.draw.a">Yes. Apps that use Windows Ink can respond to Apple Pencil pressure and tilt. Our <a href="ipad-drawing-tablet-windows.html">drawing guide</a> covers Clip Studio Paint, Krita and Photoshop.</p></div></details>
-            <details><summary data-i18n="index.faq.ipads.q">Which iPads and Apple Pencils work?</summary><div><p data-i18n="index.faq.ipads.a">You’ll need iPadOS 17 or later. For drawing, choose an Apple Pencil that works with your iPad. Apple Pencil (USB‑C) supports tilt but can’t tell how hard you press.</p></div></details>
+            <details><summary data-i18n="index.faq.ipads.q">Which iPads and Apple Pencils work?</summary><div><p data-i18n="index.faq.ipads.a">Every iPad released since 2018 works, as do both 2017 iPad Pro models. You’ll need iPadOS 17 or later. Choose an Apple Pencil that works with your iPad. Apple Pencil (USB‑C) supports tilt but can’t tell how hard you press.</p></div></details>
             <details><summary data-i18n="index.faq.encrypted.q">Is my screen encrypted over Wi‑Fi?</summary><div><p data-i18n="index.faq.encrypted.a">No. Use Wi‑Fi you trust, or connect with a USB cable. With USB, your picture and sound stay on the cable.</p></div></details>
             <details><summary data-i18n="index.faq.data.q">What do the apps send you?</summary><div><p data-i18n="index.faq.data.a">Both apps send us device details, errors and connection information, including network addresses. We never receive your screen, sound or pairing codes. We remove your Windows username and device names. We keep reports for up to 30 days, plus up to 7 more in backups. Turn this off in Settings. <a href="privacy.html">Read the details</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.broken.q">What if something isn’t working?</summary><div><p data-i18n="index.faq.broken.a">On your PC, open Help, choose Fix a problem and pick what’s wrong. Check <a href="known-issues.html">known issues</a> and the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#if-something-goes-wrong" target="_blank" rel="noopener">setup guide</a>, or <a href="download.html#feedback">tell us</a> what happened.</p></div></details>
+            <details><summary data-i18n="index.faq.broken.q">What if something isn’t working?</summary><div><p data-i18n="index.faq.broken.a">On your PC, open Help, choose Fix a problem and pick what’s wrong. Check our <a href="known-issues.html">Help page</a> and the <a href="ipad-second-monitor-windows.html#tips">setup guide</a>, or <a href="download.html#feedback">tell us</a> what happened.</p></div></details>
           </div>
         </div>
       </div>
@@ -635,7 +637,7 @@
           <li><a href="updates.html" data-i18n="nav.updates">Updates</a></li>
           <li><a href="compatibility.html" data-i18n="footer.compatibility">Compatibility</a></li>
           <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">Setup guide</a></li>
-          <li><a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></li>
+          <li><a href="known-issues.html" data-i18n="nav.help">Help</a></li>
         </ul>
         <ul class="footer-links">
           <li><a href="ipad-second-monitor-windows.html" data-i18n="footer.guide">Second monitor guide</a></li>

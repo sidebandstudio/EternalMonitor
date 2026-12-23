@@ -64,7 +64,9 @@ under the SIL Open Font License 1.1.
   windows on the painted desktops hold everyday things. Anything technical sits
   in "More ways to install" and "Build from source".
 - What can be dragged says so once, in a lime hint that goes away after the
-  first try. Where Windows or Edge shows a warning, the download page shows that
+  first try. Clicking the hint does it too. A demo of something the app does to
+  a PC sits in a picture of the app's window, so nobody takes it for a check of
+  their own. Where Windows or Edge shows a warning, the download page shows that
   window with the button to press circled (`.ask` in `style.css`).
 - On an iPad the iPad app comes first; on an iPad or a phone the Windows card
   says to open the site on the PC (`html.ipad`, `html.handheld`).

@@ -157,7 +157,17 @@
     }
   }
 
-  /* --- Known issues: highlight the section in view -------------------------- */
+  /* --- Send the download page to a PC, from an iPad or a phone ------------------ */
+  if (navigator.share && document.documentElement.classList.contains('handheld')) {
+    document.querySelectorAll('[data-share]').forEach(function (btn) {
+      btn.hidden = false;
+      btn.addEventListener('click', function () {
+        navigator.share({ title: 'EternalMonitor', url: 'https://eternalmonitor.dev/download.html' }).catch(function () {});
+      });
+    });
+  }
+
+  /* --- Help: highlight the section in view ------------------------------------ */
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
   if (tocLinks.length && 'IntersectionObserver' in window) {
     var heads = tocLinks.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });

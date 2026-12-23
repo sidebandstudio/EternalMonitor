@@ -101,11 +101,14 @@
   line-height: 1.2;
   white-space: nowrap;
   transform: translateX(-50%);
-  pointer-events: none;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition: opacity 0.25s ease-out, transform 0.35s var(--ease-out);
 }
 .pad-hint svg { width: 18px; height: 18px; }
-.was-moved .pad-hint { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+.was-moved .pad-hint { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(-6px); }
 .no-js .pad-hint { display: none; }
 
 /* Where it can stand, as in the Windows app: dashed places, while it moves. */
@@ -154,8 +157,10 @@
   color: var(--text);
   cursor: grab;
   touch-action: none;
+  transition: opacity 0.18s ease-out;
 }
 .win.is-held { cursor: grabbing; }
+.win.is-shut { opacity: 0; pointer-events: none; }
 .win-bar {
   display: flex;
   align-items: center;
@@ -342,6 +347,7 @@
    and the windows are drawn larger so they still read as windows. */
 @media (max-width: 760px) {
   .hero-row { align-items: stretch; flex-direction: column; }
+  .hero .lead { flex: none; }
   .hero-actions { gap: 8px; }
   .hero-actions .btn { flex: 1 1 auto; height: 50px; padding-inline: 12px; font-size: 1rem; }
   .desk { --u: calc((100vw - 2 * var(--pad)) / 784); --k: 1.4; margin-top: 28px; }
@@ -355,9 +361,7 @@
   .was-moved .pad-hint { transform: translateY(-50%) translateX(6px); }
   .pad-hint svg { display: none; }
   .pad-hint { padding: 8px 13px; }
-  /* A thumb scrolls the page from here too; sideways it moves the iPad. */
-  .pad-grab, .win { touch-action: pan-y; }
-  .win-bar { height: calc(46 * var(--k) * var(--u)); font-size: calc(15 * var(--k) * var(--u)); touch-action: none; }
+  .win-bar { height: calc(46 * var(--k) * var(--u)); font-size: calc(15 * var(--k) * var(--u)); }
   .song-play { width: calc(46 * var(--k) * var(--u)); height: calc(46 * var(--k) * var(--u)); }
   [data-side="left"] .pad-hint { right: auto; left: calc(100% + 12px); }
   .win-list { display: none; }
@@ -370,6 +374,13 @@
   .modes label { display: grid; place-items: center; min-height: 54px; padding: 8px 6px; text-align: center; }
   .modes strong { font-size: 1rem; line-height: 1.2; }
   .modes label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* On an iPad a finger scrolls the page from here too; sideways it moves the
+   iPad or a window. */
+@media (pointer: coarse) {
+  .pad-grab, .pad-hint, .win { touch-action: pan-y; }
+  .win-bar { touch-action: none; }
 }
 
 /* --- Draw: a lime field you draw on --------------------------------------------- */
@@ -418,11 +429,14 @@
   transition: opacity 0.25s ease-out;
 }
 .draw.has-pencil .pencil { opacity: 1; }
+.draw-hint { position: absolute; left: 60%; top: clamp(40px, 5vw, 80px); padding: 8px 14px; border-radius: 99px; background: var(--on-accent); color: var(--accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; transition: opacity 0.25s ease-out; }
+.was-drawn .draw-hint, .no-js .draw-hint { opacity: 0; }
 .draw-note { position: relative; z-index: 1; padding-bottom: 28px; font-size: 1rem; pointer-events: none; }
 .no-js .draw-text, .no-js .draw-foot, .no-js .pencil { display: none; }
 .no-js .draw { background: var(--accent) url("assets/world/harbour.webp") right 0 bottom 56px / auto 86% no-repeat; }
 @media (max-width: 760px) {
   .draw-in { min-height: 620px; }
+  .draw-hint { left: var(--pad); top: auto; bottom: calc(62vw + 80px); }
   .feel dd { width: 60px; height: 60px; }
   .feel-press i { width: 60px; height: 60px; }
   .feel-tilt i { height: 60px; }
@@ -598,7 +612,7 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
   padding: 4px 0;
   border: 0;
   background: none;
-  color: #7c7c86;
+  color: #b4b4bd;
   font: inherit;
   font-size: clamp(1.625rem, 0.9rem + 2.1vw, 2.75rem);
   font-weight: 600;
@@ -612,8 +626,12 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 .fix-list button:hover { color: var(--text); }
 .fix-list button[aria-selected="true"] { color: var(--accent); transform: translateX(14px); }
 [dir="rtl"] .fix-list button[aria-selected="true"] { transform: translateX(-14px); }
-.fix-run { padding: clamp(16px, 1.7vw, 24px); border-radius: 28px; background: var(--surface); }
-.fix-desk { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 3%; padding: 14px 0 30px; direction: ltr; }
+/* A picture of the app's own window, so nobody takes it for a check of their PC. */
+.fix-run { --in: clamp(16px, 1.7vw, 24px); padding: 0 var(--in) var(--in); border-radius: 20px; background: var(--surface); }
+.fix-bar { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0 calc(var(--in) * -1); padding: 0 var(--in); border-radius: 20px 20px 0 0; background: #26262b; font-size: 1rem; }
+.fix-bar b { font-weight: 600; }
+.fix-bar span { margin-inline-start: auto; color: var(--muted); }
+.fix-desk { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 3%; padding: 30px 0; direction: ltr; }
 .fx-mon, .fx-pad { position: relative; display: block; }
 .fx-mon { width: 50%; aspect-ratio: 784 / 514.5; }
 .fx-pad { width: 31%; aspect-ratio: 1.4474; margin-bottom: 7%; transition: transform 0.5s var(--ease-out), opacity 0.3s; }
@@ -707,9 +725,9 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 .duo-left .duo-screen { --ox: 905; --oy: 180; left: calc(8.8 * var(--f)); right: 0; border-radius: calc(26 * var(--f)) 0 0 calc(26 * var(--f)); }
 .duo-right .duo-screen { --ox: 1128.2; --oy: 180; left: 0; right: calc(8.8 * var(--f)); border-radius: 0 calc(26 * var(--f)) calc(26 * var(--f)) 0; }
 .duo-out .duo-screen { --ox: 1050; --oy: 180; inset: calc(5.8 * var(--f)) calc(7.3 * var(--f)); border-radius: calc(24 * var(--f)); }
-.duo-hint { position: absolute; left: calc(1116 * var(--f)); top: calc(36 * var(--f)); display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 11px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; transform: translateX(-50%); pointer-events: none; transition: opacity 0.25s ease-out; }
+.duo-hint { position: absolute; left: calc(1116 * var(--f)); top: calc(36 * var(--f)); display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 11px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; transform: translateX(-50%); cursor: pointer; transition: opacity 0.25s ease-out; }
 .duo-hint svg { width: 18px; height: 18px; }
-.was-folded .duo-hint, .is-open .duo-hint, .no-js .duo-hint { opacity: 0; }
+.was-folded .duo-hint, .is-open .duo-hint, .no-js .duo-hint { opacity: 0; pointer-events: none; }
 /* The drawing in the painting's own units, once in every screen it can cross. */
 .tower { position: absolute; left: 0; top: 0; width: calc(210 * var(--f)); height: calc(252 * var(--f)); transform: translate(calc(var(--wx) * var(--f)), calc(var(--wy) * var(--f))); }
 .tower svg { display: block; width: 100%; height: 100%; font-family: var(--font); }
@@ -757,11 +775,11 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 /* Upright: the iPad lies on its side, and what it shows stands up again. */
 #wire .dv-pad > span > * { transform-origin: 0 0; }
 #wire .dv-pad > span > img { left: 0; top: 0; transform: translateX(calc(307.2 * var(--q))) rotate(90deg) translate(calc((var(--x) - var(--sx)) * var(--q)), calc((var(--y) - var(--sy)) * var(--q))); }
-.play-hint { position: absolute; left: 0; top: 0; padding: 8px 14px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; transition: opacity 0.25s ease-out, scale 0.25s ease-out; }
+.play-hint { position: absolute; left: 0; top: 0; padding: 8px 14px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: opacity 0.25s ease-out, scale 0.25s ease-out; }
 .play .play-hint { margin: 0; font-size: 0.9375rem; line-height: 1.2; text-wrap: nowrap; }
 #wire .play-hint { left: calc(26 * var(--q)); top: calc(612 * var(--q)); }
 .play #scan .play-hint { left: calc(26 * var(--q)); top: calc(740 * var(--q)); max-width: calc(460 * var(--q)); padding-block: 9px; border-radius: 18px; text-wrap: balance; }
-.was-tried .play-hint, .is-plugged .play-hint, .no-js .play-hint { opacity: 0; scale: 0.9; }
+.was-tried .play-hint, .is-plugged .play-hint, .no-js .play-hint { opacity: 0; scale: 0.9; pointer-events: none; }
 .wire-lines { position: absolute; left: 0; top: 0; width: 100%; height: calc(714 * var(--q)); overflow: visible; }
 .wire-cable { stroke: #d9d9de; stroke-width: 11; stroke-linecap: round; }
 .wire-plug { position: absolute; left: calc(-30 * var(--q)); top: calc(-24 * var(--q)); width: calc(60 * var(--q)); height: calc(112 * var(--q)); transform: translate(calc(793 * var(--q)), calc(462 * var(--q))); transform-origin: 50% calc(24 * var(--q)); border-radius: 12px; }
@@ -833,7 +851,7 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 .get legend { padding: 0; color: var(--muted); font-size: 1.125rem; }
 .get fieldset label { display: block; width: fit-content; cursor: pointer; }
 .get fieldset input { position: absolute; opacity: 0; pointer-events: none; }
-.get fieldset label span { display: block; padding-top: 10px; color: #7c7c86; font-size: clamp(2rem, 1rem + 2.5vw, 3.375rem); font-weight: 600; letter-spacing: -0.045em; line-height: 1.08; white-space: nowrap; transition: color 0.2s ease-out; }
+.get fieldset label span { display: block; padding-top: 10px; color: #b4b4bd; font-size: clamp(2rem, 1rem + 2.5vw, 3.375rem); font-weight: 600; letter-spacing: -0.045em; line-height: 1.08; white-space: nowrap; transition: color 0.2s ease-out; }
 .get fieldset label:hover input:not(:checked) + span { color: var(--muted); }
 .no-js .get fieldset label + label { display: none; }
 .get fieldset :checked + span { color: var(--accent); }
@@ -848,7 +866,7 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 .get-out li::marker { color: var(--accent); }
 .get-out li + li { margin-top: 14px; }
 .get-go { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
-.get-req { display: flex; flex-direction: column; margin-top: 18px; color: var(--muted); font-size: 1rem; line-height: 1.5; }
+.get-req { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; color: var(--muted); font-size: 1rem; line-height: 1.4; }
 .get-later { visibility: hidden; opacity: 0; font-size: 1.25rem; line-height: 1.4; }
 .get-soon { margin-bottom: 14px; font-size: clamp(2rem, 1rem + 2.5vw, 3.375rem); font-weight: 600; letter-spacing: -0.045em; line-height: 1.08; }
 .get:is([data-pc="mac"], [data-screen="duo"]) .get-now { visibility: hidden; opacity: 0; }

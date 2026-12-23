@@ -150,9 +150,9 @@ class CheckTest(unittest.TestCase):
         self.assertReports("en.json 'download.heading' is not used anywhere")
 
     def test_one_key_one_english(self):
-        self.edit_page("download.html", 'data-i18n="nav.knownIssues">Known issues</a></li>\n',
-                       'data-i18n="nav.knownIssues">Known problems</a></li>\n')
-        self.assertReports("key 'nav.knownIssues' has two English texts")
+        self.edit_page("download.html", 'data-i18n="nav.help">Help</a></li>\n',
+                       'data-i18n="nav.help">Support</a></li>\n')
+        self.assertReports("key 'nav.help' has two English texts")
 
     def test_attribute_key_needs_its_attribute(self):
         self.edit_page("index.html", 'aria-label="Main" data-i18n-aria-label=', 'title="Main" data-i18n-aria-label=')

@@ -61,19 +61,19 @@
     })();
   </script>
   <script src="i18n.js" async></script>
-  <title>Known issues | EternalMonitor</title>
+  <title>Help with EternalMonitor</title>
   <meta name="description" content="Problems we know about in EternalMonitor, and what you can do about each one.">
   <link rel="canonical" href="https://eternalmonitor.dev/known-issues.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="Known issues | EternalMonitor">
+  <meta property="og:title" content="Help with EternalMonitor">
   <meta property="og:description" content="Problems we know about in EternalMonitor, and what you can do about each one.">
   <meta property="og:url" content="https://eternalmonitor.dev/known-issues.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Known issues | EternalMonitor">
+  <meta name="twitter:title" content="Help with EternalMonitor">
   <meta name="twitter:description" content="Problems we know about in EternalMonitor, and what you can do about each one.">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
@@ -131,8 +131,8 @@
   <main id="main">
     <section class="page-head">
       <div class="container">
-        <h1>Known issues</h1>
-        <p class="lead">Try <strong>Fix it</strong> on your PC first, check the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#if-something-goes-wrong" target="_blank" rel="noopener">setup guide</a> or <a href="download.html#feedback">tell us what happened</a>.</p>
+        <h1>Help with EternalMonitor</h1>
+        <p class="lead">If your iPad won’t connect, try <strong>Fix it</strong> in the Windows app first. You can also check the <a href="ipad-second-monitor-windows.html#tips">setup guide</a> or <a href="download.html#feedback">tell us what happened</a>.</p>
       </div>
     </section>
 
@@ -141,39 +141,19 @@
         <aside class="toc" aria-labelledby="toc-title">
           <h2 id="toc-title">On this page</h2>
           <ol>
-              <li><a href="#safety-and-installing">Safety and installing</a></li>
               <li><a href="#connecting">Connecting</a></li>
               <li><a href="#picture-and-sound">Picture and sound</a></li>
               <li><a href="#apple-pencil-and-drawing">Apple Pencil and drawing</a></li>
+              <li><a href="#safety-and-installing">Safety and installing</a></li>
           </ol>
         </aside>
         <div class="issues">
-        <h2 id="safety-and-installing">Safety and installing</h2>
-
-        <article class="issue" id="not-encrypted">
-          <h3><a href="#not-encrypted">The stream isn’t encrypted</a></h3>
-          <p>Pairing controls who can connect. It doesn’t encrypt the picture, sound or what you type.</p>
-          <p class="do">Use a USB cable or a network you trust. Avoid public Wi‑Fi.</p>
-        </article>
-
-        <article class="issue" id="smartscreen">
-          <h3><a href="#smartscreen">Windows protected your PC</a></h3>
-          <p>Windows may show this warning because we haven’t signed the installer yet.</p>
-          <p class="do">Only continue if you downloaded the file from <a href="download.html">eternalmonitor.dev</a>. Check its SHA-256 against the download page, then click <strong>More info</strong> and <strong>Run anyway</strong>.</p>
-        </article>
-
-        <article class="issue" id="windows-only">
-          <h3><a href="#windows-only">Mac and Windows on Arm</a></h3>
-          <p>We haven’t tested EternalMonitor on Windows PCs with Arm processors.</p>
-          <p class="do">EternalMonitor for Mac is coming, with support for iPad and iPhone Duo.</p>
-        </article>
-
         <h2 id="connecting">Connecting</h2>
 
-        <article class="issue" id="usb-windows-version">
-          <h3><a href="#usb-windows-version">USB won’t connect</a></h3>
-          <p>Click <strong>Fix it</strong> if Apple Devices is closed. If it’s missing, click <strong>Get Apple Devices</strong>. Leave it open on the PC.</p>
-          <p class="do">Unlock the iPad, tap <strong>Trust</strong> if asked and reconnect with a data cable. Apple Devices needs Windows 10 version 22H2 or Windows 11. On older Windows 10 PCs, use Wi‑Fi.</p>
+        <article class="issue" id="networks-keep-devices-apart">
+          <h3><a href="#networks-keep-devices-apart">The iPad can’t find the PC</a></h3>
+          <p>Guest networks can keep devices apart. Connect both devices to your home network or use USB.</p>
+          <p class="do">If the iPad says <strong>One switch is off</strong>, tap <strong>Open Settings</strong> and turn on <strong>Local Network</strong>.</p>
         </article>
 
         <article class="issue" id="wrong-address">
@@ -182,10 +162,10 @@
           <p class="do">To enter the address by hand, open <strong>Settings</strong> on the PC, then <strong>Advanced</strong>. Find <strong>Address</strong> under <strong>Network</strong>. On the iPad, tap <strong>My PC isn’t here</strong>, then <strong>Type an address</strong>.</p>
         </article>
 
-        <article class="issue" id="networks-keep-devices-apart">
-          <h3><a href="#networks-keep-devices-apart">The iPad can’t find the PC</a></h3>
-          <p>Guest networks can keep devices apart. Connect both devices to your home network or use USB.</p>
-          <p class="do">If the iPad says <strong>One switch is off</strong>, tap <strong>Open Settings</strong> and turn on <strong>Local Network</strong>.</p>
+        <article class="issue" id="usb-windows-version">
+          <h3><a href="#usb-windows-version">USB won’t connect</a></h3>
+          <p>Click <strong>Fix it</strong> if Apple Devices is closed. If it’s missing, click <strong>Get Apple Devices</strong>. Leave it open on the PC.</p>
+          <p class="do">Unlock the iPad, tap <strong>Trust</strong> if asked and reconnect with a data cable. Apple Devices needs Windows 10 version 22H2 or Windows 11. On older Windows 10 PCs, use Wi‑Fi.</p>
         </article>
 
         <article class="issue" id="run-as-administrator">
@@ -285,6 +265,26 @@
           <p>Windows can occasionally miss a pen movement.</p>
           <p class="do">Lift the Pencil and continue the line. If it keeps happening, tell us your graphics card and how you arranged your monitors.</p>
         </article>
+
+        <h2 id="safety-and-installing">Safety and installing</h2>
+
+        <article class="issue" id="not-encrypted">
+          <h3><a href="#not-encrypted">The stream isn’t encrypted</a></h3>
+          <p>Pairing controls who can connect. It doesn’t encrypt the picture, sound or what you type.</p>
+          <p class="do">Use a USB cable or a network you trust. Avoid public Wi‑Fi.</p>
+        </article>
+
+        <article class="issue" id="smartscreen">
+          <h3><a href="#smartscreen">Windows protected your PC</a></h3>
+          <p>Windows may show this warning because we haven’t signed the installer yet.</p>
+          <p class="do">Only continue if you downloaded the file from <a href="download.html">eternalmonitor.dev</a>. Check its SHA-256 against the download page, then click <strong>More info</strong> and <strong>Run anyway</strong>.</p>
+        </article>
+
+        <article class="issue" id="windows-only">
+          <h3><a href="#windows-only">Mac and Windows on Arm</a></h3>
+          <p>We haven’t tested EternalMonitor on Windows PCs with Arm processors.</p>
+          <p class="do">EternalMonitor for Mac is coming, with support for iPad and iPhone Duo.</p>
+        </article>
       </div>
       </div>
     </section>
@@ -299,7 +299,7 @@
           <li><a href="updates.html">Updates</a></li>
           <li><a href="compatibility.html">Compatibility</a></li>
           <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a></li>
-          <li><a href="known-issues.html" aria-current="page">Known issues</a></li>
+          <li><a href="known-issues.html" aria-current="page">Help</a></li>
         </ul>
         <ul class="footer-links">
           <li><a href="ipad-second-monitor-windows.html">Second monitor guide</a></li>

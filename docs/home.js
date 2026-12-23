@@ -254,9 +254,10 @@
     });
     var drop = function (e) {
       if (!held || e.pointerId !== held.id) return;
-      var far = held.far; held = null;
-      if (far > 6) desk.classList.add('was-moved');
-      dock(P.x + 231 > M + 392 ? 'right' : 'left');
+      var tap = held.far < 12 && e.type === 'pointerup', near = P.x + 231 > M + 392 ? 'right' : 'left'; held = null;
+      if (e.type === 'pointerup') desk.classList.add('was-moved');
+      // A tap on the iPad, or on its label, takes it to the other side.
+      dock(tap ? (side === 'left' ? 'right' : 'left') : near);
     };
     pad.addEventListener('pointerup', drop);
     pad.addEventListener('pointercancel', drop);
@@ -268,6 +269,10 @@
 
     /* Windows: drag either copy; Enter sends one to the other screen. */
     var lift = 1;
+    /* Its x closes it, for a moment. */
+    var shut = function (w) {
+      w.els.forEach(function (c) { c.classList.add('is-shut'); setTimeout(function () { c.classList.remove('is-shut'); }, 1400); });
+    };
     Object.keys(wins).forEach(function (id) {
       var w = wins[id];
       w.els.forEach(function (el, i) {
@@ -277,18 +282,20 @@
           // On a phone a window moves by its bar; the rest of it scrolls the page.
           if (e.pointerType === 'touch' && narrow.matches && !e.target.closest('.win-bar')) return;
           mine(); w.move = (w.move || 0) + 1;
-          var scale = i && mode === 'mirror' ? PW / W : 1;
-          from = { id: e.pointerId, x: e.clientX, y: e.clientY, wx: w.x, wy: w.y, s: scale };
+          var scale = i && mode === 'mirror' ? PW / W : 1, bar = $('.win-bar', el).getBoundingClientRect();
+          from = { id: e.pointerId, x: e.clientX, y: e.clientY, wx: w.x, wy: w.y, s: scale, far: 0, shut: e.clientY < bar.bottom && e.clientX > bar.right - bar.height * 1.2 };
           try { el.setPointerCapture(e.pointerId); } catch (err) {}
           lift++; w.els.forEach(function (c) { c.classList.add('is-held'); c.style.zIndex = lift; });
         });
         el.addEventListener('pointermove', function (e) {
           if (!from || e.pointerId !== from.id) return;
           w.x = from.wx + (e.clientX - from.x) / u / from.s; w.y = from.wy + (e.clientY - from.y) / u / from.s;
+          from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
           put(w);
         });
         var up = function (e) {
           if (!from || e.pointerId !== from.id) return;
+          if (from.shut && from.far < 6 && e.type === 'pointerup') shut(w);
           from = null; w.els.forEach(function (c) { c.classList.remove('is-held'); });
           settle(w);
         };
@@ -517,7 +524,7 @@
     var stroke = null;
     var take = function () { if (!own) { own = true; running++; line.up(); } };
     var spot = function (x, y) { var r = canvas.getBoundingClientRect(); return [x - r.left, y - r.top]; };
-    var begin = function (id, x, y, p, tilt) { take(); var s = spot(x, y); stroke = { id: id, x: s[0], y: s[1], p: p }; line.down(s[0], s[1], p); show(p, tilt); };
+    var begin = function (id, x, y, p, tilt) { var s = spot(x, y), first = !own; take(); stroke = { id: id, x: s[0], y: s[1], p: p, first: first, from: log.length }; field.classList.add('was-drawn'); line.down(s[0], s[1], p); show(p, tilt); };
     var go = function (x, y, p, tilt) {
       var s = spot(x, y), far = Math.hypot(s[0] - stroke.x, s[1] - stroke.y);
       // No sensor: slow is heavy, fast is light.
@@ -526,6 +533,13 @@
       return s;
     };
     var end = function () { if (stroke) { line.up(); stroke = null; } };
+    // A finger that was only scrolling past leaves no mark.
+    var undo = function () {
+      if (!stroke) return;
+      var s = stroke; end(); log.length = s.from; ctx.clearRect(0, 0, w, h);
+      if (s.first) { own = false; field.classList.remove('was-drawn'); if (begun) { auto(); return; } }
+      redraw();
+    };
     var lean = function (e) { return clamp(Math.hypot(e.tiltX || 0, e.tiltY || 0), 0, 70) * ((e.tiltX || 0) < 0 ? -1 : 1); };
     canvas.addEventListener('pointerdown', function (e) {
       if (e.button || stylus) return;
@@ -550,7 +564,7 @@
       if (e.pointerType === 'mouse') hold(last[0], last[1], 30, 0);
     });
     canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointercancel', undo);
     canvas.addEventListener('pointerleave', function () { if (own && !stroke) field.classList.remove('has-pencil'); });
     // Safari on iPad: a finger scrolls the page, Apple Pencil draws. Only touch
     // events can tell them apart early enough to stop the scroll.
@@ -749,6 +763,7 @@
     duo.addEventListener('pointerup', up);
     duo.addEventListener('pointercancel', up);
     duo.addEventListener('click', function (e) { if (!e.detail) { use(); to(open > 0.5 ? 0 : 1); } });
+    $('.duo-hint', fam).addEventListener('click', function () { use(); to(open > 0.5 ? 0 : 1); });
     // The tower tells the visitor's time.
     var clock = $('.clock', fam);
     var tell = function () {
@@ -832,6 +847,7 @@
       },
       end: function (moved) { wire.classList.remove('is-held'); if (!moved) go(base.on ? REST : PORT, 700); else if (!on) go(REST, 600); }
     });
+    $('.play-hint', wire).addEventListener('click', function () { me.touched = true; wire.classList.add('was-tried'); go(PORT, 900); });
     var again = function () { draw(); };
     if ('ResizeObserver' in window) new ResizeObserver(again).observe(wire); else window.addEventListener('resize', again);
     if (!still) { P = { x: REST.x, y: REST.y, a: REST.a }; set(false); }
@@ -870,6 +886,7 @@
       },
       end: function (moved) { base = null; scan.classList.remove('is-held'); if (moved) go(REST, 700); else demo(); }
     });
+    $('.play-hint', scan).addEventListener('click', function () { me.touched = true; scan.classList.add('was-tried'); demo(); });
     var again = function () { draw(); };
     if ('ResizeObserver' in window) new ResizeObserver(again).observe(scan); else window.addEventListener('resize', again);
     if (!still) scan.classList.remove('is-paired');
