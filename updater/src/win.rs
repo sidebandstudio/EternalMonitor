@@ -385,8 +385,9 @@ pub fn processes_running(app: &Path) -> io::Result<Vec<OwnedHandle>> {
     Ok(pids[..count]
         .iter()
         .filter(|&&pid| pid != 0 && pid != me)
-        // Processes of other users and protected ones cannot be opened;
-        // they cannot be this user's EternalMonitor.
+        // Protected processes cannot be opened, nor can those of other users
+        // unless this one has an administrator's rights. Only a process of
+        // this very file counts, whoever runs it: Setup needs the file free.
         .filter_map(|&pid| open_process(pid).ok())
         .filter(|process| {
             image_path(process).is_ok_and(|path| path.eq_ignore_ascii_case(&target_path))

@@ -303,8 +303,14 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         // the same budget; one still running means not installing. An AI
         // agent's helper would stay as long as the agent: it is ended first.
         match end_agent_helpers(&args.app) {
-            Ok(0) => {}
-            Ok(count) => log.note(&format!("ended {count} helpers of AI agents")),
+            Ok(helpers) => {
+                for ended in helpers {
+                    log.note(&match ended {
+                        Ok(()) => "ended the helper of an AI agent".to_string(),
+                        Err(error) => format!("cannot end the helper of an AI agent: {error}"),
+                    });
+                }
+            }
             Err(error) => log.note(&format!("cannot end the helpers of AI agents: {error}")),
         }
         match others_closed(&args.app, deadline) {
@@ -453,28 +459,27 @@ impl Host {
 }
 
 /// Ends the processes running the installed `app` as an AI agent's helper, and
-/// no other. Says how many there were.
+/// no other. One it can't end, because it has just left, say, holds up none of
+/// the others.
 #[cfg(windows)]
-pub fn end_agent_helpers(app: &Path) -> io::Result<usize> {
-    let mut ended = 0;
-    for process in win::processes_running(app)? {
-        // One that ended by itself meanwhile has no command line any more.
-        if win::command_line(&process).is_ok_and(|line| is_agent_helper(&line)) {
-            win::end(&process)?;
-            ended += 1;
-        }
-    }
-    Ok(ended)
+pub fn end_agent_helpers(app: &Path) -> io::Result<Vec<io::Result<()>>> {
+    let mut helpers = win::processes_running(app)?;
+    // One that ended by itself meanwhile has no command line any more.
+    helpers.retain(|process| win::command_line(process).is_ok_and(|line| is_agent_helper(&line)));
+    Ok(helpers.iter().map(win::end).collect())
 }
 
 #[cfg(not(windows))]
-pub fn end_agent_helpers(app: &Path) -> Result<usize, String> {
+pub fn end_agent_helpers(app: &Path) -> Result<Vec<io::Result<()>>, String> {
     let mut helpers = unix_processes_running(app)?;
     helpers.retain(|(_, first)| first == AGENT_HELPER);
-    for (pid, _) in &helpers {
-        unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
-    }
-    Ok(helpers.len())
+    let end = |(pid, _): &(u32, String)| match unsafe {
+        libc::kill(*pid as libc::pid_t, libc::SIGTERM)
+    } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    Ok(helpers.iter().map(end).collect())
 }
 
 /// Whether this Windows command line has [`AGENT_HELPER`] right after the

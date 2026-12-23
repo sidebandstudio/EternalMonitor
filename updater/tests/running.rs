@@ -88,7 +88,8 @@ fn an_update_ends_agents_helpers_and_nothing_else() {
     let elsewhere = dir.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     let mut another_copys = start(&self::app(&elsewhere), &["--agent", "place"]);
-    assert_eq!(eternal_updater::end_agent_helpers(&app).unwrap(), 1);
+    let ended = eternal_updater::end_agent_helpers(&app).unwrap();
+    assert!(matches!(ended[..], [Ok(())]), "{ended:?}");
     helper.wait().unwrap();
     assert!(other.try_wait().unwrap().is_none());
     assert!(another_copys.try_wait().unwrap().is_none());
