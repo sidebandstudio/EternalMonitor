@@ -60,12 +60,25 @@ pub(super) struct Home {
     waited: Option<f64>,
     /// "What happened" about the second screen is open.
     explain: bool,
+    /// This iPad's app can't be a graphics tablet, and the PC was one. Said
+    /// while it is connected, and when that began.
+    pub(super) no_tablet: Option<(u64, Option<Instant>)>,
     /// Windows refused to open the app when it starts.
     start_refused: bool,
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
     qr: Option<(String, QrCode)>,
+}
+
+impl Home {
+    fn no_tablet(&mut self, info: &ClientInfo) -> bool {
+        self.no_tablet = self.no_tablet.and_then(|(ipad, since)| {
+            let since = since.unwrap_or(info.connected_at);
+            (ipad == info.device_id && since == info.connected_at).then_some((ipad, Some(since)))
+        });
+        self.no_tablet.is_some()
+    }
 }
 
 struct Live {
@@ -753,6 +766,11 @@ impl AnalyzerApp {
                     trf("{device} is your drawing tablet", &device),
                     tr("Draw on the iPad and watch this screen."),
                 ),
+            };
+            let body = if self.home.no_tablet(info) {
+                tr("The app on this iPad can't be a graphics tablet yet.")
+            } else {
+                body
             };
             headline(ui, &title, body);
         }

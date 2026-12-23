@@ -527,10 +527,7 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        control
-            .shared
-            .tablet_requested
-            .store(persisted.tablet_mode, Ordering::SeqCst);
+        control.shared.restore_tablet_mode(persisted.tablet_mode);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -925,6 +922,7 @@ impl AnalyzerApp {
         if mode == self.screen_mode() {
             return;
         }
+        self.home.no_tablet = None;
         self.control
             .shared
             .tablet_requested
@@ -1524,6 +1522,11 @@ impl eframe::App for AnalyzerApp {
         self.screen_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
+        }
+        let left = self.control.shared.tablet_left.lock().take();
+        if let Some(left) = left {
+            self.home.no_tablet = left.ipad.map(|ipad| (ipad, None));
+            self.persist_settings();
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {

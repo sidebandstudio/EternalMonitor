@@ -1624,6 +1624,13 @@ async fn execute_actions(
         }
     }
 
+    if let Some(left) = actions.leave_tablet {
+        shared.leave_tablet(left);
+        if let Err(error) = supervisor.restart() {
+            warn!(error = %error, "Failed to request a pipeline restart to leave the tablet mode");
+        }
+    }
+
     if let Some(target) = actions.new_target {
         let info = shared.session.lock().client_info();
         let preference = info
