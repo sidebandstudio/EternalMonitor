@@ -1803,12 +1803,12 @@ fn the_failure_message_check_is_validated_and_bounded() {
     let port = silent.local_addr().unwrap().port();
     let stuck = Endpoints::local(&format!("http://127.0.0.1:{port}")).unwrap();
     let lookup = FailureLookup {
-        saved: Some(release("0.3.9")),
+        saved: Some(release("99.0.0")),
         checks: true,
     };
     assert_eq!(
         lookup.saved_offer().describe(),
-        "Update offer on the failure message: offered version=0.3.9 source=saved fetch=failed"
+        "Update offer on the failure message: offered version=99.0.0 source=saved fetch=failed"
     );
     // Not before the deadline, and at it rather than at a later limit (the
     // failure message's 3 s FAILURE_CHECK, ureq's 10 s connect timeout) or
@@ -1821,7 +1821,7 @@ fn the_failure_message_check_is_validated_and_bounded() {
     let took = started.elapsed();
     assert_eq!(
         offer.describe(),
-        "Update offer on the failure message: offered version=0.3.9 source=saved fetch=failed"
+        "Update offer on the failure message: offered version=99.0.0 source=saved fetch=failed"
     );
     // The wait itself can end a moment early.
     assert!(
