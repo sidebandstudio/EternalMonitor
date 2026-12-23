@@ -89,6 +89,9 @@ struct StreamControls: View {
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
     @State private var wordsHeight: CGFloat = 0
+    /// The last session's answer counts until the next one's, so the panel's
+    /// tiles stay in place while the PC changes its mode.
+    @State private var hasKeyboard = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var handleFocused: Bool
 
@@ -153,6 +156,9 @@ struct StreamControls: View {
             if let failure { AccessibilityNotification.Announcement(failure.sentence).post() }
         }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
+        .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
+            if let has { hasKeyboard = has }
+        }
         // The PC's answer counts for the next time as well.
         .onChange(of: connection.screen.fit, initial: true) { _, fit in
             if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
@@ -179,10 +185,11 @@ struct StreamControls: View {
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
             isTablet: connection.sessionTabletMode,
             pc: connection.hostInfo?.hostName,
-            link: connection.state != .connected || connection.signalLost ? .lost
+            link: connection.modeOnItsWay != nil ? .changing
+                : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),
             soundHere: settings.playPCaudio,
-            hasKeyboard: connection.sessionHasKeyboard,
+            hasKeyboard: hasKeyboard,
             keyboardShown: model.keyboard,
             fills: settings.pictureFit == .fill,
             hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,

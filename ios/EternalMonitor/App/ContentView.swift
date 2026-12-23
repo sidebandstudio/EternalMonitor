@@ -13,7 +13,16 @@ struct ContentView: View {
         Group {
             switch connectionManager.state {
             case .disconnected, .connecting:
-                ConnectView(help: $controls.help, feedback: $controls.feedback)
+                if connectionManager.modeOnItsWay != nil {
+                    // The picture is on its way. The page for connecting
+                    // would show through the words about that.
+                    Theme.canvas
+                        .ignoresSafeArea()
+                        .statusBarHidden()
+                        .persistentSystemOverlays(.hidden)
+                } else {
+                    ConnectView(help: $controls.help, feedback: $controls.feedback)
+                }
             case .connected:
                 if connectionManager.sessionTabletMode {
                     TabletView()
