@@ -1466,7 +1466,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             host_id: r.take(16)?.try_into().unwrap(),
             nonce_r: r.take(16)?.try_into().unwrap(),
             secret: r.take(32)?.try_into().unwrap(),
-            host_version: r.name()?,
+            host_version: r.name(MAX_NAME_LEN)?,
         }),
         PacketType::Computer => ControlMessage::Computer(Computer {
             kind: r.u8()?,
