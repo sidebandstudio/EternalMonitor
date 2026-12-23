@@ -107,6 +107,28 @@ one press, and the next second starts no new one. A press that saw something
 else than what is true now does nothing. While OBS tries to reach the service
 again, the button says "Reconnecting".
 
+## On Windows and on a Mac
+
+`windows.rs` and `mac.rs` list the computer's sources. Both find programs, keep
+their icons and open things through `explorer.rs`; how each system does it is a
+`System`.
+
+A Mac's buttons ask for no permission.
+
+- **Sound** (`mac/sound.rs`): the volume the Mac's own keys change. A device
+  without a mute switch is turned off through its volume, which comes back
+  afterwards. A monitor or speaker without a volume the Mac can set says to use
+  its own buttons. The microphone button turns off every real microphone.
+- **Programs** (`mac/programs.rs`): those in the two Applications folders, the
+  user's own and Finder. A button keeps the program's bundle identifier, so an
+  update or another folder doesn't matter.
+- **Shortcuts and playing** (`mac.rs`) are keys, and need Accessibility like
+  everything else that controls the Mac. Without it the buttons say so. The
+  program never asks from here. Option alone types a character on a Mac, so it
+  isn't enough for a shortcut.
+- **What plays** isn't shown. macOS tells it only through a private interface.
+  The first button is therefore Play or pause, without title and cover.
+
 ## Trying it
 
 `Deck::sample` is a computer that is always the same, for tests and pictures
