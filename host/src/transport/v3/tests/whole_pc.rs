@@ -272,9 +272,9 @@ fn status(messages: &[ControlMessage]) -> Option<HelloStatus> {
 fn a_removed_ipad_needs_the_code_whatever_it_calls_itself() {
     for (device, others) in [(77, false), (78, false), (77, true), (78, true)] {
         let pc = Pc::new(&format!("removed-{device}-{others}"));
-        pc.pairing.lock().ipads.seen(77, now_s());
+        pc.pairing.lock().ipads.seen(77, false, now_s());
         if others {
-            pc.pairing.lock().ipads.seen(999, now_s());
+            pc.pairing.lock().ipads.seen(999, false, now_s());
         }
         let key = pc.move_over(wifi(5), 77, 2);
         assert!(pc.connect(5, 50_000, 77, &key).is_some());
@@ -449,6 +449,10 @@ fn closing_to_older_ipads_ends_their_token() {
     pc.now += EXPIRE_CHECK * 2;
     pc.tick();
     assert_eq!(pc.shared.session.lock().connections(), Connections::V3);
+    assert!(
+        pc.pairing.lock().required,
+        "every device needs a code or key"
+    );
     assert!(pc.pairing.lock().take_unsaved());
     take_older(&pc.shared, true);
     let answer = pc.hello_of(wifi(6), 2, 666, TOKEN, 0);

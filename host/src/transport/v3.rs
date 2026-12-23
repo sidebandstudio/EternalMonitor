@@ -1021,7 +1021,12 @@ impl V3Host {
                         if let (Some(pairing), Some(slot)) =
                             (config.pairing(), self.creds.snapshot.slot_of(&dev_id))
                         {
-                            pairing.lock().ipads.moved(hello.device_id, &slot);
+                            pairing
+                                .lock()
+                                .ipads
+                                .moved(hello.device_id, &slot, self.wall_s(now));
+                            // It may have been the last one.
+                            self.next_expire_check = now;
                         }
                         let hello = self.permitted(&dev_id, hello);
                         actions.merge(session.begin_v3(peer, session_id, &hello, config, now));
@@ -1474,6 +1479,7 @@ impl V3Host {
                     let closes = pairing.ipads.close_if_all_moved(paired, now_s);
                     if closes {
                         // None of them needs it any more.
+                        pairing.ask_everyone();
                         if let Err(error) = pairing.renew_token() {
                             warn!(%error, "Could not renew the pairing token");
                         }
@@ -2058,6 +2064,7 @@ pub fn take_older(shared: &crate::control::SharedControl, takes: bool) {
         if let Some(runtime) = v3.as_mut() {
             runtime.host.close_offers();
         }
+        pairing.ask_everyone();
         if let Err(error) = pairing.renew_token() {
             warn!(%error, "Could not renew the pairing token");
         }
@@ -2241,7 +2248,11 @@ fn turn_on(
         pairing.turn_private();
         let paired = !host.creds.snapshot.is_empty() || host.pairings != Pairings::Ready;
         pairing.ipads.keys_opened(paired);
-        !cfg!(target_os = "macos") && pairing.ipads.takes_older()
+        let older = !cfg!(target_os = "macos") && pairing.ipads.takes_older();
+        if !older {
+            pairing.ask_everyone();
+        }
+        older
     };
     let connections = if older {
         Connections::Both

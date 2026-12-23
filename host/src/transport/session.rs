@@ -1862,7 +1862,7 @@ impl Session {
         if self.connections == Connections::Both && !matches!(source.link, LinkId::Browser { .. }) {
             if let Some(pairing) = pairing.as_mut() {
                 let ipads = &mut pairing.ipads;
-                ipads.seen(hello.device_id, crate::ipads::now_s());
+                ipads.seen(hello.device_id, grant.new_pairing, crate::ipads::now_s());
             }
         }
         let session_id = self.allocate_session_id();

@@ -364,6 +364,11 @@ impl Pairing {
         Ok(())
     }
 
+    /// With v3 only, every device on the network needs a code or a key.
+    pub fn ask_everyone(&mut self) {
+        self.required = true;
+    }
+
     /// Another token: iPads that connect with it pair again.
     pub fn renew_token(&mut self) -> Result<(), getrandom::Error> {
         self.token = new_token()?;
@@ -380,14 +385,16 @@ impl Pairing {
     /// Whether the host offers v3 to the iPad behind `hello` ([`Offer`]), and
     /// the token the offer is for. An iPad with a code or a QR code to give
     /// pairs with that first. While pairing is off, one on the network gets
-    /// none: a key would outlast the switch.
+    /// none: a key would outlast the switch. So does one that moved before:
+    /// each moves once.
     ///
     /// [`Offer`]: eternal_wire::v2::control::Offer
     pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
         if peer.link.is_usb() {
             return Some(None);
         }
-        (self.required && self.is_paired(hello)).then_some(Some(self.token))
+        (self.required && self.is_paired(hello) && !self.ipads.has_moved(hello.device_id))
+            .then_some(Some(self.token))
     }
 
     /// Whether `hello` comes from an iPad this PC is paired with.

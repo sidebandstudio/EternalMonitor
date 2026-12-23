@@ -2456,7 +2456,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     let pairing = shared.pairing.clone();
     let token = pairing.lock().token();
     let config = WithPairing(&pairing);
-    pairing.lock().ipads.seen(77, WALL_S);
+    pairing.lock().ipads.seen(77, false, WALL_S);
     let row = |connected| Paired {
         slot: id(2),
         name: "iPad 33".into(),

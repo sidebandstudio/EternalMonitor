@@ -30,7 +30,7 @@ const MAX_IPADS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Ipad {
-    /// The id it sends when it connects; 0 for all that send none.
+    /// The id it sends when it connects.
     id: u64,
     /// When it last connected without v3, in seconds since the Unix epoch.
     seen: u64,
@@ -188,39 +188,55 @@ impl Ipads {
         [self.saver.clone(), self.note_saver.clone()]
     }
 
-    /// The iPad `id` connected without v3.
-    pub fn seen(&mut self, id: u64, now_s: u64) {
-        let ipads = &mut self.saved.ipads;
-        let i = ipads.iter().position(|ipad| ipad.id == id);
-        // A day's difference is enough, and saves the file once a day.
-        if i.is_some_and(|i| {
-            let ipad = &ipads[i];
-            ipad.moved.is_none() && now_s.saturating_sub(ipad.seen) < DAY
-        }) {
+    /// The iPad `id` connected without v3. One that sends no id can't move,
+    /// so nothing waits for it. Nor for one that moved, unless its user typed
+    /// a code or scanned one (`paired`).
+    pub fn seen(&mut self, id: u64, paired: bool, now_s: u64) {
+        if id == 0 || !paired && self.has_moved(id) {
             return;
         }
-        i.map(|i| ipads.remove(i));
-        ipads.push(Ipad {
+        // A day's difference is enough, and saves the file once a day.
+        let is_fresh = |ipad: &Ipad| {
+            ipad.id == id && ipad.moved.is_none() && now_s.saturating_sub(ipad.seen) < DAY
+        };
+        if self.saved.ipads.iter().any(is_fresh) {
+            return;
+        }
+        self.keep(Ipad {
             id,
             seen: now_s,
             moved: None,
         });
+    }
+
+    /// The iPad `id` connected with v3, in `slot` of the pairings.
+    pub fn moved(&mut self, id: u64, slot: &[u8; 16], now_s: u64) {
+        let slot = Some(crate::pairing::token_hex(slot));
+        let ipads = &self.saved.ipads;
+        if id == 0 || ipads.iter().any(|i| i.id == id && i.moved == slot) {
+            return;
+        }
+        self.keep(Ipad {
+            id,
+            seen: now_s,
+            moved: slot,
+        });
+    }
+
+    /// Puts `ipad` on the list, in place of what it says about it.
+    fn keep(&mut self, ipad: Ipad) {
+        let ipads = &mut self.saved.ipads;
+        ipads.retain(|other| other.id != ipad.id);
+        ipads.push(ipad);
         if ipads.len() > MAX_IPADS {
             ipads.remove(0);
         }
         self.save();
     }
 
-    /// The iPad `id` connected with v3, in `slot` of the pairings.
-    pub fn moved(&mut self, id: u64, slot: &[u8; 16]) {
-        let slot = crate::pairing::token_hex(slot);
-        let Some(ipad) = self.saved.ipads.iter_mut().find(|ipad| ipad.id == id) else {
-            return;
-        };
-        if id != 0 && ipad.moved.as_ref() != Some(&slot) {
-            ipad.moved = Some(slot);
-            self.save();
-        }
+    pub fn has_moved(&self, id: u64) -> bool {
+        let mut ipads = self.saved.ipads.iter();
+        ipads.any(|ipad| ipad.id == id && ipad.moved.is_some())
     }
 
     /// The iPads this PC took in the last 90 days that haven't moved.
@@ -297,11 +313,11 @@ mod tests {
     fn a_new_pc_stops_taking_older_ipads_once_its_own_have_moved() {
         let mut ipads = list(true);
         assert!(!ipads.close_if_all_moved(false, DAY), "it has none yet");
-        ipads.seen(1, DAY);
-        ipads.seen(2, DAY);
-        ipads.moved(1, &SLOT);
+        ipads.seen(1, false, DAY);
+        ipads.seen(2, false, DAY);
+        ipads.moved(1, &SLOT, DAY);
         assert!(!ipads.close_if_all_moved(true, 2 * DAY));
-        ipads.moved(2, &[8; 16]);
+        ipads.moved(2, &[8; 16], DAY);
         assert!(ipads.close_if_all_moved(true, 2 * DAY));
         assert!(!ipads.takes_older());
         assert!(!ipads.close_if_all_moved(true, 2 * DAY), "only once");
@@ -310,16 +326,46 @@ mod tests {
     #[test]
     fn an_ipad_not_seen_for_90_days_holds_nothing_up() {
         let mut ipads = list(true);
-        ipads.seen(1, DAY);
+        ipads.seen(1, false, DAY);
         assert!(!ipads.close_if_all_moved(true, 90 * DAY));
         assert!(ipads.close_if_all_moved(true, 91 * DAY));
     }
 
     #[test]
+    fn an_ipad_without_an_id_holds_nothing_up() {
+        let mut ipads = list(true);
+        ipads.seen(0, true, DAY);
+        assert_eq!(ipads.not_moved(DAY), 0);
+        assert!(ipads.close_if_all_moved(true, DAY));
+    }
+
+    #[test]
+    fn an_ipad_that_moved_waits_only_if_its_user_pairs_it_again() {
+        let mut ipads = list(true);
+        ipads.seen(1, false, DAY);
+        ipads.moved(1, &SLOT, DAY);
+        ipads.seen(1, false, 3 * DAY);
+        assert!(ipads.has_moved(1) && ipads.all_moved(3 * DAY));
+        ipads.seen(1, true, 3 * DAY);
+        assert!(!ipads.has_moved(1) && !ipads.all_moved(3 * DAY));
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_never_adds_to_the_wait() {
+        let mut ipads = list(false);
+        ipads.saved.since = 1_000 * DAY;
+        ipads.seen(1, false, 1_000 * DAY);
+        // The clock was wrong, and is right again.
+        assert!(!ipads.close_if_all_moved(true, 100 * DAY));
+        assert!(!ipads.close_if_all_moved(true, 189 * DAY));
+        assert!(ipads.close_if_all_moved(true, 190 * DAY));
+    }
+
+    #[test]
     fn a_pc_from_before_the_list_waits_90_days() {
         let mut ipads = list(false);
-        ipads.seen(1, DAY);
-        ipads.moved(1, &SLOT);
+        ipads.seen(1, false, DAY);
+        ipads.moved(1, &SLOT, DAY);
         assert!(!ipads.close_if_all_moved(true, 90 * DAY));
         assert!(ipads.close_if_all_moved(true, 91 * DAY));
         // And as long again once the switch lets them in.
@@ -335,9 +381,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(RECORD);
         let mut ipads = Ipads::open(path.clone(), true, DAY);
-        ipads.seen(1, DAY);
-        ipads.seen(2, DAY);
-        ipads.moved(1, &SLOT);
+        ipads.seen(1, false, DAY);
+        ipads.seen(2, false, DAY);
+        ipads.moved(1, &SLOT, DAY);
         ipads.take_older(false, DAY);
         for saver in ipads.savers() {
             assert!(saver.flush(std::time::Duration::from_secs(20)));
