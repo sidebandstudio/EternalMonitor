@@ -16,7 +16,9 @@ config never blocks or degrades a PC or iPad that works.** It may only
 - send the USB cable through Apple Devices again, should the PC's own way to
   the iPad stop working. The cable then works as it did before 0.4, and the PC
   offers to install Apple Devices. This is the one setting that a running app
-  follows as soon as it reads it, at its daily update check: from then on it
+  follows as soon as it reads it: at its daily update check, and with automatic
+  checks on also when it is about to take an iPad and the last reading is more
+  than six hours old. The cable doesn't wait for that. From then on the app
   takes no iPad its own way, and a picture that runs goes on until its cable
   ends. Back to its own way it goes with its next launch.
 

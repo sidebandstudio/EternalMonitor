@@ -330,6 +330,10 @@ impl Pc for ThisPc {
         apple_usb::apple_devices_installed()
     }
 
+    fn ask_for_settings(&mut self) {
+        crate::updates::settings_wanted();
+    }
+
     fn service_comes(&mut self) -> bool {
         let until = *self.comes_until.get_or_insert_with(|| {
             let left = SERVICE_STARTS.checked_sub(signed_in_for()?)?;

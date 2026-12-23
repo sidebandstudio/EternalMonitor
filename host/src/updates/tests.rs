@@ -3236,3 +3236,51 @@ fn a_stale_fix_cannot_hide_the_matching_verified_beta() {
         .is_err()
     );
 }
+
+/// Before the cable takes an iPad: only an old reading is repeated, once
+/// however often it is asked for, and never against the user's choice.
+#[test]
+fn the_settings_are_read_again_before_the_cable_takes_an_ipad() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let reads = Arc::new(AtomicUsize::new(0));
+    let served = reads.clone();
+    let base = serve(Box::new(move |_, _| {
+        served.fetch_add(1, Ordering::SeqCst);
+        (404, vec![], vec![])
+    }));
+    const HOUR: u64 = 60 * 60;
+    for (hours, auto, expected, checked) in [
+        (7, true, 1, false),
+        (5, true, 0, false),
+        (7, false, 0, false),
+        // The daily check is due: that reads them, too.
+        (25, true, 1, true),
+    ] {
+        let at = now_secs() - hours * HOUR;
+        let state = State::new(
+            "0.3.4",
+            auto,
+            Saved {
+                checked_at: Some(at),
+                ..Saved::default()
+            },
+        );
+        let worker = Worker {
+            endpoints: Endpoints::local(&base).unwrap(),
+            ..worker(
+                state,
+                Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
+            )
+        };
+        let state = worker.state.clone();
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..3 {
+            tx.send(Command::Settings).unwrap();
+        }
+        drop(tx);
+        reads.store(0, Ordering::SeqCst);
+        worker.run(rx);
+        assert_eq!(reads.load(Ordering::SeqCst), expected, "{hours} h, {auto}");
+        assert_eq!(state.lock().saved.checked_at != Some(at), checked);
+    }
+}

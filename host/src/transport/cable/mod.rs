@@ -99,6 +99,9 @@ trait Pc: Send {
     /// Whether somebody has just signed in and Apple's service comes up by
     /// itself.
     fn service_comes(&mut self) -> bool;
+    /// Our way is about to take an iPad: somebody may look whether it has
+    /// been turned off for everyone.
+    fn ask_for_settings(&mut self);
     /// Installs Apple Devices, on a thread of its own, until `install` says
     /// to stop.
     fn install(&mut self, install: Install);
@@ -642,6 +645,8 @@ impl<P: Pc> Runner<P> {
         match act {
             Act::Hold => match self.pc.hold() {
                 Ok(()) => {
+                    // The iPad comes up a few seconds after this.
+                    self.pc.ask_for_settings();
                     info!("Holding the event that brings up the iPad's second interface");
                     self.cant_hold = false;
                 }

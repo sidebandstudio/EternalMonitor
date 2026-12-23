@@ -1593,6 +1593,8 @@ struct FakeState {
     held: bool,
     /// Windows refuses the event.
     no_event: bool,
+    /// How often the settings in the manifest were asked for.
+    settings_asked: usize,
     manners: Manners,
     pipes: Vec<Arc<StandIn>>,
     log: Vec<&'static str>,
@@ -1665,6 +1667,9 @@ impl Pc for FakePc {
     }
     fn service_comes(&mut self) -> bool {
         self.0.lock().service_comes
+    }
+    fn ask_for_settings(&mut self) {
+        self.0.lock().settings_asked += 1;
     }
     fn install(&mut self, install: Install) {
         assert!(!install.stopped());
@@ -2012,9 +2017,13 @@ fn the_switch_from_afar_works_while_the_app_runs() {
         ipads: BTreeSet::from(["a"]),
         ..FakeState::default()
     });
+    steps.step(0);
+    let asked = steps.pc.0.lock().settings_asked;
+    assert_eq!((asked, steps.own().len()), (1, 0), "before it is taken");
     for _ in 0..4 {
         steps.step(0);
     }
+    assert_eq!(steps.pc.0.lock().settings_asked, 1);
     steps.runner.cable.is_this_thread_s();
     let fetched = |value: bool| {
         let config = serde_json::json!({ "schema": 1, "cable_uses_apple_devices": value });
