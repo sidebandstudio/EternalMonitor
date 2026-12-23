@@ -590,8 +590,8 @@ extension ConnectionManager.Note {
         switch self {
         case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
         case .touchOff: L("Touch is off. You can only look")
-        case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0)") }
-            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC")
+        case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0), your fingers don't") }
+            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't")
         case .drawingOff: L("Drawing mode is off")
         }
     }

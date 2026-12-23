@@ -89,9 +89,21 @@ extension DeviceSettings {
         ]
     }
 
-    /// `value` is one that `take` let through.
+    static let untoldKey = "turnedOnByPC"
+
+    /// What the PC turned on that controls it from here, until the owner of
+    /// this device could read so or turned it off.
+    static var untold: Set<Kind> {
+        get { Set((UserDefaults.standard.array(forKey: untoldKey) as? [Int] ?? []).compactMap { Kind(rawValue: UInt8(clamping: $0)) }) }
+        set { if newValue != untold { UserDefaults.standard.set(newValue.map { Int($0.rawValue) }, forKey: untoldKey) } }
+    }
+
+    /// What the PC asks for. `value` is one that `take` let through.
     static func set(_ kind: Kind, _ value: Data, _ defaults: UserDefaults = .standard) {
         let number = Int(value.first ?? 0)
+        if kind == .touch || kind == .drawingMode {
+            if number == 1 { untold.insert(kind) } else { untold.remove(kind) }
+        }
         switch kind {
         case .touch: defaults.set(number == 1, forKey: "controlPC")
         case .screenOn: defaults.set(number == 1, forKey: "keepScreenAwake")

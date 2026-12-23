@@ -103,7 +103,7 @@ final class ControlPanelTests: UITestCase {
 
         app = launch("mac", ["EM_UI_PC_DRAWING": "1"])
         XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 20))
-        XCTAssertEqual(app.staticTexts["display.note"].label, "Drawing mode is on. Apple Pencil and keyboard control Studio Mac")
+        XCTAssertEqual(app.staticTexts["display.note"].label, "Drawing mode is on. Apple Pencil and keyboard control Studio Mac, your fingers don't")
         app.openControls()
         let drawing = app.switches["display.drawingMode"]
         XCTAssertTrue(app.swipeUp(toReveal: drawing))

@@ -31976,144 +31976,144 @@
         }
       }
     },
-    "Drawing mode is on. Apple Pencil and keyboard control %@" : {
+    "Drawing mode is on. Apple Pencil and keyboard control %@, your fingers don't" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "وضع الرسم قيد التشغيل. يتحكم Apple Pencil ولوحة المفاتيح في %@"
+            "value" : "وضع الرسم قيد التشغيل. يتحكم Apple Pencil ولوحة المفاتيح في %@، وليس أصابعك"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern %@"
+            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern %@, deine Finger nicht"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drawing mode is on. Apple Pencil and keyboard control %@"
+            "value" : "Drawing mode is on. Apple Pencil and keyboard control %@, your fingers don't"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan %@"
+            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan %@, los dedos no"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent %@"
+            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent %@, mais pas vos doigts"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड %@ को नियंत्रित करते हैं"
+            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड %@ को नियंत्रित करते हैं, उँगलियाँ नहीं"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "描画モードがオンです。Apple Pencil とキーボードで %@ を操作できます"
+            "value" : "描画モードがオンです。Apple Pencil とキーボードで %@ を操作できます。指では操作できません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 %@ 제어"
+            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 %@ 제어, 손가락으로는 제어 안 됨"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam %@"
+            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam %@, os dedos não"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют %@"
+            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют %@, а пальцы — нет"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "绘图模式已开启。Apple Pencil 和键盘可操作 %@"
+            "value" : "绘图模式已开启。Apple Pencil 和键盘可操作 %@，手指不能"
           }
         }
       }
     },
-    "Drawing mode is on. Apple Pencil and keyboard control your PC" : {
+    "Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "وضع الرسم قيد التشغيل. يتحكم Apple Pencil ولوحة المفاتيح في الكمبيوتر"
+            "value" : "وضع الرسم قيد التشغيل. يتحكم Apple Pencil ولوحة المفاتيح في الكمبيوتر، وليس أصابعك"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern deinen PC"
+            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern deinen PC, deine Finger nicht"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drawing mode is on. Apple Pencil and keyboard control your PC"
+            "value" : "Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan tu PC"
+            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan tu PC, los dedos no"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent votre PC"
+            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent votre PC, mais pas vos doigts"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड आपके PC को नियंत्रित करते हैं"
+            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड आपके PC को नियंत्रित करते हैं, उँगलियाँ नहीं"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "描画モードがオンです。Apple Pencil とキーボードで PC を操作できます"
+            "value" : "描画モードがオンです。Apple Pencil とキーボードで PC を操作できます。指では操作できません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 PC 제어"
+            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 PC 제어, 손가락으로는 제어 안 됨"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam seu PC"
+            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam seu PC, os dedos não"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют вашим ПК"
+            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют вашим ПК, а пальцы — нет"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "绘图模式已开启。Apple Pencil 和键盘可操作你的电脑"
+            "value" : "绘图模式已开启。Apple Pencil 和键盘可操作你的电脑，手指不能"
           }
         }
       }

@@ -27,7 +27,7 @@ struct SettingsView: View {
     @State private var asksToForget = false
     @State private var forgot = false
     @State private var couldNotForget = false
-    /// Kept while Settings are open, so the switch stays under the finger.
+    /// Kept while Settings are open, so the switches stay under the finger.
     @State private var offersTouch = false
     @State private var offersDrawingMode = false
     /// Close Settings and open the first screen, or the one for an address.
@@ -75,7 +75,7 @@ struct SettingsView: View {
         }
         .presentationBackground(Color(hex: 0x0F0F11))
         .presentationCornerRadius(28)
-        .onAppear { offersTouch = connectionManager.hostInfo == nil && !settings.controlPC }
+        .onChange(of: connectionManager.hostInfo == nil, initial: true) { _, alone in if alone { offersTouch = true } }
         .onChange(of: settings.drawingMode, initial: true) { _, on in if on { offersDrawingMode = true } }
     }
 
@@ -88,8 +88,8 @@ struct SettingsView: View {
             SettingsLine()
             resumes
             SettingsLine()
-            // The graphics tablet doesn't start without it, so it can be
-            // turned on before the PC is there.
+            // While there is no PC to ask: the graphics tablet doesn't start
+            // without it, and a PC may have turned it on.
             if offersTouch {
                 touch
                 SettingsLine()

@@ -12,7 +12,7 @@ final class DeviceSettingsTests: XCTestCase {
         let saved = store.connections
         let keys = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "controlPC",
                     "keepScreenAwake", "tablet.tool", "tablet.scale", "targetFPS", "showHUD", "commandAsControl", "drawingMode",
-                    DeviceName.key, ConnectionManager.settingsOnPCKey]
+                    DeviceName.key, ConnectionManager.settingsOnPCKey, DeviceSettings.untoldKey]
         let before = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
@@ -83,7 +83,8 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertTrue(condition(), description)
     }
 
-    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, paired: Bool = true, picture: Bool = true) async throws -> (ConnectionManager, AppSettings) {
+    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, paired: Bool = true, picture: Bool = true,
+                        beforeItAnswers: (ConnectionManager, AppSettings) -> Void = { _, _ in }) async throws -> (ConnectionManager, AppSettings) {
         var timing = ConnectionManager.Timing(connectTimeoutSeconds: 5)
         timing.noteOnSeconds = 1
         timing.noteOffSeconds = 1
@@ -98,6 +99,7 @@ final class DeviceSettingsTests: XCTestCase {
         manager.noteCanBeSeen = true
         manager.findPCs = { _ in [] }
         manager.connect(host: "127.0.0.1", port: host.port)
+        beforeItAnswers(manager, settings)
         let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
         XCTAssertTrue(accepted)
         try await until("handshake") { manager.hostInfo != nil }
@@ -321,6 +323,87 @@ final class DeviceSettingsTests: XCTestCase {
         host.sendKeyframe(try FakeUDPHost.keyframe())
         try await comeBack(manager, host, drawing: true)
         XCTAssertEqual(manager.note, .drawingOn)
+    }
+
+    func testDrawingModeTurnedOffWhileItConnectsCounts() async throws {
+        UserDefaults.standard.set(true, forKey: "drawingMode")
+        let host = FakeUDPHost()
+        let (manager, _) = try await stream(host) { manager, settings in
+            XCTAssertEqual(manager.state, .connecting)
+            XCTAssertTrue(manager.sessionDrawingMode)
+            settings.drawingMode = false
+            manager.applyDrawingMode()
+        }
+        defer { manager.cancel() }
+        try await comeBack(manager, host, drawing: false)
+        XCTAssertNil(manager.note, "it was chosen here")
+    }
+
+    // MARK: - The owner is told of what the PC turned on
+
+    /// A change of the PC's mode ends the session.
+    func testTouchIsSaidAgainWhenItsNoteWasCutShort() async throws {
+        UserDefaults.standard.set(false, forKey: "controlPC")
+        UserDefaults.standard.set(true, forKey: "autoReconnect")
+        let host = FakeUDPHost()
+        let (manager, _) = try await stream(host)
+        defer { manager.cancel() }
+        manager.noteCanBeSeen = false
+        host.sendDeviceAsk([Self.wish(1, .touch, 1)], seq: 10)
+        try await until("the note") { manager.note == .touchOn }
+        for told in [false, true] {
+            host.sendBye(.error)
+            try await until("the session ends") { manager.state != .connected }
+            XCTAssertNil(manager.note)
+            try await comeBack(manager, host, drawing: false)
+            XCTAssertEqual(manager.note, told ? nil : .touchOn)
+            manager.noteCanBeSeen = true
+            try await until("the note goes") { manager.note == nil }
+        }
+        XCTAssertTrue(manager.sessionWantsInput)
+    }
+
+    /// Fingers do nothing in Drawing mode, so touch is said after it.
+    func testTouchAndDrawingModeAreBothSaid() async throws {
+        UserDefaults.standard.set(false, forKey: "controlPC")
+        let host = FakeUDPHost()
+        let (manager, settings) = try await stream(host)
+        defer { manager.cancel() }
+        _ = try await said(host)
+        host.sendDeviceAsk([Self.wish(1, .touch, 1), Self.wish(2, .drawingMode, 1)], seq: 10)
+        try await comeBack(manager, host, drawing: true)
+        XCTAssertEqual(manager.note, .drawingOn)
+        manager.takeBack()
+        try await comeBack(manager, host, drawing: false)
+        XCTAssertEqual(manager.note, .drawingOff)
+        try await until("touch is said too") { manager.note == .touchOn }
+        XCTAssertTrue(manager.sessionWantsInput)
+        manager.takeBack()
+        XCTAssertFalse(settings.controlPC)
+        XCTAssertFalse(manager.sessionWantsInput)
+        XCTAssertEqual(manager.note, .touchOff)
+        try await until("the note goes") { manager.note == nil }
+    }
+
+    /// The app was closed in between.
+    func testTouchTurnedOnByThePCIsSaidWhenTheAppIsBack() async throws {
+        for chosenHere in [false, true] {
+            UserDefaults.standard.set(false, forKey: "controlPC")
+            let host = FakeUDPHost()
+            let (manager, settings) = try await stream(host)
+            manager.noteCanBeSeen = false
+            host.sendDeviceAsk([Self.wish(1, .touch, 1)], seq: 10)
+            try await until("the note") { manager.note == .touchOn }
+            manager.cancel()
+            if chosenHere {
+                settings.controlPC = false
+                settings.controlPC = true
+            }
+            let next = FakeUDPHost()
+            let (later, _) = try await stream(next)
+            XCTAssertEqual(later.note, chosenHere ? nil : .touchOn)
+            later.cancel()
+        }
     }
 }
 

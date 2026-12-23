@@ -89,8 +89,9 @@ final class SettingsTests: UITestCase {
                 XCTAssertFalse(app.buttons[id].exists, id)
             }
             for id in ["settings.keepScreenAwake", "settings.showHUD"] { XCTAssertFalse(app.switches[id].exists, id) }
-            // The graphics tablet needs it before there is a PC to ask.
-            XCTAssertEqual(app.switches["settings.controlPC"].exists, touch == "NO")
+            // There is no PC now. The graphics tablet needs it before there is
+            // one, and a PC may have turned it on.
+            XCTAssertEqual(app.switches["settings.controlPC"].value as? String, touch == "YES" ? "1" : "0")
             XCTAssertFalse(app.switches["settings.drawingMode"].exists)
             for id in ["settings.connectByItself", "settings.allowUSB", "settings.resume"] {
                 XCTAssertTrue(app.switches[id].exists, id)
@@ -134,7 +135,7 @@ final class SettingsTests: UITestCase {
         let app = launch("mirror", moved: true, ["EM_UI_PC_DRAWING": "1", "EM_UI_GIVEN_NAME": "Main PC"])
         let note = app.staticTexts["display.note"], off = app.buttons["display.note.off"]
         XCTAssertTrue(off.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(note.label, "Drawing mode is on. Apple Pencil and keyboard control Main PC")
+        XCTAssertEqual(note.label, "Drawing mode is on. Apple Pencil and keyboard control Main PC, your fingers don't")
         capture("drawing-from-pc", app)
         app.openControls()
         let inPanel = app.switches["display.drawingMode"]
