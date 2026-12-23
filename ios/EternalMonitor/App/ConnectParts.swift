@@ -3,6 +3,16 @@ import SwiftUI
 // The pieces the connect screens share: one centred page, the PC as a
 // picture of its monitor, a list of steps, and the buttons.
 
+extension EnvironmentValues {
+    /// An iPhone on its side: wide, with little room from top to bottom.
+    @Entry var lowScreen = false
+}
+
+extension CGSize {
+    /// The room an iPhone on its side leaves. iPhone Duo has more both ways.
+    var isLowScreen: Bool { DeviceNoun.isPhone && height < 430 && width > height }
+}
+
 /// A connect screen: its content in the middle, scrolling when large text or
 /// a small window needs the room.
 struct ConnectPage<Content: View>: View {
@@ -12,11 +22,13 @@ struct ConnectPage<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let low = geometry.size.isLowScreen
             ScrollView {
                 VStack(spacing: 0) { content }
+                    .environment(\.lowScreen, low)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
-                    .padding(.vertical, margin)
+                    .padding(.vertical, low ? min(margin, 16) : margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -62,6 +74,8 @@ struct ConnectText: View {
     var body: some View {
         Text(text)
             .font(.app(19, relativeTo: .title3))
+            // The app's name in one piece on the narrowest iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility4 : .accessibility5))
             .lineSpacing(4)
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
@@ -182,6 +196,27 @@ struct PCPicture: View {
     }
 }
 
+/// A PC's picture with what belongs to it below, or beside it on a low screen.
+struct PCAndWords<Content: View>: View {
+    var empty = false
+    var width: CGFloat = 250
+    var spacing: CGFloat = 15
+    var canBeBeside = true
+    @ViewBuilder let content: Content
+    @Environment(\.lowScreen) private var low
+
+    var body: some View {
+        let beside = low && canBeBeside
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
+        layout {
+            PCPicture(empty: empty, width: beside ? 150 : low ? 90 : width)
+                .padding(.bottom, empty || beside ? 0 : 4)
+            VStack(spacing: spacing) { content }
+                .frame(maxWidth: beside ? .infinity : nil)
+        }
+    }
+}
+
 /// The card a PC's picture sits on.
 struct PCCardBackground: ViewModifier {
     var padding: CGFloat = 24
@@ -206,8 +241,8 @@ struct PCCard: View {
 
     var body: some View {
         Button(action: connect) {
-            VStack(spacing: 15) {
-                PCPicture(width: pictureWidth).padding(.bottom, 4)
+            // Several share the width of a low screen.
+            PCAndWords(width: pictureWidth, canBeBeside: prominent) {
                 Text(name)
                     .font(.app(22, .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.text)

@@ -91,12 +91,13 @@ struct StreamControls: View {
     @State private var wordsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var handleFocused: Bool
+    @State private var low = false
 
     var body: some View {
         ZStack(alignment: .top) {
             ZStack {
                 if let mode = connection.modeOnItsWay {
-                    ModeOnItsWay(mode: mode, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
+                    ModeOnItsWay(mode: mode, low: low, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
             }
             .animation(Motion.fade, value: connection.modeOnItsWay)
@@ -124,7 +125,7 @@ struct StreamControls: View {
             GeometryReader { geometry in
                 if model.isOpen {
                     ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
-                                 width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
+                                 width: min(low ? 720 : 620, geometry.size.width - 28), low: low, frames: frames, act: act, slide: slide)
                         .equatable()
                         .coordinateSpace(name: PanelFrames.space)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
@@ -147,6 +148,7 @@ struct StreamControls: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.isLowScreen } action: { low = $0 }
         .animation(Motion.fade, value: connection.screenFailure)
         .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
         .onChange(of: connection.screenFailure) { _, failure in
@@ -388,12 +390,14 @@ private struct HandleHint: View {
 /// did at the PC. The connection may close and open under it.
 private struct ModeOnItsWay: View {
     let mode: ScreenControls.Mode
+    let low: Bool
     /// Where the room for the words begins, and what they need of it.
     let top: CGFloat
     @Binding var height: CGFloat
 
     var body: some View {
-        VStack(spacing: 18) {
+        let layout = low ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
+        layout {
             ProgressView().controlSize(.large).tint(Theme.accent)
             Text(mode.coming)
                 .font(.app(24, .semibold, relativeTo: .title2))
@@ -403,7 +407,7 @@ private struct ModeOnItsWay: View {
                 // An iPhone on its side has little room left for the panel.
                 .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
         }
-        .padding(24)
+        .padding(low ? 14 : 24)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("display.modeOnItsWay")

@@ -75,6 +75,8 @@ struct PairingScreen: View {
         Text(pc.map { L("It's showing on \($0) now. You only do this once.") }
              ?? L("It's showing on your PC now. You only do this once."))
             .font(.app(17, relativeTo: .body))
+            // An iPhone keeps most of its screen for the keys.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 10)

@@ -53,12 +53,14 @@ struct ControlPanel: View, Equatable {
     /// The control the hardware keyboard is on.
     let focus: Action?
     let width: CGFloat
+    /// An iPhone on its side.
+    let low: Bool
     let frames: PanelFrames
     let act: (Action) -> Void
     let slide: (Slider, Double) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.facts == b.facts && a.page == b.page && a.focus == b.focus && a.width == b.width
+        a.facts == b.facts && a.page == b.page && a.focus == b.focus && a.width == b.width && a.low == b.low
     }
 
     @ObservedObject private var language = LanguageStore.shared
@@ -67,6 +69,8 @@ struct ControlPanel: View, Equatable {
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
     /// Very large text on an upright iPhone: a word needs the whole width.
     private var slim: Bool { DeviceNoun.isPhone && width < 520 && textSize.isAccessibilitySize }
+    /// Settings and Disconnect stay in sight below the tiles.
+    private var compact: Bool { low && !narrow }
     private var screen: ScreenControls { facts.screen }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
@@ -81,7 +85,7 @@ struct ControlPanel: View, Equatable {
                     case .area: area
                     }
                 }
-                .padding(18)
+                .padding(compact ? 13 : 18)
                 // The longest words, as "Einstellungen", in one piece.
                 .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
             }
@@ -107,7 +111,7 @@ struct ControlPanel: View, Equatable {
             if screen.isSupported {
                 EqualColumns(count: narrow ? 1 : 3, spacing: 10) {
                     ForEach(ScreenControls.Mode.allCases, id: \.self) { mode in
-                        ModeCard(mode: mode, selected: screen.mode == mode, wide: narrow && !slim,
+                        ModeCard(mode: mode, selected: screen.mode == mode, wide: compact || narrow && !slim, brief: compact,
                                  enabled: screen.offers(mode), focused: focus == .mode(mode)) { act(.mode(mode)) }
                             .panelItem(.mode(mode), frames)
                     }
@@ -547,6 +551,8 @@ private struct ModeCard: View {
     let selected: Bool
     /// One below the other, with the picture at the side.
     let wide: Bool
+    /// Its name alone.
+    let brief: Bool
     let enabled: Bool
     let focused: Bool
     let action: () -> Void
@@ -554,22 +560,28 @@ private struct ModeCard: View {
     var body: some View {
         Button(action: action) {
             let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            // One long word gets a little smaller before it breaks.
+            let word = brief && !mode.title.contains(" ")
             layout {
                 ModePicture(mode: mode, on: selected)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mode.title)
                         .font(.app(16, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
-                    Text(mode.detail)
-                        .font(.app(14, relativeTo: .subheadline))
-                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(word ? 1 : nil)
+                        .minimumScaleFactor(word ? 0.7 : 1)
+                    if !brief {
+                        Text(mode.detail)
+                            .font(.app(14, relativeTo: .subheadline))
+                            .foregroundStyle(Theme.textMuted)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 15)
-            .padding(.vertical, 13)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.vertical, brief ? 9 : 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: brief ? .leading : .topLeading)
         }
         .buttonStyle(PanelButtonStyle(fill: selected ? Color(hex: 0x1D1F12) : Theme.surface,
                                       border: selected ? Theme.accent : Theme.border, focused: focused))
