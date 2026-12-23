@@ -618,6 +618,45 @@ fn a_v2_hello_is_turned_away_naming_version_3() {
     assert!(!rig.session.is_active());
 }
 
+/// An iPad that has yet to pair asks for the code, and the PC shows it. Not
+/// while another device is connected: no code lets it in then.
+#[test]
+fn a_new_ipad_asks_for_the_code_unless_another_one_is_connected() {
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let new = SocketAddr::from(([10, 0, 0, 9], 50_000));
+    let asks = |rig: &Rig| rig.session.asking_for_code(rig.at()).map(str::to_owned);
+    // An older app has to be updated first.
+    assert_version_3_refusal(&rig.receive(new, &v2_hello()));
+    assert_eq!(asks(&rig), None);
+
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(pad.live().is_some());
+    let asked = |rig: &mut Rig, nonce| {
+        let (header, message) =
+            eternal_wire::v2::control::parse_control(&hello(3, [0; 16])).unwrap();
+        let ControlMessage::Hello2(mut hello) = message else {
+            panic!("a HELLO2");
+        };
+        hello.client_nonce = nonce;
+        let hello = encode_control(0, header.msg_seq, &ControlMessage::Hello2(hello));
+        rig.receive(new, &hello)
+    };
+    let sends = asked(&mut rig, 6);
+    let ControlMessage::HelloAck(ack) = parsed(&sends[0].1) else {
+        panic!("a HelloAck");
+    };
+    assert_eq!(ack.status, HelloStatus::Busy);
+    assert_eq!(asks(&rig), None);
+    // An older app hears the same as ever.
+    assert_version_3_refusal(&rig.receive(new, &v2_hello()));
+
+    rig.remove(&[id(0x21)]);
+    assert!(!rig.session.is_active());
+    assert_version_3_refusal(&asked(&mut rig, 7));
+    assert_eq!(asks(&rig).as_deref(), Some("Old iPad"));
+}
+
 #[test]
 fn a_v2_hello_over_usb_is_turned_away_too() {
     let mut rig = Rig::new(&world(&[]));
@@ -1584,6 +1623,23 @@ fn a_writer_that_panics_mid_job_is_seen_on_the_next_tick() {
     assert_eq!(runtime.host.held_invalid(), 0);
     assert!(matches!(runtime.host.pairings(), Pairings::Unavailable(_)));
     assert!(runtime.host.snapshot().is_empty(), "no key left");
+    drop(v3);
+
+    // A new iPad isn't let in with a code now, so the PC doesn't show one.
+    let hello = hello(3, [0; 16]);
+    let (header, message) = eternal_wire::v2::control::parse_control(&hello).unwrap();
+    let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 9], 50_000)));
+    let actions = handle_v2(
+        &shared,
+        from,
+        &header,
+        message,
+        hello.len(),
+        &TestConfig,
+        start,
+    );
+    assert_version_3_refusal(&actions.replies);
+    assert_eq!(shared.session.lock().asking_for_code(start), None);
 }
 
 /// The writer is going (its job receiver is gone, its answers not yet):

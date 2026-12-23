@@ -1727,6 +1727,10 @@ pub fn handle_v2(
     let mut actions = session.handle_datagram(source, header, message, datagram_len, config, now);
     if let Some(runtime) = v3.as_mut() {
         runtime.host.seal(&session, now, &mut actions);
+        // No code helps while nothing can pair.
+        if session.connections() == Connections::V3 && runtime.host.pairings != Pairings::Ready {
+            session.dismiss_asking();
+        }
     }
     actions
 }

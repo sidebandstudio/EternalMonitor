@@ -675,6 +675,11 @@ struct Asking {
     at: Instant,
 }
 
+/// Whether the app that sent `hello` can connect the private way.
+fn speaks_v3(hello: &eternal_wire::v2::control::Hello2) -> bool {
+    hello.proto_max >= eternal_wire::v3::PROTOCOL_VERSION
+}
+
 /// The name a device that hasn't paired gave itself, on one short line.
 fn shown_name(name: &str) -> String {
     let line: String = name.chars().filter(|c| !c.is_control()).collect();
@@ -1313,6 +1318,13 @@ impl Session {
         self.active.as_ref().map(|s| s.session_id)
     }
 
+    /// Whether another device than `device_id` at `source` is connected.
+    fn taken(&self, source: PeerId, device_id: u64) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            !session.same_device(source, device_id) && session.held_since.is_none()
+        })
+    }
+
     /// Changes each time a session starts: a count, from a random start.
     pub fn sessions_started(&self) -> u32 {
         self.next_session_id
@@ -1648,14 +1660,13 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
-            return self.refuse(
-                source,
-                HelloStatus::VersionUnsupported,
-                &hello,
-                hello_len,
-                config,
-                now,
-            );
+            // As below: a newer app would ask for the code.
+            let status = if speaks_v3(&hello) && self.taken(source, hello.device_id) {
+                HelloStatus::Busy
+            } else {
+                HelloStatus::VersionUnsupported
+            };
+            return self.refuse(source, status, &hello, hello_len, config, now);
         }
 
         // Don't start a stream nothing will serve.
@@ -1702,10 +1713,7 @@ impl Session {
                 // No code lets it in while another iPad is connected, and the
                 // PC shows none then. A wrong code still counts.
                 let asks = status == HelloStatus::Unauthorized || hello.pairing_code == 0;
-                let taken = self.active.as_ref().is_some_and(|session| {
-                    !session.same_device(source, hello.device_id) && session.held_since.is_none()
-                });
-                let status = if asks && taken {
+                let status = if asks && self.taken(source, hello.device_id) {
                     HelloStatus::Busy
                 } else {
                     status
@@ -2422,7 +2430,16 @@ impl Session {
                 self.refused.pop_front();
             }
             self.refused.push_back((hello.client_nonce, now));
-            if status == HelloStatus::Unauthorized {
+            let asks = match status {
+                HelloStatus::Unauthorized => true,
+                HelloStatus::VersionUnsupported => {
+                    self.connections == Connections::V3
+                        && source.link == LinkId::Udp
+                        && speaks_v3(hello)
+                }
+                _ => false,
+            };
+            if asks {
                 self.asking = Some(Asking {
                     name: shown_name(&hello.device_name),
                     device: hello.device_id,
