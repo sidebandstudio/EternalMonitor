@@ -8,7 +8,6 @@ struct DisplayView: View {
     // The picture fades in once the view is on screen.
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ZStack {
@@ -38,7 +37,7 @@ struct DisplayView: View {
 
             if connectionManager.signalLost {
                 Color(hex: 0x0A0A0B).opacity(0.66).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
-                reconnectingCard
+                ReconnectingCard(pc: connectionManager.attemptComputer, useAnother: connectionManager.cancel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if connectionManager.pcLocked {
                 pcLockedPill
@@ -106,37 +105,6 @@ struct DisplayView: View {
         .onChange(of: connectionManager.sessionHasKeyboard) { _, available in
             if !available, connectionManager.state == .connected { controls.keyboard = false }
         }
-    }
-
-    private var reconnectingCard: some View {
-        VStack(spacing: 12) {
-            let pc = connectionManager.attemptComputer
-            PCPicture(kind: pc?.kind, width: 130)
-            VStack(spacing: 6) {
-                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
-                    .font(.app(21, .semibold, relativeTo: .headline))
-                    .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("display.reconnecting")
-                KindLine(pc: pc)
-                Text(L("The picture comes back as soon as it answers."))
-                    .font(.app(15.5, relativeTo: .callout))
-                    .foregroundStyle(Theme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            }
-            .multilineTextAlignment(.center)
-            ProgressView().tint(Theme.accent).padding(.top, 4).accessibilityHidden(true)
-            Button(L("Use another computer"), action: connectionManager.cancel)
-                .buttonStyle(ConnectButtonStyle(kind: .quiet))
-                .accessibilityIdentifier("display.useAnother")
-        }
-        .padding(.horizontal, 36)
-        .padding(.top, 24)
-        .padding(.bottom, 12)
-        .frame(maxWidth: textSize.isAccessibilitySize ? 640 : 440)
-        .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
-        .padding(.horizontal, 16)
     }
 
     private var pcLockedText: String {
@@ -265,11 +233,61 @@ struct DisplayView: View {
         .accessibilityIdentifier("display.restoringPicture")
     }
 
-    private func glass<S: InsettableShape>(_ shape: S) -> some View {
-        shape
-            .fill(.ultraThinMaterial)
-            .environment(\.colorScheme, .dark)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+}
+
+private func glass<S: InsettableShape>(_ shape: S) -> some View {
+    shape
+        .fill(.ultraThinMaterial)
+        .environment(\.colorScheme, .dark)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+}
+
+/// Over the held picture while the PC doesn't answer.
+private struct ReconnectingCard: View {
+    let pc: Computer?
+    let useAnother: () -> Void
+    /// The card can come up in the middle of drawing. For this long, touches
+    /// go past it, so no stroke meant for the picture ends the session.
+    private static let ignoresTouches = Duration.seconds(0.5)
+    @State private var takesTouches = false
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        VStack(spacing: 12) {
+            PCPicture(kind: pc?.kind, width: 130)
+            VStack(spacing: 6) {
+                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
+                    .font(.app(21, .semibold, relativeTo: .headline))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("display.reconnecting")
+                KindLine(pc: pc)
+                Text(L("The picture comes back as soon as it answers."))
+                    .font(.app(15.5, relativeTo: .callout))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            ProgressView().tint(Theme.accent).padding(.top, 4).accessibilityHidden(true)
+            Button(L("Use another computer"), action: useAnother)
+                .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                .accessibilityIdentifier("display.useAnother")
+        }
+        .padding(.horizontal, 36)
+        .padding(.top, 24)
+        .padding(.bottom, 12)
+        .frame(maxWidth: textSize.isAccessibilitySize ? 640 : 440)
+        .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
+        .padding(.horizontal, 16)
+        .allowsHitTesting(takesTouches)
+        .task {
+            #if DEBUG
+            if UIPreview.cardStaysUntouchable { return }
+            #endif
+            try? await Task.sleep(for: Self.ignoresTouches)
+            takesTouches = !Task.isCancelled
+        }
     }
 }

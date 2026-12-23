@@ -16,7 +16,10 @@ import SwiftUI
 /// `names|names-alike|names-long|names-arabic` list computers with the names
 /// their owners gave them, and `names-older` one without such a name.
 /// `EM_UI_GIVEN_NAME` gives the PC of every other mode one, and
-/// `EM_UI_PLATFORM=macos` makes it a Mac; a second computer is there then.
+/// `EM_UI_PLATFORM=macos` makes it a Mac; a second computer is there then,
+/// with the same name and of the same kind if `EM_UI_TWIN=1`.
+/// `reconnecting-touched` loses the PC once a finger is down on its picture,
+/// and with `EM_UI_CARD=untouchable` the card stays as it is at first.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
@@ -27,7 +30,7 @@ import SwiftUI
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "reconnecting" || mode.hasPrefix("mac") }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -61,7 +64,8 @@ enum UIPreview {
         case "names-long": return [named("DESKTOP-7Q2", "Samuel's old gaming PC in the study", .windows, 20), mac]
         case "names-arabic": return [named("DESKTOP-7Q2", "كمبيوتر سامي", .windows, 20), mac]
         case "names-older": return [named("DESKTOP-7Q2", nil, .windows, 20), mac]
-        case _ where givenName != nil && !["found", "two", "three", ""].contains(mode): return [mac]
+        case _ where givenName != nil && !["found", "two", "three", ""].contains(mode):
+            return [hasTwin ? named("DESKTOP-K41", givenName, kind ?? .windows, 40) : mac]
         case "found", "found-cable": return Array(all.prefix(1))
         case "two": return Array(all.prefix(2))
         case "three": return all
@@ -70,6 +74,9 @@ enum UIPreview {
         }
     }
     static let givenName = ProcessInfo.processInfo.environment["EM_UI_GIVEN_NAME"]
+    private static let kind = Computer.Kind(platform: ProcessInfo.processInfo.environment["EM_UI_PLATFORM"] ?? "windows")
+    private static let hasTwin = ProcessInfo.processInfo.environment["EM_UI_TWIN"] == "1"
+    static let cardStaysUntouchable = ProcessInfo.processInfo.environment["EM_UI_CARD"] == "untouchable"
     static var findsNoPC: Bool { mode == "none" || mode == "none-cable" || mode == "old-pc" }
     /// `EM_FEEDBACK_PREPARE_MS` stretches the wait before the feedback sheet,
     /// as collecting diagnostics for Mail can on a real iPad.
@@ -90,14 +97,16 @@ enum UIPreview {
     @MainActor static func apply(to manager: ConnectionManager) {
         if !mode.isEmpty { ComputerNames.shared.forgetAll() }
         if let givenName {
-            let platform = ProcessInfo.processInfo.environment["EM_UI_PLATFORM"] ?? "windows"
-            ComputerNames.shared.heard("STUDIO-PC", name: givenName, kind: Computer.Kind(platform: platform))
+            for network in hasTwin ? ["STUDIO-PC", "DESKTOP-K41"] : ["STUDIO-PC"] {
+                ComputerNames.shared.heard(network, name: givenName, kind: kind)
+            }
         }
         switch mode {
         case "names-alike":
             RecentConnectionStore.shared.connections = [
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "DESKTOP-7Q2", found: true)]
         case "reconnecting": manager.preview(.connected, answered: true, signalLost: true)
+        case "reconnecting-touched": manager.preview(.connected, answered: true)
         case "tablet", "tablet-missing":
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
@@ -208,6 +217,8 @@ enum UIPreview {
     /// A stand-in Windows desktop, so the translucent controls have
     /// something behind them.
     struct Backdrop: View {
+        @EnvironmentObject private var manager: ConnectionManager
+
         var body: some View {
             ZStack {
                 LinearGradient(
@@ -228,6 +239,11 @@ enum UIPreview {
                 }
             }
             .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                if !manager.signalLost { manager.preview(.connected, answered: true, signalLost: true) }
+            },
+                                 including: mode == "reconnecting-touched" ? .all : .subviews)
         }
 
         private func window(title: String, width: CGFloat, height: CGFloat) -> some View {

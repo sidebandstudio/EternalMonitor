@@ -8,14 +8,17 @@ final class ConnectScreenTests: UITestCase {
     private let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>",
                              "-feedbackLongSessions", "0"]
 
-    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false, given: String? = nil) -> XCUIApplication {
+    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false, given: String? = nil, twin: Bool = false,
+                        card: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = (cable ? arguments.map { $0 == "NO" ? "YES" : $0 } : arguments) + more
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        app.launchEnvironment["EM_UI_CARD"] = card
         if let given {
             app.launchEnvironment["EM_UI_GIVEN_NAME"] = given
             app.launchEnvironment["EM_UI_PLATFORM"] = "macos"
+            if twin { app.launchEnvironment["EM_UI_TWIN"] = "1" }
         }
         launchCleanly(app)
         return app
@@ -92,7 +95,7 @@ final class ConnectScreenTests: UITestCase {
         app = launch("names-alike")
         XCTAssertTrue(pcs.firstMatch.waitForExistence(timeout: 12))
         XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(),
-                       ["Sam's PC. Windows PC, new here", "Sam's PC. Windows PC, used today"])
+                       ["Sam's PC. Windows PC, DESKTOP-7Q2, used today", "Sam's PC. Windows PC, DESKTOP-K41, new here"])
         for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
                               ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
                               ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
@@ -106,13 +109,59 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertEqual(other.label, "Connect to Sam's MacBook Pro")
     }
 
+    /// With two computers of one name and kind, the network name says which
+    /// one a screen is about, wherever it names one.
+    func testTwoOfOneNameAreToldApartEverywhere() {
+        for mode in ["returning", "connecting", "checking", "silent", "stopped-on-pc", "pairing", "reconnecting"] {
+            let app = launch(mode, given: "Sam's Mac", twin: true)
+            XCTAssertTrue(app.staticTexts["Mac, STUDIO-PC"].waitForExistence(timeout: 12), mode)
+            capture("twin-\(mode)", app)
+            guard mode == "stopped-on-pc" else { continue }
+            let other = app.buttons["connect.other"]
+            XCTAssertTrue(other.waitForExistence(timeout: 12))
+            XCTAssertEqual(other.label, "Connect to Sam's Mac (DESKTOP-K41)")
+        }
+    }
+
     /// While a picture is held, the way to another computer is one tap away.
     func testReconnectingLetsAnotherComputerBeUsed() {
         let app = launch("reconnecting", given: "Main Mac")
         XCTAssertTrue(app.staticTexts["Reconnecting to Main Mac"].waitForExistence(timeout: 12))
         capture("which-reconnecting", app)
-        app.buttons["display.useAnother"].tap()
-        XCTAssertTrue(app.buttons["connect.pc"].waitForExistence(timeout: 8))
+        useAnother(app)
+    }
+
+    /// The card takes no touch at first, so a tap that comes then goes past it.
+    private func useAnother(_ app: XCUIApplication) {
+        let pc = app.buttons["connect.pc"], button = app.buttons["display.useAnother"]
+        for _ in 0..<5 where !pc.exists {
+            if button.exists { button.tap() }
+            _ = pc.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(pc.exists)
+    }
+
+    /// The card can come up under a finger or a Pencil that is drawing.
+    func testAStrokeNeverUsesAnotherComputer() {
+        var app = launch("reconnecting")
+        let button = app.buttons["display.useAnother"], card = app.staticTexts["display.reconnecting"]
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        let spot = button.frame
+        // One that was already going when it came, and ends on the button once
+        // that takes taps.
+        app = launch("reconnecting-touched")
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 12))
+        XCTAssertFalse(card.exists)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).press(forDuration: 2)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2), "the stroke pressed the button")
+        useAnother(app)
+        // And one that begins while the card has just come.
+        app = launch("reconnecting", card: "untouchable")
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        for _ in 0..<2 { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2))
+        XCTAssertTrue(card.exists)
     }
 
     /// A PC used before is offered though the search doesn't list it.
