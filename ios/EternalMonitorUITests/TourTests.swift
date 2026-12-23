@@ -65,6 +65,14 @@ final class TourTests: UITestCase {
         XCTAssertFalse(words(again).waitForExistence(timeout: 3))
     }
 
+    /// What the PC changed, with the button to take it back, comes first.
+    func testItWaitsForWhatThePCChanged() {
+        let app = launch("mirror", ["EM_UI_PC_DRAWING": "1"])
+        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 10))
+        XCTAssertFalse(words(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["display.note.off"].exists)
+    }
+
     /// Everything else goes on working, and the tour comes along.
     func testItWaitsWhileThePanelIsClosed() {
         let app = launch("second")

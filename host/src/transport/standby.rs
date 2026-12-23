@@ -241,14 +241,15 @@ async fn carry_out(
         shared.screen_controls.ask(asker, &ask);
         super::send_screen_state(links, shared).await;
     }
+    super::hear_device(shared, actions.device_state);
     if let Some(goodbye) = actions.goodbye {
         super::say_goodbye(links, goodbye).await;
     }
 }
 
 /// Answers a HELLO2 or an IDENTIFY, and hears the kept session's reports,
-/// pings, keyframe requests, wishes for the screen and goodbye, so it stays alive while the PC
-/// restarts (see [`super::session::Session::restart_tick`]). Input and
+/// pings, keyframe requests, wishes for the screen, settings and goodbye, so it stays alive while
+/// the PC restarts (see [`super::session::Session::restart_tick`]). Input and
 /// repair requests wait for the next generation.
 async fn answer(
     links: &TransportLinks,
@@ -279,6 +280,7 @@ async fn answer(
             | ControlMessage::Ping(_)
             | ControlMessage::KeyframeRequest(_)
             | ControlMessage::ScreenAsk(_)
+            | ControlMessage::DeviceState(_)
             | ControlMessage::Bye(_)
     ) {
         let actions = {

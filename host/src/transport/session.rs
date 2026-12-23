@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
-    ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
-    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig,
-    FEATURE_CHECKS_UPDATES, FEATURE_COMPUTER, FEATURE_DECK, FEATURE_LIVE_HOST_CAPS,
-    FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
-    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_DECK, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
-    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, HelloAck,
+    HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState,
+    StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_CHECKS_UPDATES, FEATURE_COMPUTER,
+    FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE,
+    FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS,
+    FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_DECK,
+    HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
+    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MAX_NAME_LEN, MIN_MEDIA_DGRAM,
 };
 use eternal_wire::v2::talk::Talk;
 use tracing::{info, warn};
@@ -197,6 +198,8 @@ pub struct Actions {
     pub input_late: bool,
     /// The connected client wants the screen changed, and who it is.
     pub(crate) screen_ask: Option<(Asker, ScreenAsk)>,
+    /// The connected client said how its own settings are.
+    pub(crate) device_state: Option<(Asker, DeviceState)>,
     /// What the device says about its buttons, in which session.
     pub(crate) talk: Option<(u32, Talk)>,
     /// The PC has to stop being a graphics tablet and share its screen again.
@@ -436,6 +439,8 @@ struct ActiveSession {
     media_size_lowered: u8,
     /// A Wi-Fi goodbye while the cable takes over.
     bye: Option<ByeReason>,
+    /// The msg_seq of the newest [`DeviceState`] read.
+    device_state_seq: Option<u32>,
     /// The msg_seq of input packets taken in this session.
     input_seqs: SeqWindow,
     /// Something of this session came back from the client after its
@@ -467,6 +472,7 @@ enum Heard {
     Input,
     Keyframe,
     ScreenAsk,
+    DeviceState,
     Talk,
 }
 
@@ -480,6 +486,7 @@ impl Heard {
             Self::Input => "input",
             Self::Keyframe => "keyframe",
             Self::ScreenAsk => "screen_ask",
+            Self::DeviceState => "device_state",
             Self::Talk => "talk",
         }
     }
@@ -1218,6 +1225,7 @@ impl Session {
             | ControlMessage::Ping(_)
             | ControlMessage::InputEvent(_)
             | ControlMessage::ScreenAsk(_)
+            | ControlMessage::DeviceState(_)
             | ControlMessage::Talk(_)
             | ControlMessage::Nack(_)) => message,
             // Host-outbound types arriving inbound: ignore.
@@ -1254,6 +1262,9 @@ impl Session {
             }
             ControlMessage::Nack(nack) => self.handle_nack(nack, now),
             ControlMessage::ScreenAsk(ask) => self.handle_screen_ask(ask, now),
+            ControlMessage::DeviceState(state) => {
+                self.handle_device_state(state, datagram.map(|(seq, _)| seq), now)
+            }
             ControlMessage::Talk(talk) => self.handle_talk(talk, now),
             _ => Actions::default(),
         };
@@ -1310,6 +1321,62 @@ impl Session {
         actions
     }
 
+    /// How the device's own settings are. Whether it sends input and how
+    /// many pictures it wants hold from now on, instead of what its HELLO2
+    /// said.
+    fn handle_device_state(
+        &mut self,
+        state: DeviceState,
+        msg_seq: Option<u32>,
+        now: Instant,
+    ) -> Actions {
+        let mut actions = Actions::default();
+        let Some(asker) = self.device_settings_asker() else {
+            return actions;
+        };
+        let Some(session) = self.active.as_mut() else {
+            return actions;
+        };
+        actions.force_idr = session.heard(Heard::DeviceState, now);
+        let late = msg_seq
+            .zip(session.device_state_seq)
+            .is_some_and(|(seq, newest)| !newer_wish(seq, newest));
+        if late {
+            return actions;
+        }
+        session.device_state_seq = msg_seq.or(session.device_state_seq);
+        let caps = &mut session.info.feature_caps;
+        let sent_input = *caps & FEATURE_WANTS_INPUT != 0;
+        let sends_input = state.flags & DEVICE_SENDS_INPUT != 0;
+        if sends_input {
+            *caps |= FEATURE_WANTS_INPUT;
+        } else {
+            *caps &= !FEATURE_WANTS_INPUT;
+        }
+        if sent_input != sends_input {
+            info!(sends_input, "The iPad changed whether it controls the PC");
+        }
+        // Nothing stays pressed that it can't let go of any more.
+        actions.release_input = sent_input && !sends_input;
+        if session.info.preferred_fps != state.preferred_fps {
+            info!(
+                preferred_fps = state.preferred_fps,
+                "The iPad changed its frame rate"
+            );
+            session.info.preferred_fps = state.preferred_fps;
+        }
+        let name = crate::device_settings::value_of(&state.settings, DEVICE_NAME)
+            .and_then(|name| std::str::from_utf8(name).ok())
+            .map(|name| eternal_wire::name::clean(name, Some(MAX_NAME_LEN)))
+            .filter(|name| !name.is_empty() && *name != session.info.device_name);
+        if let Some(name) = name {
+            crate::telemetry::note_client_device(&name);
+            session.info.device_name = name;
+        }
+        actions.device_state = Some((asker, state));
+        actions
+    }
+
     fn handle_talk(&mut self, talk: Talk, now: Instant) -> Actions {
         let mut actions = Actions::default();
         let Some(id) = self.deck_session() else {
@@ -1343,9 +1410,18 @@ impl Session {
 
     /// The connected client, if it can ask for changes to the screen.
     pub(crate) fn screen_asker(&self) -> Option<Asker> {
+        self.asker(FEATURE_SCREEN_CONTROLS)
+    }
+
+    /// The connected client, if this window can change its settings.
+    pub(crate) fn device_settings_asker(&self) -> Option<Asker> {
+        self.asker(FEATURE_DEVICE_SETTINGS)
+    }
+
+    fn asker(&self, feature: u16) -> Option<Asker> {
         self.active
             .as_ref()
-            .filter(|session| session.info.feature_caps & FEATURE_SCREEN_CONTROLS != 0)
+            .filter(|session| session.info.feature_caps & feature != 0)
             .map(|session| Asker {
                 session: session.session_id,
                 device: session.info.device_id,
@@ -1627,6 +1703,7 @@ impl Session {
                             | FEATURE_POWER_BYE
                             | FEATURE_STANDBY_STATUS
                             | FEATURE_SCREEN_CONTROLS
+                            | FEATURE_DEVICE_SETTINGS
                             | FEATURE_COMPUTER
                             | FEATURE_DECK
                             | FEATURE_CHECKS_UPDATES)
@@ -1653,6 +1730,7 @@ impl Session {
             max_media_dgram: None,
             media_size_lowered: 0,
             bye: None,
+            device_state_seq: None,
             input_seqs: SeqWindow::default(),
             answered,
             unanswered_sent,
@@ -2372,8 +2450,13 @@ impl Session {
     /// these `features`.
     fn session_caps(&self, config: &impl ConfigSource, features: u16) -> u16 {
         let mut host_caps = config.host_caps();
-        if features & FEATURE_SCREEN_CONTROLS == 0 {
-            host_caps &= !HOSTCAP_SCREEN_CONTROLS;
+        for (feature, cap) in [
+            (FEATURE_SCREEN_CONTROLS, HOSTCAP_SCREEN_CONTROLS),
+            (FEATURE_DEVICE_SETTINGS, HOSTCAP_DEVICE_SETTINGS),
+        ] {
+            if features & feature == 0 {
+                host_caps &= !cap;
+            }
         }
         if features & FEATURE_DECK != 0 && self.deck_session().is_some() {
             host_caps |= HOSTCAP_DECK;
@@ -8059,24 +8142,23 @@ mod tests {
                 self.tablet
             }
             fn host_caps(&self) -> u16 {
-                HOSTCAP_SCREEN_CONTROLS
+                HOSTCAPS
             }
         }
+        const HOSTCAPS: u16 = HOSTCAP_SCREEN_CONTROLS | HOSTCAP_DEVICE_SETTINGS;
         let peer = PeerId::udp("192.0.2.7:50000".parse().unwrap());
         for tablet in [false, true] {
-            for controls in [FEATURE_SCREEN_CONTROLS, 0] {
+            for controls in [FEATURE_SCREEN_CONTROLS | FEATURE_DEVICE_SETTINGS, 0] {
                 let mut session = Session::new(1);
                 let hello = screen_hello(1, FEATURE_TABLET | FEATURE_WANTS_INPUT | controls);
                 let actions =
                     session.handle_control(peer, 0, hello, &Config { tablet }, Instant::now());
                 let ack = parse_ack(&actions.replies[0].1);
                 assert_eq!(ack.status, HelloStatus::Ok);
-                assert_eq!(
-                    ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0,
-                    controls != 0,
-                    "tablet {tablet}"
-                );
+                let offered = if controls != 0 { HOSTCAPS } else { 0 };
+                assert_eq!(ack.host_caps & HOSTCAPS, offered, "tablet {tablet}");
                 assert_eq!(session.screen_asker().is_some(), controls != 0);
+                assert_eq!(session.device_settings_asker().is_some(), controls != 0);
 
                 // An older iPad that is turned away meanwhile.
                 let old = PeerId::udp("192.0.2.8:50000".parse().unwrap());
@@ -8089,9 +8171,61 @@ mod tests {
                     session.handle_control(old, 0, hello, &Config { tablet }, Instant::now());
                 let ack = parse_ack(&actions.replies[0].1);
                 assert_ne!(ack.status, HelloStatus::Ok);
-                assert_eq!(ack.host_caps & HOSTCAP_SCREEN_CONTROLS, 0);
+                assert_eq!(ack.host_caps & HOSTCAPS, 0);
             }
         }
+    }
+
+    /// What the device says of its settings holds at once: whether its input
+    /// counts, and its frame rate. A message that comes late changes nothing.
+    #[test]
+    fn the_device_turns_its_input_on_and_off_during_a_session() {
+        let now = Instant::now();
+        let ipad = PeerId::udp("192.0.2.7:50000".parse().unwrap());
+        let mut session = Session::new(1);
+        let hello = screen_hello(1, FEATURE_DEVICE_SETTINGS | FEATURE_WANTS_INPUT);
+        session.handle_control(ipad, 0, hello, &TestConfig, now);
+        let id = session.session_id().unwrap();
+        let mut say =
+            |seq, message| session.handle(ipad, id, Some((seq, 64)), message, &TestConfig, now);
+        let state = |flags, preferred_fps| {
+            ControlMessage::DeviceState(DeviceState {
+                version: 1,
+                flags,
+                preferred_fps,
+                ..Default::default()
+            })
+        };
+        assert!(say(1, input_event(1)).input.is_some());
+
+        let actions = say(2, state(0, 60));
+        assert!(actions.release_input, "a held drag is let go");
+        assert_eq!(actions.device_state.unwrap().0.device, 7);
+        assert!(say(3, input_event(2)).input.is_none());
+        let actions = say(5, state(0, 30));
+        assert!(!actions.release_input, "it was off before");
+
+        // Sent before the last, and overtaken by it.
+        let actions = say(4, state(DEVICE_SENDS_INPUT, 60));
+        assert!(actions.device_state.is_none());
+        assert!(say(6, input_event(3)).input.is_none());
+
+        assert!(!say(7, state(DEVICE_SENDS_INPUT, 30)).release_input);
+        assert!(say(8, input_event(4)).input.is_some());
+
+        let renamed = ControlMessage::DeviceState(DeviceState {
+            settings: vec![eternal_wire::v2::control::DeviceSetting {
+                kind: DEVICE_NAME,
+                can: true,
+                value: b"Desk\n iPad ".to_vec(),
+            }],
+            preferred_fps: 30,
+            ..Default::default()
+        });
+        say(9, renamed);
+        let info = session.client_info().unwrap();
+        assert_eq!(info.preferred_fps, 30);
+        assert_eq!(info.device_name, "Desk iPad");
     }
 
     /// The host says whether a session follows one that its own restart

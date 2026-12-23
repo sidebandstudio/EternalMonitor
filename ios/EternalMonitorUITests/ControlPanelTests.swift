@@ -90,6 +90,31 @@ final class ControlPanelTests: UITestCase {
         for hidden in ["display.turn", "display.text.1"] { XCTAssertFalse(app.buttons[hidden].exists, hidden) }
     }
 
+    /// A Mac that has this device's settings is called a Mac, and only what it
+    /// has is said to be there.
+    func testAMacThatHasTheSettings() {
+        var app = launch("mac", ["EM_UI_PC_SETTINGS": "1"])
+        app.openControls()
+        let touch = app.switches["display.touch"]
+        XCTAssertTrue(app.swipeUp(toReveal: touch))
+        XCTAssertTrue(touch.label.contains("Touch controls your Mac"), touch.label)
+        capture("mac-has-settings", app: app)
+        app.terminate()
+
+        app = launch("mac", ["EM_UI_PC_DRAWING": "1"])
+        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts["display.note"].label, "Drawing mode is on. Apple Pencil and keyboard control Studio Mac, your fingers don't")
+        app.openControls()
+        let drawing = app.switches["display.drawingMode"]
+        XCTAssertTrue(app.swipeUp(toReveal: drawing))
+        capture("mac-drawing-in-panel", app: app)
+        app.buttons["display.settings"].tap()
+        let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 10))
+        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click Device settings.")
+        capture("mac-settings-moved", app: app)
+    }
+
     /// A Mac that can't be controlled: no keyboard, and the rest stays.
     func testAMacThatCannotBeControlled() {
         let app = launch("mac-no-control", ["EM_UI_PC_REFUSES": "1"])

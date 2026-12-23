@@ -50,6 +50,7 @@ final class WelcomeTests: UITestCase {
     /// never closed the old tips card) skips the welcome screen and keeps the setting.
     func testUpgraderWithAChangedSettingSkipsTheWelcomeScreen() {
         let app = XCUIApplication()
+        let arguments = arguments + ["-settingsOnPC", "NO"]
         forgetPairings(app)
         // The earlier version: nothing saved, then Keep screen awake turned off.
         // The argument stands in for the old connect screen; it isn't saved.

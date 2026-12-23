@@ -41,6 +41,7 @@ struct EternalMonitorApp: App {
                 .environmentObject(settings)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    connectionManager.settings = settings
                     connectionManager.refreshUSBAvailability()
                     UpdateChecker.shared.checkIfDue()
                     // Automated end-to-end harness: EM_AUTOCONNECT=host:port

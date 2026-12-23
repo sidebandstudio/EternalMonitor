@@ -45,6 +45,13 @@ final class ComputerTests: XCTestCase {
         XCTAssertGreaterThan(count, 20)
         XCTAssertNil(Computer.clean(nil))
         XCTAssertNil(Computer.clean("\u{3164}"), "nothing to see is no name")
+        // Cut by bytes too, where a message has room for no more.
+        for (typed, name) in [(String(repeating: "x", count: 40), String(repeating: "x", count: 40)),
+                              (String(repeating: "ك", count: 40), String(repeating: "ك", count: 30) + "…"),
+                              (String(repeating: "🖥", count: 17), String(repeating: "🖥", count: 15) + "…"),
+                              (String(repeating: "🖥", count: 16), String(repeating: "🖥", count: 16))] {
+            XCTAssertEqual(Computer.clean(typed, maxBytes: 64), name)
+        }
     }
 
     func testAComputerIsRememberedByItsNetworkName() {

@@ -40,8 +40,11 @@ extension XCUIApplication {
         return element.exists && Self.settled(element)
     }
 
-    /// Unfolds Advanced in Settings and scrolls to `element` in it.
+    /// Unfolds Advanced in Settings and scrolls to `element` in it. With the
+    /// other settings on the PC, what is left isn't folded.
     func openAdvanced(toReveal element: XCUIElement? = nil) -> Bool {
+        if let element, buttons["settings.done"].waitForExistence(timeout: 15),
+           descendants(matching: .any)["settings.moved"].exists { return swipeUp(toReveal: element) }
         let advanced = buttons["settings.advanced"], first = buttons["settings.targetFPS"]
         guard swipeUp(toReveal: advanced) else { return false }
         // A busy simulator can lose a tap.
