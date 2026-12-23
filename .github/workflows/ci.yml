@@ -115,9 +115,10 @@ jobs:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace (includes synthetic end-to-end stream)
+        # Goes on after a failure, so one run draws every picture that changed.
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan

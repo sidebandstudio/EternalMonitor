@@ -122,7 +122,7 @@ struct StreamControls: View {
                 }
             } else {
                 ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
-                               hint: !found && !model.handleAway) { model.open() }
+                               hint: !found && !model.handleAway, sizesText: connection.sessionChangesScreen) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
             }
@@ -288,6 +288,8 @@ private struct ControlsHandle: View {
     let away: Bool
     let faint: Bool
     let hint: Bool
+    /// An old PC has no text size to change from here.
+    let sizesText: Bool
     let open: () -> Void
 
     static let size = CGSize(width: 96, height: 30)
@@ -313,13 +315,14 @@ private struct ControlsHandle: View {
                     .simultaneousGesture(drag(geometry.size.width))
                     .accessibilityElement()
                     .accessibilityLabel(L("Controls"))
-                    .accessibilityHint(mac ? L("Second screen, Mirror and more") : L("Text size, sound and more"))
+                    .accessibilityHint(mac ? L("Second screen, Mirror and more")
+                                       : sizesText ? L("Text size, sound and more") : L("Sound and more"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, open)
                     .accessibilityIdentifier("display.handle")
                     .position(x: x, y: top + Self.size.height / 2)
                 if hint {
-                    HandleHint(mac: mac, open: open)
+                    HandleHint(mac: mac, sizesText: sizesText, open: open)
                         .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
                         .transition(.opacity)
                 }
@@ -361,11 +364,13 @@ private struct ControlsHandle: View {
 /// Until the panel was opened once.
 private struct HandleHint: View {
     let mac: Bool
+    let sizesText: Bool
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            Text(mac ? L("Tap here for Second screen, Mirror and more") : L("Tap here for text size, sound and more"))
+            Text(mac ? L("Tap here for Second screen, Mirror and more")
+                 : sizesText ? L("Tap here for text size, sound and more") : L("Tap here for sound and more"))
                 .font(.app(16, .semibold, relativeTo: .callout))
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 17)
