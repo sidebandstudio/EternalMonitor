@@ -1051,6 +1051,15 @@ impl Session {
         self.active.as_ref().map(|s| s.peer)
     }
 
+    /// Whether a datagram from `source` is the connected client's, by its
+    /// address and the session it names. Nothing else of it is read.
+    pub(crate) fn is_from_client(&self, source: PeerId, datagram: &[u8]) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            session.peer.same_endpoint(source)
+                && datagram.get(8..12) == Some(session.session_id.to_le_bytes().as_slice())
+        })
+    }
+
     pub fn client_info(&self) -> Option<ClientInfo> {
         self.active.as_ref().map(|s| s.info.clone())
     }
