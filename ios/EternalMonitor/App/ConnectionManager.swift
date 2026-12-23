@@ -785,7 +785,7 @@ final class ConnectionManager: ObservableObject {
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
-                          connected: state == .connected)
+                          connected: state == .connected, answers: trouble != "silent")
     }
 
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,

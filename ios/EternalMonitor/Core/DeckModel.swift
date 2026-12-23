@@ -249,7 +249,7 @@ final class DeckModel: ObservableObject {
     }
 
     #if DEBUG
-    func previewPages(notReady: String?, connected: Bool) {
+    func previewPages(notReady: String?, connected: Bool, answers: Bool) {
         func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
             .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
         }
@@ -283,7 +283,7 @@ final class DeckModel: ObservableObject {
         isConnected = connected
         // It does whatever it is told.
         send = { [weak self] _ in
-            guard let self else { return }
+            guard let self, answers else { return }
             self.done(self.number, nil)
         }
         presses[4] = connected ? .failed(L("No answer")) : nil
