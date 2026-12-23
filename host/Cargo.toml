@@ -25,6 +25,8 @@ qrcode = { version = "0.14", default-features = false }
 # Settings persistence (%APPDATA%/EternalMonitor/settings.json)
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+# Codex's settings (already used by the build)
+toml_edit = "0.25"
 plist = "1"
 quick-xml = "0.41"
 semver = "1"

@@ -49,15 +49,38 @@ const HELD_FOR: Duration = Duration::from_secs(1);
 pub enum Agent {
     Claude,
     ClaudeCode,
+    /// With ChatGPT's desktop app, which has the same settings.
+    Codex,
+    Cursor,
+    VsCode,
+    GeminiCli,
+    Antigravity,
+    /// One that isn't in this list. The person sets it up.
+    Other,
 }
 
 impl Agent {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::ClaudeCode];
+    pub const ALL: [Self; 8] = [
+        Self::Claude,
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Cursor,
+        Self::VsCode,
+        Self::GeminiCli,
+        Self::Antigravity,
+        Self::Other,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
             Self::ClaudeCode => "Claude Code",
+            Self::Codex => "ChatGPT and Codex",
+            Self::Cursor => "Cursor",
+            Self::VsCode => "VS Code",
+            Self::GeminiCli => "Gemini CLI",
+            Self::Antigravity => "Antigravity",
+            Self::Other => "Another agent",
         }
     }
 }
@@ -73,6 +96,12 @@ pub struct Connection {
     /// It has called since it was connected, or since the last update, which
     /// ends the helper it had.
     pub seen: bool,
+}
+
+impl Connection {
+    fn has(&self, key: &str) -> bool {
+        bool::from(self.key.as_bytes().ct_eq(fingerprint(key).as_bytes()))
+    }
 }
 
 /// A change an agent made. The numbers are those of
@@ -299,6 +328,17 @@ impl Agents {
         info!(agent = agent.name(), "AI agent connected");
     }
 
+    /// Gives connected agents this program's new place, if it was moved.
+    pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
+        let (agents, place) = {
+            let state = self.0.lock();
+            (state.record.agents.clone(), state.place.clone())
+        };
+        for (agent, connection) in agents {
+            connect::mend(agent, folders, (program, &place), |key| connection.has(key));
+        }
+    }
+
     pub fn disconnected(&self, agent: Agent) {
         let mut state = self.0.lock();
         state.record.agents.remove(&agent);
@@ -332,14 +372,9 @@ impl Agents {
         request: &channel::Request,
     ) -> Result<Option<oneshot::Receiver<Answer>>, String> {
         let mut state = self.0.lock();
-        let given = fingerprint(&request.key);
-        let known =
-            |connection: &Connection| bool::from(connection.key.as_bytes().ct_eq(given.as_bytes()));
-        let agent = state
-            .record
-            .agents
-            .iter()
-            .find_map(|(agent, connection)| known(connection).then_some(*agent));
+        let mut agents = state.record.agents.iter();
+        let agent = agents.find(|(_, connection)| connection.has(&request.key));
+        let agent = agent.map(|(agent, _)| *agent);
         let Some(agent) = agent.filter(|_| state.record.on) else {
             return Err("This agent isn't connected to EternalMonitor any more. The person can connect it again in EternalMonitor: Settings, Use with your AI agent.".into());
         };

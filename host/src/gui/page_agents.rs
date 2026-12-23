@@ -37,6 +37,7 @@ pub(super) struct AgentsPage {
     failed: Option<(Agent, Failed)>,
     /// The channel couldn't be opened.
     refused: bool,
+    more_open: bool,
 }
 
 impl AnalyzerApp {
@@ -83,36 +84,14 @@ impl AnalyzerApp {
                         tr("“Put my device on the left”"),
                     ),
                     tr("“Make the text bigger”"),
+                    tr("“Add a button for my music”"),
                     tr("“Why does it stutter?”"),
                 ] {
                     widgets::row_note(ui, example, TEXT_MUTED);
                 }
             });
         } else {
-            widgets::group(ui, tr("Your agents"), |ui| {
-                for (at, agent) in Agent::ALL.into_iter().enumerate() {
-                    if at > 0 {
-                        widgets::rule(ui);
-                    }
-                    self.agent_row(ui, agent);
-                }
-                widgets::rule(ui);
-                ui.add_space(11.0);
-                let later = platform.says(
-                    tr("ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this PC."),
-                    tr("ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac."),
-                );
-                widgets::row_note(ui, later, TEXT_MUTED);
-                let agents = &self.control.shared.agents;
-                if Agent::ALL
-                    .iter()
-                    .any(|agent| agents.connection(*agent).is_some())
-                {
-                    let before =
-                        tr("Disconnect your agents here before you uninstall EternalMonitor.");
-                    widgets::row_note(ui, before, TEXT_MUTED);
-                }
-            });
+            widgets::group(ui, tr("Your agents"), |ui| self.agents_here(ui));
         }
         let changes = self.control.shared.agents.changes();
         if !changes.is_empty() {
@@ -123,14 +102,66 @@ impl AnalyzerApp {
         ui.add_space(8.0);
     }
 
+    /// Those on this PC, and the rest behind one line.
+    fn agents_here(&mut self, ui: &mut Ui) {
+        let agents = self.control.shared.agents.clone();
+        let found = self.agents_page.found.clone();
+        let (here, more): (Vec<_>, Vec<_>) = Agent::ALL.into_iter().partition(|agent| {
+            let found = found.as_ref().is_some_and(|found| found.contains(agent));
+            found || agents.connection(*agent).is_some()
+        });
+        for agent in &here {
+            self.agent_row(ui, *agent, true);
+            widgets::rule(ui);
+        }
+        if here.is_empty() {
+            ui.add_space(11.0);
+            let text = match found {
+                None => tr("One moment"),
+                Some(_) => self
+                    .platform
+                    .says(tr("None found on this PC"), tr("None found on this Mac")),
+            };
+            widgets::row_note(ui, text, TEXT_MUTED);
+            widgets::rule(ui);
+        }
+        let open = self.agents_page.more_open;
+        let text = tr("Others that can connect, and how");
+        if widgets::fold_row(ui, tr("More agents"), text, open).clicked() {
+            self.agents_page.more_open = !open;
+        }
+        widgets::fold(ui, "agents-more", self.agents_page.more_open, |ui| {
+            for agent in more {
+                widgets::rule(ui);
+                self.agent_row(ui, agent, agent == Agent::Other);
+            }
+            widgets::rule(ui);
+            ui.add_space(11.0);
+            let browser = self.platform.says(
+                tr("ChatGPT can't connect in a browser, because that can't reach this PC. Its desktop app can."),
+                tr("ChatGPT can't connect in a browser, because that can't reach this Mac. Its desktop app can."),
+            );
+            widgets::row_note(ui, browser, TEXT_MUTED);
+        });
+        if Agent::ALL
+            .iter()
+            .any(|agent| agents.connection(*agent).is_some())
+        {
+            widgets::rule(ui);
+            ui.add_space(11.0);
+            let before = tr("Disconnect your agents here before you uninstall EternalMonitor.");
+            widgets::row_note(ui, before, TEXT_MUTED);
+        }
+    }
+
     fn agents_switch(&mut self, ui: &mut Ui, on: bool) {
         let mut wanted = on;
         widgets::setting_row(
             ui,
             tr("Let AI agents use EternalMonitor"),
             self.platform.says(
-                tr("They see how your iPad is connected and set, and can change what is on the home page. They can't see your screen or connect an iPad."),
-                tr("They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device."),
+                tr("They see how your iPad is set and which buttons you have, and can change both. They can't press a button, see your screen or connect an iPad."),
+                tr("They see how your device is set and which buttons you have, and can change both. They can't press a button, see your screen or connect a device."),
             ),
             64.0,
             |ui| {
@@ -160,46 +191,51 @@ impl AnalyzerApp {
         );
     }
 
-    fn agent_row(&mut self, ui: &mut Ui, agent: Agent) {
+    /// `here`: it is on this PC, or doesn't have to be.
+    fn agent_row(&mut self, ui: &mut Ui, agent: Agent, here: bool) {
         let agents = self.control.shared.agents.clone();
         let connection = agents.connection(agent);
         let page = &self.agents_page;
-        let looking = page.found.is_none();
-        let found = page
-            .found
-            .as_ref()
-            .is_some_and(|found| found.contains(&agent));
         let working = page.working.as_ref().is_some_and(|(at, _)| *at == agent);
         let idle = page.working.is_none();
+        let platform = self.platform;
         let text = match &connection {
             _ if working => tr("One moment"),
-            None if looking => tr("One moment"),
-            None if !found => self
-                .platform
-                .says(tr("Not found on this PC"), tr("Not found on this Mac")),
+            None if !here => platform.says(tr("Not found on this PC"), tr("Not found on this Mac")),
             None => match agent {
                 Agent::Claude => tr("The app from Anthropic"),
                 Agent::ClaudeCode => tr("Claude for developers, in a terminal"),
+                Agent::Codex => tr("ChatGPT's desktop app, and Codex for developers"),
+                Agent::Cursor => tr("The editor for developers"),
+                Agent::VsCode => tr("Microsoft's editor, with GitHub Copilot"),
+                Agent::GeminiCli => tr("Google's Gemini in a terminal"),
+                Agent::Antigravity => tr("Google's agent for developers"),
+                Agent::Other => platform.says(
+                    tr("One that can start an MCP server on this PC"),
+                    tr("One that can start an MCP server on this Mac"),
+                ),
             },
             Some(connection) if connection.seen => tr("Connected"),
             Some(_) => match agent {
-                Agent::Claude => tr("Almost done. Close Claude completely and open it again."),
-                Agent::ClaudeCode => tr("Almost done. Start Claude Code again."),
+                Agent::ClaudeCode | Agent::GeminiCli => tr("Almost done. Start it again."),
+                Agent::Other => tr("Almost done. Paste the two lines where your agent asks for an MCP server: the first is the command, the second an environment variable."),
+                _ => tr("Almost done. Close it completely and open it again."),
             },
         };
         // A screen reader says which agent each button is for.
-        let of = [("agent", agent.name())];
+        let of = [("agent", spoken(agent))];
         let (label, name) = match connection {
+            None if agent == Agent::Other => (tr("Copy two lines"), tr("Copy two lines").into()),
             None => (tr("Connect now"), trf("Connect {agent}", &of)),
             Some(_) => (tr("Disconnect"), trf("Disconnect {agent}", &of)),
         };
         let mut clicked = false;
-        let possible = found || connection.is_some();
+        let possible = here || connection.is_some();
         let width = match possible {
             true => widgets::button_width(ui, None, label),
             false => 0.0,
         };
-        widgets::setting_row(ui, agent.name(), text, width, |ui| {
+        widgets::setting_row(ui, shown(agent), text, width, |ui| {
             if possible {
                 let tone = Tone::Secondary;
                 let button = widgets::button_ex(ui, tone, None, label, idle, 0.0);
@@ -209,6 +245,7 @@ impl AnalyzerApp {
         });
         if clicked {
             match &connection {
+                None if agent == Agent::Other => self.copy_agent_line(ui, agent),
                 None => self.connect_agent(ui, agent),
                 Some(_) => self.disconnect_agent(ui, agent),
             }
@@ -217,7 +254,10 @@ impl AnalyzerApp {
         if let Some((_, why)) = failed.filter(|(of, _)| *of == agent) {
             let why = match why {
                 Failed::ReadOnly => {
-                    tr("Claude's settings file is read-only, so EternalMonitor didn't change it.")
+                    tr("Its settings file is read-only, so EternalMonitor didn't change it.")
+                }
+                Failed::Unreadable(_) => {
+                    tr("EternalMonitor can't read its settings file, so it didn't change it.")
                 }
                 Failed::Other(_) => tr("That didn't work. Try again."),
             };
@@ -233,7 +273,7 @@ impl AnalyzerApp {
                     ("agent may", agent),
                     &mut may_change,
                     &options,
-                    Some(agent.name()),
+                    Some(spoken(agent)),
                 );
             });
             ui.add_space(11.0);
@@ -242,7 +282,7 @@ impl AnalyzerApp {
             }
         }
         // The copied line connects it, and says so for a moment.
-        let copied = self.recently_copied(Copied::AgentLine);
+        let copied = self.recently_copied(Copied::AgentLine(agent));
         if agent == Agent::ClaudeCode && idle && (new || copied) {
             ui.add_space(-6.0);
             let label = if copied {
@@ -254,6 +294,8 @@ impl AnalyzerApp {
                 self.copy_agent_line(ui, agent);
             }
             ui.add_space(11.0);
+        } else if agent == Agent::Other && copied {
+            widgets::row_note(ui, tr("Copied"), ACCENT);
         }
     }
 
@@ -264,7 +306,7 @@ impl AnalyzerApp {
             if at > 0 {
                 widgets::rule(ui);
             }
-            let mut about = format!("{} · {}", made.agent.name(), when(made.at));
+            let mut about = format!("{} · {}", shown(made.agent), when(made.at));
             if hidden {
                 about = format!("{about} · {}", tr("Saved, but not showing now"));
             }
@@ -331,7 +373,11 @@ impl AnalyzerApp {
             return;
         };
         self.control.shared.agents.connected(agent, &helper.key);
-        self.copy(ui.ctx(), Copied::AgentLine, helper.line());
+        let lines = match agent {
+            Agent::Other => helper.two_lines(),
+            _ => helper.line(),
+        };
+        self.copy(ui.ctx(), Copied::AgentLine(agent), lines);
     }
 
     /// Another program may have to start for it: not on the window's thread.
@@ -378,11 +424,24 @@ impl AnalyzerApp {
                 }
                 // A disconnected one can't get in any more, whatever its
                 // settings say.
-                self.agents_page.failed =
-                    (connecting || error == Failed::ReadOnly).then_some((agent, error));
+                let stays = !matches!(error, Failed::Other(_));
+                self.agents_page.failed = (connecting || stays).then_some((agent, error));
             }
         }
     }
+}
+
+/// The agent's name, as the window draws it.
+fn shown(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Other => tr("Another agent"),
+        _ => agent.name(),
+    }
+}
+
+/// The same as it is written, to put it into a sentence.
+fn spoken(agent: Agent) -> &'static str {
+    logical(shown(agent)).unwrap_or(shown(agent))
 }
 
 /// How it was and how it is now, in the home page's words.

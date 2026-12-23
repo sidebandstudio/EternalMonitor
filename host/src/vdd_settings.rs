@@ -1435,10 +1435,8 @@ fn gpu_slot(xml: &str) -> Result<GpuSlot, &'static str> {
                 let known = if reference.is_char_ref() {
                     matches!(reference.resolve_char_ref(), Ok(Some(c)) if xml_char(c))
                 } else {
-                    matches!(
-                        reference.as_ref(),
-                        b"lt" | b"gt" | b"amp" | b"apos" | b"quot"
-                    )
+                    let name: &[u8] = reference.as_ref();
+                    matches!(name, b"lt" | b"gt" | b"amp" | b"apos" | b"quot")
                 };
                 if !known {
                     return Err("the file uses an entity XML does not define");

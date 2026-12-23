@@ -1,6 +1,7 @@
-//! This program's entry in the text of Claude's settings. The rest of the text
-//! stays letter for letter as someone, or Claude, wrote it.
+//! This program's entry in the JSON text of an agent's settings. The rest of
+//! the text stays letter for letter as someone, or the agent, wrote it.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
@@ -8,41 +9,43 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::{Helper, NAME};
+use super::NAME;
 
 const SERVERS: &str = "mcpServers";
 
-/// `text` with the entry of `helper`, or without one. `None` when nothing
-/// changes. Settings that aren't as expected are left alone.
-pub fn changed(text: &str, helper: Option<&Helper>) -> Result<Option<String>, String> {
+/// `text` with `entry` for this program, or without one. `None` when nothing
+/// changes. Settings that aren't as expected are left alone. `comments`: this
+/// agent reads a file that has some.
+pub fn changed(
+    text: &str,
+    entry: Option<&Value>,
+    comments: bool,
+) -> Result<Option<String>, String> {
     let start = text.len() - text.trim_start_matches('\u{feff}').len();
     let empty = text[start..].trim().is_empty();
     let settings = if empty { "{}" } else { &text[start..] };
-    let root = Object::read(settings)?;
-    let servers = match root.member(SERVERS) {
-        Some(member) => {
-            let servers = Object::read(&settings[member.value.clone()]);
-            Some((
-                member.value.start,
-                servers.map_err(|_| format!("{SERVERS} is no object"))?,
-            ))
-        }
-        None => None,
-    };
-    let (at, new) = match (helper, servers) {
+    let plain = plain(settings, comments);
+    let root = Object::read(&plain)?;
+    let servers = servers(&root, &plain)?;
+    let (at, new) = match (entry, servers) {
         (None, None) => return Ok(None),
-        (None, Some((offset, servers))) => match servers.without(NAME) {
-            Some(gone) => (moved(gone, offset), String::new()),
-            None => return Ok(None),
-        },
-        (Some(helper), Some((offset, servers))) => {
-            let layout = root.layout(settings).deeper();
-            let (at, new) = servers.with(&settings[offset..], NAME, &helper.entry(), layout);
-            (moved(at, offset), new)
+        (None, Some((all, servers))) => {
+            let here = (&plain[all.clone()], &settings[all.clone()]);
+            match servers.without(here, NAME) {
+                Some((gone, rest)) => (moved(gone, all.start), rest),
+                None => return Ok(None),
+            }
         }
-        (Some(helper), None) => {
-            let servers = serde_json::json!({NAME: helper.entry()});
-            root.with(settings, SERVERS, &servers, root.layout(settings))
+        (Some(entry), Some((all, servers))) => {
+            let layout = root.layout(&plain).deeper();
+            let here = (&plain[all.clone()], &settings[all.clone()]);
+            let (at, new) = servers.with(here, NAME, entry, layout);
+            (moved(at, all.start), new)
+        }
+        (Some(entry), None) => {
+            let servers = serde_json::json!({NAME: entry});
+            let here = (&*plain, settings);
+            root.with(here, SERVERS, &servers, root.layout(&plain))
         }
     };
     Ok(Some(
@@ -54,6 +57,56 @@ pub fn changed(text: &str, helper: Option<&Helper>) -> Result<Option<String>, St
         ]
         .concat(),
     ))
+}
+
+/// This program's entry in `text`, if it has one.
+pub fn of(text: &str, comments: bool) -> Option<Value> {
+    let plain = plain(text.trim_start_matches('\u{feff}'), comments);
+    let mut settings: Value = serde_json::from_str(&plain).ok()?;
+    Some(settings.get_mut(SERVERS)?.get_mut(NAME)?.take())
+}
+
+/// Where the servers are in the text of `root`.
+fn servers(root: &Object, plain: &str) -> Result<Option<(Range<usize>, Object)>, String> {
+    let Some(member) = root.member(SERVERS) else {
+        return Ok(None);
+    };
+    let servers = Object::read(&plain[member.value.clone()]);
+    let servers = servers.map_err(|_| format!("{SERVERS} is no object"))?;
+    Ok(Some((member.value.clone(), servers)))
+}
+
+/// `text` with spaces for its `comments`, so that every other letter stays
+/// where it is.
+fn plain(text: &str, comments: bool) -> Cow<'_, str> {
+    if !comments {
+        return text.into();
+    }
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut quoted = false;
+    while let Some(letter) = rest.chars().next() {
+        let comment = match (quoted, rest) {
+            (false, rest) if rest.starts_with("//") => rest.find(['\r', '\n']).or(Some(rest.len())),
+            // One without an end is left, and makes the text unreadable.
+            (false, rest) if rest.starts_with("/*") => rest[2..].find("*/").map(|end| end + 4),
+            _ => None,
+        };
+        if let Some(end) = comment {
+            let blank = |byte| if matches!(byte, b'\r' | b'\n') { byte } else { b' ' };
+            plain.extend(rest.bytes().take(end).map(|byte| char::from(blank(byte))));
+            rest = &rest[end..];
+            continue;
+        }
+        let mut taken = letter.len_utf8();
+        if quoted && letter == '\\' {
+            taken += rest[1..].chars().next().map_or(0, char::len_utf8);
+        }
+        quoted ^= letter == '"';
+        plain.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    plain.into()
 }
 
 fn moved(range: Range<usize>, by: usize) -> Range<usize> {
@@ -130,21 +183,39 @@ impl Object {
         self.members.iter().rfind(|member| member.name == name)
     }
 
-    /// What to take out for the member `name` to be gone.
-    fn without(&self, name: &str) -> Option<Range<usize>> {
+    /// What to take out for the member `name` to be gone, and what stays of
+    /// that: the comments beside it. `plain` is `text` without any.
+    fn without(&self, (plain, text): (&str, &str), name: &str) -> Option<(Range<usize>, String)> {
         let at = self.members.iter().rposition(|m| m.name == name)?;
         let member = &self.members[at];
+        let same = |range: Range<usize>| plain[range.clone()] == text[range];
+        let comma = |from: usize| plain[from..].find(',').map(|at| from + at);
         Some(match (at.checked_sub(1), self.members.get(at + 1)) {
-            (_, Some(next)) => member.start..next.start,
-            (Some(before), None) => self.members[before].value.end..member.value.end,
-            (None, None) => self.inside.clone(),
+            (_, Some(next)) if same(member.value.end..next.start) => {
+                (member.start..next.start, String::new())
+            }
+            (_, Some(_)) => (member.start..comma(member.value.end)? + 1, String::new()),
+            (Some(before), None) => {
+                let end = self.members[before].value.end;
+                let kept = match same(end..member.start) {
+                    true => String::new(),
+                    false => {
+                        let comma = comma(end)?;
+                        // With the end of the line, which ends a comment.
+                        [&text[end..comma], &text[comma + 1..member.start]].concat()
+                    }
+                };
+                (end..member.value.end, kept)
+            }
+            (None, None) if same(self.inside.clone()) => (self.inside.clone(), String::new()),
+            (None, None) => (member.start..member.value.end, String::new()),
         })
     }
 
-    /// What to put where in `text`, for `name` to be `value`.
+    /// What to put where in the text, for `name` to be `value`.
     fn with(
         &self,
-        text: &str,
+        (plain, text): (&str, &str),
         name: &str,
         value: &Value,
         layout: Layout,
@@ -156,17 +227,21 @@ impl Object {
         let named = format!("{}: {written}", Value::from(name));
         match (self.members.first(), self.members.last()) {
             (Some(first), Some(last)) => {
-                let gap = &text[self.inside.start..first.start];
-                let gap = match (gap, &layout.line_end) {
-                    ("", None) => " ",
-                    (gap, _) => gap,
+                let gap = match (layout.line_end, &plain[self.inside.start..first.start]) {
+                    (Some(line_end), _) => format!("{line_end}{}", layout.indent),
+                    (None, "") => " ".into(),
+                    (None, gap) => gap.into(),
                 };
                 let end = last.value.end;
                 (end..end, format!(",{gap}{named}"))
             }
             _ => {
                 let (before, after) = layout.around();
-                (self.inside.clone(), format!("{before}{named}{after}"))
+                let mut at = self.inside.clone();
+                if plain[at.clone()] != text[at.clone()] {
+                    at.start = at.end;
+                }
+                (at, format!("{before}{named}{after}"))
             }
         }
     }
@@ -233,12 +308,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn helper() -> Helper {
-        Helper {
-            program: r"C:\Program Files\EternalMonitor\EternalMonitor-host.exe".into(),
-            place: "ab12".into(),
-            key: "0f".repeat(32),
-        }
+    fn entry() -> Value {
+        json!({
+            "command": r"C:\Program Files\EternalMonitor\EternalMonitor-host.exe",
+            "args": ["--agent", "ab12"],
+            "env": {"ETERNAL_AGENT_KEY": "0f".repeat(32)},
+        })
+    }
+
+    fn changed(text: &str, entry: Option<&Value>) -> Result<Option<String>, String> {
+        super::changed(text, entry, false)
     }
 
     fn parsed(text: &str) -> Value {
@@ -246,13 +325,13 @@ mod tests {
     }
 
     fn with(text: &str) -> String {
-        changed(text, Some(&helper())).unwrap().unwrap()
+        changed(text, Some(&entry())).unwrap().unwrap()
     }
 
     #[test]
-    fn the_rest_of_claudes_settings_stays_letter_for_letter() {
+    fn the_rest_of_the_settings_stays_letter_for_letter() {
         for before in [
-            // As Claude writes it, and as people do.
+            // As agents write it, and as people do.
             "{\n  \"zoom\": 1.10,\n  \"mcpServers\": {\n    \"zeta\": {\n      \"command\": \"z\"\n    },\n    \"alpha\": {}\n  },\n  \"big\": 12345678901234567890123\n}\n",
             "\u{feff}{\r\n\t\"mcpServers\": {\r\n\t\t\"zeta\": {\"env\": {\"B\": \"1\", \"A\": \"}\"}}\r\n\t},\r\n\t\"account\": 1e2\r\n}\r\n",
             r#"{"theme":"dark","mcpServers":{"files":{"command":"npx","args":["-y"]}}}"#,
@@ -260,14 +339,14 @@ mod tests {
             "{\n    \"mcpServers\": {},\n    \"x\": 1\n}",
         ] {
             let with = with(before);
-            let entry = &parsed(&with)["mcpServers"][NAME];
-            assert_eq!(entry["args"], json!(["--agent", "ab12"]), "{with}");
-            assert_eq!(entry["env"]["ETERNAL_AGENT_KEY"], "0f".repeat(32));
+            let written = &parsed(&with)["mcpServers"][NAME];
+            assert_eq!(written["args"], json!(["--agent", "ab12"]), "{with}");
+            assert_eq!(written["env"]["ETERNAL_AGENT_KEY"], "0f".repeat(32));
             let without = changed(&with, None).unwrap().unwrap();
             assert_eq!(without, before, "from {with}");
             assert_eq!(changed(before, None), Ok(None), "nothing to take out");
             // Connected again, only the entry's value is new.
-            assert_eq!(super::changed(&with, Some(&helper())), Ok(Some(with)));
+            assert_eq!(changed(&with, Some(&entry())), Ok(Some(with)));
         }
     }
 
@@ -331,7 +410,47 @@ mod tests {
             "{} {}",
             "// a note\n{}",
         ] {
-            assert!(changed(broken, Some(&helper())).is_err(), "{broken:?}");
+            assert!(changed(broken, Some(&entry())).is_err(), "{broken:?}");
         }
+    }
+    #[test]
+    fn comments_stay_where_the_agent_reads_them() {
+        let ours = |text: &str| of(text, true).map(|entry| entry["args"][1].clone());
+        for before in [
+            "// a note\n{}",
+            "{\n  // \"mcpServers\": {}\n  \"a\": \"// no, /* no\" /* \"b\": { */\n}",
+            "{\r\n  \"mcpServers\": { // mine\r\n    \"a\": 1 // the \\\" first\r\n  } /* ü */,\r\n  \"x\": 2\r\n}",
+            "{\"mcpServers\": {\"a\": \"\\\"//\", /* b */ \"b\": 2}}",
+        ] {
+            assert!(changed(before, Some(&entry())).is_err(), "{before}");
+            let with = super::changed(before, Some(&entry()), true)
+                .unwrap()
+                .unwrap();
+            assert_eq!(ours(&with), Some("ab12".into()), "{with}");
+            let without = super::changed(&with, None, true).unwrap().unwrap();
+            assert_eq!(ours(&without), None, "{without}");
+            let comments = |text: &str| text.matches("/*").count() + text.matches("//").count();
+            assert_eq!(comments(&without), comments(before), "{without}");
+        }
+        // Someone wrote beside it since.
+        for (with, without) in [
+            (
+                r#"{"mcpServers": {"eternalmonitor": 1, /* z */ "z": 2}}"#,
+                r#"{"mcpServers": { /* z */ "z": 2}}"#,
+            ),
+            (
+                "{\"mcpServers\": {\"a\": 1, // a\n \"eternalmonitor\": 1}}",
+                "{\"mcpServers\": {\"a\": 1 // a\n }}",
+            ),
+            (
+                r#"{"mcpServers": {/* none */ "eternalmonitor": 1}}"#,
+                r#"{"mcpServers": {/* none */ }}"#,
+            ),
+        ] {
+            let taken = super::changed(with, None, true).unwrap();
+            assert_eq!(taken.as_deref(), Some(without));
+        }
+        let open = super::changed("{} /* never ends", Some(&entry()), true);
+        assert!(open.is_err());
     }
 }
