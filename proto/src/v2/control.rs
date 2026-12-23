@@ -64,6 +64,10 @@ pub const FEATURE_TABLET: u16 = 1 << 8;
 /// also answers a call over its cable with a [`CallWish`]. Bit 9 is taken by
 /// another change in review.
 pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
+/// The device shows what the computer is called and whether it is a Windows
+/// PC or a Mac, from a [`Computer`]. Without it, it knows the network name in
+/// [`HelloAck::host_name`] only.
+pub const FEATURE_COMPUTER: u16 = 1 << 14;
 pub const HOSTCAP_NACK: u16 = 1 << 0;
 pub const HOSTCAP_AUDIO: u16 = 1 << 1;
 pub const HOSTCAP_USB: u16 = 1 << 2;
@@ -740,6 +744,24 @@ pub struct ScreenState {
     pub fit: u8,
 }
 
+/// Values of [`Computer::kind`]. A device shows any other as unknown.
+pub const COMPUTER_WINDOWS: u8 = 1;
+pub const COMPUTER_MAC: u8 = 2;
+
+/// Longest [`Computer::name`] on the wire, in UTF-8 bytes.
+pub const MAX_COMPUTER_NAME_LEN: usize = 160;
+
+/// Host → client: the computer as its owner knows it. The name is only for
+/// showing; pairing and finding the computer again go by
+/// [`HelloAck::host_name`]. Sent when a session starts and with every
+/// heartbeat, so a new name reaches a connected device within a second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Computer {
+    /// `COMPUTER_WINDOWS` or `COMPUTER_MAC`.
+    pub kind: u8,
+    pub name: String,
+}
+
 /// Over a cable only the computer can call. This lets both sides say whether
 /// they want the call to become a session, without one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -788,6 +810,7 @@ pub enum ControlMessage {
     ScreenAsk(ScreenAsk),
     ScreenState(ScreenState),
     Call(CallWish),
+    Computer(Computer),
 }
 
 impl ControlMessage {
@@ -811,6 +834,7 @@ impl ControlMessage {
             Self::ScreenAsk(_) => PacketType::ScreenAsk,
             Self::ScreenState(_) => PacketType::ScreenState,
             Self::Call(_) => PacketType::Call,
+            Self::Computer(_) => PacketType::Computer,
         }
     }
 }
@@ -1011,6 +1035,11 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             ]);
         }
         ControlMessage::Call(wish) => body.push(*wish as u8),
+        ControlMessage::Computer(computer) => {
+            let name = truncated(&computer.name, MAX_COMPUTER_NAME_LEN);
+            body.extend_from_slice(&[computer.kind, name.len() as u8]);
+            body.extend_from_slice(name.as_bytes());
+        }
     }
 
     let mut datagram = vec![0u8; CONTROL_HEADER_SIZE + body.len()];
@@ -1060,7 +1089,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             let screen_pt_w = r.u16()?;
             let screen_pt_h = r.u16()?;
             let refresh_hz = r.u8()?;
-            let device_name = r.name()?;
+            let device_name = r.name(MAX_NAME_LEN)?;
             let (device_id, preferred_fps, auth_token, pairing_code) = if r.remaining() >= 29 {
                 (r.u64()?, r.u8()?, r.take(16)?.try_into().unwrap(), r.u32()?)
             } else {
@@ -1097,7 +1126,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             let report_interval_ms = r.u16()?;
             let liveness_timeout_ms = r.u16()?;
             let stream_config = StreamConfig::decode(r.take(STREAM_CONFIG_SIZE)?)?;
-            let host_name = r.name()?;
+            let host_name = r.name(MAX_NAME_LEN)?;
             let (auth_token, host_caps) = if r.remaining() >= 18 {
                 (r.take(16)?.try_into().unwrap(), r.u16()?)
             } else {
@@ -1339,6 +1368,10 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Call => ControlMessage::Call(
             CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
         ),
+        PacketType::Computer => ControlMessage::Computer(Computer {
+            kind: r.u8()?,
+            name: r.name(MAX_COMPUTER_NAME_LEN)?,
+        }),
         PacketType::Media | PacketType::MediaFec | PacketType::Audio | PacketType::Error => {
             return Err(WireError::InvalidField("packet_type"));
         }
@@ -1427,10 +1460,10 @@ impl<'a> Reader<'a> {
         ]))
     }
 
-    /// Length-prefixed UTF-8 string with the [`MAX_NAME_LEN`] cap.
-    fn name(&mut self) -> Result<String, WireError> {
+    /// Length-prefixed UTF-8 string of at most `max` bytes.
+    fn name(&mut self, max: usize) -> Result<String, WireError> {
         let len = usize::from(self.u8()?);
-        if len > MAX_NAME_LEN {
+        if len > max {
             return Err(WireError::InvalidField("name_len"));
         }
         let bytes = self.take(len)?;
@@ -1708,7 +1741,40 @@ mod tests {
                 fit: FIT_FILL,
             }),
             ControlMessage::Call(CallWish::Connect),
+            ControlMessage::Computer(Computer {
+                kind: COMPUTER_MAC,
+                name: "Living room".to_string(),
+            }),
         ]
+    }
+
+    #[test]
+    fn a_long_computer_name_is_cut_between_characters_and_a_longer_one_refused() {
+        let sent = |name: &str| {
+            encode_control(
+                1,
+                1,
+                &ControlMessage::Computer(Computer {
+                    kind: COMPUTER_WINDOWS,
+                    name: name.to_string(),
+                }),
+            )
+        };
+        let (_, parsed) = parse_control(&sent(&format!("a{}", "\u{1F5A5}".repeat(60)))).unwrap();
+        let ControlMessage::Computer(computer) = parsed else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(computer.name, format!("a{}", "\u{1F5A5}".repeat(39)));
+
+        let mut long = sent(&"a".repeat(MAX_COMPUTER_NAME_LEN));
+        long[CONTROL_HEADER_SIZE + 1] += 1;
+        assert_eq!(
+            parse_control(&long),
+            Err(WireError::InvalidField("name_len"))
+        );
+        let mut garbled = sent("abc");
+        garbled[CONTROL_HEADER_SIZE + 2] = 0xFF;
+        assert!(parse_control(&garbled).is_err());
     }
 
     fn shape_chunk() -> PointerShapeChunk {
