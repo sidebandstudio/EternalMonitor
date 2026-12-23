@@ -331,9 +331,29 @@ jobs:
           retention-days: 7
 
   ios-duo:
-    name: iOS (iPhone Duo)
+    name: iOS (iPhone Duo, ${{ matrix.part }})
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Folds and unfolds it while it connects, pairs and streams.
+          - part: folding
+            tests: EternalMonitorUITests/DuoFoldTests
+          # Its unit tests, and UI tests for each kind of screen.
+          - part: closed
+            tests: >-
+              EternalMonitorTests/DuoGeometryTests
+              EternalMonitorTests/DuoPencilTests
+              EternalMonitorTests/DuoWordingTests
+              EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
+              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
+              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
+              EternalMonitorUITests/PairingLandscapeTests
+              EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
+              EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
     env:
       # The first with an iPhone Duo.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -364,27 +384,10 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl spawn "$UDID" "$PWD/build/duo-hinge" 0
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - name: Fold and unfold it while it connects, pairs and streams
+      - name: Run its tests
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
-          EM_TEST_STAMP: fold
-        run: scripts/test_ios.sh -only-testing:EternalMonitorUITests/DuoFoldTests
-      - name: Run its unit tests, and UI tests for each kind of screen
-        if: ${{ !cancelled() }}
-        env:
-          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
-          EM_TEST_STAMP: closed
-          TESTS: >-
-            EternalMonitorTests/DuoGeometryTests
-            EternalMonitorTests/DuoPencilTests
-            EternalMonitorTests/DuoWordingTests
-            EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
-            EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
-            EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
-            EternalMonitorUITests/PairingLandscapeTests
-            EternalMonitorUITests/ControlPanelTests
-            EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
-            EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
+          TESTS: ${{ matrix.tests }}
         run: |
           only=()
           for tests in $TESTS; do only+=("-only-testing:$tests"); done
@@ -399,7 +402,7 @@ jobs:
         if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: duo-test-evidence
+          name: duo-test-evidence-${{ matrix.part }}
           path: |
             build/ios-tests-*.log
             build/ios-tests-*.xcresult
