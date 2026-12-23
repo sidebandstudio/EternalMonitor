@@ -12,10 +12,13 @@ config never blocks or degrades a PC or iPad that works.** It may only
   override with Fix it or Try again,
 - choose how the PC's window draws (DX12 or Vulkan, on its own graphics
   card) on a named graphics vendor and driver range, from the next launch,
-  below the user's own choice and the PC's memory of renderers that crashed.
+  below the user's own choice and the PC's memory of renderers that crashed,
+- send the USB cable through Apple Devices again, from the next launch,
+  should the PC's own way to the iPad stop working. The cable then works as
+  it did before 0.4, and the PC offers to install Apple Devices.
 
-It has no kill switch, no minimum version, no forced update or downgrade,
-and nothing that turns a feature off for everyone. Every field is optional.
+It has no minimum version, no forced update or downgrade, and nothing else
+that is turned off for everyone. Every field is optional.
 An app that finds a field missing, malformed, out of range or from a newer
 config schema uses its built-in default for it and says so in one log line
 per launch: `remote_config=applied …` or `remote_config=defaults reason=…`
@@ -41,6 +44,7 @@ top-level `schema` stays 1; a newer one would stop old apps' update checks.
 | `windows.config.attach_timeout_s` | integer seconds | 30–60 | 30 |
 | `windows.config.second_screen_rules` | list of rules | at most 8 | no rules |
 | `windows.config.renderer_rules` | list of rules | at most 8 | no rules |
+| `windows.config.cable_uses_apple_devices` | boolean | `true` or `false` | `false`: no Apple Devices needed |
 | `ipad.config.first_frame_timeout_s` | integer seconds | 10–20 | 10 |
 
 ### Staged update prompt

@@ -4,9 +4,11 @@
 //! only the staging of the soft update prompt, a bounded attach wait,
 //! narrow hardware rules that start Second screen sessions in the mirror on
 //! PCs where the second screen is known not to start, which Try again always
-//! overrides, and rules that pick how the window draws on named graphics
+//! overrides, rules that pick how the window draws on named graphics
 //! drivers from the next launch, below the user's choice and the PC's own
-//! crash memory. There is no kill switch, minimum version or forced update.
+//! crash memory, and a switch that sends the cable through Apple Devices
+//! again, should our own way stop working. Nothing else is turned off for
+//! everyone, and there is no minimum version or forced update.
 //! Anything missing, unreadable, too old, from a newer schema or out of range
 //! means the built-in defaults, with one log line per app run.
 //!
@@ -192,6 +194,8 @@ pub struct Config {
     pub attach_timeout_s: Option<u64>,
     pub rules: Vec<Rule>,
     pub renderer_rules: Vec<RendererRule>,
+    /// An iPad on the cable is reached through Apple Devices only.
+    pub cable_uses_apple_devices: bool,
 }
 
 /// `Err(reason)` when the whole object is unusable; the reason is a log token.
@@ -226,6 +230,8 @@ pub fn parse_config(value: Option<&Value>) -> Result<Config, &'static str> {
         attach_timeout_s,
         rules,
         renderer_rules,
+        cable_uses_apple_devices: object.get("cable_uses_apple_devices")
+            == Some(&Value::Bool(true)),
     })
 }
 
@@ -536,6 +542,11 @@ impl Applied {
             .map_or(&[], |config| &config.renderer_rules)
     }
 
+    /// Whether an iPad on the cable may be reached without Apple Devices.
+    pub fn cable_without_apple_devices(&self) -> bool {
+        !(self.config.as_ref()).is_ok_and(|config| config.cable_uses_apple_devices)
+    }
+
     /// Whether a rule names this PC.
     pub fn second_screen_rule(
         &self,
@@ -557,7 +568,7 @@ impl Applied {
         match &self.config {
             Err(reason) => format!("remote_config=defaults reason={reason} rollout={rollout}"),
             Ok(config) => format!(
-                "remote_config=applied rollout={rollout} ss_rule={} attach_s={}",
+                "remote_config=applied rollout={rollout} ss_rule={} attach_s={}{}",
                 match ss_rule {
                     Some(true) => "match",
                     Some(false) => "none",
@@ -566,6 +577,11 @@ impl Applied {
                 config
                     .attach_timeout_s
                     .map_or_else(|| "default".to_string(), |s| s.to_string()),
+                if config.cable_uses_apple_devices {
+                    " cable=apple_devices"
+                } else {
+                    ""
+                },
             ),
         }
     }
