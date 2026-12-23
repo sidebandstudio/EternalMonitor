@@ -46,6 +46,42 @@ final class KeyboardRelayTests: UITestCase {
         XCTFail("The signal was lost, and no clean run followed")
     }
 
+    /// Get help over the live picture: what is typed, on the screen or on a
+    /// hardware keyboard, is in its field, and the PC gets none of it.
+    func testGetHelpKeepsItsKeys() throws {
+        continueAfterFailure = false
+        let environment = ProcessInfo.processInfo.environment
+        let path = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "YES", "-playPCaudio", "NO"]
+        app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
+        app.launchEnvironment["EM_E2E_LOG"] = "1"
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
+        app.buttons["settings.help"].tap()
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 10))
+        comment.tap()
+        comment.typeText("It went ")
+        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
+        XCTAssertFalse(log.contains("Input injection"), log)
+        // The picture has them again after that.
+        app.buttons["help.cancel"].tap()
+        XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
+        app.typeKey("a", modifierFlags: [])
+        let relayed = NSPredicate { _, _ in
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+            return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 30, extended: false }")
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: relayed, object: nil)], timeout: 10), .completed)
+    }
+
     /// One run in a fresh app. Returns the host log's size when the run's
     /// commands began if every check passed with no lost signal, or nil if
     /// the signal was lost. Adds the run's screenshots to `shots`.

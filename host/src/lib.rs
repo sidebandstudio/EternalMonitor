@@ -37,6 +37,7 @@ pub mod pairing;
 pub mod picture;
 pub mod pipeline;
 pub mod power;
+pub mod refresh_rates;
 pub mod relaunch;
 pub mod remote_config;
 pub mod screen_controls;

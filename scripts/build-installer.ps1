@@ -61,6 +61,25 @@ Copy-Item "target\release\eternal-host.exe" (Join-Path $staging "EternalMonitor-
 # Installs updates in place; see updater/src/lib.rs.
 Copy-Item "target\release\eternal-updater.exe" (Join-Path $staging "EternalMonitor-updater.exe")
 
+# The app needs Microsoft's C runtime, which isn't part of Windows: a PC where no
+# other program brought it would refuse to start the app. Microsoft allows it to
+# ship beside the app (it is in Visual Studio's redistributable folder).
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$runtime = if (Test-Path $vswhere) {
+    & $vswhere -latest -products * -property installationPath |
+        ForEach-Object { Get-ChildItem "$_\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" -ErrorAction SilentlyContinue } |
+        Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
+}
+$runtimeSig = if ($runtime) { Get-AuthenticodeSignature $runtime.FullName }
+if ($runtimeSig -and $runtimeSig.Status -eq "Valid" -and $runtimeSig.SignerCertificate.Subject -match "O=Microsoft Corporation") {
+    Copy-Item $runtime.FullName $staging
+    Write-Host "      C runtime: $($runtime.VersionInfo.FileVersionRaw)"
+} elseif ($StrictSignature -or $env:CI) {
+    throw "vcruntime140.dll, signed by Microsoft, was not found in Visual Studio's redistributable folder."
+} else {
+    Write-Warning "vcruntime140.dll was not found: the app won't start on a PC without Microsoft's C runtime."
+}
+
 # FFmpeg runtime DLLs + utility. FFMPEG_DIR (the same env var the build uses)
 # wins; .cargo\config.toml is the fallback for developer machines that pin it there.
 $ffmpegDir = $env:FFMPEG_DIR
@@ -74,6 +93,15 @@ if (-not $ffmpegDir) { throw "FFMPEG_DIR is not set. Point it at your FFmpeg 7.1
 $ffmpegBin = Join-Path $ffmpegDir "bin"
 Copy-Item "$ffmpegBin\*.dll" $staging
 if (Test-Path "$ffmpegBin\ffmpeg.exe") { Copy-Item "$ffmpegBin\ffmpeg.exe" $staging }
+# Its licence has to come with it.
+$ffmpegLicence = Join-Path $ffmpegDir "LICENSE"
+if (Test-Path $ffmpegLicence) {
+    Copy-Item $ffmpegLicence (Join-Path $staging "FFmpeg-LICENSE.txt")
+} elseif ($StrictSignature -or $env:CI) {
+    throw "FFmpeg's LICENSE was not found in $ffmpegDir."
+} else {
+    Write-Warning "FFmpeg's LICENSE was not found in $ffmpegDir."
+}
 
 foreach ($doc in @("README.md", "LICENSE", "scripts\QUICKSTART.txt")) {
     if (Test-Path $doc) { Copy-Item $doc $staging }

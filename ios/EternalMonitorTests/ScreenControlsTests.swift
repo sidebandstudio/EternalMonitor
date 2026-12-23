@@ -59,12 +59,27 @@ final class ScreenControlsTests: XCTestCase {
             XCTAssertTrue(failure.sentence(mac: false).hasPrefix("Your PC couldn't"), failure.sentence(mac: false))
             XCTAssertEqual(failure.sentence(mac: true), failure.sentence(mac: false).replacingOccurrences(of: "PC", with: "Mac"))
         }
-        for side in ScreenControls.Side.allCases {
+        for side in [ScreenControls.Side.left, .right, .above, .below] {
             XCTAssertEqual(side.words(mac: true), side.words(mac: false).replacingOccurrences(of: "PC", with: "Mac"))
         }
         for mode in [ScreenControls.Mode.secondScreen, .mirror] {
             for words in [mode.detail(mac: true), mode.coming(mac: true)] { XCTAssertFalse(words.contains("PC"), words) }
         }
+    }
+
+    /// Between two monitors it is on no side, and goes to each from there.
+    func testAnIPadBetweenTwoMonitorsGoesToEverySide() {
+        for side: UInt8 in 1...4 {
+            hear(handled: UInt32(side) - 1, side: 5)
+            XCTAssertEqual(controls.side, .between)
+            controls.choose(.side, side, at: 0)
+            XCTAssertEqual(controls.ask()?.wishes, [Wish(number: UInt32(side), kind: 2, value: side)])
+            XCTAssertEqual(hear(handled: UInt32(side), side: side), [])
+            XCTAssertEqual(controls.side?.rawValue, side)
+        }
+        // A place this version doesn't know is none it could name wrongly.
+        hear(handled: 4, side: 6)
+        XCTAssertNil(controls.side)
     }
 
     func testAWishIsSentUntilThePCHasReadIt() {

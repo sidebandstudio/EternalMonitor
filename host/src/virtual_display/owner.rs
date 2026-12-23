@@ -664,7 +664,7 @@ mod tests {
             // Answered after both.
             let display = owner.want(want(true, grace)).unwrap().unwrap();
             assert_eq!(desk.asked(), None);
-            assert_eq!(desk.failed(), refuses_moves);
+            assert_eq!(desk.failed().is_some(), refuses_moves);
             assert_eq!(desk.chosen(DUO), (!refuses_moves).then_some(Side::Below));
             assert_eq!(display.bounds.y == 1440.0, !refuses_moves);
 
@@ -674,7 +674,7 @@ mod tests {
             desk.ask(Side::Above);
             owner.arrange(desk.clone());
             owner.want(want(true, grace)).unwrap();
-            assert_eq!((desk.asked(), desk.failed()), (None, false));
+            assert_eq!((desk.asked(), desk.failed()), (None, None));
             assert_ne!(desk.chosen(DUO), Some(Side::Above));
         }
     }

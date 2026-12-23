@@ -11,8 +11,8 @@ use eframe::egui::{self, accesskit::Role, vec2, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use eternal_host::control::{
-    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, CAPTURE_VIRTUAL_SENTINEL,
-    DEFAULT_TARGET_FPS,
+    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
+    CAPTURE_VIRTUAL_SENTINEL, DEFAULT_TARGET_FPS,
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
@@ -377,7 +377,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
         (
             120,
             60,
-            "In EternalMonitor on your iPad, open Settings and set Frame rate to Automatic or 120.",
+            "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.",
         ),
     ] {
         let (shared, mut window) = settings(smoother.clone(), OPENS);
@@ -394,6 +394,13 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
     choose(&mut window, "Smoother");
     window.get_by_label("Your monitor shows 60 pictures a second, so your iPad can't show more.");
     assert_eq!(shared.host_fps(), 60);
+    // The iPad's own screen isn't a monitor.
+    *shared.vdd_status.lock() = VddStatus::Active;
+    window.run_steps(4);
+    window.get_by_label(
+        "Your second screen shows 60 pictures a second, so your iPad can't show more.",
+    );
+    *shared.vdd_status.lock() = VddStatus::Inactive;
     shared.picture.lock().screen_shows(144);
     window.run_steps(4);
     window.get_by_label("Steadier movement for video and games.");

@@ -10,8 +10,12 @@ final class UITestProbe: ObservableObject {
 
     @Published private(set) var signalLosses = 0
     @Published private(set) var tabletPresses = 0
+    @Published private(set) var inputs = 0
 
     func tabletPressed() { tabletPresses += 1 }
+
+    /// Something was typed or touched for the PC.
+    func sentInput() { inputs += 1 }
 
     func signalLost() { signalLosses += 1 }
 
@@ -24,7 +28,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses)")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs)")
                     .allowsHitTesting(false)
             }
         }

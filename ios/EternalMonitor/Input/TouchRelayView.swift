@@ -86,7 +86,7 @@ final class RelayTouchUIView: UIView {
         view.relay = self
         view.onDismiss = { [weak self] in self?.onKeyboardDismiss?() }
         view.isAccessibilityElement = false
-        view.accessibilityLabel = "Remote keyboard"
+        view.accessibilityLabel = L("Remote keyboard")
         view.accessibilityIdentifier = "keyboard.input"
         view.accessibilityTraits = .allowsDirectInteraction
         addSubview(view)

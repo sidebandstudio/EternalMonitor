@@ -3373,6 +3373,46 @@ fn graphics_tablet_relays_input_without_media() {
     input_relay(true);
 }
 
+/// An iPad app from before the graphics tablet, and a PC left in that mode.
+/// The PC goes back to what it shared before, and the iPad gets its picture.
+#[cfg(not(windows))]
+#[test]
+fn an_older_ipad_gets_a_picture_from_a_pc_left_as_a_tablet() {
+    use eternal_host::control::CaptureTarget;
+    use eternal_wire::v2::control::{FEATURE_WANTS_INPUT, HOSTCAP_TABLET};
+    use std::sync::atomic::Ordering;
+    let _env = test_env();
+    init_test_tracing();
+    let _ = ffmpeg_next::init();
+    std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{SYNTH_W}x{SYNTH_H}"));
+    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
+    std::env::remove_var("ETERNAL_DROP");
+    // Here no second screen can come on: the iPad gets the mirror.
+    for shared_before in [CaptureTarget::PrimaryAuto, CaptureTarget::VirtualExtended] {
+        let listen_port = free_udp_port();
+        let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+        shared.pairing.lock().required = false;
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        *shared.capture_target.lock() = shared_before.clone();
+        *shared.encoder_override.lock() = Some("libx264".to_string());
+        let (supervisor_tx, supervisor_rx) = mpsc::channel();
+        let supervisor = std::thread::spawn({
+            let (shared, tx) = (shared.clone(), supervisor_tx.clone());
+            move || {
+                let gpu = GpuInfo::software_fallback();
+                eternal_host::supervisor::run(listen_port, shared, gpu, tx, supervisor_rx);
+            }
+        });
+        let mut receiver = FakeReceiver::connect_with_caps(listen_port, FEATURE_WANTS_INPUT);
+        assert_eq!(receiver.host_caps & HOSTCAP_TABLET, 0);
+        wait_for_first_picture(&mut receiver);
+        assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+        assert_eq!(*shared.capture_target.lock(), shared_before);
+        supervisor_tx.send(SupervisorCommand::Shutdown).unwrap();
+        supervisor.join().unwrap();
+    }
+}
+
 #[cfg(not(windows))]
 fn wait_for_tablet_mapping(receiver: &mut FakeReceiver) -> u16 {
     use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_POINTER, HOSTCAP_TABLET};

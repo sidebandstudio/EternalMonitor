@@ -109,10 +109,10 @@ struct DisplayView: View {
     private var reconnectingCard: some View {
         VStack(spacing: 12) {
             PulseRings(color: Theme.warning, size: 56)
-            Text("Reconnecting to your PC")
+            Text(L("Reconnecting to your PC"))
                 .font(.app(18, .semibold, relativeTo: .headline))
                 .foregroundStyle(Theme.text)
-            Text("The picture comes back as soon as the PC answers. If the PC went to sleep, wake it.")
+            Text(L("The picture comes back as soon as the PC answers. If the PC went to sleep, wake it."))
                 .font(.app(14, relativeTo: .callout))
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
@@ -237,7 +237,7 @@ struct DisplayView: View {
         HStack(spacing: 10) {
             ProgressView()
                 .tint(Theme.text)
-            Text("Restoring the picture…")
+            Text(L("Restoring the picture…"))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -245,7 +245,7 @@ struct DisplayView: View {
         .frame(minHeight: 44)
         .background(glass(Capsule()))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Restoring the picture")
+        .accessibilityLabel(L("Restoring the picture"))
         .accessibilityIdentifier("display.restoringPicture")
     }
 

@@ -1464,7 +1464,7 @@ checksum = "dea2df4cf52843e0452895c455a1a2cfbb842a1e7329671acf418fdc53ed4c59"
 
 [[package]]
 name = "eternal-host"
-version = "0.3.8"
+version = "0.4.0"
 dependencies = [
  "block2 0.6.2",
  "cc",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "eternal-wire"
-version = "0.3.8"
+version = "0.4.0"
 dependencies = [
  "tracing",
 ]

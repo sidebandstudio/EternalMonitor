@@ -10,7 +10,8 @@ struct ScreenControls: Equatable {
     }
 
     enum Mode: UInt8, CaseIterable { case secondScreen = 1, mirror, tablet }
-    enum Side: UInt8, CaseIterable { case left = 1, right, above, below }
+    /// `between` is where the PC says it is, on no side: never a choice.
+    enum Side: UInt8 { case left = 1, right, above, below, between }
     enum Turn: UInt8 { case sideways = 1, upright }
     enum TextSize: UInt8, CaseIterable { case moreRoom = 1, normal, bigger }
     enum Fit: UInt8 { case wholePicture = 1, fill }
@@ -58,6 +59,8 @@ struct ScreenControls: Equatable {
     private var busySince: TimeInterval?
     /// Between two sessions: how long the PC has to come back in the new mode.
     private var backBy: TimeInterval?
+    /// The PC changed its mode, and its picture isn't here yet.
+    private var pictureIsDue = false
 
     /// How long the PC has for a change it doesn't say it is working on.
     static let secondsToChange = 25.0
@@ -77,7 +80,13 @@ struct ScreenControls: Equatable {
     }
 
     /// The PC ended the session to change its mode.
-    mutating func sessionEndedForTheMode(backBy: TimeInterval) { self.backBy = backBy }
+    mutating func sessionEndedForTheMode(backBy: TimeInterval) {
+        self.backBy = backBy
+        pictureIsDue = true
+    }
+
+    /// The session shows what the PC sends.
+    mutating func pictureCame() { pictureIsDue = false }
 
     /// Nothing more is asked: the session ended for another reason.
     mutating func end() { self = ScreenControls() }
@@ -180,7 +189,9 @@ struct ScreenControls: Equatable {
 
     /// The mode the PC is changing to, chosen here or on the PC.
     var changingTo: Mode? { isChanging(.mode) ? mode : nil }
-    /// The same, chosen here.
+    /// The mode the PC is back in, while its picture is still to come.
+    var startingIn: Mode? { pictureIsDue && backBy == nil ? mode : nil }
+    /// The same as `changingTo`, chosen here.
     var asksFor: Mode? { choices[.mode].flatMap { Mode(rawValue: $0.value) } }
 
     /// Numbers wrap.

@@ -57,12 +57,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Some(instance)) => instance,
         Some(None) => return Ok(()),
         None => {
-            let Some(instance) = eternal_host::single_instance::acquire() else {
-                // Only a launch the user started brings the window up.
-                if !at_sign_in {
-                    eprintln!("EternalMonitor is already running; showing its window");
-                    eternal_host::single_instance::show_existing();
-                }
+            // Only a launch the user started brings the window up.
+            let Some(instance) = eternal_host::single_instance::acquire(!at_sign_in) else {
+                eprintln!("EternalMonitor is already running");
                 return Ok(());
             };
             instance
@@ -253,14 +250,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
         );
         shared.desk.open(&dir);
+        shared.refresh_rates.open(&dir);
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
     *shared.tablet_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
-    shared
-        .tablet_requested
-        .store(persisted.tablet_mode, std::sync::atomic::Ordering::SeqCst);
+    // The Mac host has no tablet mode yet.
+    shared.tablet_requested.store(
+        persisted.tablet_mode && cfg!(not(target_os = "macos")),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     eternal_host::remote_config::load();
     #[cfg(windows)]
     eternal_host::capture::second_screen::load_memory(&shared);

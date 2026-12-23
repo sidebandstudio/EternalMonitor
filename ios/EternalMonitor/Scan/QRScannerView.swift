@@ -144,11 +144,11 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
     private func showCameraDeniedAlert() {
         let alert = UIAlertController(
-            title: "Camera unavailable",
-            message: "Enable camera access in Settings to scan QR codes.",
+            title: L("Camera unavailable"),
+            message: L("Enable camera access in Settings to scan QR codes."),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: L("OK"), style: .default) { [weak self] _ in
             self?.handleCancel()
         })
         present(alert, animated: true)

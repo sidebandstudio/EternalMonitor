@@ -7,9 +7,12 @@
 //! a move never jumps.
 
 use eframe::egui::{
-    self, emath::easing, pos2, vec2, Align2, Color32, CursorIcon, FontFamily, FontId, Id, Key,
-    Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    self,
+    emath::easing,
+    pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2, Align2, Color32, CursorIcon, FontFamily, FontId, Id, Key, Mesh, Painter, Pos2, Rect,
+    Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
 };
 use qrcode::{Color as QrModule, QrCode};
 
@@ -17,7 +20,7 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot};
 use super::Platform;
-use crate::arrangement::{between, nearest_side, Screen, Side};
+use crate::arrangement::{has_left_and_right, nearest_side, Screen, Side};
 use crate::i18n::tr;
 
 /// The size the picture is laid out on.
@@ -61,7 +64,8 @@ pub(super) struct Desk<'a> {
     /// The iPad's width over its height, as it stands.
     pub shape: f32,
     pub shows: Shows<'a>,
-    pub side: Side,
+    /// `None` between the monitors.
+    pub side: Option<Side>,
     /// The user can move the iPad.
     pub movable: bool,
     pub live: bool,
@@ -96,11 +100,10 @@ struct Places {
 /// are one here.
 fn monitors(screens: &[Screen]) -> Vec<Rect> {
     let mut own: Vec<Rect> = Vec::new();
-    for s in screens {
-        let corner = pos2(s.left as f32, s.top as f32);
-        if !s.ipad && s.width > 0 && s.height > 0 && own.iter().all(|rect| rect.min != corner) {
-            let size = vec2(s.width as f32, s.height as f32);
-            own.push(Rect::from_min_size(corner, size));
+    for s in screens.iter().filter(|s| !s.ipad) {
+        let rect = desktop(s);
+        if rect.is_positive() && own.iter().all(|other| other.min != rect.min) {
+            own.push(rect);
         }
     }
     if own.is_empty() {
@@ -108,6 +111,14 @@ fn monitors(screens: &[Screen]) -> Vec<Rect> {
     } else {
         own
     }
+}
+
+/// A screen's place on Windows' desktop.
+fn desktop(screen: &Screen) -> Rect {
+    Rect::from_min_size(
+        pos2(screen.left as f32, screen.top as f32),
+        vec2(screen.width as f32, screen.height as f32),
+    )
 }
 
 fn around(rects: &[Rect]) -> Rect {
@@ -233,6 +244,41 @@ fn places(screens: &[Screen], shape: f32, side: Side) -> Places {
                 names_centred: false,
             }
         }
+    }
+}
+
+/// The desk with the iPad between the monitors, all as large as Windows has
+/// them.
+fn places_between(screens: &[Screen], ipad: &Screen) -> Places {
+    let mut all = monitors(screens);
+    all.push(desktop(ipad));
+    let row = has_left_and_right(screens);
+    // Under a row there are the names, under a stack only its stand.
+    let (most, middle) = if row {
+        (vec2(586.0, 150.0), 113.0)
+    } else {
+        (vec2(320.0, 200.0), 117.0)
+    };
+    let mut drawn = fitted(&all, most, pos2(CANVAS.x / 2.0, middle));
+    let right = around(&drawn).right() + 20.0;
+    // Windows leaves no space between them.
+    let ipad = drawn.pop().expect("the iPad, last").shrink(4.0);
+    let names = if row {
+        let left = drawn.iter().filter(|rect| rect.right() <= ipad.left());
+        let left = left.fold(Rect::NOTHING, |all, rect| all.union(*rect));
+        [pos2(left.center().x, 225.0), pos2(ipad.center().x, 225.0)]
+    } else {
+        // At the monitor furthest from the iPad's own name.
+        let away = |rect: &&Rect| (rect.center().y - ipad.center().y).abs();
+        let monitor = drawn.iter().max_by(|a, b| away(a).total_cmp(&away(b)));
+        let y = monitor.map_or(middle, |rect| rect.center().y);
+        [pos2(right, y), pos2(right, ipad.center().y)]
+    };
+    Places {
+        monitors: drawn,
+        ipad,
+        names,
+        names_centred: row,
     }
 }
 
@@ -425,11 +471,12 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
     let time = ui.input(|input| input.time);
     let seconds = widgets::moving(ui.ctx(), MOVE);
     let code = matches!(desk.shows, Shows::Code(_));
-    let rest = |side| {
-        if code {
-            places_with_code(desk.screens)
-        } else {
-            places(desk.screens, desk.shape, side)
+    let rest = |side: Option<Side>| {
+        let ipad = desk.screens.iter().find(|screen| screen.ipad);
+        match (side, ipad) {
+            _ if code => places_with_code(desk.screens),
+            (None, Some(ipad)) => places_between(desk.screens, ipad),
+            (side, _) => places(desk.screens, desk.shape, side.unwrap_or(Side::Right)),
         }
     };
     let mut motion = ui
@@ -442,16 +489,15 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
     let ipad = desk.movable.then(|| {
         let at = to_window(motion.ipad.now(time, seconds));
         let response = ui.interact(at, id.with("ipad"), Sense::click_and_drag());
-        // Between two of the PC's screens it is on no side yet: every one,
-        // also the one it is drawn on, is a move.
-        let side = (!between(desk.screens)).then_some(desk.side);
-        (held, put) = moved_by_user(ui, &response, side, |at| ((at - origin) / scale).to_pos2());
+        (held, put) = moved_by_user(ui, &response, desk.side, |at| {
+            ((at - origin) / scale).to_pos2()
+        });
         response
     });
 
     let places = match held {
         Some(pointer) => places_held(desk.screens, desk.shape, pointer),
-        None => rest(put.unwrap_or(desk.side)),
+        None => rest(put.or(desk.side)),
     };
     motion.go(&places, held.is_some(), time, seconds);
     if !motion.done(time, seconds) {
@@ -505,9 +551,15 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
         } else {
             Align2::LEFT_CENTER
         };
+        // Side by side, neither reaches into the other.
+        let room = if places.names_centred {
+            (places.names[0].x - places.names[1].x).abs() * scale - 12.0
+        } else {
+            f32::INFINITY
+        };
         for (moving, name) in motion.names.iter().zip([desk.pc, desk.ipad]) {
             let at = to_window(moving.now(time, seconds)).min;
-            paint_name(ui, &painter, at, align, name, scale);
+            paint_name(ui, &painter, at, align, name, scale, room);
         }
     }
     if let Some(mark) = desk.mark {
@@ -599,12 +651,13 @@ fn moved_by_user(
     (None, put.filter(|put| Some(*put) != side))
 }
 
-fn side_name(platform: Platform, side: Side) -> &'static str {
+fn side_name(platform: Platform, side: Option<Side>) -> &'static str {
     match side {
-        Side::Left => platform.says(tr("Left of your PC"), tr("Left of your Mac")),
-        Side::Right => platform.says(tr("Right of your PC"), tr("Right of your Mac")),
-        Side::Above => platform.says(tr("Above your PC"), tr("Above your Mac")),
-        Side::Below => platform.says(tr("Below your PC"), tr("Below your Mac")),
+        Some(Side::Left) => platform.says(tr("Left of your PC"), tr("Left of your Mac")),
+        Some(Side::Right) => platform.says(tr("Right of your PC"), tr("Right of your Mac")),
+        Some(Side::Above) => platform.says(tr("Above your PC"), tr("Above your Mac")),
+        Some(Side::Below) => platform.says(tr("Below your PC"), tr("Below your Mac")),
+        None => tr("Between your monitors"),
     }
 }
 
@@ -981,9 +1034,19 @@ fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) {
     }
 }
 
-fn paint_name(ui: &Ui, painter: &Painter, at: Pos2, align: Align2, name: &str, scale: f32) {
+fn paint_name(
+    ui: &Ui,
+    painter: &Painter,
+    at: Pos2,
+    align: Align2,
+    name: &str,
+    scale: f32,
+    room: f32,
+) {
     let font = FontId::new(12.0 * scale.clamp(1.0, 1.15), FontFamily::Proportional);
-    let galley = painter.layout_no_wrap(name.to_owned(), font, TEXT_MUTED);
+    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, TEXT_MUTED);
+    job.wrap = TextWrapping::truncate_at_width(room);
+    let galley = painter.layout_job(job);
     let rect = align.anchor_size(at, galley.size());
     painter.galley(rect.min, galley, TEXT_MUTED);
     let response = ui.interact(rect, ui.id().with(("desk-name", name)), Sense::hover());
@@ -1082,6 +1145,58 @@ mod tests {
             for monitor in &code.monitors {
                 assert!(desk.contains_rect(*monitor) && !monitor.intersects(code.ipad));
             }
+        }
+    }
+
+    /// Between two monitors, in every kind of row and stack it stands in the
+    /// gap, as large beside them as Windows has it.
+    #[test]
+    fn between_the_monitors_the_ipad_is_drawn_in_the_gap() {
+        let desk = Rect::from_min_size(Pos2::ZERO, CANVAS);
+        let main = screen(false, 0, 0, 1920, 1080);
+        let ipad = |left, top| screen(true, left, top, 2420, 1668);
+        let cases = [
+            vec![main, ipad(1920, 0), screen(false, 4340, 0, 1920, 1080)],
+            vec![main, ipad(0, 1080), screen(false, 0, 2748, 2560, 1440)],
+            // A third one beside them, and one above them.
+            vec![
+                main,
+                ipad(1920, 0),
+                screen(false, 4340, 200, 3840, 2160),
+                screen(false, 8180, 0, 1920, 1080),
+            ],
+            vec![
+                main,
+                ipad(1920, 0),
+                screen(false, 4340, 0, 1920, 1080),
+                screen(false, 500, -1440, 5120, 1440),
+            ],
+            // Held apart at a corner.
+            vec![main, ipad(1920, 0), screen(false, 1500, 1668, 1920, 1080)],
+        ];
+        for screens in cases {
+            assert!(crate::arrangement::between(&screens), "{screens:?}");
+            let ipad = screens.iter().find(|screen| screen.ipad).unwrap();
+            let places = places_between(&screens, ipad);
+            let scale = places.monitors[0].width() / 1920.0;
+            let drawn = places.ipad.expand(4.0);
+            let real = desktop(ipad);
+            assert!((drawn.size() - real.size() * scale).length() < 0.1);
+            let from = drawn.min - places.monitors[0].min;
+            assert!((from - real.min.to_vec2() * scale).length() < 0.1);
+            for monitor in &places.monitors {
+                // With the stand under it.
+                let stands = monitor.with_max_y(monitor.bottom() + 19.0);
+                assert!(desk.contains_rect(stands), "{places:?}");
+                assert!(!monitor.intersects(places.ipad), "{places:?}");
+            }
+            let [pc, name] = places.names;
+            let apart = if places.names_centred {
+                (pc.x - name.x).abs() > 80.0
+            } else {
+                (pc.y - name.y).abs() > 16.0
+            };
+            assert!(apart, "{places:?}");
         }
     }
 

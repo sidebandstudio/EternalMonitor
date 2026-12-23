@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use eternal_wire::v2::control::{MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET};
 use tracing::{error, info, warn};
 
 use crate::control::{SharedControl, SupervisorCommand};
@@ -810,7 +811,16 @@ fn not_streaming(state: &SupervisorState, shared: &SharedControl) -> Option<NotS
 fn apply_session_mode(shared: &mut SharedControl) {
     let tablet = shared.tablet_requested.load(Ordering::SeqCst);
     if shared.tablet_mode != tablet {
-        crate::diagnostics::stop_session(shared, StreamStop::Handoff);
+        let mode = if tablet {
+            MODE_TABLET
+        } else if shared.second_screen_chosen() {
+            MODE_SECOND_SCREEN
+        } else {
+            MODE_MIRROR
+        };
+        let asker = shared.session.lock().screen_asker();
+        let state = asker.and_then(|asker| shared.screen_controls.changing_to(asker, mode));
+        crate::diagnostics::stop_session(shared, StreamStop::ModeChange(state));
         shared.tablet_mode = tablet;
         // An old capture thread may still be returning from the driver.
         shared.capture_geometry = Default::default();
@@ -1145,8 +1155,9 @@ mod tests {
             &old_geometry,
             &shared.capture_geometry
         ));
-        let (_, goodbye) = shared.session.lock().take_goodbye().unwrap();
-        let (header, message) = parse_control(&goodbye).unwrap();
+        let goodbye = shared.session.lock().take_goodbye().unwrap();
+        assert_eq!(goodbye.state, None, "it has no screen controls");
+        let (header, message) = parse_control(&goodbye.bye).unwrap();
         assert_eq!(header.session_id, id);
         assert_eq!(message, ControlMessage::Bye(ByeReason::Error));
         let mut machine = Machine::new(1);
@@ -1156,6 +1167,52 @@ mod tests {
         apply_session_mode(&mut shared);
         assert!(!shared.tablet_mode);
         assert!(wedge_reason_at(&shared, &mut machine, 10_001).is_some());
+    }
+
+    /// The window tells the iPad about a new mode at its next pass, which can
+    /// come after the session has ended for it. So the goodbye says it too:
+    /// without it the iPad takes the end for a lost PC.
+    #[test]
+    fn a_session_that_ends_for_another_mode_says_which_one_first() {
+        use crate::control::CaptureTarget;
+        use eternal_wire::v2::control::{
+            parse_control, ByeReason, ControlMessage, ScreenState, FEATURE_SCREEN_CONTROLS,
+            SCREEN_MODE,
+        };
+        let ends = |shared: &mut SharedControl, was: u8| {
+            shared.screen_controls.attach(|| {});
+            let before = ScreenState {
+                mode: was,
+                side: 2,
+                ..Default::default()
+            };
+            shared.screen_controls.tell(before, &[]);
+            apply_session_mode(shared);
+            let goodbye = shared.session.lock().take_goodbye().unwrap();
+            let (first, message) = parse_control(&goodbye.state.expect("the mode")).unwrap();
+            let ControlMessage::ScreenState(state) = message else {
+                panic!("not the screen's state: {message:?}");
+            };
+            let (last, bye) = parse_control(&goodbye.bye).unwrap();
+            assert_eq!(bye, ControlMessage::Bye(ByeReason::Error));
+            assert_eq!(first.session_id, last.session_id);
+            assert!(first.msg_seq < last.msg_seq);
+            assert_eq!((state.busy, state.side), (1 << SCREEN_MODE, 2));
+            state.mode
+        };
+        let (mut shared, _) = crate::transport::test_session(FEATURE_SCREEN_CONTROLS);
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        assert_eq!(ends(&mut shared, MODE_MIRROR), MODE_TABLET);
+
+        for (target, mode) in [
+            (CaptureTarget::VirtualExtended, MODE_SECOND_SCREEN),
+            (CaptureTarget::PrimaryAuto, MODE_MIRROR),
+        ] {
+            let (mut shared, _) = crate::transport::test_session(FEATURE_SCREEN_CONTROLS);
+            shared.tablet_mode = true;
+            *shared.capture_target.lock() = target;
+            assert_eq!(ends(&mut shared, MODE_TABLET), mode);
+        }
     }
 
     #[test]
@@ -1546,10 +1603,10 @@ mod tests {
             assert!(!shared.running.load(Ordering::SeqCst));
             let goodbye = shared.session.lock().take_goodbye();
             let ended = !shared.client_connected();
-            goodbye.map(|(to, bytes)| {
-                assert_eq!(to, peer);
+            goodbye.map(|goodbye| {
+                assert_eq!(goodbye.peer, peer);
                 assert!(ended, "a goodbye ends the session");
-                match parse_control(&bytes) {
+                match parse_control(&goodbye.bye) {
                     Ok((_, ControlMessage::Bye(reason))) => reason,
                     other => panic!("not a goodbye: {other:?}"),
                 }
