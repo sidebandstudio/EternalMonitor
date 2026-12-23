@@ -1576,10 +1576,17 @@ fn a_private_session_carries_the_camera() {
         "iPad".into(),
         pc.camera_way(session).unwrap(),
     );
-    let (kind, body) = pc.camera_says(&mut pad).expect("the question");
-    assert_eq!(kind, WANTED);
+    // At first it may not have looked yet whether a program wants one.
+    let wish = loop {
+        let (kind, body) = pc.camera_says(&mut pad).expect("the question");
+        assert_eq!(kind, WANTED);
+        match Wanted::read(&body).unwrap().wish {
+            0 => continue,
+            wish => break wish,
+        }
+    };
     let answer = State {
-        wish: Wanted::read(&body).unwrap().wish,
+        wish,
         doing: Doing::NotNow,
         side: Side::Front,
         epoch: 0,
