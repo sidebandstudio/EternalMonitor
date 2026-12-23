@@ -312,16 +312,18 @@ final class ConnectScreenTests: UITestCase {
             XCTAssertTrue(app.openAdvanced(), gesture)
             XCTAssertEqual(rate.value as? String, "Automatic", gesture)
             let top = rate.frame.minY
-            // Start over the value, down: opening Advanced moved it to the top.
+            // Start over the value, towards the side with more room: opening
+            // Advanced moved it to the top, but not on an iPhone.
+            let way: CGFloat = top < app.frame.height / 2 ? 300 : -300
             let start = rate.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
             if gesture == "drag" {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: way)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
             } else {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: way)),
                             withVelocity: .fast, thenHoldForDuration: 0)
             }
-            XCTAssertTrue(!rate.exists || rate.frame.minY > top + 100, "the \(gesture) did not scroll Settings")
+            XCTAssertTrue(!rate.exists || abs(rate.frame.minY - top) > 100, "the \(gesture) did not scroll Settings")
             XCTAssertFalse(app.buttons["30 fps"].exists, "the \(gesture) opened the menu")
             app.buttons["settings.done"].tap()
             XCTAssertTrue(settings.waitForExistence(timeout: 5))
