@@ -61,7 +61,9 @@ fn the_app_never_answers_for_this_macs_name() {
     }
     let computer = says("scutil", &["--get", "ComputerName"]);
     let own_name = says("scutil", &["--get", "LocalHostName"]);
-    let instance = format!("EternalMonitor ({computer})");
+    // A longer name than fits is cut (`discovery::hostname`).
+    let shown = &computer[..computer.floor_char_boundary(42)];
+    let instance = format!("EternalMonitor ({shown})");
     let port = std::net::UdpSocket::bind("127.0.0.1:0")
         .and_then(|socket| socket.local_addr())
         .unwrap()
