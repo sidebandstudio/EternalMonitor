@@ -11,14 +11,15 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED,
     COINIT_DISABLE_OLE1DDE,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::Shell::{
     AssocQueryStringW, BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_Desktop, FOLDERID_Documents,
     FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, IEnumShellItems,
     IShellItem, IShellItemImageFactory, SHGetKnownFolderItem, SHGetKnownFolderPath, ShellExecuteW,
-    ASSOCF_NONE, ASSOCSTR_APPID, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
+    ASSOCF_NONE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_PROGID, KF_FLAG_DEFAULT, SIGDN,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
 
 use crate::deck::explorer::{Found, System};
 use crate::deck::open::Target;
@@ -81,22 +82,40 @@ unsafe fn name_of(item: &IShellItem, which: SIGDN) -> Option<String> {
 }
 
 fn opens_web_pages() -> Option<String> {
-    let mut app = [0u16; 512];
-    let mut len = app.len() as u32;
-    let found = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_APPID,
-            w!("https"),
-            w!("open"),
-            PWSTR(app.as_mut_ptr()),
-            &mut len,
-        )
+    let says = |what: ASSOCSTR| {
+        let mut text = [0u16; 512];
+        let mut len = text.len() as u32;
+        let (page, open) = (w!("https"), w!("open"));
+        let to = PWSTR(text.as_mut_ptr());
+        let found = unsafe { AssocQueryStringW(ASSOCF_NONE, what, page, open, to, &mut len) };
+        let len = (len as usize).saturating_sub(1).min(text.len());
+        found
+            .is_ok()
+            .then(|| String::from_utf16_lossy(&text[..len]))
     };
-    let len = (len as usize).saturating_sub(1);
-    found
-        .is_ok()
-        .then(|| String::from_utf16_lossy(&app[..len.min(512)]))
+    says(ASSOCSTR_APPID).or_else(|| app_in(&says(ASSOCSTR_PROGID)?).map(String::from))
+}
+
+/// Firefox names itself only in the name of what it opens, as in
+/// "FirefoxURL-308046B0AF4A39CB".
+pub(super) fn app_in(kind: &str) -> Option<&str> {
+    let (_, app) = kind.rsplit_once('-')?;
+    (!app.is_empty()).then_some(app)
+}
+
+/// Windows brings forward only what a program opens that is in front itself,
+/// or that just had input, and the finger was on another device. So this one
+/// gets a mouse that didn't move.
+fn come_forward() {
+    let still = INPUT {
+        r#type: INPUT_MOUSE,
+        ..Default::default()
+    };
+    unsafe {
+        SendInput(&[still], size_of::<INPUT>() as i32);
+        // Refused when it didn't help: the program then waits in the taskbar.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
 }
 
 fn icon(item: &IShellItem) -> Option<Vec<u8>> {
@@ -214,6 +233,7 @@ impl System for Windows {
 
     fn open(file: &OsStr) -> bool {
         let file = HSTRING::from(file);
+        come_forward();
         let code =
             unsafe { ShellExecuteW(None, w!("open"), &file, None, None, SW_SHOWNORMAL).0 as isize };
         code > 32
