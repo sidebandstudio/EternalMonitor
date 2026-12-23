@@ -1623,7 +1623,13 @@ async fn browse_a_link() {
         };
         assert_eq!(ack.status, HelloStatus::Ok);
         assert_eq!(shared.session.lock().peer(), Some(link.peer()));
-        assert_eq!(shared.target_addr.lock().to_string(), "browser 1");
+        // The PC answers first, then sends its pictures here.
+        let answered = Instant::now();
+        while shared.target_addr.lock().to_string() != "browser 1" {
+            let there = answered.elapsed() < Duration::from_secs(5);
+            assert!(there, "its pictures go to {}", shared.target_addr.lock());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
 
         // Larger than a datagram, and larger than an address not heard from
         // may be sent: its connection was checked already.
