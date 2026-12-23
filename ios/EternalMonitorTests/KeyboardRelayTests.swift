@@ -13,6 +13,27 @@ final class KeyboardRelayTests: XCTestCase {
         XCTAssertEqual(KeyboardRelayMachine.mappedUsage(0x04, commandAsControl: true), 0x04)
     }
 
+    /// The PC's picture is behind the bar, and is often white: the bar
+    /// brings its own dark ground, over its whole width, under its keys.
+    @MainActor
+    func testTheBarIsReadableOverAWhiteWindow() throws {
+        let bar = try XCTUnwrap(RelayKeyboardInputView().inputAccessoryView)
+        bar.overrideUserInterfaceStyle = .dark
+        bar.frame = CGRect(x: 0, y: 0, width: 1366, height: 52)
+        bar.layoutIfNeeded()
+        let ground = try XCTUnwrap(bar.subviews.first { $0.accessibilityIdentifier == "keyboard.ground" })
+        XCTAssertTrue(ground.frame.contains(bar.bounds), "\(ground.frame)")
+        let under = try XCTUnwrap(bar.subviews.firstIndex(of: ground))
+        for keys in ["keyboard.done", nil] {
+            let over = bar.subviews.firstIndex { keys == nil ? $0 is UIScrollView : $0.accessibilityIdentifier == keys }
+            XCTAssertLessThan(under, try XCTUnwrap(over))
+        }
+        var white: CGFloat = 1, alpha: CGFloat = 0
+        XCTAssertTrue(try XCTUnwrap(ground.backgroundColor).getWhite(&white, alpha: &alpha))
+        XCTAssertEqual(alpha, 1)
+        XCTAssertLessThan(white, 0.2)
+    }
+
     /// The bar over the keyboard uses the computer's own names, for the
     /// same keys.
     @MainActor
