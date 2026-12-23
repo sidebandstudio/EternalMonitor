@@ -2505,11 +2505,11 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     };
     let mut pairing = pairing.lock();
     let hello = hello(token);
-    assert_eq!(pairing.offers(peer, &hello), None);
+    assert_eq!(pairing.offers(peer, &hello, false), None);
     assert!(pairing.authorize(peer, &hello, start).is_err());
     let cable = PeerId::usb(3);
     assert_eq!(
-        pairing.offers(cable, &hello),
+        pairing.offers(cable, &hello, false),
         Some(None),
         "as any iPad on it"
     );

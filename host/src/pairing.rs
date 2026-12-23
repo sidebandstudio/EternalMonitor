@@ -395,15 +395,6 @@ impl Pairing {
         *mac.first_chunk().expect("SHA-256 is 32 bytes")
     }
 
-    /// Whether the nonce asks for an older PC. An iPad that seals its
-    /// connection to a PC of this name marks it so with the token, and only
-    /// one that can't seal its own says that it has it.
-    pub fn asks_for_an_older_pc(&self, nonce: &[u8; 16]) -> bool {
-        let (random, mark) = nonce.split_at(8);
-        let mac = identity_proof(&self.token, &[b"EM v3 older", random].concat());
-        bool::from(mac[..8].ct_eq(mark))
-    }
-
     /// Another token, code and QR key: whoever has one of the old ones pairs
     /// again.
     pub fn regenerate_token(&mut self) -> Result<(), getrandom::Error> {
@@ -441,17 +432,23 @@ impl Pairing {
     /// none: a key would outlast the switch. So does one that moved before,
     /// as each moves once, one without a number to know it by, and every one
     /// once [`FREE_MOVES`](crate::ipads::FREE_MOVES) have moved with this
-    /// token: they pair with the code.
+    /// token: they pair with the code. While the PC is `locked` that is so
+    /// over the cable, too, as nobody is there.
     ///
     /// [`Offer`]: eternal_wire::v2::control::Offer
-    pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
-        if peer.link.is_usb() {
+    pub fn offers(&self, peer: PeerId, hello: &Hello2, locked: bool) -> Option<Option<[u8; 16]>> {
+        let over_cable = peer.link.is_usb();
+        let has_token = if over_cable {
             let word = self.cable_word(hello.client_nonce);
-            let has_token = bool::from(hello.auth_token.ct_eq(&word));
+            bool::from(hello.auth_token.ct_eq(&word)) && (!locked || !self.has_moved(hello))
+        } else {
+            self.required && self.is_paired(hello)
+        };
+        if over_cable && !locked {
             return Some(has_token.then_some(self.token));
         }
-        let moves = self.required && self.is_paired(hello) && hello.device_id != 0;
-        (moves && self.ipads.more_may_move()).then_some(Some(self.token))
+        let moves = has_token && hello.device_id != 0 && self.ipads.more_may_move();
+        moves.then_some(Some(self.token))
     }
 
     /// Whether `hello` comes from an iPad this PC is paired with. One that
@@ -859,9 +856,9 @@ mod tests {
         );
     }
 
-    /// The iPad's tests have the same ones.
+    /// The iPad's tests have the same one.
     #[test]
-    fn the_words_an_ipad_says_for_the_token_are_the_shared_known_answers() {
+    fn the_word_an_ipad_says_for_the_token_is_the_shared_known_answer() {
         let token = std::array::from_fn(|index| index as u8 + 1);
         let pairing = Pairing::new(true, token).unwrap();
         let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
@@ -869,14 +866,6 @@ mod tests {
             hex(&pairing.cable_word(0x0102_0304)),
             "e3011644f6af5e115755013a345c3432"
         );
-        let marked: Vec<u8> = (0xA0..0xA8)
-            .chain([0x7F, 0x8A, 0x7C, 0x72, 0x6E, 0x13, 0x05, 0xD6])
-            .collect();
-        let marked: [u8; 16] = marked.try_into().unwrap();
-        assert!(pairing.asks_for_an_older_pc(&marked));
-        let other = Pairing::new(true, [9; 16]).unwrap();
-        assert!(!other.asks_for_an_older_pc(&marked));
-        assert!(!pairing.asks_for_an_older_pc(&std::array::from_fn(|i| 0xA0 + i as u8)));
     }
 
     /// Log lines `run` writes on this thread.

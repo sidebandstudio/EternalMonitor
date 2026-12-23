@@ -663,6 +663,12 @@ impl<A: PeerAddr> PairingHost<A> {
         })
     }
 
+    /// Whether the pairing in flight at `now` is confirmed, and only its write
+    /// is missing.
+    pub fn is_storing(&self, now: Duration) -> bool {
+        self.in_flight(now) && self.attempt.as_ref().is_some_and(|a| a.authorized)
+    }
+
     /// The `session_id` of the pairing in flight, if any: its records go to
     /// [`handle_datagram`](Self::handle_datagram).
     pub fn session_id(&self) -> Option<u32> {

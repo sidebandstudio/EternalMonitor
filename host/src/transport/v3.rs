@@ -90,15 +90,18 @@ use super::session::{
     declined, Actions, ConfigSource, Connections, EndReason, Goodbye, NotStreaming, Session,
     HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
-use crate::pairing::{NewPairing, Pairing};
+use crate::pairing::NewPairing;
 
 /// How long the PC shows one QR code: a scan at the end still has time to
 /// pair.
 const QR_SHOWN: Duration = Duration::from_secs(8 * 60);
 /// How long the PC gives the same offer.
 const OFFER_SHOWN: Duration = Duration::from_secs(30);
-/// How long the iPad it is for has to use it before another one gets its own.
-const OFFER_FIRST: Duration = Duration::from_secs(1);
+/// How long the iPad it is for has to pair with it, before another one may
+/// get its place.
+const OFFER_FIRST: Duration = Duration::from_secs(2);
+/// How many iPads may pair with an offer at the same time.
+const OFFERS: usize = 4;
 /// Pairings that offers on the network leave free, for the QR code, the typed
 /// code and the cable.
 const KEPT_FREE: usize = 8;
@@ -432,50 +435,77 @@ struct Live {
 enum Way {
     Qr,
     Code,
-    /// An offer for its v2 token.
-    Token,
+    /// An offer for its v2 token, to the device with this number.
+    Token(u64),
     /// An offer on the cable.
-    Cable,
+    Cable(u64),
 }
 
-/// Pairing with an [`Offer`]. Each is for one iPad, whatever address it
-/// answers from, and the next one gets its own once that is done.
+/// Pairing with an [`Offer`], for one iPad, whatever address it answers from.
 struct Offers {
     pairing: PairingHost<PeerId>,
     /// The open one, the v2 token it is for, and since when it's given.
     shown: Option<(Offer, Option<Id16>, Instant)>,
-    /// The iPad that the newest is for. A pairing in flight is its own.
-    device: u64,
+    /// The iPad it is for, and where that asked from. Anyone can say its
+    /// number, but gets a place of their own.
+    device: (u64, Option<PeerId>),
+    /// When it asked last.
+    asked: Option<Instant>,
 }
 
 impl Offers {
-    /// The offer for `device`, a new one if there is none that it can still
-    /// use. `None` while another iPad is busy with its own.
-    fn give(
-        &mut self,
-        device: u64,
+    /// The offer for the iPad `device` at `from`, a new one if there is none
+    /// that it can still use. That takes the place of the oldest one that no
+    /// iPad paired with. `None` while each of them is too new for that.
+    fn give<'a>(
+        places: &'a mut [Self],
+        (device, from): (u64, PeerId),
         token: Option<Id16>,
         host_name: &str,
         at: Duration,
         now: Instant,
-    ) -> Option<&Offer> {
-        let is_open = self.pairing.is_open();
-        let age = |(_, held, since): &(Offer, Option<Id16>, Instant)| {
-            let is_current = is_open && *held == token;
-            is_current.then(|| now.saturating_duration_since(*since))
+    ) -> Option<&'a Offer> {
+        let asks = |place: &Self| {
+            let asked = place.device.1.map(|asked| asked.rate_bucket());
+            place.device.0 == device && asked == Some(from.rate_bucket())
         };
-        let age = self.shown.as_ref().and_then(age);
-        let is_same = device == self.device && age.is_some_and(|age| age < OFFER_SHOWN);
-        if !is_same {
-            if self.pairing.in_flight(at) || age.is_some_and(|age| age < OFFER_FIRST) {
-                return None;
+        let its_own = places.iter().position(|place| {
+            asks(place)
+                && place.pairing.is_open()
+                && place.shown.as_ref().is_some_and(|(_, held, since)| {
+                    *held == token && now.saturating_duration_since(*since) < OFFER_SHOWN
+                })
+        });
+        let place = match its_own {
+            Some(own) => &mut places[own],
+            None => {
+                let place = places
+                    .iter_mut()
+                    .filter(|place| !place.is_taken(at, now))
+                    .min_by_key(|place| {
+                        let since = place.shown.as_ref().map(|(_, _, since)| *since);
+                        (place.pairing.is_open(), since)
+                    })?;
+                place.pairing.set_host_name(host_name);
+                let offer = place.pairing.offer(at, token.as_ref());
+                place.device = (device, Some(from));
+                place.shown = Some((offer, token, now));
+                place
             }
-            self.pairing.set_host_name(host_name);
-            let offer = self.pairing.offer(at, token.as_ref());
-            self.device = device;
-            self.shown = Some((offer, token, now));
-        }
-        self.shown.as_ref().map(|(offer, ..)| offer)
+        };
+        place.asked = Some(now);
+        place.shown.as_ref().map(|(offer, ..)| offer)
+    }
+
+    /// The iPad it is for may still pair with it, or is just being stored.
+    fn is_taken(&self, at: Duration, now: Instant) -> bool {
+        let is_new = |asked| now.saturating_duration_since(asked) < OFFER_FIRST;
+        self.pairing.is_storing(at) || self.pairing.is_open() && self.asked.is_some_and(is_new)
+    }
+
+    /// Whether only an iPad with the v2 token can use it.
+    fn needs_token(&self) -> bool {
+        matches!(&self.shown, Some((_, Some(_), _)))
     }
 
     fn close(&mut self) {
@@ -502,10 +532,10 @@ pub struct V3Host {
     pairing_before: PairingHost<PeerId>,
     /// The QR the PC shows, and until when.
     qr: Option<(QrPayload, Instant)>,
-    offers: Offers,
+    offers: [Offers; OFFERS],
     /// Those to iPads on the cable: one that moves over Wi-Fi meanwhile keeps
     /// its own.
-    cable_offers: Offers,
+    cable_offers: [Offers; OFFERS],
     /// Pairing with the typed code.
     codes: CodeHost<PeerId>,
     /// Records the writer is adding.
@@ -584,10 +614,13 @@ impl V3Host {
                 Box::new(eternal_wire::v3::SystemRandom::default()),
             )
         };
-        let offers = || Offers {
-            pairing: pairing(PairMethod::Offer),
-            shown: None,
-            device: 0,
+        let offers = || {
+            std::array::from_fn(|_| Offers {
+                pairing: pairing(PairMethod::Offer),
+                shown: None,
+                device: (0, None),
+                asked: None,
+            })
         };
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
@@ -698,17 +731,11 @@ impl V3Host {
         if kind == V3Kind::Other {
             if let Ok((_, ControlMessage::Identify(asked))) = parse_control(datagram) {
                 // Which PC this is. The v2 token shows it only while the host
-                // takes v2, and never to an iPad that looks for an older PC.
+                // takes v2.
                 let key = asked.dev_id.map(|dev_id| self.shown_key(&dev_id));
-                let is_older = |pairing: &parking_lot::Mutex<Pairing>| {
-                    pairing.lock().asks_for_an_older_pc(&asked.nonce)
-                };
                 let shows = match &key {
                     Some(key) => key.is_some(),
-                    None => {
-                        session.connections() == Connections::Both
-                            && !config.pairing().is_some_and(is_older)
-                    }
+                    None => session.connections() == Connections::Both,
                 };
                 if shows {
                     let key = key.flatten();
@@ -745,8 +772,11 @@ impl V3Host {
             .then(|| eternal_wire::v3::wire::extension_tag(datagram).and_then(PairMethod::of_tag))
             .flatten();
         if method == Some(PairMethod::Offer) && config.locked() {
-            // Somebody has to be there for it.
-            self.cable_offers.close();
+            // Somebody has to be there, unless the iPad was paired before.
+            let offers = self.cable_offers.iter_mut();
+            offers
+                .filter(|offer| !offer.needs_token())
+                .for_each(Offers::close);
         }
         let record = (kind == V3Kind::Sealed)
             .then(|| eternal_wire::v3::record::RecordHeader::parse(datagram).ok())
@@ -766,13 +796,15 @@ impl V3Host {
             }
             let mut out = Vec::new();
             let mut taken = false;
+            let offers = self.offers.iter_mut().chain(&mut self.cable_offers);
             for pairing in [
                 &mut self.pairing,
                 &mut self.pairing_before,
-                &mut self.offers.pairing,
-                &mut self.cable_offers.pairing,
                 &mut self.codes.pairing,
-            ] {
+            ]
+            .into_iter()
+            .chain(offers.map(|offer| &mut offer.pairing))
+            {
                 // A message 1 doesn't say which QR it is for.
                 if method == Some(pairing.method())
                     || record.is_some() && record == pairing.session_id()
@@ -915,29 +947,31 @@ impl V3Host {
         let Ok((_, ControlMessage::Hello2(hello))) = parse_control(datagram) else {
             return None;
         };
+        if let Some(offer) = self.offer_for(session, source, &hello, config, now) {
+            return Some(Actions {
+                replies: vec![(source, offer)],
+                ..Actions::default()
+            });
+        }
         // The cable pairs an iPad without a code, so somebody has to be there.
         let known = config
             .pairing()
             .is_none_or(|pairing| pairing.lock().is_paired(&hello));
-        if source.link.is_usb() && !known && config.locked() {
-            let v2 = session.connections() == Connections::Both;
-            if hello.proto_max < PROTOCOL_VERSION && !v2 {
-                return None;
-            }
-            let locked = NotStreaming::Failed(FailedReason::Locked);
-            let len = Some(datagram.len());
-            return Some(session.answer_not_streaming(source, locked, &hello, len, config, now));
+        if known || !source.link.is_usb() || !config.locked() {
+            return None;
         }
-        let offer = self.offer_for(session, source, &hello, config, now)?;
-        Some(Actions {
-            replies: offer.into_iter().map(|offer| (source, offer)).collect(),
-            ..Actions::default()
-        })
+        let v2 = session.connections() == Connections::Both;
+        if hello.proto_max < PROTOCOL_VERSION && !v2 {
+            return None;
+        }
+        let locked = NotStreaming::Failed(FailedReason::Locked);
+        let len = Some(datagram.len());
+        Some(session.answer_not_streaming(source, locked, &hello, len, config, now))
     }
 
     /// The answer to a HELLO2 from an iPad that knows v3 and may have it: one
-    /// on the cable, or, while the host takes v2, one it is paired with. No
-    /// answer while another iPad moves: it asks again.
+    /// on the cable, or, while the host takes v2, one it is paired with. While
+    /// too many others move it gets none, and connects as it did before.
     fn offer_for(
         &mut self,
         session: &Session,
@@ -945,38 +979,35 @@ impl V3Host {
         hello: &Hello2,
         config: &impl ConfigSource,
         now: Instant,
-    ) -> Option<Option<Vec<u8>>> {
+    ) -> Option<Vec<u8>> {
         let over_cable = source.link.is_usb();
         let kept_free = if over_cable { 0 } else { KEPT_FREE };
         let open = self.pairings == Pairings::Ready
             && self.creds.snapshot.len() + kept_free < MAX_CREDENTIALS
             && session.open_to_v3(now).is_ok()
-            && if over_cable {
-                !config.locked()
-            } else {
-                session.connections() == Connections::Both
-            };
+            && (over_cable || session.connections() == Connections::Both);
         if hello.proto_max < PROTOCOL_VERSION || !open {
             return None;
         }
+        let locked = config.locked();
         let token = match config.pairing() {
-            Some(pairing) => pairing.lock().offers(source, hello)?,
+            Some(pairing) => pairing.lock().offers(source, hello, locked)?,
+            None if over_cable && locked => return None,
             None => None,
         };
         let at = self.at(now);
-        let offers = if over_cable {
+        let places = if over_cable {
             &mut self.cable_offers
         } else {
             &mut self.offers
         };
-        let offer = offers.give(hello.device_id, token, &config.host_name(), at, now);
-        Some(offer.map(|offer| {
-            let offer = ControlMessage::Offer(Offer {
-                client_nonce: hello.client_nonce,
-                ..offer.clone()
-            });
-            eternal_wire::v2::control::encode_control(0, 1, &offer)
-        }))
+        let device = (hello.device_id, source);
+        let offer = Offers::give(places, device, token, &config.host_name(), at, now)?;
+        let offer = ControlMessage::Offer(Offer {
+            client_nonce: hello.client_nonce,
+            ..offer.clone()
+        });
+        Some(eternal_wire::v2::control::encode_control(0, 1, &offer))
     }
 
     /// The code an iPad at `source` may have typed, or why it can't pair with
@@ -992,8 +1023,10 @@ impl V3Host {
         code
     }
 
-    /// The answer to an iPad on the network whose user types the code. The
-    /// first ask has the window show it.
+    /// The answer to an iPad that asks who this is, or whose user types the
+    /// code. On the network the first ask has the window show that. The cable
+    /// has no code: there an iPad only finds out whether it has a key for
+    /// this PC.
     fn answer_code(
         &mut self,
         session: &mut Session,
@@ -1002,17 +1035,17 @@ impl V3Host {
         config: &impl ConfigSource,
         now: Instant,
     ) -> Option<Vec<u8>> {
-        // The cable has no code.
-        if source.link != LinkId::Udp {
-            return None;
+        match (source.link, &ask) {
+            (LinkId::Udp, _) | (LinkId::Usb { .. }, Ask::Who { .. }) => {}
+            _ => return None,
         }
         match ask {
             Ask::Who { nonce } | Ask::Share { nonce, .. } if self.pairings != Pairings::Ready => {
                 let why = Refusal::Closed;
                 return Some(Answer::Refused { nonce, why }.encode());
             }
-            Ask::Who { .. } => session.someone_asks(now),
-            Ask::Share { .. } => {}
+            Ask::Who { .. } if !source.link.is_usb() => session.someone_asks(now),
+            Ask::Who { .. } | Ask::Share { .. } => {}
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);
@@ -1036,7 +1069,8 @@ impl V3Host {
             return;
         };
         let renewed = match way {
-            Way::Token | Way::Cable => return self.moved(way, dev_id, config, now),
+            Way::Token(device) => return self.moved(device, false, dev_id, config, now),
+            Way::Cable(device) => return self.moved(device, true, dev_id, config, now),
             Way::Qr => pairing.lock().end_qr(now),
             Way::Code => pairing.lock().rotate_code(),
         };
@@ -1047,17 +1081,21 @@ impl V3Host {
 
     /// An iPad paired with an offer: each one moves once, whether or not it
     /// connects then.
-    fn moved(&self, way: Way, dev_id: &Id16, config: &impl ConfigSource, now: Instant) {
-        let offers = if way == Way::Cable {
-            &self.cable_offers
-        } else {
-            &self.offers
-        };
+    fn moved(
+        &self,
+        device: u64,
+        over_cable: bool,
+        dev_id: &Id16,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) {
+        // With its token alone: nobody had to be there.
+        let by_itself = !over_cable || config.locked();
         if let (Some(pairing), Some(slot)) = (config.pairing(), self.creds.snapshot.slot_of(dev_id))
         {
             let ipads = &mut pairing.lock().ipads;
-            ipads.moved(offers.device, &slot, self.wall_s(now));
-            if way == Way::Token {
+            ipads.moved(device, &slot, self.wall_s(now));
+            if by_itself {
                 ipads.moved_with_token();
             }
         }
@@ -1065,8 +1103,8 @@ impl V3Host {
 
     /// The offers the PC gave last stop working.
     fn close_offers(&mut self) {
-        self.offers.close();
-        self.cable_offers.close();
+        let offers = self.offers.iter_mut().chain(&mut self.cable_offers);
+        offers.for_each(Offers::close);
     }
 
     /// Ends every QR, offer and code exchange, and drops every pairing that
@@ -1076,14 +1114,10 @@ impl V3Host {
         self.close_pairing();
         self.close_offers();
         self.codes.clear();
-        for pairing in [
-            &mut self.pairing,
-            &mut self.pairing_before,
-            &mut self.offers.pairing,
-            &mut self.cable_offers.pairing,
-        ] {
-            pairing.abandon();
-        }
+        self.pairing.abandon();
+        self.pairing_before.abandon();
+        let offers = self.offers.iter_mut().chain(&mut self.cable_offers);
+        offers.for_each(|offer| offer.pairing.abandon());
         self.adding.clone()
     }
 
@@ -1603,11 +1637,17 @@ impl V3Host {
                 let answered = [
                     (Way::Qr, &mut self.pairing),
                     (Way::Qr, &mut self.pairing_before),
-                    (Way::Token, &mut self.offers.pairing),
-                    (Way::Cable, &mut self.cable_offers.pairing),
                     (Way::Code, &mut self.codes.pairing),
                 ]
                 .into_iter()
+                .chain(self.offers.iter_mut().map(|offer| {
+                    let way = Way::Token(offer.device.0);
+                    (way, &mut offer.pairing)
+                }))
+                .chain(self.cable_offers.iter_mut().map(|offer| {
+                    let way = Way::Cable(offer.device.0);
+                    (way, &mut offer.pairing)
+                }))
                 .find_map(|(way, pairing)| {
                     let answers = pairing.stored(at, &dev_id, result, &self.creds);
                     (!answers.is_empty()).then_some((way, answers))
@@ -1638,8 +1678,8 @@ impl V3Host {
         let mut out = self.sessions.poll(at);
         self.pairing.poll(at);
         self.pairing_before.poll(at);
-        self.offers.pairing.poll(at);
-        self.cable_offers.pairing.poll(at);
+        let offers = self.offers.iter_mut().chain(&mut self.cable_offers);
+        offers.for_each(|offer| offer.pairing.poll(at));
         self.codes.poll(at);
         if now >= self.next_expire_check && !self.expiring {
             self.next_expire_check = now + EXPIRE_CHECK;
