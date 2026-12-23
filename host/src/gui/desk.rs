@@ -937,7 +937,7 @@ fn rounded(rect: Rect, radius: f32) -> Vec<Pos2> {
     points
 }
 
-fn paint_dashes(painter: &Painter, rect: Rect, radius: f32, stroke: Stroke) {
+pub(super) fn paint_dashes(painter: &Painter, rect: Rect, radius: f32, stroke: Stroke) {
     let dash = stroke.width * 3.4;
     painter.extend(Shape::dashed_line(
         &rounded(rect, radius),
@@ -1045,6 +1045,30 @@ fn paint_ipad(
             );
         }
     }
+}
+
+/// The iPad alone, for its own page.
+pub(super) fn portrait(ui: &Ui, rect: Rect, screens: &[Screen], shows: Shows<'_>, live: bool) {
+    let desk = Desk {
+        // Nothing here has a name.
+        platform: Platform::current(),
+        screens,
+        pc: "",
+        renamed: false,
+        ipad: "",
+        shape: rect.width() / rect.height(),
+        shows,
+        side: None,
+        movable: false,
+        live,
+        status: "",
+        status_color: TEXT,
+        status_dot: Dot::Idle,
+        mark: None,
+    };
+    let id = ui.id().with("portrait");
+    let live = if live { 1.0 } else { 0.0 };
+    paint_ipad(ui, ui.painter(), id, &desk, rect, 0.7, live, false);
 }
 
 /// The code's squares on whole pixels, so a camera sees sharp edges.

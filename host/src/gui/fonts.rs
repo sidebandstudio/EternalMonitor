@@ -213,8 +213,16 @@ pub fn name_family(lang: Lang) -> FontFamily {
 mod tests {
     use super::*;
 
+    /// What a language's fonts have to draw. The ⌘ of an iPad's keyboard comes
+    /// from the symbols egui brings along, behind every other font.
     fn strings(lang: Lang) -> String {
-        crate::i18n::tests_support::values(lang).join("\n")
+        let symbols = eframe::egui::FontDefinitions::default().font_data;
+        assert!(symbols
+            .values()
+            .any(|font| missing_glyphs(&font.font, font.index, "⌘").is_empty()));
+        crate::i18n::tests_support::values(lang)
+            .join("\n")
+            .replace('⌘', "")
     }
 
     const GEIST: &[u8] = include_bytes!("../../assets/fonts/Geist-Regular.ttf");

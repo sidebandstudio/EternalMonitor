@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::{CallWish, ControlMessage};
+use eternal_wire::v2::control::{CallWish, ControlMessage, DeviceState};
 use eternal_wire::v2::media::{
     media_payload_size, MediaHeader, MAX_FRAG_COUNT, MAX_MEDIA_PAYLOAD, MEDIA_HEADER_SIZE,
 };
@@ -38,6 +38,7 @@ use tracing::{debug, info, warn};
 use crate::capture::second_screen;
 use crate::control::{SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
+use crate::screen_controls::Asker;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
 use beat::Phase;
@@ -409,8 +410,10 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        // Both need a window.
         let controls = if self.shared.screen_controls.available() {
             eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
+                | eternal_wire::v2::control::HOSTCAP_DEVICE_SETTINGS
         } else {
             0
         };
@@ -744,6 +747,11 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 send_screen_state(&links, &shared).await;
             }
+            // Something was changed in the window for the iPad.
+            _ = shared.device_settings.changed() => {
+                beat.mark(Phase::Tick);
+                ask_device(&links, &shared).await;
+            }
             _ = network_check.tick() => {
                 beat.mark(Phase::Tick);
                 look_at_network(&shared, &listen_on, bind_ip, &supervisor);
@@ -753,6 +761,7 @@ pub async fn start_sender(
                 links.update_stats();
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
+                ask_device(&links, &shared).await;
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
                 } else {
@@ -1447,6 +1456,7 @@ async fn act(
         shared.screen_controls.ask(asker, &ask);
         send_screen_state(links, shared).await;
     }
+    hear_device(shared, actions.device_state.take());
     if let Some((session, talk)) = actions.talk.take() {
         shared.deck.hear(session, talk, now(), |at_us| {
             shared.session.lock().lateness(at_us, now())
@@ -1550,6 +1560,28 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
         return;
     };
     let message = ControlMessage::ScreenState(state);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Takes in how the device's own settings are.
+fn hear_device(shared: &SharedControl, said: Option<(Asker, DeviceState)>) {
+    let Some((asker, state)) = said else { return };
+    shared
+        .client_preferred_fps
+        .store(u32::from(state.preferred_fps), Ordering::SeqCst);
+    shared.device_settings.hear(asker, state);
+}
+
+/// Asks the device for what the window wants changed, until it has read it.
+async fn ask_device(links: &TransportLinks, shared: &SharedControl) {
+    let asker = shared.session.lock().device_settings_asker();
+    let Some(ask) = shared.device_settings.ask(asker) else {
+        return;
+    };
+    let message = ControlMessage::DeviceAsk(ask);
     let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
