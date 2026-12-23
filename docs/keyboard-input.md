@@ -9,7 +9,7 @@ On a Windows PC, **Fingers work as** under **iPad settings** has two choices. Ea
 - **Mouse**, the first choice: tap to click, drag to move, scroll with two fingers, hold to right-click. Three fingers open the controls.
 - **Touchscreen**: Windows gets every finger as it is, up to ten at once, as from a touchscreen. Programs scroll, zoom and turn as they do on a tablet, press and hold opens the menu, and gestures with three and four fingers go to Windows too. The small bar at the top opens the controls.
 
-iPadOS keeps gestures with four and five fingers for switching apps. To give them to Windows, turn off **Settings > Multitasking & Gestures > Four & Five Finger Gestures** on the iPad.
+Windows 11 keeps swipes with three and four fingers for itself, and may hold back more fingers that come down at once. To give them to programs, turn off **Settings > Bluetooth & devices > Touch > Three- and four-finger touch gestures** on the PC. iPadOS keeps gestures with four and five fingers for switching apps. To give them to Windows, turn off **Settings > Multitasking & Gestures > Four & Five Finger Gestures** on the iPad.
 
 As a touchscreen, a finger ends without a tap when the Apple Pencil comes down, the picture changes its size, the controls open, or the app goes to the background. A resting hand counts for nothing while the Pencil draws. Drawing mode and the graphics tablet use no fingers on the picture. If Windows gives no touch device, the page says so and fingers work as a mouse. The choice needs a current app on both sides, and a Mac doesn't have it: macOS takes no touch from another program.
 

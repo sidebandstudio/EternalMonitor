@@ -214,9 +214,14 @@ rests. The newest message counts, so a lost one needs no answer, and a finger
 that is no longer named ends without a tap. The host gives Windows all fingers
 in one synthetic touch frame, moves first, then lifts, then new ones, and
 names resting fingers again itself, because Windows drops a contact it hears
-nothing of. After half a second of silence, at the end of a session and when
-the picture changes its size, everything that is down is cancelled, not
-lifted: Windows then does nothing with it.
+nothing of.
+
+Windows takes every end of a finger that comes in a frame for a lift, and so
+for a tap: one marked as cancelled, and one it dropped, too. Only when the
+synthetic device goes away do its fingers end without one. So after half a
+second of silence, at the end of a session, when the picture changes its size
+and when the iPad cancels a finger, the host gives the device back, which ends
+every finger, and makes a new one for the next touch (2 to 3 ms).
 
 The host tells the iPad in `more`, a second set of capability bits at the end
 of HELLO_ACK, HEARTBEAT and the v3 accept, that it takes fingers. Older apps
