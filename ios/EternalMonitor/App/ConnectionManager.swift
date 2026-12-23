@@ -847,7 +847,9 @@ final class ConnectionManager: ObservableObject {
     /// Without a session, what the last PC did counts.
     var pcHasSettings: Bool {
         if hostInfo != nil { return pcIsTrusted && pcFollowsSettings }
-        return UserDefaults.standard.object(forKey: Self.settingsOnPCKey) as? Bool ?? RecentConnectionStore.shared.connections.isEmpty
+        let saved = UserDefaults.standard
+        return saved.object(forKey: Self.settingsOnPCKey) == nil ? RecentConnectionStore.shared.connections.isEmpty
+            : saved.bool(forKey: Self.settingsOnPCKey)
     }
 
     static let settingsOnPCKey = "settingsOnPC"
