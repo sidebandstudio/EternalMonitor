@@ -9,15 +9,21 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use eternal_credstore::keyring::MemKeyring;
+use eternal_credstore::{CredentialStore, NewRecord, StdDisk};
 use eternal_host::audio::{AudioPacket, AudioStats, SessionPacket};
+use eternal_host::control::SharedControl;
 use eternal_host::encoder::NALUnit;
-use eternal_host::transport::{probe, start_sender};
+use eternal_host::transport::{probe, start_sender, v3};
 use eternal_wire::v2::control::{
     encode_control, parse_control, ControlMessage, Hello2, Nack, Ping, CAP_DECODE_H264,
-    FEATURE_SUPPORTS_NACK, FEATURE_WANTS_AUDIO,
+    CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_AUDIO,
 };
 use eternal_wire::v2::media::MediaHeader;
-use eternal_wire::v2::{classify, Classified};
+use eternal_wire::v2::{classify, Classified, CommonPrefix, PacketType};
+use eternal_wire::v3::client::{Client, ClientConfig, ClientKey, ClientOutput};
+use eternal_wire::v3::wire::{media_datagram, HelloPayload, RIGHT_CONTROLS, RIGHT_SCREEN};
+use eternal_wire::v3::{Id16, SeededRandom, Zeroizing};
 use tokio::sync::mpsc;
 
 #[path = "support/free_port.rs"]
@@ -35,22 +41,61 @@ struct Ipad {
     host: SocketAddr,
     session_id: u32,
     msg_seq: u32,
+    /// Seals what it says and opens what it hears, on a private connection.
+    private: Option<Client>,
+    start: Instant,
 }
 
 impl Ipad {
     fn send(&mut self, message: &ControlMessage) {
         self.msg_seq += 1;
-        let bytes = encode_control(self.session_id, self.msg_seq, message);
+        let mut bytes = encode_control(self.session_id, self.msg_seq, message);
+        if let Some(client) = &mut self.private {
+            let body = &bytes[CONTROL_HEADER_SIZE..];
+            bytes = client.seal(self.start.elapsed(), bytes[3], body).unwrap();
+        }
         self.socket.send_to(&bytes, self.host).unwrap();
     }
 
+    /// What a datagram from the PC says, as an unsealed one.
+    fn opens(&mut self, datagram: &[u8]) -> Vec<Vec<u8>> {
+        let Some(client) = &mut self.private else {
+            return vec![datagram.to_vec()];
+        };
+        let heard = client.handle_datagram(self.start.elapsed(), datagram, v3::wall_us());
+        self.acts(heard)
+    }
+
+    fn acts(&mut self, outputs: Vec<ClientOutput>) -> Vec<Vec<u8>> {
+        let mut heard = Vec::new();
+        for output in outputs {
+            match output {
+                ClientOutput::Send(datagram) => {
+                    self.socket.send_to(&datagram, self.host).unwrap();
+                }
+                ClientOutput::Live { session_id, .. } => self.session_id = session_id,
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } => heard.extend(
+                    media_datagram(inner_type, session_id, &body)
+                        .or_else(|| control_datagram(inner_type, session_id, &body)),
+                ),
+                _ => {}
+            }
+        }
+        heard
+    }
+
     /// Lets the loop run until `found` says yes to a datagram from the PC.
-    async fn hears(&self, what: &str, mut found: impl FnMut(&[u8]) -> bool) {
+    async fn hears(&mut self, what: &str, mut found: impl FnMut(&[u8]) -> bool) {
         let limit = Instant::now() + Duration::from_secs(20);
         let mut bytes = [0; 2048];
         loop {
             while let Ok(len) = self.socket.recv(&mut bytes) {
-                if found(&bytes[..len]) {
+                if self.opens(&bytes[..len]).iter().any(|bytes| found(bytes)) {
                     return;
                 }
             }
@@ -58,6 +103,54 @@ impl Ipad {
             tokio::task::yield_now().await;
         }
     }
+}
+
+fn control_datagram(inner_type: u8, session_id: u32, body: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![0; CONTROL_HEADER_SIZE];
+    CommonPrefix {
+        packet_type: PacketType::from_u8(inner_type)?,
+        flags: 0,
+        payload_len: (CONTROL_HEADER_SIZE - 8 + body.len()) as u16,
+    }
+    .encode_into(&mut out);
+    out[8..12].copy_from_slice(&session_id.to_le_bytes());
+    out.extend_from_slice(body);
+    Some(out)
+}
+
+const HOST_ID: Id16 = [0xB0; 16];
+const DEVICE: Id16 = [0x21; 16];
+const KEY: [u8; 32] = [0x21; 32];
+
+/// Turns private connections on, with one paired device. The folder holds
+/// the pairings.
+fn take_private(shared: &SharedControl) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("em-busy-port-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let (mut store, _) = CredentialStore::open(
+        StdDisk::new(&folder).unwrap(),
+        MemKeyring::flushing(),
+        Box::new(SeededRandom::new(3)),
+    )
+    .unwrap();
+    let record = NewRecord {
+        dev_id: DEVICE,
+        slot_id: [2; 16],
+        key: Box::new(Zeroizing::new(KEY)),
+        replaces: None,
+        device_name: "Busy port iPad".into(),
+        rights: RIGHT_SCREEN | RIGHT_CONTROLS,
+    };
+    store
+        .add_pending(record, v3::wall_us() / 1_000_000)
+        .unwrap();
+    store.finalize(&DEVICE).unwrap();
+    let keyring = store.into_parts().1;
+    let disk = StdDisk::new(&folder).unwrap();
+    v3::enable_with(shared, HOST_ID, disk, keyring, || {
+        Box::new(SeededRandom::new(5))
+    });
+    folder
 }
 
 fn frame(n: u8) -> NALUnit {
@@ -74,13 +167,37 @@ fn media(bytes: &[u8]) -> Option<MediaHeader> {
     MediaHeader::decode(bytes).ok().map(|(header, _)| header)
 }
 
-#[tokio::test]
-async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive() {
+/// They share the sound's statistics.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn run(private: bool) {
+    let _one = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(keep_turns(private));
+}
+
+#[test]
+fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive() {
+    run(false);
+}
+
+#[test]
+fn a_private_connection_keeps_the_same_turns() {
+    run(true);
+}
+
+async fn keep_turns(private: bool) {
     eternal_host::clock::init();
     // Never reach a real iPad over USB.
     std::env::set_var("ETERNAL_USB_DIRECT", "127.0.0.1:0");
     let (port, shared) = free_port::on_a_free_port(15_000_000);
     shared.pairing.lock().required = false;
+    let folder = private.then(|| take_private(&shared));
     shared.audio_enabled.store(true, Ordering::SeqCst);
     shared.running.store(true, Ordering::SeqCst);
     let audio = AudioStats::started("test");
@@ -103,35 +220,67 @@ async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive(
         host: SocketAddr::from(([127, 0, 0, 1], port)),
         session_id: 0,
         msg_seq: 0,
+        private: None,
+        start: Instant::now(),
     };
-    ipad.send(&ControlMessage::Hello2(Hello2 {
-        proto_min: 2,
-        proto_max: 2,
-        client_nonce: 1,
-        listen_port: ipad.socket.local_addr().unwrap().port(),
-        decoder_caps: CAP_DECODE_H264,
-        feature_caps: FEATURE_SUPPORTS_NACK | FEATURE_WANTS_AUDIO,
-        screen_px_w: 1280,
-        screen_px_h: 720,
-        screen_pt_w: 1280,
-        screen_pt_h: 720,
-        refresh_hz: 60,
-        device_name: "Busy port iPad".into(),
-        device_id: 0,
-        preferred_fps: 0,
-        auth_token: [0; 16],
-        pairing_code: 0,
-    }));
-    let mut session_id = 0;
-    ipad.hears("answer", |bytes| match parse_control(bytes) {
-        Ok((_, ControlMessage::HelloAck(ack))) => {
-            session_id = ack.session_id;
-            true
-        }
-        _ => false,
-    })
-    .await;
-    ipad.session_id = session_id;
+    let listen_port = ipad.socket.local_addr().unwrap().port();
+    let feature_caps = FEATURE_SUPPORTS_NACK | FEATURE_WANTS_AUDIO;
+    if private {
+        let hello = HelloPayload {
+            listen_port,
+            decoder_caps: CAP_DECODE_H264,
+            feature_caps,
+            screen_px_w: 1280,
+            screen_px_h: 720,
+            screen_pt_w: 1280,
+            screen_pt_h: 720,
+            refresh_hz: 60,
+            device_name: "Busy port iPad".into(),
+            ..Default::default()
+        };
+        let config = ClientConfig::new(HOST_ID);
+        let mut client = Client::new(config, hello, Box::new(SeededRandom::new(7)));
+        let key = ClientKey {
+            dev_id: DEVICE,
+            k_dev: KEY,
+        };
+        let first = client.connect(ipad.start.elapsed(), key, v3::wall_us());
+        ipad.private = Some(client);
+        ipad.acts(first);
+        // The PC's first sealed word makes the session live.
+        ipad.hears("sealed word", |_| true).await;
+        assert_ne!(ipad.session_id, 0);
+    } else {
+        ipad.send(&ControlMessage::Hello2(Hello2 {
+            proto_min: 2,
+            proto_max: 2,
+            client_nonce: 1,
+            listen_port,
+            decoder_caps: CAP_DECODE_H264,
+            feature_caps,
+            screen_px_w: 1280,
+            screen_px_h: 720,
+            screen_pt_w: 1280,
+            screen_pt_h: 720,
+            refresh_hz: 60,
+            device_name: "Busy port iPad".into(),
+            device_id: 0,
+            preferred_fps: 0,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        }));
+        let mut session_id = 0;
+        ipad.hears("answer", |bytes| match parse_control(bytes) {
+            Ok((_, ControlMessage::HelloAck(ack))) => {
+                session_id = ack.session_id;
+                true
+            }
+            _ => false,
+        })
+        .await;
+        ipad.session_id = session_id;
+    }
+    let session_id = ipad.session_id;
     ipad.send(&ControlMessage::Ping(Ping { t1_us: 1 }));
     nal_tx.try_send(frame(0)).unwrap();
     let mut stream_epoch = 0;
@@ -215,4 +364,7 @@ async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive(
 
     shared.stop();
     transport.await.unwrap();
+    if let Some(folder) = folder {
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }

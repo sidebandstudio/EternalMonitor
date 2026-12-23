@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import EternalTransportV3
 import Security
 
 struct PairingRecord {
@@ -39,8 +40,10 @@ struct KeychainPairingStorage: PairingStorage {
     func save(account: String, token: Data) throws {
         var query = query
         query[kSecAttrAccount as String] = account
+        // A reference is no secret, and the keys it stands for are readable as long.
         let values: [String: Any] = [kSecValueData as String: token,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            kSecAttrAccessible as String: PairingStore.privateHost(token) == nil
+                ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
             query.merge(values) { _, new in new }
@@ -69,8 +72,19 @@ final class PairingStore: ObservableObject {
         return "\(host.contains(":") ? "[\(host)]" : host):\(port)"
     }
 
-    nonisolated static func valid(_ token: Data) -> Bool { token.count == 16 && token.contains(where: { $0 != 0 }) }
+    nonisolated static func valid(_ token: Data) -> Bool {
+        (token.count == 16 && token.contains(where: { $0 != 0 })) || privateHost(token) != nil
+    }
 
+    /// What stands for the pairing with a PC whose keys are in the app's
+    /// `KeyStore`: the PC's id, after the version. It's no secret.
+    nonisolated static func reference(_ hostId: Id16) -> Data { Data([V3.protocolVersion] + hostId.bytes) }
+
+    nonisolated static func privateHost(_ token: Data) -> Id16? {
+        token.count == 17 && token.first == V3.protocolVersion ? Id16(token.dropFirst()) : nil
+    }
+
+    /// Nil: this iPad has none for that address. It throws when it can't tell.
     func token(address: String) throws -> Data? {
         try storage.records().first { $0.account.hasSuffix("|\(address)") && Self.valid($0.token) }?.token
     }
@@ -109,6 +123,31 @@ final class PairingStore: ObservableObject {
         for record in try storage.records() where record.account != account && record.account.hasSuffix("|\(address)") {
             try storage.remove(account: record.account)
         }
+        revision += 1
+    }
+
+    /// The PC that has the pairing `old` has shown that it holds the keys
+    /// `new` stands for: it has that one at every address now. A name shows
+    /// nothing: two PCs may have the same.
+    func moveOver(from old: Data, to new: Data) throws {
+        for record in try storage.records() where record.token == old {
+            try storage.save(account: record.account, token: new)
+        }
+        revision += 1
+    }
+
+    /// The names of the PCs this iPad has sealed connections with, and the
+    /// pairings it has from before them.
+    func sealed() throws -> (names: Set<String>, hasAny: Bool, oldTokens: Set<Data>) {
+        let records = try storage.records().filter { Self.valid($0.token) }
+        let sealed = records.filter { Self.privateHost($0.token) != nil }
+        let names = sealed.map { $0.account.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|") }
+        return (Set(names).subtracting([""]), !sealed.isEmpty, Set(records.map(\.token).filter { Self.privateHost($0) == nil }))
+    }
+
+    /// The person forgets the PC `pairing` stands for, at every address.
+    func forget(_ pairing: Data) throws {
+        for record in try storage.records() where record.token == pairing { try storage.remove(account: record.account) }
         revision += 1
     }
 

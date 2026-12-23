@@ -9,6 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 
 use eternal_wire::v2::control::CallWish;
+use eternal_wire::v2::{classify, Classified};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
@@ -20,6 +21,7 @@ use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
 use super::link::{CloseReport, FramedLink, Line, Link, LinkId, PeerId, UdpLink};
 use super::usbmuxd::{self, BoxedTunnel, Client};
+use super::v3::Seal;
 use crate::control::SharedControl;
 use crate::stats::{PipelineStats, PIPELINE_STATS};
 
@@ -465,6 +467,8 @@ pub struct TransportLinks {
     pub udp: UdpLink,
     /// UDP sends the system had no buffer space for.
     pub congestion: Mutex<SendCongestion>,
+    /// Seals what goes to a v3 session ([`v3::seal`](super::v3::seal)).
+    v3: Arc<Mutex<Option<super::v3::V3Runtime>>>,
     usb: HashMap<LinkId, ActiveLink>,
     events: mpsc::Receiver<HubEvent>,
     _subscription: HubToken,
@@ -488,6 +492,7 @@ impl TransportLinks {
         let mut links = Self {
             udp: UdpLink::new(socket),
             congestion: Mutex::default(),
+            v3: Arc::clone(&shared.v3),
             usb: HashMap::new(),
             events: subscription.events,
             _subscription: HubToken(subscription.token),
@@ -533,6 +538,7 @@ impl TransportLinks {
     }
 
     fn adopt(&mut self, generation: u64, link: Arc<FramedLink>) {
+        link.serve_v3(&self.v3);
         // Drops already counted by an earlier generation are not new.
         let reported_drops = link.stats().frames_dropped.load(Ordering::Relaxed);
         self.usb.insert(
@@ -557,6 +563,27 @@ impl TransportLinks {
         peer: PeerId,
         waited: &mut Duration,
     ) -> io::Result<()> {
+        let sealed;
+        // A tunnel seals pictures and sound itself, when it writes them.
+        let queued = matches!(peer.link, LinkId::Usb { .. })
+            && matches!(
+                classify(bytes),
+                Classified::Media { .. } | Classified::Audio { .. }
+            );
+        let seal = if queued {
+            Seal::Clear
+        } else {
+            super::v3::seal(&self.v3, bytes, super::now())
+        };
+        let bytes = match seal {
+            Seal::Clear => bytes,
+            Seal::Sealed(record) => {
+                sealed = record;
+                &sealed
+            }
+            // Its session just ended: there is nobody to send it to.
+            Seal::Over => return Ok(()),
+        };
         match peer.link {
             LinkId::Udp => {
                 let sent = self.udp.send_with_wait(peer, bytes, waited).await;

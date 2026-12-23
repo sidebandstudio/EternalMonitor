@@ -76,6 +76,8 @@ pub enum PacketType {
     /// Client → host: how those are now. Sent only to hosts with
     /// [`control::HOSTCAP_DEVICE_SETTINGS`].
     DeviceState = 0x23,
+    /// Host → client, in place of a HELLO_ACK: come back over v3.
+    Offer = 0x26,
     /// Both ways: a piece of a message about the device's buttons, and how
     /// far the other side's messages arrived ([`talk`]). Sent only when both
     /// sides know the buttons ([`control::FEATURE_DECK`],
@@ -116,6 +118,7 @@ impl PacketType {
             0x21 => Self::Call,
             0x22 => Self::DeviceAsk,
             0x23 => Self::DeviceState,
+            0x26 => Self::Offer,
             0x24 => Self::Talk,
             0x25 => Self::Computer,
             0x1A => Self::Identify,
