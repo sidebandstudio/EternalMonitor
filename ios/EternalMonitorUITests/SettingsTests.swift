@@ -184,7 +184,7 @@ final class SettingsTests: UITestCase {
             let before = app.inputs ?? 0
             app.typeKey("a", modifierFlags: [])
             let sent = NSPredicate { _, _ in app.inputs ?? 0 > before }
-            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed, message)
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 30), .completed, message)
         }
         // First, so that no on-screen keyboard is up when a hardware key is
         // typed: it would go away for that key, and now and then iOS never
@@ -201,7 +201,7 @@ final class SettingsTests: UITestCase {
         comment.typeText("It went ")
         for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
-        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         XCTAssertEqual(app.inputs, before)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))

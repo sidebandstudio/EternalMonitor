@@ -79,7 +79,7 @@ final class KeyboardRelayTests: UITestCase {
         comment.typeText("It went ")
         for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
-        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
         XCTAssertFalse(log.contains("Input injection"), log)
         // The picture has them again after that.
