@@ -630,8 +630,8 @@ is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 
 - It offers second screen and mirror, the side of the desk, and Fill in mirror.
   Its state never names the tablet, turning or text size, so the panel doesn't show
-  them. It has no sound either, and the panel leaves that out while the capabilities
-  don't name it.
+  them. The panel leaves sound out while the capabilities don't name it: a Mac's
+  sound comes with the same permission as its picture.
 - Every wish goes the same way as this window's own buttons: the mode and Fill as on
   the home page, the side through `capture::put_device`, and asking for the second
   screen again after macOS refused it through `capture::try_second_screen_again`. A
@@ -655,6 +655,6 @@ none of its buttons. What a Mac needs has a notice with its own button: a permis
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
 - FEC, encryption, zero-copy GPU capture and dirty-rectangle encoding.
-- On a Mac: sound, updates, a Mirror choice of its own, and signing for downloads.
+- On a Mac: updates, and a Mirror choice of its own.
 - A first-party signed display driver.
 - Public App Store distribution; testers use TestFlight or source builds.
