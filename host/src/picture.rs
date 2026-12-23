@@ -17,9 +17,9 @@
 //!   pictures come (a film, a game, a wallpaper that moves), they share all
 //!   the data between them, each at most what it has with Automatic. An
 //!   encoder that only learns that by opening again rests at Automatic's frame
-//!   rate instead, unless the PC is the reason and can do with less work
+//!   rate instead, unless the PC is the reason again and can do with less work
 //!   (`sharp_text`). Each rest ends by itself, and lasts longer than the one
-//!   before.
+//!   before, until Smoother held for some minutes.
 
 use std::time::{Duration, Instant};
 
@@ -44,7 +44,7 @@ const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// screen with [`MANY`] of the pictures offered, more than either ever has:
 /// until then each has twice the data that the connection was judged for.
 const MANY_AGAIN: Duration = Duration::from_millis(66);
-const MANY: f64 = 0.75;
+pub(crate) const MANY: f64 = 0.75;
 /// More pictures than planned for are seen within this time.
 const MORE_SEEN: Duration = Duration::from_millis(500);
 /// The plan covers what comes but for this much, a picture in half a second.
@@ -59,6 +59,13 @@ const PLAN_HOLDS: Duration = Duration::from_secs(120);
 /// The first rest at Automatic's frame rate, and the longest.
 const REST: Duration = Duration::from_secs(60);
 const REST_MOST: Duration = Duration::from_secs(10 * 60);
+/// After so much movement at Smoother's frame rate the next rest is a first
+/// one again: a moment now and then is no PC that is too slow. A rest for the
+/// connection lasts longer than its own time, until the bitrate is back, so a
+/// connection that dips has to hold for longer, or the picture would change
+/// back and forth.
+const HELD: Duration = Duration::from_secs(2 * 60);
+const CONNECTION_HELD: Duration = Duration::from_secs(3 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -125,10 +132,16 @@ pub(crate) struct Few {
 struct Rest {
     since: Option<Instant>,
     lasts: Duration,
+    /// How much movement went well since the last one.
+    held: Duration,
 }
 
 impl Rest {
-    fn begin(&mut self, now: Instant) {
+    /// Twice as long as the last one, unless it went well for `held` since.
+    fn begin(&mut self, now: Instant, held: Duration) {
+        if std::mem::take(&mut self.held) >= held {
+            self.lasts = Duration::ZERO;
+        }
         self.lasts = (self.lasts * 2).clamp(REST, REST_MOST);
         self.since = Some(now);
     }
@@ -387,6 +400,7 @@ impl LivePicture {
             self.plan.paused();
             return;
         };
+        self.slow.held += gap;
         if self.follows {
             self.plan.picture(gap, fps);
             return;
@@ -399,9 +413,11 @@ impl LivePicture {
         if self.came.moving >= JUDGED_OVER {
             let mut came = std::mem::take(&mut self.came);
             came.shown = shown.wrapping_sub(came.shown);
-            let enough = 0.75 * f64::from(fps) * came.moving.as_secs_f64();
-            if f64::from(came.pictures) < enough && !gives_way(came) {
-                self.few.begin(at);
+            let enough = MANY * f64::from(fps) * came.moving.as_secs_f64();
+            if f64::from(came.pictures) >= enough {
+                self.few.held += came.moving;
+            } else if !gives_way(came) {
+                self.few.begin(at, HELD);
             }
         }
     }
@@ -426,7 +442,7 @@ impl LivePicture {
                 .replace(now)
                 .is_some_and(|fell| now.saturating_duration_since(fell) < FALLS_AGAIN);
             if again && self.slow.since.is_none() {
-                self.slow.begin(now);
+                self.slow.begin(now, CONNECTION_HELD);
             }
         }
         if bitrate_bps > self.bitrate_bps {
@@ -451,7 +467,7 @@ impl LivePicture {
     pub(crate) fn ipad_connected(&mut self, now: Instant) {
         self.slow = Rest {
             since: (self.bitrate_bps < AUTOMATIC_BPS).then_some(now),
-            lasts: Duration::ZERO,
+            ..Default::default()
         };
         self.few = Rest::default();
         self.plan = Plan::default();
@@ -539,6 +555,12 @@ mod tests {
         ) -> Vec<(u32, u32)> {
             (1..seconds * 2)
                 .map(|half_second| {
+                    // The screen moves all the time.
+                    let fps = self.live.fps(self.picture.fps());
+                    for number in 1..=fps / 2 {
+                        let at = self.now + Duration::from_secs(1) * number / fps;
+                        self.live.picture_came(at, fps);
+                    }
                     self.now += Duration::from_millis(500);
                     let sent = self.abr.current_bps() / 20_000;
                     let arrived = sent.min(carries(half_second / 2) * 50);
@@ -659,6 +681,28 @@ mod tests {
         }
     }
 
+    /// One rest each time, and a short one.
+    #[test]
+    fn a_connection_that_falls_now_and_then_costs_smoother_little() {
+        for (every, at_60) in [(420, 1100), (600, 750), (1800, 250)] {
+            for (seconds, mbps) in [(4, 5), (20, 10), (60, 12)] {
+                let mut sim = Sim::new(Picture::Smoother);
+                sim.connect(false);
+                let hour = sim.run(3600, false, |second| {
+                    if second % every >= every - seconds {
+                        mbps
+                    } else {
+                        100
+                    }
+                });
+                let rests = 3600 - smooth(&hour);
+                assert!(rests <= at_60, "every {every} s: {rests} s");
+                // Once each time.
+                assert!(changes(&hour) as u32 <= 2 * (3600 / every));
+            }
+        }
+    }
+
     #[test]
     fn the_next_ipad_starts_over() {
         // Weak Wi-Fi, then a cable: the bitrate climbs from where it was, and
@@ -763,6 +807,32 @@ mod tests {
         pictures(&mut live, &mut now, 120, REST_MOST.as_secs() as u32 + 1);
         assert_eq!(live.fps(120), 120);
         assert_eq!(pictures(&mut live, &mut now, 120, 600), 0);
+    }
+
+    /// Five bad seconds of a fast PC every so many: one rest each time, and a
+    /// short one. Where they come too often for that, the rests get longer.
+    #[test]
+    fn a_dip_now_and_then_costs_smoother_a_short_rest() {
+        for (every, rests, at_60) in [
+            (1800, 2, 130),
+            (600, 6, 400),
+            (300, 12, 800),
+            (240, 15, 1000),
+            (180, 16, 1900),
+            (120, 9, 3400),
+        ] {
+            let (mut live, start) = (LivePicture::default(), Instant::now());
+            live.choose(Some(Picture::Smoother));
+            live.stream_started(AUTOMATIC_BPS);
+            let (mut now, mut resting, mut changes) = (start, 0, 0);
+            for second in 0..3600 {
+                resting += u32::from(live.fps(120) == 60);
+                let bad = second % every >= every - 5;
+                changes += pictures(&mut live, &mut now, if bad { 60 } else { 120 }, 1);
+            }
+            let seen = format!("every {every} s: {resting} s at 60, {changes} changes");
+            assert!(resting <= at_60 && changes <= rests * 2, "{seen}");
+        }
     }
 
     #[test]

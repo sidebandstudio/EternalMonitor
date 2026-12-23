@@ -7263,6 +7263,10 @@ mod tests {
         let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
         let _audio = crate::audio::STATS_TEST_LOCK.lock();
         let shared = SharedControl::new(0, BPS);
+        // With nobody connected for 5 s, the loop would let go of its encoder
+        // and of the picture this waits for.
+        crate::transport::test_hevc_session(&shared);
+        shared.hevc_enabled.store(false, Ordering::SeqCst);
         shared.running.store(true, Ordering::SeqCst);
         shared.target_fps.store(120, Ordering::SeqCst);
         shared
@@ -7308,6 +7312,10 @@ mod tests {
             });
             opened
         });
+        let clock = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let (mut at, mut number) = (Instant::now(), 0);
         let mut shown = Vec::new();
         for (per_second, planned) in [(120, 120), (60, 60), (85, 90), (120, 120)] {
@@ -7324,7 +7332,13 @@ mod tests {
                     #[cfg(target_os = "macos")]
                     surface: None,
                 });
-                rx.blocking_recv().expect("every picture is encoded");
+                let encoded = clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await
+                });
+                if !matches!(encoded, Ok(Some(_))) {
+                    producer.close();
+                    panic!("picture {number} was not encoded");
+                }
             }
             assert_eq!(shared.advertised_fps(), planned, "{per_second} come");
             shown.push(PIPELINE_STATS.lock().bitrate_bps);
@@ -7350,6 +7364,110 @@ mod tests {
                 "from=10666666 to=8000000 goes_out=8000000",
             ]
         );
+    }
+
+    /// The encode loop with Smoother and an encoder that opens again for
+    /// another rate: half the pictures the second screen shows come. It rests,
+    /// and the next time the iPad's own pixels are given up instead.
+    #[test]
+    fn too_few_pictures_for_smoother_give_up_the_ipad_s_own_pixels() {
+        use std::sync::Arc;
+        use std::time::Duration;
+        const OWN: (u32, u32) = (2266, 1488);
+        const NAME: &str = "libx265";
+        ffmpeg_next::init().unwrap();
+        if ffmpeg_next::encoder::find_by_name(NAME).is_none() {
+            eprintln!("no {NAME} in this FFmpeg build");
+            return;
+        }
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
+        let shared = SharedControl::new(0, 8_000_000);
+        // With nobody connected for 5 s, the loop would let go of its encoder
+        // and of the picture this waits for.
+        crate::transport::test_hevc_session(&shared);
+        shared.hevc_enabled.store(false, Ordering::SeqCst);
+        shared.running.store(true, Ordering::SeqCst);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        *shared.encoder_override.lock() = Some(NAME.into());
+        shared
+            .picture
+            .lock()
+            .choose(Some(crate::picture::Picture::Smoother));
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        let previous = PIPELINE_STATS.lock().clone();
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let stage_shared = shared.clone();
+        let stage = std::thread::spawn(move || {
+            run_encode_loop(
+                consumer,
+                tx,
+                stage_shared,
+                GpuInfo::software_fallback(),
+                generation,
+                |name, width, height, bitrate, fps, input, how, progress| {
+                    // The quicker one, under its name.
+                    let mut state = EncoderState::new(
+                        a_publisher(),
+                        "libx264",
+                        width,
+                        height,
+                        bitrate,
+                        fps,
+                        input,
+                        how,
+                        progress,
+                    )?;
+                    state.opened_encoder = name.to_string();
+                    Ok(state)
+                },
+            )
+            .unwrap();
+        });
+        let clock = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let sharp = &shared.sharp_text;
+        sharp.stands(Some(OWN));
+        let (mut at, mut number, mut rested) = (Instant::now(), 0, 0);
+        while !sharp.gave_up(OWN) {
+            for _ in 0..60 {
+                at += Duration::from_secs(1) / 60;
+                number += 1;
+                crate::sharp_text::count(&shared, 2, 0);
+                producer.publish(RawFrame {
+                    frame_number: number,
+                    timestamp: at,
+                    data: Arc::new(crate::capture::frame_buffer(64 * 64 * 4)),
+                    width: 64,
+                    height: 64,
+                    cached: false,
+                    #[cfg(target_os = "macos")]
+                    surface: None,
+                });
+                let encoded = clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await
+                });
+                if !matches!(encoded, Ok(Some(_))) {
+                    producer.close();
+                    panic!("picture {number} was not encoded");
+                }
+            }
+            sharp.look(shared.effective_fps(), 120, at);
+            if shared.effective_fps() == 60 {
+                rested += 1;
+                at += Duration::from_secs(120);
+                shared.picture.lock().reported(at);
+            }
+            assert!(number < 60 * 120, "rested {rested} times");
+        }
+        assert_eq!((rested, shared.effective_fps()), (1, 120));
+        producer.close();
+        stage.join().unwrap();
+        *PIPELINE_STATS.lock() = previous;
     }
 
     /// Native, for measurements: what a session of each encoder in

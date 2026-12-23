@@ -1057,10 +1057,11 @@ final class USBLinkFailureTests: XCTestCase {
         XCTFail("no dial was taken in 30 s")
     }
 
-    /// The wait after each Busy in a row: 30 s, doubling, at most 5 minutes.
-    func testTheBusyWaitDoublesUpToFiveMinutes() {
-        XCTAssertEqual((1...8).map(CableHold.busySeconds), [30, 60, 120, 240, 300, 300, 300, 300])
-        XCTAssertEqual(CableHold.busySeconds(0), 30)
+    /// The wait after each Busy in a row: 5 s for a PC whose app only quit or
+    /// updated, then 30 s, doubling, at most 5 minutes.
+    func testTheBusyWaitIsShortOnceThenDoublesUpToFiveMinutes() {
+        XCTAssertEqual((1...8).map(CableHold.busySeconds), [5, 30, 60, 120, 240, 300, 300, 300])
+        XCTAssertEqual(CableHold.busySeconds(0), 5)
         XCTAssertEqual(CableHold.busySeconds(.max), 300)
         let at = Date(timeIntervalSince1970: 1_800_000_000)
         let hold = CableHold(reason: .busy, until: at.addingTimeInterval(30))
@@ -1092,7 +1093,7 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.usbStatus, "USB: disconnected")
         XCTAssertTrue(summaries(manager).last?.contains(" stage=hello_sent outcome=error failure=pc_busy fallback=none end=error ") == true,
                       summaries(manager).joined(separator: "\n"))
-        try await until("the first wait starts") { sleeper.requested == [30] }
+        try await until("the first wait starts") { sleeper.requested == [5] }
         // The PC dials again and again within the wait: none is taken.
         for _ in 1...5 {
             cables.append(try await plugIn(manager))
@@ -1102,12 +1103,12 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(summaries(manager).count, 1, "one attempt")
 
         // Once the wait is over the next dial is taken; the next Busy in a
-        // row waits twice as long.
+        // row waits longer.
         sleeper.advance()
         try await dialUntilTaken(manager, cables: &cables)
         await refuse(.busy)
         try await until("the second refusal") { manager.state == .disconnected }
-        try await until("the second wait starts") { sleeper.requested == [30, 60] }
+        try await until("the second wait starts") { sleeper.requested == [5, 30] }
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .disconnected, "the cable isn't taken during the second wait")
         sleeper.advance()
@@ -1125,7 +1126,28 @@ final class USBLinkFailureTests: XCTestCase {
         await refuse(.busy)
         try await until("the third refusal") { manager.state == .disconnected }
         try await until("the third wait starts") { sleeper.requested.count == 3 }
-        XCTAssertEqual(sleeper.requested, [30, 60, 30])
+        XCTAssertEqual(sleeper.requested, [5, 30, 5])
+    }
+
+    /// A PC whose app quits doesn't answer, and the cable closes with it. The
+    /// app opens again and dials: the iPad takes that at once.
+    func testAPCThatQuitsWithoutAnAnswerIsTakenBackAtOnce() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        let sleeper = ManualSleeper()
+        var timing = answering
+        timing.cableHoldSleep = { await sleeper.sleep($0) }
+        let (manager, first) = try await connectOverCable(timing: timing)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        shutdown(peer, SHUT_RDWR)
+        try await until("the closed cable ends it") { manager.state == .disconnected }
+        cables.append(try await plugIn(manager))
+        XCTAssertEqual(manager.state, .connecting, "the next dial is taken")
+        XCTAssertEqual(sleeper.requested, [], "no wait")
+        await answer()
+        try await until("the session") { manager.hostInfo != nil }
     }
 
     /// Try again during the wait takes the PC's next dial at once.

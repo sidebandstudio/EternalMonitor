@@ -1623,6 +1623,7 @@ async fn act(
     }
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
+        shared.sharp_text.touched(Instant::now());
         // A click on Map to, or an unplugged monitor, can precede the next
         // liveness tick. Don't send the user's stroke to the wrong screen in
         // that window.
@@ -2293,6 +2294,11 @@ mod tests {
             shared.desk.ask(above);
             shared.desk.done(Some(5), above, &failed);
             assert!(shared.desk.failed().is_some());
+            // Windows took no scale for the iPad's pixels.
+            let own = (1920, 1080);
+            shared.sharp_text.turn_on();
+            shared.sharp_text.refused(own, false);
+            assert!(!crate::sharp_text::fits(&shared, own));
             let accepted = shared
                 .session
                 .lock()
@@ -2307,6 +2313,7 @@ mod tests {
                 "nobody asked for the other"
             );
             assert!(shared.desk.failed().is_none(), "said to the iPad before");
+            assert!(crate::sharp_text::fits(&shared, own), "tried again");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);
@@ -2597,6 +2604,43 @@ mod tests {
         assert_eq!((source.addr, bytes), (other.local_addr().ok(), hello));
     }
 
+    /// Waits until that many packets wait in the socket: a Mac hands over a
+    /// loopback packet a moment after its send returned, and the loop only
+    /// puts those in order that it finds.
+    pub(super) async fn arrived(links: &TransportLinks, packets: usize) {
+        #[cfg(target_os = "macos")]
+        {
+            let limit = Instant::now() + Duration::from_secs(10);
+            while packets_in(&links.udp.socket) < packets {
+                assert!(Instant::now() < limit, "the packets never arrived");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (links, packets);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn packets_in(socket: &UdpSocket) -> usize {
+        use std::os::fd::AsRawFd;
+        /// From `sys/socket.h`: the number of datagrams that wait.
+        const SO_NUMRCVPKT: libc::c_int = 0x1112;
+        let mut count: libc::c_int = 0;
+        let mut size = std::mem::size_of_val(&count) as libc::socklen_t;
+        // SAFETY: the pointers are to locals of the sizes given.
+        let read = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                SO_NUMRCVPKT,
+                (&raw mut count).cast(),
+                &raw mut size,
+            )
+        };
+        assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+        count as usize
+    }
+
     pub(super) async fn next_datagram(
         links: &mut TransportLinks,
         waiting: &mut WaitingControl,
@@ -2659,6 +2703,7 @@ mod tests {
         other.send_to(&hello, host).await.unwrap();
         let ping = encode_control(session_id, 10, &ControlMessage::Ping(Ping { t1_us: 1 }));
         client.send_to(&ping, host).await.unwrap();
+        arrived(&links, OTHERS_WAITING + 6).await;
         for expected in [ping, hello] {
             let (_, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
             assert_eq!(bytes, expected);
@@ -3336,6 +3381,7 @@ mod tests {
                 tilt_y: 0,
             })
         };
+        assert!(!shared.sharp_text.was_touched());
         for event in [press(1, KIND_KEY, 0x04), press(2, KIND_MOUSE_ABS, 0)] {
             let pressed =
                 shared
@@ -3344,6 +3390,7 @@ mod tests {
                     .handle_control(cable, session_id, event, &config, now());
             act(pressed, &mut state, &links, &shared, &config, &supervisor).await;
         }
+        assert!(shared.sharp_text.was_touched(), "no moment to change it");
         // Windows takes input on the input thread.
         let injected = |count: usize| {
             let started = Instant::now();

@@ -729,11 +729,11 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
 
 - Windows' settings page sets the scale of one display with two calls Microsoft
   doesn't document. `display_scale` uses the same two. No answer for half a second, or a
-  scale that isn't there half a second later, gives the smaller sizes back for that iPad
-  until its next connection, or until someone picks a text size. On a locked PC Windows
-  can refuse anything, so there it is tried again once the PC is unlocked. Where Windows
-  answers and has fewer than three scales, the smaller sizes stay until the app starts
-  anew.
+  scale that isn't there half a second later, gives the smaller sizes back for that iPad.
+  The next connection tries once more, then only picking a text size does, until the app
+  starts anew. On a locked PC Windows can refuse anything, so there it is tried again
+  once the PC is unlocked, up to three times. Where Windows answers and has fewer than
+  three scales, the smaller sizes stay until the app starts anew.
 - Windows keeps the scale for the display, not for the iPad: every iPad looks like the
   same monitor to it. So the app sets it each time it sets the mode, and puts back
   what it found before it turns the display off, for an iPad that needs no scale, and
@@ -743,7 +743,8 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   displays"), which would get the scale too.
 - What someone sets in Windows' display settings stays. The app sees it within two
   seconds, keeps it for that iPad, and highlights the text size it is nearest to, More
-  room for anything below Normal. A click on that one sets exactly it. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  room for anything below Normal. A click on that one sets exactly it, in the window and
+  on the iPad. A size picked under Advanced or tried by "Fix it" means those pixels, and
   Windows' scale is left alone.
 - After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
   at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the
@@ -754,16 +755,31 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   movement, three times within ten minutes and at least a minute apart, gets them back
   too: a game, a battery or a PC that just woke up holds a fast one back for a while. The
   first five seconds after a change of the resolution, the encoder or the capture don't
-  count, nor does a time when the encoder waits for the connection. The iPad's own pixels
-  are tried again at the next connection, where one slow stretch is enough, or when
-  someone picks a text size.
+  count, nor does a time when the encoder waits for the connection.
+- The smaller size stays for ten minutes, twice as long each further time. Then the
+  iPad's own pixels are tried again, but only while nothing on the screen has changed
+  and nobody has touched the iPad for three seconds, so nobody sees the change. The next
+  connection tries them at once, as does someone who picks a text size. After a time as
+  too slow, one slow stretch is enough, until the PC has kept up with three minutes of
+  movement.
 - Someone who chose Smoother wants it smooth. Encoders that open again for another frame
   rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
-  pictures come. At the iPad's own pixels the PC can be the reason: if the screen showed
-  more than were encoded, it gets the smaller size first, at once. A film changes nothing.
+  pictures come. At the iPad's own pixels the PC can be the reason, if the screen showed
+  enough and fewer were encoded. The first time Smoother rests all the same, as one bad
+  moment says little. Again within five minutes of that rest, the PC gets the smaller
+  size instead. If Smoother has to rest there about as soon, it has the iPad's own pixels
+  back and rests: less work didn't help. A film, and one with a resolution of its own, only makes
+  it rest.
+- A rest of Smoother lasts a minute, and twice as long each further time, up to ten
+  minutes. After two minutes of movement at its frame rate the next rest is a short one
+  again: a moment now and then is no PC that is too slow. A rest for a slow connection
+  needs three such minutes. It ends only once the bitrate is back, so after two the
+  picture would change up to thirty times an hour on a connection that falls every four
+  minutes.
 - Windows doesn't say who set a scale. The app notes the one it had and its own in
   `vdd-scale.json` before it sets it, and puts the first back only while the display
-  still has exactly its own. After an app that was ended by force, the next run does that
+  still has exactly its own. The note stays until the display is seen with the first
+  again. After an app that was ended by force, the next run does that
   once it has the display on. A scale someone sets while the app doesn't run stays.
 
 ## Deferred

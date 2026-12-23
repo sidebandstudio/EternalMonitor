@@ -2599,9 +2599,10 @@ fn no_session_starts_while_the_stream_is_closed_to_clients() {
 
     rig.session.set_not_streaming(None);
     rig.session.begin_update(false);
-    connect(&mut rig, &mut pad, 0x21);
+    let mut asking = Pad::new(50_001);
+    connect(&mut rig, &mut asking, 0x21);
     assert!(!rig.session.is_active());
-    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
+    assert_eq!(asking.declined(), None, "not a word, as from v2");
 
     rig.session.end_update();
     connect(&mut rig, &mut pad, 0x21);
@@ -3364,8 +3365,10 @@ fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
 }
 
 /// More packets of others than may wait.
+const MANY: usize = 20;
+
 async fn many_others(other: &tokio::net::UdpSocket, host: SocketAddr) {
-    for _ in 0..20 {
+    for _ in 0..MANY {
         other.send_to(&[0xFF], host).await.unwrap();
     }
 }
@@ -3375,7 +3378,8 @@ async fn many_others(other: &tokio::net::UdpSocket, host: SocketAddr) {
 /// beside the screen.
 #[tokio::test]
 async fn a_connected_devices_sealed_packets_go_before_others() {
-    use crate::transport::{tests::next_datagram, WaitingControl};
+    use crate::transport::tests::{arrived, next_datagram};
+    use crate::transport::WaitingControl;
     use eternal_wire::v2::control::Ping;
     let only_deck = FEATURE_DECK | FEATURE_ONLY_DECK;
     for (dev, role, features) in [
@@ -3401,6 +3405,7 @@ async fn a_connected_devices_sealed_packets_go_before_others() {
         other.send_to(&hello, link.host).await.unwrap();
         link.send(PacketType::Ping, &ControlMessage::Ping(Ping { t1_us: 42 }))
             .await;
+        arrived(&link.links, MANY + 2).await;
 
         let mut waiting = WaitingControl::default();
         let (from, ping) = next_datagram(&mut link.links, &mut waiting, &link.shared).await;
@@ -3426,7 +3431,8 @@ async fn a_connected_devices_sealed_packets_go_before_others() {
 /// its question who the PC is, the handshake, and both ways to pair.
 #[tokio::test]
 async fn a_devices_first_packets_go_before_others() {
-    use crate::transport::{tests::next_datagram, WaitingControl};
+    use crate::transport::tests::{arrived, next_datagram};
+    use crate::transport::WaitingControl;
     use eternal_wire::v2::control::Identify;
     let mut said: Vec<(&str, Vec<u8>)> = Vec::new();
 
@@ -3503,6 +3509,7 @@ async fn a_devices_first_packets_go_before_others() {
     for (what, datagram) in said {
         many_others(&other, host).await;
         device.send_to(&datagram, host).await.unwrap();
+        arrived(&links, MANY + 1).await;
         let mut waiting = WaitingControl::default();
         let (from, first) = next_datagram(&mut links, &mut waiting, &shared).await;
         assert_eq!(from.addr, device.local_addr().ok(), "{what}");
