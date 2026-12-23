@@ -339,9 +339,7 @@ fn others_go_on_when_the_first_program_ends() {
     }
     first.kill().unwrap();
     first.wait().unwrap();
-    let mut light = 100;
-    for _ in 0..5 {
-        light += 1;
+    for light in 101..106 {
         program.sees("the app's picture", |bytes| {
             assert!(camera.wanted().is_some());
             camera.show(2, &mut |to| to.fill(light));
