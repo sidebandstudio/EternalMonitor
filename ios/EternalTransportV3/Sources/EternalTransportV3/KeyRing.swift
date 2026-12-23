@@ -46,9 +46,10 @@ public struct KeyRing {
     }
 
     public let hostId: Id16
-    /// The iPad's place on this host. Made once, at the first pairing with
-    /// `hostId`, and reused for every pairing with it after.
-    public let slotId: Id16
+    /// The iPad's place on this host. Made at the first pairing with `hostId`
+    /// and reused for every pairing with it after, unless it is taken there
+    /// (`moveToAnotherPlace`).
+    public private(set) var slotId: Id16
     /// Oldest first.
     public private(set) var keys: [HeldKey] = []
     /// Oldest first.
@@ -64,9 +65,19 @@ public struct KeyRing {
     /// A ring for a host this iPad has never paired with: a new random
     /// `slot_id`. Pairing (a later phase) is the only caller.
     public static func fresh(hostId: Id16, random: RandomSource = SystemRandom()) -> KeyRing {
+        KeyRing(hostId: hostId, slotId: randomSlot(random))
+    }
+
+    /// The host holds a key in this iPad's place that this iPad can't show
+    /// (`PairingClient.refusedPlaceTaken`): the next pairing gets another.
+    public mutating func moveToAnotherPlace(random: RandomSource = SystemRandom()) {
+        slotId = Self.randomSlot(random)
+    }
+
+    private static func randomSlot(_ random: RandomSource) -> Id16 {
         var slot = [UInt8](repeating: 0, count: 16)
         random.fill(&slot)
-        return KeyRing(hostId: hostId, slotId: Id16(slot)!)
+        return Id16(slot)!
     }
 
     public enum AddOutcome: Equatable, Sendable {

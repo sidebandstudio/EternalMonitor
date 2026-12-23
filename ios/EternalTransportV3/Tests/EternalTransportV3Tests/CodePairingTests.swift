@@ -110,19 +110,9 @@ final class CodePairingTests: XCTestCase {
         XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
     }
 
-    /// The question about a key, with the nonce the exchange has too.
-    func testKeyQuestion() throws {
-        let v = try Vectors("code_golden.txt")
-        let question = KeyQuestion(devId: v.id("input.dev_id"), random: SeededRandom(le64(v["input.random_seed"], 0)))
-        XCTAssertEqual(hex(question.message), hex(v["ask.known"]))
-        XCTAssertTrue(question.isGone(v["answer.here"]))
-        for name in ["answer.share", "answer.closed", "ask.known"] { XCTAssertFalse(question.isGone(v[name]), name) }
-        XCTAssertFalse(KeyQuestion(devId: v.id("input.dev_id")).isGone(v["answer.here"]), "another question's")
-    }
-
     func testRefusalsAndAnswersToAnotherAsk() throws {
         let v = try Vectors("code_golden.txt")
-        for (name, why) in [("answer.paused", CodeRefusal.paused), ("answer.closed", .closed)] {
+        for (name, why) in [("answer.paused", CodeRefusal.paused), ("answer.closed", .closed), ("answer.not_shown", .notShown)] {
             guard case .refused(let heard)? = hear(try exchange(v), v, name).first else { return XCTFail(name) }
             XCTAssertEqual(heard, why)
             let other = try CodeExchange(now: t0, code: 1, version: "0.4.0")
@@ -160,7 +150,7 @@ final class CodePairingTests: XCTestCase {
         let ipad = try asks()
         XCTAssertEqual(hex(ipad.message), hex(v["ask.who"]))
         guard case .send? = ipad.poll(now: t0 + .seconds(4)).first else { return XCTFail("it still asks") }
-        guard case .found? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
+        guard case .found(v.id("input.host_id"))? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
         XCTAssertTrue(hear(ipad, v, "answer.share").isEmpty, "over")
         guard case .refused(.closed)? = hear(try asks(), v, "answer.closed").first else { return XCTFail("nobody can pair") }
         guard case .unanswered(found: false)? = try asks().poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody is there") }

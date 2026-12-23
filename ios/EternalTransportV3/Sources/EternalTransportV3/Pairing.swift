@@ -51,6 +51,10 @@ public struct Invitation: CustomStringConvertible {
     public let secret: SecretBytes
     /// Part of the context, which the iPad needs before its first message.
     public let hostVersion: String
+    /// Pairing with it shows that the host is the one the person means: they
+    /// saw the code there, or it has the pairing from before v3. An offer
+    /// without that is anyone's.
+    public private(set) var vouchesForHost = true
 
     init(method: PairMethod, hostId: Id16, nonceR: Id16, secret: SecretBytes, hostVersion: String) {
         self.method = method
@@ -100,6 +104,7 @@ public struct Invitation: CustomStringConvertible {
                                                         info: secret, outputByteCount: 32))
         } ?? SecretBytes(copying: secret)
         self.hostVersion = hostVersion
+        vouchesForHost = token != nil
     }
 
     public var description: String { "Invitation(hostId: \(hostId), hostVersion: \(hostVersion))" }
@@ -154,6 +159,8 @@ public enum PairingOutput {
 public final class PairingClient {
     /// `PairRefused` reason: the host holds as many devices as it can.
     public static let refusedTooMany: UInt8 = 1
+    /// The same: another key is in use in this iPad's place (`KeyRing.slotId`).
+    public static let refusedPlaceTaken: UInt8 = 2
 
     private struct Session {
         let sealer: Sealer

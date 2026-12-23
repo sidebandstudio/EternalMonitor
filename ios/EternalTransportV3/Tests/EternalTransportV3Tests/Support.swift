@@ -210,11 +210,13 @@ final class TestPairing {
     let handshakeHash: [UInt8]
     let msg2: [UInt8]
     let rights: DeviceRights
+    /// The place the iPad wants on this host.
+    let slotId: Id16
 
     init(msg1: [UInt8], invitation: Invitation, key: ClientKey, hostName: String, sessionId: UInt32) throws {
         var reader = ByteReader(Array(msg1[V3.msg1ExtensionOffset...]))
         var ext = ByteReader(try Wire.extensionPayload(&reader, tag: invitation.method.tag))
-        let slotId = try ext.id16()
+        slotId = try ext.id16()
         let nonceI = try ext.take(16)
         let version = String(decoding: try ext.take(Int(try ext.u8())), as: UTF8.self)
         let ctx = PairingClient.context(version: version, invitation: invitation, slotId: slotId, nonceI: nonceI)
@@ -232,6 +234,11 @@ final class TestPairing {
         let keys = noise.keys
         handshakeHash = keys.handshakeHash
         (sealer, opener) = keys.responder(sessionId: sessionId)
+    }
+
+    func refused(_ reason: UInt8) throws -> [UInt8] {
+        let message = PairMessage.refused(reason)
+        return try sealer.seal(innerType: message.innerType, body: message.encodeBody())
     }
 
     /// The sealed answer once the host has stored the key.

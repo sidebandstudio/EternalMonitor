@@ -19,6 +19,8 @@ public enum CodeRefusal: UInt8, Sendable {
     case paused = 2
     /// The PC can't pair now.
     case closed = 3
+    /// The PC doesn't show a code, so none is right or wrong.
+    case notShown = 4
 }
 
 /// What the caller does next.
@@ -27,8 +29,9 @@ public enum CodeOutput {
     /// Pair with this.
     case agreed(Invitation)
     case refused(CodeRefusal)
-    /// Without a code: a PC with v3 is there, and shows its code now.
-    case found
+    /// Without a code: a PC with v3 is there, with this id, and shows its
+    /// code now.
+    case found(Id16)
     /// No answer in time. `found`: a PC with v3 is there.
     case unanswered(found: Bool)
 }
@@ -93,9 +96,9 @@ public final class CodeExchange {
         case (.refused(let why), _):
             step = .over
             return [.refused(why)]
-        case (.here, .finding) where code == nil:
+        case (.here(let hostId, _, _), .finding) where code == nil:
             step = .over
-            return [.found]
+            return [.found(hostId)]
         case (.here(let hostId, let cookie, let hostVersion), .finding):
             var secret = [UInt8](repeating: 0, count: 32)
             random.fill(&secret)
@@ -151,27 +154,6 @@ public final class CodeExchange {
     }
 }
 
-/// Asks a PC whether it has a key, beside each IDENTIFY about it. A PC that
-/// has the key answers only that one; a PC that is there and doesn't have it
-/// answers here.
-public struct KeyQuestion: Sendable {
-    public let message: [UInt8]
-    private let nonce: [UInt8]
-
-    public init(devId: Id16, random: RandomSource = SystemRandom()) {
-        var nonce = [UInt8](repeating: 0, count: 16)
-        random.fill(&nonce)
-        self.nonce = nonce
-        message = CodeWire.known(nonce: nonce, devId: devId)
-    }
-
-    /// Whether `datagram` says that the PC doesn't have it.
-    public func isGone(_ datagram: [UInt8]) -> Bool {
-        if case .here? = try? CodeWire.Answer.parse(datagram, nonce: nonce) { return true }
-        return false
-    }
-}
-
 /// The two datagrams of the exchange.
 enum CodeWire {
     static let askType: UInt8 = 0x43
@@ -181,10 +163,6 @@ enum CodeWire {
 
     static func who(nonce: [UInt8]) -> [UInt8] {
         plain(askType, [1] + nonce + [UInt8](repeating: 0, count: whoSize - 17))
-    }
-
-    static func known(nonce: [UInt8], devId: Id16) -> [UInt8] {
-        plain(askType, [3] + nonce + devId.bytes + [UInt8](repeating: 0, count: whoSize - 33))
     }
 
     static func share(nonce: [UInt8], cookie: [UInt8], slotId: Id16, version: String, point: [UInt8]) -> [UInt8] {
