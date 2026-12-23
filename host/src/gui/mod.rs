@@ -90,7 +90,8 @@ use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
-use crate::i18n::{self, tr, Lang};
+use crate::i18n::{self, join, tr, trf, Lang};
+use crate::pairing::NewPairing;
 use crate::picture::Picture;
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
@@ -468,6 +469,8 @@ pub struct AnalyzerApp {
     start_refused: bool,
     /// Why the last new code or key couldn't be made.
     pairing_error: Option<String>,
+    /// The device the question before Remove is about.
+    removing: Option<NewPairing>,
     address_read: Option<f64>,
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
@@ -552,6 +555,9 @@ pub struct AnalyzerApp {
     logo: Option<(f32, u64, egui::TextureHandle)>,
     /// The saved language choice (see `i18n::resolve`).
     settings_language: Option<String>,
+    /// The saved `transport_v3` setting, kept as read: no control changes
+    /// it yet.
+    settings_transport_v3: bool,
     /// A language whose fonts were just installed; it shows from the next
     /// frame, when egui uses them.
     pending_language: Option<Lang>,
@@ -735,6 +741,7 @@ impl AnalyzerApp {
             settings_picture: persisted.picture,
             start_refused: false,
             pairing_error: None,
+            removing: None,
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
@@ -798,6 +805,7 @@ impl AnalyzerApp {
             quality: QualityMeter::default(),
             logo: None,
             settings_language: persisted.language,
+            settings_transport_v3: persisted.transport_v3,
             pending_language: None,
             sign_in: None,
             offscreen: None,
@@ -922,6 +930,7 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            transport_v3: self.settings_transport_v3,
             computer_name: self.control.shared.computer.chosen(),
             mac_second_screen: on_disk.mac_second_screen,
             mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
@@ -1345,17 +1354,78 @@ impl AnalyzerApp {
     }
 
     fn forget_all_ipads(&mut self) {
-        let result = self.control.shared.pairing.lock().regenerate_token();
-        match result {
-            Ok(()) => {
-                self.last_ipad = None;
-                self.persist_settings();
-            }
+        match crate::transport::v3::remove(&self.control.shared, None) {
+            Ok(()) => self.last_ipad = None,
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
+        }
+        self.save_new_token();
+    }
+
+    fn paired_with(&self, device: &NewPairing) -> String {
+        let ipad = tr("Paired with an iPad");
+        match device.name.as_str() {
+            "" => self.platform.says(ipad, tr("Paired with a device")).into(),
+            name => home::about(name, |device| trf("Paired with {device}", device), ipad),
         }
     }
 
-    fn pairing_failed(&mut self, what: &str, error: &getrandom::Error) {
+    /// What the question before Remove says: the others that pair again too.
+    fn remove_question(&self, device: &NewPairing) -> (String, String) {
+        let ipad = tr("Remove this iPad?");
+        let title = match device.name.as_str() {
+            "" => self.platform.says(ipad, tr("Remove this device?")).into(),
+            name => home::about(name, |device| trf("Remove {device}?", device), ipad),
+        };
+        let mut text = tr("It can only connect after pairing again.").to_owned();
+        let shared = &self.control.shared;
+        if crate::transport::v3::takes_older(shared) == Some(true) {
+            let pairing = shared.pairing.lock();
+            let mut others = pairing.ipads.not_moved(crate::ipads::now_s());
+            if device.slot.is_none() {
+                others = others.saturating_sub(1);
+            }
+            if pairing.required && others > 0 {
+                let number = others.to_string();
+                let others = trf(
+                    "Older iPad apps share one key. iPads that will ask for the code once more: {number}",
+                    &[("number", &number)],
+                );
+                text = join(&[&text, &others]);
+            }
+        }
+        (title, text)
+    }
+
+    fn remove_ipad(&mut self, device: &NewPairing) {
+        let shared = &self.control.shared;
+        shared.pairing.lock().seen(device);
+        let slot = device.slot.as_ref();
+        let removed = match slot {
+            Some(slot) => crate::transport::v3::remove(shared, Some(slot)),
+            None => crate::transport::v3::remove_older(shared),
+        };
+        if let Err(error) = removed {
+            self.pairing_failed("Could not remove an iPad", &error);
+        }
+        self.save_new_token();
+    }
+
+    fn start_pairing_over(&mut self) {
+        if let Err(error) = crate::transport::v3::start_over(&self.control.shared) {
+            self.pairing_failed("Could not start the pairings over", &error);
+        }
+        self.save_new_token();
+    }
+
+    /// The token iPads have from before v3 may be another one now.
+    fn save_new_token(&self) {
+        let unsaved = self.control.shared.pairing.lock().take_unsaved();
+        if unsaved {
+            self.persist_settings();
+        }
+    }
+
+    fn pairing_failed(&mut self, what: &str, error: &dyn std::fmt::Display) {
         tracing::warn!(%error, "{what}");
         self.pairing_error = Some(tr("That didn't work. Try again.").to_owned());
     }
@@ -1615,6 +1685,7 @@ impl eframe::App for AnalyzerApp {
             self.record_tray_icon_use();
         }
         self.fix_exits();
+        self.save_new_token();
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
@@ -1739,6 +1810,7 @@ impl eframe::App for AnalyzerApp {
             update_toast::show(ctx, &version);
         }
         self.flush_settings_if_due();
+        self.save_new_token();
 
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.

@@ -11,6 +11,7 @@ final class TroubleTests: XCTestCase {
         .pcEndedSessionOnError, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.reconnecting), .pcUpdating(.manual),
         .pcUpdating(.notBack), .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")),
         .pcNotStreaming(.failed("encoder")), .pcGraphicsCard(.screen), .pcGraphicsCard(.secondScreen),
+        .pcNotStreaming(.failed("locked")), .notRecognized, .notPaired, .mayBeOlder, .pcWentBack, .pairingsUnreadable,
     ]
 
     func testEveryProblemSaysWhatHappenedAndWhatToDoInPlainWords() {
@@ -41,6 +42,7 @@ final class TroubleTests: XCTestCase {
             .noReply(usb: false), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .lost(.pcStoppedResponding), .reconnectFailed,
             .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.manual), .pcUpdating(.notBack),
             .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")), .pcGraphicsCard(.screen),
+            .pcNotStreaming(.failed("locked")), .notRecognized, .pcWentBack,
         ]
         for problem in Self.problems {
             let trouble = Trouble(problem, pc: studio)
@@ -54,11 +56,17 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(Trouble(VersionMismatch.pcOlder, pc: studio).pc, studio)
         XCTAssertNil(Trouble(VersionMismatch.iPadOlder, pc: studio).pc, "this one is about the iPad")
         XCTAssertNil(Trouble(.lost(.cableUnplugged), pc: studio).pc, "and this one about the cable")
+        // The one on the cable isn't the PC this iPad was looking for.
+        let new = Trouble(.newPC("Den\u{202E}"), pc: studio)
+        XCTAssertEqual(new.shownTitle, "Pair with Den?")
+        XCTAssertFalse(new.title.english.contains("Den"))
+        XCTAssertEqual(Trouble(.newPC("")).shownTitle, "Pair with this PC?")
     }
 
     /// Try again could only answer the cable, which the person turned off.
     func testACableThatIsTurnedOffIsTurnedOnAgainAndNotTriedAgain() {
         XCTAssertEqual(Trouble(.lost(.usbTurnedOff)).action, .useCable)
+        XCTAssertFalse(Trouble(.lost(.usbTurnedOff)).offersCable, "once is enough")
         XCTAssertEqual(Trouble(.lost(.cableUnplugged)).action, .retry, "this one is only out")
     }
 
@@ -102,6 +110,24 @@ final class TroubleTests: XCTestCase {
         }
         XCTAssertEqual(Trouble(.iPadOlder).action, .updateThisApp)
         XCTAssertEqual(Trouble(VersionMismatch.pcOlder).action, .retry)
+    }
+
+    /// Trying again comes first; what gives the private connection up is never
+    /// the big button, and says what it means.
+    func testGivingUpThePrivateConnectionIsNeverTheFirstButton() {
+        let gives: [Trouble.Action] = [.connectOpenly, .forgetPC, .forgetAll]
+        for problem in Self.problems {
+            let trouble = Trouble(problem)
+            XCTAssertFalse(trouble.action.map(gives.contains) ?? false, "\(problem)")
+            if let otherwise = trouble.otherwise { XCTAssertEqual(trouble.action, .retry, "\(problem): \(otherwise)") }
+        }
+        for (problem, otherwise) in [(ConnectionProblem.mayBeOlder, Trouble.Action.connectOpenly), (.pcWentBack, .forgetPC)] {
+            XCTAssertEqual(Trouble(problem).otherwise, otherwise)
+            XCTAssertTrue(Trouble(problem).detail.english.contains("Others on your network could look on")
+                || Trouble(problem).detail.english.contains("others on your network could look on"), "\(problem)")
+        }
+        XCTAssertEqual(Trouble(.pairingsUnreadable).otherwise, .forgetAll)
+        XCTAssertEqual(Trouble(.notPaired).action, .pairAgain)
     }
 
     /// What this iPad found out about a silent PC changes the advice.

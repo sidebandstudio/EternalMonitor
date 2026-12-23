@@ -10,6 +10,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui,
 };
 use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_SCREEN_CONTROLS};
+use eternal_wire::v3::Zeroizing;
 use qrcode::QrCode;
 use tracing::warn;
 
@@ -26,10 +27,9 @@ use super::{
     ScreenMode, StatsSnapshot, StreamState,
 };
 use crate::arrangement::Failed;
-use crate::control::VddStatus;
+use crate::control::{SharedControl, VddStatus};
 use crate::fix::Problem;
 use crate::i18n::{self, tr, trf};
-use crate::pairing::Pairing;
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
@@ -79,7 +79,7 @@ pub(super) struct Home {
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
-    qr: Option<(String, QrCode)>,
+    qr: Option<(Zeroizing<String>, QrCode)>,
     room: Option<Room>,
 }
 
@@ -269,12 +269,22 @@ impl Home {
 }
 
 /// What the QR code says: this PC's address and, while pairing is on, a key
-/// that runs out.
-fn link(address: &str, pairing: &mut Pairing) -> Result<String, getrandom::Error> {
-    let mut link = format!("eternaldisplay://{address}");
-    if pairing.required {
+/// that runs out. With v3 on, what a v3 iPad pairs with too.
+fn link(address: &str, shared: &SharedControl) -> Result<Zeroizing<String>, getrandom::Error> {
+    let key = {
+        let mut pairing = shared.pairing.lock();
+        let required = pairing.required;
+        required
+            .then(|| pairing.qr_key(Instant::now()))
+            .transpose()?
+    };
+    if let Some(link) = crate::transport::v3::qr_link(shared, address, key) {
+        return Ok(link);
+    }
+    let mut link = Zeroizing::new(format!("eternaldisplay://{address}"));
+    if let Some(key) = key {
         link.push_str("?t=");
-        link.push_str(&crate::pairing::token_hex(&pairing.qr_key(Instant::now())?));
+        link.push_str(&crate::pairing::token_hex(&key));
     }
     Ok(link)
 }
@@ -586,9 +596,12 @@ impl AnalyzerApp {
         };
         let connected = client.info.as_ref();
         let ipad = match (stage, connected, &expected) {
-            (Stage::Pairing(name), ..) => name.clone(),
+            (Stage::Pairing(name), ..) if !name.is_empty() => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
+            (Stage::Pairing(_), ..) => platform
+                .says(tr("Your iPad"), tr("Your device"))
+                .to_string(),
             _ if blocked.is_some() || disconnected => platform
                 .says(tr("Your iPad"), tr("Your device"))
                 .to_string(),
@@ -707,7 +720,7 @@ impl AnalyzerApp {
         } else {
             snap.listen_addr.clone()
         };
-        let url = match link(&address, &mut self.control.shared.pairing.lock()) {
+        let url = match link(&address, &self.control.shared) {
             Ok(url) => url,
             Err(error) => {
                 warn!(%error, "No key for the QR code");
@@ -900,36 +913,58 @@ impl AnalyzerApp {
     // ── Connecting ──────────────────────────────────────────────────────────
 
     fn pairing(&mut self, ui: &mut Ui, device: &str, cable_works: bool) {
-        let (code, paused) = {
-            let pairing = self.control.shared.pairing.lock();
+        let (code, paused, open, private) = {
+            let now = Instant::now();
+            let mut pairing = self.control.shared.pairing.lock();
+            let paused = pairing.code_pairing_paused(now);
+            if paused.is_none() && widgets::in_front(ui) {
+                pairing.code_is_shown(now);
+            }
             (
                 format!("{:06}", pairing.code()),
-                pairing.code_pairing_paused(Instant::now()),
+                paused,
+                pairing.code_counts(now),
+                pairing.is_private(),
             )
         };
-        let (mut resume, mut not_mine) = (false, false);
+        let type_it = match device {
+            "" => self
+                .platform
+                .says(
+                    tr("Type this code on your iPad"),
+                    tr("Type this code on your device"),
+                )
+                .to_owned(),
+            name => about(
+                name,
+                |device| trf("Type this code on {device}", device),
+                tr("Type this code on your iPad"),
+            ),
+        };
+        let (mut resume, mut not_mine, mut show) = (false, false, false);
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
             if let Some(left) = paused {
                 widgets::wrapped(ui, tr("Too many wrong codes"), title);
                 ui.add_space(6.0);
-                widgets::wrapped(ui, &code_pairing_paused_text(left, cable_works), muted);
+                let mut text = code_pairing_paused_text(left, cable_works);
+                if private {
+                    let who = tr("They came from a device on your Wi-Fi. None of them let it in.");
+                    text = i18n::join(&[who, &text]);
+                }
+                widgets::wrapped(ui, &text, muted);
                 ui.add_space(14.0);
                 resume = widgets::button(ui, Tone::Primary, None, tr("Show a new code")).clicked();
             } else {
-                widgets::wrapped(
-                    ui,
-                    &about(
-                        device,
-                        |device| trf("Type this code on {device}", device),
-                        tr("Type this code on your iPad"),
-                    ),
-                    title,
-                );
+                widgets::wrapped(ui, &type_it, title);
                 ui.add_space(10.0);
-                let shown = format!("{} {}", &code[..3], &code[3..]);
-                let text = mono(&shown, 44.0).color(ACCENT).extra_letter_spacing(5.0);
-                ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+                if open {
+                    let shown = format!("{} {}", &code[..3], &code[3..]);
+                    let text = mono(&shown, 44.0).color(ACCENT).extra_letter_spacing(5.0);
+                    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+                } else {
+                    show = widgets::button(ui, Tone::Primary, None, tr("Show the code")).clicked();
+                }
                 ui.add_space(8.0);
                 widgets::wrapped(
                     ui,
@@ -947,6 +982,10 @@ impl AnalyzerApp {
                 widgets::wrapped(ui, tr("There is no new code yet. Try again."), warning);
             }
         });
+        if show {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.code_is_shown(Instant::now());
+        }
         if resume {
             self.home.code_failed = !self.resume_code_pairing();
         }
@@ -1834,14 +1873,15 @@ mod tests {
     #[test]
     fn the_qr_code_never_carries_the_lasting_key() {
         let lasting = [0x22; 16];
-        let mut pairing = Pairing::new(true, lasting).unwrap();
-        let shown = link("192.0.2.10:9876", &mut pairing).unwrap();
+        let shared = SharedControl::new(0, 1_000_000);
+        shared.pairing.lock().configure(true, lasting);
+        let shown = link("192.0.2.10:9876", &shared).unwrap();
         let key = shown.strip_prefix("eternaldisplay://192.0.2.10:9876?t=");
-        assert_eq!(key.map(str::len), Some(32), "{shown}");
+        assert_eq!(key.map(str::len), Some(32), "{shown:?}");
         assert!(!shown.contains(&crate::pairing::token_hex(&lasting)));
-        pairing.required = false;
+        shared.pairing.lock().required = false;
         assert_eq!(
-            link("192.0.2.10:9876", &mut pairing).unwrap(),
+            *link("192.0.2.10:9876", &shared).unwrap(),
             "eternaldisplay://192.0.2.10:9876"
         );
     }

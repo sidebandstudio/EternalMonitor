@@ -33,6 +33,7 @@ pub mod gui;
 pub mod handoff;
 pub mod i18n;
 pub mod input;
+pub mod ipads;
 #[cfg(target_os = "macos")]
 pub mod local_network;
 pub mod local_time;

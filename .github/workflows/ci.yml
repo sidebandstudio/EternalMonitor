@@ -25,9 +25,9 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --check -p eternal-wire
+        run: cargo fmt --check -p eternal-wire -p eternal-credstore
       - name: Test pure crates
-        run: cargo test -p eternal-wire --locked
+        run: cargo test -p eternal-wire -p eternal-credstore --locked
 
   rust-windows:
     name: Rust (windows, full host)
@@ -119,6 +119,12 @@ jobs:
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Test the iPad's transport v3 core against the Rust reference
+        # Golden transcripts, the state machine, fuzz-like parser tests and a
+        # live loopback run against the Rust host table.
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+        run: scripts/v3_swift_interop.sh
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan

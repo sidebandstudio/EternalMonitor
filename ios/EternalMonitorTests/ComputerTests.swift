@@ -92,6 +92,10 @@ final class ComputerTests: XCTestCase {
         XCTAssertNil(host(["platform": "linux"]).kind)
         XCTAssertNil(host([:]).kind)
         XCTAssertNil(host(["platform": "windows"]).givenName)
+        // What it can do, whatever its version.
+        XCTAssertEqual(named.seals, false)
+        XCTAssertEqual(host(["version": "0.4.0", "proto": "3"]).seals, true)
+        XCTAssertNil(host(["version": "0.4.0"]).seals)
     }
 
     func testTheSearchRemembersWhatItHears() {

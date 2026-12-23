@@ -25,6 +25,8 @@ use crate::firewall;
 use crate::i18n::{tr, trf};
 use crate::network::ListenOn;
 use crate::relaunch::Reason;
+use crate::transport::session::Connections;
+use crate::transport::v3::NoList;
 use crate::updates::{self, OlderSide};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::DeviceState;
@@ -248,6 +250,7 @@ pub(super) fn action_label(action: Action) -> Option<&'static str> {
         Action::Network => "Open network settings",
         Action::Permission(_) => "Open System Settings",
         Action::Reopen => "Reopen EternalMonitor",
+        Action::StartOver => "Start over",
     })
 }
 
@@ -269,6 +272,8 @@ pub(super) enum Action {
     Reopen,
     /// macOS' page for this permission.
     Permission(Permission),
+    /// Begin the list of paired devices again.
+    StartOver,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -623,7 +628,11 @@ fn in_the_way(
                 usb_cable_notice(cables.reachable, cables.devices, installed, false)?,
             )
         },
-        Action::None | Action::Installer | Action::Reopen | Action::Permission(_) => return None,
+        Action::None
+        | Action::Installer
+        | Action::Reopen
+        | Action::Permission(_)
+        | Action::StartOver => return None,
     })
 }
 
@@ -688,6 +697,40 @@ fn mac_in_the_way(
     permission.map(|permission| permission.in_the_way(sent))
 }
 
+/// Without the list of paired devices only older apps connect, if those may.
+fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
+    let (title, body) = no_list_text(platform, why);
+    InTheWay {
+        status: tr("Nothing can connect"),
+        title: title.into(),
+        body: body.into(),
+        action: match why {
+            NoList::Unreadable => Action::StartOver,
+            NoList::Unsigned => Action::None,
+        },
+        still_connects: older,
+    }
+}
+
+pub(super) fn no_list_text(platform: Platform, why: NoList) -> (&'static str, &'static str) {
+    match why {
+        NoList::Unreadable => (
+            platform.says(
+                tr("This PC can't read its list of iPads"),
+                tr("This Mac can't read its list of devices"),
+            ),
+            platform.says(
+                tr("Start over, then pair each iPad again. Your settings stay as they are."),
+                tr("Start over, then pair each device again. Your settings stay as they are."),
+            ),
+        ),
+        NoList::Unsigned => (
+            tr("This copy can't make a private connection"),
+            tr("This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead."),
+        ),
+    }
+}
+
 fn summary(rows: &[Row]) -> String {
     let mut text = String::from("Connection check");
     for row in rows {
@@ -711,6 +754,13 @@ impl AnalyzerApp {
             return None;
         }
         let stream = StreamState::of(snap, client);
+        let shared = &self.control.shared;
+        if !matches!(stream, StreamState::Off | StreamState::WaitingForPort) {
+            if let Some(Err(why)) = crate::transport::v3::paired(shared) {
+                let older = shared.session.lock().connections() == Connections::Both;
+                return Some(no_list(self.platform, why, older));
+            }
+        }
         let held = crate::startup::port::held();
         let way = match self.platform {
             Platform::Windows => in_the_way(
@@ -793,6 +843,11 @@ impl AnalyzerApp {
                 if button(ui, tr("Open System Settings")) {
                     self.sent_for_screen_recording |= permission == Permission::ScreenRecording;
                     permission.open_settings();
+                }
+            }
+            Action::StartOver => {
+                if button(ui, tr("Start over")) {
+                    self.start_pairing_over();
                 }
             }
             Action::Reopen => {

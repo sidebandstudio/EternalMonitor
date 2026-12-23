@@ -35,7 +35,7 @@ pub fn announce(shared: SharedControl, port: u16) -> Announced {
         .name("local-network".into())
         .spawn(move || {
             let computer = shared.computer.clone();
-            let start = || Announcement::start(port, &computer.shown());
+            let start = || Announcement::start(port, &computer.shown(), computer.proto());
             let mut names_seen = 0;
             once_allowed(
                 shared.this_mac,
@@ -52,7 +52,7 @@ pub fn announce(shared: SharedControl, port: u16) -> Announced {
                 let pause = if missing { LOOKS } else { LOOKS_AGAIN };
                 if computer.wait_for_change(&mut names_seen, pause) {
                     if let Some(service) = slot.lock().as_ref() {
-                        service.rename(&computer.shown());
+                        service.rename(&computer.shown(), computer.proto());
                     }
                 }
             }

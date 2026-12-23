@@ -70,14 +70,6 @@ fn translated(message: &str) -> String {
     trf(&key, &[("version", version)])
 }
 
-/// Room for these buttons side by side in a banner.
-fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
-    let widths = labels
-        .iter()
-        .map(|label| widgets::button_width(ui, None, label) + 8.0);
-    widths.sum()
-}
-
 fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static str, String) {
     let (button, detail) = if !managed {
         (
@@ -210,7 +202,7 @@ impl AnalyzerApp {
                     self.updates.note_for(version).as_deref(),
                 );
                 let title = available_title(version);
-                let width = buttons_width(ui, &[tr("Later"), button]);
+                let width = widgets::buttons_width(ui, &[tr("Later"), button]);
                 widgets::banner(
                     ui,
                     ACCENT,
@@ -230,7 +222,7 @@ impl AnalyzerApp {
             }
             Notice::Queued(_) => {
                 let (cancel, stop) = (tr("Cancel"), tr("Stop and update"));
-                let width = buttons_width(ui, &[cancel, stop]);
+                let width = widgets::buttons_width(ui, &[cancel, stop]);
                 widgets::banner(
                     ui,
                     ACCENT,
@@ -296,7 +288,7 @@ impl AnalyzerApp {
                     body = join(&[&body, tr("Checking for the latest version…")]);
                 }
                 let website = tr("Download from the website");
-                let width = buttons_width(ui, &[tr("Later"), tr("Try again"), website]);
+                let width = widgets::buttons_width(ui, &[tr("Later"), tr("Try again"), website]);
                 widgets::banner(
                     ui,
                     WARNING,
@@ -326,7 +318,7 @@ impl AnalyzerApp {
             }
             Notice::Incomplete(message) => {
                 let website = tr("Download from the website");
-                let width = buttons_width(ui, &[website, tr("OK")]);
+                let width = widgets::buttons_width(ui, &[website, tr("OK")]);
                 widgets::banner(
                     ui,
                     WARNING,
@@ -568,7 +560,7 @@ impl AnalyzerApp {
                     tr("Check for updates")
                 };
                 let website = tr("Download from the website");
-                let width = buttons_width(ui, &[website, label]);
+                let width = widgets::buttons_width(ui, &[website, label]);
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
                     widgets::link(ui, website, WEBSITE_DOWNLOAD);
                     update = widgets::button(ui, Tone::Primary, None, label).clicked();

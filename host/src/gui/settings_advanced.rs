@@ -666,11 +666,21 @@ impl AnalyzerApp {
                 )
                 .to_string(),
         };
-        let (mut rotate, mut resume) = (false, false);
+        let (mut rotate, mut resume, mut show) = (false, false, false);
+        let open = {
+            let now = Instant::now();
+            let mut pairing = self.control.shared.pairing.lock();
+            if required && paused.is_none() && widgets::in_front(ui) {
+                pairing.code_is_shown(now);
+            }
+            pairing.code_counts(now)
+        };
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
             if required && paused.is_some() {
                 resume =
                     widgets::button(ui, Tone::Secondary, None, tr("Show a new code")).clicked();
+            } else if required && !open {
+                show = widgets::button(ui, Tone::Secondary, None, tr("Show the code")).clicked();
             } else if required {
                 rotate = widgets::icon_button(ui, Icon::Refresh, tr("New code")).clicked();
                 ui.label(mono(format!("{} {}", &code[..3], &code[3..]), 16.0));
@@ -681,6 +691,10 @@ impl AnalyzerApp {
         }
         if resume {
             self.resume_code_pairing();
+        }
+        if show {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.code_is_shown(Instant::now());
         }
         widgets::rule(ui);
 
