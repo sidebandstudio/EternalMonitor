@@ -160,6 +160,7 @@ impl AnalyzerApp {
         if let Some(error) = &self.pairing_error {
             widgets::row_note(ui, error, DANGER);
         }
+        self.camera_row(ui);
     }
 
     /// Without older apps every device needs one, whatever this says.
@@ -286,7 +287,6 @@ impl AnalyzerApp {
             crate::transport::v3::take_older(&self.control.shared, take);
             self.save_new_token();
         }
-        self.camera_row(ui);
     }
 
     fn help_rows(&mut self, ui: &mut Ui) {
