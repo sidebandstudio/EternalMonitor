@@ -1487,12 +1487,12 @@ async fn act(
     }
     if let Some(report) = actions.report.take() {
         let rtt = Duration::from_micros(u64::from(report.rtt_ms_x10) * 100);
-        let waiting =
-            state
-                .on_the_way
-                .reported(report.stream_epoch, report.highest_seq, rtt, Instant::now());
+        let came = Instant::now();
+        let waiting = state
+            .on_the_way
+            .reported(report.stream_epoch, report.highest_seq, rtt, came);
+        let waiting = state.abr.pictures_wait(waiting, came);
         state.retransmit_ring.on_its_way(rtt, waiting);
-        state.abr.pictures_wait(waiting);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(

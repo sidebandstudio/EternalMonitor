@@ -103,8 +103,12 @@ long pictures wait, with any client. The client sends them on a beat, so the
 host also knows when a report itself was held up. When the wait grows, the
 bitrate goes straight to what arrives, and only keyframes are repaired
 meanwhile, because everything sent again waits in the same queue. A queue
-that stays for three seconds costs one step. If the wait stays the same after
-that, the way itself got longer and counts as the new normal.
+that stays for three seconds costs one step, and no second one before the
+bitrate has gone up again. If pictures wait as long after the step, it is not
+the host's queue: a longer way, a VPN, or other devices that fill the access
+point. Then the host gives the step back and counts that wait as normal, until
+there was none for 30 seconds. A step up that ends in such a queue is tried
+again after 30 seconds, then 60, then 120.
 
 While Wi-Fi rests for a moment, what arrives says nothing about what it
 carries. So after a hiccup of up to three seconds, once pictures are in time

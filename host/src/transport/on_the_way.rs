@@ -279,7 +279,7 @@ mod tests {
             let arrived = (sent.as_millis() as u32 - 3) / 16;
             let waits = way.reported(1, arrived, MS * 3, start + came);
             assert!(waits < MS * 80, "{beat}: {waits:?}");
-            abr.pictures_wait(waits);
+            abr.pictures_wait(waits, start + came);
             let report = ReceiverReport {
                 stream_epoch: 1,
                 highest_seq: arrived,

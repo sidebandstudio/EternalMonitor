@@ -21,9 +21,10 @@ const UP_COOLDOWN: Duration = Duration::from_secs(15);
 /// stutter and an IDR. On a link just below the next rung, a step up is
 /// undone by a step down within seconds, so a probe that fails reopens the
 /// encoder twice. A probe undone within [`PROBE_HOLDS`] doubles the wait,
-/// up to [`REOPEN_UP_COOLDOWN_MAX`]; one that holds that long resets it.
+/// up to [`UP_COOLDOWN_MAX`]; one that holds that long resets it. With any
+/// encoder a probe that ends in a queue that stays (see [`WAITS`]) does so.
 const REOPEN_UP_COOLDOWN: Duration = Duration::from_secs(30);
-const REOPEN_UP_COOLDOWN_MAX: Duration = Duration::from_secs(120);
+const UP_COOLDOWN_MAX: Duration = Duration::from_secs(120);
 /// A step up held this long, with no step down, worked.
 const PROBE_HOLDS: Duration = Duration::from_secs(30);
 /// This long continuously clean before stepping up.
@@ -51,8 +52,8 @@ const WAITS_LONGER: f64 = 0.05;
 /// How much of what arrives the PC sends then, so that the queue empties.
 const EMPTIES_AT: f64 = 0.85;
 /// Pictures that wait at least this long in every report for `WAITS_ON` are a
-/// queue that stays: one step down empties it. On an iPad's Wi-Fi in order,
-/// 95 of 100 reports say 16 ms or less.
+/// queue that stays (see [`Tried`]). On an iPad's Wi-Fi in order, 95 of 100
+/// reports say 16 ms or less.
 pub(super) const WAITS: Duration = Duration::from_millis(50);
 const WAITS_ON: Duration = Duration::from_secs(3);
 /// While the PC sends less than this share of the bitrate, a desktop where
@@ -151,6 +152,29 @@ struct Trouble {
     from_bps: u32,
 }
 
+/// Pictures wait in every report.
+#[derive(Debug, Clone, Copy)]
+struct Queue {
+    since: Instant,
+    /// The shortest and the longest wait since then.
+    shortest: Duration,
+    longest: Duration,
+}
+
+/// The one step down for a [`Queue`] that stays. If the PC sent a little more
+/// than the network carries, it empties within seconds and doesn't come back
+/// before the next step up. If pictures wait as before instead, the queue is
+/// not this stream's: the way itself takes that long, by turns, or another
+/// device fills the access point. Then the step is given back, and only what
+/// they wait beyond that counts.
+#[derive(Debug, Clone, Copy)]
+struct Tried {
+    /// The shortest wait before it.
+    shortest: Duration,
+    from_bps: u32,
+    failed_probes: u32,
+}
+
 /// A report interval at whose end pictures waited long.
 #[derive(Debug, Clone, Copy)]
 struct Late {
@@ -185,8 +209,9 @@ pub struct AbrController {
     /// The encoder takes a new bitrate only by reopening (see
     /// [`Self::encoder_reopens`]).
     encoder_reopens: bool,
-    /// The wait before a step up while it does.
-    reopen_up_cooldown: Duration,
+    /// How many probes in a row failed: each doubles the wait before the next
+    /// (see [`REOPEN_UP_COOLDOWN`]).
+    failed_probes: u32,
     /// The latest step up is a probe a step down undoes: no session on
     /// another link started since.
     probe_pending: bool,
@@ -197,8 +222,12 @@ pub struct AbrController {
     /// How long pictures wait on their way (see [`super::on_the_way`]).
     waiting: Duration,
     late: Option<Late>,
-    /// Since when pictures wait long at this bitrate.
-    waits_since: Option<Instant>,
+    queue: Option<Queue>,
+    tried: Option<Tried>,
+    /// How long pictures wait whatever the PC sends (see [`Tried`]).
+    not_ours: Duration,
+    /// When they last waited [`WAITS`] or longer.
+    waited_at: Option<Instant>,
     trouble: Option<Trouble>,
     /// When the bitrate last went back at once.
     went_back: Option<Instant>,
@@ -228,13 +257,16 @@ impl AbrController {
             prev_tunnel_drops: None,
             tunnel_drop_history: 0,
             encoder_reopens: false,
-            reopen_up_cooldown: REOPEN_UP_COOLDOWN,
+            failed_probes: 0,
             probe_pending: false,
             session_usb: None,
             datagram_bytes: 0,
             waiting: Duration::ZERO,
             late: None,
-            waits_since: None,
+            queue: None,
+            tried: None,
+            not_ours: Duration::ZERO,
+            waited_at: None,
             trouble: None,
             went_back: None,
         }
@@ -260,9 +292,50 @@ impl AbrController {
     }
 
     /// How long pictures wait on their way over Wi-Fi, by the report that
-    /// [`Self::on_report`] takes next.
-    pub(super) fn pictures_wait(&mut self, waiting: Duration) {
-        self.waiting = waiting;
+    /// [`Self::on_report`] takes next at `now`. Returns how much of it is
+    /// this stream's own.
+    pub(super) fn pictures_wait(&mut self, waiting: Duration, now: Instant) -> Duration {
+        if waiting >= WAITS {
+            self.waited_at = Some(now);
+        } else if self
+            .waited_at
+            .is_none_or(|when| now.duration_since(when) >= PROBE_HOLDS)
+        {
+            self.not_ours = Duration::ZERO;
+        }
+        self.waiting = waiting.saturating_sub(self.not_ours);
+        self.waiting
+    }
+
+    /// Whether to take the one step down for a queue that stays, or the
+    /// bitrate from before it, if it changed nothing.
+    fn queue_stays(&mut self, now: Instant) -> (bool, Option<u32>) {
+        let waiting = self.waiting;
+        let queue = self.queue.get_or_insert(Queue {
+            since: now,
+            shortest: waiting,
+            longest: waiting,
+        });
+        queue.shortest = queue.shortest.min(waiting);
+        queue.longest = queue.longest.max(waiting);
+        if now.duration_since(queue.since) < WAITS_ON {
+            return (false, None);
+        }
+        let Some(tried) = &mut self.tried else {
+            return (true, None);
+        };
+        let queue = *queue;
+        self.queue = None;
+        if queue.shortest + WAITS <= tried.shortest {
+            // It empties.
+            tried.shortest = queue.shortest;
+            return (false, None);
+        }
+        self.not_ours += queue.longest;
+        self.failed_probes = tried.failed_probes;
+        let back = clamp_to_ladder(tried.from_bps, self.ceiling_bps);
+        self.tried = None;
+        (false, Some(back))
     }
 
     /// The bitrate that fits through a network where pictures wait longer
@@ -333,26 +406,29 @@ impl AbrController {
 
     /// The wait after a change before a step up.
     fn up_cooldown(&self) -> Duration {
-        if self.encoder_reopens {
-            self.reopen_up_cooldown
+        let shortest = if self.encoder_reopens {
+            REOPEN_UP_COOLDOWN
         } else {
             UP_COOLDOWN
-        }
+        };
+        (shortest * 2u32.pow(self.failed_probes)).min(UP_COOLDOWN_MAX)
     }
 
-    /// A step down at `now`. One soon after a step up undoes that probe:
-    /// the next probe waits twice as long, while the encoder reopens.
-    fn note_down(&mut self, now: Instant) {
+    /// A step down at `now`, for a queue that `stays` or another reason. One
+    /// soon after a step up undoes that probe: the next waits twice as long,
+    /// if the encoder reopens or the queue stays.
+    fn note_down(&mut self, now: Instant, stays: bool) {
         let undoes_probe = self.probe_pending
             && matches!(
                 self.last_change,
                 Some((when, false)) if now.duration_since(when) < PROBE_HOLDS
             );
-        if undoes_probe && self.encoder_reopens {
-            self.reopen_up_cooldown = (self.reopen_up_cooldown * 2).min(REOPEN_UP_COOLDOWN_MAX);
+        if undoes_probe && (self.encoder_reopens || stays) {
+            self.failed_probes = (self.failed_probes + 1).min(3);
         }
         self.last_change = Some((now, true));
-        self.waits_since = None;
+        self.queue = None;
+        self.tried = None;
     }
 
     /// A step up that has held for [`PROBE_HOLDS`] worked: the next waits
@@ -362,7 +438,7 @@ impl AbrController {
             self.last_change,
             Some((when, false)) if now.duration_since(when) >= PROBE_HOLDS
         ) {
-            self.reopen_up_cooldown = REOPEN_UP_COOLDOWN;
+            self.failed_probes = 0;
         }
     }
 
@@ -549,11 +625,8 @@ impl AbrController {
             self.note_trouble(now);
         }
         if stale || !wifi || self.waiting < WAITS {
-            self.waits_since = None;
+            self.queue = None;
         }
-        let waits_on = wifi
-            && self.waiting >= WAITS
-            && now.duration_since(*self.waits_since.get_or_insert(now)) >= WAITS_ON;
 
         // ---- Straight to what fits, without a cooldown ----
         let fits = if wifi && !stale && prev.is_some() {
@@ -577,7 +650,28 @@ impl AbrController {
             );
             self.clean_since = None;
             self.current_bps = target;
-            self.note_down(now);
+            self.note_down(now, false);
+            return AbrDecision {
+                target_bps: target,
+                changed: true,
+            };
+        }
+
+        let (stays, back) = if wifi && self.waiting >= WAITS {
+            self.queue_stays(now)
+        } else {
+            (false, None)
+        };
+        if let Some(target) = back.filter(|&back| back > self.current_bps) {
+            info!(
+                from = self.current_bps,
+                to = target,
+                not_ours_ms = self.not_ours.as_millis() as u64,
+                "ABR stepping bitrate back up: pictures wait as before"
+            );
+            self.current_bps = target;
+            self.last_change = Some((now, false));
+            self.probe_pending = false;
             return AbrDecision {
                 target_bps: target,
                 changed: true,
@@ -592,7 +686,7 @@ impl AbrController {
             || congested_queue
             || jitter_high
             || blackout
-            || waits_on
+            || stays
         {
             1
         } else {
@@ -606,6 +700,13 @@ impl AbrController {
             );
             if !in_cooldown {
                 let target = step(self.current_bps, -(down_rungs), self.ceiling_bps);
+                // At the lowest bitrate too: if the network carried less than
+                // that, pictures would wait longer and longer.
+                let tried = self.queue.filter(|_| stays).map(|queue| Tried {
+                    shortest: queue.shortest,
+                    from_bps: self.current_bps,
+                    failed_probes: self.failed_probes,
+                });
                 if target != self.current_bps {
                     info!(
                         from = self.current_bps,
@@ -620,11 +721,16 @@ impl AbrController {
                         "ABR stepping bitrate down"
                     );
                     self.current_bps = target;
-                    self.note_down(now);
+                    self.note_down(now, stays);
+                    self.tried = tried;
                     return AbrDecision {
                         target_bps: target,
                         changed: true,
                     };
+                }
+                if stays {
+                    self.queue = None;
+                    self.tried = tried;
                 }
             }
             return unchanged;
@@ -666,6 +772,7 @@ impl AbrController {
                     );
                     self.current_bps = target;
                     self.last_change = Some((now, false));
+                    self.tried = None;
                     self.probe_pending = true;
                     self.clean_since = Some(now);
                     if back.is_some() {
@@ -704,7 +811,10 @@ impl AbrController {
         self.no_progress_since = None;
         self.waiting = Duration::ZERO;
         self.late = None;
-        self.waits_since = None;
+        self.queue = None;
+        self.tried = None;
+        self.not_ours = Duration::ZERO;
+        self.waited_at = None;
         self.trouble = None;
         self.went_back = None;
         self.clean_since = None;
@@ -712,7 +822,7 @@ impl AbrController {
         self.tunnel_drop_history = 0;
         let usb = tunnel_drops.is_some();
         if self.session_usb.replace(usb).is_some_and(|was| was != usb) {
-            self.reopen_up_cooldown = REOPEN_UP_COOLDOWN;
+            self.failed_probes = 0;
             self.probe_pending = false;
         }
     }
@@ -748,7 +858,7 @@ impl AbrController {
             "ABR stepping bitrate down"
         );
         self.current_bps = target;
-        self.note_down(now);
+        self.note_down(now, false);
         AbrDecision {
             target_bps: target,
             changed: true,
@@ -2233,8 +2343,9 @@ mod tests {
                     highest_seq: half,
                     ..report((arrived / DATAGRAM) as u32, (lost / DATAGRAM) as u32, 0)
                 };
-                abr.pictures_wait(waits);
-                abr.on_report(&report, None, SENT, t0 + Duration::from_millis(500) * half);
+                let now = t0 + Duration::from_millis(500) * half;
+                abr.pictures_wait(waits, now);
+                abr.on_report(&report, None, SENT, now);
                 abr.current_bps()
             })
             .collect()
@@ -2356,13 +2467,10 @@ mod tests {
         abr.datagrams_of(1200);
         let (t0, mut lost) = (Instant::now(), 0);
         for half in 1..=80 {
-            if half == 4 {
-                abr.pictures_wait(Duration::from_millis(120));
-            } else {
-                abr.pictures_wait(Duration::ZERO);
-            }
-            lost += if half == 40 { 100 } else { 0 };
             let at = t0 + Duration::from_millis(500) * half;
+            let waits = if half == 4 { 120 } else { 0 };
+            abr.pictures_wait(Duration::from_millis(waits), at);
+            lost += if half == 40 { 100 } else { 0 };
             abr.on_report(&report(half * 700, lost, 0), None, SENT, at);
             let usual = match half {
                 ..40 => 15_000_000,
@@ -2383,8 +2491,8 @@ mod tests {
                 for _ in 0..700 {
                     abr.note_udp_fragment_sent(0, half, 0, 0, 1, Duration::ZERO);
                 }
-                abr.pictures_wait(Duration::from_millis(waits));
                 let now = t0 + Duration::from_millis(500) * half;
+                abr.pictures_wait(Duration::from_millis(waits), now);
                 abr.on_report(&report(n * 300, 0, 0), None, SENT, now);
             }
             abr.current_bps()
@@ -2412,8 +2520,8 @@ mod tests {
             // It empties once less is sent.
             let stays = (4..).contains(&half) && abr.current_bps() == 15_000_000 && half < 20;
             let waits = if half % 2 == 0 { 55 } else { 160 };
-            abr.pictures_wait(Duration::from_millis(if stays { waits } else { 0 }));
             let at = t0 + Duration::from_millis(500) * half;
+            abr.pictures_wait(Duration::from_millis(if stays { waits } else { 0 }), at);
             abr.on_report(&report(half * 700, 0, 0), None, SENT, at);
             rates.push(abr.current_bps());
         }
@@ -2421,6 +2529,106 @@ mod tests {
         assert!(rates[..9].iter().all(|&bps| bps == 15_000_000));
         assert!(rates[9..39].iter().all(|&bps| bps == 12_000_000));
         assert_eq!(rates.last(), Some(&15_000_000), "{rates:?}");
+    }
+
+    /// Pictures wait `waits(half)` ms whatever the PC sends: the bitrate after
+    /// each of so many reports.
+    fn whatever_is_sent(halves: u32, waits: impl Fn(u32) -> u64) -> Vec<u32> {
+        let mut abr = AbrController::new(15_000_000, true);
+        abr.datagrams_of(1200);
+        let t0 = Instant::now();
+        (1..=halves)
+            .map(|half| {
+                let now = t0 + Duration::from_millis(500) * half;
+                for _ in 0..700 {
+                    abr.note_udp_fragment_sent(0, half, 0, 0, 1, Duration::ZERO);
+                }
+                abr.pictures_wait(Duration::from_millis(waits(half)), now);
+                abr.on_report(&report(half * 700, 0, 0), None, SENT, now);
+                abr.current_bps()
+            })
+            .collect()
+    }
+
+    /// Busy Wi-Fi or a VPN: a wait that varies, and that less from the PC
+    /// doesn't shorten.
+    #[test]
+    fn a_queue_of_others_costs_one_step_now_and_then() {
+        let random = |half: u32| u64::from(half.wrapping_mul(0x9E37_79B9) >> 16);
+        // Never two reports in a row with much longer waits: see `fits`.
+        for (shortest, longest, every) in [(60, 120, 1), (40, 90, 3), (45, 60, 1), (1, 120, 4)] {
+            for calm in [false, true] {
+                let rates = whatever_is_sent(1200, |half| match half {
+                    ..20 => 0,
+                    // Calm for 8 of 16 seconds.
+                    half if calm && half % 32 >= 16 => 0,
+                    half => shortest + random(half / every) % (longest - shortest),
+                });
+                let case = format!("{shortest}..{longest} {every} {calm}: {rates:?}");
+                assert!(rates.iter().all(|&bps| bps >= 12_000_000), "{case}");
+                let downs = rates.windows(2).filter(|w| w[1] < w[0]).count();
+                assert!(downs <= 6, "{downs} {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hiccup_in_a_queue_of_others_is_over_as_soon() {
+        // The PC is down at what arrived during the hiccup.
+        let rates = whatever_is_sent(300, |half| match half {
+            ..20 => 0,
+            60 => 400,
+            61 => 900,
+            half => 60 + u64::from(half % 7) * 15,
+        });
+        assert!(rates[60] < 15_000_000, "{rates:?}");
+        assert!(
+            rates[60 + 40..].iter().all(|&bps| bps == 15_000_000),
+            "{rates:?}"
+        );
+    }
+
+    /// Hiccups, each just after a new session started.
+    #[test]
+    fn a_new_session_forgets_a_hiccup() {
+        let after = |new_session: bool| {
+            let mut abr = AbrController::new(15_000_000, true);
+            abr.datagrams_of(1200);
+            let (t0, mut received) = (Instant::now(), 0);
+            for half in 1..=16u32 {
+                let now = t0 + Duration::from_millis(500) * half;
+                for _ in 0..700 {
+                    abr.note_udp_fragment_sent(0, half, 0, 0, 1, Duration::ZERO);
+                }
+                if half == 8 && new_session {
+                    abr.new_session(None);
+                    abr.datagrams_of(1200);
+                }
+                let waits = match half {
+                    6 => 400,
+                    7 => 900,
+                    _ => 0,
+                };
+                received += if waits > 0 { 100 } else { 700 };
+                abr.pictures_wait(Duration::from_millis(waits), now);
+                abr.on_report(&report(received, 0, 0), None, SENT, now);
+            }
+            abr.current_bps()
+        };
+        assert_eq!(after(false), 12_000_000);
+        assert_eq!(after(true), 4_000_000);
+    }
+
+    /// 97 % of what the PC sends: each try of the last step fails.
+    #[test]
+    fn a_step_that_keeps_ending_in_a_queue_is_tried_less_and_less_often() {
+        let rates = on_wifi(1200, |second| if second < 10.0 { 40.0 } else { 14.55 });
+        let ups: Vec<usize> = (1..rates.len())
+            .filter(|&half| rates[half] > rates[half - 1])
+            .collect();
+        let apart: Vec<usize> = ups.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(apart.is_sorted() && ups.len() <= 8, "{ups:?} {apart:?}");
+        assert!(rates[20..].iter().all(|&bps| bps >= 12_000_000));
     }
 
     /// A desktop where little moves: 0.4 of 15 Mbps go out.
@@ -2440,8 +2648,8 @@ mod tests {
                 _ => 0,
             };
             received += if waits > 0 { 3 } else { 20 };
-            abr.pictures_wait(Duration::from_millis(waits));
             let now = t0 + Duration::from_millis(500) * half;
+            abr.pictures_wait(Duration::from_millis(waits), now);
             abr.on_report(&report(received, 0, 0), None, SENT, now);
             assert!(abr.current_bps() >= 12_000_000, "{half}");
         }
