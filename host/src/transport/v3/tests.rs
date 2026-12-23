@@ -2426,19 +2426,20 @@ fn a_store_that_closes_ends_pairing() {
 
 /// Connects `pad` with record 0x21 and returns its session.
 fn connect_shared(shared: &crate::control::SharedControl, pad: &mut Pad, start: Instant) -> u32 {
-    connect_shared_as(shared, pad, start, &TestConfig)
+    connect_shared_as(shared, pad, 0x21, start, &TestConfig)
 }
 
 fn connect_shared_as(
     shared: &crate::control::SharedControl,
     pad: &mut Pad,
+    dev: u8,
     start: Instant,
     config: &impl ConfigSource,
 ) -> u32 {
     let clock = WALL_S * 1_000_000;
     let key = ClientKey {
-        dev_id: id(0x21),
-        k_dev: key(0x21),
+        dev_id: id(dev),
+        k_dev: key(dev),
     };
     let from = PeerId::udp(pad.addr);
     let mut to_host: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
@@ -2455,7 +2456,15 @@ fn connect_shared_as(
     for (_, reply) in tick(shared, config, true, start).replies {
         pad.client.handle_datagram(Duration::ZERO, &reply, clock);
     }
-    pad.live().expect("connected")
+    let limit = Instant::now() + Duration::from_secs(10);
+    while pad.live().is_none() {
+        assert!(Instant::now() < limit, "connected");
+        std::thread::sleep(Duration::from_millis(1));
+        for (_, reply) in on_jobs_done(shared, config, start).unwrap().replies {
+            pad.client.handle_datagram(Duration::ZERO, &reply, clock);
+        }
+    }
+    pad.live().unwrap()
 }
 
 /// The host stops taking older iPads once the only one it knows has moved.
@@ -2482,7 +2491,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     assert_eq!(list(), [row(false)]);
     tick(&shared, &config, false, start);
     assert_eq!(connections(), Connections::Both, "it has yet to move");
-    connect_shared_as(&shared, &mut Pad::new(50_000), start, &config);
+    connect_shared_as(&shared, &mut Pad::new(50_000), 0x21, start, &config);
     assert_eq!(list(), [row(true)]);
     tick(&shared, &config, false, start + EXPIRE_CHECK);
     assert_eq!(connections(), Connections::V3);
@@ -2644,18 +2653,27 @@ struct Connected {
 
 impl Connected {
     async fn with_features(features: u16) -> Self {
-        let world = world(&[(0x21, 2, None, true, 0)]);
+        Self::with_hello(0x21, |hello| hello.feature_caps = features).await
+    }
+
+    async fn with_hello(dev: u8, change: impl FnOnce(&mut HelloPayload)) -> Self {
+        let world = world(&[(0x21, 2, None, true, 0), (0xC1, 3, None, true, 0)]);
         let start = Instant::now();
-        let (writer, snapshot, go, _thread) = panicking_writer(&world, 0);
+        let (writer, snapshot, go, _thread) = panicking_writer(&world, 1);
         let shared = runtime_with(writer, snapshot, start);
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let host = socket.local_addr().unwrap();
         let links = TransportLinks::new(socket, &shared);
         let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let address = client.local_addr().unwrap();
-        let mut pad = Pad::with_features(address.port(), features);
+        let mut pad = Pad::with_hello(address.port(), change);
         pad.addr = address;
-        let session_id = connect_shared(&shared, &mut pad, start);
+        if dev == 0xC1 {
+            // The one beside the screen gets no heartbeat: only the ack
+            // makes its session live.
+            go.send(()).unwrap();
+        }
+        let session_id = connect_shared_as(&shared, &mut pad, dev, start, &TestConfig);
         *shared.target_addr.lock() = PeerId::udp(address);
         Self {
             shared,
@@ -2830,7 +2848,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
         tx: supervisor_tx,
         generation: 1,
     };
-    let mut deferred = DeferredControl::new();
+    let mut waiting = WaitingControl::default();
     // The links leave the fixture: the frame is sent by one task, and the
     // iPad's side of the test runs beside it.
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -2848,7 +2866,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
             &TestConfig,
             &supervisor,
             timer,
-            &mut deferred,
+            &mut waiting,
         )
         .await;
     };
@@ -2860,10 +2878,10 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
     };
     tokio::join!(sending, repaired);
 
-    let Some(LinkEvent::Datagram(from, ping)) = deferred.pop_front() else {
+    let Some(LinkEvent::Datagram(from, ping)) = waiting.client.pop_front() else {
         panic!("the ping waits");
     };
-    assert!(deferred.is_empty());
+    assert!(waiting.client.is_empty() && waiting.next().is_none());
     let answered = on_datagram(&shared, from, &ping, &TestConfig, Instant::now()).unwrap();
     assert_eq!(answered.replies.len(), 1, "a pong");
 }
@@ -3342,4 +3360,151 @@ fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
         assert!(rig.session.only_deck(), "it stays");
     }
     TABLET.set(false);
+}
+
+/// More packets of others than may wait.
+async fn many_others(other: &tokio::net::UdpSocket, host: SocketAddr) {
+    for _ in 0..20 {
+        other.send_to(&[0xFF], host).await.unwrap();
+    }
+}
+
+/// Every connected device's sealed packets pass those of others: of the one
+/// that shows the screen, of one with nothing but buttons, and of the one
+/// beside the screen.
+#[tokio::test]
+async fn a_connected_devices_sealed_packets_go_before_others() {
+    use crate::transport::{tests::next_datagram, WaitingControl};
+    use eternal_wire::v2::control::Ping;
+    let only_deck = FEATURE_DECK | FEATURE_ONLY_DECK;
+    for (dev, role, features) in [
+        (0x21, ROLE_SCREEN, FEATURE_WANTS_INPUT),
+        (0x21, ROLE_SCREEN, only_deck),
+        (0xC1, ROLE_COMPANION, only_deck),
+    ] {
+        let mut link = Connected::with_hello(dev, |hello| {
+            hello.role = role;
+            hello.feature_caps = features;
+        })
+        .await;
+        let _cables = link.links.without_cables();
+        let session = link.shared.session.lock().session_id();
+        assert_eq!(
+            session,
+            (role == ROLE_SCREEN).then_some(link.session_id),
+            "the one beside the screen has its session elsewhere"
+        );
+        let other = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        many_others(&other, link.host).await;
+        let hello = v2_hello();
+        other.send_to(&hello, link.host).await.unwrap();
+        link.send(PacketType::Ping, &ControlMessage::Ping(Ping { t1_us: 42 }))
+            .await;
+
+        let mut waiting = WaitingControl::default();
+        let (from, ping) = next_datagram(&mut link.links, &mut waiting, &link.shared).await;
+        assert_eq!(from.addr, Some(link.pad.addr));
+        let answered = on_datagram(&link.shared, from, &ping, &TestConfig, Instant::now());
+        assert_eq!(answered.unwrap().replies.len(), 1, "a pong");
+        let (_, next) = next_datagram(&mut link.links, &mut waiting, &link.shared).await;
+        assert_eq!(next, hello);
+
+        // Its session from elsewhere is only a hello.
+        let peer = PeerId::udp(link.pad.addr);
+        assert!(crate::transport::is_from_client(&link.shared, peer, &ping));
+        let moved = PeerId::udp(other.local_addr().unwrap());
+        assert!(!crate::transport::is_from_client(
+            &link.shared,
+            moved,
+            &ping
+        ));
+    }
+}
+
+/// What a device says before it has a session passes the packets of others:
+/// its question who the PC is, the handshake, and both ways to pair.
+#[tokio::test]
+async fn a_devices_first_packets_go_before_others() {
+    use crate::transport::{tests::next_datagram, WaitingControl};
+    use eternal_wire::v2::control::Identify;
+    let mut said: Vec<(&str, Vec<u8>)> = Vec::new();
+
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let identify = ControlMessage::Identify(Identify {
+        version: 1,
+        nonce: [1; 16],
+        dev_id: Some(id(0x21)),
+    });
+    said.push(("the question who is there", encode_control(0, 1, &identify)));
+
+    let mut pad = Pad::new(50_000);
+    let clock = Pad::clock(&rig);
+    let known = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let sends = |outputs: Vec<ClientOutput>| {
+        let mut sends = outputs.into_iter().filter_map(|output| match output {
+            ClientOutput::Send(datagram) => Some(datagram),
+            _ => None,
+        });
+        sends.next().expect("a packet to the PC")
+    };
+    let msg1 = sends(pad.client.connect(rig.now, known, clock));
+    let msg2 = rig.receive(pad.addr, &msg1).remove(0).1;
+    let confirm = sends(pad.client.handle_datagram(rig.now, &msg2, clock));
+    said.extend([
+        ("the handshake", msg1),
+        ("the handshake's confirmation", confirm),
+    ]);
+
+    let at = rig.at();
+    let qr = rig.host.open_pairing(at, host_addr(), "PC").unwrap();
+    let mut rng = SeededRandom::new(5);
+    let hello = asking("iPad");
+    let mut ipad = PairingClient::start(&qr, &id(7), "0.4.0", &hello, 50_000, &mut rng).unwrap();
+    let msg2 = rig.receive(pad.addr, ipad.msg1()).remove(0).1;
+    ipad.read_msg2(&msg2).unwrap();
+    said.push(("pairing", ipad.msg1().to_vec()));
+    said.push(("pairing's confirmation", ipad.confirm(None).unwrap()));
+
+    let pairing = parking_lot::Mutex::new(Pairing::new(true, [0x22; 16]).unwrap());
+    pairing.lock().turn_private();
+    let config = WithPairing(&pairing);
+    let mut code = CodeClient::new(pairing.lock().code(), "0.4.0", &mut rng);
+    let mut ask = code.ask();
+    let invitation = loop {
+        said.push(("the typed code", ask.clone()));
+        let at = rig.at();
+        let from = PeerId::udp(pad.addr);
+        let answers = rig
+            .host
+            .handle_datagram(&mut rig.session, from, &ask, &config, at)
+            .unwrap()
+            .replies;
+        match code.handle(&answers[0].1, |_| id(8), &mut rng).unwrap() {
+            CodeEvent::Send(next) => ask = next,
+            CodeEvent::Agreed(invitation) => break invitation,
+            CodeEvent::Refused(why) => panic!("{why:?}"),
+        }
+    };
+    let ipad =
+        PairingClient::start_from(&invitation, &id(8), "0.4.0", &hello, 50_000, &mut rng).unwrap();
+    said.push(("pairing with the code", ipad.msg1().to_vec()));
+
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let host = socket.local_addr().unwrap();
+    let shared = crate::control::SharedControl::new(host.port(), 10_000_000);
+    let mut links = TransportLinks::new(socket, &shared);
+    let _cables = links.without_cables();
+    let other = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let device = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for (what, datagram) in said {
+        many_others(&other, host).await;
+        device.send_to(&datagram, host).await.unwrap();
+        let mut waiting = WaitingControl::default();
+        let (from, first) = next_datagram(&mut links, &mut waiting, &shared).await;
+        assert_eq!(from.addr, device.local_addr().ok(), "{what}");
+        assert_eq!(first, datagram, "{what}");
+    }
 }
