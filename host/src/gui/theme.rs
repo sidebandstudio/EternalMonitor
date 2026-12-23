@@ -148,20 +148,48 @@ pub fn set_language(ctx: &egui::Context, lang: Lang) -> Lang {
                         "No font for the chosen language; the window stays in English"
                     );
                 }
-                ctx.set_fonts(definitions(None));
+                ctx.set_fonts(definitions(None, name_faces(ctx)));
                 return Lang::En;
             }
         }
     } else {
         None
     };
-    ctx.set_fonts(definitions(face));
+    ctx.set_fonts(definitions(face, name_faces(ctx)));
     lang
 }
 
+fn name_scripts() -> egui::Id {
+    egui::Id::new("name-scripts")
+}
+
+/// The faces [`draw_names`] added, which stay for as long as the app runs.
+fn name_faces(ctx: &egui::Context) -> Vec<FontData> {
+    let scripts: Vec<Lang> = ctx.data(|data| data.get_temp(name_scripts()).unwrap_or_default());
+    scripts.into_iter().filter_map(fonts::load).collect()
+}
+
+/// Adds the fonts that `names` need besides the window's own, from the next
+/// frame on.
+pub fn draw_names(ctx: &egui::Context, names: &[&str]) {
+    let window = crate::i18n::active();
+    let mut added: Vec<Lang> = ctx.data(|data| data.get_temp(name_scripts()).unwrap_or_default());
+    let known = added.len();
+    for script in fonts::scripts(names, window) {
+        if !added.contains(&script) {
+            added.push(script);
+        }
+    }
+    if added.len() > known {
+        ctx.data_mut(|data| data.insert_temp(name_scripts(), added));
+        set_language(ctx, window);
+        ctx.request_repaint();
+    }
+}
+
 /// Geist first, then the language's own face (Arabic letters are never in
-/// Geist, see `i18n::bidi`), then egui's bundled faces.
-fn definitions(language_face: Option<FontData>) -> FontDefinitions {
+/// Geist, see `i18n::bidi`), then egui's bundled faces and those `names` need.
+fn definitions(language_face: Option<FontData>, names: Vec<FontData>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let faces: [(&str, &'static [u8]); 5] = [
         (
@@ -207,6 +235,12 @@ fn definitions(language_face: Option<FontData>) -> FontDefinitions {
         fonts.font_data.insert("language".into(), Arc::new(face));
         fallback_sans.insert(0, "language".into());
         fallback_mono.insert(0, "language".into());
+    }
+    for (n, face) in names.into_iter().enumerate() {
+        let name = format!("names-{n}");
+        fonts.font_data.insert(name.clone(), Arc::new(face));
+        fallback_sans.push(name.clone());
+        fallback_mono.push(name);
     }
     // Each language name in the picker is drawn by its own subset.
     for (_, name, bytes) in fonts::NAME_FACES {

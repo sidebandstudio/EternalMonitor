@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 #[cfg(not(target_os = "macos"))]
 use std::net::IpAddr;
+use std::sync::Arc;
 #[cfg(not(target_os = "macos"))]
 use std::thread;
 #[cfg(any(not(target_os = "macos"), test))]
@@ -8,10 +10,12 @@ use std::time::Duration;
 use std::time::Instant;
 
 #[cfg(not(target_os = "macos"))]
-use mdns_sd::{ServiceDaemon, ServiceInfo};
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use parking_lot::Mutex;
 #[cfg(not(target_os = "macos"))]
 use tracing::{error, info, warn};
 
+use crate::computer_name::{self, ComputerName};
 #[cfg(not(target_os = "macos"))]
 use crate::stats::PIPELINE_STATS;
 
@@ -56,7 +60,9 @@ impl ReAdvertLog {
 /// Also spawns a background thread that re-registers the service every 60s.
 /// Some routers and clients suppress mDNS TTL refreshes; `register` is a
 /// documented upsert in mdns-sd, so the refresh never takes the service off
-/// the air (the old unregister-first cycle opened a ~1s discovery hole).
+/// the air (the old unregister-first cycle opened a ~1s discovery hole). It
+/// also does so as soon as `computer` has another name, which only a TXT
+/// entry carries: the instance and the host keep the network name.
 ///
 /// `on_browse` runs each time another device on the network looks for PCs
 /// running EternalMonitor, as an iPad does on its connect screen (see
@@ -68,6 +74,7 @@ impl ReAdvertLog {
 #[cfg(not(target_os = "macos"))]
 pub fn advertise_service(
     port: u16,
+    computer: Arc<ComputerName>,
     on_browse: impl FnMut() + Send + 'static,
 ) -> Option<ServiceDaemon> {
     let mdns = match ServiceDaemon::new() {
@@ -81,7 +88,9 @@ pub fn advertise_service(
     let (host, instance_name) = announced_names();
     let host_fqdn = format!("{host}.local.");
 
-    let service_info = build_service_info(port, &host_fqdn, &instance_name)?;
+    let mut names_seen = 0;
+    computer.wait_for_change(&mut names_seen, Duration::ZERO);
+    let service_info = build_service_info(port, &host_fqdn, &instance_name, &computer.shown())?;
 
     let full_name = service_info.get_fullname().to_string();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
@@ -100,6 +109,7 @@ pub fn advertise_service(
     info!("mDNS service registered — iPad can now discover this host");
     PIPELINE_STATS.lock().mdns_active = true;
     watch_browsers(on_browse);
+    *computer.mdns.lock() = Some(mdns.clone());
 
     let mdns_clone = mdns.clone();
     let host_fqdn_for_thread = host_fqdn.clone();
@@ -107,9 +117,15 @@ pub fn advertise_service(
     let _ = full_name; // fullname only mattered for the old unregister cycle
     let mut log = ReAdvertLog::default();
     thread::spawn(move || loop {
-        thread::sleep(RE_ADVERT_INTERVAL);
-        let Some(info) = build_service_info(port, &host_fqdn_for_thread, &instance_for_thread)
-        else {
+        if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
+            info!("mDNS announces this computer's new name");
+        }
+        let Some(info) = build_service_info(
+            port,
+            &host_fqdn_for_thread,
+            &instance_for_thread,
+            &computer.shown(),
+        ) else {
             warn!("mDNS re-advertisement: failed to rebuild ServiceInfo");
             continue;
         };
@@ -308,6 +324,101 @@ pub fn say_goodbye(mdns: ServiceDaemon) {
     }
 }
 
+/// The names of the other computers announced near by, looked for until this
+/// is dropped. Only while someone picks a name: it is a question to every
+/// device on the network. A Mac doesn't look; the iPad's list tells twins
+/// apart there.
+pub struct NearbyNames {
+    /// Instance → name.
+    found: Arc<Mutex<BTreeMap<String, String>>>,
+    #[cfg(not(target_os = "macos"))]
+    mdns: Option<ServiceDaemon>,
+}
+
+impl NearbyNames {
+    pub fn look(computer: &ComputerName) -> Self {
+        let found: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+        let test_names = computer.test_nearby();
+        #[cfg(not(target_os = "macos"))]
+        let mdns = computer
+            .mdns
+            .lock()
+            .clone()
+            .filter(|_| test_names.is_none());
+        if let Some(names) = test_names {
+            *found.lock() = names.into_iter().map(|name| (name.clone(), name)).collect();
+        }
+        #[cfg(not(target_os = "macos"))]
+        if let Some(events) = mdns.as_ref().and_then(|m| m.browse(SERVICE_TYPE).ok()) {
+            let found = found.clone();
+            let own = hostname().map(|host| format!("{INSTANCE_NAME} ({host})"));
+            thread::spawn(move || {
+                for event in events.iter() {
+                    match event {
+                        ServiceEvent::ServiceResolved(service) => {
+                            let instance = instance_of(&service.fullname);
+                            if own.as_ref() != Some(&instance) {
+                                let name = service.get_property_val_str("name");
+                                let name = shown_name(&instance, name);
+                                found.lock().insert(instance, name);
+                            }
+                        }
+                        ServiceEvent::ServiceRemoved(_, fullname) => {
+                            found.lock().remove(&instance_of(&fullname));
+                        }
+                        ServiceEvent::SearchStopped(_) => break,
+                        _ => {}
+                    }
+                }
+            });
+        }
+        Self {
+            found,
+            #[cfg(not(target_os = "macos"))]
+            mdns,
+        }
+    }
+
+    /// Whether another computer goes by `name`.
+    pub fn has(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.found
+            .lock()
+            .values()
+            .any(|other| other.to_lowercase() == name)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Drop for NearbyNames {
+    fn drop(&mut self) {
+        if let Some(mdns) = &self.mdns {
+            let _ = mdns.stop_browse(SERVICE_TYPE);
+        }
+    }
+}
+
+/// The instance's name in a service's full name.
+#[cfg(not(target_os = "macos"))]
+fn instance_of(fullname: &str) -> String {
+    let instance = fullname.strip_suffix(SERVICE_TYPE).unwrap_or(fullname);
+    mdns_sd::instance_name_unescaped(instance.trim_end_matches('.'))
+}
+
+/// What iPads call the computer that announces `instance` and, since 0.4,
+/// `name`.
+#[cfg(not(target_os = "macos"))]
+fn shown_name(instance: &str, name: Option<&str>) -> String {
+    let name = name.map(computer_name::clean).filter(|n| !n.is_empty());
+    name.unwrap_or_else(|| {
+        let network = instance
+            .strip_prefix(INSTANCE_NAME)
+            .and_then(|rest| rest.trim().strip_prefix('('))
+            .and_then(|rest| rest.strip_suffix(')'));
+        network.unwrap_or(instance).to_string()
+    })
+}
+
 /// This computer's name, and what the service is called in Bonjour.
 pub(crate) fn announced_names() -> (String, String) {
     let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
@@ -315,25 +426,31 @@ pub(crate) fn announced_names() -> (String, String) {
     (host, instance_name)
 }
 
-/// What the service says about itself in its TXT record.
-pub(crate) fn txt_entries() -> [(&'static str, &'static str); 3] {
-    let platform = if cfg!(windows) { "windows" } else { "other" };
+/// What the service says about itself in its TXT record. `name` is the one
+/// iPads show.
+pub(crate) fn txt_entries(name: &str) -> [(&'static str, &str); 4] {
     [
         ("version", env!("CARGO_PKG_VERSION")),
         ("proto", "2"),
-        ("platform", platform),
+        ("platform", computer_name::platform()),
+        ("name", name),
     ]
 }
 
 #[cfg(not(target_os = "macos"))]
-fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option<ServiceInfo> {
+fn build_service_info(
+    port: u16,
+    host_fqdn: &str,
+    instance_name: &str,
+    name: &str,
+) -> Option<ServiceInfo> {
     match ServiceInfo::new(
         SERVICE_TYPE,
         instance_name,
         host_fqdn,
         "",
         port,
-        &txt_entries()[..],
+        &txt_entries(name)[..],
     )
     .map(|info| info.enable_addr_auto())
     {
@@ -439,8 +556,14 @@ mod tests {
         // The minute refresh must recreate the same instance, including
         // automatic address updates after the PC changes networks.
         for port in [9876, 54321] {
-            let info = build_service_info(port, "test-pc.local.", "EternalMonitor (test-pc)")
-                .expect("the host can construct a Bonjour record");
+            let info = build_service_info(
+                port,
+                "test-pc.local.",
+                "EternalMonitor (test-pc)",
+                "Main PC \u{1F5A5}",
+            )
+            .expect("the host can construct a Bonjour record");
+            assert_eq!(info.get_property_val_str("name"), Some("Main PC \u{1F5A5}"));
             assert_eq!(
                 info.get_fullname(),
                 "EternalMonitor (test-pc)._eternaldisplay._udp.local."
@@ -454,6 +577,21 @@ mod tests {
                 Some(env!("CARGO_PKG_VERSION"))
             );
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_computer_near_by_goes_by_its_name_or_by_its_network_name() {
+        let instance = instance_of("EternalMonitor (DESK\\.PC)._eternaldisplay._udp.local.");
+        assert_eq!(instance, "EternalMonitor (DESK.PC)");
+        assert_eq!(shown_name(&instance, None), "DESK.PC");
+        assert_eq!(shown_name(&instance, Some(" \u{202e}")), "DESK.PC");
+        assert_eq!(shown_name(&instance, Some("Main  PC")), "Main PC");
+
+        let computer = ComputerName::default();
+        computer.set_test_nearby(&["Main PC"]);
+        let nearby = NearbyNames::look(&computer);
+        assert!(nearby.has("main pc") && !nearby.has("Main"));
     }
 
     fn query(flags: u16, questions: &[(&str, u16)]) -> Vec<u8> {
@@ -546,7 +684,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn every_address_is_advertised() {
-        let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)").unwrap();
+        let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)", "PC").unwrap();
         assert!(info.is_addr_auto());
         assert!(info.get_addresses().is_empty());
     }

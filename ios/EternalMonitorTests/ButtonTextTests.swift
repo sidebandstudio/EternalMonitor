@@ -32,7 +32,7 @@ final class ButtonTextTests: XCTestCase {
         let styles = ["main", "second", "settings", "pill"]
         for language in AppLanguage.allCases {
             LanguageStore.shared.choice = language
-            let words = Set([L("Try again"), L("Get help"), L("Use a cable"), L("Scan the code"), L("Cancel"), L("My PC isn't here"),
+            let words = Set([L("Try again"), L("Get help"), L("Use a cable"), L("Scan the code"), L("Cancel"), L("It isn't here"),
                              L("Forget"), L("Automatic"), L("System language"), L("Send feedback"), L("Not now")]).sorted()
             for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3, .accessibility5] {
                 for scale in [2.0, 3.0] {

@@ -154,7 +154,8 @@ paths=sorted(shots.glob('*.png'))
 # The tablet test deliberately turns every pixel off. Check that exact
 # attachment for black, keeping the ordinary UI check for all other shots.
 blank=set()
-# The PC's own picture with white words on it: no accent of ours is there.
+# The PC's own picture with words or the reconnecting card on it: hardly any
+# accent of ours is there.
 plain=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
@@ -166,7 +167,8 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
-            if shot == ('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'):
+            if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
+                        ('StreamLifecycleTests/testHostRestart()', 'signal-lost')]:
                 plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
