@@ -136,6 +136,30 @@ async fn a_pulled_cable_ends_every_stream() {
     assert!(mux.connect(ECHO).await.is_err());
 }
 
+/// The driver takes more, but then the iPad soon hears nothing at all.
+#[tokio::test]
+async fn one_write_is_on_its_way_at_a_time() {
+    let two = StandIn::new(Manners::default());
+    two.write(Vec::new()).unwrap();
+    two.write(Vec::new()).unwrap();
+    assert!(two.deaf(), "the stand-in notices");
+
+    let ipad = Arc::new(StandIn::new(Manners::default()));
+    let mux = Mux::start(ipad.clone(), PATIENCE).unwrap();
+    let mut echo = mux.connect(ECHO).await.unwrap();
+    // With what is in front of the data, the first fills its USB packets.
+    for len in [512 - 36, 1, 200_000] {
+        let sent = vec![7; len];
+        let (mut reader, mut writer) = tokio::io::split(&mut echo);
+        let mut got = vec![0; len];
+        let both = async { tokio::try_join!(writer.write_all(&sent), reader.read_exact(&mut got)) };
+        let done = tokio::time::timeout(PATIENCE, both).await;
+        assert!(!ipad.deaf(), "two writes at once, at {len} bytes");
+        done.unwrap().unwrap();
+        assert!(got == sent);
+    }
+}
+
 /// A stalled app must show at once, as over the other tunnels: the link
 /// drops frames by it.
 #[tokio::test]
@@ -153,6 +177,12 @@ async fn an_app_that_stops_reading_stops_the_writer() {
                 return Ok(());
             }
             self.0.write(packet)
+        }
+        fn written(&self) -> io::Result<()> {
+            self.0.written()
+        }
+        fn packet(&self) -> usize {
+            self.0.packet()
         }
         fn close(&self) {
             self.0.close();

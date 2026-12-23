@@ -1,7 +1,6 @@
 //! What Windows knows of the iPad on the cable, and how its interface is
 //! opened. Reads the registry and changes nothing in it.
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io;
 use std::sync::{mpsc, Arc};
@@ -35,10 +34,6 @@ use super::mux::Pipe;
 use super::way::Plugged;
 use super::{store, undocumented, Install, OpenPipe, Pc};
 use crate::transport::apple_usb::{self, apple_mobile_product, IPAD_PRODUCT};
-
-/// How many writes are on their way to the iPad at once: two packets and what
-/// ends them. With only one packet the cable stands still before the next.
-const ON_THE_WAY: usize = 4;
 
 fn error(error: windows::core::Error) -> io::Error {
     // The Win32 code, so the log says "Access is denied. (os error 5)".
@@ -352,8 +347,8 @@ struct Interface {
     device: Device,
     reads: undocumented::Pipe,
     writes: undocumented::Pipe,
-    /// Packets that are not on the cable yet, the oldest first.
-    going: Mutex<VecDeque<Request>>,
+    /// The write that may not be on the cable yet.
+    going: Mutex<Option<Request>>,
 }
 
 impl Interface {
@@ -383,21 +378,25 @@ impl Pipe for Interface {
         Ok(n)
     }
 
-    /// Only the thread that writes comes here.
-    fn write(&self, packet: Vec<u8>) -> io::Result<()> {
-        let mut going = self.going.lock();
-        while going.len() >= ON_THE_WAY {
-            if let Some(oldest) = going.pop_front() {
-                self.device.end(oldest)?;
-            }
+    fn write(&self, mut bytes: Vec<u8>) -> io::Result<()> {
+        let len = bytes.len();
+        if bytes.is_empty() {
+            // Windows wants an address for nothing too.
+            bytes.push(0);
         }
-        let (code, len) = (self.writes.write(), packet.len());
-        going.push_back(self.device.begin(code, packet, len)?);
-        // A full last packet doesn't end the transfer; an empty one does.
-        if len.is_multiple_of(self.writes.packet) {
-            going.push_back(self.device.begin(code, vec![0; 1], 0)?);
-        }
+        let request = self.device.begin(self.writes.write(), bytes, len)?;
+        *self.going.lock() = Some(request);
         Ok(())
+    }
+
+    /// Only the thread that writes comes here.
+    fn written(&self) -> io::Result<()> {
+        let going = self.going.lock().take();
+        going.map_or(Ok(()), |going| self.device.end(going).map(drop))
+    }
+
+    fn packet(&self) -> usize {
+        self.writes.packet
     }
 
     fn close(&self) {
@@ -414,7 +413,7 @@ impl Drop for Interface {
     fn drop(&mut self) {
         let _ = unsafe { CancelIoEx(self.device.0, None) };
         // Windows may still read from them.
-        for request in self.going.lock().drain(..) {
+        if let Some(request) = self.going.lock().take() {
             let _ = self.device.end(request);
         }
     }

@@ -23,9 +23,13 @@ use tracing::debug;
 pub trait Pipe: Send + Sync + 'static {
     /// One transfer from the device; 0 for an empty one.
     fn read(&self, buf: &mut [u8]) -> io::Result<usize>;
-    /// One packet to the device, with whatever ends the transfer. May return
-    /// while the packet is on its way; its error then comes with a later one.
-    fn write(&self, packet: Vec<u8>) -> io::Result<()>;
+    /// Puts one write on its way to the device; an empty one ends a transfer.
+    /// [`Pipe::written`] comes before the next.
+    fn write(&self, bytes: Vec<u8>) -> io::Result<()>;
+    /// Waits until the last write is on the cable.
+    fn written(&self) -> io::Result<()>;
+    /// The size of the USB packets a write is cut into.
+    fn packet(&self) -> usize;
     /// Ends the reads and writes that wait, now and from now on.
     fn close(&self);
 }
@@ -379,7 +383,17 @@ impl Shared {
                     self.work.wait(&mut state);
                 }
             };
+            let full = packet.len().is_multiple_of(self.pipe.packet());
+            // One write at a time: with several on their way the iPad soon
+            // hears nothing more.
+            self.pipe.written()?;
             self.pipe.write(packet)?;
+            if full {
+                // A full last packet doesn't end the transfer; an empty one
+                // does.
+                self.pipe.written()?;
+                self.pipe.write(Vec::new())?;
+            }
         }
     }
 

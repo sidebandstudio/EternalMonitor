@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 use parking_lot::Mutex;
@@ -23,6 +24,10 @@ pub const SINK: u16 = 9;
 pub struct StandIn {
     to_device: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     from_device: Mutex<mpsc::Receiver<Vec<u8>>>,
+    /// A write is on its way.
+    going: AtomicBool,
+    /// A second one was too: it hears nothing more, as the real one.
+    deaf: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +63,13 @@ impl StandIn {
         Self {
             to_device: Mutex::new(Some(to_device)),
             from_device: Mutex::new(from_device),
+            going: AtomicBool::new(false),
+            deaf: AtomicBool::new(false),
         }
+    }
+
+    pub fn deaf(&self) -> bool {
+        self.deaf.load(Ordering::SeqCst)
     }
 }
 
@@ -73,10 +84,25 @@ impl Pipe for StandIn {
         Ok(bytes.len())
     }
 
-    fn write(&self, packet: Vec<u8>) -> io::Result<()> {
+    fn write(&self, bytes: Vec<u8>) -> io::Result<()> {
+        if self.going.swap(true, Ordering::SeqCst) {
+            self.deaf.store(true, Ordering::SeqCst);
+        }
+        if self.deaf() {
+            return Ok(());
+        }
         let to = self.to_device.lock();
-        let sent = to.as_ref().and_then(|to| to.send(packet).ok());
+        let sent = to.as_ref().and_then(|to| to.send(bytes).ok());
         sent.ok_or_else(pulled_out)
+    }
+
+    fn written(&self) -> io::Result<()> {
+        self.going.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn packet(&self) -> usize {
+        512
     }
 
     /// Also what a pulled cable looks like.
