@@ -671,6 +671,8 @@ pub struct Accept {
     pub slot_status: SlotStatus,
     /// What this device may do (`RIGHT_*`).
     pub rights: u8,
+    /// As in the v2 HelloAck (`MORE_*`). Zero isn't written.
+    pub more: u32,
 }
 
 impl Msg2Payload {
@@ -689,6 +691,9 @@ impl Msg2Payload {
                 push_name(&mut out, &a.host_name);
                 a.slot_status.encode_into(&mut out);
                 out.push(a.rights);
+                if a.more != 0 {
+                    out.extend_from_slice(&a.more.to_le_bytes());
+                }
             }
             Self::Stale {
                 stored_timestamp_us,
@@ -723,6 +728,7 @@ impl Msg2Payload {
                     host_name: r.name()?,
                     slot_status: SlotStatus::read(&mut r)?,
                     rights: r.u8()?,
+                    more: if r.remaining() >= 4 { r.u32()? } else { 0 },
                 }))
             }
             MSG2_STALE => Ok(Self::Stale {
@@ -1191,11 +1197,26 @@ mod tests {
                 tombstones: (10..18).map(|i| [i as u8; 16]).collect(),
             },
             rights: RIGHT_SCREEN | RIGHT_CONTROLS,
+            more: u32::MAX,
         });
         let bytes = accept.encode();
         assert_eq!(Msg2Payload::parse(&bytes).unwrap(), accept);
-        // 100-byte v3 HelloAck body at most (95 here) plus a 198-byte status.
+        // 100-byte v3 HelloAck body at most (99 here) plus a 198-byte status.
         assert!(bytes.len() <= 100 + MAX_SLOT_STATUS_SIZE, "{}", bytes.len());
+        // A host from before `more` ends at the rights, and so does one that
+        // has none of it.
+        let Msg2Payload::Accept(without) = accept else {
+            unreachable!()
+        };
+        let without = Accept { more: 0, ..without };
+        assert_eq!(
+            Msg2Payload::Accept(without.clone()).encode(),
+            bytes[..bytes.len() - 4]
+        );
+        assert_eq!(
+            Msg2Payload::parse(&bytes[..bytes.len() - 4]).unwrap(),
+            Msg2Payload::Accept(without)
+        );
         let stale = Msg2Payload::Stale {
             stored_timestamp_us: 42,
         };

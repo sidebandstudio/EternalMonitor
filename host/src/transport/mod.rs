@@ -450,6 +450,15 @@ impl ConfigSource for SharedConfigSource<'_> {
         caps
     }
 
+    fn more(&self) -> u32 {
+        // A graphics tablet has only its Pencil.
+        if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
+            eternal_wire::v2::control::MORE_TOUCH
+        } else {
+            0
+        }
+    }
+
     fn host_name(&self) -> String {
         crate::discovery::hostname().unwrap_or_else(|| "EternalMonitor".to_string())
     }
@@ -1639,6 +1648,14 @@ async fn act(
             state
                 .input
                 .relay(session_id, event, geometry, actions.input_late);
+        }
+    }
+    if let Some((session_id, fingers)) = actions.fingers.take() {
+        shared.transport_beat.mark(Phase::Input);
+        if let Some(geometry) = *shared.capture_geometry.lock() {
+            state
+                .input
+                .fingers(session_id, fingers, geometry, actions.input_late);
         }
     }
     if let Some((asker, ask)) = actions.screen_ask.take() {
@@ -3245,7 +3262,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn a_usb_session_ended_by_its_cable_releases_held_input() {
         use crate::input::{
-            recorder, CaptureGeometry, Injection, KIND_KEY, KIND_MOUSE_ABS, PHASE_BEGAN,
+            recorder, CaptureGeometry, Injection, TouchPhase, KIND_KEY, KIND_MOUSE_ABS, PHASE_BEGAN,
         };
         use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
         // The session starts and ends through `act`, which uses the fallback slot.
@@ -3272,6 +3289,9 @@ mod tests {
             generation: 1,
         };
         let mut state = loop_state();
+        state.input = shared
+            .input
+            .begin(std::sync::Arc::clone(&shared.capture_geometry));
         let cable = PeerId::usb(5);
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
@@ -3341,13 +3361,48 @@ mod tests {
             ]
         ));
 
+        let finger = ControlMessage::Fingers(eternal_wire::v2::control::Fingers {
+            number: 1,
+            client_time_us: 0,
+            fingers: vec![eternal_wire::v2::control::Finger {
+                contact: 1,
+                phase: eternal_wire::v2::control::FingerPhase::Down,
+                x_norm: 32768,
+                y_norm: 32768,
+                radius: 0,
+            }],
+        });
+        let touched =
+            shared
+                .session
+                .lock()
+                .handle_control(cable, session_id, finger, &config, now());
+        act(touched, &mut state, &links, &shared, &config, &supervisor).await;
+        let phase = |injection: &Injection| match injection {
+            Injection::Touch(touch) => Some(touch.phase),
+            _ => None,
+        };
+        assert_eq!(phase(&injected(1)[0]), Some(TouchPhase::Down));
+
         let unplugged = shared.session.lock().link_lost(cable.link);
         assert!(unplugged.client_lost);
         act(unplugged, &mut state, &links, &shared, &config, &supervisor).await;
         assert!(shared.session.lock().session_id().is_none());
+        // A finger may have been named again before its end.
+        let started = Instant::now();
+        let mut ended = Vec::new();
+        while !ended.iter().any(|i| phase(i) == Some(TouchPhase::Cancel)) {
+            assert!(started.elapsed() < Duration::from_secs(5), "{ended:?}");
+            ended.extend(injected(1));
+        }
+        ended.retain(|i| phase(i) != Some(TouchPhase::Move));
         assert!(matches!(
-            injected(2).as_slice(),
-            [Injection::KeyUp { .. }, Injection::LeftUp { .. }]
+            ended.as_slice(),
+            [
+                Injection::KeyUp { .. },
+                Injection::LeftUp { .. },
+                Injection::Touch(_)
+            ]
         ));
     }
 

@@ -8,7 +8,7 @@
 //! other platforms record events for the end-to-end tests instead. The
 //! macOS conversion to CGEvents is [`mac`].
 
-use eternal_wire::v2::control::InputEvent;
+use eternal_wire::v2::control::{Fingers, InputEvent};
 mod hid;
 pub use hid::hid_to_scancode;
 #[cfg(any(target_os = "macos", test))]
@@ -19,10 +19,15 @@ use neutral::{Button, InputIntent, NormPoint};
 mod injector;
 #[cfg(test)]
 pub(crate) use injector::Sink;
-pub use injector::{Injector, InputThread};
+pub use injector::{Injector, InputThread, Touch};
+
+mod touch;
+pub use touch::{TouchContact, TouchPhase};
 
 #[cfg(windows)]
 pub mod windows_inject;
+#[cfg(windows)]
+mod windows_touch;
 
 #[cfg(any(windows, test))]
 mod pen_contact;
@@ -82,6 +87,8 @@ pub const PHASE_CANCELLED: u8 = 3;
 pub enum Injection {
     /// Native pen coordinates are desktop pixels, not SendInput's 0..65535 space.
     Pen(PenSample),
+    /// One finger of a touchscreen's frame, in desktop pixels too.
+    Touch(TouchContact),
     KeyDown {
         scan: u16,
         extended: bool,
@@ -580,6 +587,31 @@ pub struct InputRelay {
     logged_mapping: Option<InputMapping>,
     #[cfg(windows)]
     pen_device: windows_inject::PenDevice,
+    #[cfg(windows)]
+    touch: touch::TouchDevice<windows_touch::Win32Touch>,
+    #[cfg(not(windows))]
+    touch: touch::TouchDevice<RecordedTouch>,
+}
+
+/// Off Windows, a touchscreen that takes every frame and records it.
+#[cfg(not(windows))]
+#[derive(Debug, Default)]
+struct RecordedTouch;
+
+#[cfg(not(windows))]
+impl touch::TouchApi for RecordedTouch {
+    type Handle = ();
+    type Error = std::convert::Infallible;
+    fn create(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn destroy(&mut self, (): ()) {}
+    fn inject(&mut self, (): (), frame: &[TouchContact]) -> touch::Taken {
+        let frame: Vec<_> = frame.iter().copied().map(Injection::Touch).collect();
+        recorder::record(&frame);
+        log_injections(&frame);
+        touch::Taken::Yes
+    }
 }
 
 #[derive(Debug, Default)]
@@ -768,6 +800,49 @@ impl InputRelay {
         }
     }
 
+    /// Whether fingers can be a touchscreen's. Windows has touch input since
+    /// the version that has pen input, so no device is made only to ask.
+    pub fn touch_available(&self) -> bool {
+        (self.pen_available() || cfg!(not(windows))) && !self.touch.refused()
+    }
+
+    /// Whether Windows gave no touch device when a finger needed one.
+    pub fn touch_refused(&self) -> bool {
+        self.touch.refused()
+    }
+
+    /// The fingers on the picture, for a touchscreen's; see
+    /// [`touch::TouchDevice::fingers`].
+    pub fn fingers(
+        &mut self,
+        session_id: u32,
+        fingers: &Fingers,
+        output: CaptureGeometry,
+        late: bool,
+    ) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|(id, _)| *id == session_id)
+        {
+            self.reset();
+            self.session = Some((session_id, EventDeduper::default()));
+        }
+        self.log_mapping(session_id, output, current_virtual_screen(output));
+        self.touch
+            .fingers(session_id, fingers, output, late, std::time::Instant::now());
+    }
+
+    /// Names resting fingers to Windows again, and ends them if the iPad
+    /// went silent.
+    pub fn keep_fingers_alive(&mut self, output: Option<CaptureGeometry>) {
+        self.touch.tick(output, std::time::Instant::now());
+    }
+
+    pub fn fingers_tick_needed(&self) -> bool {
+        self.touch.tick_needed()
+    }
+
     /// Whether the transport's refresh tick has pen work: a native device to
     /// keep alive, or mouse fallback input Windows refused.
     pub fn pen_tick_needed(&self) -> bool {
@@ -842,6 +917,7 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
+        self.touch.reset(std::time::Instant::now());
         self.dropped = DroppedPresses::default();
         self.session = None;
         self.pen_sequence = None;
