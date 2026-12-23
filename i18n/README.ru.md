@@ -37,7 +37,7 @@ EternalMonitor превращает iPad в монитор для ПК с Window
 
 1. **Установите приложение Windows.** Запустите [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) в 64-разрядной Windows 10 (версии 1809 или новее) или Windows 11 с графикой NVIDIA, AMD или Intel. Если Windows SmartScreen запросит подтверждение, выберите **Подробнее**, затем **Выполнить в любом случае**. SHA-256 файла указан на [странице выпуска](https://github.com/sidebandstudio/EternalMonitor/releases/latest). Повтор экрана работает в Windows 10 и 11. Для второго экрана рекомендуем Windows 11.
 2. **Установите приложение iPad.** На iPad с iPadOS 17 или новее откройте [EternalMonitor в App Store](https://apps.apple.com/app/id6774838098) и нажмите **Загрузить**.
-3. **Подключитесь.** Откройте оба приложения в одной сети и нажмите на свой ПК на iPad или отсканируйте QR-код, показанный на ПК. Для USB в Windows 10 22H2 или Windows 11 подключите кабель и оставьте на ПК открытым бесплатное приложение Apple [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k).
+3. **Подключитесь.** Откройте оба приложения в одной сети и нажмите на свой ПК на iPad или отсканируйте QR-код, показанный на ПК. Или подключите кабель. Это всё.
 
 [Руководство по настройке](../SETUP.md) описывает каждый шаг с точными названиями кнопок. На [странице загрузки](https://eternalmonitor.dev/ru/download.html) указаны совместимые версии для Windows и iPad.
 

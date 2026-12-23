@@ -100,7 +100,7 @@ enum ConnectionHelp: String, Equatable {
         case .offline: return "No usable network path on the iPad."
         case .mobileData: return "The iPad uses mobile data. The address is one of a home network."
         case .pathUnavailable: return "The iPad couldn't reach that address. Network state unconfirmed."
-        case .usb: return "USB connection failed. Check Apple Devices on the PC."
+        case .usb: return "USB connection failed."
         case .localNetwork: return "iPadOS denied Local Network access."
         case .noPicture: return "No complete picture reached the iPad."
         }

@@ -395,6 +395,7 @@ impl AnalyzerApp {
             return;
         };
         let other = self.connection_check.is_some()
+            || self.cable_window_open
             || self.feedback.is_some()
             || self.feedback_ask.due(client.info.is_some())
             || egui::Popup::is_any_open(ctx);

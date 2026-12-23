@@ -291,7 +291,7 @@ impl AnalyzerApp {
 
     fn help_rows(&mut self, ui: &mut Ui) {
         let platform = self.platform;
-        // It repairs Windows Firewall, Apple Devices and the driver.
+        // It repairs Windows Firewall, the cable and the driver.
         if platform == Platform::Windows {
             let fix = tr("Fix a problem");
             let mut clicked = false;

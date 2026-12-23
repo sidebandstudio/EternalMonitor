@@ -341,7 +341,7 @@ fn fix_it_from_the_button_to_the_report() {
     a_second_screen_that_is_on_asks_what_the_person_sees(&mut results);
     the_firewall_is_announced_and_stays_open(&mut results);
     a_no_to_windows_leads_back(&mut results);
-    the_cable_waits_for_its_app(&mut results);
+    the_cable_is_tried_again(&mut results);
     what_only_the_person_can_do_has_one_button(&mut results);
     settings_leads_here_and_back();
     a_setting_is_saved_once_it_helped();
@@ -553,12 +553,13 @@ fn a_no_to_windows_leads_back(results: &mut SnapshotResults) {
     results.extend_harness(&mut h);
 }
 
-fn the_cable_waits_for_its_app(results: &mut SnapshotResults) {
+fn the_cable_is_tried_again(results: &mut SnapshotResults) {
     let shared = afresh();
     {
         let mut stats = PIPELINE_STATS.lock();
         stats.usb_service_reachable = false;
         (stats.usb_cabled_devices, stats.usb_ipads) = (1, 1);
+        stats.cable.say = eternal_host::transport::cable::way::Say::Failed;
     }
     let pc = stand_in(Facts {
         cabled: 1,
@@ -566,25 +567,13 @@ fn the_cable_waits_for_its_app(results: &mut SnapshotResults) {
     });
     pc.0.lock().held = true;
     let mut h = open(&shared);
-    assert!(shows(
-        &h,
-        "The Microsoft Store opens. You can keep using your PC."
-    ));
-    click(&mut h, "Get Apple Devices");
+    click(&mut h, "Fix it");
     // The first two checks.
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(30));
         pc.pass(Duration::from_millis(500));
     }
-    until(
-        &mut h,
-        "Install it from the page that opened. This goes on by itself.",
-    );
-    // A screen reader says what to do now, not only the title.
-    assert!(is_read_out(
-        &h,
-        "Install it from the page that opened. This goes on by itself."
-    ));
+    until(&mut h, TRYING);
     assert!(is_read_out(&h, TRYING));
     snapshot(&mut h, results, "fix-cable");
     pc.0.lock().held = false;

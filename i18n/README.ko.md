@@ -37,7 +37,7 @@ EternalMonitor는 iPad를 Windows PC의 모니터로 바꿉니다. 무료이며 
 
 1. **Windows 앱 설치.** NVIDIA, AMD 또는 Intel 그래픽이 있는 64비트 Windows 10(버전 1809 이상) 또는 Windows 11에서 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)를 실행하세요. Windows SmartScreen이 묻는다면 **추가 정보**를 선택한 다음 **실행**을 선택하세요. 파일의 SHA-256은 [릴리스 페이지](https://github.com/sidebandstudio/EternalMonitor/releases/latest)에 있습니다. 미러링은 Windows 10과 11에서 사용할 수 있습니다. 두 번째 화면을 사용하려면 Windows 11을 권장합니다.
 2. **iPad 앱 설치.** iPadOS 17 이상이 설치된 iPad에서 [App Store의 EternalMonitor](https://apps.apple.com/app/id6774838098)를 열고 **받기**를 탭하세요.
-3. **연결.** 두 앱을 같은 네트워크에서 열고 iPad에서 PC를 탭하거나 PC에 표시된 QR 코드를 스캔하세요. Windows 10 22H2 또는 Windows 11에서 USB를 사용하려면 케이블을 연결하고 Apple의 무료 [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) 앱을 PC에서 열어 두세요.
+3. **연결.** 두 앱을 같은 네트워크에서 열고 iPad에서 PC를 탭하거나 PC에 표시된 QR 코드를 스캔하세요. 또는 케이블을 꽂으세요. 그게 전부입니다.
 
 [설정 가이드](../SETUP.md)는 정확한 버튼 이름과 함께 각 단계를 안내합니다. [다운로드 페이지](https://eternalmonitor.dev/ko/download.html)에는 함께 사용하는 Windows와 iPad 버전이 나와 있습니다.
 
