@@ -161,6 +161,10 @@ final class NoPictureTimeoutTests: XCTestCase {
             XCTAssertEqual(asked, 0)
             host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU)
         }
+        // A PC that is locked meanwhile says only that.
+        host.sendHeartbeat(notice: Heartbeat.noticePCLocked)
+        try await until("locked") { manager.pcLocked }
+        try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(manager.state, .connecting)
         XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
         manager.timing.connectTimeoutSeconds = Self.streamingTimeoutSeconds
