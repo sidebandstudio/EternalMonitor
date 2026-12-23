@@ -20,7 +20,7 @@ use eternal_wire::v2::control::{
 };
 
 use super::desk::{self, Shows};
-use super::home::{problem_card, title};
+use super::home::{about, problem_card, title};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot, GAP, ROW_INSET};
@@ -404,15 +404,17 @@ impl AnalyzerApp {
 
     fn device_card(&mut self, ui: &mut Ui, device: &Device) {
         let platform = self.platform;
-        let name = i18n::name_in_text(&device.name);
-        let named = [("device", name.as_str())];
         if let Some(failure) = &self.device.failure {
             let heading = match (failure.kind, failure.value.first()) {
                 (DEVICE_TOUCH, Some(&DEVICE_ON)) => tr("Touch was not turned on"),
                 (DEVICE_TOUCH, _) => tr("Touch was not turned off"),
                 _ => tr("That change didn't work"),
             };
-            let body = trf("{device} stays as it was.", &named);
+            let body = about(
+                &device.name,
+                |device| trf("{device} stays as it was.", device),
+                tr("Your iPad stays as it was."),
+            );
             ui.add_space(6.0);
             problem_card(ui, heading, &body, |_| {});
         }
@@ -436,7 +438,11 @@ impl AnalyzerApp {
             ),
             Stands::Buttons => info_card(
                 ui,
-                &trf("{device} has your buttons", &named),
+                &about(
+                    &device.name,
+                    |device| trf("{device} has your buttons", device),
+                    tr("Your iPad has your buttons"),
+                ),
                 tr("To change its settings here, open the menu on it and choose \"Show the screen here\"."),
             ),
             Stands::NotPaired => {
