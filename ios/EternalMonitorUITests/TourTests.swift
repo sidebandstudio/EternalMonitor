@@ -102,6 +102,18 @@ final class TourTests: UITestCase {
         says(app, "Tap this small bar")
     }
 
+    /// Its buttons come after the panel's own for a hardware keyboard.
+    func testTheKeyboardReachesIt() {
+        let app = launch("second")
+        app.openControls()
+        says(app, "Too small to read?")
+        for _ in 0..<7 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        ends(app, saying: true)
+        XCTAssertTrue(app.controlPanel.exists)
+    }
+
     func testOnlyWhatIsTrueInMirrorAndOnTheTablet() {
         let mirror = launch("mirror")
         says(mirror, "Tap this small bar")
