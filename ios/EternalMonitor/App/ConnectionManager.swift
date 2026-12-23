@@ -1733,15 +1733,22 @@ final class ConnectionManager: ObservableObject {
                 )
             }
         }
-        channel.onRejected = { [weak self, weak channel] status in
+        channel.onRejected = { [weak self, weak channel, weak connection] status in
             // Read on the channel's queue, where the refusal was recorded.
             let mismatch = channel?.lastMismatch
+            let needsPairing = connection?.needsPairing == true
             let pc = channel?.refusedBy ?? ""
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                // The PC paired before may take sealed connections only by now.
+                // Its code is for the address it is at.
+                if needsPairing, self.attemptMove != nil {
+                    self.attemptMove = nil
+                    self.lastTarget = (normalizedHost, port)
+                }
                 // Nor did the PC an automatic try reached: no pairing prompt,
                 // and the saved pairing stays.
-                if let expected = self.attemptPC, self.attemptMove == nil, status == .unauthorized || status == .rateLimited,
+                if !needsPairing, let expected = self.attemptPC, self.attemptMove == nil, status == .unauthorized || status == .rateLimited,
                    !expected.mayAskForCode || !(pc.isEmpty || expected.name == nil || pc == expected.name) {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)

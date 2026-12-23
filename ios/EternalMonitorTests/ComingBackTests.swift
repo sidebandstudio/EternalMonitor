@@ -15,7 +15,7 @@ final class ComingBackTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC",
-                        "returnByCable", "provenPCs"]
+                        "returnByCable", "provenPCs", "privateConnection"]
             .map { ($0, UserDefaults.standard.object(forKey: $0)) }
         // No cable listener in these tests.
         UserDefaults.standard.set(false, forKey: "allowUSB")
@@ -258,6 +258,24 @@ final class ComingBackTests: XCTestCase {
         try await stream(manager, host)
         host.sendBye(.error)
         try await asksForACodeWithoutThePairing(manager, host)
+    }
+
+    /// The PC shows it is the same one, and takes sealed connections only by
+    /// now.
+    func testAPCThatTakesOnlySealedConnectionsNowAsksForItsCode() async throws {
+        UserDefaults.standard.set(true, forKey: "privateConnection")
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        let refused = await Task.detached {
+            host.answerIdentify(token: Self.token) && host.acceptSession(status: .versionUnsupported, acceptedVersion: 3)
+        }.value
+        XCTAssertTrue(refused, "the iPad never asked the PC for a session")
+        try await until("the code screen", seconds: 3) { ConnectFacts(manager).screen == .pairing }
+        XCTAssertEqual(try pairings?.token(address: PairingStore.address(host: "127.0.0.1", port: host.port)), Self.token,
+                       "the saved pairing stays until a code replaces it")
     }
 
     /// A PC that lets anyone in gives the picture back without a code.

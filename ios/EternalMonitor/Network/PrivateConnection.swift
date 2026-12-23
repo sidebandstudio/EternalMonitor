@@ -93,6 +93,8 @@ final class PrivateConnection {
 
     /// The session came of an offer: this is the PC the iPad was paired with.
     var isOffered: Bool { offer != nil }
+    /// The PC takes sealed connections only, and this iPad has no key for it.
+    private(set) var needsPairing = false
     /// The app has a sealed session.
     var hasSession: Bool { sessionId != 0 }
 
@@ -152,8 +154,8 @@ final class PrivateConnection {
             case .helloAck:
                 guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message else { break }
                 if ack.status == .ok { takesOffer = false }
-                // It takes sealed connections only, and this iPad has no key.
                 if ack.status == .versionUnsupported, ack.acceptedVersion == V3.protocolVersion {
+                    needsPairing = !isUSB
                     return answer(isUSB ? .error : .unauthorized)
                 }
             default: break

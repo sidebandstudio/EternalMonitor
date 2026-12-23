@@ -252,6 +252,22 @@ final class MovedPCTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.integer(forKey: "lastPort"), Int(new.port))
     }
 
+    /// The same PC at its new address takes sealed connections only by now.
+    func testAMovedPCThatTakesOnlySealedConnectionsAsksForItsCode() async throws {
+        UserDefaults.standard.set(true, forKey: "privateConnection")
+        defer { UserDefaults.standard.removeObject(forKey: "privateConnection") }
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 60)
+        defer { setup.manager.cancel() }
+        setup.manager.connect(host: "127.0.0.1", port: old.port)
+        let refused = await Task.detached {
+            new.answerIdentify(token: Self.token) && new.acceptSession(status: .versionUnsupported, acceptedVersion: 3)
+        }.value
+        XCTAssertTrue(refused, "the iPad never checked and tried the new address")
+        try await until("the code screen", seconds: 10) { ConnectFacts(setup.manager).screen == .pairing }
+        XCTAssertEqual(try setup.pairings.token(address: address(old)), Self.token)
+    }
+
     /// A PC that gives a wrong answer, or none (a PC before 0.3.5), gets
     /// nothing more: no HELLO2, no token. The attempt ends as it always did.
     func testAPCThatDoesNotShowItIsTheSameIsLeftAlone() async throws {
