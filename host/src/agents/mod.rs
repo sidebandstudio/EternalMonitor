@@ -79,7 +79,7 @@ impl Agent {
         match self {
             Self::Claude => "Claude",
             Self::ClaudeCode => "Claude Code",
-            Self::Codex => "ChatGPT and Codex",
+            Self::Codex => "ChatGPT, Codex",
             Self::Cursor => "Cursor",
             Self::VsCode => "VS Code",
             Self::GeminiCli => "Gemini CLI",

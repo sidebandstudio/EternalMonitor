@@ -1944,17 +1944,22 @@ fn review_agents() {
     );
     std::fs::create_dir_all(&out).unwrap();
     let pc = Pc::new();
+    for agent in [".codex", ".cursor"] {
+        std::fs::create_dir_all(pc.dir.join(agent)).unwrap();
+    }
     for (name, size, language) in [
         ("", OPENS, "en"),
         ("-smallest", SMALLEST, "en"),
         ("-de", OPENS, "de"),
         ("-ar", OPENS, "ar"),
+        ("-ja", OPENS, "ja"),
     ] {
         pc.save(SettingsFile {
             language: Some(language.into()),
             ..mirror()
         });
-        let shared = shared();
+        let mut shared = shared();
+        shared.deck = Arc::new(eternal_host::deck::Deck::sample());
         live(&shared, wifi());
         let (mut home, _commands) = window(&shared, size, 2.0);
         let _ = std::fs::remove_file(pc.dir.join(eternal_host::agents::RECORD));
@@ -1978,6 +1983,13 @@ fn review_agents() {
         shared.agents.attach(|| {});
         assert!(shared.agents.set_on(true));
         picture(&mut home, "2-on");
+        let more = tr("More agents");
+        home.get_by_role_and_label(Role::Button, more).click();
+        home.run_steps(6);
+        home.get_by_label(tr("Another agent")).scroll_to_me();
+        picture(&mut home, "2-more");
+        home.get_by_role_and_label(Role::Button, more).click();
+        home.run_steps(6);
         shared.agents.connected(Agent::Claude, "key");
         picture(&mut home, "3-connected");
         for fit in ["whole_picture", "fill"] {
@@ -1985,6 +1997,38 @@ fn review_agents() {
             home.run_steps(6);
             asked.answer().unwrap().unwrap();
         }
+        let mut found = Asked::new(&shared, "get_buttons", json!({}));
+        let page = loop {
+            home.run_steps(1);
+            if let Some(answer) = found.answer() {
+                break answer.unwrap()["pages"][0].clone();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let buttons = page["buttons"].as_array().unwrap();
+        let button = |at: usize| buttons[at]["id"].clone();
+        for (tool, wanted) in [
+            (
+                "move_button",
+                json!({"buttons": [button(3), button(4)], "page": page["page"], "position": 1}),
+            ),
+            (
+                "change_button",
+                json!({"button": button(3), "name": "Research"}),
+            ),
+            ("remove_button", json!({"buttons": [button(2)]})),
+        ] {
+            let mut asked = Asked::new(&shared, tool, wanted);
+            for _ in 0..400 {
+                home.run_steps(1);
+                std::thread::sleep(Duration::from_millis(5));
+                if let Some(answer) = asked.answer() {
+                    answer.unwrap();
+                    break;
+                }
+            }
+        }
+        home.get_by_label(tr("What they changed")).scroll_to_me();
         picture(&mut home, "4-changed");
         // Set but not showing, one the person changed, and one undone.
         let mut asked = Asked::new(&shared, "undo_change", json!({}));
