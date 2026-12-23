@@ -1987,25 +1987,16 @@ pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Opt
     })
 }
 
-/// Why this build can't turn v3 on, if it can't.
-pub fn unavailable_reason() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        Some("the Mac keychain backend waits for its signed round-trip check")
-    } else if cfg!(windows) {
-        None
-    } else {
-        Some("there is no OS keyring for it on this platform")
-    }
-}
-
-/// Where the store and the host id live: `%LOCALAPPDATA%\EternalMonitor\credentials`
-/// (local, never roaming).
+/// Where the store and the host id live: `credentials` in
+/// `%LOCALAPPDATA%\EternalMonitor` (local, never roaming), on a Mac beside
+/// the settings.
 pub fn store_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|local| {
-        std::path::PathBuf::from(local)
-            .join("EternalMonitor")
-            .join("credentials")
-    })
+    let app = if cfg!(windows) {
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("EternalMonitor")
+    } else {
+        crate::settings::app_data_dir()?
+    };
+    Some(app.join("credentials"))
 }
 
 /// This host's `host_id`, made once per install and kept in `dir`.
@@ -2097,72 +2088,84 @@ pub fn enable_with<D, K>(
 /// `HKCU\<KEYRING_SUBKEY>`. `Local Settings` never roams with a roaming
 /// profile, so an older copy of the blob can't come back from another
 /// machine (a keyring rollback), and it stays with the local database.
+#[cfg(windows)]
 pub const KEYRING_SUBKEY: &str =
     r"Software\Classes\Local Settings\Software\EternalMonitor\credstore";
+#[cfg(windows)]
 pub const KEYRING_VALUE: &str = "keyring";
 
-/// The `transport_v3` setting: turns v3 on where this build can, or says
-/// why not and stays on v2.
+#[cfg(windows)]
+fn keyring() -> eternal_credstore::keyring::DpapiRegistry {
+    eternal_credstore::keyring::DpapiRegistry::new(KEYRING_SUBKEY, KEYRING_VALUE)
+}
+
+/// The keyring on a Mac: one item in the data-protection Keychain. Only the
+/// signed app can open it.
+#[cfg(target_os = "macos")]
+fn keyring() -> eternal_credstore::keyring::MacKeychain {
+    eternal_credstore::keyring::MacKeychain::new(
+        "com.sidebandstudio.eternalmonitor.machost.transport-v3",
+        "keyring",
+    )
+}
+
+/// The `transport_v3` setting: turns v3 on, or says why it can't. Then a PC
+/// stays on v2, and a Mac takes no connection.
+#[cfg(any(windows, target_os = "macos"))]
 pub fn enable(shared: &crate::control::SharedControl) {
-    if let Some(reason) = unavailable_reason() {
-        warn!(
-            reason,
-            "The v3 transport setting is on, but v3 can't run here: staying on v2"
-        );
-        return;
-    }
     let Some(dir) = store_dir() else {
-        warn!("The v3 transport setting is on, but LOCALAPPDATA isn't set: staying on v2");
+        warn!("The v3 transport setting is on, but there is no folder for its pairings");
         return;
     };
-    enable_in(shared, &dir, KEYRING_SUBKEY);
+    enable_in(shared, &dir, keyring());
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn enable(_: &crate::control::SharedControl) {
+    warn!("The v3 transport setting is on, but there is no OS keyring for it on this platform");
 }
 
 /// Deletes pairings that can't be read any more, and starts with none. Every
 /// iPad pairs again.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
-    eternal_credstore::keyring::DpapiRegistry::new(KEYRING_SUBKEY, KEYRING_VALUE).delete()?;
+    keyring().delete()?;
     enable(shared);
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn start_over(_: &crate::control::SharedControl) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// [`enable`] with the store in `dir` and the keyring under
-/// `HKCU\<keyring_subkey>`.
+/// [`enable`] with the store in `dir` and this keyring.
 pub fn enable_in(
     shared: &crate::control::SharedControl,
     dir: &std::path::Path,
-    keyring_subkey: &str,
+    keyring: impl eternal_credstore::Keyring + Send + 'static,
 ) {
+    if cfg!(target_os = "macos") {
+        shared.session.lock().set_connections(Connections::V3);
+    }
     let mut rng = eternal_wire::v3::SystemRandom::default();
     let host_id = match host_id(dir, &mut rng) {
         Ok(id) => id,
         Err(error) => {
-            warn!(%error, "The v3 host id can't be read: staying on v2");
+            warn!(%error, "The v3 host id can't be read: v3 stays off");
             return;
         }
     };
     let disk = match eternal_credstore::StdDisk::new(dir) {
         Ok(disk) => disk,
         Err(error) => {
-            warn!(%error, "The v3 credential folder can't be used: staying on v2");
+            warn!(%error, "The v3 credential folder can't be used: v3 stays off");
             return;
         }
     };
-    #[cfg(windows)]
-    {
-        let keyring = eternal_credstore::keyring::DpapiRegistry::new(keyring_subkey, KEYRING_VALUE);
-        enable_with(shared, host_id, disk, keyring, || {
-            Box::new(eternal_wire::v3::SystemRandom::default())
-        });
-    }
-    #[cfg(not(windows))]
-    let _ = (shared, host_id, disk, keyring_subkey);
+    enable_with(shared, host_id, disk, keyring, || {
+        Box::new(eternal_wire::v3::SystemRandom::default())
+    });
 }
 
 #[cfg(test)]

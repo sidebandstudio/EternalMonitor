@@ -407,7 +407,7 @@ impl MacKeychain {
         }
     }
 
-    /// Removes the item, for tests.
+    /// Removes the item, readable or not. The next open starts an empty store.
     pub fn delete(&self) -> io::Result<()> {
         mac::delete(&self.service, &self.account)
     }

@@ -1339,13 +1339,28 @@ fn a_store_that_cant_open_leaves_pairings_unavailable_and_changes_nothing() {
     assert_eq!(world.disk.list().unwrap(), before.disk.list().unwrap());
 }
 
+/// A Mac takes only v3, also when its pairings can't be opened.
 #[cfg(target_os = "macos")]
 #[test]
-fn the_mac_stays_on_v2_until_its_keychain_check_passes() {
+fn a_mac_takes_only_v3() {
+    assert!(store_dir()
+        .unwrap()
+        .ends_with("Application Support/EternalMonitor/credentials"));
+    let dir = std::env::temp_dir().join(format!("em-v3-mac-{}", std::process::id()));
     let shared = crate::control::SharedControl::new(0, 10_000_000);
-    enable(&shared);
+    enable_in(&shared, &dir, MemKeyring::new());
+    assert_eq!(shared.session.lock().connections(), Connections::V3);
+    assert!(matches!(
+        shared.v3.lock().as_ref().unwrap().host.pairings(),
+        Pairings::Ready
+    ));
+    assert_eq!(takes_older(&shared), None);
+    std::fs::write(dir.join("host-id"), b"short").unwrap();
+    let shared = crate::control::SharedControl::new(0, 10_000_000);
+    enable_in(&shared, &dir, MemKeyring::new());
     assert!(shared.v3.lock().is_none());
-    assert!(unavailable_reason().is_some());
+    assert_eq!(shared.session.lock().connections(), Connections::V3);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Natively on Windows: the store in the folder given (the host uses
@@ -1401,7 +1416,7 @@ fn on_windows_a_commit_goes_through_dpapi_and_the_writer() {
         .is_some());
 
     let shared = crate::control::SharedControl::new(0, 10_000_000);
-    enable_in(&shared, &dir, SUBKEY);
+    enable_in(&shared, &dir, DpapiRegistry::new(SUBKEY, KEYRING_VALUE));
     let host_id = std::fs::read(dir.join("host-id")).unwrap();
     assert_eq!(host_id.len(), 16);
     assert!(matches!(
