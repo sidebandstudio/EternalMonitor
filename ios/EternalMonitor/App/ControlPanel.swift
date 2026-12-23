@@ -515,7 +515,7 @@ extension ScreenControls.Failure {
             }
         case .side: mac ? L("Your Mac couldn't move this screen.") : L("Your PC couldn't move this screen.")
         case .turn: L("Your PC couldn't turn this screen.")
-        case .text: L("Your PC couldn't change the text size.")
+        case .text: mac ? L("Your Mac couldn't change the text size.") : L("Your PC couldn't change the text size.")
         // The tour never fails.
         case .fit, .tour: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
         }

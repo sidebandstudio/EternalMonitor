@@ -831,7 +831,9 @@ final class ConnectionManager: ObservableObject {
     /// The user wants the PC to change something. It shows as on its way
     /// until the PC says that it is so.
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
-        clearScreenFailure()
+        // The tour ends because of a failure, and says so to the PC. The person
+        // still has to read what went wrong.
+        if kind != .tour { clearScreenFailure() }
         screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
         record(.info, "screen", "Asked the PC for \(kind)=\(value)")
         askForScreen()
@@ -844,7 +846,8 @@ final class ConnectionManager: ObservableObject {
     /// picture's way.
     var screenIsSettled: Bool {
         (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
-            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && pcGraphicsCard == nil && !secondScreenNeedsWindows11
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && pcGraphicsCard == nil
+            && !secondScreenNeedsWindows11
     }
 
     /// The PC on the other end can change its screen from here.
