@@ -42,10 +42,11 @@ use super::cookie::{self, CookieJar, CookieMode, LoadMeter};
 use super::handshake::Responder;
 use super::record::{Opener, RecordHeader, Sealer};
 use super::wire::{
-    self, Accept, HelloPayload, Msg1, Msg2Payload, SessionMessage, SlotStatus, V3Kind,
+    self, Accept, Declined, HelloPayload, Msg1, Msg2Payload, SessionMessage, SlotStatus, V3Kind,
 };
 use super::{
-    Id16, Key32, Random, Zeroizing, MAX_RECORDS_PER_DIRECTION, MAX_TIMESTAMP_US, SESSION_MAX_AGE,
+    Id16, Key32, Random, Zeroizing, MAX_RECORDS_PER_DIRECTION, MAX_TIMESTAMP_US, SESSION_ID_FLAG,
+    SESSION_MAX_AGE,
 };
 use crate::v2::control::ByeReason;
 
@@ -1517,12 +1518,25 @@ impl<A: PeerAddr> HostSessions<A> {
         out
     }
 
-    /// Answers a [`HostOutput::ConfirmRequested`] with `SessionBusy`: another
-    /// iPad is streaming. Seals it once under the pending session's send key,
+    /// The Hello of the pending session named by a
+    /// [`HostOutput::ConfirmRequested`].
+    pub fn pending_hello(&self, dev_id: &Id16, session_id: u32) -> Option<&HelloPayload> {
+        let pending = self.devices.get(dev_id)?.pending.as_ref()?;
+        (pending.session_id == session_id).then_some(&pending.hello)
+    }
+
+    /// Answers a [`HostOutput::ConfirmRequested`] with `SessionDeclined`: the
+    /// host has no session for this device now. Seals it once under the pending session's send key,
     /// to the confirm's address, and destroys the pending session; nothing
     /// else changes. A lost answer leaves the iPad's attempt to time out.
     /// Does nothing if that pending session is gone or past its lifetime.
-    pub fn busy(&mut self, now: Duration, dev_id: &Id16, session_id: u32) -> Vec<HostOutput<A>> {
+    pub fn decline(
+        &mut self,
+        now: Duration,
+        dev_id: &Id16,
+        session_id: u32,
+        declined: Declined,
+    ) -> Vec<HostOutput<A>> {
         let mut out = Vec::new();
         let Some(device) = self.devices.get_mut(dev_id) else {
             return out;
@@ -1537,7 +1551,7 @@ impl<A: PeerAddr> HostSessions<A> {
         let mut p = device.pending.take().expect("checked above");
         self.sessions.remove(&session_id);
         self.remember_expired(p.msg1_key, now);
-        let message = SessionMessage::Busy;
+        let message = SessionMessage::Declined(declined);
         if let Ok(sealed) = p.sealer.seal(message.inner_type(), &message.encode_body()) {
             out.push(HostOutput::Send {
                 to: p.peer.clone(),
@@ -1846,9 +1860,8 @@ impl<A: PeerAddr> HostSessions<A> {
         loop {
             let mut bytes = [0u8; 4];
             self.rng.fill(&mut bytes);
-            let id = u32::from_le_bytes(bytes);
-            if id != 0
-                && !self.sessions.contains_key(&id)
+            let id = u32::from_le_bytes(bytes) | SESSION_ID_FLAG;
+            if !self.sessions.contains_key(&id)
                 && !self.refusals.iter().any(|r| r.session_id == id)
                 && !self.refusal_contexts.iter().any(|c| c.session_id == id)
             {
@@ -2045,22 +2058,28 @@ mod tests {
     }
 
     #[test]
-    fn busy_answers_a_confirm_once_and_ends_the_pending_session() {
+    fn decline_answers_a_confirm_once_and_ends_the_pending_session() {
         let (mut host, creds) = setup();
+        let busy = || Declined {
+            status: 1,
+            reason: String::new(),
+        };
         let (mut sealer, opener, sid) = confirming(&mut host, &creds, 10, T0);
-        let out = host.busy(T0 + ms(10), &DEV, sid);
-        let busy = sends(&out);
-        assert_eq!(busy.len(), 1);
-        let opened = opener.open(&busy[0]).unwrap();
+        let hello = host.pending_hello(&DEV, sid).expect("pending");
+        assert_eq!(hello.timestamp_us, 10);
+        let out = host.decline(T0 + ms(10), &DEV, sid, busy());
+        let sent = sends(&out);
+        assert_eq!(sent.len(), 1);
+        let opened = opener.open(&sent[0]).unwrap();
         assert_eq!(
             (opened.inner_type, opened.body),
-            (wire::INNER_SESSION_BUSY, vec![])
+            (wire::INNER_SESSION_DECLINED, vec![1, 0])
         );
         assert_eq!(host.pending_session(&DEV), None);
         assert_eq!(host.live_session(&DEV), None);
         // Late answers and retries change nothing.
         assert!(host.commit(T0 + ms(20), &DEV, sid).is_empty());
-        assert!(host.busy(T0 + ms(20), &DEV, sid).is_empty());
+        assert!(host.decline(T0 + ms(20), &DEV, sid, busy()).is_empty());
         let retry = sealer.seal(wire::INNER_SESSION_CONFIRM, &[]).unwrap();
         assert!(host
             .handle_datagram(T0 + ms(30), &ADDR, &retry, &creds)

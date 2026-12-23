@@ -27,7 +27,7 @@ use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairResult, PairingClient, PairingConfig, PairingHost,
     PendingPairing, QrPayload, StoreResult, QR_LIFETIME,
 };
-use eternal_wire::v3::wire::SlotStatus;
+use eternal_wire::v3::wire::{PairHello, SlotStatus};
 use eternal_wire::v3::{Id16, Key32, SeededRandom, Zeroizing};
 use libfuzzer_sys::fuzz_target;
 
@@ -69,6 +69,7 @@ fuzz_target!(|data: &[u8]| {
     let mut qr: QrPayload = host.open(now, addr);
     let mut qr_expires = now + QR_LIFETIME;
     let mut rng = SeededRandom::new(99);
+    let hello = PairHello::default();
     let mut ipad: Option<PairingClient> = None;
     // What each pairing gave its iPad in message 2: the key, the expiry of
     // the QR it came from, and whether a confirm authorized its write.
@@ -155,7 +156,7 @@ fuzz_target!(|data: &[u8]| {
             0 => {
                 // A fresh pairing from the QR (a new nonce_i).
                 let client =
-                    PairingClient::start(&qr, &SLOT, "0.4.0", "iPad", 50_000, &mut rng).unwrap();
+                    PairingClient::start(&qr, &SLOT, "0.4.0", &hello, 50_000, &mut rng).unwrap();
                 let msg1 = client.msg1().to_vec();
                 seen.push(msg1.clone());
                 ipad = Some(client);
@@ -321,7 +322,7 @@ fuzz_target!(|data: &[u8]| {
                 let mut forged = qr.clone();
                 forged.secret = Zeroizing::new([b; 32]);
                 let mut client =
-                    PairingClient::start(&forged, &SLOT, "0.4.0", "x", 1, &mut rng).unwrap();
+                    PairingClient::start(&forged, &SLOT, "0.4.0", &hello, 1, &mut rng).unwrap();
                 let msg1 = client.msg1().to_vec();
                 for output in host.handle_datagram(now, &2, &msg1, &creds) {
                     assert!(!matches!(output, PairOutput::Store(_)));

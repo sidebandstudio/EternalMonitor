@@ -77,7 +77,8 @@ final class FuzzTests: XCTestCase {
                               c["input.too_new_payload"], c["input.pair_again_payload"]],
              { try? Msg2Payload.parse($0).encode() }),
             ("session", [[SessionMessage.innerConfirmAck] + c["status.full"], [SessionMessage.innerRefused] + c["status.empty"],
-                         [SessionMessage.innerBye, 2], [SessionMessage.innerConfirm], [0x12] + [UInt8](repeating: 0, count: 8)],
+                         [SessionMessage.innerBye, 2], [SessionMessage.innerConfirm],
+                         [SessionMessage.innerDeclined, 8, 7] + Array("encoder".utf8), [0x12] + [UInt8](repeating: 0, count: 8)],
              { input in
                  guard let inner = input.first else { return nil }
                  switch Result(catching: { try SessionMessage.parse(innerType: inner, body: Array(input.dropFirst())) }) {

@@ -275,6 +275,31 @@ public enum Wire {
     }
 }
 
+/// What a paired device may do, as the PC grants it. A device sends and
+/// expects only what its rights allow.
+public struct DeviceRights: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    /// Show the PC's picture and play its sound.
+    public static let screen = DeviceRights(rawValue: 1 << 0)
+    /// Touch, pen, keyboard and pointer input.
+    public static let controls = DeviceRights(rawValue: 1 << 1)
+    /// Send pictures and sound to the PC.
+    public static let camera = DeviceRights(rawValue: 1 << 2)
+}
+
+/// What a session is for.
+public enum SessionRole: UInt8, Sendable {
+    /// The one session the PC streams its picture to.
+    case screen = 0
+    /// A second device beside the screen, with its own key and rights.
+    case companion = 1
+}
+
 /// The encrypted payload of message 1: a timestamp and the session fields
 /// HELLO2 carries in v2.
 public struct HelloPayload: Equatable, Sendable {
@@ -291,6 +316,9 @@ public struct HelloPayload: Equatable, Sendable {
     public var preferredFps: UInt8 = 0
     public var deviceId: UInt64 = 0
     public var deviceName: String = ""
+    /// What the session is for: a `SessionRole`. A host turns away a role
+    /// it doesn't know.
+    public var role: UInt8 = SessionRole.screen.rawValue
 
     public init() {}
 
@@ -305,6 +333,7 @@ public struct HelloPayload: Equatable, Sendable {
         out.append(preferredFps)
         appendLE(&out, deviceId)
         appendName(&out, deviceName)
+        out.append(role)
         return out
     }
 
@@ -323,6 +352,7 @@ public struct HelloPayload: Equatable, Sendable {
         p.preferredFps = try r.u8()
         p.deviceId = try r.u64()
         p.deviceName = try r.name()
+        p.role = try r.u8()
         return p
     }
 }
@@ -432,6 +462,8 @@ public struct Accept: Equatable, Sendable {
     public var hostCaps: UInt16 = 0
     public var hostName: String = ""
     public var slotStatus = SlotStatus()
+    /// What this device may do.
+    public var rights: DeviceRights = []
 
     public init() {}
 }
@@ -474,6 +506,7 @@ public enum Msg2Payload: Equatable, Sendable {
             appendLE(&out, a.hostCaps)
             appendName(&out, a.hostName)
             a.slotStatus.encode(into: &out)
+            out.append(a.rights.rawValue)
         case .stale(let stored):
             out.append(Self.kindStale)
             appendLE(&out, stored)
@@ -506,6 +539,7 @@ public enum Msg2Payload: Equatable, Sendable {
             a.hostCaps = try r.u16()
             a.hostName = try r.name()
             a.slotStatus = try SlotStatus.read(&r)
+            a.rights = DeviceRights(rawValue: try r.u8())
             return .accept(a)
         case kindStale:
             return .stale(storedTimestampUs: try r.u64())
@@ -519,6 +553,19 @@ public enum Msg2Payload: Equatable, Sendable {
     }
 }
 
+/// Why a host turns a session down, as v2's HELLO_ACK says it.
+public struct Declined: Equatable, Sendable {
+    /// The v2 `HelloStatus`: 1, busy, while another iPad streams.
+    public var status: UInt8
+    /// The v2 ACK's `reason` token, or empty.
+    public var reason: String
+
+    public init(status: UInt8, reason: String = "") {
+        self.status = status
+        self.reason = reason
+    }
+}
+
 /// The sealed messages the session state machines act on themselves.
 /// Inner types below 0x40 are v2 packet types carrying their v2 body.
 public enum SessionMessage: Equatable, Sendable {
@@ -528,16 +575,16 @@ public enum SessionMessage: Equatable, Sendable {
     case confirmAck(SlotStatus)
     /// Host → iPad: this key's record conflicted and is retired.
     case refused(SlotStatus)
-    /// Host → iPad: another iPad is streaming; this session wasn't committed
-    /// and nothing changed. Empty body.
-    case busy
+    /// Host → iPad: no session now; this one wasn't committed and nothing
+    /// changed.
+    case declined(Declined)
     /// Either way: the session is over. One byte, the v2 `ByeReason`.
     case bye(UInt8)
 
     public static let innerConfirm: UInt8 = 0x50
     public static let innerConfirmAck: UInt8 = 0x51
     public static let innerRefused: UInt8 = 0x52
-    public static let innerBusy: UInt8 = 0x53
+    public static let innerDeclined: UInt8 = 0x53
     public static let innerBye: UInt8 = V2.byeType
 
     public var innerType: UInt8 {
@@ -545,7 +592,7 @@ public enum SessionMessage: Equatable, Sendable {
         case .confirm: return Self.innerConfirm
         case .confirmAck: return Self.innerConfirmAck
         case .refused: return Self.innerRefused
-        case .busy: return Self.innerBusy
+        case .declined: return Self.innerDeclined
         case .bye: return Self.innerBye
         }
     }
@@ -553,7 +600,10 @@ public enum SessionMessage: Equatable, Sendable {
     public func encodeBody() -> [UInt8] {
         var out: [UInt8] = []
         switch self {
-        case .confirm, .busy: break
+        case .confirm: break
+        case .declined(let declined):
+            out.append(declined.status)
+            appendName(&out, declined.reason)
         case .confirmAck(let status), .refused(let status): status.encode(into: &out)
         case .bye(let reason): out.append(reason)
         }
@@ -568,7 +618,7 @@ public enum SessionMessage: Equatable, Sendable {
         case innerConfirm: return .confirm
         case innerConfirmAck: return .confirmAck(try SlotStatus.read(&r))
         case innerRefused: return .refused(try SlotStatus.read(&r))
-        case innerBusy: return .busy
+        case innerDeclined: return .declined(Declined(status: try r.u8(), reason: try r.name()))
         case innerBye: return .bye(try r.u8())
         default: return nil
         }

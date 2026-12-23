@@ -98,6 +98,8 @@ pub const HOSTCAP_TABLET: u16 = 1 << 9;
 /// device with [`FEATURE_SCREEN_CONTROLS`]. Bit 10 is taken by another change
 /// in review.
 pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
+/// The host takes v3 connections ([`crate::v3`]) beside this one.
+pub const HOSTCAP_V3: u16 = 1 << 12;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;

@@ -21,10 +21,10 @@ use super::golden::{check, pattern};
 use super::handshake::{Initiator, Responder};
 use super::replay::ReplayWindow;
 use super::wire::{
-    self, Accept, HelloPayload, Msg2Payload, RecordState, SessionMessage, SlotStatus,
+    self, Accept, Declined, HelloPayload, Msg2Payload, RecordState, SessionMessage, SlotStatus,
 };
 use super::{session_prologue, Key32, V3Error, NOISE_PARAMS};
-use crate::v2::control::StreamConfig;
+use crate::v2::control::{HelloStatus, StreamConfig};
 use crate::v2::PacketType;
 
 /// The same fixed inputs as `session_golden.txt`, so message 1 is the same.
@@ -57,6 +57,7 @@ fn inputs() -> Inputs {
             preferred_fps: 120,
             device_id: 0x0102_0304_0506_0708,
             device_name: "Test iPad".into(),
+            role: wire::ROLE_COMPANION,
         },
     }
 }
@@ -174,6 +175,7 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
         host_caps: 0xFFFF,
         host_name: long_host_name(),
         slot_status: full_status(),
+        rights: 0xFF,
     });
     let accept_bytes = accept.encode();
     let (msg2_max, host_keys) = responder(&i, &msg1, &max_ephemeral)
@@ -217,7 +219,10 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
     let refused = SessionMessage::Refused(full_status());
     let bye = SessionMessage::Bye(2);
     let heartbeat_body = 0x1122_3344_5566_7788u64.to_le_bytes();
-    let busy = SessionMessage::Busy;
+    let declined = SessionMessage::Declined(Declined {
+        status: HelloStatus::Failed as u8,
+        reason: "encoder".into(),
+    });
     let confirm = SessionMessage::Confirm;
     let sealed = [
         (
@@ -239,9 +244,9 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
                 .unwrap(),
         ),
         (
-            "accept_max.record.busy",
+            "accept_max.record.declined",
             host_send
-                .seal(busy.inner_type(), &busy.encode_body())
+                .seal(declined.inner_type(), &declined.encode_body())
                 .unwrap(),
         ),
     ];

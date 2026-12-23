@@ -33,7 +33,9 @@ use std::time::Duration;
 use super::cookie::{self, CookieReply, HeldCookie};
 use super::handshake::Initiator;
 use super::record::{Opener, RecordHeader, Sealer};
-use super::wire::{self, Accept, HelloPayload, Msg2Payload, SessionMessage, SlotStatus, V3Kind};
+use super::wire::{
+    self, Accept, Declined, HelloPayload, Msg2Payload, SessionMessage, SlotStatus, V3Kind,
+};
 use super::{Id16, Key32, Random, MAX_RECORDS_PER_DIRECTION, MAX_TIMESTAMP_US, SESSION_MAX_AGE};
 use crate::v2::PacketType;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -154,10 +156,12 @@ pub enum ClientOutput {
     PairAgain {
         dev_id: Id16,
     },
-    /// Another iPad is streaming from the host: this attempt is over and
-    /// nothing changed. Show it; no attempt starts on its own.
-    Busy {
+    /// The host has no session for this iPad now, and says why: this
+    /// attempt is over and nothing changed. Show it; no attempt starts on
+    /// its own.
+    Declined {
         dev_id: Id16,
+        declined: Declined,
     },
     /// No usable answer within the attempt's window. Try the next key.
     AttemptFailed {
@@ -199,7 +203,11 @@ impl std::fmt::Debug for ClientOutput {
             Self::PairAgain { dev_id } => {
                 f.debug_struct("PairAgain").field("dev_id", dev_id).finish()
             }
-            Self::Busy { dev_id } => f.debug_struct("Busy").field("dev_id", dev_id).finish(),
+            Self::Declined { dev_id, declined } => f
+                .debug_struct("Declined")
+                .field("dev_id", dev_id)
+                .field("declined", declined)
+                .finish(),
             Self::AttemptFailed { dev_id } => f
                 .debug_struct("AttemptFailed")
                 .field("dev_id", dev_id)
@@ -679,10 +687,10 @@ impl Client {
                         self.retire_key(&dev_id);
                         out.push(ClientOutput::Refused { dev_id, status });
                     }
-                    Ok(Some(SessionMessage::Busy)) => {
+                    Ok(Some(SessionMessage::Declined(declined))) => {
                         // The host dropped this session: nothing to keep.
                         self.attempt = Attempt::Idle;
-                        out.push(ClientOutput::Busy { dev_id });
+                        out.push(ClientOutput::Declined { dev_id, declined });
                     }
                     // Only an application record is proof of a commit; an
                     // unknown protocol type is dropped.
@@ -732,9 +740,9 @@ impl Client {
                     self.retire_key(&dev_id);
                     out.push(ClientOutput::Refused { dev_id, status });
                 }
-                Ok(Some(SessionMessage::Busy)) => {
+                Ok(Some(SessionMessage::Declined(declined))) => {
                     self.abandoned.remove(index);
-                    out.push(ClientOutput::Busy { dev_id });
+                    out.push(ClientOutput::Declined { dev_id, declined });
                 }
                 Ok(None) if wire::is_application(opened.inner_type) => {
                     if !self.promote_abandoned(now, index, out) {
@@ -1204,7 +1212,7 @@ mod tests {
     }
 
     #[test]
-    fn busy_ends_the_attempt_and_keeps_everything_else() {
+    fn declined_ends_the_attempt_and_keeps_everything_else() {
         // A live session under the key, then a new attempt the host answers
         // busy (the host's other iPad case, sealed under the new session).
         let (mut ipad, _) = live_client();
@@ -1219,13 +1227,18 @@ mod tests {
         let (mut host_sealer, _) = keys.unwrap().responder(78);
         ipad.handle_datagram(T0 + Duration::from_secs(1), &msg2, 2_000);
         assert!(ipad.is_confirming());
-        let busy = SessionMessage::Busy;
+        let declined = Declined {
+            status: 1,
+            reason: String::new(),
+        };
+        let busy = SessionMessage::Declined(declined.clone());
         let record = host_sealer
             .seal(busy.inner_type(), &busy.encode_body())
             .unwrap();
         let out = ipad.handle_datagram(T0 + Duration::from_secs(1), &record, 2_000);
-        assert!(out.contains(&ClientOutput::Busy {
-            dev_id: key().dev_id
+        assert!(out.contains(&ClientOutput::Declined {
+            dev_id: key().dev_id,
+            declined
         }));
         assert!(!ipad.is_confirming() && !ipad.is_connecting());
         assert_eq!(

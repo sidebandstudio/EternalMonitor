@@ -24,7 +24,7 @@ use eternal_wire::v3::host::{HostConfig, HostCredentials, HostOutput, HostSessio
 use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairingClient, PairingConfig, PairingHost,
 };
-use eternal_wire::v3::wire::{self, Accept, HelloPayload, SlotStatus, V3Kind};
+use eternal_wire::v3::wire::{self, Accept, HelloPayload, PairHello, SlotStatus, V3Kind};
 use eternal_wire::v3::{Id16, Key32, SeededRandom, Zeroizing};
 use libfuzzer_sys::fuzz_target;
 
@@ -237,7 +237,7 @@ fn pairing(mode: u8, data: &[u8]) {
     let qr = host.open(now, SocketAddr::from(([10, 0, 0, 1], 47_700)));
     let mut rng = SeededRandom::new(9);
     let mut ipad =
-        PairingClient::start(&qr, &[0x5A; 16], "0.4.0", "iPad", 50_000, &mut rng).unwrap();
+        PairingClient::start(&qr, &[0x5A; 16], "0.4.0", &PairHello::default(), 50_000, &mut rng).unwrap();
     let mut seen: Vec<Vec<u8>> = vec![ipad.msg1().to_vec()];
     let mut replies: Vec<Vec<u8>> = Vec::new();
 

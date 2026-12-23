@@ -63,7 +63,10 @@ fn client(qr: &QrPayload, seed: u64) -> PairingClient {
         qr,
         &SLOT,
         "0.4.0",
-        "Test iPad",
+        &PairHello {
+            device_name: "Test iPad".into(),
+            rights: 0xFF,
+        },
         50_000,
         &mut SeededRandom::new(seed),
     )
@@ -103,6 +106,7 @@ fn a_qr_round_trips_and_parses_only_its_own_form() {
         nonce_r: [0x0F; 16],
         secret: Zeroizing::new([0xA1; 32]),
         host_version: "0.4.0".into(),
+        v2_token: None,
     };
     let text = qr.encode();
     assert_eq!(
@@ -120,6 +124,17 @@ fn a_qr_round_trips_and_parses_only_its_own_form() {
         ..qr.clone()
     };
     assert_eq!(QrPayload::parse(&v6.encode()).unwrap(), v6);
+    let both = QrPayload {
+        v2_token: Some([0x5E; 16]),
+        ..qr.clone()
+    };
+    let shown = both.encode();
+    assert!(shown.starts_with(&format!(
+        "eternaldisplay://192.168.1.5:47700?t={}&v=3&h=",
+        "5e".repeat(16)
+    )));
+    assert_eq!(QrPayload::parse(&shown).unwrap(), both);
+    assert!(QrPayload::parse(&shown.replace("t=5e", "t=5E")).is_err());
 
     for bad in [
         text.replace("eternaldisplay://", "eternaldisplay:/"),
@@ -213,11 +228,12 @@ fn pairing_vectors() {
         dev_id: [0x66; 16],
         k_new: Zeroizing::new([0x77; 32]),
         host_name: "PC".into(),
+        rights: 0b101,
     };
     let mut expected = vec![0x04, 0x03, 0x02, 0x01];
     expected.extend_from_slice(&[0x66; 16]);
     expected.extend_from_slice(&[0x77; 32]);
-    expected.extend_from_slice(&[2, b'P', b'C']);
+    expected.extend_from_slice(&[2, b'P', b'C', 0b101]);
     assert_eq!(*accept.encode(), expected);
     assert_eq!(PairAccept::parse(&expected).unwrap(), accept);
 
@@ -255,6 +271,10 @@ fn an_ipad_pairs_and_the_host_stores_second() {
     assert_eq!(pending.slot_id, SLOT);
     assert_eq!(pending.replaces, None);
     assert_eq!(pending.device_name, "Test iPad");
+    // It asked for every right, and got those this host gives.
+    let rights = RIGHT_SCREEN | RIGHT_CONTROLS;
+    assert_eq!(pending.rights, rights);
+    assert_eq!(ipad.accept.as_ref().unwrap().rights, rights);
     assert!(host.is_open(), "S isn't used up until the write");
 
     // Only after the write: PairDone with the slot status.

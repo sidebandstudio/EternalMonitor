@@ -144,6 +144,8 @@ pub struct NewRecord {
     /// Set only after a valid replace proof from the slot's active key.
     pub replaces: Option<Id16>,
     pub device_name: String,
+    /// What the device may do (`eternal_wire::v3::wire::RIGHT_*`).
+    pub rights: u8,
 }
 
 /// The result of [`CredentialStore::finalize`].
@@ -165,6 +167,7 @@ pub struct RecordInfo {
     pub state: RecordState,
     pub replaces: Option<Id16>,
     pub device_name: String,
+    pub rights: u8,
     pub created_at_s: u64,
 }
 
@@ -205,6 +208,7 @@ struct Record {
     slot_id: Id16,
     state: RecordState,
     replaces: Option<Id16>,
+    rights: u8,
     created_at_s: u64,
     committed_timestamp_us: u64,
     device_name: String,
@@ -468,6 +472,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
                 slot_id: r.slot_id,
                 state: r.state,
                 replaces: r.replaces,
+                rights: r.rights,
                 created_at_s: r.created_at_s,
                 committed_timestamp_us: r.committed_timestamp_us,
                 device_name: r.device_name.clone(),
@@ -691,6 +696,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
                 slot_id: r.slot_id,
                 state: r.state,
                 replaces: r.replaces,
+                rights: r.rights,
                 created_at_s: r.created_at_s,
                 committed_timestamp_us: r.committed_timestamp_us,
                 device_name: r.device_name.clone(),
@@ -878,6 +884,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
             slot_id: record.slot_id,
             state: RecordState::Pending,
             replaces: record.replaces,
+            rights: record.rights,
             created_at_s: now_s,
             committed_timestamp_us: 0,
             device_name: truncated_name(&record.device_name),
@@ -1001,6 +1008,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
                 slot_id: r.slot_id,
                 state: r.state,
                 replaces: r.replaces,
+                rights: r.rights,
                 device_name: r.device_name.clone(),
                 created_at_s: r.created_at_s,
             })
@@ -1050,6 +1058,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
                     slot_id: r.slot_id,
                     state: r.state,
                     replaces: r.replaces,
+                    rights: r.rights,
                     created_at_s: r.created_at_s,
                 },
             );
@@ -1106,6 +1115,7 @@ struct RecordMeta {
     slot_id: Id16,
     state: RecordState,
     replaces: Option<Id16>,
+    rights: u8,
     created_at_s: u64,
 }
 
@@ -1176,6 +1186,11 @@ impl CredentialSnapshot {
         self.meta.get(dev_id).and_then(|m| m.replaces)
     }
 
+    /// What the device of `dev_id` may do; nothing without a record.
+    pub fn rights(&self, dev_id: &Id16) -> u8 {
+        self.meta.get(dev_id).map_or(0, |m| m.rights)
+    }
+
     /// The pending records [`CredentialStore::expire`] would retire at
     /// `now_s`.
     pub fn expiring(&self, now_s: u64) -> Vec<Id16> {
@@ -1223,6 +1238,7 @@ impl HostCredentials for StoreCredentials {
     fn accept_template(&self, dev_id: &Id16) -> Accept {
         let mut accept = self.accept.clone();
         accept.slot_status = self.snapshot.slot_status(dev_id);
+        accept.rights = self.snapshot.rights(dev_id);
         accept
     }
 

@@ -13,6 +13,7 @@
 //! record count u16 (≤ MAX_RECORDS), then each record:
 //!   dev_id 16, slot_id 16, state u8 (0 pending, 1 active),
 //!   flags u8 (bit 0: replaces present), [replaces 16],
+//!   rights u8 (what the device may do, `eternal_wire::v3::wire::RIGHT_*`),
 //!   created_at_s u64, committed_timestamp_us u64,
 //!   name length u8 (≤ 64) + UTF-8 name,
 //!   wrap nonce 12, wrapped key 48 (ChaCha20-Poly1305 of K_dev)
@@ -119,6 +120,7 @@ pub struct DiskRecord {
     pub slot_id: Id16,
     pub state: RecordState,
     pub replaces: Option<Id16>,
+    pub rights: u8,
     pub created_at_s: u64,
     pub committed_timestamp_us: u64,
     pub device_name: String,
@@ -322,6 +324,7 @@ pub fn encode_db(db: &DbFile, keys: &GenerationKeys) -> Vec<u8> {
             }
             None => out.push(0),
         }
+        out.push(r.rights);
         out.extend_from_slice(&r.created_at_s.to_le_bytes());
         out.extend_from_slice(&r.committed_timestamp_us.to_le_bytes());
         out.push(r.device_name.len() as u8);
@@ -385,6 +388,7 @@ pub fn parse_db(file: &[u8]) -> Result<DbFile, FormatError> {
             1 => Some(r.id()?),
             _ => return Err(FormatError::InvalidField("flags")),
         };
+        let rights = r.u8()?;
         let created_at_s = r.u64()?;
         let committed_timestamp_us = r.u64()?;
         let name_len = usize::from(r.u8()?);
@@ -401,6 +405,7 @@ pub fn parse_db(file: &[u8]) -> Result<DbFile, FormatError> {
             slot_id,
             state,
             replaces,
+            rights,
             created_at_s,
             committed_timestamp_us,
             device_name,
@@ -704,6 +709,7 @@ mod tests {
             slot_id: [slot; 16],
             state,
             replaces: None,
+            rights: 3,
             created_at_s: 1_000,
             committed_timestamp_us: 7,
             device_name: "iPad".into(),

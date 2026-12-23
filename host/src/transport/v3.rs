@@ -7,10 +7,15 @@
 //! results back. Tests run the same jobs on a real store.
 //!
 //! - **Message 1, `SessionConfirm` and every sealed record** go to the
-//!   session table. Cleartext v2 control never reaches [`Session`] in v3
-//!   mode, except HELLO2, which is turned away (`VersionUnsupported`,
-//!   version 3): a record's `session_id` travels in the clear, so a
-//!   cleartext message naming it proves nothing.
+//!   session table. Cleartext v2 control never reaches [`Session`] for a v3
+//!   session: a record's `session_id` travels in the clear, so a cleartext
+//!   message naming it proves nothing. A v2 iPad's goes to [`Session`] as
+//!   ever while the host takes both ([`Connections`]); a host that takes
+//!   only v3 turns its HELLO2 away (`VersionUnsupported`, version 3).
+//! - **One screen, one companion.** The session of an iPad that shows the
+//!   screen runs in [`Session`]. Beside it, one device with another role has
+//!   a session of its own here: it carries no picture, holds up nothing of
+//!   the stream, and starts and ends alone.
 //! - **The commit rule** (design §4.4). A `SessionConfirm` for a pending
 //!   session is decided from the store's snapshot, in memory: a Finalize
 //!   that would conflict is refused (the record is retired durably, then
@@ -38,7 +43,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
-use eternal_wire::v2::control::{ByeReason, ControlMessage, CONTROL_HEADER_SIZE};
+use eternal_wire::v2::control::{
+    ByeReason, ControlHeader, ControlMessage, HelloStatus, Pong, CONTROL_HEADER_SIZE,
+    FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
+    HOSTCAP_NACK, HOSTCAP_POINTER, HOSTCAP_TABLET,
+};
 use eternal_wire::v2::{CommonPrefix, PacketType};
 use eternal_wire::v3::cookie::CookieMode;
 use eternal_wire::v3::host::{
@@ -47,14 +56,17 @@ use eternal_wire::v3::host::{
 use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairingConfig, PairingHost, QrPayload, StoreResult,
 };
-use eternal_wire::v3::wire::{Accept, SlotStatus};
-use eternal_wire::v3::{Id16, Key32, Random, Zeroizing, EXT_PAIR_QR};
+use eternal_wire::v3::wire::{
+    Accept, Declined, HelloPayload, SlotStatus, RIGHT_CONTROLS, RIGHT_SCREEN, ROLE_COMPANION,
+    ROLE_SCREEN,
+};
+use eternal_wire::v3::{Id16, Key32, Random, Zeroizing, EXT_PAIR_QR, SESSION_ID_FLAG};
 use tracing::{info, warn};
 
 use super::link::{LinkId, PeerId};
 use super::session::{
-    Actions, ConfigSource, EndReason, Goodbye, Session, HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT,
-    REPORT_INTERVAL_MS,
+    declined, Actions, ConfigSource, Connections, EndReason, Goodbye, Session, HEARTBEAT_INTERVAL,
+    HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
 
 impl PeerAddr for PeerId {
@@ -123,6 +135,7 @@ pub enum StoreJob {
         key: SecretKey,
         replaces: Option<Id16>,
         device_name: String,
+        rights: u8,
         now_s: u64,
     },
 }
@@ -196,6 +209,7 @@ pub fn run_job<D: eternal_credstore::Disk, K: eternal_credstore::Keyring>(
             key,
             replaces,
             device_name,
+            rights,
             now_s,
         } => store
             .add_pending(
@@ -205,6 +219,7 @@ pub fn run_job<D: eternal_credstore::Disk, K: eternal_credstore::Keyring>(
                     key: key.0.clone(),
                     replaces: *replaces,
                     device_name: device_name.clone(),
+                    rights: *rights,
                 },
                 *now_s,
             )
@@ -315,6 +330,7 @@ impl HostCredentials for Credentials {
     fn accept_template(&self, dev_id: &Id16) -> Accept {
         let mut accept = self.accept.clone();
         accept.slot_status = HostCredentials::slot_status(self, dev_id);
+        accept.rights = self.snapshot.rights(dev_id);
         accept
     }
 
@@ -351,9 +367,9 @@ pub enum PairingClosed {
     Full,
 }
 
-/// The v3 session [`Session`] streams to.
+/// A live v3 session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Streaming {
+struct Live {
     dev_id: Id16,
     session_id: u32,
 }
@@ -362,7 +378,10 @@ pub struct V3Host {
     sessions: HostSessions<PeerId>,
     creds: Credentials,
     pairings: Pairings,
-    streaming: Option<Streaming>,
+    /// The one [`Session`] streams to.
+    streaming: Option<Live>,
+    /// The one of the device beside the screen.
+    companion: Option<Live>,
     /// Jobs for the writer, oldest first.
     outbox: VecDeque<StoreJob>,
     /// QR pairing: the window and the pairing in flight.
@@ -433,6 +452,7 @@ impl V3Host {
             },
             pairings,
             streaming: None,
+            companion: None,
             outbox: VecDeque::new(),
             pairing: PairingHost::new(
                 PairingConfig {
@@ -497,17 +517,22 @@ impl V3Host {
             stream_config,
             // Every v3 iPad knows these. The pointer stays in the video
             // (`Session::pointer_session_id`).
-            host_caps: (config.host_caps() & !eternal_wire::v2::control::HOSTCAP_POINTER)
-                | eternal_wire::v2::control::HOSTCAP_NACK
-                | eternal_wire::v2::control::HOSTCAP_KEYFRAME_PER_LOSS
-                | eternal_wire::v2::control::HOSTCAP_MEDIA_SIZE,
+            host_caps: (config.host_caps() & !HOSTCAP_POINTER)
+                | if config.tablet_mode() {
+                    HOSTCAP_TABLET
+                } else {
+                    HOSTCAP_NACK | HOSTCAP_KEYFRAME_PER_LOSS | HOSTCAP_MEDIA_SIZE
+                },
             host_name: config.host_name(),
             slot_status: SlotStatus::default(),
+            rights: 0,
         };
     }
 
-    /// Handles one inbound datagram in v3 mode. HELLO2 goes to [`Session`]
-    /// to be turned away; any other cleartext control is dropped.
+    /// Handles one inbound datagram. `None` for one that is not v3's and that
+    /// [`Session`] may see as it is (see [`handle_v2`]): a HELLO2, and any
+    /// other v2 message while the host takes v2, unless it names a v3
+    /// session.
     pub fn handle_datagram(
         &mut self,
         session: &mut Session,
@@ -515,13 +540,20 @@ impl V3Host {
         datagram: &[u8],
         config: &impl ConfigSource,
         now: Instant,
-    ) -> Actions {
+    ) -> Option<Actions> {
         use eternal_wire::v3::wire::{classify, V3Kind};
         let mut actions = Actions::default();
         let kind = classify(datagram);
-        if source.link != LinkId::Udp && kind != V3Kind::Other {
+        if kind == V3Kind::Other {
+            let control = split_control(datagram);
+            let hello = control.is_some_and(|(kind, ..)| kind == PacketType::Hello2 as u8);
+            let names_v3 = control.is_some_and(|(_, id, _)| id & SESSION_ID_FLAG != 0);
+            let v2 = hello || session.connections() == Connections::Both && !names_v3;
+            return (!v2).then_some(actions);
+        }
+        if source.link != LinkId::Udp {
             // v3 over the USB tunnel comes with sealed media (phase 5).
-            return actions;
+            return Some(actions);
         }
         let at = self.at(now);
         // Pairing only while the store can take its write; otherwise its
@@ -540,36 +572,18 @@ impl V3Host {
                 .pairing
                 .handle_datagram(at, &source, datagram, &self.creds);
             self.apply_pairing(out, now, &mut actions);
-            return actions;
+            return Some(actions);
         }
-        match kind {
+        if kind == V3Kind::Handshake1 {
             // Message 2 carries the host's HelloAck fields.
-            V3Kind::Handshake1 => self.refresh_accept(session, config),
-            V3Kind::Sealed => {}
-            V3Kind::Handshake2 => return actions,
-            V3Kind::Other => {
-                if let Ok((header, message @ ControlMessage::Hello2(_))) =
-                    eternal_wire::v2::control::parse_control(datagram)
-                {
-                    let refused = session.handle_datagram(
-                        source,
-                        &header,
-                        message,
-                        datagram.len(),
-                        config,
-                        now,
-                    );
-                    actions.merge(refused);
-                }
-                return actions;
-            }
+            self.refresh_accept(session, config);
         }
         let out = self
             .sessions
             .handle_datagram(at, &source, datagram, &self.creds);
         self.follow_peer(session, &mut actions);
         self.apply(session, out, config, now, &mut actions);
-        actions
+        Some(actions)
     }
 
     /// Acts on the pairing's outputs: answers go out as they are (sealed, or
@@ -584,6 +598,7 @@ impl V3Host {
                     key: SecretKey(pending.key),
                     replaces: pending.replaces,
                     device_name: pending.device_name,
+                    rights: pending.rights,
                     now_s: self.wall_s(now),
                 }),
                 PairOutput::Paired { device_name, .. } => {
@@ -652,12 +667,18 @@ impl V3Host {
                 HostOutput::Committed {
                     dev_id,
                     session_id,
+                    replaced,
                     timestamp_us,
                     hello,
                     peer,
-                    ..
                 } => {
-                    if let Some(other) = self.streaming.filter(|s| s.dev_id != dev_id) {
+                    let screen = hello.role == ROLE_SCREEN;
+                    let served = if screen {
+                        &mut self.streaming
+                    } else {
+                        &mut self.companion
+                    };
+                    if let Some(other) = served.take_if(|s| s.dev_id != dev_id) {
                         // The same iPad under another of its records is
                         // superseded; another iPad's session on hold gives
                         // up the stream.
@@ -666,7 +687,6 @@ impl V3Host {
                         } else {
                             (CloseReason::Liveness, EndReason::Liveness)
                         };
-                        self.streaming = None;
                         let at = self.at(now);
                         queue.extend(self.sessions.end(at, &other.dev_id, close));
                         actions.merge(session.end_v3(other.session_id, end, now));
@@ -695,12 +715,22 @@ impl V3Host {
                         finalize,
                         retires,
                     });
-                    actions.merge(session.begin_v3(peer, session_id, &hello, now));
-                    // The session it replaced in this pass is not a lost
-                    // client: the stream goes on, to the new session, and
-                    // `new_target` lets go of what the old one held.
-                    actions.client_lost = false;
-                    self.streaming = Some(Streaming { dev_id, session_id });
+                    if screen {
+                        let hello = self.permitted(&dev_id, hello);
+                        actions.merge(session.begin_v3(peer, session_id, &hello, config, now));
+                        // The session it replaced in this pass is not a lost
+                        // client: the stream goes on, to the new session, and
+                        // `new_target` lets go of what the old one held.
+                        actions.client_lost = false;
+                        self.streaming = Some(Live { dev_id, session_id });
+                    } else {
+                        info!(%peer, session_id, device = %hello.device_name, "A device beside the screen connected");
+                        if let Some(old) = replaced {
+                            // The same device may have shown the screen.
+                            actions.merge(session.end_v3(old, EndReason::Superseded, now));
+                        }
+                        self.companion = Some(Live { dev_id, session_id });
+                    }
                 }
                 HostOutput::Deliver {
                     dev_id,
@@ -709,7 +739,12 @@ impl V3Host {
                     inner_type,
                     body,
                 } => {
-                    if self.streaming != Some(Streaming { dev_id, session_id }) {
+                    let from = Live { dev_id, session_id };
+                    if self.companion == Some(from) {
+                        self.hear_companion(from, inner_type, &body, now, actions);
+                        continue;
+                    }
+                    if self.streaming != Some(from) {
                         continue;
                     }
                     let Some(source) = self.sessions.live_peer(&dev_id).copied() else {
@@ -739,7 +774,11 @@ impl V3Host {
                     session_id,
                     reason,
                 } => {
-                    if self.streaming == Some(Streaming { dev_id, session_id }) {
+                    let closed = Live { dev_id, session_id };
+                    if self.companion.take_if(|c| *c == closed).is_some() {
+                        info!(session_id, ?reason, "The device beside the screen left");
+                    }
+                    if self.streaming == Some(closed) {
                         self.streaming = None;
                         let reason = match reason {
                             CloseReason::Superseded => EndReason::Superseded,
@@ -783,20 +822,90 @@ impl V3Host {
             }
             return Vec::new();
         }
-        let busy = !session.takes_v3(config, now)
-            || session.is_active()
-                && !session.on_hold()
-                && self
-                    .streaming
-                    .is_none_or(|s| !self.same_slot(&s.dev_id, &dev_id));
-        if busy {
-            info!(
-                session_id,
-                "Second client turned away while a session is active"
-            );
-            return self.sessions.busy(at, &dev_id, session_id);
+        let Some(hello) = self.sessions.pending_hello(&dev_id, session_id).cloned() else {
+            return Vec::new();
+        };
+        match self.admit(session, &dev_id, hello, config, now) {
+            Ok(()) => self.sessions.commit(at, &dev_id, session_id),
+            Err(None) => Vec::new(),
+            Err(Some(declined)) => {
+                info!(session_id, ?declined, "Client turned away (v3)");
+                self.sessions.decline(at, &dev_id, session_id, declined)
+            }
         }
-        self.sessions.commit(at, &dev_id, session_id)
+    }
+
+    /// Whether the session `hello` asks for may start, and what its device
+    /// is told if not ([`Session::admit_v3`]).
+    fn admit(
+        &self,
+        session: &Session,
+        dev_id: &Id16,
+        hello: HelloPayload,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Result<(), Option<Declined>> {
+        let ours = |live: &Live| self.same_slot(&live.dev_id, dev_id);
+        let rights = self.creds.snapshot.rights(dev_id);
+        match hello.role {
+            ROLE_SCREEN if rights & RIGHT_SCREEN != 0 => {
+                let supersedes = self.streaming.as_ref().is_some_and(ours);
+                let hello = self.permitted(dev_id, hello);
+                session.admit_v3(&hello, supersedes, config, now)
+            }
+            ROLE_COMPANION if rights & !RIGHT_SCREEN != 0 => {
+                session.open_to_v3(now)?;
+                if self.companion.as_ref().is_none_or(ours) {
+                    Ok(())
+                } else {
+                    Err(Some(declined(HelloStatus::Busy, "")))
+                }
+            }
+            _ => Err(Some(declined(HelloStatus::Unauthorized, ""))),
+        }
+    }
+
+    /// `hello` with only what its device may do on this host.
+    fn permitted(&self, dev_id: &Id16, mut hello: HelloPayload) -> HelloPayload {
+        if self.creds.snapshot.rights(dev_id) & RIGHT_CONTROLS == 0 {
+            hello.feature_caps &= !(FEATURE_WANTS_INPUT | FEATURE_SCREEN_CONTROLS);
+        }
+        hello
+    }
+
+    /// The device beside the screen sent an application message. Its pings
+    /// are answered: they keep its session, and tell it that the host is
+    /// there. Nothing else is of use to the host yet.
+    fn hear_companion(
+        &mut self,
+        from: Live,
+        inner_type: u8,
+        body: &[u8],
+        now: Instant,
+        actions: &mut Actions,
+    ) {
+        let ping = rebuild_control(inner_type, from.session_id, 0, body)
+            .and_then(|datagram| eternal_wire::v2::control::parse_control(&datagram).ok());
+        let Some((_, ControlMessage::Ping(ping))) = ping else {
+            return;
+        };
+        let received = crate::clock::host_now_us();
+        let pong = eternal_wire::v2::control::encode_control(
+            from.session_id,
+            0,
+            &ControlMessage::Pong(Pong {
+                t1_us: ping.t1_us,
+                t2_us: received,
+                t3_us: crate::clock::host_now_us(),
+            }),
+        );
+        let sealed = self.sessions.seal(
+            self.at(now),
+            &from.dev_id,
+            PacketType::Pong as u8,
+            &pong[CONTROL_HEADER_SIZE..],
+        );
+        actions.replies.extend(sealed);
     }
 
     /// Whether finalizing `dev_id` would conflict, counting the Finalizes
@@ -957,8 +1066,8 @@ impl V3Host {
             // unknown whether its write landed.
             self.pairing.close();
             self.pairing.abandon();
-            if let Some(streaming) = self.streaming {
-                out.extend(self.end_sessions(session, &streaming.dev_id, now, &mut actions));
+            for live in [self.streaming, self.companion].into_iter().flatten() {
+                out.extend(self.end_sessions(session, &live.dev_id, now, &mut actions));
             }
             self.apply(session, out, config, now, &mut actions);
             return actions;
@@ -1066,10 +1175,10 @@ impl V3Host {
         actions
     }
 
-    /// Seals what [`Session`] decided to send: control replies to the v3
-    /// session it streams to go sealed; its goodbye becomes the session
-    /// table's sealed BYE. Call it on every [`Actions`] that [`Session`]
-    /// produced outside this module (its own ticks, stream config
+    /// Seals what [`Session`] decided to send a v3 session: its control
+    /// replies, and its goodbye, which becomes the session table's BYE. A v2
+    /// session's go out as they are. Call it on every [`Actions`] that
+    /// [`Session`] produced outside this module (its own ticks, stream config
     /// notifies).
     pub fn seal(&mut self, session: &Session, now: Instant, actions: &mut Actions) {
         let at = self.at(now);
@@ -1077,37 +1186,10 @@ impl V3Host {
             .into_iter()
             .filter_map(|(to, datagram)| self.seal_reply(at, to, datagram))
             .collect();
-        let to_browser =
-            |goodbye: &mut Goodbye| matches!(goodbye.peer.link, LinkId::Browser { .. });
-        let browsers = actions.goodbye.take_if(to_browser);
-        if let Some(goodbye) = actions.goodbye.take() {
-            if let (Some(streaming), Ok((header, ControlMessage::Bye(bye)))) = (
-                self.streaming,
-                eternal_wire::v2::control::parse_control(&goodbye.bye),
-            ) {
-                if header.session_id == streaming.session_id {
-                    let state = goodbye
-                        .state
-                        .and_then(|state| self.seal_reply(at, goodbye.peer, state))
-                        .map(|(_, state)| state);
-                    self.streaming = None;
-                    let ended = self
-                        .sessions
-                        .end(at, &streaming.dev_id, CloseReason::Host(bye));
-                    for output in ended {
-                        if let HostOutput::Send { to, datagram } = output {
-                            // Sent like v2's goodbye, a few copies apart.
-                            actions.goodbye = Some(Goodbye {
-                                peer: to,
-                                state: state.clone(),
-                                bye: datagram,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        actions.goodbye = actions.goodbye.take().or(browsers);
+        actions.goodbye = actions
+            .goodbye
+            .take()
+            .and_then(|goodbye| self.seal_goodbye(at, goodbye));
         // [`Session`] ended the stream on its own (liveness, an update, a
         // lost link): the v3 session ends with it.
         if let Some(streaming) = self.streaming {
@@ -1125,29 +1207,51 @@ impl V3Host {
         }
     }
 
-    /// One control datagram [`Session`] made, sealed; `None` when it is for
-    /// a session v3 ended, or is a goodbye, which [`Self::seal`] sends.
+    /// One control datagram [`Session`] made, sealed if it is for a v3
+    /// session; `None` when that is over.
     fn seal_reply(
         &mut self,
         at: Duration,
         to: PeerId,
         datagram: Vec<u8>,
     ) -> Option<(PeerId, Vec<u8>)> {
-        // A browser's link is encrypted by the browser viewer.
-        if matches!(to.link, LinkId::Browser { .. }) {
-            return Some((to, datagram));
-        }
         match split_control(&datagram) {
-            // A refused HELLO2 (session 0) and every record already sealed
-            // go out as they are.
-            None | Some((_, 0, _)) => Some((to, datagram)),
-            Some((packet_type, session_id, body)) => {
-                let streaming = self.streaming.filter(|s| {
-                    s.session_id == session_id && packet_type != PacketType::Bye as u8
-                })?;
+            Some((packet_type, session_id, body)) if session_id & SESSION_ID_FLAG != 0 => {
+                let streaming = self.streaming.filter(|s| s.session_id == session_id)?;
                 self.sessions.seal(at, &streaming.dev_id, packet_type, body)
             }
+            // A v2 session's, a refused HELLO2, or a record sealed before.
+            _ => Some((to, datagram)),
         }
+    }
+
+    /// [`Session`]'s goodbye: a v3 session's ends it in the session table.
+    fn seal_goodbye(&mut self, at: Duration, goodbye: Goodbye) -> Option<Goodbye> {
+        let (_, session_id, _) = split_control(&goodbye.bye)?;
+        if session_id & SESSION_ID_FLAG == 0 {
+            return Some(goodbye);
+        }
+        let Ok((_, ControlMessage::Bye(bye))) =
+            eternal_wire::v2::control::parse_control(&goodbye.bye)
+        else {
+            return None;
+        };
+        let state = goodbye
+            .state
+            .and_then(|state| self.seal_reply(at, goodbye.peer, state));
+        let streaming = self.streaming.take_if(|s| s.session_id == session_id)?;
+        self.sessions
+            .end(at, &streaming.dev_id, CloseReason::Host(bye))
+            .into_iter()
+            .find_map(|output| match output {
+                // Sent like v2's goodbye, a few copies apart.
+                HostOutput::Send { to, datagram } => Some(Goodbye {
+                    peer: to,
+                    state: state.clone().map(|(_, state)| state),
+                    bye: datagram,
+                }),
+                _ => None,
+            })
     }
 
     /// Ends every session, for shutdown.
@@ -1338,7 +1442,8 @@ impl V3Runtime {
     }
 }
 
-/// Feeds one datagram to the v3 host, if v3 is on. `None` with v3 off.
+/// Feeds one datagram to the v3 host. `None` with v3 off, or when the
+/// datagram is [`handle_v2`]'s.
 pub fn on_datagram(
     shared: &crate::control::SharedControl,
     source: PeerId,
@@ -1355,7 +1460,27 @@ pub fn on_datagram(
             .handle_datagram(&mut session, source, datagram, config, now)
     };
     runtime.flush();
-    Some(actions)
+    actions
+}
+
+/// A v2 iPad's message, for [`Session`]. What it does to a v3 session (a
+/// silent one gives way to another iPad) is said sealed.
+pub fn handle_v2(
+    shared: &crate::control::SharedControl,
+    source: PeerId,
+    header: &ControlHeader,
+    message: ControlMessage,
+    datagram_len: usize,
+    config: &impl ConfigSource,
+    now: Instant,
+) -> Actions {
+    let mut v3 = shared.v3.lock();
+    let mut session = shared.session.lock();
+    let mut actions = session.handle_datagram(source, header, message, datagram_len, config, now);
+    if let Some(runtime) = v3.as_mut() {
+        runtime.host.seal(&session, now, &mut actions);
+    }
+    actions
 }
 
 /// The session's tick. In v3 mode its sends are sealed, the session table's
@@ -1479,10 +1604,7 @@ pub fn seal_replies(
 }
 
 /// The goodbye an update left for a stopped stream, sealed in v3 mode.
-pub fn take_goodbye(
-    shared: &crate::control::SharedControl,
-    now: Instant,
-) -> Option<Goodbye> {
+pub fn take_goodbye(shared: &crate::control::SharedControl, now: Instant) -> Option<Goodbye> {
     let goodbye = shared.session.lock().take_goodbye();
     let mut v3 = shared.v3.lock();
     let Some(runtime) = v3.as_mut() else {
@@ -1558,10 +1680,10 @@ pub fn host_id(dir: &std::path::Path, rng: &mut dyn Random) -> std::io::Result<I
     Ok(id)
 }
 
-/// Turns v3 on with this store: from here every HELLO2 is turned away, and
-/// v3 iPads connect with the records it holds. A store that can't open
-/// leaves the host in v3 mode with its pairings unavailable; nothing on disk
-/// or in the keyring is changed.
+/// Turns v3 on with this store: from here v3 iPads connect with the records
+/// it holds. A v2 iPad still connects as before, except to a Mac, which has
+/// taken only v3 from the start. A store that can't open leaves the host's
+/// pairings unavailable; nothing on disk or in the keyring is changed.
 pub fn enable_with<D, K>(
     shared: &crate::control::SharedControl,
     host_id: Id16,
@@ -1601,7 +1723,12 @@ pub fn enable_with<D, K>(
         now,
         wall_us(),
     );
-    shared.session.lock().require_v3();
+    let connections = if cfg!(target_os = "macos") {
+        Connections::V3
+    } else {
+        Connections::Both
+    };
+    shared.session.lock().set_connections(connections);
     *shared.v3.lock() = Some(V3Runtime::new(host, writer));
 }
 

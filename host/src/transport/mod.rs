@@ -584,7 +584,6 @@ pub async fn start_sender(
         input,
         abr,
         pointer: Default::default(),
-        v3: shared.v3.lock().is_some(),
     };
     // Wakes the loop when the credential store finished a job (v3 only).
     let v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
@@ -720,22 +719,21 @@ pub async fn start_sender(
                             probe::taken(addr);
                         }
                         let datagram = datagram.as_slice();
+                        let classified = classify(datagram);
                         // A browser's link is encrypted by the browser viewer.
-                        let v3 = state.v3 && !matches!(src.link, LinkId::Browser { .. });
-                        if v3 && !matches!(classify(datagram), Classified::LegacyHello) {
-                            // Every v3 datagram, and HELLO2 to turn it away;
-                            // no other cleartext control.
+                        if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
                             if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
                                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                                continue;
                             }
-                            continue;
                         }
-                        match classify(datagram) {
+                        match classified {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
                                     Ok((_, ControlMessage::Call(wish))) => heard_call(&links, &shared, src, wish).await,
                                     Ok((header, message)) => {
-                                        let actions = shared.session.lock().handle_datagram(
+                                        let actions = v3::handle_v2(
+                                            &shared,
                                             src,
                                             &header,
                                             message,
@@ -1247,8 +1245,11 @@ async fn repair_while_pacing(
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
-                // In v3 a NACK comes sealed: it waits with the rest.
-                if let (false, Ok((header, message @ ControlMessage::Nack(_)))) = (state.v3, parse_control(&bytes[..len])) {
+                // A v3 session's NACK comes sealed: it waits with the rest.
+                let control = parse_control(&bytes[..len])
+                    .ok()
+                    .filter(|(header, _)| header.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
+                if let Some((header, message @ ControlMessage::Nack(_))) = control {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
                         probe::taken(addr);
@@ -1275,8 +1276,6 @@ struct LoopState {
     input: crate::input::Injector,
     abr: AbrController,
     pointer: pointer::PointerSender,
-    /// v3 is on: control comes sealed, except from a browser.
-    v3: bool,
 }
 
 impl LoopState {
@@ -2123,7 +2122,6 @@ mod tests {
             input: crate::input::InputThread::default().begin(Default::default()),
             abr: AbrController::new(15_000_000, true),
             pointer: Default::default(),
-            v3: false,
         }
     }
 

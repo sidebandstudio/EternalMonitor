@@ -18,6 +18,7 @@ pub fn new_record(dev: u8, slot: u8, replaces: Option<u8>) -> NewRecord {
         key: Box::new(Zeroizing::new([dev; 32])),
         replaces: replaces.map(id),
         device_name: format!("iPad {dev}"),
+        rights: dev,
     }
 }
 

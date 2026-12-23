@@ -36,6 +36,8 @@ final class ClientTests: XCTestCase {
         return (msg2, sealer, opener)
     }
 
+    let busy = Declined(status: 1)
+
     func sealed(_ sealer: Sealer, _ message: SessionMessage) -> [UInt8] {
         try! sealer.seal(innerType: message.innerType, body: message.encodeBody())
     }
@@ -177,33 +179,33 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(client.liveSession)
     }
 
-    /// The reference client's `busy_ends_the_attempt_and_keeps_everything_else`.
-    func testBusyEndsTheAttemptAndKeepsEverythingElse() throws {
+    /// The reference client's `declined_ends_the_attempt_and_keeps_everything_else`.
+    func testDeclinedEndsTheAttemptAndKeepsEverythingElse() throws {
         let (hostSealer, _) = try goLive(77)
         let msg1 = try XCTUnwrap(client.connect(now: t0 + .seconds(1), key: keyA, clockUs: 2_000).sent.first)
         let (msg2, sealer, _) = try answer(msg1, accept(78))
         _ = handle(msg2, at: t0 + .seconds(1))
         XCTAssertTrue(client.isConfirming)
-        XCTAssertEqual(handle(sealed(sealer!, .busy), at: t0 + .seconds(1)), [.busy(devId: keyA.devId)])
+        XCTAssertEqual(handle(sealed(sealer!, .declined(busy)), at: t0 + .seconds(1)), [.declined(devId: keyA.devId, declined: busy)])
         XCTAssertFalse(client.isConfirming || client.isConnecting)
         XCTAssertEqual(client.liveSession, 77, "the live session is untouched")
         XCTAssertEqual(client.abandonedCount, 0)
         XCTAssertEqual(client.poll(now: t0 + ms(2500), clockUs: 5_000).sent, [], "no retry of its own")
-        // A Busy on the live session is no answer to anything: nothing
+        // A Declined on the live session is no answer to anything: nothing
         // changes, and it still shows the host holds the keys.
-        XCTAssertEqual(handle(sealed(hostSealer, .busy), at: t0 + ms(2900)), [])
+        XCTAssertEqual(handle(sealed(hostSealer, .declined(busy)), at: t0 + ms(2900)), [])
         XCTAssertEqual(client.poll(now: t0 + ms(3500), clockUs: 5_000), [])
         XCTAssertEqual(client.liveSession, 77)
     }
 
-    func testBusyUnderAnAbandonedAttemptDropsOnlyThatAttempt() throws {
+    func testDeclinedUnderAnAbandonedAttemptDropsOnlyThatAttempt() throws {
         let msg1 = try XCTUnwrap(client.connect(now: t0, key: keyA, clockUs: 1_000).sent.first)
         let (msg2, sealer, _) = try answer(msg1, accept(77))
         _ = handle(msg2, at: t0)
         _ = client.poll(now: t0 + ms(2000), clockUs: 2_000)
         XCTAssertEqual(client.abandonedCount, 1)
         XCTAssertTrue(client.isConnecting)
-        XCTAssertEqual(handle(sealed(sealer!, .busy), at: t0 + ms(2100)), [.busy(devId: keyA.devId)])
+        XCTAssertEqual(handle(sealed(sealer!, .declined(busy)), at: t0 + ms(2100)), [.declined(devId: keyA.devId, declined: busy)])
         XCTAssertEqual(client.abandonedCount, 0)
         XCTAssertTrue(client.isConnecting, "the current attempt goes on")
         XCTAssertEqual(handle(sealed(sealer!, .confirmAck(SlotStatus())), at: t0 + ms(2200)), [], "its keys are gone")

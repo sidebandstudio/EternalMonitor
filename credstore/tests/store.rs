@@ -223,6 +223,8 @@ fn the_snapshot_answers_the_session_table() {
     let accept = creds.accept_template(&id(0x11));
     assert_eq!(accept.host_name, "PC");
     assert_eq!(accept.slot_status, status);
+    assert_eq!(accept.rights, 0x11);
+    assert_eq!(creds.accept_template(&id(0x41)).rights, 0, "removed");
     assert_eq!(creds.slot_status(&id(0x99)), Default::default());
     // A snapshot is immutable: later operations publish a new one.
     store.remove(&[id(0x11)]).unwrap();
@@ -268,6 +270,7 @@ fn tombstones_forget_the_oldest_empty_slot_past_1024() {
                     key: Box::new(Zeroizing::new([1; 32])),
                     replaces: None,
                     device_name: String::new(),
+                    rights: 0,
                 },
                 NOW,
             )

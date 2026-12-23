@@ -54,6 +54,7 @@ fn session_transcript() -> Vec<(&'static str, Vec<u8>)> {
         preferred_fps: 120,
         device_id: 0x0102_0304_0506_0708,
         device_name: "Test iPad".into(),
+        role: wire::ROLE_SCREEN,
     };
     let status = SlotStatus {
         held: vec![
@@ -79,6 +80,7 @@ fn session_transcript() -> Vec<(&'static str, Vec<u8>)> {
         host_caps: 0x003F,
         host_name: "TEST-PC".into(),
         slot_status: status.clone(),
+        rights: wire::RIGHT_SCREEN | wire::RIGHT_CONTROLS,
     });
 
     let mut out: Vec<(&'static str, Vec<u8>)> = vec![

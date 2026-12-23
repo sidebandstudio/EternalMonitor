@@ -8,7 +8,8 @@
 //!
 //! 1. message 1, iPad → host: the HELLO2 shell with the [`EXT_PAIR_QR`]
 //!    extension, carrying `slot_id`, `nonce_i` and the iPad's version in the
-//!    clear, then the Noise message (payload: the device name);
+//!    clear, then the Noise message (payload: the device name and the rights
+//!    it asks for);
 //! 2. message 2, host → iPad: a fresh `dev_id` and `K_new`, encrypted. The
 //!    host keeps them in memory only;
 //! 3. the iPad stores `K_new` durably, then sends a sealed `PairConfirm`:
@@ -39,9 +40,11 @@ use super::host::{PeerAddr, ResendSlots, SourceLimiter};
 use super::record::{Opener, RecordHeader, Sealer};
 use super::wire::{
     self, PairAccept, PairHello, PairMessage, SlotStatus, V3Kind, MAX_NOISE_MESSAGE,
-    PAIR_REFUSED_TOO_MANY,
+    PAIR_REFUSED_TOO_MANY, RIGHT_CONTROLS, RIGHT_SCREEN,
 };
-use super::{lv_cat, Id16, Key32, Random, V3Error, Zeroizing, EXT_PAIR_QR, PROTOCOL_VERSION};
+use super::{
+    lv_cat, Id16, Key32, Random, V3Error, Zeroizing, EXT_PAIR_QR, PROTOCOL_VERSION, SESSION_ID_FLAG,
+};
 use crate::v2::WireError;
 
 /// First item of `ctx`.
@@ -67,6 +70,9 @@ pub struct QrPayload {
     /// The host app's version: part of `ctx`, which the iPad needs before
     /// its first message.
     pub host_version: String,
+    /// The v2 pairing token, for an iPad whose app doesn't know v3: it reads
+    /// only that and the address.
+    pub v2_token: Option<Id16>,
 }
 
 impl std::fmt::Debug for QrPayload {
@@ -108,7 +114,8 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 impl QrPayload {
     /// `eternaldisplay://<ip>:<port>?v=3&h=<host_id>&n=<nonce_r>&s=<S>&hv=<version>`,
-    /// with lowercase hex; an IPv6 address is in brackets.
+    /// with lowercase hex; an IPv6 address is in brackets. With a v2 token,
+    /// `t=<token>` comes first.
     pub fn encode(&self) -> Zeroizing<String> {
         assert!(wire::valid_version(&self.host_version));
         const { assert!(PROTOCOL_VERSION < 10, "one digit") };
@@ -117,14 +124,23 @@ impl QrPayload {
             + addr.len()
             + "?v=3&h=&n=&s=&hv=".len()
             + 2 * (16 + 16 + 32)
-            + self.host_version.len();
+            + self.host_version.len()
+            + self
+                .v2_token
+                .map_or(0, |token| "t=&".len() + 2 * token.len());
         // Written in place at its final size: the secret's hex is never in
         // memory that isn't wiped.
         let mut out = Zeroizing::new(String::with_capacity(len));
         let start = out.as_ptr();
         out.push_str(QR_SCHEME);
         out.push_str(&addr);
-        out.push_str("?v=");
+        out.push('?');
+        if let Some(token) = &self.v2_token {
+            out.push_str("t=");
+            push_hex(&mut out, token);
+            out.push('&');
+        }
+        out.push_str("v=");
         out.push(char::from(b'0' + PROTOCOL_VERSION));
         out.push_str("&h=");
         push_hex(&mut out, &self.host_id);
@@ -149,6 +165,13 @@ impl QrPayload {
         if addr.port() == 0 || addr.to_string() != authority {
             return Err(bad("qr_addr"));
         }
+        let (v2_token, query) = match query.strip_prefix("t=") {
+            Some(rest) => {
+                let (token, query) = rest.split_once('&').ok_or(bad("qr_field"))?;
+                (Some(unhex::<16>(token).ok_or(bad("qr_token"))?), query)
+            }
+            None => (None, query),
+        };
         let mut fields = query.split('&');
         let mut field = |name: &str| {
             fields
@@ -176,6 +199,7 @@ impl QrPayload {
             nonce_r,
             secret,
             host_version: host_version.to_string(),
+            v2_token,
         })
     }
 }
@@ -279,6 +303,8 @@ pub struct PendingPairing {
     /// Set only after a valid replace proof from the slot's active key.
     pub replaces: Option<Id16>,
     pub device_name: String,
+    /// What the device may do (`wire::RIGHT_*`).
+    pub rights: u8,
 }
 
 impl std::fmt::Debug for PendingPairing {
@@ -288,6 +314,7 @@ impl std::fmt::Debug for PendingPairing {
             .field("slot_id", &self.slot_id)
             .field("replaces", &self.replaces)
             .field("device_name", &self.device_name)
+            .field("rights", &self.rights)
             .finish_non_exhaustive()
     }
 }
@@ -345,6 +372,9 @@ pub struct PairingConfig {
     /// Under load while this many pairing message 1s arrived during an open
     /// window this second or the one before, whatever they carry.
     pub cookie_load_msg1_per_second: u32,
+    /// The rights a device can get here (`wire::RIGHT_*`), if it asks for
+    /// them.
+    pub rights: u8,
 }
 
 impl Default for PairingConfig {
@@ -356,6 +386,7 @@ impl Default for PairingConfig {
             msg1_per_source_per_second: 20,
             cookies: CookieMode::UnderLoad,
             cookie_load_msg1_per_second: 400,
+            rights: RIGHT_SCREEN | RIGHT_CONTROLS,
         }
     }
 }
@@ -397,6 +428,7 @@ struct Attempt<A> {
     h: [u8; 32],
     slot_id: Id16,
     device_name: String,
+    rights: u8,
     dev_id: Id16,
     k_new: Zeroizing<Key32>,
     /// Where answers go: the source of the newest authenticated record.
@@ -498,6 +530,7 @@ impl<A: PeerAddr> PairingHost<A> {
             nonce_r,
             secret,
             host_version: self.host_version.clone(),
+            v2_token: None,
         }
     }
 
@@ -722,19 +755,16 @@ impl<A: PeerAddr> PairingHost<A> {
         self.rng.fill(&mut dev_id);
         let mut k_new = Zeroizing::new([0u8; 32]);
         self.rng.fill(&mut *k_new);
-        let session_id = loop {
-            let mut bytes = [0u8; 4];
-            self.rng.fill(&mut bytes);
-            let id = u32::from_le_bytes(bytes);
-            if id != 0 {
-                break id;
-            }
-        };
+        let mut bytes = [0u8; 4];
+        self.rng.fill(&mut bytes);
+        let session_id = u32::from_le_bytes(bytes) | SESSION_ID_FLAG;
+        let rights = hello.rights & self.config.rights;
         let accept = PairAccept {
             session_id,
             dev_id,
             k_new: k_new.clone(),
             host_name: self.host_name.clone(),
+            rights,
         };
         let mut noise = vec![0u8; MAX_NOISE_MESSAGE];
         let Ok(len) = state.write_message(&accept.encode(), &mut noise) else {
@@ -762,6 +792,7 @@ impl<A: PeerAddr> PairingHost<A> {
             h,
             slot_id: pair1.slot_id,
             device_name: hello.device_name,
+            rights,
             dev_id,
             k_new,
             peer: from.clone(),
@@ -823,6 +854,7 @@ impl<A: PeerAddr> PairingHost<A> {
                             key: Box::new(attempt.k_new.clone()),
                             replaces,
                             device_name: attempt.device_name.clone(),
+                            rights: attempt.rights,
                         }));
                     }
                     Step::Storing => {}
@@ -963,7 +995,7 @@ impl PairingClient {
         qr: &QrPayload,
         slot_id: &Id16,
         ipad_version: &str,
-        device_name: &str,
+        hello: &PairHello,
         listen_port: u16,
         rng: &mut dyn Random,
     ) -> Result<Self, V3Error> {
@@ -981,9 +1013,6 @@ impl PairingClient {
         );
         let psk = qr_psk(&qr.secret, &ctx);
         let mut state = builder(&psk, &ctx).build_initiator().map_err(map_snow)?;
-        let hello = PairHello {
-            device_name: device_name.to_string(),
-        };
         let mut noise = vec![0u8; MAX_NOISE_MESSAGE];
         let len = state
             .write_message(&hello.encode(), &mut noise)

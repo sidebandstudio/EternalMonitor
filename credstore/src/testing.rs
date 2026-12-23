@@ -229,7 +229,7 @@ impl World {
 }
 
 /// dev_id, slot, state, replaces, name, created, timestamp, key.
-pub type LogicalRecord = (Id16, Id16, u8, Option<Id16>, String, u64, u64, Key32);
+pub type LogicalRecord = (Id16, Id16, u8, Option<Id16>, String, u8, u64, u64, Key32);
 
 /// The store's logical content: what must be exactly "before" or "after".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +250,7 @@ pub fn logical(store: &Store) -> Logical {
                 r.state as u8,
                 r.replaces,
                 r.device_name,
+                r.rights,
                 r.created_at_s,
                 snapshot.last_committed_timestamp(&r.dev_id),
                 *snapshot.key(&r.dev_id).expect("every record has its key"),

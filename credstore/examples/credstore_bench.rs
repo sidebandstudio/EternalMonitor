@@ -31,6 +31,7 @@ fn main() {
                     key: Box::new(Zeroizing::new([i; 32])),
                     replaces: None,
                     device_name: "iPad Pro 13-inch (M5)".into(),
+                    rights: 3,
                 },
                 1_000,
             )

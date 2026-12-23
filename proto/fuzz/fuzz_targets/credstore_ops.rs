@@ -53,6 +53,7 @@ fn run(store: &mut Store, kind: u8, a: u8, b: u8, now: &mut u64) -> Result<(), S
                 key: Box::new(Zeroizing::new([dev; 32])),
                 replaces: (b & 0x80 != 0).then(|| id(1 + (b >> 2) % 12)),
                 device_name: "x".repeat(usize::from(b % 70)),
+                rights: a,
             },
             *now,
         ),

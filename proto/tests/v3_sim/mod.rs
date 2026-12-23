@@ -768,7 +768,7 @@ impl Sim {
                 ClientOutput::Refused { status, .. } => Event::IpadRefused { at: now, status },
                 ClientOutput::AttemptFailed { .. } => Event::IpadAttemptFailed { at: now },
                 ClientOutput::PairAgain { .. } => Event::IpadPairAgain { at: now },
-                ClientOutput::Busy { .. } => Event::IpadBusy { at: now },
+                ClientOutput::Declined { .. } => Event::IpadBusy { at: now },
                 ClientOutput::Deliver {
                     session_id,
                     draining,

@@ -256,21 +256,18 @@ async fn answer(
     datagram: &[u8],
 ) {
     let classified = classify(datagram);
-    // In v3 mode everything but a browser's goes to v3, as in the stream. No
-    // session starts: the PC isn't streaming.
+    // v3's go to v3, as in the stream. No picture starts: the PC isn't
+    // streaming.
     if !matches!(peer.link, LinkId::Browser { .. })
         && !matches!(classified, Classified::LegacyHello)
-        && shared.v3.lock().is_some()
+        && shared.session.lock().not_streaming().is_some()
     {
         let config = config(shared, bound);
-        if shared.session.lock().not_streaming().is_some() {
-            if let Some(actions) =
-                super::v3::on_datagram(shared, peer, datagram, &config, super::now())
-            {
-                carry_out(links, shared, actions).await;
-            }
+        if let Some(actions) = super::v3::on_datagram(shared, peer, datagram, &config, super::now())
+        {
+            carry_out(links, shared, actions).await;
+            return;
         }
-        return;
     }
     match classified {
         Classified::Control(_) => {}

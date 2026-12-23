@@ -45,7 +45,8 @@
 //! ```text
 //! [0..8]    v2 common prefix       type SEALED_TYPE (0x40), flags 0,
 //!                                  payload_len = datagram_len - 20
-//! [8..12]   session_id u32         assigned by the host in message 2
+//! [8..12]   session_id u32         assigned by the host in message 2, with
+//!                                  SESSION_ID_FLAG set
 //! [12..20]  counter u64            per direction, from 0, never reused
 //! [20..]    ChaCha20-Poly1305      seal(inner_type u8 || body), 16-byte tag
 //! ```
@@ -95,6 +96,10 @@ pub const EXT_SESSION: u16 = 0x0001;
 /// Extension tag for QR pairing (method P1). Code pairing (CPace, phase 4)
 /// takes another.
 pub const EXT_PAIR_QR: u16 = 0x0002;
+
+/// Set in every `session_id` a v3 handshake assigns, and in no v2 session's:
+/// a host that serves both tells from the id alone which one a packet is for.
+pub const SESSION_ID_FLAG: u32 = 1 << 31;
 
 /// 16-byte identifiers: `dev_id` (assigned by the host at pairing) and
 /// `host_id` (one per host install).

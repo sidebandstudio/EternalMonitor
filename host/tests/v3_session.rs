@@ -36,7 +36,7 @@ use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::{classify, Classified, PacketType};
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
 use eternal_wire::v3::pairing::{PairResult, PairingClient};
-use eternal_wire::v3::wire::{HelloPayload, RecordState};
+use eternal_wire::v3::wire::{HelloPayload, PairHello, RecordState, RIGHT_CONTROLS, RIGHT_SCREEN};
 use eternal_wire::v3::{Id16, SeededRandom, Zeroizing};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -107,6 +107,7 @@ fn seed(
                     key: Box::new(Zeroizing::new([dev; 32])),
                     replaces: replaces.map(id),
                     device_name: format!("iPad {dev}"),
+                    rights: RIGHT_SCREEN | RIGHT_CONTROLS,
                 },
                 eternal_host::transport::v3::wall_us() / 1_000_000,
             )
@@ -189,7 +190,10 @@ impl Ipad {
             qr,
             &id(0x77),
             "0.4.0",
-            "v3 test iPad",
+            &PairHello {
+                device_name: "v3 test iPad".into(),
+                rights: RIGHT_SCREEN | RIGHT_CONTROLS,
+            },
             port,
             &mut SeededRandom::new(21),
         )

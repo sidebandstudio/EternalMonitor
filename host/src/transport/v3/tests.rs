@@ -9,9 +9,12 @@ use std::net::SocketAddr;
 use eternal_credstore::keyring::MemKeyring;
 use eternal_credstore::testing::{check_invariants, Live, Store, World};
 use eternal_credstore::{Disk, NewRecord, Recovery};
-use eternal_wire::v2::control::{encode_control, InputEvent, StreamConfig, FEATURE_WANTS_INPUT};
+use eternal_wire::v2::control::{
+    encode_control, FailedReason, HelloAck, InputEvent, ScreenState, StreamConfig, FEATURE_TABLET,
+    HOSTCAP_V3,
+};
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
-use eternal_wire::v3::wire::{HelloPayload, RecordState};
+use eternal_wire::v3::wire::{HelloPayload, PairHello, RecordState};
 use eternal_wire::v3::SeededRandom;
 
 const HOST_ID: Id16 = [0xB0; 16];
@@ -30,7 +33,16 @@ fn key(n: u8) -> Key32 {
 
 struct TestConfig;
 
+thread_local! {
+    /// Whether [`TestConfig`]'s PC is a graphics tablet.
+    static TABLET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ConfigSource for TestConfig {
+    fn tablet_mode(&self) -> bool {
+        TABLET.get()
+    }
+
     fn stream_config(&self) -> StreamConfig {
         StreamConfig {
             stream_epoch: 1,
@@ -48,6 +60,8 @@ impl ConfigSource for TestConfig {
     }
 }
 
+/// From 0xB0 on a device may only show the screen, from 0xC0 on only control
+/// the host from beside it.
 fn record(dev: u8, slot: u8, replaces: Option<u8>) -> NewRecord {
     NewRecord {
         dev_id: id(dev),
@@ -55,6 +69,11 @@ fn record(dev: u8, slot: u8, replaces: Option<u8>) -> NewRecord {
         key: Box::new(Zeroizing::new(key(dev))),
         replaces: replaces.map(id),
         device_name: format!("iPad {dev}"),
+        rights: match dev {
+            0xC0.. => RIGHT_CONTROLS,
+            0xB0.. => RIGHT_SCREEN,
+            _ => RIGHT_SCREEN | RIGHT_CONTROLS,
+        },
     }
 }
 
@@ -109,7 +128,7 @@ impl Rig {
     fn with_cookies(store: Store, live: Live, cookies: CookieMode) -> Self {
         let start = Instant::now();
         let mut session = Session::new(100);
-        session.require_v3();
+        session.set_connections(Connections::V3);
         let host = V3Host::with_cookies(
             HOST_ID,
             Some(store.snapshot()),
@@ -176,7 +195,12 @@ impl Rig {
     fn take(&mut self, mut actions: Actions) -> Vec<(PeerId, Vec<u8>)> {
         let mut sends = std::mem::take(&mut actions.replies);
         if let Some(Goodbye { peer, state, bye }) = actions.goodbye.take() {
-            sends.extend(state.into_iter().chain([bye]).map(|datagram| (peer, datagram)));
+            sends.extend(
+                state
+                    .into_iter()
+                    .chain([bye])
+                    .map(|datagram| (peer, datagram)),
+            );
         }
         self.actions.push(actions);
         sends
@@ -188,9 +212,19 @@ impl Rig {
 
     fn receive_on(&mut self, from: PeerId, datagram: &[u8]) -> Vec<(PeerId, Vec<u8>)> {
         let at = self.at();
-        let actions = self
+        let v3 = self
             .host
             .handle_datagram(&mut self.session, from, datagram, &TestConfig, at);
+        // As [`handle_v2`] does.
+        let actions = v3.unwrap_or_else(|| {
+            let (header, message) = eternal_wire::v2::control::parse_control(datagram).unwrap();
+            let len = datagram.len();
+            let mut actions =
+                self.session
+                    .handle_datagram(from, &header, message, len, &TestConfig, at);
+            self.host.seal(&self.session, at, &mut actions);
+            actions
+        });
         let mut sends = self.take(actions);
         if !self.hold_jobs {
             sends.extend(self.pump());
@@ -256,15 +290,20 @@ impl Pad {
     }
 
     fn with_features(port: u16, feature_caps: u16) -> Self {
-        let hello = HelloPayload {
+        Self::with_hello(port, |hello| hello.feature_caps = feature_caps)
+    }
+
+    fn with_hello(port: u16, change: impl FnOnce(&mut HelloPayload)) -> Self {
+        let mut hello = HelloPayload {
             listen_port: port,
-            feature_caps,
+            feature_caps: FEATURE_WANTS_INPUT,
             screen_px_w: 2732,
             screen_px_h: 2048,
             device_id: 77,
             device_name: "Test iPad".into(),
             ..Default::default()
         };
+        change(&mut hello);
         Self {
             client: Client::new(
                 ClientConfig::new(HOST_ID),
@@ -286,6 +325,14 @@ impl Pad {
 
     fn saw(&self, f: impl Fn(&ClientOutput) -> bool) -> bool {
         self.seen.iter().any(f)
+    }
+
+    /// What the host turned it away with last.
+    fn declined(&self) -> Option<&Declined> {
+        self.seen.iter().rev().find_map(|o| match o {
+            ClientOutput::Declined { declined, .. } => Some(declined),
+            _ => None,
+        })
     }
 
     fn delivered(&self, inner_type: u8) -> usize {
@@ -693,7 +740,7 @@ fn a_writer_thats_gone_closes_the_store() {
         );
         let mut runtime = V3Runtime::new(host, Some(writer));
         let mut session = Session::new(100);
-        session.require_v3();
+        session.set_connections(Connections::V3);
         runtime
             .host
             .remove(&mut session, &[id(0x21)], &TestConfig, start);
@@ -763,23 +810,7 @@ fn a_takeover_of_a_held_session_keeps_the_stream_going() {
     ]));
     let mut first = Pad::new(50_000);
     connect(&mut rig, &mut first, 0x11);
-    // A report with frames, so the session holds when it goes quiet.
-    let report = eternal_wire::v2::control::ReceiverReport {
-        frames_complete: 1,
-        ..Default::default()
-    };
-    let body =
-        &encode_control(0, 0, &ControlMessage::ReceiverReport(report))[CONTROL_HEADER_SIZE..];
-    let record = first
-        .client
-        .seal(rig.now, PacketType::ReceiverReport as u8, body)
-        .unwrap();
-    rig.receive(first.addr, &record);
-    for _ in 0..14 {
-        rig.now += Duration::from_millis(250);
-        rig.tick(false);
-    }
-    assert!(rig.session.on_hold());
+    hold(&mut rig, &mut first);
 
     let mut second = Pad::new(50_001);
     second.addr = SocketAddr::from(([10, 0, 0, 6], 50_001));
@@ -1029,7 +1060,7 @@ fn a_second_ipad_is_told_the_host_is_busy() {
     second.addr = SocketAddr::from(([10, 0, 0, 6], 50_001));
     connect(&mut rig, &mut second, 0x21);
     assert!(second.live().is_none());
-    assert!(second.saw(|o| matches!(o, ClientOutput::Busy { dev_id } if *dev_id == id(0x21))));
+    assert_eq!(second.declined(), Some(&declined(HelloStatus::Busy, "")));
     assert!(rig.host.table().pending_session(&id(0x21)).is_none());
     assert_eq!(rig.session.v3_session_id(), streaming);
     assert_eq!(
@@ -1483,7 +1514,7 @@ fn runtime_with(
         WALL_S * 1_000_000,
     );
     let shared = crate::control::SharedControl::new(0, 10_000_000);
-    shared.session.lock().require_v3();
+    shared.session.lock().set_connections(Connections::V3);
     *shared.v3.lock() = Some(V3Runtime::new(host, Some(writer)));
     shared
 }
@@ -1634,6 +1665,14 @@ fn host_addr() -> SocketAddr {
     SocketAddr::from(([10, 0, 0, 1], 47_700))
 }
 
+/// An iPad that asks for the screen and its controls.
+fn asking(device_name: &str) -> PairHello {
+    PairHello {
+        device_name: device_name.into(),
+        rights: RIGHT_SCREEN | RIGHT_CONTROLS,
+    }
+}
+
 /// Runs a QR pairing from slot `slot`, optionally proving `old`. Returns the
 /// iPad's pairing side and its new key, and what the host answered.
 fn pair(
@@ -1651,7 +1690,7 @@ fn pair(
         &qr,
         &id(slot),
         "0.4.0",
-        "Paired iPad",
+        &asking("Paired iPad"),
         from.port(),
         &mut SeededRandom::new(u64::from(slot) + 40),
     )
@@ -1826,7 +1865,7 @@ fn crash_in_the_pairing_write(cookies: CookieMode) {
             &qr,
             &id(7),
             "0.4.0",
-            "iPad",
+            &asking("iPad"),
             pad.addr.port(),
             &mut SeededRandom::new(3),
         )
@@ -1887,7 +1926,7 @@ fn a_store_that_closes_ends_pairing() {
             &qr,
             &id(7),
             "0.4.0",
-            "iPad",
+            &asking("iPad"),
             pad.addr.port(),
             &mut SeededRandom::new(5),
         )
@@ -1929,7 +1968,7 @@ fn a_store_that_closes_ends_pairing() {
             &qr,
             &id(8),
             "0.4.0",
-            "iPad",
+            &asking("iPad"),
             pad.addr.port(),
             &mut SeededRandom::new(6),
         )
@@ -2003,15 +2042,28 @@ fn no_session_starts_while_the_stream_is_closed_to_clients() {
     use super::super::session::NotStreaming;
     let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
     let mut pad = Pad::new(50_000);
-    rig.session.set_not_streaming(Some(NotStreaming::Stopped));
-    connect(&mut rig, &mut pad, 0x21);
-    assert!(!rig.session.is_active());
-    assert!(pad.saw(|o| matches!(o, ClientOutput::Busy { .. })));
+    for (state, answer) in [
+        (NotStreaming::Stopped, declined(HelloStatus::Stopped, "")),
+        (
+            NotStreaming::Restarting,
+            declined(HelloStatus::Restarting, ""),
+        ),
+        (
+            NotStreaming::Failed(FailedReason::Encoder),
+            declined(HelloStatus::Failed, FailedReason::Encoder.token()),
+        ),
+    ] {
+        rig.session.set_not_streaming(Some(state));
+        connect(&mut rig, &mut pad, 0x21);
+        assert!(!rig.session.is_active());
+        assert_eq!(pad.declined(), Some(&answer));
+    }
 
     rig.session.set_not_streaming(None);
     rig.session.begin_update(false);
     connect(&mut rig, &mut pad, 0x21);
     assert!(!rig.session.is_active());
+    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
 
     rig.session.end_update();
     connect(&mut rig, &mut pad, 0x21);
@@ -2038,7 +2090,7 @@ fn a_browser_connects_beside_v3_and_an_ipad_waits_its_turn() {
     ));
     let mut pad = Pad::new(50_000);
     connect(&mut rig, &mut pad, 0x21);
-    assert!(pad.saw(|o| matches!(o, ClientOutput::Busy { .. })));
+    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
 
     let at = rig.at();
     assert!(rig.session.disconnect(at));
@@ -2059,4 +2111,323 @@ fn the_pointer_stays_in_the_video() {
     assert!(rig.session.v3_session_id().is_some());
     assert_eq!(rig.session.pointer_session_id(), None);
     assert_eq!(rig.host.creds.accept.host_caps & HOSTCAP_POINTER, 0);
+}
+
+/// A host that takes both, with `records` in its store.
+fn both(records: &[(u8, u8, Option<u8>, bool, u64)]) -> Rig {
+    let mut rig = Rig::new(&world(records));
+    rig.session.set_connections(Connections::Both);
+    rig
+}
+
+fn parsed(datagram: &[u8]) -> ControlMessage {
+    eternal_wire::v2::control::parse_control(datagram)
+        .expect("a v2 message, as it is")
+        .1
+}
+
+const OLD_IPAD: SocketAddr =
+    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 9)), 50_000);
+
+/// The old iPad's HELLO2, and the answer.
+fn connect_v2(rig: &mut Rig) -> HelloAck {
+    let sends = rig.receive(OLD_IPAD, &v2_hello());
+    let Some(ControlMessage::HelloAck(ack)) = sends.last().map(|(_, sent)| parsed(sent)) else {
+        panic!("a HelloAck");
+    };
+    ack
+}
+
+#[test]
+fn a_host_that_takes_both_serves_either_ipad_in_its_own_way() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    let ack = connect_v2(&mut rig);
+    assert_eq!((ack.status, ack.accepted_version), (HelloStatus::Ok, 2));
+    assert_ne!(ack.host_caps & HOSTCAP_V3, 0);
+    let sends = rig.tick(true);
+    assert!(matches!(parsed(&sends[0].1), ControlMessage::Heartbeat(_)));
+
+    // One iPad at a time, whichever way it connects.
+    let mut new = Pad::with_hello(50_000, |hello| hello.device_id = 78);
+    connect(&mut rig, &mut new, 0x21);
+    assert_eq!(new.declined(), Some(&declined(HelloStatus::Busy, "")));
+    let bye = encode_control(
+        ack.session_id,
+        2,
+        &ControlMessage::Bye(ByeReason::UserDisconnect),
+    );
+    rig.receive(OLD_IPAD, &bye);
+    assert!(!rig.session.is_active());
+
+    connect(&mut rig, &mut new, 0x21);
+    let session_id = new.live().expect("live");
+    let sends = rig.tick(true);
+    assert_eq!(sends[0].1[3], eternal_wire::v3::SEALED_TYPE);
+    let busy = connect_v2(&mut rig);
+    assert_eq!(busy.status, HelloStatus::Busy);
+    assert_eq!(rig.session.v3_session_id(), Some(session_id));
+
+    // A v2 message is never the v3 session's.
+    rig.actions.clear();
+    let event = encode_control(session_id, 9, &ControlMessage::InputEvent(input(42)));
+    assert!(rig.receive(new.addr, &event).is_empty());
+    assert!(!rig.any_action(|a| a.input.is_some()));
+}
+
+#[test]
+fn an_ipad_moves_from_v2_to_v3_without_a_wait() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    assert_eq!(connect_v2(&mut rig).status, HelloStatus::Ok);
+    rig.actions.clear();
+    let mut pad = Pad::new(50_001);
+    connect(&mut rig, &mut pad, 0x21);
+    assert_eq!(rig.session.v3_session_id(), pad.live());
+    assert!(pad.live().is_some());
+    let pass = rig
+        .actions
+        .iter()
+        .find(|a| a.new_target.is_some())
+        .expect("the commit's pass");
+    assert_eq!(pass.new_target, Some(PeerId::udp(pad.addr)));
+    assert_eq!(
+        pass.ended.as_ref().map(|end| end.reason),
+        Some(EndReason::Superseded)
+    );
+    assert!(!pass.client_lost);
+}
+
+/// Makes `pad`'s session one that is held once it goes silent, and waits
+/// until it is.
+fn hold(rig: &mut Rig, pad: &mut Pad) {
+    let report = eternal_wire::v2::control::ReceiverReport {
+        frames_complete: 1,
+        ..Default::default()
+    };
+    let body =
+        &encode_control(0, 0, &ControlMessage::ReceiverReport(report))[CONTROL_HEADER_SIZE..];
+    let record = pad
+        .client
+        .seal(rig.now, PacketType::ReceiverReport as u8, body)
+        .unwrap();
+    rig.receive(pad.addr, &record);
+    for _ in 0..14 {
+        rig.now += Duration::from_millis(250);
+        rig.tick(false);
+    }
+    assert!(rig.session.on_hold());
+}
+
+#[test]
+fn a_silent_v3_ipad_gives_way_to_a_v2_one_and_hears_it_sealed() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    let mut pad = Pad::new(50_001);
+    connect(&mut rig, &mut pad, 0x21);
+    hold(&mut rig, &mut pad);
+
+    let sends = rig.receive(OLD_IPAD, &v2_hello());
+    let (mine, theirs): (Vec<_>, Vec<_>) = sends
+        .into_iter()
+        .partition(|(to, _)| to.addr == Some(OLD_IPAD));
+    assert!(
+        matches!(parsed(&mine[0].1), ControlMessage::HelloAck(ack) if ack.status == HelloStatus::Ok)
+    );
+    assert_eq!(rig.session.v3_session_id(), None);
+    to_pad(&mut rig, &mut pad, theirs);
+    assert!(pad.saw(|o| matches!(
+        o,
+        ClientOutput::Closed {
+            reason: ClientClose::HostBye(_),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_mode_change_reaches_the_ipad_before_its_goodbye() {
+    use super::super::session::StreamStop;
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_SCREEN_CONTROLS);
+    connect(&mut rig, &mut pad, 0x21);
+    let at = rig.at();
+    rig.session
+        .shut_down(at, StreamStop::ModeChange(Some(ScreenState::default())));
+    let sends = rig.tick(false);
+    to_pad(&mut rig, &mut pad, sends);
+    let heard = |f: &dyn Fn(&ClientOutput) -> bool| pad.seen.iter().position(f);
+    let state = heard(&|o| {
+        matches!(o, ClientOutput::Deliver { inner_type, .. }
+            if *inner_type == PacketType::ScreenState as u8)
+    });
+    let bye = heard(&|o| {
+        matches!(o, ClientOutput::Closed { reason: ClientClose::HostBye(reason), .. }
+            if *reason == ByeReason::Error as u8)
+    });
+    assert!(state.is_some() && state < bye);
+}
+
+#[test]
+fn a_graphics_tablet_takes_an_ipad_with_input_and_sends_it_no_picture() {
+    TABLET.set(true);
+    let mut rig = Rig::new(&world(&[
+        (0x21, 2, None, true, 0),
+        (0xB1, 3, None, true, 0),
+    ]));
+    // One without input, or that isn't allowed any, can't be one.
+    for (dev, features) in [
+        (0x21, FEATURE_TABLET),
+        (0xB1, FEATURE_TABLET | FEATURE_WANTS_INPUT),
+    ] {
+        let mut pad = Pad::with_features(50_000, features);
+        connect(&mut rig, &mut pad, dev);
+        assert_eq!(
+            pad.declined(),
+            Some(&declined(HelloStatus::TabletNeedsInput, ""))
+        );
+    }
+
+    rig.actions.clear();
+    let mut pad = Pad::with_features(50_000, FEATURE_TABLET | FEATURE_WANTS_INPUT);
+    connect(&mut rig, &mut pad, 0x21);
+    let session_id = pad.live().expect("live");
+    assert!(pad.saw(|o| matches!(o, ClientOutput::Live { accept, .. }
+        if accept.host_caps & (HOSTCAP_TABLET | HOSTCAP_NACK) == HOSTCAP_TABLET)));
+    assert!(!rig.any_action(|a| a.force_idr));
+    let at = rig.at();
+    assert!(!rig.session.may_send_media(session_id, 1000, at));
+    assert!(send_input(&mut rig, &mut pad, 7).is_some());
+}
+
+/// The device beside the screen.
+fn companion(port: u16) -> Pad {
+    let mut pad = Pad::with_hello(port, |hello| {
+        hello.role = ROLE_COMPANION;
+        hello.device_id = u64::from(port);
+    });
+    pad.addr = SocketAddr::from(([10, 0, 0, 7], port));
+    pad
+}
+
+fn ping(rig: &mut Rig, pad: &mut Pad) {
+    let ping = ControlMessage::Ping(eternal_wire::v2::control::Ping { t1_us: 5 });
+    let body = &encode_control(0, 0, &ping)[CONTROL_HEADER_SIZE..];
+    let record = pad
+        .client
+        .seal(rig.now, PacketType::Ping as u8, body)
+        .unwrap();
+    let sends = rig.receive(pad.addr, &record);
+    to_pad(rig, pad, sends);
+}
+
+#[test]
+fn a_device_beside_the_screen_has_a_session_of_its_own() {
+    let mut rig = both(&[
+        (0x21, 2, None, true, 0),
+        (0xC1, 3, None, true, 0),
+        (0xC2, 4, None, true, 0),
+    ]);
+    let mut screen = Pad::new(50_000);
+    connect(&mut rig, &mut screen, 0x21);
+    let streaming = screen.live().expect("live");
+    rig.actions.clear();
+
+    let mut phone = companion(50_010);
+    connect(&mut rig, &mut phone, 0xC1);
+    assert!(phone.live().is_some());
+    assert_eq!(rig.session.v3_session_id(), Some(streaming));
+    ping(&mut rig, &mut phone);
+    assert_eq!(phone.delivered(PacketType::Pong as u8), 1);
+    // Nothing else it says does anything, nor does it change the stream.
+    let event = encode_control(0, 0, &ControlMessage::InputEvent(input(1)));
+    let record = phone
+        .client
+        .seal(
+            rig.now,
+            PacketType::InputEvent as u8,
+            &event[CONTROL_HEADER_SIZE..],
+        )
+        .unwrap();
+    assert!(rig.receive(phone.addr, &record).is_empty());
+    assert!(!rig.any_action(|a| {
+        a.new_target.is_some() || a.force_idr || a.client_lost || a.input.is_some()
+    }));
+
+    // One at a time.
+    let mut other = companion(50_020);
+    connect(&mut rig, &mut other, 0xC2);
+    assert_eq!(other.declined(), Some(&declined(HelloStatus::Busy, "")));
+
+    // Each is removed alone.
+    let sends = rig.remove(&[id(0xC1)]);
+    assert!(sends.iter().all(|(to, _)| to.addr == Some(phone.addr)));
+    to_pad(&mut rig, &mut phone, sends);
+    assert!(phone.live().is_none());
+    assert_eq!(rig.session.v3_session_id(), Some(streaming));
+    connect(&mut rig, &mut other, 0xC2);
+    assert!(other.live().is_some());
+    let sends = rig.remove(&[id(0x21)]);
+    to_pad(&mut rig, &mut screen, sends);
+    assert!(!rig.session.is_active());
+    ping(&mut rig, &mut other);
+    assert_eq!(other.delivered(PacketType::Pong as u8), 1);
+}
+
+#[test]
+fn a_device_beside_the_screen_connects_while_nothing_streams() {
+    use super::super::session::NotStreaming;
+    let mut rig = both(&[(0xC1, 3, None, true, 0)]);
+    rig.session.set_not_streaming(Some(NotStreaming::Stopped));
+    let mut phone = companion(50_010);
+    connect(&mut rig, &mut phone, 0xC1);
+    assert!(phone.live().is_some());
+    // Silent, it leaves by itself.
+    for _ in 0..45 {
+        rig.now += Duration::from_millis(250);
+        rig.tick(false);
+    }
+    assert!(rig.host.table().live_session(&id(0xC1)).is_none());
+}
+
+#[test]
+fn a_device_gets_only_the_session_it_has_the_right_to() {
+    let mut rig = both(&[
+        (0x21, 2, None, true, 0),
+        (0xB1, 3, None, true, 0),
+        (0xC1, 4, None, true, 0),
+    ]);
+    let unauthorized = declined(HelloStatus::Unauthorized, "");
+    for (mut pad, dev) in [
+        (Pad::new(50_000), 0xC1),
+        (companion(50_010), 0xB1),
+        (Pad::with_hello(50_020, |hello| hello.role = 9), 0x21),
+    ] {
+        connect(&mut rig, &mut pad, dev);
+        assert_eq!(pad.declined(), Some(&unauthorized), "{dev:#x}");
+    }
+
+    // The screen without its controls: a picture, and no input.
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0xB1);
+    assert!(pad.live().is_some());
+    assert!(pad
+        .saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.rights == RIGHT_SCREEN)));
+    assert!(send_input(&mut rig, &mut pad, 7).is_none());
+}
+
+#[test]
+fn a_device_that_showed_the_screen_can_stand_beside_it() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0x21);
+    let mut again = companion(50_010);
+    // Its next session: a later timestamp, as from the same device.
+    rig.now += Duration::from_millis(10);
+    connect(&mut rig, &mut again, 0x21);
+    assert!(again.live().is_some());
+    assert!(!rig.session.is_active());
+    assert!(rig.any_action(|a| a.client_lost));
+
+    rig.now += Duration::from_millis(10);
+    connect(&mut rig, &mut pad, 0x21);
+    assert_eq!(rig.session.v3_session_id(), pad.live());
+    assert!(pad.live().is_some() && rig.host.companion.is_none());
 }

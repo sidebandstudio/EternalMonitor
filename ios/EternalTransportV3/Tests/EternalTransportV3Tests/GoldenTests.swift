@@ -148,6 +148,7 @@ final class GoldenTests: XCTestCase {
         accept.hostCaps = 0x003F
         accept.hostName = "TEST-PC"
         accept.slotStatus = status
+        accept.rights = [.screen, .controls]
         XCTAssertEqual(Msg2Payload.accept(accept).encode(), v["input.accept_payload"])
         XCTAssertEqual(try Msg2Payload.parse(v["input.accept_payload"]), .accept(accept))
         XCTAssertEqual(V3.sessionPrologue(devId: devA, hostId: hostId), v["prologue"])
@@ -293,8 +294,9 @@ final class GoldenTests: XCTestCase {
         let v = try Vectors("client_golden.txt")
         let key = ClientKey(devId: s.id("input.dev_id"), kDev: s.secret("input.k_dev"))!
         let hostId = s.id("input.host_id")
-        let hello = Self.goldenHello()
-        let freshInitiator = {
+        var hello = Self.goldenHello()
+        hello.role = SessionRole.companion.rawValue
+        let freshInitiator = { [hello] in
             try Initiator(key: key, hostId: hostId, clientNonce: 0xA1B2_C3D4, payload: hello,
                           ephemeral: ephemeral(s["input.init_ephemeral"]))
         }
@@ -335,6 +337,7 @@ final class GoldenTests: XCTestCase {
         accept.hostCaps = 0xFFFF
         accept.hostName = longHostName
         accept.slotStatus = Self.fullStatus()
+        accept.rights = DeviceRights(rawValue: 0xFF)
         XCTAssertEqual(Msg2Payload.accept(accept).encode(), v["input.accept_max_payload"])
         XCTAssertEqual(v["input.accept_max_ephemeral"], pattern(32, 0x31, 37))
         let (msg2Max, hostKeys) = try host().writeMsg2(.accept(accept), ephemeral: ephemeral(v["input.accept_max_ephemeral"]))
@@ -356,10 +359,11 @@ final class GoldenTests: XCTestCase {
         let heartbeat = v["input.heartbeat_body"]
         XCTAssertEqual(heartbeat, [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11])
         let refused = SessionMessage.refused(Self.fullStatus())
+        let declined = SessionMessage.declined(Declined(status: 8, reason: "encoder"))
         for (name, message) in [("accept_max.record.refused", (refused.innerType, refused.encodeBody())),
                                 ("accept_max.record.bye", (V2.byeType, [UInt8(2)])),
                                 ("accept_max.record.heartbeat", (V2.heartbeatType, heartbeat)),
-                                ("accept_max.record.busy", (SessionMessage.innerBusy, [UInt8]()))] {
+                                ("accept_max.record.declined", (declined.innerType, declined.encodeBody()))] {
             XCTAssertEqual(hex(try hostSend.seal(innerType: message.0, body: message.1)), hex(v[name]), name)
             let opened = try ipadRecv.open(v[name])
             XCTAssertEqual(try SessionMessage.parse(innerType: opened.innerType, body: opened.body),

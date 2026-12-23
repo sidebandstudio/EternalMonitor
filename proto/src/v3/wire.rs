@@ -228,17 +228,31 @@ pub fn valid_version(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
 }
 
+/// What a device may do on a host, a bit each. The host keeps them with the
+/// device's record, and tells the device in message 2 of every session.
+///
+/// Show the host's screen.
+pub const RIGHT_SCREEN: u8 = 1 << 0;
+/// Touches, keys and changes to the screen.
+pub const RIGHT_CONTROLS: u8 = 1 << 1;
+/// Send pictures and sound of its own. Only its user starts that, with a tap
+/// on the device: no message from the host does.
+pub const RIGHT_CAMERA: u8 = 1 << 2;
+
 /// The encrypted payload of pairing message 1.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PairHello {
     /// Shown in the host's list of pairings.
     pub device_name: String,
+    /// The rights the device asks for (`RIGHT_*`).
+    pub rights: u8,
 }
 
 impl PairHello {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.device_name.len());
+        let mut out = Vec::with_capacity(2 + self.device_name.len());
         push_name(&mut out, &self.device_name);
+        out.push(self.rights);
         out
     }
 
@@ -246,6 +260,7 @@ impl PairHello {
         let mut r = Reader::new(bytes);
         Ok(Self {
             device_name: r.name()?,
+            rights: r.u8()?,
         })
     }
 }
@@ -259,6 +274,9 @@ pub struct PairAccept {
     pub dev_id: Id16,
     pub k_new: Zeroizing<Key32>,
     pub host_name: String,
+    /// The rights the device gets (`RIGHT_*`): of those it asked for, the
+    /// ones the host gives.
+    pub rights: u8,
 }
 
 impl std::fmt::Debug for PairAccept {
@@ -267,6 +285,7 @@ impl std::fmt::Debug for PairAccept {
             .field("session_id", &self.session_id)
             .field("dev_id", &self.dev_id)
             .field("host_name", &self.host_name)
+            .field("rights", &self.rights)
             .finish_non_exhaustive()
     }
 }
@@ -274,11 +293,12 @@ impl std::fmt::Debug for PairAccept {
 impl PairAccept {
     pub fn encode(&self) -> Zeroizing<Vec<u8>> {
         assert_ne!(self.session_id, 0);
-        let mut out = Zeroizing::new(Vec::with_capacity(53 + self.host_name.len()));
+        let mut out = Zeroizing::new(Vec::with_capacity(54 + self.host_name.len()));
         out.extend_from_slice(&self.session_id.to_le_bytes());
         out.extend_from_slice(&self.dev_id);
         out.extend_from_slice(&*self.k_new);
         push_name(&mut out, &self.host_name);
+        out.push(self.rights);
         out
     }
 
@@ -296,6 +316,7 @@ impl PairAccept {
             dev_id,
             k_new,
             host_name: r.name()?,
+            rights: r.u8()?,
         })
     }
 }
@@ -417,6 +438,13 @@ pub fn classify(datagram: &[u8]) -> V3Kind {
     }
 }
 
+/// [`HelloPayload::role`]: the device shows the host's screen. A host has one
+/// such session at a time.
+pub const ROLE_SCREEN: u8 = 0;
+/// [`HelloPayload::role`]: the device stands beside the screen, with a session
+/// of its own that carries no picture from the host.
+pub const ROLE_COMPANION: u8 = 1;
+
 /// The encrypted payload of message 1: a timestamp and the session fields
 /// HELLO2 carries in v2. No credential travels here; the handshake itself
 /// proves the key.
@@ -435,11 +463,14 @@ pub struct HelloPayload {
     pub preferred_fps: u8,
     pub device_id: u64,
     pub device_name: String,
+    /// What the session is for (`ROLE_*`). A host turns away a role it
+    /// doesn't know.
+    pub role: u8,
 }
 
 impl HelloPayload {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(40 + self.device_name.len());
+        let mut out = Vec::with_capacity(41 + self.device_name.len());
         out.extend_from_slice(&self.timestamp_us.to_le_bytes());
         for value in [
             self.listen_port,
@@ -456,6 +487,7 @@ impl HelloPayload {
         out.push(self.preferred_fps);
         out.extend_from_slice(&self.device_id.to_le_bytes());
         push_name(&mut out, &self.device_name);
+        out.push(self.role);
         out
     }
 
@@ -474,6 +506,7 @@ impl HelloPayload {
             preferred_fps: r.u8()?,
             device_id: r.u64()?,
             device_name: r.name()?,
+            role: r.u8()?,
         })
     }
 }
@@ -595,6 +628,8 @@ pub struct Accept {
     pub host_caps: u16,
     pub host_name: String,
     pub slot_status: SlotStatus,
+    /// What this device may do (`RIGHT_*`).
+    pub rights: u8,
 }
 
 impl Msg2Payload {
@@ -612,6 +647,7 @@ impl Msg2Payload {
                 out.extend_from_slice(&a.host_caps.to_le_bytes());
                 push_name(&mut out, &a.host_name);
                 a.slot_status.encode_into(&mut out);
+                out.push(a.rights);
             }
             Self::Stale {
                 stored_timestamp_us,
@@ -645,6 +681,7 @@ impl Msg2Payload {
                     host_caps: r.u16()?,
                     host_name: r.name()?,
                     slot_status: SlotStatus::read(&mut r)?,
+                    rights: r.u8()?,
                 }))
             }
             MSG2_STALE => Ok(Self::Stale {
@@ -669,12 +706,22 @@ pub fn is_application(inner_type: u8) -> bool {
 
 /// Inner types of the session messages sealed in records: 0x50-0x53, and
 /// v2's Bye (0x13). Values below 0x40 are the v2 [`PacketType`] of the
-/// message carried (its v2 body follows).
+/// message carried (its v2 body follows). 0x60-0x6F are kept for the
+/// pictures and sound a device with [`RIGHT_CAMERA`] sends the host.
 pub const INNER_SESSION_CONFIRM: u8 = 0x50;
 pub const INNER_SESSION_CONFIRM_ACK: u8 = 0x51;
 pub const INNER_SESSION_REFUSED: u8 = 0x52;
-pub const INNER_SESSION_BUSY: u8 = 0x53;
+pub const INNER_SESSION_DECLINED: u8 = 0x53;
 pub const INNER_BYE: u8 = PacketType::Bye as u8;
+
+/// Why a host turns a session down, as v2's HELLO_ACK says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declined {
+    /// The v2 `HelloStatus`: `Busy` while another iPad streams.
+    pub status: u8,
+    /// The v2 ACK's `reason` token, or empty.
+    pub reason: String,
+}
 
 /// The sealed messages the session state machines act on themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -685,9 +732,9 @@ pub enum SessionMessage {
     ConfirmAck(SlotStatus),
     /// Host → iPad: this key's record conflicted and is retired.
     Refused(SlotStatus),
-    /// Host → iPad: another iPad is streaming; this session wasn't committed
-    /// and nothing changed. Empty body.
-    Busy,
+    /// Host → iPad: no session now; this one wasn't committed and nothing
+    /// changed.
+    Declined(Declined),
     /// Either way: the session is over. One byte, the v2 `ByeReason`.
     Bye(u8),
 }
@@ -698,7 +745,7 @@ impl SessionMessage {
             Self::Confirm => INNER_SESSION_CONFIRM,
             Self::ConfirmAck(_) => INNER_SESSION_CONFIRM_ACK,
             Self::Refused(_) => INNER_SESSION_REFUSED,
-            Self::Busy => INNER_SESSION_BUSY,
+            Self::Declined(_) => INNER_SESSION_DECLINED,
             Self::Bye(_) => INNER_BYE,
         }
     }
@@ -706,7 +753,11 @@ impl SessionMessage {
     pub fn encode_body(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Self::Confirm | Self::Busy => {}
+            Self::Confirm => {}
+            Self::Declined(declined) => {
+                out.push(declined.status);
+                push_name(&mut out, &declined.reason);
+            }
             Self::ConfirmAck(status) | Self::Refused(status) => status.encode_into(&mut out),
             Self::Bye(reason) => out.push(*reason),
         }
@@ -722,7 +773,10 @@ impl SessionMessage {
             INNER_SESSION_CONFIRM => Self::Confirm,
             INNER_SESSION_CONFIRM_ACK => Self::ConfirmAck(SlotStatus::read(&mut r)?),
             INNER_SESSION_REFUSED => Self::Refused(SlotStatus::read(&mut r)?),
-            INNER_SESSION_BUSY => Self::Busy,
+            INNER_SESSION_DECLINED => Self::Declined(Declined {
+                status: r.u8()?,
+                reason: r.name()?,
+            }),
             INNER_BYE => Self::Bye(r.u8()?),
             _ => return Ok(None),
         }))
@@ -1002,6 +1056,7 @@ mod tests {
             preferred_fps: 120,
             device_id: 0x0102_0304_0506_0708,
             device_name: "iPad".into(),
+            role: ROLE_COMPANION,
         };
         let mut bytes = payload.encode();
         assert_eq!(HelloPayload::parse(&bytes).unwrap(), payload);
@@ -1033,11 +1088,12 @@ mod tests {
                     .collect(),
                 tombstones: (10..18).map(|i| [i as u8; 16]).collect(),
             },
+            rights: RIGHT_SCREEN | RIGHT_CONTROLS,
         });
         let bytes = accept.encode();
         assert_eq!(Msg2Payload::parse(&bytes).unwrap(), accept);
-        // 99-byte v3 HelloAck body at most (94 here) plus a 198-byte status.
-        assert!(bytes.len() <= 99 + MAX_SLOT_STATUS_SIZE, "{}", bytes.len());
+        // 100-byte v3 HelloAck body at most (95 here) plus a 198-byte status.
+        assert!(bytes.len() <= 100 + MAX_SLOT_STATUS_SIZE, "{}", bytes.len());
         let stale = Msg2Payload::Stale {
             stored_timestamp_us: 42,
         };
@@ -1082,7 +1138,10 @@ mod tests {
             SessionMessage::Confirm,
             SessionMessage::ConfirmAck(sample_status()),
             SessionMessage::Refused(sample_status()),
-            SessionMessage::Busy,
+            SessionMessage::Declined(Declined {
+                status: HelloStatus::Failed as u8,
+                reason: "encoder".into(),
+            }),
             SessionMessage::Bye(2),
         ] {
             let body = message.encode_body();
@@ -1096,12 +1155,13 @@ mod tests {
             None
         );
         assert!(SessionMessage::parse(INNER_BYE, &[]).is_err());
+        let busy = SessionMessage::Declined(Declined {
+            status: HelloStatus::Busy as u8,
+            reason: String::new(),
+        });
         assert_eq!(
-            (
-                SessionMessage::Busy.inner_type(),
-                SessionMessage::Busy.encode_body()
-            ),
-            (0x53, vec![])
+            (busy.inner_type(), busy.encode_body()),
+            (0x53, vec![HelloStatus::Busy as u8, 0])
         );
     }
 
@@ -1225,9 +1285,10 @@ mod tests {
             dev_id: [0; 16],
             k_new: Zeroizing::new([0; 32]),
             host_name: String::new(),
+            rights: 0,
         };
         let mut zero = vec![0u8; 4];
-        zero.extend_from_slice(&[0; 49]);
+        zero.extend_from_slice(&[0; 50]);
         assert!(PairAccept::parse(&zero).is_err(), "session_id 0");
         assert!(!format!("{accept:?}").contains("k_new"));
     }

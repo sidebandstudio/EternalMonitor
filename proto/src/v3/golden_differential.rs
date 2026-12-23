@@ -247,6 +247,7 @@ fn differential() -> Vec<(String, Vec<u8>)> {
             with_inner(wire::INNER_SESSION_REFUSED, &c["status.empty"]),
             with_inner(wire::INNER_BYE, &[2]),
             with_inner(wire::INNER_SESSION_CONFIRM, &[]),
+            with_inner(wire::INNER_SESSION_DECLINED, b"\x08\x07encoder"),
             with_inner(0x12, &[0; 8]),
         ],
         session,
