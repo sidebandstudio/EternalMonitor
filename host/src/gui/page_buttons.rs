@@ -221,15 +221,7 @@ impl AnalyzerApp {
             );
             let icon = Rect::from_min_size(rect.min + vec2(11.0, 11.0), Vec2::splat(26.0));
             self.button_picture(ui, icon, button.picture.as_ref(), &button.symbol);
-            let (width, font) = (rect.width() - 20.0, FontId::new(SMALL, medium()));
-            let galley = if i18n::is_rtl() {
-                let text =
-                    widgets::fit_line(ui, &name, width, &|text| RichText::new(text).size(SMALL));
-                clipped(ui, text, font, width, 1)
-            } else {
-                // What tells two shortcuts apart is at the end.
-                clipped(ui, name, font, width, 2)
-            };
+            let galley = name_of(ui, name, rect.width() - 20.0);
             let at = pos2(rect.left() + 11.0, rect.bottom() - 9.0 - galley.size().y);
             ui.painter().galley(at, galley, TEXT);
         }
@@ -536,7 +528,8 @@ impl AnalyzerApp {
                 },
             );
         });
-        let Some(keys) = ui.input_mut(|input| pressed_keys(&mut input.events)) else {
+        let Some(keys) = ui.input_mut(|input| pressed_keys(&mut input.events, input.modifiers))
+        else {
             return;
         };
         self.buttons.hears_keys = false;
@@ -682,6 +675,20 @@ fn pictures(ui: &mut Ui, button: &ButtonView) -> Option<Option<String>> {
     picked
 }
 
+/// A button's name. What tells two shortcuts apart is at the end, so a long
+/// name gets smaller before it is cut, and "…" says that it was.
+fn name_of(ui: &Ui, name: String, width: f32) -> Arc<egui::Galley> {
+    if name.chars().any(i18n::bidi::is_arabic) {
+        let text = widgets::fit_line(ui, &name, width, &|text| RichText::new(text).size(SMALL));
+        return clipped(ui, text, FontId::new(SMALL, medium()), width, 1);
+    }
+    let with = |size, rows| clipped(ui, name.clone(), FontId::new(size, medium()), width, rows);
+    let sizes = [(SMALL, 2), (11.0, 2), (10.0, 3)].map(|(size, rows)| with(size, rows));
+    let [_, _, smallest] = &sizes;
+    let fits = sizes.iter().find(|galley| !galley.elided);
+    Arc::clone(fits.unwrap_or(smallest))
+}
+
 fn clipped(ui: &Ui, text: String, font: FontId, width: f32, rows: usize) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text, font, Color32::PLACEHOLDER);
     job.wrap = egui::text::TextWrapping {
@@ -789,12 +796,23 @@ fn dropped(dragged: &Dragged, page: &PageView, at: usize) -> Change {
 
 /// The first key pressed, with what was held, in the words of
 /// [`crate::deck::shortcut`]. Takes the keys, so nothing else hears them.
-fn pressed_keys(events: &mut Vec<egui::Event>) -> Option<serde_json::Value> {
-    // Copy, cut and paste reach a window as what they do.
+/// `now` is what is held now.
+fn pressed_keys(events: &mut Vec<egui::Event>, now: egui::Modifiers) -> Option<serde_json::Value> {
+    // Copy, cut and paste reach a window as what they do, without what was
+    // held. In Windows, Shift with Delete and with Insert does it too.
+    let does = |key: &str, with_shift: &str| {
+        if now.command {
+            (now, key.to_string())
+        } else if now.shift {
+            (now, with_shift.to_string())
+        } else {
+            (egui::Modifiers::COMMAND, key.to_string())
+        }
+    };
     let of = |event: &egui::Event| match event {
-        egui::Event::Copy => Some((egui::Modifiers::COMMAND, "C".to_string())),
-        egui::Event::Cut => Some((egui::Modifiers::COMMAND, "X".to_string())),
-        egui::Event::Paste(_) => Some((egui::Modifiers::COMMAND, "V".to_string())),
+        egui::Event::Copy => Some(does("C", "C")),
+        egui::Event::Cut => Some(does("X", "delete")),
+        egui::Event::Paste(_) => Some(does("V", "insert")),
         egui::Event::Key {
             key,
             pressed: true,
@@ -878,16 +896,92 @@ mod tests {
             ..Default::default()
         };
         let mut events = vec![press(Key::M, held), egui::Event::Text("m".into())];
-        let keys = pressed_keys(&mut events).unwrap();
+        let keys = pressed_keys(&mut events, held).unwrap();
         assert_eq!(
             keys,
             serde_json::json!({ "mods": ["ctrl", "shift"], "key": "M" })
         );
         assert!(events.is_empty() && deck::shortcut(&keys).is_ok());
+        let none = egui::Modifiers::NONE;
         for key in [Key::F5, Key::Home, Key::Space, Key::Tab, Key::Delete] {
-            let keys = pressed_keys(&mut vec![press(key, egui::Modifiers::NONE)]).unwrap();
+            let keys = pressed_keys(&mut vec![press(key, none)], none).unwrap();
             assert!(deck::shortcut(&keys).is_ok(), "{keys}");
         }
-        assert_eq!(pressed_keys(&mut Vec::new()), None);
+        assert_eq!(pressed_keys(&mut Vec::new(), none), None);
+    }
+
+    /// "Paste without formatting" is not "Paste".
+    #[test]
+    fn what_was_held_with_copy_cut_and_paste_counts() {
+        let command = egui::Modifiers::COMMAND;
+        let main = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        let paste = || egui::Event::Paste("words".into());
+        // In the order the keys are asked for.
+        let with = |held| {
+            if main == "cmd" {
+                vec![held, main]
+            } else {
+                vec![main, held]
+            }
+        };
+        for (event, held, mods, key) in [
+            (paste(), command, vec![main], "V"),
+            (
+                paste(),
+                command | egui::Modifiers::SHIFT,
+                with("shift"),
+                "V",
+            ),
+            (
+                egui::Event::Copy,
+                command | egui::Modifiers::ALT,
+                with("alt"),
+                "C",
+            ),
+            (egui::Event::Cut, command, vec![main], "X"),
+            (
+                egui::Event::Cut,
+                egui::Modifiers::SHIFT,
+                vec!["shift"],
+                "delete",
+            ),
+            // Let go again already.
+            (egui::Event::Cut, egui::Modifiers::NONE, vec![main], "X"),
+        ] {
+            let keys = pressed_keys(&mut vec![event], held).unwrap();
+            let wanted = serde_json::json!({ "mods": mods, "key": key });
+            assert_eq!(keys, wanted);
+        }
+    }
+
+    /// Every key of a long shortcut can be read on its button.
+    #[test]
+    fn a_long_shortcut_fits_and_a_cut_name_says_so() {
+        let ctx = egui::Context::default();
+        super::super::theme::install(&ctx, i18n::Lang::En);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            // As wide as in the smallest window.
+            let name = |name: &str| name_of(ui, name.into(), 72.0);
+            let size = |galley: &egui::Galley| galley.job.sections[0].format.font_id.size;
+            assert_eq!(size(&name("Copy")), SMALL);
+            for long in [
+                "Ctrl + Option + ⇧ + ⌘ + M",
+                "Ctrl + Alt + Shift + Backspace",
+            ] {
+                let galley = name(long);
+                assert!(!galley.elided, "{long}");
+                assert!(
+                    galley.size().y <= 42.0,
+                    "{long} is {} high",
+                    galley.size().y
+                );
+            }
+            assert!(name("A name that is far too long for any button, whatever its size").elided);
+        });
+        output.textures_delta.clear();
     }
 }
