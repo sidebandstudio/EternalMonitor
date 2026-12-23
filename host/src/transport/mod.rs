@@ -84,6 +84,18 @@ pub mod probe {
 
     static SENT: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
     static TAKEN: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
+    static TURNS: Mutex<BTreeMap<u16, u64>> = Mutex::new(BTreeMap::new());
+
+    /// The loop of the transport on `port` goes around once more.
+    pub(crate) fn turned(port: u16) {
+        *TURNS.lock().entry(port).or_default() += 1;
+    }
+
+    /// How often the loop on `port` went around. One that finds something
+    /// due and does nothing about it goes around thousands of times a second.
+    pub fn turns(port: u16) -> u64 {
+        TURNS.lock().get(&port).copied().unwrap_or(0)
+    }
 
     pub(crate) fn sent(addr: SocketAddr) {
         *SENT.lock().entry(addr).or_default() += 1;
@@ -683,7 +695,10 @@ pub async fn start_sender(
             ));
             state.pointer.repeat_due(budget)
         };
-        let deck_due = shared.deck.due();
+        let talking = shared.session.lock().deck_session();
+        let deck_due = shared.deck.due(talking);
+        #[cfg(feature = "test-hooks")]
+        probe::turned(local_addr.port());
         beat.mark(Phase::Waiting);
         tokio::select! {
             // Service timers and queued control before another paced frame.
@@ -1067,6 +1082,8 @@ pub async fn start_sender(
     // Every way out of the loop comes here, before the links close: an update
     // or a Stop that just stopped the stream must still tell the iPad.
     beat.mark(Phase::Actions);
+    let talking = shared.session.lock().deck_session();
+    shared.deck.due(talking);
     let goodbye = shared.session.lock().take_goodbye();
     if let Some(goodbye) = goodbye {
         say_goodbye(&links, goodbye).await;
@@ -1433,9 +1450,6 @@ async fn act(
             shared.session.lock().lateness(at_us, now())
         });
     }
-    if actions.client_lost {
-        shared.deck.hang_up();
-    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
         return;
@@ -1535,10 +1549,7 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
 /// Sends the device what it should hear about its buttons.
 async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
     let session = shared.session.lock().deck_session();
-    let Some(session) = session else {
-        shared.deck.hang_up();
-        return;
-    };
+    let Some(session) = session else { return };
     while let Some(talk) = shared.deck.next(session, now()) {
         let message = ControlMessage::Talk(talk);
         let datagram = shared.session.lock().encode_for_client(&message);

@@ -52,6 +52,9 @@ pub(crate) enum Output {
     Off,
     Since(Instant),
     Paused,
+    /// The service is gone, and OBS tries to reach it again. Nobody sees
+    /// anything meanwhile.
+    Lost,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +98,10 @@ struct State {
     /// The page for setting it up is open.
     setting_up: bool,
     looked: Option<Instant>,
+    /// Nobody answered: the next try isn't sooner.
+    again: Option<Instant>,
+    /// How often it was forgotten. A visit that began before keeps nothing.
+    forgotten: u32,
     seen: Seen,
     socket: Option<Sender>,
     asked: HashMap<String, mpsc::Sender<bool>>,
@@ -118,6 +125,8 @@ impl Default for Link {
                 typed: None,
                 setting_up: false,
                 looked: None,
+                again: None,
+                forgotten: 0,
                 seen: Seen::default(),
                 socket: None,
                 asked: HashMap::new(),
@@ -218,6 +227,7 @@ impl Link {
                 Stage::Connected => Stage::Connected,
                 _ => Stage::Silent,
             };
+            state.again = None;
             self.start(&mut state);
         }
         if !open && state.setting_up && state.password.is_none() {
@@ -230,12 +240,14 @@ impl Link {
         let mut state = self.state.lock();
         state.typed = Some(password.trim().into());
         state.seen.trying = true;
+        state.again = None;
         self.changed.notify_all();
     }
 
     /// Ends it, and forgets the password.
     pub fn forget(&self) {
         let mut state = self.state.lock();
+        state.forgotten += 1;
         state.password = None;
         state.typed = None;
         if let Some(file) = &state.file {
@@ -264,7 +276,8 @@ impl Link {
         match told.recv_timeout(ANSWERS) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Failed::Refused),
-            Err(_) => Err(Failed::Closed),
+            // It was asked: it may have done it.
+            Err(_) => Err(Failed::Silent),
         }
     }
 
@@ -297,19 +310,26 @@ impl Link {
 
     fn run(&self) {
         loop {
-            let (port, password) = {
+            let (port, password, forgotten) = {
                 let mut state = self.state.lock();
                 loop {
                     if state.over {
                         return;
                     }
-                    if let Some(password) = state.try_with() {
-                        break (state.port, password);
+                    // Every look at the buttons wakes this.
+                    let early = state.again.filter(|at| Instant::now() < *at);
+                    match (state.try_with(), early) {
+                        (Some(password), None) => {
+                            break (state.port, password, state.forgotten);
+                        }
+                        (Some(_), Some(at)) => {
+                            self.changed.wait_until(&mut state, at);
+                        }
+                        (None, _) => self.changed.wait(&mut state),
                     }
-                    self.changed.wait(&mut state);
                 }
             };
-            let stage = match self.visit(port, password) {
+            let stage = match self.visit(port, password, forgotten) {
                 Ok(stage) => stage,
                 Err(error) => {
                     debug!(%error, "OBS doesn't answer");
@@ -331,14 +351,14 @@ impl Link {
                 runs,
                 ..Seen::default()
             };
-            if stage == Stage::Silent && !state.over {
-                self.changed.wait_for(&mut state, AGAIN);
+            if stage == Stage::Silent && state.forgotten == forgotten {
+                state.again = Some(Instant::now() + AGAIN);
             }
         }
     }
 
     /// Talks with OBS until one of them has enough. Says why it is over.
-    fn visit(&self, port: u16, password: Option<String>) -> io::Result<Stage> {
+    fn visit(&self, port: u16, password: Option<String>, forgotten: u32) -> io::Result<Stage> {
         let mut socket = Socket::connect(port)?;
         let sender = socket.sender();
         let hello = match socket.next()? {
@@ -373,7 +393,8 @@ impl Link {
             let message: Value = serde_json::from_str(&text)?;
             let about = &message["d"];
             let mut state = self.state.lock();
-            if state.over {
+            if state.over || state.forgotten != forgotten {
+                sender.close();
                 return Ok(Stage::Silent);
             }
             match message["op"].as_u64() {
@@ -402,7 +423,9 @@ impl Link {
                     let ok = about["requestStatus"]["result"] == true;
                     if let Some(tell) = state.asked.remove(id) {
                         if !ok {
-                            info!(why = %about["requestStatus"], "OBS refused");
+                            // Its comment can name a scene or a microphone.
+                            let code = about["requestStatus"]["code"].as_u64();
+                            info!(code, "OBS refused");
                         }
                         let _ = tell.send(ok);
                     } else if ok {
@@ -420,8 +443,11 @@ impl Link {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failed {
+    /// It isn't there, so it was never asked.
     Closed,
     Refused,
+    /// It was asked and didn't say what came of it.
+    Silent,
 }
 
 /// What it asks OBS on its own, and the name of the answer.
@@ -482,6 +508,9 @@ impl Seen {
         let list = |name: &str| about[name].as_array().into_iter().flatten();
         let output = || {
             let ran = Duration::from_millis(about["outputDuration"].as_u64().unwrap_or(0));
+            if about["outputReconnecting"] == true {
+                return Output::Lost;
+            }
             match (&about["outputActive"], &about["outputPaused"]) {
                 (_, Value::Bool(true)) => Output::Paused,
                 (Value::Bool(true), _) => {

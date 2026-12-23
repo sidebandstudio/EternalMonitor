@@ -5,6 +5,7 @@
 //! a source this version lacks stays where it is.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +15,7 @@ use crate::i18n::{self, Lang};
 /// What a button does, as it is saved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Do {
-    /// The source: [`Source::by`].
+    /// The source, by its name in the file.
     pub by: String,
     /// Which of its things.
     pub what: String,
@@ -75,6 +76,11 @@ pub(crate) fn say(key: &'static str) -> Words {
 pub(crate) fn say_with(key: &'static str, args: &[(&'static str, &str)]) -> Words {
     let args = args.iter().map(|(name, value)| (*name, (*value).into()));
     Words::Said(key, args.collect())
+}
+
+/// A press went out and nobody said what came of it.
+pub(crate) fn no_answer() -> Words {
+    say("No answer")
 }
 
 impl Words {
@@ -165,6 +171,8 @@ pub enum Look {
     Muted,
     /// It waits for a second press.
     Ask,
+    /// It is on and doesn't work at the moment: the stream is lost.
+    Warn,
     /// It can't do anything now. `says` tells why.
     Gone,
 }
@@ -181,6 +189,9 @@ pub struct Now {
     pub look: Look,
     /// The cover of what plays, instead of the button's own picture.
     pub picture: Option<Arc<Picture>>,
+    /// What a press would do now, where a wrong one hurts. A press brings
+    /// back what its button said: [`Press::saw`].
+    pub tap: Option<&'static str>,
 }
 
 impl Now {
@@ -274,6 +285,43 @@ pub const SYMBOLS: [&str; 30] = [
     "lightning",
 ];
 
+/// What the picture `symbol` shows, for who can't see it.
+pub fn symbol_name(symbol: &str) -> Words {
+    match symbol {
+        "volume" => say("Volume"),
+        "muted" => say("Muted"),
+        "microphone" => say("Microphone"),
+        "music" => say("Music"),
+        "play" => say("Play or pause"),
+        "next" => say("Next title"),
+        "back" => say("Previous title"),
+        "keys" => say("Keyboard"),
+        "program" => say("Programs"),
+        "folder" => say("Folders"),
+        "web" => say("Web page"),
+        "copy" => say("Copy"),
+        "paste" => say("Paste"),
+        "undo" => say("Undo"),
+        "save" => say("Save"),
+        "search" => say("Find"),
+        "add" => say("Add"),
+        "close" => say("Close"),
+        "reload" => say("Load again"),
+        "full_screen" => say("Full screen"),
+        "camera" => say("Camera"),
+        "record" => say("Record"),
+        "live" => say("Go live"),
+        "scene" => say("Scene"),
+        "chat" => say("Chat"),
+        "mail" => say("Mail"),
+        "game" => say("Game"),
+        "star" => say("Star"),
+        "heart" => say("Heart"),
+        "lightning" => say("Lightning"),
+        other => Words::Name(other.into()),
+    }
+}
+
 /// Something that can be put on a button.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offer {
@@ -293,13 +341,31 @@ pub struct Group {
     pub note: Option<Words>,
 }
 
-/// Something that offers buttons and carries out their presses. All of it is
-/// called on the deck's own thread, so it may take a moment, but the next
-/// press waits for it.
-pub trait Source {
-    /// Its name in the file.
-    fn by(&self) -> &'static str;
+/// A press on its way to its source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Press {
+    pub part: Part,
+    /// When the finger was there.
+    pub at: Instant,
+    /// [`Now::tap`] of the button that was pressed.
+    pub saw: Option<String>,
+}
 
+impl Press {
+    /// Just now, on a button that says nothing about a press.
+    pub fn on(part: Part) -> Self {
+        Self {
+            part,
+            at: Instant::now(),
+            saw: None,
+        }
+    }
+}
+
+/// Something that offers buttons and carries out their presses. It is made
+/// and called on a thread of its own, so what takes long holds up only its
+/// own buttons.
+pub trait Source {
     /// Looks at the computer again. While someone sees the buttons this
     /// comes several times a second.
     fn refresh(&mut self) {}
@@ -314,7 +380,7 @@ pub trait Source {
     fn face(&mut self, what: &Do) -> Face;
 
     /// Carries out a press, or says why not.
-    fn press(&mut self, what: &Do, part: Part) -> Result<(), Words>;
+    fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words>;
 }
 
 #[cfg(test)]
@@ -331,6 +397,13 @@ mod tests {
             serde_json::from_str::<Do>(&saved).unwrap().id(),
             open("a").id()
         );
+    }
+
+    #[test]
+    fn every_picture_has_a_name_to_be_read() {
+        for symbol in SYMBOLS {
+            assert!(matches!(symbol_name(symbol), Words::Said(..)), "{symbol}");
+        }
     }
 
     #[test]

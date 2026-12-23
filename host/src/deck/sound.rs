@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::source::{say, say_with, Do, Face, Group, Look, Now, Offer, Part, Source, Words};
+use super::source::{say, say_with, Do, Face, Group, Look, Now, Offer, Part, Press, Source, Words};
 
 /// What one press of less or more changes, in percent.
 const STEP: i32 = 5;
@@ -51,10 +51,6 @@ fn no_mic() -> Words {
 }
 
 impl<C: Card> Source for Sound<C> {
-    fn by(&self) -> &'static str {
-        "sound"
-    }
-
     fn refresh(&mut self) {
         self.levels = self.card.levels();
     }
@@ -116,16 +112,20 @@ impl<C: Card> Source for Sound<C> {
         }
     }
 
-    fn press(&mut self, what: &Do, part: Part) -> Result<(), Words> {
+    fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words> {
         // The last look can be a while ago, or before the last press.
         self.refresh();
-        let done = match (what.what.as_str(), part) {
+        let done = match (what.what.as_str(), press.part) {
             ("volume", Part::Less | Part::More) => {
                 let (percent, muted) = self.levels.sound.ok_or_else(no_sound)?;
-                let step = if part == Part::More { STEP } else { -STEP };
+                let step = if press.part == Part::More {
+                    STEP
+                } else {
+                    -STEP
+                };
                 let percent = (i32::from(percent) + step).clamp(0, 100) as u8;
                 // Louder is meant to be heard.
-                let heard = !(muted && part == Part::More) || self.card.mute(false);
+                let heard = !(muted && press.part == Part::More) || self.card.mute(false);
                 heard && self.card.set_volume(percent)
             }
             ("volume" | "mute", _) => {
@@ -181,7 +181,7 @@ mod tests {
     fn volume_moves_in_steps_and_stops_at_the_ends() {
         let mut sound = sound(93, false, None);
         for (part, percent) in [(Part::More, 98), (Part::More, 100), (Part::Less, 95)] {
-            sound.press(&action("volume"), part).unwrap();
+            sound.press(&action("volume"), &Press::on(part)).unwrap();
             assert_eq!(sound.levels.sound, Some((percent, false)));
         }
         assert_eq!(sound.face(&action("volume")).now.level, Some(95));
@@ -190,12 +190,18 @@ mod tests {
     #[test]
     fn louder_turns_the_sound_on_and_quieter_leaves_it_off() {
         let mut sound = sound(40, true, None);
-        sound.press(&action("volume"), Part::Less).unwrap();
+        sound
+            .press(&action("volume"), &Press::on(Part::Less))
+            .unwrap();
         assert_eq!(sound.levels.sound, Some((35, true)));
         assert_eq!(sound.face(&action("volume")).now.says, Some(say("Muted")));
-        sound.press(&action("volume"), Part::More).unwrap();
+        sound
+            .press(&action("volume"), &Press::on(Part::More))
+            .unwrap();
         assert_eq!(sound.levels.sound, Some((40, false)));
-        sound.press(&action("volume"), Part::Middle).unwrap();
+        sound
+            .press(&action("volume"), &Press::on(Part::Middle))
+            .unwrap();
         assert_eq!(sound.levels.sound, Some((40, true)));
     }
 
@@ -204,13 +210,13 @@ mod tests {
         let mut sound = sound(40, false, Some(false));
         let mic = action("microphone");
         assert_eq!(sound.face(&mic).now.look, Look::Plain);
-        sound.press(&mic, Part::Middle).unwrap();
+        sound.press(&mic, &Press::on(Part::Middle)).unwrap();
         assert_eq!(sound.face(&mic).now.look, Look::Muted);
         // Someone turned it on elsewhere.
         sound.card.0.mic_muted = Some(false);
         sound.refresh();
         assert_eq!(sound.face(&mic).now.says, Some(say("On")));
         sound.card.0.mic_muted = None;
-        assert_eq!(sound.press(&mic, Part::Middle), Err(no_mic()));
+        assert_eq!(sound.press(&mic, &Press::on(Part::Middle)), Err(no_mic()));
     }
 }

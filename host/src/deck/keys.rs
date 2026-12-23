@@ -1,10 +1,11 @@
-//! Shortcuts: keys pressed together. Never text, and never the Windows key.
+//! Shortcuts: keys pressed together. Never text, never the Windows key, and
+//! nothing Windows keeps to itself.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::source::{say, say_with, Do, Face, Group, Offer, Part, Source, Words};
-use crate::i18n;
+use super::source::{say, say_with, Do, Face, Group, Offer, Press, Source, Words};
+use crate::i18n::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,28 +18,34 @@ pub(crate) enum Mod {
 }
 
 /// Keys that have a name instead of a character. The first is what the file
-/// and the device say, the second what is on the key.
-pub(super) const NAMED: [(&str, &str); 19] = [
-    ("enter", "Enter"),
-    ("esc", "Esc"),
-    ("tab", "Tab"),
-    ("space", "␣"),
-    ("backspace", "⌫"),
-    ("delete", "Del"),
-    ("insert", "Ins"),
-    ("home", "Home"),
-    ("end", "End"),
-    ("page_up", "PgUp"),
-    ("page_down", "PgDn"),
-    ("left", "←"),
-    ("right", "→"),
-    ("up", "↑"),
-    ("down", "↓"),
-    ("print", "PrtSc"),
-    ("pause", "Pause"),
-    ("plus", "+"),
-    ("minus", "−"),
+/// and the device say, the second what is on the key where its reader lives.
+type Named = (&'static str, fn() -> Words);
+pub(super) const NAMED: [Named; 19] = [
+    ("enter", || say("Enter")),
+    ("esc", || say("Esc")),
+    ("tab", || sign("Tab")),
+    ("space", || sign("␣")),
+    ("backspace", || sign("⌫")),
+    ("delete", || say("Del")),
+    ("insert", || say("Ins")),
+    ("home", || say("Home")),
+    ("end", || say("End")),
+    ("page_up", || say("PgUp")),
+    ("page_down", || say("PgDn")),
+    ("left", || sign("←")),
+    ("right", || sign("→")),
+    ("up", || sign("↑")),
+    ("down", || sign("↓")),
+    ("print", || say("PrtSc")),
+    ("pause", || say("Pause")),
+    ("plus", || sign("+")),
+    ("minus", || sign("−")),
 ];
+
+/// The same everywhere.
+fn sign(on_the_key: &str) -> Words {
+    Words::Name(on_the_key.into())
+}
 
 /// Keys pressed together: `{"mods": ["ctrl"], "key": "C"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,22 +99,34 @@ impl Keys {
         if !named && !holds {
             return Err(say("Add Ctrl or Alt to this key."));
         }
-        if self.key == "delete" && self.mods.starts_with(&[Mod::Ctrl, Mod::Alt]) {
+        // Ctrl + Esc is another Windows key: it opens Start.
+        let start = self.key == "esc" && self.mods == [Mod::Ctrl];
+        let secure = self.key == "delete" && self.mods.starts_with(&[Mod::Ctrl, Mod::Alt]);
+        if start || secure {
             return Err(say("Windows keeps this shortcut to itself."));
         }
         Ok(self)
     }
 
+    /// Whether the keyboard, as it is set now, makes a character of them.
+    /// Ctrl and Alt together do on many: they are AltGr.
+    fn type_text(&self) -> bool {
+        #[cfg(windows)]
+        return super::windows::types(self);
+        #[cfg(not(windows))]
+        false
+    }
+
     fn name(&self) -> Words {
         let held = self.mods.iter().map(|held| match held {
             Mod::Ctrl => say("Ctrl"),
-            Mod::Alt => Words::Name("Alt".into()),
-            Mod::Shift => Words::Name("Shift".into()),
-            Mod::Cmd => Words::Name("⌘".into()),
+            Mod::Alt => sign("Alt"),
+            Mod::Shift => say("Shift"),
+            Mod::Cmd => sign("⌘"),
         });
         let named = NAMED.iter().find(|(id, _)| *id == self.key);
-        let key = named.map_or(self.key.to_uppercase(), |(_, name)| (*name).into());
-        Words::Keys(held.chain([Words::Name(key)]).collect())
+        let key = named.map_or_else(|| sign(&self.key.to_uppercase()), |(_, name)| name());
+        Words::Keys(held.chain([key]).collect())
     }
 }
 
@@ -116,8 +135,15 @@ pub fn checked(keys: &Value) -> Result<Do, Words> {
     let keys = Keys::deserialize(keys)
         .map_err(|_| say("This key isn't available."))?
         .checked()?;
+    if keys.type_text() {
+        return Err(text());
+    }
     let with = serde_json::to_value(keys).expect("keys are plain data");
     Ok(Do::new("keys", "own", with))
+}
+
+fn text() -> Words {
+    say("These keys type a character, so they can't be a shortcut.")
 }
 
 /// Shortcuts most programs share: what, its name and picture, and its keys.
@@ -169,20 +195,13 @@ fn keys_of(what: &Do) -> Option<Keys> {
     common.find(|(id, ..)| *id == what.what).map(|(.., k)| k)
 }
 
-pub(super) fn does(what: &Do) -> Words {
+pub(super) fn does(what: &Do, lang: Lang) -> Words {
     keys_of(what).map_or_else(super::unknown, |keys| {
-        say_with(
-            "Presses {keys}",
-            &[("keys", &keys.name().spoken(i18n::active()))],
-        )
+        say_with("Presses {keys}", &[("keys", &keys.name().spoken(lang))])
     })
 }
 
 impl<K: Keyboard> Source for Shortcuts<K> {
-    fn by(&self) -> &'static str {
-        "keys"
-    }
-
     fn offers(&mut self) -> Vec<Group> {
         let offers = common().map(|(id, name, symbol, _)| Offer {
             what: Do::new("keys", id, Value::Null),
@@ -210,8 +229,12 @@ impl<K: Keyboard> Source for Shortcuts<K> {
             })
     }
 
-    fn press(&mut self, what: &Do, _: Part) -> Result<(), Words> {
+    fn press(&mut self, what: &Do, _: &Press) -> Result<(), Words> {
         let keys = keys_of(what).ok_or_else(super::unknown)?;
+        // The keyboard can have been set to another language since.
+        if keys.type_text() {
+            return Err(text());
+        }
         let done = self.0.press(&keys);
         done.then_some(())
             .ok_or_else(|| say("This keyboard has no such key."))
@@ -221,7 +244,6 @@ impl<K: Keyboard> Source for Shortcuts<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Lang;
     use serde_json::json;
 
     fn name(keys: Value) -> String {
@@ -246,6 +268,16 @@ mod tests {
         assert_eq!(name(json!({"mods": ["ctrl"], "key": "ö"})), "Ctrl + Ö");
     }
 
+    /// The device can speak another language than the computer.
+    #[test]
+    fn a_shortcut_is_said_in_the_readers_language() {
+        let what = checked(&json!({"mods": ["ctrl"], "key": "end"})).unwrap();
+        let german = does(&what, Lang::De).spoken(Lang::De);
+        assert!(german.contains("Strg + Ende"), "{german}");
+        let english = does(&what, Lang::En).spoken(Lang::En);
+        assert!(english.contains("Ctrl + End"), "{english}");
+    }
+
     #[test]
     fn text_and_the_windows_key_are_no_shortcuts() {
         for keys in [
@@ -257,6 +289,7 @@ mod tests {
             json!({"mods": ["ctrl"], "key": "f25"}),
             json!({"mods": ["win"], "key": "r"}),
             json!({"mods": ["alt", "ctrl"], "key": "delete"}),
+            json!({"mods": ["ctrl"], "key": "esc"}),
             json!(null),
         ] {
             assert!(checked(&keys).is_err(), "{keys}");

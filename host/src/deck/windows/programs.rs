@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,8 +35,9 @@ const ICON: i32 = 128;
 const FRESH: Duration = Duration::from_secs(60);
 /// The first page waits this long for the names of the programs.
 const NAMES: Duration = Duration::from_secs(5);
-/// How long a press waits to hear whether Windows opened something.
-const OPENS: Duration = Duration::from_secs(4);
+/// How long a press waits to hear whether Windows opened something. The next
+/// one waits for it.
+const OPENS: Duration = Duration::from_secs(1);
 /// What an entry of the Start menu ends in that is only something to read.
 const PAPERS: [&str; 6] = [".url", ".htm", ".html", ".chm", ".txt", ".pdf"];
 
@@ -51,12 +54,22 @@ struct List {
 /// icons take a few seconds.
 pub(super) struct Explorer {
     list: Arc<(Mutex<List>, Condvar)>,
+    /// What Windows is still busy opening. Pressed again, it isn't opened a
+    /// second time.
+    opening: Arc<Mutex<HashSet<HSTRING>>>,
+}
+
+/// `path` as nothing but a folder: without the end, Windows would rather
+/// open a `Tools.bat` beside `Tools`.
+pub(super) fn as_folder(path: &Path) -> OsString {
+    path.join("").into_os_string()
 }
 
 impl Explorer {
     pub fn new() -> Self {
         let explorer = Self {
             list: Arc::default(),
+            opening: Arc::default(),
         };
         explorer.search();
         explorer
@@ -288,11 +301,15 @@ impl Shell for Explorer {
     fn open(&mut self, target: Target<'_>) -> bool {
         let file = match target {
             Target::Program(app) => HSTRING::from(format!("shell:AppsFolder\\{app}")),
-            Target::Folder(path) => HSTRING::from(path.as_path()),
+            Target::Folder(path) => HSTRING::from(as_folder(&path).as_os_str()),
             Target::Web(address) => HSTRING::from(address),
         };
+        if !self.opening.lock().insert(file.clone()) {
+            return true;
+        }
         // Its own thread: a slow program must not hold up the next press.
         let (tell, told) = mpsc::channel();
+        let opening = Arc::clone(&self.opening);
         std::thread::spawn(move || {
             let code = in_apartment(|| unsafe {
                 ShellExecuteW(None, w!("open"), &file, None, None, SW_SHOWNORMAL).0 as isize
@@ -300,6 +317,7 @@ impl Shell for Explorer {
             if code <= 32 {
                 tracing::warn!(code, "Windows did not open what a button asked for");
             }
+            opening.lock().remove(&file);
             let _ = tell.send(code > 32);
         });
         // No answer yet is no failure.

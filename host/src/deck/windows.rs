@@ -22,12 +22,12 @@ use windows::Win32::System::StationsAndDesktops::{
     DESKTOP_READOBJECTS, UOI_NAME,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, MapVirtualKeyExW, SendInput, VkKeyScanExW, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK,
-    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT,
-    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MENU, VK_NEXT, VK_OEM_MINUS,
-    VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB,
-    VK_UP,
+    GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW, HKL, INPUT, INPUT_0,
+    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
+    VK_INSERT, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MENU,
+    VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -38,15 +38,11 @@ use super::sound::Sound;
 use super::{Computer, Ready};
 
 pub(super) fn computer() -> Computer {
-    Computer {
-        sources: vec![
-            Box::new(Sound::new(sound::Endpoints::new())),
-            Box::new(Music::new(media::Session::default())),
-            Box::new(Open::new(programs::Explorer::new())),
-            Box::new(Shortcuts(SendKeys)),
-        ],
-        ready: Box::new(ready),
-    }
+    Computer::new(ready)
+        .with("sound", || Sound::new(sound::Endpoints::new()))
+        .with("music", || Music::new(media::Session::new()))
+        .with("open", || Open::new(programs::Explorer::new()))
+        .with("keys", || Shortcuts(SendKeys))
 }
 
 /// Windows gives the lock screen and its permission questions a desktop of
@@ -179,7 +175,7 @@ struct SendKeys;
 
 impl Keyboard for SendKeys {
     fn press(&mut self, keys: &Keys) -> bool {
-        let Some((key, shift)) = virtual_key(keys) else {
+        let Some((key, shift)) = virtual_key(keys, layout()) else {
             return false;
         };
         let mut held: Vec<_> = keys
@@ -260,14 +256,49 @@ fn input(key: VIRTUAL_KEY, up: bool) -> INPUT {
 
 /// The keyboard layout of the program that gets the keys: it says where a
 /// character is.
-fn layout() -> windows::Win32::UI::Input::KeyboardAndMouse::HKL {
+fn layout() -> HKL {
     unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) }
 }
 
+/// Whether the keys make a character on the keyboard as it is set now, as
+/// Ctrl + Alt + Q makes an @ on a German one.
+pub(super) fn types(keys: &Keys) -> bool {
+    types_on(keys, layout())
+}
+
+fn types_on(keys: &Keys, layout: HKL) -> bool {
+    let alt_gr = [Mod::Ctrl, Mod::Alt].iter().all(|m| keys.mods.contains(m));
+    let Some((key, shift)) = virtual_key(keys, layout).filter(|_| alt_gr) else {
+        return false;
+    };
+    let mut state = [0; 256];
+    let shift = shift || keys.mods.contains(&Mod::Shift);
+    for held in [VK_CONTROL, VK_MENU]
+        .into_iter()
+        .chain(shift.then_some(VK_SHIFT))
+    {
+        state[usize::from(held.0)] = 0x80;
+    }
+    let mut typed = [0; 8];
+    // 4 leaves alone what the keyboard remembers of an accent.
+    let count = unsafe {
+        let scan = MapVirtualKeyExW(u32::from(key.0), MAPVK_VK_TO_VSC, layout);
+        ToUnicodeEx(u32::from(key.0), scan, &state, &mut typed, 4, layout)
+    };
+    // Less than none is an accent that waits for its letter.
+    let typed = &typed[..count.clamp(0, 8) as usize];
+    count < 0 || typed.iter().any(|unit| *unit > 0x20 && *unit != 0x7F)
+}
+
 /// The key, and whether its character needs Shift.
-fn virtual_key(keys: &Keys) -> Option<(VIRTUAL_KEY, bool)> {
+fn virtual_key(keys: &Keys, layout: HKL) -> Option<(VIRTUAL_KEY, bool)> {
     if let Some(number) = keys.function() {
         return Some((VIRTUAL_KEY(VK_F1.0 + u16::from(number) - 1), false));
+    }
+    // These have a number of their own, also where the key says something
+    // else: Ctrl + C is the same key on a Russian keyboard.
+    if let Some(key) = keys.character().filter(char::is_ascii_alphanumeric) {
+        return Some((VIRTUAL_KEY(key.to_ascii_uppercase() as u16), false));
     }
     let named = match keys.key.as_str() {
         "enter" => VK_RETURN,
@@ -296,7 +327,7 @@ fn virtual_key(keys: &Keys) -> Option<(VIRTUAL_KEY, bool)> {
             let [unit] = *small.next()?.encode_utf16(&mut unit) else {
                 return None;
             };
-            let found = unsafe { VkKeyScanExW(unit, layout()) };
+            let found = unsafe { VkKeyScanExW(unit, layout) };
             // Ctrl or Alt for the character itself would change the shortcut.
             let state = found >> 8;
             if found == -1 || state & !1 != 0 {
@@ -342,8 +373,66 @@ mod tests {
                 mods: vec![Mod::Ctrl],
                 key: key.into(),
             };
-            assert!(virtual_key(&keys).is_some(), "{key}");
+            assert!(virtual_key(&keys, layout()).is_some(), "{key}");
         }
+    }
+
+    /// Shortcuts have to work, and stay shortcuts, on every keyboard.
+    #[test]
+    fn other_keyboards_have_the_same_shortcuts() {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyboardLayoutList, LoadKeyboardLayoutW, UnloadKeyboardLayout, KLF_NOTELLSHELL, VK_C,
+        };
+        let keys = |mods: &[Mod], key: &str| Keys {
+            mods: mods.into(),
+            key: key.into(),
+        };
+        // Without a keyboard Windows takes the first it knows.
+        let load = |id: &str| {
+            let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
+            unsafe { LoadKeyboardLayoutW(PCWSTR(id.as_ptr()), KLF_NOTELLSHELL) }
+                .ok()
+                .filter(|layout| layout.0 as usize & 0xFFFF == language(&id))
+        };
+        fn language(id: &[u16]) -> usize {
+            usize::from_str_radix(&String::from_utf16_lossy(&id[4..8]), 16).unwrap()
+        }
+        let mut before = [HKL::default(); 32];
+        unsafe { GetKeyboardLayoutList(Some(&mut before)) };
+        let alt_gr = [Mod::Ctrl, Mod::Alt];
+        for (id, typed) in [
+            ("00000409", None),
+            ("00000407", Some("Q")),
+            ("0000040c", Some("0")),
+            ("00000419", None),
+            ("00000401", None),
+            ("00000408", None),
+        ] {
+            let Some(layout) = load(id) else {
+                println!("{id} can't be loaded in this session");
+                continue;
+            };
+            let copy = keys(&[Mod::Ctrl], "C");
+            assert_eq!(virtual_key(&copy, layout), Some((VK_C, false)), "{id}");
+            assert!(!types_on(&copy, layout), "{id}");
+            assert!(!types_on(&keys(&alt_gr, "f5"), layout), "{id}");
+            assert!(!types_on(&keys(&alt_gr, "left"), layout), "{id}");
+            if let Some(key) = typed {
+                assert!(types_on(&keys(&alt_gr, key), layout), "{id}");
+            }
+            if !before.contains(&layout) {
+                let _ = unsafe { UnloadKeyboardLayout(layout) };
+            }
+        }
+    }
+
+    /// Windows would take the name of the folder for that of the program.
+    #[test]
+    fn a_folder_opens_nothing_beside_it() {
+        let folder = programs::as_folder(std::path::Path::new(r"C:\Things\Tools"));
+        assert_eq!(folder, r"C:\Things\Tools\");
+        assert_eq!(programs::as_folder(std::path::Path::new(r"C:\")), r"C:\");
     }
 
     /// What this computer says, and that it does what a press asks. It is put
@@ -376,7 +465,7 @@ mod tests {
             assert_eq!(now, Some(!muted));
         }
         assert_eq!(card.levels(), before);
-        println!("music: {:?}", media::Session::default().playing());
+        println!("music: {:?}", media::Session::new().playing());
 
         let mut shell = programs::Explorer::new();
         println!("browser: {:?}", shell.browser());

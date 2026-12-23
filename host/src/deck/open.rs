@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::source::{say, Do, Face, Group, Look, Now, Offer, Part, Picture, Source, Words};
+use super::source::{say, Do, Face, Group, Look, Now, Offer, Picture, Press, Source, Words};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Program {
@@ -131,10 +131,6 @@ fn host_of(address: &str) -> Option<&str> {
 }
 
 impl<S: Shell> Source for Open<S> {
-    fn by(&self) -> &'static str {
-        "open"
-    }
-
     fn refresh(&mut self) {
         (self.programs, self.searching) = self.shell.programs();
     }
@@ -220,7 +216,7 @@ impl<S: Shell> Source for Open<S> {
         }
     }
 
-    fn press(&mut self, what: &Do, _: Part) -> Result<(), Words> {
+    fn press(&mut self, what: &Do, _: &Press) -> Result<(), Words> {
         let opened = match what.what.as_str() {
             "program" => {
                 let app = what.text("app").ok_or_else(super::unknown)?;
@@ -258,6 +254,7 @@ fn face_of(program: &Program) -> Face {
 
 #[cfg(test)]
 mod tests {
+    use super::super::source::Part;
     use super::*;
 
     struct Fake {
@@ -323,7 +320,7 @@ mod tests {
         let face = open.face(&gone);
         assert_eq!(face.name, Words::Name("Paint".into()));
         assert_eq!(face.now.look, Look::Gone);
-        assert!(open.press(&gone, Part::Middle).is_err());
+        assert!(open.press(&gone, &Press::on(Part::Middle)).is_err());
         assert!(open.shell.opened.is_empty());
         // Not found yet isn't gone.
         open.shell.searching = true;
@@ -349,7 +346,7 @@ mod tests {
         ] {
             let what = web(typed).unwrap();
             assert_eq!(open.face(&what).name, Words::Name(name.into()));
-            open.press(&what, Part::Middle).unwrap();
+            open.press(&what, &Press::on(Part::Middle)).unwrap();
             assert_eq!(open.shell.opened.last().unwrap(), address);
         }
         for wrong in [
@@ -364,7 +361,10 @@ mod tests {
         ] {
             assert!(web(wrong).is_err(), "{wrong}");
             let what = Do::new("open", "web", json!({ "address": wrong }));
-            assert!(open.press(&what, Part::Middle).is_err(), "{wrong}");
+            assert!(
+                open.press(&what, &Press::on(Part::Middle)).is_err(),
+                "{wrong}"
+            );
         }
         assert_eq!(open.shell.opened.len(), 3);
     }
@@ -374,9 +374,10 @@ mod tests {
         let mut open = open(&[]);
         let place = |place: &str| Do::new("open", "folder", json!({ "place": place }));
         assert_eq!(open.face(&place("downloads")).name, say("Downloads"));
-        open.press(&place("downloads"), Part::Middle).unwrap();
+        open.press(&place("downloads"), &Press::on(Part::Middle))
+            .unwrap();
         let missing = Do::new("open", "folder", json!({"path": "/no/such/folder"}));
-        assert!(open.press(&missing, Part::Middle).is_err());
+        assert!(open.press(&missing, &Press::on(Part::Middle)).is_err());
         assert_eq!(open.offers()[1].offers.len(), 1);
     }
 }

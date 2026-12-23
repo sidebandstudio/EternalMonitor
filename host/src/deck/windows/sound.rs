@@ -20,7 +20,7 @@ pub(super) struct Endpoints {
 }
 
 impl Endpoints {
-    /// On the deck's thread, which stays in this apartment until it ends.
+    /// On the source's thread, which stays in this apartment until it ends.
     pub fn new() -> Self {
         let list = unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

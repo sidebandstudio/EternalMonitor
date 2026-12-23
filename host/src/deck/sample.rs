@@ -17,15 +17,11 @@ pub(super) fn computer() -> Computer {
         sound: Some((60, false)),
         mic_muted: Some(false),
     };
-    Computer {
-        sources: vec![
-            Box::new(Sound::new(Still(loud))),
-            Box::new(Music::new(Still(true))),
-            Box::new(Open::new(Still(()))),
-            Box::new(Shortcuts(Still(()))),
-        ],
-        ready: Box::new(Ready::default),
-    }
+    Computer::new(Ready::default)
+        .with("sound", move || Sound::new(Still(loud)))
+        .with("music", || Music::new(Still(true)))
+        .with("open", || Open::new(Still(())))
+        .with("keys", || Shortcuts(Still(())))
 }
 
 pub(super) fn obs() -> Seen {
@@ -71,9 +67,9 @@ impl Player for Still<bool> {
             cover: None,
         })
     }
-    fn order(&mut self, order: Order) -> bool {
+    fn order(&mut self, order: Order) -> Option<bool> {
         self.0 ^= order == Order::PlayOrPause;
-        true
+        Some(true)
     }
 }
 

@@ -29,6 +29,9 @@ pub(crate) enum Heard {
         part: Part,
         /// The device's clock, as in its other input.
         at: u64,
+        /// The button's `tap` when it was pressed.
+        #[serde(default)]
+        saw: Option<String>,
     },
     /// Pictures the device doesn't have yet.
     Want { pictures: Vec<String> },
@@ -134,6 +137,10 @@ pub(crate) enum Said {
         n: u32,
         groups: Vec<GroupSaid>,
     },
+    /// The last change couldn't be written to the disk.
+    Unsaved {
+        says: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -165,6 +172,10 @@ pub(crate) struct NowSaid {
     pub level: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// What a press would do now, where a wrong one hurts. The device sends
+    /// it back with the press.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -226,7 +237,18 @@ mod tests {
                 n: 7,
                 button: 12,
                 part: Part::More,
-                at: 99
+                at: 99,
+                saw: None
+            }
+        );
+        assert_eq!(
+            heard(r#"{"press":{"n":8,"button":3,"part":"middle","at":99,"saw":"start"}}"#),
+            Heard::Press {
+                n: 8,
+                button: 3,
+                part: Part::Middle,
+                at: 99,
+                saw: Some("start".into())
             }
         );
         let change = |text: &str| match heard(&format!(r#"{{"change":{{"n":1,"do":{text}}}}}"#)) {
@@ -269,12 +291,13 @@ mod tests {
                     more: None,
                     level: None,
                     picture: None,
+                    tap: Some("start"),
                 },
             )]),
         };
         assert_eq!(
             String::from_utf8(state.bytes()).unwrap(),
-            r#"{"state":{"of":{"3":{"look":"muted","says":"Muted"}}}}"#
+            r#"{"state":{"of":{"3":{"look":"muted","says":"Muted","tap":"start"}}}}"#
         );
         let bytes = picture(&Picture {
             id: "ab".into(),

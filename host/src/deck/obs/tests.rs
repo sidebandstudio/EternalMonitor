@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
+use super::super::source::Part;
 use super::socket::server::Peer;
 use super::*;
 
@@ -15,6 +16,11 @@ struct Sample {
     /// What it was asked to do, besides questions.
     done: Mutex<Vec<(String, Value)>>,
     live: AtomicBool,
+    /// The stream's service is gone.
+    lost: AtomicBool,
+    recording: AtomicBool,
+    /// It hears everything and answers nothing.
+    quiet: AtomicBool,
     connection: Mutex<Option<TcpStream>>,
 }
 
@@ -25,6 +31,9 @@ impl Sample {
             port: listener.local_addr().unwrap().port(),
             done: Mutex::default(),
             live: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
+            recording: AtomicBool::new(true),
+            quiet: AtomicBool::new(false),
             connection: Mutex::default(),
         });
         let inside = Arc::clone(&obs);
@@ -35,6 +44,13 @@ impl Sample {
             }
         });
         obs
+    }
+
+    /// Something happened in OBS.
+    fn tell(&self, event: &str, about: Value) {
+        let event = json!({"op": 5, "d": {"eventType": event, "eventData": about}});
+        let stream = self.connection.lock();
+        Peer::on(stream.as_ref().unwrap().try_clone().unwrap()).text(&event.to_string());
     }
 
     fn talk(&self, mut peer: Peer) {
@@ -56,6 +72,11 @@ impl Sample {
             let what = asked["d"]["requestType"].as_str().unwrap().to_string();
             let with = &asked["d"]["requestData"];
             let live = self.live.load(Ordering::SeqCst);
+            let lost = self.lost.load(Ordering::SeqCst);
+            let recording = self.recording.load(Ordering::SeqCst);
+            if self.quiet.load(Ordering::SeqCst) {
+                continue;
+            }
             let (answer, event) = match what.as_str() {
                 "GetSceneList" => (
                     json!({"currentProgramSceneName": "Talking", "scenes": [
@@ -64,10 +85,13 @@ impl Sample {
                     None,
                 ),
                 "GetRecordStatus" => (
-                    json!({"outputActive": true, "outputPaused": false, "outputDuration": 62_000}),
+                    json!({"outputActive": recording, "outputPaused": false, "outputDuration": 62_000}),
                     None,
                 ),
-                "GetStreamStatus" => (json!({"outputActive": live, "outputDuration": 0}), None),
+                "GetStreamStatus" => (
+                    json!({"outputActive": live, "outputReconnecting": lost, "outputDuration": 0}),
+                    None,
+                ),
                 "GetInputList" => (
                     json!({"inputs": [{"inputName": "Mic/Aux"}, {"inputName": "Picture"}]}),
                     None,
@@ -205,7 +229,7 @@ fn its_scenes_sound_and_recording_become_buttons() {
     looks(&mut obs, &talking(), Look::On);
     // Its name changed since the button was made.
     let pause = Do::new("obs", "scene", json!({"scene": "Pause", "id": "c"}));
-    obs.press(&pause, Part::Middle).unwrap();
+    obs.press(&pause, &Press::on(Part::Middle)).unwrap();
     looks(&mut obs, &pause, Look::On);
     looks(&mut obs, &talking(), Look::Plain);
     assert_eq!(
@@ -217,25 +241,158 @@ fn its_scenes_sound_and_recording_become_buttons() {
     );
     let gone = Do::new("obs", "scene", json!({"scene": "Outside"}));
     assert_eq!(obs.face(&gone).now.look, Look::Gone);
-    assert!(obs.press(&gone, Part::Middle).is_err());
+    assert!(obs.press(&gone, &Press::on(Part::Middle)).is_err());
+}
+
+/// A finger on the button `ms` after `start`, which saw what the button said
+/// to a press then.
+fn tap(obs: &mut Obs, what: &Do, start: Instant, ms: u64) {
+    let at = start + Duration::from_millis(ms);
+    let saw = obs.tap(what, at).map(|tap| tap.name().to_string());
+    pressed(obs, what, at, saw);
+}
+
+fn pressed(obs: &mut Obs, what: &Do, at: Instant, saw: Option<String>) {
+    let part = Part::Middle;
+    obs.press(what, &Press { part, at, saw }).unwrap();
+}
+
+fn orders(sample: &Sample) -> Vec<String> {
+    let done = sample.done.lock();
+    done.iter().map(|(what, _)| what.clone()).collect()
 }
 
 #[test]
-fn going_live_takes_a_second_press() {
+fn going_live_and_ending_it_take_a_second_press_that_could_read_the_question() {
     let sample = Sample::open();
     let mut obs = connected(&sample);
-    let live = action("live");
-    obs.press(&live, Part::Middle).unwrap();
-    assert_eq!(obs.face(&live).now.look, Look::Ask);
-    assert!(sample.done.lock().is_empty());
-    obs.press(&live, Part::Middle).unwrap();
+    let (live, start) = (action("live"), Instant::now());
+    looks(&mut obs, &live, Look::Plain);
+    assert_eq!(obs.face(&live).now.tap, Some("ask_to_start"));
+    tap(&mut obs, &live, start, 0);
+    let now = obs.face(&live).now;
+    assert_eq!((now.look, now.tap), (Look::Ask, Some("start")));
+    // A double tap, before and after the device heard of the question.
+    pressed(
+        &mut obs,
+        &live,
+        start + Duration::from_millis(150),
+        Some("ask_to_start".into()),
+    );
+    tap(&mut obs, &live, start, 300);
+    assert_eq!(orders(&sample), [""; 0]);
+    tap(&mut obs, &live, start, 900);
     looks(&mut obs, &live, Look::Hot);
+    assert_eq!(orders(&sample), ["StartStream"]);
 
-    // Too late for a second one.
-    sample.live.store(false, Ordering::SeqCst);
-    obs.seen.live = Output::Off;
-    obs.asked = Instant::now().checked_sub(SURE);
-    assert_ne!(obs.face(&live).now.look, Look::Ask);
+    // Ending it asks as well.
+    tap(&mut obs, &live, start, 3_000);
+    let now = obs.face(&live).now;
+    assert_eq!(now.says, Some(say("Tap again to end")));
+    assert_eq!(orders(&sample).len(), 1);
+    // Too late for a second one: it asks anew.
+    tap(&mut obs, &live, start, 8_000);
+    assert_eq!(orders(&sample).len(), 1);
+    tap(&mut obs, &live, start, 9_000);
+    assert_eq!(orders(&sample), ["StartStream", "StopStream"]);
+}
+
+/// Someone at the computer was faster.
+#[test]
+fn a_press_on_what_is_no_longer_so_does_nothing() {
+    let sample = Sample::open();
+    let mut obs = connected(&sample);
+    let (record, start) = (action("record"), Instant::now());
+    let now = looks(&mut obs, &record, Look::Hot);
+    assert_eq!(now.tap, Some("end"));
+    for saw in [Some("start".into()), None] {
+        pressed(&mut obs, &record, start, saw);
+    }
+    assert_eq!(orders(&sample), [""; 0]);
+
+    // One tap ends it. The second of a double tap starts no other one.
+    tap(&mut obs, &record, start, 0);
+    sample.recording.store(false, Ordering::SeqCst);
+    sample.tell("RecordStateChanged", json!({}));
+    looks(&mut obs, &record, Look::Plain);
+    tap(&mut obs, &record, start, 200);
+    assert_eq!(orders(&sample), ["StopRecord"]);
+    tap(&mut obs, &record, start, 1_500);
+    assert_eq!(orders(&sample), ["StopRecord", "StartRecord"]);
+}
+
+/// OBS says that the stream is on while it tries to reach the service.
+#[test]
+fn a_lost_stream_is_not_live() {
+    let sample = Sample::open();
+    sample.live.store(true, Ordering::SeqCst);
+    let mut obs = connected(&sample);
+    let live = action("live");
+    looks(&mut obs, &live, Look::Hot);
+    let state = |state: &str| json!({"outputActive": true, "outputState": state});
+    sample.lost.store(true, Ordering::SeqCst);
+    let reconnecting = state("OBS_WEBSOCKET_OUTPUT_RECONNECTING");
+    sample.tell("StreamStateChanged", reconnecting);
+    let now = looks(&mut obs, &live, Look::Warn);
+    assert_eq!(now.says, Some(say("Reconnecting")));
+    assert_eq!(now.tap, Some("ask_to_end"));
+    sample.lost.store(false, Ordering::SeqCst);
+    let back = state("OBS_WEBSOCKET_OUTPUT_RECONNECTED");
+    sample.tell("StreamStateChanged", back);
+    looks(&mut obs, &live, Look::Hot);
+}
+
+#[test]
+fn a_question_obs_does_not_answer_is_not_called_undone() {
+    let sample = Sample::open();
+    let mut obs = connected(&sample);
+    looks(&mut obs, &talking(), Look::On);
+    sample.quiet.store(true, Ordering::SeqCst);
+    let asked = obs.press(&talking(), &Press::on(Part::Middle));
+    assert_eq!(asked, Err(no_answer()));
+}
+
+/// The answer to the last try can come after someone disconnected it.
+#[test]
+fn obs_stays_disconnected() {
+    let folder = tempdir("obs-forget");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let link = Link::on(listener.local_addr().unwrap().port());
+    link.open(&folder);
+    link.set_up(true);
+    let mut peer = Peer::accept(listener.accept().unwrap().0);
+    peer.text(r#"{"op":0,"d":{"obsWebSocketVersion":"5.5.2","rpcVersion":1}}"#);
+    peer.hear().unwrap();
+    link.forget();
+    link.set_up(false);
+    peer.text(r#"{"op":2,"d":{"negotiatedRpcVersion":1}}"#);
+    // It hangs up, and keeps nothing.
+    assert_eq!(peer.hear(), None);
+    at(&link, Stage::Unused);
+    assert!(!folder.join("obs.json").exists());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_closed_obs_is_tried_once_a_second_however_many_look() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let link = Link::on(listener.local_addr().unwrap().port());
+    let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = Arc::clone(&tries);
+    std::thread::spawn(move || {
+        while listener.accept().is_ok() {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    link.set_up(true);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(2_500) {
+        link.look();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    link.end();
+    let tries = tries.load(Ordering::SeqCst);
+    assert!((2..=4).contains(&tries), "{tries}");
 }
 
 #[test]

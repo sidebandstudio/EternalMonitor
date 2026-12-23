@@ -15,16 +15,47 @@ use serde_json::{json, Value};
 
 pub(crate) use link::{Link, Output, Scene, Seen, Stage};
 
-use super::source::{say, say_with, Do, Face, Group, Look, Now, Offer, Part, Source, Words};
+use super::source::{
+    no_answer, say, say_with, Do, Face, Group, Look, Now, Offer, Press, Source, Words,
+};
 
-/// Going live takes a second press within this time.
-const SURE: Duration = Duration::from_secs(3);
+/// Going live, and ending it, take a second press: not sooner than this
+/// after the first, so that nobody does it with a double tap,
+const READ: Duration = Duration::from_millis(500);
+/// and not later than this.
+const SURE: Duration = Duration::from_secs(4);
+/// A second press this soon after one that was carried out belongs to it.
+const SETTLES: Duration = Duration::from_secs(1);
 
 pub(super) struct Obs {
     link: Arc<Link>,
     seen: Seen,
-    /// Going live was pressed once.
-    asked: Option<Instant>,
+    /// The stream's button was pressed once: when, and whether the stream
+    /// was on.
+    asked: Option<(Instant, bool)>,
+    /// What was started or ended last, and when that was pressed.
+    done: Option<(String, Instant)>,
+}
+
+/// What a press on the stream or the recording would do. The button says it
+/// to the device, and a press brings it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tap {
+    AskToStart,
+    Start,
+    AskToEnd,
+    End,
+}
+
+impl Tap {
+    fn name(self) -> &'static str {
+        match self {
+            Self::AskToStart => "ask_to_start",
+            Self::Start => "start",
+            Self::AskToEnd => "ask_to_end",
+            Self::End => "end",
+        }
+    }
 }
 
 impl Obs {
@@ -33,11 +64,27 @@ impl Obs {
             link,
             seen: Seen::default(),
             asked: None,
+            done: None,
         }
     }
 
-    fn asks_again(&self) -> bool {
-        self.asked.is_some_and(|at| at.elapsed() < SURE)
+    /// What a press on `what` does at that time, if it starts or ends
+    /// something.
+    fn tap(&self, what: &Do, at: Instant) -> Option<Tap> {
+        if what.what == "record" {
+            let off = self.seen.recording == Output::Off;
+            return Some(if off { Tap::Start } else { Tap::End });
+        }
+        let on = self.seen.live != Output::Off;
+        let sure = self.asked.is_some_and(|(asked, was_on)| {
+            was_on == on && at.saturating_duration_since(asked) < SURE
+        });
+        (what.what == "live").then_some(match (on, sure) {
+            (false, false) => Tap::AskToStart,
+            (false, true) => Tap::Start,
+            (true, false) => Tap::AskToEnd,
+            (true, true) => Tap::End,
+        })
     }
 
     fn scene(&self, what: &Do) -> Option<&Scene> {
@@ -104,10 +151,6 @@ fn since(start: Instant) -> String {
 }
 
 impl Source for Obs {
-    fn by(&self) -> &'static str {
-        "obs"
-    }
-
     fn refresh(&mut self) {
         self.link.look();
         self.seen = self.link.seen();
@@ -156,15 +199,22 @@ impl Source for Obs {
         let gone = || Now::new(Look::Gone, say("Not in OBS any more"));
         let running = |output, words: fn(&str) -> Words| match output {
             Output::Off => Now::new(Look::Plain, say("Off")),
+            Output::Lost => Now::new(Look::Warn, say("Reconnecting")),
             Output::Since(start) => Now::new(Look::Hot, words(&since(start))),
             Output::Paused => Now::new(Look::Hot, say("Paused")),
         };
-        face.now = match (self.away(), what.what.as_str()) {
+        let away = self.away();
+        let tap = self.tap(what, Instant::now()).filter(|_| away.is_none());
+        let sure = what.what == "live" && matches!(tap, Some(Tap::Start | Tap::End));
+        face.now = match (away, what.what.as_str()) {
             (Some(why), _) => Now::new(Look::Gone, why),
             (None, "record") => running(self.seen.recording, |time| {
                 say_with("Recording {time}", &[("time", time)])
             }),
-            (None, "live") if self.asks_again() => Now::new(Look::Ask, say("Tap again to start")),
+            (None, "live") if sure && tap == Some(Tap::Start) => {
+                Now::new(Look::Ask, say("Tap again to start"))
+            }
+            (None, "live") if sure => Now::new(Look::Ask, say("Tap again to end")),
             (None, "live") => running(self.seen.live, |time| {
                 say_with("Live {time}", &[("time", time)])
             }),
@@ -181,28 +231,42 @@ impl Source for Obs {
                 None => gone(),
             },
         };
+        face.now.tap = tap.map(Tap::name);
         face
     }
 
-    fn press(&mut self, what: &Do, _: Part) -> Result<(), Words> {
+    fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words> {
         // As it is now: the last look may have been before a break.
         self.refresh();
         if let Some(why) = self.away() {
             return Err(why);
         }
         let gone = || say("Not in OBS any more");
-        let (ask, with) = match what.what.as_str() {
-            "record" if self.seen.recording == Output::Off => ("StartRecord", Value::Null),
-            "record" => ("StopRecord", Value::Null),
-            "live" if self.seen.live != Output::Off => ("StopStream", Value::Null),
-            "live" if self.asks_again() => {
-                self.asked = None;
-                ("StartStream", Value::Null)
-            }
-            "live" => {
-                self.asked = Some(Instant::now());
+        let tap = self.tap(what, press.at);
+        if let Some(tap) = tap {
+            let since = |at| press.at.saturating_duration_since(at);
+            let again = self
+                .done
+                .as_ref()
+                .is_some_and(|(done, at)| *done == what.what && since(*at) < SETTLES);
+            let unread = what.what == "live" && self.asked.is_some_and(|(at, _)| since(at) < READ);
+            // It isn't as the button said any more. Now it says what is so.
+            let other = press.saw.as_deref() != Some(tap.name());
+            if again || unread || other {
                 return Ok(());
             }
+            if matches!(tap, Tap::AskToStart | Tap::AskToEnd) {
+                self.asked = Some((press.at, tap == Tap::AskToEnd));
+                return Ok(());
+            }
+            self.asked = None;
+            self.done = Some((what.what.clone(), press.at));
+        }
+        let (ask, with) = match what.what.as_str() {
+            "record" if tap == Some(Tap::Start) => ("StartRecord", Value::Null),
+            "record" => ("StopRecord", Value::Null),
+            "live" if tap == Some(Tap::Start) => ("StartStream", Value::Null),
+            "live" => ("StopStream", Value::Null),
             "scene" => {
                 let scene = self.scene(what).ok_or_else(gone)?;
                 ("SetCurrentProgramScene", json!({ "sceneName": scene.name }))
@@ -217,6 +281,7 @@ impl Source for Obs {
         self.link.ask(ask, with).map_err(|why| match why {
             link::Failed::Closed => say("OBS is closed"),
             link::Failed::Refused => say("OBS couldn't do that."),
+            link::Failed::Silent => no_answer(),
         })
     }
 }

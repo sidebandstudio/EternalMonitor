@@ -341,11 +341,14 @@ impl Shelf {
     }
 
     /// Writes beside the file and swaps, so that a crash leaves one of the
-    /// two whole.
-    pub fn write(&self, book: &Book) {
-        let Some(path) = self.path.as_ref().filter(|_| !self.keep_off) else {
-            return;
+    /// two whole. False if the pages stay only in memory.
+    pub fn write(&self, book: &Book) -> bool {
+        let Some(path) = &self.path else {
+            return true;
         };
+        if self.keep_off {
+            return false;
+        }
         let text = serde_json::to_string_pretty(book).expect("the pages are plain data");
         let beside = path.with_extension("json.tmp");
         let written = path
@@ -353,9 +356,10 @@ impl Shelf {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| std::fs::write(&beside, text))
             .and_then(|()| std::fs::rename(&beside, path));
-        if let Err(error) = written {
+        if let Err(error) = &written {
             warn!(%error, "Could not save the deck");
         }
+        written.is_ok()
     }
 }
 
@@ -519,7 +523,7 @@ mod tests {
             name: Some("Lamp".into()),
         })
         .unwrap();
-        shelf.write(&book);
+        assert!(shelf.write(&book));
         let text = std::fs::read_to_string(folder.join(FILE)).unwrap();
         let mut expected = saved;
         expected["pages"][0]["buttons"][0]["name"] = json!("Lamp");
@@ -535,14 +539,14 @@ mod tests {
         std::fs::write(&path, later).unwrap();
         let mut shelf = Shelf::at(&folder);
         assert!(shelf.read().is_none());
-        shelf.write(&Book::new(vec![]));
+        assert!(!shelf.write(&Book::new(vec![])));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), later);
 
         std::fs::write(&path, "{\"version\": 1, \"pa").unwrap();
         let mut shelf = Shelf::at(&folder);
         assert!(shelf.read().is_none());
         assert!(folder.join("deck.damaged.json").exists());
-        shelf.write(&Book::new(vec![volume()]));
+        assert!(shelf.write(&Book::new(vec![volume()])));
         assert_eq!(Shelf::at(&folder).read(), Some(Book::new(vec![volume()])));
         std::fs::remove_dir_all(folder).unwrap();
     }

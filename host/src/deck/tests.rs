@@ -1,17 +1,24 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use eternal_wire::v2::talk::TalkEnd;
 use serde_json::{json, Value};
 
-use super::source::{say_with, Offer};
+use super::source::Source;
+use super::work::LOOK;
 use super::*;
 
 /// A lamp that goes on and off, and one more button for every page.
 #[derive(Default)]
 struct Room {
     on: AtomicBool,
+    /// Those that were begun.
     presses: AtomicU32,
     locked: AtomicBool,
+    /// Whoever holds it holds up the lamp.
+    busy: Mutex<()>,
+    /// How long the list of offers is.
+    more: AtomicU32,
 }
 
 struct Lamp(Arc<Room>);
@@ -21,17 +28,19 @@ fn lamp() -> Do {
 }
 
 impl Source for Lamp {
-    fn by(&self) -> &'static str {
-        "lamp"
-    }
     fn offers(&mut self) -> Vec<Group> {
+        let more = (0..self.0.more.load(Ordering::SeqCst)).map(|n| Offer {
+            what: Do::new("lamp", "switch", json!(n)),
+            face: Face::new("program", Words::Name(format!("A lamp with a name {n}"))),
+        });
+        let first = Offer {
+            what: lamp(),
+            face: self.face(&lamp()),
+        };
         vec![Group {
             id: "lamps",
             name: say("Sound"),
-            offers: vec![Offer {
-                what: lamp(),
-                face: self.face(&lamp()),
-            }],
+            offers: std::iter::once(first).chain(more).collect(),
             searching: false,
             note: None,
         }]
@@ -39,7 +48,9 @@ impl Source for Lamp {
     fn first(&mut self) -> Vec<Do> {
         vec![lamp()]
     }
-    fn face(&mut self, _: &Do) -> Face {
+    fn face(&mut self, what: &Do) -> Face {
+        let title = what.with.as_str();
+        let title = title.map_or_else(|| say("Volume"), |title| Words::Name(title.into()));
         let on = self.0.on.load(Ordering::SeqCst);
         let presses = self.0.presses.load(Ordering::SeqCst).to_string();
         Face {
@@ -48,12 +59,31 @@ impl Source for Lamp {
                 if on { Look::On } else { Look::Plain },
                 say_with("{percent}%", &[("percent", &presses)]),
             ),
-            ..Face::new("star", say("Volume"))
+            ..Face::new("star", title)
         }
     }
-    fn press(&mut self, _: &Do, _: Part) -> Result<(), Words> {
-        self.0.on.fetch_xor(true, Ordering::SeqCst);
+    fn press(&mut self, _: &Do, _: &Press) -> Result<(), Words> {
         self.0.presses.fetch_add(1, Ordering::SeqCst);
+        drop(self.0.busy.lock());
+        self.0.on.fetch_xor(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Another source, which has nothing to do with the lamp.
+struct Bell;
+
+impl Source for Bell {
+    fn offers(&mut self) -> Vec<Group> {
+        Vec::new()
+    }
+    fn first(&mut self) -> Vec<Do> {
+        vec![Do::new("bell", "ring", Value::Null)]
+    }
+    fn face(&mut self, _: &Do) -> Face {
+        Face::new("star", say("Music"))
+    }
+    fn press(&mut self, _: &Do, _: &Press) -> Result<(), Words> {
         Ok(())
     }
 }
@@ -127,16 +157,15 @@ fn deck() -> (Arc<Deck>, Arc<Room>) {
     let inside = Arc::clone(&room);
     let deck = Deck::with(move || {
         let (lamp, door) = (Arc::clone(&inside), Arc::clone(&inside));
-        Computer {
-            sources: vec![Box::new(Lamp(lamp))],
-            ready: Box::new(move || {
-                if door.locked.load(Ordering::SeqCst) {
-                    Ready::Locked
-                } else {
-                    Ready::Yes
-                }
-            }),
-        }
+        Computer::new(move || {
+            if door.locked.load(Ordering::SeqCst) {
+                Ready::Locked
+            } else {
+                Ready::Yes
+            }
+        })
+        .with("lamp", move || Lamp(lamp))
+        .with("bell", || Bell)
     });
     (Arc::new(deck), room)
 }
@@ -145,7 +174,16 @@ fn hello(lang: &str) -> Value {
     json!({"hello": {"v": 1, "lang": lang}})
 }
 
-/// Says hello and returns the first page's only button.
+#[track_caller]
+fn until(mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Says hello and returns the lamp's button. The bell's is the next.
 fn greeted(device: &mut Device) -> u64 {
     device.say(hello("en"));
     let pages = device.until(|said| said.get("pages").is_some());
@@ -206,7 +244,7 @@ fn a_new_session_starts_from_nothing() {
     let button = greeted(&mut first);
     // The press never leaves the device before its connection ends.
     first.say(json!({"press": {"n": 1, "button": button, "at": 1}}));
-    deck.hang_up();
+    deck.due([2]);
     let mut second = Device::new(&deck, 2);
     assert_eq!(greeted(&mut second), button);
     assert_eq!(room.presses.load(Ordering::SeqCst), 0);
@@ -231,12 +269,10 @@ fn a_picture_is_sent_when_it_is_asked_for() {
     let pages = device.until(|said| said.get("pages").is_some());
     let id = pages["pages"]["pages"][0]["buttons"][0]["picture"].clone();
     device.say(json!({"want": {"pictures": [id, "unknown"]}}));
-    let started = Instant::now();
-    while device.pictures.is_empty() {
+    until(|| {
         device.exchange();
-        assert!(started.elapsed() < Duration::from_secs(20));
-        std::thread::sleep(Duration::from_millis(2));
-    }
+        !device.pictures.is_empty()
+    });
     let bytes = &device.pictures[0];
     assert_eq!(bytes[2..18], *id.as_str().unwrap().as_bytes());
     assert_eq!(bytes[18..], [7; 3_000]);
@@ -259,7 +295,7 @@ fn the_device_and_the_window_change_the_same_pages() {
     );
     assert_eq!(device.done(3)["ok"], false);
     let view = deck.view();
-    assert_eq!(view.pages[0].buttons.len(), 2);
+    assert_eq!(view.pages[0].buttons.len(), 3);
     assert_eq!(
         view.pages[0].buttons[0].name,
         say("Volume"),
@@ -277,7 +313,7 @@ fn the_device_and_the_window_change_the_same_pages() {
     device.say(json!({"change": {"n": 6, "do": "undo"}}));
     assert_eq!(device.done(5)["ok"], true);
     assert_eq!(device.done(6)["says"], "Nothing to undo.");
-    assert_eq!(deck.view().pages[0].buttons.len(), 1);
+    assert_eq!(deck.view().pages[0].buttons.len(), 2);
 }
 
 #[test]
@@ -299,4 +335,205 @@ fn the_computer_is_left_alone_while_nobody_looks() {
     assert_eq!(device.heard, Vec::<Value>::new());
     device.say(json!({"look": {"on": true}}));
     device.until(|said| said.get("state").is_some());
+}
+
+#[test]
+fn a_slow_source_holds_up_only_its_own_buttons() {
+    let (deck, room) = deck();
+    let mut device = Device::new(&deck, 1);
+    let lamp = greeted(&mut device);
+    let bell = u64::from(deck.view().pages[0].buttons[1].id);
+    let busy = room.busy.lock();
+    device.say(json!({"press": {"n": 1, "button": lamp, "at": 1}}));
+    device.say(json!({"press": {"n": 2, "button": bell, "at": 1}}));
+    assert_eq!(device.done(2)["ok"], true);
+    assert!(!device.heard.iter().any(|said| said["done"]["n"] == 1));
+    // After a while its button says so, and the others go on.
+    let state = device.until(|said| said["state"]["of"][lamp.to_string()]["look"] == "gone");
+    assert_eq!(state["state"]["of"][lamp.to_string()]["says"], "No answer");
+    device.say(json!({"press": {"n": 3, "button": bell, "at": 1}}));
+    assert_eq!(device.done(3)["ok"], true);
+    drop(busy);
+    assert_eq!(device.done(1)["ok"], true);
+    device.until(|said| said["state"]["of"][lamp.to_string()]["look"] == "on");
+}
+
+/// Whoever pressed has given up by then, or is gone.
+#[test]
+fn a_press_that_waited_too_long_or_lost_its_connection_does_not_happen() {
+    let (deck, room) = deck();
+    let mut device = Device::new(&deck, 1);
+    let lamp = greeted(&mut device);
+    let press = |n: u32| json!({"press": {"n": n, "button": lamp, "at": 1}});
+    let begun = || room.presses.load(Ordering::SeqCst);
+
+    let busy = room.busy.lock();
+    device.say(press(1));
+    until(|| {
+        device.exchange();
+        begun() == 1
+    });
+    // On its way for so long already that it is in time only for now.
+    device.late = Duration::from_millis(1_700);
+    device.say(press(2));
+    device.exchange();
+    device.late = Duration::ZERO;
+    std::thread::sleep(Duration::from_millis(400));
+    drop(busy);
+    assert_eq!(device.done(1)["ok"], true);
+    let late = device.done(2);
+    assert_eq!(late["says"], "That came too late, so nothing happened.");
+    assert_eq!(begun(), 1);
+
+    let busy = room.busy.lock();
+    device.say(press(3));
+    until(|| {
+        device.exchange();
+        begun() == 2
+    });
+    device.say(press(4));
+    device.exchange();
+    deck.due(None);
+    drop(busy);
+    let mut next = Device::new(&deck, 2);
+    greeted(&mut next);
+    next.say(press(1));
+    assert_eq!(next.done(1)["ok"], true);
+    assert_eq!(begun(), 3, "the fourth went with its connection");
+}
+
+#[test]
+fn a_phone_beside_a_tablet_has_a_talk_of_its_own() {
+    let (deck, _) = deck();
+    let (mut tablet, mut phone) = (Device::new(&deck, 1), Device::new(&deck, 2));
+    let lamp = greeted(&mut tablet);
+    phone.say(hello("de"));
+    phone.until(|said| said.get("state").is_some());
+    phone.say(json!({"press": {"n": 7, "button": lamp, "at": 1}}));
+    assert_eq!(phone.done(7)["ok"], true);
+    tablet.until(|said| said["state"]["of"][lamp.to_string()]["look"] == "on");
+    assert!(!tablet.heard.iter().any(|said| said.get("done").is_some()));
+    // The tablet's connection ends; the phone's goes on.
+    deck.due([2]);
+    assert!(deck.next(1, Instant::now()).is_none());
+    phone.say(json!({"press": {"n": 8, "button": lamp, "at": 1}}));
+    assert_eq!(phone.done(8)["ok"], true);
+}
+
+/// What is due can always be sent, whichever sessions there were.
+#[test]
+fn nothing_is_due_for_a_session_that_is_over() {
+    let (deck, _) = deck();
+    let mut device = Device::new(&deck, 1);
+    greeted(&mut device);
+    // Said, and never heard.
+    deck.change(Change::AddPage).unwrap();
+    let long = Instant::now() + Duration::from_secs(60);
+    until(|| deck.due([1]).is_some_and(|due| due < long));
+    assert_eq!(deck.due([2]), None);
+    assert_eq!(deck.due([1]), None);
+    assert!(deck.next(1, long).is_none());
+}
+
+#[test]
+fn a_picture_goes_out_once_however_often_it_is_asked_for() {
+    let (deck, _) = deck();
+    let mut device = Device::new(&deck, 1);
+    device.say(hello("en"));
+    let pages = device.until(|said| said.get("pages").is_some());
+    let id = pages["pages"]["pages"][0]["buttons"][0]["picture"].clone();
+    device.say(json!({"want": {"pictures": vec![id.clone(); 5_000]}}));
+    device.say(json!({"want": {"pictures": [id]}}));
+    device.say(json!({"change": {"n": 1, "do": "add_page"}}));
+    assert_eq!(device.done(1)["ok"], true);
+    assert_eq!(device.pictures.len(), 1);
+}
+
+/// One message too long would make the device deaf for the whole session.
+#[test]
+fn a_list_too_long_for_a_message_is_shortened_and_says_so() {
+    let (deck, room) = deck();
+    room.more.store(5_000, Ordering::SeqCst);
+    let mut device = Device::new(&deck, 1);
+    let button = greeted(&mut device);
+    device.say(json!({"find": {"n": 1}}));
+    let offers = device.until(|said| said["offers"]["n"] == 1);
+    let group = &offers["offers"]["groups"][0];
+    let count = group["offers"].as_array().unwrap().len();
+    assert!((1_000..5_000).contains(&count), "{count}");
+    assert!(group["note"].as_str().unwrap().contains("more"));
+    device.say(json!({"press": {"n": 2, "button": button, "at": 1}}));
+    assert_eq!(device.done(2)["ok"], true);
+}
+
+#[test]
+fn a_long_title_is_cut_for_the_device() {
+    let (deck, _) = deck();
+    let mut device = Device::new(&deck, 1);
+    greeted(&mut device);
+    let page = deck.view().pages[0].id;
+    let what = Do::new("lamp", "switch", json!("x".repeat(100_000)));
+    deck.change(Change::Add { page, at: 0, what }).unwrap();
+    let pages = device.until(|said| said["pages"].to_string().contains("xxx"));
+    assert!(pages.to_string().len() < 5_000);
+}
+
+fn folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("em-deck-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// The picture is sent from the thread that asks what is due.
+#[cfg(unix)]
+#[test]
+fn a_slow_disk_holds_up_nobody() {
+    let folder = folder("slow");
+    let (deck, _) = deck();
+    deck.open(&folder);
+    let mut device = Device::new(&deck, 1);
+    let button = greeted(&mut device);
+    // A file that takes as long as it takes until someone reads it.
+    let pipe = folder.join("deck.json.tmp");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let (tell, told) = mpsc::channel();
+    let writing = Arc::clone(&deck);
+    std::thread::spawn(move || {
+        writing.change(Change::AddPage).unwrap();
+        // The deck's thread is at the file by now, or soon will be.
+        std::thread::sleep(LOOK);
+        for _ in 0..50 {
+            writing.due([1]);
+            writing.view();
+        }
+        tell.send(()).unwrap();
+    });
+    let went_on = told.recv_timeout(Duration::from_secs(10)).is_ok();
+    device.say(json!({"press": {"n": 1, "button": button, "at": 1}}));
+    assert_eq!(device.done(1)["ok"], true);
+    let read = std::fs::read_to_string(&pipe).unwrap();
+    assert!(went_on);
+    assert!(read.contains("pages"));
+    until(|| folder.join("deck.json").exists());
+    drop((device, deck));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_says_so() {
+    let folder = folder("unsaved");
+    // The file is of a later version, so it stays as it is.
+    std::fs::write(folder.join("deck.json"), r#"{"version": 9}"#).unwrap();
+    let (deck, _) = deck();
+    deck.open(&folder);
+    let mut device = Device::new(&deck, 1);
+    greeted(&mut device);
+    assert!(!deck.view().unsaved, "nothing was changed yet");
+    device.say(json!({"change": {"n": 1, "do": "add_page"}}));
+    assert_eq!(device.done(1)["ok"], true);
+    let said = device.until(|said| said.get("unsaved").is_some());
+    assert_eq!(said["unsaved"]["says"], not_saved().spoken(Lang::En));
+    assert!(deck.view().unsaved);
+    std::fs::remove_dir_all(folder).unwrap();
 }

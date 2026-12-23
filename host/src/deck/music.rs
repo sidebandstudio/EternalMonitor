@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::source::{say, Do, Face, Group, Look, Now, Offer, Part, Picture, Source, Words};
+use super::source::{
+    no_answer, say, Do, Face, Group, Look, Now, Offer, Part, Picture, Press, Source, Words,
+};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Playing {
@@ -24,7 +26,8 @@ pub(crate) enum Order {
 pub(crate) trait Player {
     /// None when no program has anything to play.
     fn playing(&mut self) -> Option<Playing>;
-    fn order(&mut self, order: Order) -> bool;
+    /// Whether the program did it. None when it doesn't answer.
+    fn order(&mut self, order: Order) -> Option<bool>;
 }
 
 pub(crate) struct Music<P> {
@@ -46,10 +49,6 @@ fn action(what: &str) -> Do {
 }
 
 impl<P: Player> Source for Music<P> {
-    fn by(&self) -> &'static str {
-        "music"
-    }
-
     fn refresh(&mut self) {
         self.playing = self.player.playing();
     }
@@ -107,14 +106,14 @@ impl<P: Player> Source for Music<P> {
         }
     }
 
-    fn press(&mut self, what: &Do, part: Part) -> Result<(), Words> {
-        let order = match (what.what.as_str(), part) {
+    fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words> {
+        let order = match (what.what.as_str(), press.part) {
             ("player", Part::Back) | ("back", _) => Order::Back,
             ("player", Part::Next) | ("next", _) => Order::Next,
             ("player" | "play", _) => Order::PlayOrPause,
             _ => return Err(super::unknown()),
         };
-        let done = self.player.order(order);
+        let done = self.player.order(order).ok_or_else(no_answer)?;
         done.then_some(())
             .ok_or_else(|| say("The program that plays didn't do it."))
     }
@@ -128,15 +127,16 @@ mod tests {
     struct Fake {
         playing: Option<Playing>,
         orders: Vec<Order>,
+        hangs: bool,
     }
 
     impl Player for Fake {
         fn playing(&mut self) -> Option<Playing> {
             self.playing.clone()
         }
-        fn order(&mut self, order: Order) -> bool {
+        fn order(&mut self, order: Order) -> Option<bool> {
             self.orders.push(order);
-            true
+            (!self.hangs).then_some(true)
         }
     }
 
@@ -174,10 +174,16 @@ mod tests {
             ("player", Part::Next),
             ("next", Part::Middle),
         ] {
-            music.press(&action(what), part).unwrap();
+            music.press(&action(what), &Press::on(part)).unwrap();
         }
         use Order::{Back, Next, PlayOrPause};
         assert_eq!(music.player.orders, [Back, PlayOrPause, Next, Next]);
-        assert!(music.press(&action("shuffle"), Part::Middle).is_err());
+        assert!(music
+            .press(&action("shuffle"), &Press::on(Part::Middle))
+            .is_err());
+        // It may have done it, so nothing else is said.
+        music.player.hangs = true;
+        let next = music.press(&action("next"), &Press::on(Part::Middle));
+        assert_eq!(next, Err(no_answer()));
     }
 }

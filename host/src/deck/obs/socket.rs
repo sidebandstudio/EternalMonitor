@@ -191,6 +191,12 @@ pub(super) mod server {
             Self { read }
         }
 
+        /// One that is connected already, to say something more.
+        pub fn on(stream: TcpStream) -> Self {
+            let read = BufReader::new(stream);
+            Self { read }
+        }
+
         pub fn send(&mut self, first: u8, body: &[u8]) {
             let mut frame = vec![first];
             if body.len() < 126 {
