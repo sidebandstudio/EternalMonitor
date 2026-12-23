@@ -132,6 +132,7 @@
   "EternalMonitor is still running": "EternalMonitor is still running",
   "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.",
   "Graphics tablet": "Graphics tablet",
+  "The app on this iPad can't be a graphics tablet yet.": "The app on this iPad can't be a graphics tablet yet.",
   "Connected to {device}": "Connected to {device}",
   "Input only": "Input only",
   "Main display": "Main display",

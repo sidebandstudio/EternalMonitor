@@ -1,27 +1,56 @@
-## Unreleased
+## EternalMonitor v0.3.9
 
-### Find out why a connection stopped
+Released [date set at release].
 
-- On Windows, open **Stream** and choose **Check connection** to check the
-  network, firewall, USB connection, Second screen and app compatibility.
-  You can review a short summary before sending it with **Get help**.
-- On iPad, the next step depends on what the app could check. If the PC was
-  visible but didn't answer, look for a warning on Windows. If the address
-  looks like it belongs to another network, join the PC's network and scan
-  its QR code. For USB, check whether Apple Devices can see your iPad.
-- Paste a PC address and port together. If you entered a different port,
-  the iPad asks which one to use.
-- If a paired PC doesn't answer, turning off **Reconnect automatically** on
-  the iPad now stops pending retries. Tap **Try again** when you're ready.
+This is an update for the PC. It works with the free iPad app on the App
+Store, so your iPad needs nothing new. One feature is different: **Graphics
+tablet** needs the iPad app from TestFlight for now.
 
-### Update without interrupting your stream
+### Setup and the app are signed
 
-- The banner identifies the device that needs updating and shows what's
-  changed when release notes are available. On Windows, **Update after
-  streaming** keeps your session open until you stop.
-- After the Windows update, reconnect your iPad to check that it's receiving
-  video. You can also check for an optional Beta for a specific problem.
-  You choose whether to try it.
+- Windows now shows who made EternalMonitor: the publisher is **Ali Younes**,
+  the developer behind Sideband Studio.
+- **Windows protected your PC** can still appear for a while, until Windows
+  knows the new signature. If you downloaded Setup from eternalmonitor.dev,
+  click **More info**, then **Run anyway**.
+- Setup closes a running EternalMonitor by itself. The app also starts on
+  PCs that don't have Microsoft's C runtime.
+
+### Better help when a connection stops
+
+- Open **Stream** and choose **Check connection** to check the network,
+  firewall, USB connection, Second screen and app compatibility. You can
+  review a short summary before you send it with **Get help**.
+- Choose **Update after streaming** to install an update once you stop, so it
+  doesn't interrupt your session.
+
+### Faster and lighter
+
+- EternalMonitor uses less memory while it waits for an iPad.
+- Mirroring a monitor that is turned in Windows is much faster, above all
+  at 4K.
+- A stream that was stopped or restarted can no longer show a wrong notice
+  or skip the graphics card in the next one.
+- After a network change, the PC tries an address again that Windows refused
+  before.
+
+### New for the TestFlight app: Graphics tablet
+
+Draw or point on the iPad while you watch your PC's own monitor. The PC
+sends no picture or sound.
+
+- This needs the [iPad app from TestFlight](https://eternalmonitor.dev/download.html#ipad)
+  for now. If you connect an iPad with the App Store app, the PC goes back
+  to Mirror or Second screen by itself.
+- On Windows, open **Stream** and choose **Graphics tablet** under **Use the
+  iPad as**. **Map to** picks the monitor.
+- On the iPad, turn on **Control PC** in Settings and connect. **Active area**
+  sets which part of the iPad you draw on, and whether you use Apple Pencil
+  or a finger.
+- **Move without clicking** aims with the pointer and leaves clicking to your
+  keyboard or mouse, as in osu!.
+
+Thanks to Mankirat Singh for the lower memory use (#320).
 
 ## EternalMonitor v0.3.8
 

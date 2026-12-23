@@ -132,6 +132,7 @@
   "EternalMonitor is still running": "لا يزال EternalMonitor قيد التشغيل",
   "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "يظل iPad متصلاً. انقر على الأيقونة قرب الساعة لفتح النافذة. انقر بزر الماوس الأيمن للتحكم في البث أو الخروج.",
   "Graphics tablet": "لوح رسم",
+  "The app on this iPad can't be a graphics tablet yet.": "لا يمكن للتطبيق على جهاز iPad هذا أن يعمل كلوح رسم بعد.",
   "Connected to {device}": "متصل بـ {device}",
   "Input only": "إدخال فقط",
   "Main display": "الشاشة الرئيسية",

@@ -388,6 +388,9 @@ pub struct AnalyzerApp {
     /// The display the graphics tablet maps to, empty for the main one.
     /// Mirror keeps its own choice above.
     settings_tablet_display: String,
+    /// This iPad's app can't be a graphics tablet, and the PC was one. Said
+    /// while it is connected, and when that began.
+    no_tablet: Option<(u64, Option<Instant>)>,
     // Return to the monitor the user chose when leaving Second screen.
     last_mirror: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
@@ -504,10 +507,7 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        control
-            .shared
-            .tablet_requested
-            .store(persisted.tablet_mode, Ordering::SeqCst);
+        control.shared.restore_tablet_mode(persisted.tablet_mode);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -601,6 +601,7 @@ impl AnalyzerApp {
             },
             settings_capture_display,
             settings_tablet_display,
+            no_tablet: None,
             available_outputs,
             restart_pending: false,
             show_qr_modal: false,
@@ -838,6 +839,18 @@ impl AnalyzerApp {
         }
     }
 
+    /// Whether the connected iPad ended the tablet mode by connecting.
+    fn ended_tablet(&mut self, client: &ClientSnapshot) -> bool {
+        let Some(info) = &client.info else {
+            return false;
+        };
+        self.no_tablet = self.no_tablet.and_then(|(ipad, since)| {
+            let since = since.unwrap_or(info.connected_at);
+            (ipad == info.device_id && since == info.connected_at).then_some((ipad, Some(since)))
+        });
+        self.no_tablet.is_some()
+    }
+
     fn set_second_screen(&mut self, second: bool, running: bool) {
         self.set_screen_mode(
             if second {
@@ -853,6 +866,7 @@ impl AnalyzerApp {
         if mode == self.screen_mode() {
             return;
         }
+        self.no_tablet = None;
         self.control
             .shared
             .tablet_requested
@@ -1403,6 +1417,11 @@ impl eframe::App for AnalyzerApp {
         self.tray_controls(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
+        }
+        let left = self.control.shared.tablet_left.lock().take();
+        if let Some(left) = left {
+            self.no_tablet = left.ipad.map(|ipad| (ipad, None));
+            self.persist_settings();
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
