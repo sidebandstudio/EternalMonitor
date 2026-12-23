@@ -13,6 +13,7 @@
 //! Only whole lines can be reordered, so wrapped Arabic is broken into lines
 //! first ([`wrap`]).
 
+use eternal_wire::name::is_bidi_control;
 use unicode_bidi::{BidiInfo, Level};
 
 /// First strong isolate: what follows keeps its own direction.
@@ -97,10 +98,6 @@ pub fn is_arabic(c: char) -> bool {
         | '\u{FE70}'..='\u{FEFC}'
         // Joiners inside an Arabic word.
         | '\u{200C}' | '\u{200D}')
-}
-
-pub fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn mirror(c: char) -> char {

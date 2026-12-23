@@ -767,8 +767,9 @@ pub struct ScreenState {
 pub const COMPUTER_WINDOWS: u8 = 1;
 pub const COMPUTER_MAC: u8 = 2;
 
-/// Longest [`Computer::name`] on the wire, in UTF-8 bytes.
-pub const MAX_COMPUTER_NAME_LEN: usize = 160;
+/// Longest [`Computer::name`] on the wire, in UTF-8 bytes: room for every
+/// name [`crate::name::clean`] allows.
+pub const MAX_COMPUTER_NAME_LEN: usize = 4 * crate::name::MAX_CHARS;
 
 /// Host → client: the computer as its owner knows it. The name is only for
 /// showing; pairing and finding the computer again go by
