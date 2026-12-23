@@ -17,6 +17,14 @@
   #define AppVersion "0.0.0"
 #endif
 
+; The camera for the programs on this PC (camera\ in the source). Windows' camera
+; service holds the DLL for up to a minute after its last use, so a new version
+; gets a new name, from its contents, and never has to replace one in use. On an
+; ARM PC the service can't load it.
+#define CameraSource StagingDir + "\camera\EternalMonitor-camera.dll"
+#define CameraDll "EternalMonitor-camera-" + Copy(GetSHA256OfFile(CameraSource), 1, 12) + ".dll"
+#define CameraClass "SOFTWARE\Classes\CLSID\{2F1D86A4-93C5-4B0E-8F27-C46A5E0B7D13}"
+
 ; Setup and Uninstall must also work when Windows PowerShell is missing from PATH.
 #define WindowsPowerShell "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -49,6 +57,8 @@ OutputBaseFilename=EternalMonitor-Setup
 ; ends its second process, which has no window, when told to use force, and
 ; without that closes neither. The app itself is asked first and ends as always.
 CloseApplications=force
+; The camera service serves every camera of the PC and is never closed.
+CloseApplicationsFilterExcludes=EternalMonitor-camera-*.dll
 Compression=lzma2/max
 SolidCompression=yes
 ; --- Branding (see docs/design.md) --------------------------------------------
@@ -150,12 +160,13 @@ Source: "assets\logo.png";                       Flags: dontcopy
 Source: "..\host\assets\icon_256.png";           Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-Medium.ttf";   Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-SemiBold.ttf"; Flags: dontcopy
-; "sign" covers our own two exes. Inno ignores it when SignTool isn't set.
+; "sign" covers our own two exes and the DLL. Inno ignores it when SignTool isn't set.
 ; Third-party files ship exactly as their publishers built them.
 Source: "{#StagingDir}\EternalMonitor-host.exe"; DestDir: "{app}"; Flags: ignoreversion sign
 ; In-app updates run a copy of this helper from the user's update folder.
 Source: "{#StagingDir}\EternalMonitor-updater.exe"; DestDir: "{app}"; Flags: ignoreversion sign
 Source: "{#StagingDir}\*.dll";                   DestDir: "{app}"; Flags: ignoreversion
+Source: "{#CameraSource}"; DestDir: "{app}"; DestName: "{#CameraDll}"; Flags: onlyifdoesntexist sign; Check: IsWindows11 and not IsArm64
 Source: "{#StagingDir}\ffmpeg.exe";              DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\LICENSE";                 DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\Geist-OFL.txt";           DestDir: "{app}"; Flags: ignoreversion
@@ -179,6 +190,12 @@ Source: "scripts\vdd-driver-repair.ps1"; DestDir: "{app}\scripts"; Flags: ignore
 Source: "scripts\vdd-toggle.ps1";       DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\display-guard.ps1";    DestDir: "{app}\scripts"; Flags: ignoreversion
 #endif
+
+[Registry]
+; Only registers the DLL. The app makes the camera, for its user.
+Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}"; Flags: uninsdeletekey; Check: IsWindows11 and not IsArm64
+Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\{#CameraDll}"; Check: IsWindows11 and not IsArm64
+Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Check: IsWindows11 and not IsArm64
 
 [Icons]
 Name: "{group}\EternalMonitor";            Filename: "{app}\EternalMonitor-host.exe"
@@ -262,6 +279,7 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 var
+  InstallBegan: Boolean;
   VddInstallFailed: Boolean;
   VddTasksFailed: Boolean;
 #ifdef IncludeDriver
@@ -286,12 +304,62 @@ begin
 end;
 
 const
+  FirstWindows11Build = 22000;
+
+function IsWindows11: Boolean;
+var
+  Windows: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Windows);
+  Result := Windows.Build >= FirstWindows11Build;
+end;
+
+{ Removes every camera DLL but the registered one. The camera service may still
+  hold one: Windows moves it, and deletes it when the PC next starts. }
+procedure RemoveCameraFiles;
+var
+  Found: TFindRec;
+  Current, Path, Aside: String;
+begin
+  if RegQueryStringValue(HKLM64, '{#CameraClass}\InprocServer32', '', Current) then
+    Current := ExtractFileName(Current);
+  if not FindFirst(ExpandConstant('{app}\EternalMonitor-camera-*.dll'), Found) then
+    Exit;
+  try
+    repeat
+      Path := ExpandConstant('{app}\') + Found.Name;
+      if (CompareText(Found.Name, Current) <> 0) and not DeleteFile(Path) then begin
+        Aside := GenerateUniqueName(ExpandConstant('{win}\Temp'), '.dll');
+        if RenameFile(Path, Aside) then
+          RestartReplace(Aside, '')
+        else
+          Log('Could not remove ' + Path);
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+{ What Windows needs for the camera. The camera itself belongs to the person who
+  made it, so the app took it away before (host\src\clean_up.rs). }
+procedure RemoveCamera;
+begin
+  if not RegKeyExists(HKLM64, '{#CameraClass}') then
+    Exit;
+  RegDeleteKeyIncludingSubkeys(HKLM64, '{#CameraClass}');
+  RemoveCameraFiles;
+end;
+
+const
   GpuPreferencesKey = 'Software\Microsoft\DirectX\UserGpuPreferences';
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssInstall then
+  if CurStep = ssInstall then begin
+    InstallBegan := True;
     BeginFiles;
+  end;
   // The app shows the language picked here until one is picked in the app
   // (i18n::installer_language). Setup runs elevated, so it writes next to
   // the exe and never the user's settings. A silent run, such as an in-app
@@ -302,6 +370,18 @@ begin
       Log('Could not save the language choice');
   if CurStep = ssPostInstall then
     Tell(UpdateStep, StepDone);
+end;
+
+{ Also after an install that failed and was taken back. window.iss ends its own
+  part of Setup in a second one. }
+<event('DeinitializeSetup')>
+procedure RemoveOldCamera;
+begin
+  if not InstallBegan then
+    Exit;
+  RemoveCameraFiles;
+  { Only when nothing else is in it. }
+  RemoveDir(ExpandConstant('{app}'));
 end;
 
 { Windows' Restart Manager, which also closes the app for an update. }
@@ -509,6 +589,7 @@ begin
     Abort;
   end;
   CleanUpForPerson(Renamed);
+  RemoveCamera;
   RemoveOtherUninstallers;
   // The same for whoever this runs as, in case the app couldn't. The start
   // entry of a copy somewhere else stays.
@@ -545,21 +626,10 @@ begin
   Result := Result and (Directory <> '') and (Version <> '');
 end;
 
-const
-  FirstWindows11Build = 22000;
-
 { Setup installs the bundled driver on Windows 10 and 11. Windows 11 adds its
   screen. On Windows 10 Windows adds it on some PCs only, and not every time:
   the app tries Second screen there and shows the mirror when it doesn't start
   (second_screen in the host). }
-function IsWindows11: Boolean;
-var
-  Windows: TWindowsVersion;
-begin
-  GetWindowsVersionEx(Windows);
-  Result := Windows.Build >= FirstWindows11Build;
-end;
-
 function NeedsVddInstall: Boolean;
 var
   Directory, Version: String;

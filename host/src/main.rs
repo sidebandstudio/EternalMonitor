@@ -20,9 +20,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
-    // Setup asks for this before it takes the camera's DLL away.
-    #[cfg(windows)]
-    eternal_host::camera::pc_camera::remove_if_requested();
     // The uninstaller asks for this before it removes the program.
     #[cfg(windows)]
     eternal_host::clean_up::run_if_requested();

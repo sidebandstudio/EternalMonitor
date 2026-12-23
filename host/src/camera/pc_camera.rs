@@ -16,7 +16,7 @@ pub enum Problem {
 }
 
 #[cfg(windows)]
-pub use windows_impl::{make, remove, remove_if_requested, PcCamera};
+pub use windows_impl::{make, remove, PcCamera};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -525,25 +525,6 @@ mod windows_impl {
             let link = text.to_hstring();
             CoTaskMemFree(Some(text.0.cast_const().cast()));
             link
-        }
-    }
-
-    /// The argument Setup starts the app with before it removes the DLL.
-    const REMOVE_ARG: &str = "--remove-camera";
-
-    /// Setup waits for the removal, and Windows' camera service may hang.
-    const REMOVE_WITHIN: Duration = Duration::from_secs(10);
-
-    /// Runs `REMOVE_ARG`, when this process was started for it, and ends it.
-    pub fn remove_if_requested() {
-        if std::env::args_os()
-            .nth(1)
-            .is_some_and(|arg| arg == REMOVE_ARG)
-        {
-            let (done, removed) = std::sync::mpsc::channel();
-            std::thread::spawn(move || done.send(remove()));
-            let removed = removed.recv_timeout(REMOVE_WITHIN);
-            std::process::exit(i32::from(!matches!(removed, Ok(Ok(())))));
         }
     }
 

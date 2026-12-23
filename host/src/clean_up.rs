@@ -50,19 +50,21 @@ struct Person {
     agents: connect::Folders,
 }
 
-/// What the app keeps in the registry for one person.
+/// What Windows keeps of the app for one person.
 trait Registry {
     /// Start with Windows, and the graphics card the app runs on.
     fn forget_app(&mut self) -> Result<(), String>;
+    /// The camera in the lists of this person's programs. Only who made it can
+    /// take it away.
+    fn forget_camera(&mut self) -> Result<(), String>;
     /// What opens the pairings.
     fn forget_pairings(&mut self) -> Result<(), String>;
 }
 
-/// The camera on this PC belongs to the person who made it, so its removal
-/// has its place in here, too.
 fn clean_up(person: &Person, registry: &mut dyn Registry, settings: bool) -> i32 {
     let app = [
         registry.forget_app().is_ok(),
+        registry.forget_camera().is_ok(),
         disconnect_agents(person),
         remove(&person.local.join("updates")).is_ok(),
     ];
@@ -173,7 +175,11 @@ mod windows_registry {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
 
+    use crate::camera::pc_camera::{self, Problem};
     use crate::gpu_preference::{OwnValue, PreferenceStore};
+
+    /// Windows' camera service may hang, and the rest has to go, too.
+    const CAMERA_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
     pub(super) struct Own;
 
@@ -187,6 +193,15 @@ mod windows_registry {
                 card.write(None)?;
             }
             start
+        }
+
+        fn forget_camera(&mut self) -> Result<(), String> {
+            let (done, gone) = std::sync::mpsc::channel();
+            std::thread::spawn(move || done.send(pc_camera::make(false).map(drop)));
+            match gone.recv_timeout(CAMERA_WITHIN) {
+                Ok(Ok(()) | Err(Problem::NotHere | Problem::Arm)) => Ok(()),
+                other => Err(format!("{other:?}")),
+            }
         }
 
         fn forget_pairings(&mut self) -> Result<(), String> {
@@ -210,6 +225,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         app_forgotten: bool,
+        camera_forgotten: bool,
+        camera_stays: bool,
         pairings_forgotten: bool,
         refuses: bool,
     }
@@ -217,6 +234,14 @@ mod tests {
     impl Registry for Fake {
         fn forget_app(&mut self) -> Result<(), String> {
             self.app_forgotten = true;
+            Ok(())
+        }
+
+        fn forget_camera(&mut self) -> Result<(), String> {
+            self.camera_forgotten = true;
+            if self.camera_stays {
+                return Err("held".into());
+            }
             Ok(())
         }
 
@@ -359,7 +384,7 @@ mod tests {
         let used = Used::new("clean-up-keeps");
         let mut registry = Fake::default();
         assert_eq!(clean_up(&used.person, &mut registry, false), 0);
-        assert!(registry.app_forgotten);
+        assert!(registry.app_forgotten && registry.camera_forgotten);
         assert!(!registry.pairings_forgotten);
         assert!(used.person.settings.join("settings.json").is_file());
         assert!(used.person.settings.join("logs/session.log").is_file());
@@ -373,6 +398,23 @@ mod tests {
         let agents = Agents::default();
         agents.open(&used.person.settings, String::new());
         assert_eq!(agents.connection(Agent::Claude), None);
+    }
+
+    /// The rest goes all the same.
+    #[test]
+    fn a_camera_that_stays_is_something_left() {
+        for settings in [false, true] {
+            let used = Used::new(&format!("clean-up-camera-{settings}"));
+            let mut registry = Fake {
+                camera_stays: true,
+                ..Default::default()
+            };
+            let code = clean_up(&used.person, &mut registry, settings);
+            assert_eq!(code, LEFT_SOMETHING);
+            assert_eq!(used.claude_says()["mcpServers"], json!({"other": {}}));
+            assert!(!used.person.local.join("updates").exists());
+            assert_eq!(used.person.settings.exists(), !settings);
+        }
     }
 
     #[test]
