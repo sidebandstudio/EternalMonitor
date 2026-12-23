@@ -362,14 +362,18 @@ mod tests {
         println!("sound: {before:?}");
         if let Some((volume, muted)) = before.sound {
             let other = if volume > 50 { 20 } else { 60 };
-            assert!(card.set_volume(other) && card.mute(!muted));
-            assert_eq!(card.levels().sound, Some((other, !muted)));
+            let changed = card.set_volume(other) && card.mute(!muted);
+            let now = card.levels().sound;
             assert!(card.set_volume(volume) && card.mute(muted));
+            assert!(changed);
+            assert_eq!(now, Some((other, !muted)));
         }
         if let Some(muted) = before.mic_muted {
-            assert!(card.mute_mic(!muted));
-            assert_eq!(card.levels().mic_muted, Some(!muted));
+            let changed = card.mute_mic(!muted);
+            let now = card.levels().mic_muted;
             assert!(card.mute_mic(muted));
+            assert!(changed);
+            assert_eq!(now, Some(!muted));
         }
         assert_eq!(card.levels(), before);
         println!("music: {:?}", media::Session::default().playing());
@@ -400,5 +404,61 @@ mod tests {
                 shell.place(place).is_some_and(|p| p.is_dir())
             );
         }
+    }
+
+    /// What needs someone signed in. It opens the calculator and leaves it
+    /// open, then presses Ctrl+Shift+F24, which it takes back itself.
+    #[test]
+    #[ignore = "opens the calculator, in a signed-in session"]
+    fn a_signed_in_computer_opens_and_presses() {
+        use std::time::{Duration, Instant};
+
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, MOD_CONTROL, MOD_SHIFT, VK_F24,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_HOTKEY};
+
+        use super::super::open::{Shell, Target};
+
+        fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+            let started = Instant::now();
+            while !done() {
+                if started.elapsed() > limit {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            true
+        }
+
+        assert_eq!(ready(), Ready::Yes);
+        let sealed = seal(b"h7Kp2wQx").unwrap();
+        assert_eq!(unseal(&sealed).unwrap(), b"h7Kp2wQx");
+        println!("sealed: true");
+
+        assert!(!runs("CalculatorApp.exe"), "close the calculator first");
+        let before = unsafe { GetForegroundWindow() };
+        let app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert!(programs::Explorer::new().open(Target::Program(app)));
+        let opened = within(Duration::from_secs(15), || runs("CalculatorApp.exe"));
+        let front = within(Duration::from_secs(5), || {
+            let now = unsafe { GetForegroundWindow() };
+            !now.is_invalid() && now != before
+        });
+        println!("opened: {opened}, in front: {front}");
+
+        // The thread that asked for the keys gets them, and nobody else.
+        unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_SHIFT, VK_F24.0.into()).unwrap() };
+        let keys = Keys {
+            mods: vec![Mod::Ctrl, Mod::Shift],
+            key: "f24".into(),
+        };
+        assert!(SendKeys.press(&keys));
+        let came = within(Duration::from_secs(2), || {
+            let mut message = Default::default();
+            unsafe { PeekMessageW(&mut message, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() }
+        });
+        println!("keys: {came}");
+        assert!(opened && front && came);
     }
 }
