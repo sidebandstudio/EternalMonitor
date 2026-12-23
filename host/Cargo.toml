@@ -68,8 +68,9 @@ fault-injection = ["windows/Win32_Graphics_Direct3D12"]
 # Debug builds always do; shipped builds never do.
 usb-direct = []
 # Counts the transport's UDP datagrams per address, for the paused-clock
-# simulations in tests/. Only the tests turn it on.
-test-hooks = []
+# simulations in tests/, and obeys ETERNAL_KEYRING_IN_MEMORY. Only the tests
+# and the end-to-end scripts turn it on.
+test-hooks = ["eternal-credstore/test-hooks"]
 
 [build-dependencies]
 winresource = "0.1"

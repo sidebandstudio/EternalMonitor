@@ -2117,6 +2117,15 @@ pub fn enable(shared: &crate::control::SharedControl) {
         warn!("The v3 transport setting is on, but there is no folder for its pairings");
         return;
     };
+    // The end-to-end scripts start with no pairings, and leave none behind.
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
+        return enable_in(
+            shared,
+            &dir,
+            eternal_credstore::keyring::MemKeyring::flushing(),
+        );
+    }
     enable_in(shared, &dir, keyring());
 }
 
