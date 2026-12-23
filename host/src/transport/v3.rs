@@ -913,12 +913,16 @@ impl V3Host {
         config: &impl ConfigSource,
         now: Instant,
     ) -> Option<Vec<u8>> {
-        if source.link != LinkId::Udp {
+        // The cable has no code, but keys.
+        let about_a_key = matches!(ask, Ask::Known { .. });
+        if source.link != LinkId::Udp && !(about_a_key && source.link.is_usb()) {
             return None;
         }
         let ready = self.pairings == Pairings::Ready;
         match ask {
-            Ask::Known { dev_id, .. } if !ready || self.creds.key(&dev_id).is_some() => {
+            Ask::Known { dev_id, .. }
+                if !ready || self.creds.key(&dev_id).is_some() || self.adding.contains(&dev_id) =>
+            {
                 return None;
             }
             Ask::Who { nonce } | Ask::Share { nonce, .. } if !ready => {

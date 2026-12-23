@@ -353,6 +353,38 @@ final class PrivateConnectionTests: XCTestCase {
         try pairAndConnect(invitation(token: token), clientKey(1, 2))
     }
 
+    /// The PC from code_golden's other side: it doesn't have the key.
+    private func gone(_ question: [UInt8]) -> Data {
+        answer(1, nonce: question[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))
+    }
+
+    /// A PC that doesn't have the key says so during the attempt: the next key
+    /// has its turn at once, and with none left the person decides.
+    func testAnAttemptHearsThatItsKeyIsGone() throws {
+        let old = clientKey(1, 2), new = clientKey(3, 4)
+        try hold(old, new)
+        open()
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(sent().map { $0[3] }, [App.PacketType.hello2.rawValue], "no question while the first one is on its way")
+        for key in [new, old] {
+            XCTAssertNil(hears())
+            queue.sync { connection.sendFromApp(hello()) }
+            let question = try XCTUnwrap(sent().last { $0[3] == CodeWire.askType })
+            XCTAssertEqual(Array(question[33..<49]), key.devId.bytes)
+            var another = question
+            another[17] ^= 1
+            queue.sync { connection.receive(gone(another)) }
+            XCTAssertNil(hears(), "the answer to another question")
+            queue.sync { connection.receive(gone(question)) }
+        }
+        XCTAssertEqual(hears(), .notRecognized(host))
+        _ = sent()
+        Thread.sleep(forTimeInterval: 0.6)
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(sent(), [], "nothing more until the person decides")
+        XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.count, 2, "the keys stay")
+    }
+
     /// A pairing the PC refuses takes no other key with it.
     func testARefusedPairingLeavesTheOtherKeys() throws {
         let old = clientKey(1, 2)

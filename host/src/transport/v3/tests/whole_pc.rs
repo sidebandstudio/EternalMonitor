@@ -541,11 +541,20 @@ fn an_ipad_hears_that_its_key_is_gone() {
     let known = |dev_id| {
         let nonce = [4; 16];
         let ask = Ask::Known { nonce, dev_id }.encode();
-        let answer = pc.say(wifi(5), &ask).pop()?;
+        let answers = [wifi(5), cable()].map(|from| pc.say(from, &ask).pop());
+        let [answer, by_cable] = answers;
+        assert_eq!(answer.is_some(), by_cable.is_some());
+        let answer = answer?;
         assert!(answer.len() <= ask.len());
         Answer::parse(&answer).ok()
     };
     assert_eq!(known(key.dev_id), None);
+    let being_saved = [6; 16];
+    let hold = |ids| pc.shared.v3.lock().as_mut().unwrap().host.adding = ids;
+    assert!(known(being_saved).is_some());
+    hold(vec![being_saved]);
+    assert_eq!(known(being_saved), None);
+    hold(vec![]);
     pc.remove(Some(id(2)));
     for connections in [Connections::Both, Connections::V3] {
         pc.shared.session.lock().set_connections(connections);

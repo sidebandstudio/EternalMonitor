@@ -114,6 +114,9 @@ final class PrivateConnection {
     private var cycle = KeyCycle()
     /// Keys the PC won't start another session with.
     private var spent: Set<Id16> = []
+    /// Goes out beside an attempt that has no answer yet: a PC without the
+    /// key doesn't answer the attempt itself.
+    private var question: (devId: Id16, asks: KeyQuestion)?
     /// The app speaks to the PC itself: there was no offer yet, or the person
     /// decided so.
     private var speaksV2: Bool
@@ -208,6 +211,8 @@ final class PrivateConnection {
             pair(scan, hello)
         } else if pairing == nil, client.map({ !$0.isConnecting && !$0.isConfirming && $0.liveSession == nil }) ?? true {
             connect()
+        } else if pairing == nil, let question, let client, client.isConnecting, !client.isConfirming {
+            send(question.asks.message)
         }
     }
 
@@ -244,6 +249,13 @@ final class PrivateConnection {
         }
         if let exchange { act(exchange.handleDatagram(now: now, datagram: bytes) { self.slot(on: $0) }) }
         if let pairing { act(pairing.handleDatagram(now: now, datagram: bytes)) }
+        if let question, !hasSession, question.asks.isGone(bytes) {
+            // The key stays on this iPad: that a PC lacks it proves nothing.
+            onDiagnostic?("The PC says it doesn't have this iPad's key")
+            spent.insert(question.devId)
+            client = nil
+            return connect()
+        }
         if let client { act(client.handleDatagram(now: now, datagram: bytes, clockUs: clockUs)) }
     }
 
@@ -466,6 +478,7 @@ final class PrivateConnection {
     private func connect() {
         guard let ring, let hello, let hostId else { return }
         let key = cycle.nextKey(in: ring, excluding: spent)
+        question = key.map { ($0.devId, KeyQuestion(devId: $0.devId)) }
         if let usableOffer, !isOfferUsed, key == nil || cycle.completedCycles > 0 {
             isOfferUsed = true
             return pair(usableOffer, hello)

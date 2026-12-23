@@ -205,6 +205,10 @@ final class OnlyPrivatelyTests: XCTestCase {
     /// The PC is there and says that it doesn't have this iPad's key: the
     /// person is told at once.
     func testAnIPadThatWasRemovedHearsSoAtOnce() async throws {
+        for taps in [false, true] { try await hearsThatItWasRemoved(taps: taps) }
+    }
+
+    private func hearsThatItWasRemoved(taps: Bool) async throws {
         let pc = OtherPC(), host = host
         pc.answer = { data in
             guard OtherPC.asksForKey(data) else { return [] }
@@ -214,7 +218,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         pc.start(); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
         let began = Date()
-        manager.returnToLastPC()
+        if taps { manager.connect(host: "127.0.0.1", port: pc.port) } else { manager.returnToLastPC() }
         try await until("the question") { manager.problem == .notRecognized }
         XCTAssertLessThan(Date().timeIntervalSince(began), 1)
         XCTAssertEqual(hellos(pc), [])
