@@ -2,9 +2,9 @@ import XCTest
 
 /// The question about the camera, and Stop, with a test picture and no PC.
 final class CameraScreenTests: UITestCase {
-    private func open(_ preview: String) -> XCUIApplication {
+    private func open(_ preview: String, _ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES"]
+        app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
         launchCleanly(app)
         return app
@@ -63,6 +63,20 @@ final class CameraScreenTests: UITestCase {
         assertRedEdge(false, "after Stop")
         app.buttons["camera.askAgain"].tap()
         XCTAssertTrue(app.buttons["camera.back"].waitForExistence(timeout: 5))
+    }
+
+    /// However large the text is, nobody has to scroll to say no.
+    func testTheAnswersStayInViewUnderTheLargestText() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let app = open("camera-over-unknown", ["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 10))
+        capture("camera-asks-in-the-largest-text")
+        for answer in ["camera.front", "camera.back", "camera.notNow"] {
+            XCTAssertTrue(app.buttons[answer].isHittable, answer)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(app.buttons[answer].frame), answer)
+        }
     }
 
     func testNotNowLeavesTheScreenAsItWas() {
