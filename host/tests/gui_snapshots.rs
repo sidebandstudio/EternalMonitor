@@ -772,6 +772,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
     pairing_off_is_warned(&shared, &dir, &mut results);
     a_vpn_address_gets_a_home_network_hint(&shared);
+    a_private_connection_always_has_its_code(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
@@ -1229,6 +1230,21 @@ fn pairing_off_is_warned(
     window.run_steps(4);
     assert!(shared.pairing.lock().required);
     assert!(window.query_by_label(warning).is_none());
+}
+
+/// Once the PC has private connections, Settings shows the code that starts
+/// one, also while other new iPads need none.
+fn a_private_connection_always_has_its_code(shared: &SharedControl) {
+    shared.pairing.lock().required = false;
+    let off = "Not needed. Ask new iPads for a code is off.";
+    let mut window = harness(shared, OPENS, 1.0);
+    advanced(&mut window);
+    window.get_by_label(off);
+    assert!(window.query_by_label("New code").is_none());
+    shared.pairing.lock().turn_private();
+    window.run_steps(4);
+    assert!(window.query_by_label(off).is_none());
+    window.get_by_label("New code");
 }
 
 /// Listen on offers each network with its address, and Tailscale. A choice

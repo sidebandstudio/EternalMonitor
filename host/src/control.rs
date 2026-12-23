@@ -73,9 +73,10 @@ pub struct SharedControl {
     /// Why the second screen did not appear, when Windows said, so the GUI
     /// can say what to do. Cleared at each attempt.
     pub vdd_problem: Arc<Mutex<Option<crate::vdd_device::VddProblem>>>,
-    /// An iPad's camera for the programs on this PC. Nothing starts it yet:
-    /// its pictures may only travel over a private connection.
+    /// An iPad's camera for the programs on this PC, once it is started
+    /// ([`crate::camera::IS_OFFERED`]).
     pub camera: Arc<std::sync::OnceLock<crate::camera::Camera>>,
+    pub(crate) camera_sessions: Arc<crate::transport::camera::CameraSessions>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
     /// it will not duplicate); the GUI explains it instead of a frozen picture.
     pub capture_block: Arc<Mutex<Option<crate::capture::recovery::CaptureBlock>>>,
@@ -154,6 +155,9 @@ pub struct SharedControl {
     pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
     /// The second screen's size as last seen: the size the app shows.
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
+    /// Whether this PC draws the second screen's text sizes at the iPad's own
+    /// pixels.
+    pub sharp_text: Arc<crate::sharp_text::SharpText>,
     /// The PC's screens and the side the iPad stands on, for the home page.
     pub desk: Arc<crate::arrangement::Desk>,
     /// The refresh rates the PC's monitors keep with the second screen on.
@@ -321,6 +325,7 @@ impl SharedControl {
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             camera: Arc::default(),
+            camera_sessions: Arc::default(),
             capture_block: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]
             mac_second_screen: Arc::new(Mutex::new(Default::default())),
@@ -353,6 +358,7 @@ impl SharedControl {
             vdd_cursor: Arc::default(),
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
+            sharp_text: Arc::default(),
             desk: Arc::default(),
             refresh_rates: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
@@ -408,6 +414,14 @@ impl SharedControl {
     pub fn effective_fps(&self) -> u32 {
         merge_fps(
             self.host_fps(),
+            self.client_preferred_fps.load(Ordering::SeqCst),
+        )
+    }
+
+    /// [`Self::effective_fps`] as set, without the moments Smoother rests.
+    pub(crate) fn planned_fps(&self) -> u32 {
+        merge_fps(
+            self.target_fps.load(Ordering::SeqCst),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
     }

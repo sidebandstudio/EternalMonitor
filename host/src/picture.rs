@@ -17,7 +17,8 @@
 //!   pictures come (a film, a game, a wallpaper that moves), they share all
 //!   the data between them, each at most what it has with Automatic. An
 //!   encoder that only learns that by opening again rests at Automatic's frame
-//!   rate instead. Each rest ends by itself, and lasts longer than the one
+//!   rate instead, unless the PC is the reason again and can do with less work
+//!   (`sharp_text`). Each rest ends by itself, and lasts longer than the one
 //!   before.
 
 use std::time::{Duration, Instant};
@@ -43,7 +44,7 @@ const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// screen with [`MANY`] of the pictures offered, more than either ever has:
 /// until then each has twice the data that the connection was judged for.
 const MANY_AGAIN: Duration = Duration::from_millis(66);
-const MANY: f64 = 0.75;
+pub(crate) const MANY: f64 = 0.75;
 /// More pictures than planned for are seen within this time.
 const MORE_SEEN: Duration = Duration::from_millis(500);
 /// The plan covers what comes but for this much, a picture in half a second.
@@ -107,6 +108,16 @@ pub enum Instead {
     Screen(u32),
     /// Far fewer pictures come than Smoother has room for.
     FewPictures,
+}
+
+/// Movement with too few pictures for Smoother.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Few {
+    /// So many came to the encoder.
+    pub pictures: u32,
+    /// So many the second screen showed meanwhile.
+    pub shown: u32,
+    pub moving: Duration,
 }
 
 /// Smoother at Automatic's frame rate for a while.
@@ -250,9 +261,10 @@ pub struct LivePicture {
     follows: bool,
     /// The share of each picture, while the encoder follows.
     plan: Plan,
-    /// The newest picture, and how many came over how much movement.
+    /// The newest picture, and how many came over how much movement. `shown`:
+    /// the screen's own count when it began.
     newest: Option<Instant>,
-    came: (u32, Duration),
+    came: Few,
     /// How many pictures a second the captured screen shows, 0 if unknown.
     screen_hz: u32,
     /// The most this session's connection carried, once it failed at more.
@@ -347,7 +359,20 @@ impl LivePicture {
     }
 
     /// A new picture, taken `at`, goes to the encoder, of the `fps` offered.
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn picture_came(&mut self, at: Instant, fps: u32) {
+        self.picture_came_or(at, fps, 0, |_| false);
+    }
+
+    /// [`Self::picture_came`], with the screen's own count of its pictures.
+    /// Smoother doesn't rest for too few where something else `gives_way`.
+    pub(crate) fn picture_came_or(
+        &mut self,
+        at: Instant,
+        fps: u32,
+        shown: u32,
+        gives_way: impl FnOnce(Few) -> bool,
+    ) {
         let gap = self
             .newest
             .replace(at)
@@ -366,11 +391,16 @@ impl LivePicture {
             self.plan.picture(gap, fps);
             return;
         }
-        self.came.0 += 1;
-        self.came.1 += gap;
-        if self.came.1 >= JUDGED_OVER {
-            let (pictures, moving) = std::mem::take(&mut self.came);
-            if f64::from(pictures) < 0.75 * f64::from(fps) * moving.as_secs_f64() {
+        if self.came.pictures == 0 {
+            self.came.shown = shown;
+        }
+        self.came.pictures += 1;
+        self.came.moving += gap;
+        if self.came.moving >= JUDGED_OVER {
+            let mut came = std::mem::take(&mut self.came);
+            came.shown = shown.wrapping_sub(came.shown);
+            let enough = MANY * f64::from(fps) * came.moving.as_secs_f64();
+            if f64::from(came.pictures) < enough && !gives_way(came) {
                 self.few.begin(at);
             }
         }

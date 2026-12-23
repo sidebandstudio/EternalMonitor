@@ -187,6 +187,9 @@ fn run_encode_loop(
         overridden,
         detection_stalled,
     );
+    if !detection_stalled {
+        publisher.publish(|_| shared.sharp_text.encoder_chosen(&encoder_name));
+    }
     // The processor stands in for a graphics card, unless it was the choice.
     let software_chosen = is_software_encoder(&encoder_name) && !detection_stalled;
     let is_fallback = |opened: &str| is_software_encoder(opened) && !software_chosen;
@@ -369,7 +372,10 @@ fn run_encode_loop(
         let planned_fps = {
             let mut picture = shared.picture.lock();
             if !given_again && !raw_frame.cached {
-                picture.picture_came(raw_frame.timestamp, offered_fps);
+                let (at, sharp) = (raw_frame.timestamp, &shared.sharp_text);
+                picture.picture_came_or(at, offered_fps, sharp.shown_so_far(), |few| {
+                    sharp.gives_way(few, offered_fps, shared.planned_fps(), at)
+                });
             }
             picture.planned_fps(offered_fps)
         };
@@ -500,6 +506,7 @@ fn run_encode_loop(
                     if !note_encoder_opened(
                         publisher,
                         &desired_encoder,
+                        target_fps,
                         &gpu,
                         is_fallback(&desired_encoder),
                     ) {
@@ -530,7 +537,13 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, "libx264", &gpu, is_fallback("libx264")) {
+                    if !note_encoder_opened(
+                        publisher,
+                        "libx264",
+                        target_fps,
+                        &gpu,
+                        is_fallback("libx264"),
+                    ) {
                         return Ok(());
                     }
                 }
@@ -601,7 +614,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, name, &gpu, is_fallback(name)) {
+                    if !note_encoder_opened(publisher, name, target_fps, &gpu, is_fallback(name)) {
                         return Ok(());
                     }
                 }
@@ -748,6 +761,7 @@ fn run_encode_loop(
                         in_background = reopen.in_background,
                         "Reopened encoder session"
                     );
+                    let opened_fps = state.opened_fps;
                     encoder_state = Some(state);
                     bitrate_pacer.opened(Instant::now());
                     failed_reopen = None;
@@ -756,6 +770,7 @@ fn run_encode_loop(
                     if !note_encoder_opened(
                         publisher,
                         &reopen.encoder,
+                        opened_fps,
                         &gpu,
                         is_fallback(&reopen.encoder),
                     ) {
@@ -988,6 +1003,7 @@ fn run_encode_loop(
 
                     let live = publisher.publish(|stats| {
                         stats.record_encode(encode_us, nal_data.len(), current_bitrate);
+                        shared.sharp_text.encoded();
                         crate::capture::heartbeat(&shared.hb_encode_frame_ms);
                     });
                     if live.is_none() {
@@ -1013,6 +1029,9 @@ fn run_encode_loop(
                         is_keyframe,
                     };
 
+                    if tx.capacity() == 0 {
+                        shared.sharp_text.sending_waits(Instant::now());
+                    }
                     if tx.blocking_send(nal).is_err() {
                         info!("NAL channel closed, stopping encoder");
                         return Ok(());
@@ -1723,6 +1742,21 @@ fn open_encoder(
     )
 }
 
+/// [`encoder_options`] with what depends on the size and the frame rate.
+fn open_options<'a>(
+    name: &'a str,
+    encoder: &ffmpeg_next::codec::encoder::video::Video,
+) -> ffmpeg_next::Dictionary<'a> {
+    let mut options = encoder_options(name);
+    if name == "h264_amf" {
+        let fps = encoder.frame_rate();
+        let fps = (fps.numerator().max(1) as u32).div_ceil(fps.denominator().max(1) as u32);
+        let level = h264_level(encoder.width(), encoder.height(), fps);
+        options.set("level", level);
+    }
+    options
+}
+
 fn open_encoder_on(
     lanes: &'static crate::stall::Lanes,
     encoder: ffmpeg_next::codec::encoder::video::Video,
@@ -1734,7 +1768,10 @@ fn open_encoder_on(
     let probing = matches!(opening, Opening::Probe(_));
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
-        let open = || encoder.open_with(encoder_options(&name));
+        let open = || {
+            let options = open_options(&name, &encoder);
+            encoder.open_with(options)
+        };
         if probing {
             crate::diagnostics::while_probing(open)
         } else {
@@ -3126,6 +3163,7 @@ fn note_encoder_starting(
 pub(crate) fn note_encoder_opened(
     publisher: Publisher,
     encoder_name: &str,
+    fps: u32,
     gpu: &GpuInfo,
     software_fallback: bool,
 ) -> bool {
@@ -3142,11 +3180,29 @@ pub(crate) fn note_encoder_opened(
         }
         *wake_adapter = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
         shared.active_codec.store(codec, Ordering::SeqCst);
+        shared
+            .sharp_text
+            .encoder_opened(encoder_name, fps, software_fallback, Instant::now());
         stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));
         true
     });
     accepted == Some(true)
+}
+
+/// The level to declare for H.264 from AMF, which doesn't work it out by
+/// itself. It must cover the size and the rate, or strict decoders (Apple
+/// VideoToolbox) can refuse the stream. A level that is higher than needed is
+/// harmless, so 5.1 is the least. Limits from H.264 table A-1. AMF writes 5.0
+/// when asked for one above 5.2 (measured), so 5.2 is the most, also where a
+/// large size at 120 needs 6.0.
+fn h264_level(width: u32, height: u32, fps: u32) -> &'static str {
+    let blocks = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
+    if blocks <= 36_864 && blocks * u64::from(fps) <= 983_040 {
+        "5.1"
+    } else {
+        "5.2"
+    }
 }
 
 fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
@@ -3165,12 +3221,7 @@ fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
             opts.set("latency", "1");
             opts.set("quality", "speed");
             opts.set("profile", "constrained_baseline");
-            // Level must cover the actual frame complexity or strict decoders (Apple
-            // VideoToolbox) reject the stream even though lenient ones (ffmpeg) accept it.
-            // 4.1 only covers ~1080p30; 1080p60 needs 4.2. Declare 5.1 for headroom across
-            // resolutions — over-declaring a level is harmless, under-declaring is fatal.
-            // NVENC works on iPad precisely because it auto-selects an adequate level.
-            opts.set("level", "5.1");
+            // The level depends on the size and the rate: [`h264_level`], set by the open.
             opts.set("coder", "cavlc");
             // No AUD (NAL 9): the iPad decoder strips AUDs before submitting to VideoToolbox,
             // so emitting them only wastes bytes. One FramePacket == one access unit, so the
@@ -7212,6 +7263,10 @@ mod tests {
         let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
         let _audio = crate::audio::STATS_TEST_LOCK.lock();
         let shared = SharedControl::new(0, BPS);
+        // With nobody connected for 5 s, the loop would let go of its encoder
+        // and of the picture this waits for.
+        crate::transport::test_hevc_session(&shared);
+        shared.hevc_enabled.store(false, Ordering::SeqCst);
         shared.running.store(true, Ordering::SeqCst);
         shared.target_fps.store(120, Ordering::SeqCst);
         shared
@@ -7257,6 +7312,10 @@ mod tests {
             });
             opened
         });
+        let clock = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let (mut at, mut number) = (Instant::now(), 0);
         let mut shown = Vec::new();
         for (per_second, planned) in [(120, 120), (60, 60), (85, 90), (120, 120)] {
@@ -7273,7 +7332,13 @@ mod tests {
                     #[cfg(target_os = "macos")]
                     surface: None,
                 });
-                rx.blocking_recv().expect("every picture is encoded");
+                let encoded = clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await
+                });
+                if !matches!(encoded, Ok(Some(_))) {
+                    producer.close();
+                    panic!("picture {number} was not encoded");
+                }
             }
             assert_eq!(shared.advertised_fps(), planned, "{per_second} come");
             shown.push(PIPELINE_STATS.lock().bitrate_bps);
@@ -7281,6 +7346,8 @@ mod tests {
         producer.close();
         let opened = stage.join().unwrap();
         *PIPELINE_STATS.lock() = previous;
+        let counted = shared.sharp_text.encoded_so_far();
+        assert_eq!(u64::from(counted), number, "to tell a slow PC");
         assert_eq!(opened, [("libx264".to_string(), BPS, 120)]);
         assert!(shown.iter().all(|bps| bps.abs_diff(BPS) <= 1), "{shown:?}");
         let lines = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
@@ -7297,6 +7364,110 @@ mod tests {
                 "from=10666666 to=8000000 goes_out=8000000",
             ]
         );
+    }
+
+    /// The encode loop with Smoother and an encoder that opens again for
+    /// another rate: half the pictures the second screen shows come. It rests,
+    /// and the next time the iPad's own pixels are given up instead.
+    #[test]
+    fn too_few_pictures_for_smoother_give_up_the_ipad_s_own_pixels() {
+        use std::sync::Arc;
+        use std::time::Duration;
+        const OWN: (u32, u32) = (2266, 1488);
+        const NAME: &str = "libx265";
+        ffmpeg_next::init().unwrap();
+        if ffmpeg_next::encoder::find_by_name(NAME).is_none() {
+            eprintln!("no {NAME} in this FFmpeg build");
+            return;
+        }
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
+        let shared = SharedControl::new(0, 8_000_000);
+        // With nobody connected for 5 s, the loop would let go of its encoder
+        // and of the picture this waits for.
+        crate::transport::test_hevc_session(&shared);
+        shared.hevc_enabled.store(false, Ordering::SeqCst);
+        shared.running.store(true, Ordering::SeqCst);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        *shared.encoder_override.lock() = Some(NAME.into());
+        shared
+            .picture
+            .lock()
+            .choose(Some(crate::picture::Picture::Smoother));
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        let previous = PIPELINE_STATS.lock().clone();
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let stage_shared = shared.clone();
+        let stage = std::thread::spawn(move || {
+            run_encode_loop(
+                consumer,
+                tx,
+                stage_shared,
+                GpuInfo::software_fallback(),
+                generation,
+                |name, width, height, bitrate, fps, input, how, progress| {
+                    // The quicker one, under its name.
+                    let mut state = EncoderState::new(
+                        a_publisher(),
+                        "libx264",
+                        width,
+                        height,
+                        bitrate,
+                        fps,
+                        input,
+                        how,
+                        progress,
+                    )?;
+                    state.opened_encoder = name.to_string();
+                    Ok(state)
+                },
+            )
+            .unwrap();
+        });
+        let clock = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let sharp = &shared.sharp_text;
+        sharp.stands(Some(OWN));
+        let (mut at, mut number, mut rested) = (Instant::now(), 0, 0);
+        while !sharp.gave_up(OWN) {
+            for _ in 0..60 {
+                at += Duration::from_secs(1) / 60;
+                number += 1;
+                crate::sharp_text::count(&shared, 2, 0);
+                producer.publish(RawFrame {
+                    frame_number: number,
+                    timestamp: at,
+                    data: Arc::new(crate::capture::frame_buffer(64 * 64 * 4)),
+                    width: 64,
+                    height: 64,
+                    cached: false,
+                    #[cfg(target_os = "macos")]
+                    surface: None,
+                });
+                let encoded = clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await
+                });
+                if !matches!(encoded, Ok(Some(_))) {
+                    producer.close();
+                    panic!("picture {number} was not encoded");
+                }
+            }
+            sharp.look(shared.effective_fps(), 120, at);
+            if shared.effective_fps() == 60 {
+                rested += 1;
+                at += Duration::from_secs(120);
+                shared.picture.lock().reported(at);
+            }
+            assert!(number < 60 * 120, "rested {rested} times");
+        }
+        assert_eq!((rested, shared.effective_fps()), (1, 120));
+        producer.close();
+        stage.join().unwrap();
+        *PIPELINE_STATS.lock() = previous;
     }
 
     /// Native, for measurements: what a session of each encoder in
@@ -7539,14 +7710,14 @@ mod tests {
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
-        note_encoder_opened(publisher, "h264_nvenc", &gpu, false);
+        note_encoder_opened(publisher, "h264_nvenc", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        note_encoder_opened(publisher, "h264_qsv", &gpu, false);
+        note_encoder_opened(publisher, "h264_qsv", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), None, "a cross-vendor fallback");
-        note_encoder_opened(publisher, "libx264", &gpu, true);
+        note_encoder_opened(publisher, "libx264", 60, &gpu, true);
         assert_eq!(*shared.wake_adapter.lock(), None, "the CPU");
         assert!(publisher.stats.lock().using_software_fallback);
-        note_encoder_opened(publisher, "hevc_nvenc", &gpu, false);
+        note_encoder_opened(publisher, "hevc_nvenc", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1), "back on the card");
         assert!(!publisher.stats.lock().using_software_fallback);
     }
@@ -7563,8 +7734,8 @@ mod tests {
             ..GpuInfo::software_fallback()
         };
 
-        note_encoder_opened(live, "hevc_nvenc", &gpu, false);
-        note_encoder_opened(live.replaced(), "libx264", &gpu, true);
+        note_encoder_opened(live, "hevc_nvenc", 60, &gpu, false);
+        note_encoder_opened(live.replaced(), "libx264", 60, &gpu, true);
 
         assert_eq!(shared.active_codec.load(Ordering::SeqCst), CODEC_HEVC);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
@@ -8411,7 +8582,6 @@ mod tests {
         for (key, value) in [
             ("usage", "lowlatency"),
             ("profile", "constrained_baseline"),
-            ("level", "5.1"),
             ("coder", "cavlc"),
             ("aud", "0"),
             ("header_spacing", "1"),
@@ -8427,6 +8597,47 @@ mod tests {
             ("rc", "cbr"),
         ] {
             assert_eq!(hevc.get(key), Some(value), "hevc_amf {key}");
+        }
+    }
+
+    /// H.264 table A-1: 5.1 takes 983,040 blocks of 16x16 a second.
+    #[test]
+    fn amf_opens_with_the_level_for_the_size_and_the_rate() {
+        ffmpeg_next::init().unwrap();
+        let level = |name, (width, height), fps| {
+            let context = ffmpeg_next::codec::context::Context::new();
+            let mut encoder = context.encoder().video().unwrap();
+            encoder.set_width(width);
+            encoder.set_height(height);
+            encoder.set_frame_rate(Some((fps, 1)));
+            let options = super::open_options(name, &encoder);
+            options.get("level").map(str::to_owned)
+        };
+        let own = (2752, 2064);
+        assert_eq!(level("h264_amf", own, 60).as_deref(), Some("5.2"));
+        assert_eq!(level("h264_amf", (1920, 1080), 60).as_deref(), Some("5.1"));
+        assert_eq!(level("hevc_amf", own, 60), None);
+    }
+
+    #[test]
+    fn the_declared_h264_level_is_the_best_amf_has_for_the_size_and_the_rate() {
+        for (width, height, fps, level) in [
+            (1920, 1080, 60, "5.1"),
+            (1920, 1080, 120, "5.1"),
+            (2048, 1536, 60, "5.1"),
+            (2048, 1536, 120, "5.2"),
+            (2420, 1668, 60, "5.1"),
+            (2732, 2048, 60, "5.2"),
+            (2732, 2048, 120, "5.2"),
+            (3440, 1440, 60, "5.2"),
+            (3840, 2160, 60, "5.2"),
+            (5120, 2880, 60, "5.2"),
+        ] {
+            assert_eq!(
+                h264_level(width, height, fps),
+                level,
+                "{width}x{height}@{fps}"
+            );
         }
     }
 

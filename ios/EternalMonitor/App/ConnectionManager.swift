@@ -82,8 +82,8 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
-    /// Off for everybody until a private connection carries it: nothing
-    /// connects it yet.
+    /// Off for everybody until a private connection carries it: see
+    /// `cameraWay`.
     let camera = CameraModel.make()
     @Published var state: ConnectionState = .disconnected
     @Published var fps: Double = 0
@@ -192,6 +192,8 @@ final class ConnectionManager: ObservableObject {
     /// Frames still arrive, but the picture has been held for over a second
     /// waiting for the keyframe that replaces a lost frame.
     @Published var pictureRestoring = false
+    /// The pictures come late because the Wi-Fi is weak (see ``WeakWiFi``).
+    @Published var wifiIsWeak = false
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
@@ -344,6 +346,7 @@ final class ConnectionManager: ObservableObject {
     private var fpsCounter = FPSCounter()
     // Frame measurements are published with the other HUD stats at 4 Hz.
     private var lagMs: Double = 0
+    private var weakWiFi = WeakWiFi()
     private var lastTarget: (host: String, port: UInt16)?
     private var livenessTimeoutUs: UInt64 = 3_000_000
     /// Since when the PC's graphics card is no longer in the way of the
@@ -2059,6 +2062,7 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
+                if let send = self.cameraWay(in: info) { self.camera.connected(to: info.hostName, send: send) }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
@@ -2741,6 +2745,17 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Whether the Wi-Fi is weak, which over the cable it never is.
+    func noteDelay(lateMs: Double, answerMs: Double, now: Double) {
+        if transportMode == "USB" {
+            weakWiFi = WeakWiFi()
+        } else {
+            weakWiFi.hears(lateMs: lateMs, answerMs: answerMs, now: now)
+        }
+        let weak = state == .connected && weakWiFi.shows
+        if weak != wifiIsWeak { wifiIsWeak = weak }
+    }
+
     /// Recomputes the HUD stats from the hot-path counters and runs the
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
@@ -2775,6 +2790,8 @@ final class ConnectionManager: ObservableObject {
         }
         next.bars = StreamStats.bars(lossPercent: next.lossPercent, rttMs: next.rttMs)
         stats = next
+        let now = ControlChannel.clientNowUs()
+        noteDelay(lateMs: lagMs, answerMs: clock.answersAfterMs(nowUs: now), now: Double(now) / 1_000_000)
         notePictureIsSlow(lastHeartbeat: channel.lastHeartbeatAtUs.withLock { $0 })
         let restoring = state == .connected
             && (videoDecoder?.keyframeWaitUs ?? 0) >= VideoDecoder.showRestoringAfterUs
@@ -4041,6 +4058,8 @@ final class ConnectionManager: ObservableObject {
         state = .disconnected
         fps = 0
         lagMs = 0
+        weakWiFi = WeakWiFi()
+        wifiIsWeak = false
         stats = StreamStats()
         signalLost = false
         pictureRestoring = false
@@ -4053,10 +4072,18 @@ final class ConnectionManager: ObservableObject {
         degradedSinceUs = nil
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
+        camera.disconnected()
         notPrivate = nil
         hostStreamConfig = nil
         StaysAwake.forPicture = false
     }
+
+    /// The one place that says whether this session may carry the camera: the
+    /// way its messages take to the PC, or nil. Only a private connection may,
+    /// or the cable, with a PC that was given the right to it. The messages
+    /// aren't connected to the private connection yet, and have no form that
+    /// could be sent without it. So none may.
+    private func cameraWay(in session: ControlChannel.SessionInfo) -> CameraFeed.Send? { nil }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,
     /// whichever paths reach it.

@@ -330,10 +330,11 @@ fn others_go_on_when_the_first_program_ends() {
     let program = Program::of(first.id(), &PcCamera::user());
     program.choose(2);
     program.sees("that it is wanted", |_| camera.wanted().is_some());
-    let asks = camera.wanted().unwrap().program;
+    let first_of = |camera: &mut PcCamera| camera.wanted().unwrap().programs.remove(0);
+    let asks = first_of(&mut camera);
     assert!(asks.id.ends_with("\\ping.exe"), "{}", asks.id);
     let until = Instant::now() + LONG_ENOUGH;
-    while camera.wanted().unwrap().program.name.is_none() {
+    while first_of(&mut camera).name.is_none() {
         assert!(Instant::now() < until, "its name never came");
         program.picture();
     }

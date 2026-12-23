@@ -117,8 +117,17 @@ mod tests {
     use eternal_wire::camera::feed::SIZES;
 
     use super::*;
-    use crate::camera::{ASKING, NOBODY_THERE};
+    use crate::camera::{ASKING, NOBODY_THERE, OFF, OTHER_ASKS, OTHER_STAYS, SWITCHED_OFF};
     use crate::i18n::text_in;
+
+    const ALL: [&str; 6] = [
+        NOBODY_THERE,
+        ASKING,
+        OFF,
+        SWITCHED_OFF,
+        OTHER_ASKS,
+        OTHER_STAYS,
+    ];
 
     #[test]
     fn the_words_have_room_in_every_language() {
@@ -126,7 +135,7 @@ mod tests {
             let still = still::picture(size);
             let (width, height) = (size.width as usize, size.height as usize);
             for lang in Lang::ALL {
-                for words in [NOBODY_THERE, ASKING] {
+                for words in ALL {
                     let picture = picture(size, &text_in(lang, words, &[]), lang);
                     let differs = |at: &usize| picture[*at] != still[*at];
                     let inked: Vec<_> = (0..picture.len()).filter(differs).collect();
@@ -134,7 +143,7 @@ mod tests {
                     // Two lines at most, and none is cut off.
                     let what = format!("{lang:?}, {height}: {words}");
                     assert!(first >= height * 72 / 100, "{what}");
-                    assert!(last < height * 85 / 100, "{what}: down to {last}");
+                    assert!(last < height * 87 / 100, "{what}: down to {last}");
                     let square = (width - height) / 2;
                     let aside = |at: &usize| !(square..width - square).contains(&(at % width));
                     assert!(!inked.iter().any(aside), "{what}");

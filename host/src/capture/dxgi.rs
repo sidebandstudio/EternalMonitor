@@ -616,6 +616,9 @@ fn run_active_capture_loop(
                     took_ms = took.as_millis() as u64,
                     "Desktop duplication recovered"
                 );
+                if second_screen {
+                    shared.sharp_text.begin();
+                }
                 resumed = false;
             }
             if !resumed {
@@ -698,6 +701,10 @@ fn run_active_capture_loop(
                     fps = format!("{rolling_fps:.1}"),
                     "Frame acquired"
                 );
+
+                if second_screen && frame_info.LastPresentTime != 0 {
+                    shared.sharp_text.shown(frame_info.AccumulatedFrames);
+                }
 
                 // --- Copy desktop texture to staging and read pixels into a
                 // recycled buffer (the readback is the ONLY full-frame copy) ---

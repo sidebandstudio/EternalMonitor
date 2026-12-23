@@ -1817,6 +1817,17 @@ impl V3Host {
         })
     }
 
+    /// See [`is_from_companion`].
+    fn is_from_companion(&self, source: PeerId, datagram: &[u8]) -> bool {
+        self.companion.is_some_and(|companion| {
+            datagram.get(8..12) == Some(companion.session_id.to_le_bytes().as_slice())
+                && self
+                    .sessions
+                    .live_peer(&companion.dev_id)
+                    .is_some_and(|peer| peer.same_endpoint(source))
+        })
+    }
+
     /// [`Session`]'s goodbye: a v3 session's ends it in the session table.
     fn seal_goodbye(&mut self, at: Duration, goodbye: Goodbye) -> Option<Goodbye> {
         let (_, session_id, _) = split_control(&goodbye.bye)?;
@@ -2383,6 +2394,22 @@ pub fn is_nack(shared: &crate::control::SharedControl, datagram: &[u8]) -> bool 
             .lock()
             .as_ref()
             .is_some_and(|runtime| runtime.host.is_nack(datagram))
+}
+
+/// Whether a sealed datagram from `source` is the device's beside the screen,
+/// as [`Session::is_from_client`] tells the other's. Doesn't open it.
+pub fn is_from_companion(
+    shared: &crate::control::SharedControl,
+    source: PeerId,
+    datagram: &[u8],
+) -> bool {
+    use eternal_wire::v3::wire::{classify, V3Kind};
+    classify(datagram) == V3Kind::Sealed
+        && shared
+            .v3
+            .lock()
+            .as_ref()
+            .is_some_and(|runtime| runtime.host.is_from_companion(source, datagram))
 }
 
 /// The goodbye an update left for a stopped stream, sealed in v3 mode.
