@@ -456,8 +456,17 @@ final class DuoFoldTests: UITestCase {
         let sessionID: String
     }
 
-    /// One connect and nothing lost: the history a stream must keep.
-    private let cleanHistory = "connects=1 lost=0 reconnects=0"
+    /// One connect and nothing lost: the history a stream must keep. A test
+    /// machine can stand still for seconds. The host says so in its log, and
+    /// the app is right to miss the signal once for each time.
+    private func assertCleanHistory(_ app: XCUIApplication, log: String, after offset: Int, _ message: String,
+                                    file: StaticString, line: UInt) {
+        let seen = history(app)
+        let text = String(decoding: ((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data()).dropFirst(offset), as: UTF8.self)
+        let pauses = text.components(separatedBy: "The host did not run for a while").count - 1
+        XCTAssertTrue((0...pauses).contains { seen == "connects=1 lost=\($0) reconnects=0" },
+                      "\(message): \(seen), and the host stood still \(pauses) times", file: file, line: line)
+    }
 
     private func history(_ app: XCUIApplication) -> String {
         guard let connects = app.connects, let reconnects = app.reconnects
@@ -475,7 +484,7 @@ final class DuoFoldTests: UITestCase {
             Thread.sleep(forTimeInterval: 0.25)
         } while Date() < deadline
         XCTAssertEqual(sessions.count, 1, "The host started sessions \(sessions) for one connect", file: file, line: line)
-        XCTAssertEqual(history(app), cleanHistory, "The stream started unsteadily", file: file, line: line)
+        assertCleanHistory(app, log: log, after: offset, "The stream started unsteadily", file: file, line: line)
         return Stream(app: app, log: log, offset: offset, sessionID: try XCTUnwrap(sessions.first, file: file, line: line))
     }
 
@@ -484,8 +493,8 @@ final class DuoFoldTests: UITestCase {
     /// between two checks, shows a problem, is back on the connect screen,
     /// or the host saw a new HELLO or the session end.
     private func assertUnbroken(_ stream: Stream, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(history(stream.app), cleanHistory, "\(step): the app's signal history changed",
-                       file: file, line: line)
+        assertCleanHistory(stream.app, log: stream.log, after: stream.offset, "\(step): the app's signal history changed",
+                           file: file, line: line)
         let broken = stream.app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] 'reconnecting' OR identifier IN %@",
             ["connect.title"])).firstMatch
