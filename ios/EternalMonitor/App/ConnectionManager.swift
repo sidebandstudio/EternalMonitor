@@ -824,7 +824,11 @@ final class ConnectionManager: ObservableObject {
     /// say. Someone at the PC chose it: only once the picture is gone.
     var modeOnItsWay: ScreenControls.Mode? {
         guard pairingPrompt == nil, problem != .pcNotStreaming(.stopped) else { return nil }
-        return screen.asksFor ?? (state == .connected ? nil : screen.changingTo)
+        if let asked = screen.asksFor { return asked }
+        guard state != .connected else { return nil }
+        // The PC is done. Only its picture is missing, unless there is more
+        // to say about that.
+        return screen.changingTo ?? (pictureIsSlow || pcGraphicsCard != nil ? nil : screen.startingIn)
     }
 
     /// Fit or Fill. The PC keeps it for this iPad, and in Mirror its home
@@ -1218,6 +1222,7 @@ final class ConnectionManager: ObservableObject {
         // The stream replaces the Connect screen, with any sheet it shows.
         choosingPC = false
         state = .connected
+        screen.pictureCame()
         streamingSince = Date()
         // A reconnect attempt that streams ends its cycle.
         endReconnectCycle()

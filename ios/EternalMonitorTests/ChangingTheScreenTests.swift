@@ -145,6 +145,80 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertNil(manager.problem)
     }
 
+    /// The PC is in its new mode before its first picture comes. Until then
+    /// the change goes on, and the page for connecting never shows.
+    func testAChangeOfModeLastsUntilThePictureIsHere() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streamAPictureAfterTheTablet(host)
+        defer { manager.cancel() }
+        XCTAssertEqual(manager.modeOnItsWay, .mirror)
+        XCTAssertEqual(manager.state, .connecting)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("the picture") { manager.state == .connected }
+        XCTAssertNil(manager.modeOnItsWay)
+        XCTAssertFalse(sawLostConnection)
+        // The next session's end is no change of mode.
+        host.sendBye(.hostShuttingDown)
+        try await until("ended") { manager.state != .connected }
+        XCTAssertNil(manager.modeOnItsWay)
+    }
+
+    /// The PC is there and has something to say about the picture: nothing
+    /// covers that.
+    func testAPictureThatDoesNotComeIsNotCovered() async throws {
+        for refused in [false, true] {
+            let host = FakeUDPHost()
+            let manager = try await streamAPictureAfterTheTablet(host, slowPictureSeconds: refused ? 60 : 1)
+            defer { manager.cancel() }
+            if refused { host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU) }
+            try await until("the cover ends, refused \(refused)") { manager.modeOnItsWay == nil }
+            XCTAssertEqual(manager.state, .connecting)
+            XCTAssertEqual(manager.pictureIsSlow, !refused)
+        }
+    }
+
+    /// From the tablet to Mirror, which the PC already says is so. Its
+    /// picture isn't here yet.
+    private func streamAPictureAfterTheTablet(_ host: FakeUDPHost, slowPictureSeconds: Double = 60) async throws -> ConnectionManager {
+        let manager = try await stream(host, caps: Self.caps | HelloAck.hostCapTablet)
+        manager.timing.slowPictureSeconds = slowPictureSeconds
+        host.sendScreen(Self.state(.tablet), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, Controls.Mode.mirror.rawValue)
+        _ = await wishes(host)
+        watchForALostConnection(manager)
+        host.sendScreen(Self.state(.mirror, handled: 1, busy: .mode), seq: 11)
+        host.sendBye(.error)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: Self.caps, authToken: Data(repeating: 0, count: 16)) }.value
+        XCTAssertTrue(accepted, "the iPad never came back")
+        try await until("handshake") { manager.hostInfo != nil }
+        host.sendScreen(Self.state(.mirror), seq: 1)
+        try await until("mirror") { manager.screen.changingTo == nil }
+        return manager
+    }
+
+    /// The page for connecting looks for PCs as soon as it is there. While
+    /// the mode changes it isn't, also not behind the panel.
+    func testThePageForConnectingIsNotUnderAChangeOfMode() async throws {
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        host.sendScreen(Self.state(.mirror), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: ContentView().environmentObject(manager).environmentObject(AppSettings()))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        manager.choose(.mode, Controls.Mode.tablet.rawValue)
+        host.sendBye(.error)
+        try await until("the change goes on") { manager.state != .connected }
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertEqual(manager.modeOnItsWay, .tablet)
+        XCTAssertNil(manager.discoveryForHelp)
+        manager.cancel()
+        try await until("the page for connecting") { manager.discoveryForHelp != nil }
+    }
+
     /// Mirror, asked for here, is done. Then someone at the PC chooses the
     /// tablet, and all this app hears of it comes with the goodbye.
     func testAChangeMadeAtThePCAndSaidWithItsGoodbyeIsFollowed() async throws {
