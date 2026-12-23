@@ -139,6 +139,11 @@ def links(text):
     return [(text.count("\n", 0, offset) + 1, target) for offset, target in sorted(found)]
 
 
+def _inside(root, path):
+    """Whether path is in root once its symlinks are followed."""
+    return pathlib.Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root))
+
+
 def _problem(root, source, target):
     """Why a link in the file source is broken, or None."""
     target = html.unescape(ESCAPED.sub(r"\1", target))
@@ -152,7 +157,9 @@ def _problem(root, source, target):
     if not resolved.is_relative_to(root):
         return "link leaves the repository"
     # os.path.exists is False, not an error, for a name the OS can't hold.
-    return None if os.path.exists(resolved) else "broken link"
+    if not os.path.exists(resolved):
+        return "broken link"
+    return None if _inside(root, resolved) else "link leaves the repository"
 
 
 def markdown_files(root):
@@ -170,6 +177,9 @@ def check(root=ROOT):
     problems = []
     for name in names:
         source = root / name
+        if not _inside(root, source):
+            problems.append(f"{name}: symlink leaves the repository")
+            continue  # its links would end up in the CI log
         if not source.exists():
             continue  # deleted or renamed, but not staged yet
         for line, target in links(source.read_text(encoding="utf-8")):

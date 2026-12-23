@@ -1,4 +1,5 @@
 """check_links.py must reject a relative Markdown link whose target is missing."""
+import os
 import pathlib
 import shutil
 import subprocess
@@ -26,6 +27,20 @@ class CheckLinksTests(unittest.TestCase):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+    def symlink(self, name, target):
+        try:
+            os.symlink(target, self.root / name)
+        except (NotImplementedError, OSError) as error:
+            self.skipTest(f"can't create symlinks here: {error}")
+
+    def outside(self):
+        """A folder outside the repository, with one Markdown file in it."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = pathlib.Path(folder.name).resolve()
+        (path / "private.md").write_text("[a](private-target.md)", encoding="utf-8")
+        return path
 
     def check(self, text, name="README.md"):
         self.write(name, text)
@@ -86,6 +101,27 @@ class CheckLinksTests(unittest.TestCase):
 
     def test_a_link_out_of_the_repository_fails(self):
         self.assert_broken("[a](../)", "README.md:1: link leaves the repository: ../")
+
+    def test_a_symlink_to_a_target_outside_the_repository_fails(self):
+        outside = self.outside()
+        self.symlink("file.txt", outside / "private.md")
+        self.symlink("folder", outside)
+        self.assert_broken("[a](file.txt)", "README.md:1: link leaves the repository: file.txt")
+        self.assert_broken("[a](folder/private.md)", "README.md:1: link leaves the repository: folder/private.md")
+        self.assert_broken("[a](folder/gone.md)", "README.md:1: broken link: folder/gone.md")
+
+    def test_a_symlink_inside_the_repository_is_followed(self):
+        self.symlink("guide", "docs")
+        self.symlink("nowhere", "gone.md")
+        self.assert_good("[a](guide)", "[a](guide/design.md)")
+        self.assert_broken("[a](nowhere)", "README.md:1: broken link: nowhere")
+
+    def test_a_markdown_symlink_out_of_the_repository_is_not_read(self):
+        outside = self.outside()
+        self.symlink("linked.md", outside / "private.md")
+        self.symlink("missing.md", outside / "gone.md")
+        self.assert_broken("[a](SETUP.md)", "linked.md: symlink leaves the repository",
+                           "missing.md: symlink leaves the repository")
 
     def test_code_is_ignored(self):
         self.assert_good("```md\n[a](gone.md)\n```", "~~~\n[a](gone.md)\n```\n[a](gone.md)\n~~~",
