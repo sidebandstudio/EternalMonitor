@@ -227,6 +227,8 @@ enum MovedPC {
         /// its pairings were reset.
         case other
         case silent
+        /// This iPad can't read what the PC has to show.
+        case unreadable
     }
 
     /// `key` is what to prove when `token` stands for a PC with a sealed

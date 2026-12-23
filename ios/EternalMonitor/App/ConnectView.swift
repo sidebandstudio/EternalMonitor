@@ -280,6 +280,8 @@ struct ConnectView: View {
             goHome()
             typesAddress = true
         case .updateThisApp: IPadUpdate.open()
+        case .pairAgain, .pair: connectionManager.pairAgain()
+        case .connectOpenly: connectionManager.connectWithoutEncryption()
         }
     }
 

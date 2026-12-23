@@ -21,8 +21,10 @@ final class PrivateConnectionTests: XCTestCase {
         open(to: host, scan: scan)
     }
 
-    private func open(to hostId: Id16?, scan: Invitation? = nil, isUSB: Bool = false) {
-        connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, keys: keys, queue: queue,
+    private func open(to hostId: Id16?, scan: Invitation? = nil, isUSB: Bool = false, knowsV3: Bool = false,
+                      decision: PrivateConnection.Decision = .none) {
+        connection?.stop()
+        connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, knowsV3: knowsV3, decision: decision, keys: keys, queue: queue,
                                        send: { [unowned self] in toPC.append([UInt8]($0)) },
                                        deliver: { [unowned self] in toApp.append($0) })
         connection.onPaired = { [unowned self] in pairedWith = $0 }
@@ -34,10 +36,22 @@ final class PrivateConnectionTests: XCTestCase {
         connection = nil
     }
 
+    /// This iPad has these keys, and the PC said that it takes them: the
+    /// first is in use, the others are newer.
     private func hold(_ held: ClientKey...) throws {
         var ring = KeyRing.fresh(hostId: host)
         for key in held { XCTAssertEqual(ring.add(key), .added) }
+        ring.apply(SlotStatus(held: held.enumerated().map { ($1.devId, $0 == 0 ? .active : .pending) }))
         try keys.save(ring)
+    }
+
+    private func hears() -> PrivateConnection.Stop? { queue.sync { connection.stopReason } }
+
+    /// Waits until the connection leaves the rest to the person.
+    private func stops() throws -> PrivateConnection.Stop {
+        let end = Date() + 20
+        while hears() == nil, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+        return try XCTUnwrap(hears(), "nothing in time")
     }
 
     private func hello(nonce: UInt32 = 7, code: UInt32 = 0, token: Data = Data(count: 16), protoMax: UInt8 = 2) -> Data {
@@ -198,7 +212,30 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(sent(), [[UInt8](hello(protoMax: 3))])
         queue.sync { connection.receive(offer(withToken: false)) }
         XCTAssertEqual(try heard(), [], "the app hears nothing of it")
+        // The cable doesn't say which PC it is: the person does.
+        let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(1, 2), hostName: "PC", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        XCTAssertEqual(try pc.opener.open(XCTUnwrap(sent().last)).innerType, PairMessage.innerAbort)
+        XCTAssertEqual(hears(), .newPC(host, "PC"))
+        XCTAssertNil(try keys.load(hostId: host))
+        XCTAssertNil(pairedWith)
+        _ = try heard()
+
+        open(to: nil, isUSB: true, decision: .pair(host))
+        queue.sync { connection.sendFromApp(hello()) }
+        _ = sent()
+        queue.sync { connection.receive(offer(withToken: false)) }
         try pairAndConnect(invitation(), clientKey(1, 2))
+    }
+
+    func testTheAnswerToOneQuestionIsNoneToAnother() throws {
+        open(to: nil, isUSB: true, decision: .pair(id16(0xB1)))
+        queue.sync { connection.sendFromApp(hello()) }
+        _ = sent()
+        queue.sync { connection.receive(offer(withToken: false)) }
+        let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(1, 2), hostName: "PC", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        XCTAssertEqual(hears(), .newPC(host, "PC"))
     }
 
     func testAPairedIPadTakesAnOfferWithItsToken() throws {
@@ -224,15 +261,43 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.sessionId, 41)
     }
 
-    func testAnOfferPairsOnceThePCHasNoneOfTheKeys() throws {
-        let old = clientKey(1, 2)
-        try hold(old)
-        open(to: nil, isUSB: true)
+    /// Once this iPad was paired with a PC, no offer pairs it again unless the
+    /// person says so, over Wi-Fi or the cable.
+    func testAnOfferNeverTakesThePlaceOfAKey() throws {
+        for isUSB in [true, false] {
+            let old = clientKey(1, 2), token = Data(1...16)
+            try hold(old)
+            open(to: nil, isUSB: isUSB)
+            queue.sync { connection.sendFromApp(hello(token: isUSB ? Data(count: 16) : token)) }
+            queue.sync { connection.receive(offer(withToken: !isUSB)) }
+            let session = try take(old, id: 41)
+            try give(.refused(SlotStatus(tombstones: [old.devId])), session.sealer)
+            XCTAssertEqual(hears(), .notRecognized(host))
+            XCTAssertEqual(sent(), [], "nothing more goes out")
+            guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+            XCTAssertEqual(ack.status, .error)
+            queue.sync { connection.sendFromApp(hello()) }
+            XCTAssertEqual(sent(), [])
+        }
+        open(to: nil, isUSB: true, decision: .pair(host))
         queue.sync { connection.sendFromApp(hello()) }
         queue.sync { connection.receive(offer(withToken: false)) }
-        let session = try take(old, id: 41)
-        try give(.refused(SlotStatus(tombstones: [old.devId])), session.sealer)
         try pairAndConnect(invitation(), clientKey(3, 4))
+    }
+
+    /// A PC that names one this iPad has a key for and doesn't have the key:
+    /// the key stays, and nothing else is tried.
+    func testAnOfferWithoutTheKeyChangesNothing() throws {
+        let real = clientKey(1, 2)
+        try hold(real)
+        open(to: nil, isUSB: true)
+        queue.sync { connection.sendFromApp(hello()) }
+        _ = sent()
+        queue.sync { connection.receive(offer(withToken: false)) }
+        let msg1 = try XCTUnwrap(sent().last)
+        XCTAssertThrowsError(try TestPairing(msg1: msg1, invitation: invitation(), key: clientKey(3, 4), hostName: "PC", sessionId: 5))
+        XCTAssertNoThrow(try TestResponder(msg1: msg1, kDev: real.kDev, hostId: host))
+        XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(real.devId))
     }
 
     func testAPCWithoutOffersAnswersAsBefore() throws {
@@ -254,7 +319,7 @@ final class PrivateConnectionTests: XCTestCase {
 
     func testAnOfferThatComesToNothingLeavesTheSessionAsBefore() throws {
         keys.failure = .keychain(-1)
-        open(to: nil, isUSB: true)
+        open(to: nil, isUSB: true, decision: .pair(host))
         queue.sync { connection.sendFromApp(hello()) }
         queue.sync { connection.receive(offer(withToken: false)) }
         let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(1, 2), hostName: "PC", sessionId: 5)
@@ -284,24 +349,24 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.sendFromApp(hello(nonce: nonce, code: code)) }
         let who = try XCTUnwrap(sent().last)
         XCTAssertEqual(who[3], CodeWire.askType)
-        let sid = who[17..<33]
-        queue.sync { connection.receive(answer(1, nonce: sid, host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
+        let asked = who[17..<33], sid = Array(asked) + id16(0xC0).bytes
+        queue.sync { connection.receive(answer(1, nonce: asked, host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
         let share = try XCTUnwrap(sent().last)
         XCTAssertEqual(Array(share[33..<49]), id16(0xC0).bytes, "the cookie")
         let slot = Array(share[49..<65]), theirs = Array(share.suffix(32))
         let version = Array(share[66..<(share.count - 32)])
         let ci = V3.lvCat([Array("ipad:".utf8) + slot, Array("host:".utf8) + host.bytes])
-        let generator = CPace.generator(prs: Array("004711".utf8), ci: ci, sid: Array(sid))
+        let generator = CPace.generator(prs: Array("004711".utf8), ci: ci, sid: sid)
         let ours = try CPace.Share(generator: generator, secret: [UInt8](repeating: 0x5A, count: 32))
         let nonceR = id16(3)
         let said = CPace.transcript(ya: theirs, ada: V3.lvCat([version, Array("code".utf8), [3]]),
                                     yb: ours.point, adb: V3.lvCat([Array("0.4.0".utf8), nonceR.bytes]))
-        let isk = try XCTUnwrap(ours.isk(theirs: theirs, sid: Array(sid), transcript: said))
+        let isk = try XCTUnwrap(ours.isk(theirs: theirs, sid: sid, transcript: said))
         let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: bytes(isk)), salt: Array("EM v3 cpace psk".utf8),
                                             info: Array("pair".utf8), outputByteCount: 32)
-        queue.sync { connection.receive(answer(2, nonce: sid, nonceR.bytes + ours.point)) }
+        queue.sync { connection.receive(answer(2, nonce: asked, nonceR.bytes + ours.point)) }
         let msg1 = try XCTUnwrap(sent().last)
-        return (msg1, Invitation(method: .code, hostId: host, nonceR: nonceR, secret: SecretBytes(copying: secret), hostVersion: "0.4.0"), sid)
+        return (msg1, Invitation(method: .code, hostId: host, nonceR: nonceR, secret: SecretBytes(copying: secret), hostVersion: "0.4.0"), asked)
     }
 
     /// The code itself never leaves, and one HELLO2 is one try.
@@ -344,37 +409,57 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.status, .rateLimited)
     }
 
-    /// Only a PC that never answered the ask gets the code as before, and
-    /// none this iPad had a key for.
-    func testAnOlderPCGetsTheCodeAsBefore() throws {
+    /// A typed code goes unsealed only once the person decided so.
+    func testAnOlderPCGetsTheCodeOnceThePersonSaysSo() throws {
         open(to: nil)
         let typed = hello(nonce: 8, code: 4711)
         queue.sync { connection.sendFromApp(typed) }
-        XCTAssertEqual(try wait { $0.first { $0[3] == App.PacketType.hello2.rawValue } }, [UInt8](typed))
-        queue.sync { connection.sendFromApp(typed) }
-        XCTAssertEqual(sent(), [[UInt8](typed)])
-
-        connection.stop()
-        try hold(clientKey(1, 2))
-        open()
-        queue.sync { connection.sendFromApp(typed) }
-        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(try stops(), .unanswered(mayBeOlder: true))
         queue.sync { connection.sendFromApp(typed) }
         XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
-        XCTAssertEqual(try heard(), [])
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .error)
+
+        open(to: nil, decision: .openly)
+        queue.sync { connection.sendFromApp(typed) }
+        XCTAssertEqual(sent(), [[UInt8](typed)])
+        // It has v3 after all: back to that.
+        queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 8)) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .unauthorized)
+        queue.sync { connection.sendFromApp(hello(nonce: 9, code: 4712)) }
+        XCTAssertEqual(sent().map { $0[3] }, [CodeWire.askType])
     }
 
-    /// Looks at everything that went out until `find` has something.
-    private func wait(_ find: ([[UInt8]]) -> [UInt8]?) throws -> [UInt8] {
-        let end = Date() + 20
-        while Date() < end {
-            if let found = find(queue.sync { toPC }) {
-                toPC = []
-                return found
+    /// A PC that shows in any way that it has v3 gets no code unsealed, and
+    /// the person isn't asked.
+    func testAPCThatHasV3NeverGetsTheCodeUnsealed() throws {
+        let typed = hello(nonce: 8, code: 4711)
+        let ways: [(String, () throws -> Void)] = [
+            ("the iPad has its key", { [self] in try hold(clientKey(1, 2)); open(to: host, decision: .openly) }),
+            ("something else said so", { [self] in open(to: nil, knowsV3: true, decision: .openly) }),
+            ("the PC answers the code, then goes quiet", { [self] in open(to: nil) }),
+            ("the PC's own answer says so", { [self] in
+                open(to: nil)
+                queue.sync { connection.sendFromApp(hello()) }
+                queue.sync { connection.receive(App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
+                    status: .unauthorized, acceptedVersion: 2, clientNonce: 7, sessionId: 0, heartbeatIntervalMs: 0, reportIntervalMs: 0,
+                    livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "PC", hostCaps: HelloAck.hostCapV3)))) }
+                _ = sent()
+            }),
+        ]
+        for (way, open) in ways {
+            try open()
+            queue.sync { connection.sendFromApp(typed) }
+            let who = try XCTUnwrap(sent().last, way)
+            XCTAssertEqual(who[3], CodeWire.askType, way)
+            if way.hasSuffix("quiet") {
+                queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
             }
-            Thread.sleep(forTimeInterval: 0.01)
+            XCTAssertEqual(try stops(), .unanswered(mayBeOlder: false), way)
+            queue.sync { connection.sendFromApp(typed) }
+            XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType }, way)
         }
-        return try XCTUnwrap(nil, "nothing in time")
     }
 
     private func turnedDown(accepted: UInt8, nonce: UInt32) -> Data {
@@ -435,14 +520,58 @@ final class PrivateConnectionTests: XCTestCase {
         let second = try take(old, id: 42)
         try give(.refused(SlotStatus(tombstones: [new.devId, old.devId])), second.sealer)
         guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .unauthorized)
+        XCTAssertEqual(ack.status, .error)
+        XCTAssertEqual(hears(), .notRecognized(host))
         XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.count, 0)
-
-        // With the code typed, it asks the PC first, and the code stays here.
         _ = sent()
-        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 123_456)) }
-        XCTAssertEqual(sent().map { $0[3] }, [CodeWire.askType])
-        XCTAssertFalse(queue.sync { connection.hasSession })
+
+        // The person pairs it again: the PC shows its code first.
+        open(to: host, decision: .pair(nil))
+        queue.sync { connection.sendFromApp(hello()) }
+        let who = try XCTUnwrap(sent().last)
+        XCTAssertEqual(who[3], CodeWire.askType)
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(sent(), [], "it asks once")
+        queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .unauthorized)
+        XCTAssertNil(hears())
+        XCTAssertEqual(sent(), [])
+        let (msg1, invitation, _) = try type(4711)
+        XCTAssertNoThrow(try TestPairing(msg1: msg1, invitation: invitation, key: clientKey(5, 6), hostName: "PC", sessionId: 5))
+    }
+
+    /// Keys that can't be read aren't the same as none.
+    func testKeysThatCannotBeReadStopIt() throws {
+        keys.setStoredBytes([1, 2, 3], hostId: host)
+        open()
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(hears(), .unreadable)
+        open(to: nil, isUSB: true)
+        queue.sync { connection.sendFromApp(hello()) }
+        _ = sent()
+        queue.sync { connection.receive(offer(withToken: false)) }
+        XCTAssertEqual(hears(), .unreadable)
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(sent(), [])
+        // Damaged ones make place for a new pairing with the code.
+        open(to: host, decision: .pair(nil))
+        let (msg1, invitation, _) = try type(4711)
+        XCTAssertNoThrow(try TestPairing(msg1: msg1, invitation: invitation, key: clientKey(5, 6), hostName: "PC", sessionId: 5))
+    }
+
+    /// Whatever else an attempt goes by, a sealed pairing for the address
+    /// comes first. Only a scanned code names another PC.
+    func testASealedPairingComesFirst() throws {
+        let sealed = PairingStore.reference(host), other = PairingStore.reference(id16(0xB1)), older = Data(1...16), none = Data(count: 16)
+        XCTAssertEqual(PrivateConnection.pairing(saved: sealed, asked: none, scan: nil), sealed)
+        XCTAssertEqual(PrivateConnection.pairing(saved: sealed, asked: older, scan: nil), sealed)
+        XCTAssertEqual(PrivateConnection.pairing(saved: sealed, asked: nil, scan: nil), sealed)
+        XCTAssertEqual(PrivateConnection.pairing(saved: sealed, asked: other, scan: nil), other)
+        XCTAssertEqual(try PrivateConnection.pairing(saved: other, asked: sealed, scan: invitation()), sealed)
+        XCTAssertEqual(PrivateConnection.pairing(saved: older, asked: none, scan: nil), none)
+        XCTAssertEqual(PrivateConnection.pairing(saved: older, asked: nil, scan: nil), older)
+        XCTAssertNil(PrivateConnection.pairing(saved: nil, asked: nil, scan: nil))
     }
 
     /// A PC that lost the session, with a new one before the app gives up:

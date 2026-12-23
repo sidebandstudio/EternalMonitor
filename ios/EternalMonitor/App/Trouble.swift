@@ -14,7 +14,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, openSettings, editAddress, updateThisApp
+        case retry, openSettings, editAddress, updateThisApp, pairAgain, pair, connectOpenly
     }
 
     let symbol: String
@@ -137,14 +137,36 @@ struct Trouble: Equatable {
         case .pcNotStreaming(.restarting):
             self.init("arrow.triangle.2.circlepath", "Your PC is starting again",
                       "We'll connect as soon as it's back.", waiting: waiting, action: retry)
+        case .pcNotStreaming(.failed("locked")):
+            self.init("lock", "Your PC is locked", "Unlock it to pair this iPad over the cable.", waiting: waiting, action: retry)
         case .pcNotStreaming(.failed(let token)):
             let reason = ConnectionProblem.StreamWait.failedReason(token).map { L($0) }
             self.init("exclamationmark.triangle", "Your PC had to stop sharing its screen",
                       reason.map { "\($0) Start it again in EternalMonitor on the PC." }
                           ?? "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.",
                       waiting: waiting, action: retry)
+        case .notRecognized:
+            self.init("lock.slash", "This PC doesn't recognize this iPad",
+                      cable ? "It may have been removed there. Pair it again only if this is your PC."
+                          : "It may have been removed there. To pair it again, type the code your PC shows.", action: .pairAgain)
+        case .mayBeOlder:
+            self.init("lock.slash", "This PC may have an older version",
+                      "It didn't answer. Check that EternalMonitor is open there. An older version can only connect without encryption.",
+                      action: .connectOpenly)
+        case .pcWentBack:
+            self.init("arrow.up.circle", "Your PC has an older version now",
+                      "Update EternalMonitor there. To go on with the older version, forget your paired PCs in Settings first.")
+        case .newPC(let name):
+            self.init("cable.connector", name.isEmpty ? "Pair with this PC?" : "Pair with \(name)?",
+                      "This iPad doesn't know the PC on the cable. Pair only with a PC you trust.", action: .pair)
+        case .pairingsUnreadable:
+            self.init("exclamationmark.triangle", "This iPad can't read its paired PCs",
+                      "Restart the iPad and try again. If that doesn't help, forget your paired PCs in Settings and pair again.")
         }
     }
+
+    /// Not when the question is about the PC on the cable.
+    var offersCable: Bool { action != .pair }
 
     /// The PC and this app are different versions.
     init(_ mismatch: VersionMismatch) {

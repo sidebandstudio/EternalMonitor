@@ -356,6 +356,8 @@ struct HelloAck: Equatable {
     static let hostCapMac: UInt16 = 1 << 10
     /// The PC takes `ScreenAsk` and says how the screen is (`ScreenState`).
     static let hostCapScreenControls: UInt16 = 1 << 11
+    /// The PC knows v3 (`PrivateConnection`).
+    static let hostCapV3: UInt16 = 1 << 13
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
