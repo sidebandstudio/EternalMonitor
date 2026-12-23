@@ -11,8 +11,10 @@
 //! - a replayed message 1 never replaces a pairing in flight;
 //! - `replaces` is set only to the slot's active record, and only when the
 //!   iPad proved it holds that record's key;
+//! - a slot in use is only ever written over with that proof;
 //! - the iPad hears `PairDone` only after its own pairing's write
-//!   succeeded, and `PairRefused` only after its own write was refused;
+//!   succeeded, and `PairRefused` only after its own write was refused, or
+//!   when it confirmed for a slot in use without the proof;
 //! - each written record is reported paired once;
 //! - a forged message 1 gets at most a cookie reply its sender can't open;
 //! - nothing panics.
@@ -27,7 +29,9 @@ use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairResult, PairingClient, PairingConfig, PairingHost,
     PendingPairing, QrPayload, StoreResult, QR_LIFETIME,
 };
-use eternal_wire::v3::wire::{PairHello, SlotStatus};
+use eternal_wire::v3::wire::{
+    PairHello, SlotStatus, PAIR_REFUSED_SLOT_TAKEN, PAIR_REFUSED_TOO_MANY,
+};
 use eternal_wire::v3::{Id16, Key32, SeededRandom, Zeroizing};
 use libfuzzer_sys::fuzz_target;
 
@@ -80,6 +84,8 @@ fuzz_target!(|data: &[u8]| {
     // current iPad was given.
     let mut written: Vec<Id16> = Vec::new();
     let mut refused: Vec<Id16> = Vec::new();
+    // The dev_ids confirmed without the proof of the slot's key.
+    let mut unproven: Vec<Id16> = Vec::new();
     let mut current: Option<Id16> = None;
     let mut paired: Vec<Id16> = Vec::new();
     // Real datagrams seen, for replays and flips.
@@ -93,6 +99,7 @@ fuzz_target!(|data: &[u8]| {
                    storing: &mut Option<PendingPairing>,
                    written: &[Id16],
                    refused: &[Id16],
+                   unproven: &[Id16],
                    current: &mut Option<Id16>,
                    paired: &mut Vec<Id16>,
                    seen: &mut Vec<Vec<u8>>,
@@ -114,9 +121,17 @@ fuzz_target!(|data: &[u8]| {
                                     "PairDone before its own write"
                                 )
                             }
-                            Some(PairResult::Refused(_)) => assert!(
-                                current.is_some_and(|d| refused.contains(&d)),
-                                "a refusal its own write didn't get"
+                            Some(PairResult::Refused(reason)) => assert!(
+                                current.is_some_and(|d| match reason {
+                                    PAIR_REFUSED_TOO_MANY => refused.contains(&d),
+                                    PAIR_REFUSED_SLOT_TAKEN => {
+                                        creds.active
+                                            && unproven.contains(&d)
+                                            && !written.contains(&d)
+                                    }
+                                    _ => false,
+                                }),
+                                "a refusal it has no reason for"
                             ),
                             None => {}
                         }
@@ -135,10 +150,8 @@ fuzz_target!(|data: &[u8]| {
                     );
                     entry.3 = true;
                     assert_eq!(pending.slot_id, SLOT);
-                    if let Some(old) = pending.replaces {
-                        assert_eq!(old, OLD);
-                        assert!(creds.active && proved, "replaces without a proof");
-                    }
+                    assert_eq!(pending.replaces, creds.active.then_some(OLD));
+                    assert!(!creds.active || proved, "replaces without a proof");
                     *storing = Some(pending);
                 }
                 PairOutput::Paired { dev_id, .. } => {
@@ -170,6 +183,7 @@ fuzz_target!(|data: &[u8]| {
                     &mut storing,
                     &written,
                     &refused,
+                    &unproven,
                     &mut current,
                     &mut paired,
                     &mut seen,
@@ -189,6 +203,7 @@ fuzz_target!(|data: &[u8]| {
                         &mut storing,
                         &written,
                         &refused,
+                        &unproven,
                         &mut current,
                         &mut paired,
                         &mut seen,
@@ -213,6 +228,9 @@ fuzz_target!(|data: &[u8]| {
                 let proved = b % 3 == 1;
                 if let Some(record) = ipad.as_mut().and_then(|c| c.confirm(proof.as_ref()).ok()) {
                     seen.push(record.clone());
+                    if !proved {
+                        unproven.extend(current);
+                    }
                     deliver(
                         &mut host,
                         now,
@@ -222,6 +240,7 @@ fuzz_target!(|data: &[u8]| {
                         &mut storing,
                         &written,
                         &refused,
+                        &unproven,
                         &mut current,
                         &mut paired,
                         &mut seen,
@@ -241,6 +260,7 @@ fuzz_target!(|data: &[u8]| {
                         &mut storing,
                         &written,
                         &refused,
+                        &unproven,
                         &mut current,
                         &mut paired,
                         &mut seen,
@@ -306,6 +326,7 @@ fuzz_target!(|data: &[u8]| {
                         &mut storing,
                         &written,
                         &refused,
+                        &unproven,
                         &mut current,
                         &mut paired,
                         &mut seen,
