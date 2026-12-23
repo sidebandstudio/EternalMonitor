@@ -60,6 +60,9 @@ parts.
 - On the iPad, the frame rate starts as **Automatic**, and the app connects to
   your last PC when you open it. You can turn that off in Settings.
 
+Good to know: quit EternalMonitor near the clock before you uninstall it. If
+Setup seems to stand still for a minute, it is waiting for the open app to end.
+
 This is a Beta. To go back, install the current version from
 eternalmonitor.dev over it. Your pairings and settings stay. Choices that are
 new in 0.4 are forgotten.
