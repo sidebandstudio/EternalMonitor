@@ -209,7 +209,7 @@ struct PCAndWords<Content: View>: View {
         let beside = low && canBeBeside
         let layout = beside ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
         layout {
-            PCPicture(empty: empty, width: beside ? 150 : low ? 90 : width)
+            PCPicture(empty: empty, width: beside ? 150 : low ? 64 : width)
                 .padding(.bottom, empty || beside ? 0 : 4)
             VStack(spacing: spacing) { content }
                 .frame(maxWidth: beside ? .infinity : nil)
