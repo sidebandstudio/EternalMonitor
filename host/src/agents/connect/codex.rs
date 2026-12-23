@@ -11,12 +11,17 @@ use super::{bridge, Helper, NAME};
 const SERVERS: &str = "mcp_servers";
 
 /// `text` with the entry of `helper`, or without one. `None` when nothing
-/// changes. Settings that aren't as expected are left alone.
+/// changes. Settings that aren't as expected are left alone. Of an entry that
+/// is there only the program, its arguments and the key change: the rest is the
+/// person's.
 pub fn changed(text: &str, helper: Option<&Helper>) -> Result<Option<String>, String> {
-    let without = without(text)?;
     let Some(helper) = helper else {
-        return Ok(without);
+        return without(text);
     };
+    if let Some(new) = renewed(text, helper)? {
+        return Ok(Some(new));
+    }
+    let without = without(text)?;
     let mut new = without.unwrap_or_else(|| text.to_owned());
     let line_end = if new.contains("\r\n") { "\r\n" } else { "\n" };
     if !new.trim_start_matches('\u{feff}').is_empty() {
@@ -25,19 +30,52 @@ pub fn changed(text: &str, helper: Option<&Helper>) -> Result<Option<String>, St
         }
         new += line_end;
     }
-    let written = |text: &str| toml_edit::Value::from(text).to_string();
-    let program = written(&helper.program.to_string_lossy());
-    let (arg, place) = (written(bridge::ARG), written(&helper.place));
+    let [command, args, key] = written(helper);
     for line in [
         format!("[{SERVERS}.{NAME}]"),
-        format!("command = {program}"),
-        format!("args = [{arg}, {place}]"),
-        format!("env = {{ {} = {} }}", bridge::KEY, written(&helper.key)),
+        format!("command = {command}"),
+        format!("args = {args}"),
+        format!("env = {{ {} = {key} }}", bridge::KEY),
     ] {
         new += &line;
         new += line_end;
     }
     // The servers can be written in a way that takes no table after it.
+    read(&new)?;
+    Ok(Some(new))
+}
+
+/// The program, its arguments and the key, as Codex reads them.
+fn written(helper: &Helper) -> [String; 3] {
+    let text = |text: &str| toml_edit::Value::from(text).to_string();
+    let args = format!("[{}, {}]", text(bridge::ARG), text(&helper.place));
+    [
+        text(&helper.program.to_string_lossy()),
+        args,
+        text(&helper.key),
+    ]
+}
+
+/// `text` with these three in the entry that is there. `None` if one of them
+/// isn't, so the entry is written anew.
+fn renewed(text: &str, helper: &Helper) -> Result<Option<String>, String> {
+    let settings = read(text)?;
+    let ours = ours(&settings).and_then(Item::as_table_like);
+    let at = |table: Option<&dyn TableLike>, name| table?.get(name)?.as_value()?.span();
+    let env = ours.and_then(|ours| ours.get("env")?.as_table_like());
+    let places = [at(ours, "command"), at(ours, "args"), at(env, bridge::KEY)];
+    let [Some(command), Some(args), Some(key)] = places else {
+        return Ok(None);
+    };
+    let mut parts: Vec<_> = [command, args, key]
+        .into_iter()
+        .zip(written(helper))
+        .collect();
+    parts.sort_by_key(|(at, _)| std::cmp::Reverse(at.start));
+    let mut new = text.to_owned();
+    for (at, value) in parts {
+        new.replace_range(at, &value);
+    }
     read(&new)?;
     Ok(Some(new))
 }

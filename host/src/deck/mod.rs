@@ -328,28 +328,29 @@ impl Deck {
         self.state.lock().rearrange(change)
     }
 
-    /// Whether [`Self::take_back`] would do something now. None while the
+    /// How many buttons [`Self::take_back`] would change now. None while the
     /// pages aren't there yet.
     pub(crate) fn can_take_back(
         self: &Arc<Self>,
         what: &Rearranged,
-    ) -> Option<Result<(), Refused>> {
+    ) -> Option<Result<usize, Refused>> {
         let mut state = self.state.lock();
         self.start(&mut state);
-        let mut book = state.book.clone()?;
-        Some(book.take_back(what))
+        let book = state.book.as_ref()?;
+        Some(book.taken_back(what).map(|_| book.standing(what).len()))
     }
 
-    /// Whether any of its buttons still is as the change left it. None while
-    /// nobody has looked at the pages.
-    pub(crate) fn stands(&self, what: &Rearranged) -> Option<bool> {
+    /// Whether the button still is as the change left it. None while nobody
+    /// has looked at the pages.
+    pub(crate) fn is_as_left(&self, changed: &Changed) -> Option<bool> {
         let state = self.state.lock();
-        Some(!state.book.as_ref()?.standing(what).is_empty())
+        Some(state.book.as_ref()?.is_as_left(changed))
     }
 
     /// Takes back what an agent changed. Buttons that are no longer as it left
-    /// them stay, and [`Refused::NothingToUndo`] says that all of them do.
-    pub(crate) fn take_back(&self, what: &Rearranged) -> Result<(), Refused> {
+    /// them stay, and [`Refused::NothingToUndo`] says that all of them do. One
+    /// that is there again has a new number: its old one, and that.
+    pub(crate) fn take_back(&self, what: &Rearranged) -> Result<Vec<(u32, u32)>, Refused> {
         self.state.lock().take_back(what)
     }
 
@@ -522,13 +523,17 @@ impl State {
         Ok(done)
     }
 
-    fn take_back(&mut self, what: &Rearranged) -> Result<(), Refused> {
+    fn take_back(&mut self, what: &Rearranged) -> Result<Vec<(u32, u32)>, Refused> {
         let book = self.book.as_mut().ok_or(Refused::Gone)?;
-        let before = book.clone();
         let standing = book.standing(what);
-        book.take_back(what)?;
+        let back = book.taken_back(what)?;
+        let before = std::mem::replace(book, back.book);
+        for (old, new) in &back.numbers {
+            let face = self.faces.get(old).cloned();
+            self.faces.extend(face.map(|face| (*new, face)));
+        }
         self.step(before, &standing);
-        Ok(())
+        Ok(back.numbers)
     }
 
     /// The pages were `before` until just now.
@@ -581,6 +586,11 @@ fn png(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Do {
+    /// The name of the page it opens, and its port if it has one.
+    pub(crate) fn page_host(&self) -> Option<&str> {
+        self.text("address").and_then(open::host_of)
+    }
+
     /// What a press touches, in one word for an agent.
     pub(crate) fn touches(&self) -> &'static str {
         match (self.by.as_str(), self.what.as_str()) {

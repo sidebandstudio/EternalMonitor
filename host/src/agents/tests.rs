@@ -484,10 +484,13 @@ fn the_screen_is_told_in_words_with_what_is_possible() {
 
 #[test]
 fn a_name_reaches_an_agent_short_and_on_one_line() {
-    let name = "My\niPad\u{202e} \u{1b}[31m\u{200b}ok";
-    assert_eq!(tools::plain_name(name), "MyiPad [31mok");
-    assert_eq!(tools::plain_name(&"x".repeat(500)).len(), 60);
-    assert_eq!(tools::plain_name("جهاز Ali 平板"), "جهاز Ali 平板");
+    let said = |name: &str| tools::device::settings([(9, name.as_bytes())].into_iter(), true);
+    let said = |name: &str| said(name)["name_chosen_by_a_person"].clone();
+    // The last one is a word in letters that are never drawn.
+    let name = "My\niPad\u{202e} \u{1b}[31m\u{200b}ok\u{e0068}\u{e0069}";
+    assert_eq!(said(name), "My iPad [31mok");
+    assert_eq!(said(&"x".repeat(500)).as_str().unwrap().chars().count(), 40);
+    assert_eq!(said("جهاز Ali 平板"), "جهاز Ali 平板");
 }
 
 fn folder(name: &str) -> std::path::PathBuf {
@@ -577,31 +580,74 @@ fn an_agent_in_a_loop_has_to_wait() {
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
     let mut recent = Recent::default();
+    let mut add = |count, at_most, now| recent.add(Agent::Claude, count, at_most, now);
+    assert_eq!(add(5, AT_MOST, start), Ok(()), "all settings at once");
+    assert_eq!(add(1, AT_MOST, after(20)), Ok(()));
+    assert_eq!(add(1, AT_MOST, after(30)), Err(Duration::from_secs(30)));
     assert_eq!(
-        recent.add(5, AT_MOST, start),
-        Ok(()),
-        "all settings at once"
-    );
-    assert_eq!(recent.add(1, AT_MOST, after(20)), Ok(()));
-    assert_eq!(
-        recent.add(1, AT_MOST, after(30)),
-        Err(Duration::from_secs(30))
-    );
-    assert_eq!(
-        recent.add(0, AT_MOST, after(30)),
+        add(0, AT_MOST, after(30)),
         Ok(()),
         "looking is always possible"
     );
     assert_eq!(
-        recent.add(5, AT_MOST, after(60)),
+        add(5, AT_MOST, after(60)),
         Ok(()),
         "the first five are over"
     );
+    assert_eq!(add(2, AT_MOST, after(61)), Err(Duration::from_secs(59)));
+    assert_eq!(add(1, AT_MOST, after(80)), Ok(()));
+}
+
+/// What nothing came of takes nothing from another agent.
+#[test]
+fn a_change_that_was_refused_counts_only_for_who_asked() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let mut recent = Recent::default();
+    let (one, other) = (Agent::Claude, Agent::Cursor);
+    assert_eq!(recent.add(one, 5, 6, start), Ok(()));
+    // Two of the five changed something.
+    recent.came(one, start, 2);
+    assert!(recent.add(one, 2, 6, after(1)).is_err());
+    assert_eq!(recent.add(other, 4, 6, after(2)), Ok(()));
     assert_eq!(
-        recent.add(2, AT_MOST, after(61)),
-        Err(Duration::from_secs(59))
+        recent.add(other, 1, 6, after(3)),
+        Err(Duration::from_secs(57))
     );
-    assert_eq!(recent.add(1, AT_MOST, after(80)), Ok(()));
+    recent.came(one, after(2), 0);
+    assert!(
+        recent.add(other, 1, 6, after(4)).is_err(),
+        "that wasn't its own"
+    );
+    recent.came(other, after(2), 0);
+    assert_eq!(recent.add(one, 1, 6, after(5)), Ok(()));
+}
+
+/// An agent of a later version, or one that is gone in this one.
+#[test]
+fn an_unknown_agent_leaves_the_others_connected() {
+    let dir = folder("agents-unknown");
+    let made = |agent: &str| {
+        json!({
+            "id": 1, "at": 1, "agent": agent, "device": 7, "kind": 1,
+            "before": 2, "after": 1, "undone": false,
+        })
+    };
+    let connection = json!({"key": "ab", "may_change": false, "seen": true});
+    let record = json!({
+        "version": env!("CARGO_PKG_VERSION"), "on": true,
+        "agents": {"claude": connection, "newer": connection, "cursor": {"key": 1}},
+        "changes": [made("newer"), made("claude"), {"id": 2}],
+    });
+    std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+    let agents = Agents::default();
+    agents.open(&dir, "unknown".into());
+    assert!(agents.on());
+    let claude = agents.connection(Agent::Claude).unwrap();
+    assert!(claude.seen && !claude.may_change);
+    assert_eq!(agents.connection(Agent::Cursor), None);
+    assert_eq!(agents.changes().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -727,7 +773,11 @@ fn undo_goes_backwards_through_the_changes_of_a_kind() {
     );
     let third = side(SIDE_RIGHT, SIDE_LEFT);
     let fit = agents.note(Agent::Claude, screen(SCREEN_FIT, 0, 2));
-    let can = |id| can_undo(&agents.changes(), id);
+    let can = |id| {
+        let changes = agents.changes();
+        let made = changes.iter().find(|made| made.id == id);
+        made.is_some_and(|made| made.stands() && is_known(made) && later(&changes, made).is_none())
+    };
     assert!(can(third) && can(mode));
     assert!(!can(second), "a newer one stands");
     assert!(!can(fit), "nobody had chosen before");
@@ -736,6 +786,72 @@ fn undo_goes_backwards_through_the_changes_of_a_kind() {
     agents.undone(second);
     assert!(!can(first), "it can't be put between the screens again");
     assert!(!can(99));
+}
+
+/// The change of one button, from one name to the next.
+fn renamed(button: u32, from: &str, to: &str) -> What {
+    let placed = |name: &str| {
+        json!({
+            "page": 1, "at": 0, "name": name,
+            "button": {"id": button, "name": name, "do": {"by": "music", "what": "play"}},
+        })
+    };
+    let changed = json!({"button": button, "before": placed(from), "after": placed(to)});
+    let what = json!({"buttons": [changed], "pages": []});
+    What::Buttons(serde_json::from_value(what).unwrap())
+}
+
+/// Only the newest change of a button says how it should be now.
+#[test]
+fn what_an_older_change_left_is_not_compared_with_now() {
+    let name_of = |changed: &Changed| changed.after.as_ref().unwrap().name.clone();
+    let agents = Agents::default();
+    let [a, b, c] = [("", "a"), ("a", "b"), ("b", "c")]
+        .map(|(from, to)| agents.note(Agent::Claude, renamed(5, from, to)));
+    let other = agents.note(Agent::Cursor, renamed(6, "", "z"));
+    let stand = || {
+        let changes = agents.changes().into_iter().rev();
+        let stand = changes.filter(Made::stands).map(|made| made.id);
+        stand.collect::<Vec<_>>()
+    };
+    let now =
+        |now: &'static str| move |changed: &Changed| changed.button == 6 || name_of(changed) == now;
+    agents.settle_buttons(&[], now("c"));
+    assert_eq!(stand(), [a, b, c, other]);
+    agents.undone(c);
+    agents.settle_buttons(&[], now("b"));
+    assert_eq!(
+        stand(),
+        [a, b, other],
+        "our own Undo is nobody else's choice"
+    );
+    // Somebody else has named it, so no older name comes back either.
+    agents.settle_buttons(&[], now("mine"));
+    assert_eq!(stand(), [other]);
+    agents.settle_buttons(&[6], now("mine"));
+    assert_eq!(stand(), [0; 0], "touched, though it is the same again");
+}
+
+#[test]
+fn a_button_that_is_there_again_has_its_new_number_in_older_changes_too() {
+    let agents = Agents::default();
+    let first = agents.note(Agent::Claude, renamed(5, "", "a"));
+    let another = agents.note(Agent::Claude, renamed(6, "", "b"));
+    let removed = agents.note(Agent::Claude, renamed(5, "a", ""));
+    agents.undone_buttons(removed, &[(5, 9)]);
+    let changes = agents.changes();
+    let number = |id| {
+        let made = changes.iter().find(|made| made.id == id).unwrap();
+        let What::Buttons(what) = &made.what else {
+            unreachable!()
+        };
+        let changed = &what.buttons[0];
+        let after = changed.after.as_ref().unwrap().button.id;
+        (made.undone, changed.button, after)
+    };
+    assert_eq!(number(first), (false, 9, 9));
+    assert_eq!(number(another), (false, 6, 6));
+    assert_eq!(number(removed), (true, 5, 5));
 }
 
 #[test]
@@ -967,18 +1083,22 @@ fn another_program_that_opens_the_files_keeps_none_from_being_saved() {
     };
     let dir = folder("held");
     let path = dir.join("settings.json");
-    let new = dir.join("settings.json.new");
+    // Whatever is beside it: a new file, under a name of its own.
+    let beside = || {
+        let files = std::fs::read_dir(&dir).unwrap().flatten();
+        files.map(|file| file.path()).find(|file| *file != path)
+    };
     std::fs::write(&path, "old").unwrap();
     let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             while !over.load(Ordering::SeqCst) {
-                drop(open(&new));
+                drop(beside().map(|new| open(&new)));
             }
         });
         for at in 0..200 {
-            replace_file(&path, format!("{at}").as_bytes()).unwrap();
-            assert!(!new.exists());
+            file::replace(&path, format!("{at}").as_bytes()).unwrap();
+            assert_eq!(beside(), None);
         }
         over.store(true, Ordering::SeqCst);
     });
@@ -987,12 +1107,12 @@ fn another_program_that_opens_the_files_keeps_none_from_being_saved() {
     let held = open(&path).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            while !new.exists() {
+            while beside().is_none() {
                 std::thread::yield_now();
             }
             drop(held);
         });
-        replace_file(&path, b"last").unwrap();
+        file::replace(&path, b"last").unwrap();
     });
     assert_eq!(std::fs::read(&path).unwrap(), b"last");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

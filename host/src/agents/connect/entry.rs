@@ -9,13 +9,14 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::NAME;
+use super::{bridge, NAME};
 
 const SERVERS: &str = "mcpServers";
 
 /// `text` with `entry` for this program, or without one. `None` when nothing
 /// changes. Settings that aren't as expected are left alone. `comments`: this
-/// agent reads a file that has some.
+/// agent reads a file that has some. Of an entry that is there only the
+/// program, its arguments and the key change: the rest is the person's.
 pub fn changed(
     text: &str,
     entry: Option<&Value>,
@@ -24,39 +25,80 @@ pub fn changed(
     let start = text.len() - text.trim_start_matches('\u{feff}').len();
     let empty = text[start..].trim().is_empty();
     let settings = if empty { "{}" } else { &text[start..] };
+    let new = match entry {
+        None => without(settings, comments)?,
+        Some(entry) if of(settings, comments).is_some_and(|there| there.is_object()) => {
+            let mut new = settings.to_owned();
+            for part in [&["command"][..], &["args"], &["env", bridge::KEY]] {
+                let value = part.iter().fold(entry, |value, name| &value[name]);
+                let path: Vec<_> = [SERVERS, NAME].iter().chain(part).copied().collect();
+                new = with(&new, &path, value, comments)?;
+            }
+            Some(new)
+        }
+        Some(entry) => Some(with(settings, &[SERVERS, NAME], entry, comments)?),
+    };
+    Ok(new.map(|new| [&text[..start], &new].concat()))
+}
+
+/// `settings` without this program's entry, or `None` if there is none.
+fn without(settings: &str, comments: bool) -> Result<Option<String>, String> {
     let plain = plain(settings, comments);
     let root = Object::read(&plain)?;
-    let servers = servers(&root, &plain)?;
-    let (at, new) = match (entry, servers) {
-        (None, None) => return Ok(None),
-        (None, Some((all, servers))) => {
-            let here = (&plain[all.clone()], &settings[all.clone()]);
-            match servers.without(here, NAME) {
-                Some((gone, rest)) => (moved(gone, all.start), rest),
-                None => return Ok(None),
+    let Some(member) = root.member(SERVERS) else {
+        return Ok(None);
+    };
+    let all = member.value.clone();
+    let servers = Object::read(&plain[all.clone()]).map_err(|_| no_object())?;
+    let here = (&plain[all.clone()], &settings[all.clone()]);
+    let gone = servers.without(here, NAME);
+    Ok(gone.map(|(gone, rest)| put(settings, moved(gone, all.start), &rest)))
+}
+
+/// `settings` with `value` at `path`, a name in an object in an object. What
+/// is missing on the way there is made.
+fn with(settings: &str, path: &[&str], value: &Value, comments: bool) -> Result<String, String> {
+    let plain = plain(settings, comments);
+    let mut object = Object::read(&plain)?;
+    let mut layout = object.layout(&plain);
+    let mut all = 0..plain.len();
+    let mut path = path;
+    while let [name, rest @ ..] = path {
+        let here = (&plain[all.clone()], &settings[all.clone()]);
+        let member = object.member(name).map(|member| member.value.clone());
+        let inner = member
+            .as_ref()
+            .map(|value| Object::read(&here.0[value.clone()]));
+        match (member, inner) {
+            (Some(range), Some(Ok(inner))) if !rest.is_empty() => {
+                all = moved(range, all.start);
+                object = inner;
+                layout = layout.deeper();
+                path = rest;
+            }
+            (Some(_), Some(Err(_))) if *name == SERVERS => return Err(no_object()),
+            (Some(range), _) if rest.is_empty() && same(&here.0[range.clone()], value) => break,
+            _ => {
+                let nest = |value: Value, name: &&str| serde_json::json!({*name: value});
+                let value = rest.iter().rev().fold(value.clone(), nest);
+                let (at, new) = object.with(here, name, &value, layout);
+                return Ok(put(settings, moved(at, all.start), &new));
             }
         }
-        (Some(entry), Some((all, servers))) => {
-            let layout = root.layout(&plain).deeper();
-            let here = (&plain[all.clone()], &settings[all.clone()]);
-            let (at, new) = servers.with(here, NAME, entry, layout);
-            (moved(at, all.start), new)
-        }
-        (Some(entry), None) => {
-            let servers = serde_json::json!({NAME: entry});
-            let here = (&*plain, settings);
-            root.with(here, SERVERS, &servers, root.layout(&plain))
-        }
-    };
-    Ok(Some(
-        [
-            &text[..start],
-            &settings[..at.start],
-            &new,
-            &settings[at.end..],
-        ]
-        .concat(),
-    ))
+    }
+    Ok(settings.to_owned())
+}
+
+fn same(text: &str, value: &Value) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|there| there == *value)
+}
+
+fn put(text: &str, at: Range<usize>, new: &str) -> String {
+    [&text[..at.start], new, &text[at.end..]].concat()
+}
+
+fn no_object() -> String {
+    format!("{SERVERS} is no object")
 }
 
 /// This program's entry in `text`, if it has one.
@@ -64,16 +106,6 @@ pub fn of(text: &str, comments: bool) -> Option<Value> {
     let plain = plain(text.trim_start_matches('\u{feff}'), comments);
     let mut settings: Value = serde_json::from_str(&plain).ok()?;
     Some(settings.get_mut(SERVERS)?.get_mut(NAME)?.take())
-}
-
-/// Where the servers are in the text of `root`.
-fn servers(root: &Object, plain: &str) -> Result<Option<(Range<usize>, Object)>, String> {
-    let Some(member) = root.member(SERVERS) else {
-        return Ok(None);
-    };
-    let servers = Object::read(&plain[member.value.clone()]);
-    let servers = servers.map_err(|_| format!("{SERVERS} is no object"))?;
-    Ok(Some((member.value.clone(), servers)))
 }
 
 /// `text` with spaces for its `comments`, so that every other letter stays

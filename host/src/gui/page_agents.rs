@@ -26,22 +26,30 @@ use crate::picture::Picture;
 
 /// The page's name, and that of the row in Settings that opens it.
 pub(super) const AGENTS_TITLE: &str = "Use with your AI agent";
-/// Shown of the list.
+/// Shown of the list. The older ones are behind one line.
 const NEWEST: usize = 10;
 
 #[derive(Default)]
 pub(super) struct AgentsPage {
-    /// The agents found on this PC when the page opened. `None` while it
-    /// looks.
-    found: Option<Vec<Agent>>,
-    looking: Option<Receiver<Vec<Agent>>>,
+    /// What was found on this PC when the page opened. `None` while it looks.
+    found: Option<Found>,
+    looking: Option<Receiver<Found>>,
     /// An agent's settings are being changed.
     working: Option<(Agent, Receiver<Result<(), Failed>>)>,
     /// What came of that, if the person has to know.
     failed: Option<(Agent, Failed)>,
+    /// That was to disconnect it.
+    disconnecting: bool,
     /// The channel couldn't be opened.
     refused: bool,
     more_open: bool,
+    older_open: bool,
+}
+
+struct Found {
+    agents: Vec<Agent>,
+    /// Connected ones without this app in their settings.
+    gone: Vec<Agent>,
 }
 
 impl AnalyzerApp {
@@ -50,10 +58,14 @@ impl AnalyzerApp {
         // Windows a while to notice.
         let (found, looking) = std::sync::mpsc::channel();
         let ctx = ui.ctx().clone();
+        let agents = self.control.shared.agents.clone();
         std::thread::spawn(move || {
             let folders = Folders::of_this_user().unwrap_or_default();
             let there = Agent::ALL.into_iter().filter(|agent| folders.has(*agent));
-            let _ = found.send(there.collect());
+            let _ = found.send(Found {
+                agents: there.collect(),
+                gone: agents.gone(&folders),
+            });
             ctx.request_repaint();
         });
         self.agents_page.found = None;
@@ -109,7 +121,8 @@ impl AnalyzerApp {
     /// Those on this PC, and the rest behind one line.
     fn agents_here(&mut self, ui: &mut Ui) {
         let agents = self.control.shared.agents.clone();
-        let found = self.agents_page.found.clone();
+        let found = self.agents_page.found.as_ref();
+        let found = found.map(|found| found.agents.clone());
         let (here, more): (Vec<_>, Vec<_>) = Agent::ALL.into_iter().partition(|agent| {
             let found = found.as_ref().is_some_and(|found| found.contains(agent));
             found || agents.connection(*agent).is_some()
@@ -164,8 +177,8 @@ impl AnalyzerApp {
             ui,
             tr("Let AI agents use EternalMonitor"),
             self.platform.says(
-                tr("They see how your iPad is set and which buttons you have, and can change both. They can't press a button, see your screen or connect an iPad."),
-                tr("They see how your device is set and which buttons you have, and can change both. They can't press a button, see your screen or connect a device."),
+                tr("They see how your iPad is set, your buttons, and the names of your programs, folders and OBS scenes. They can't press a button, see your screen or connect an iPad."),
+                tr("They see how your device is set, your buttons, and the names of your programs, folders and OBS scenes. They can't press a button, see your screen or connect a device."),
             ),
             64.0,
             |ui| {
@@ -203,8 +216,11 @@ impl AnalyzerApp {
         let working = page.working.as_ref().is_some_and(|(at, _)| *at == agent);
         let idle = page.working.is_none();
         let platform = self.platform;
+        let found = page.found.as_ref().filter(|_| connection.is_some());
+        let gone = !working && found.is_some_and(|found| found.gone.contains(&agent));
         let text = match &connection {
             _ if working => tr("One moment"),
+            _ if gone => tr("EternalMonitor is no longer in its settings. Connect it again."),
             None if !here => platform.says(tr("Not found on this PC"), tr("Not found on this Mac")),
             None => match agent {
                 Agent::Claude => tr("The app from Anthropic"),
@@ -230,6 +246,7 @@ impl AnalyzerApp {
         let of = [("agent", spoken(agent))];
         let (label, name) = match connection {
             None if agent == Agent::Other => (tr("Copy two lines"), tr("Copy two lines").into()),
+            Some(_) if gone => (tr("Connect now"), trf("Connect {agent}", &of)),
             None => (tr("Connect now"), trf("Connect {agent}", &of)),
             Some(_) => (tr("Disconnect"), trf("Disconnect {agent}", &of)),
         };
@@ -251,6 +268,7 @@ impl AnalyzerApp {
             match &connection {
                 None if agent == Agent::Other => self.copy_agent_line(ui, agent),
                 None => self.connect_agent(ui, agent),
+                Some(_) if gone => self.connect_agent(ui, agent),
                 Some(_) => self.disconnect_agent(ui, agent),
             }
         }
@@ -263,6 +281,10 @@ impl AnalyzerApp {
                 Failed::Unreadable(_) => {
                     tr("EternalMonitor can't read its settings file, so it didn't change it.")
                 }
+                Failed::Unreachable => tr("Its settings file is a link to a place that can't be reached now, so EternalMonitor didn't change it."),
+                Failed::NoCopy(_) => tr("EternalMonitor couldn't keep a copy of its settings file, so it didn't change it."),
+                Failed::Busy if self.agents_page.disconnecting => tr("The agent is using its settings file, so EternalMonitor is still named there. It can no longer get in."),
+                Failed::Busy => tr("The agent is using its settings file. Close it completely and try again."),
                 Failed::Other(_) => tr("That didn't work. Try again."),
             };
             widgets::row_note(ui, why, DANGER);
@@ -304,9 +326,33 @@ impl AnalyzerApp {
     }
 
     fn agents_changes(&mut self, ui: &mut Ui, changes: &[Made], client: &ClientSnapshot) {
-        let undos = self.agents_undos(changes, NEWEST, client);
+        let (newest, older) = changes.split_at(NEWEST.min(changes.len()));
+        self.agents_rows(ui, changes, newest, client);
+        if older.is_empty() {
+            return;
+        }
+        widgets::rule(ui);
+        let open = self.agents_page.older_open;
+        if widgets::fold_row(ui, tr("Show more"), tr("Older changes"), open).clicked() {
+            self.agents_page.older_open = !open;
+        }
+        widgets::fold(ui, "agents-older", self.agents_page.older_open, |ui| {
+            widgets::rule(ui);
+            self.agents_rows(ui, changes, older, client);
+        });
+    }
+
+    /// `some` of the `changes`, one below the other.
+    fn agents_rows(
+        &mut self,
+        ui: &mut Ui,
+        changes: &[Made],
+        some: &[Made],
+        client: &ClientSnapshot,
+    ) {
+        let undos = self.agents_undos(changes, some, client);
         let mut undo = None;
-        for (at, (made, (possible, hidden))) in changes.iter().zip(undos).enumerate() {
+        for (at, (made, (possible, hidden))) in some.iter().zip(undos).enumerate() {
             if at > 0 {
                 widgets::rule(ui);
             }
@@ -314,13 +360,16 @@ impl AnalyzerApp {
             if hidden {
                 about = format!("{about} · {}", tr("Saved, but not showing now"));
             }
+            if let Undo::NotNow(why) = &possible {
+                about = format!("{about} · {why}");
+            }
             let title = what(made, self.platform);
             let label = match possible {
                 Undo::Offered => tr("Undo"),
                 Undo::Waits => tr("One moment"),
                 Undo::Undone => tr("Undone"),
                 Undo::Overruled => tr("Changed again since"),
-                Undo::NotNow => "",
+                Undo::NotNow(_) => "",
             };
             let width = widgets::button_width(ui, None, label);
             widgets::setting_row(ui, &title, &about, width, |ui| match possible {
@@ -392,6 +441,9 @@ impl AnalyzerApp {
         change: impl FnOnce(&Folders) -> Result<(), Failed> + Send + 'static,
     ) {
         self.agents_page.failed = None;
+        if let Some(found) = &mut self.agents_page.found {
+            found.gone.retain(|gone| *gone != agent);
+        }
         let (done, working) = std::sync::mpsc::channel();
         let ctx = ui.ctx().clone();
         std::thread::spawn(move || {
@@ -429,6 +481,7 @@ impl AnalyzerApp {
                 // A disconnected one can't get in any more, whatever its
                 // settings say.
                 let stays = !matches!(error, Failed::Other(_));
+                self.agents_page.disconnecting = !connecting;
                 self.agents_page.failed = (connecting || stays).then_some((agent, error));
             }
         }

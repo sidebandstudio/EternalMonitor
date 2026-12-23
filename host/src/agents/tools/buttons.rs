@@ -4,21 +4,23 @@
 //! What a new button does comes from the app's own list and nowhere else: an
 //! agent names one by its id, never a program's path, an address or keys.
 
+use eternal_wire::name;
 use serde_json::{json, Map, Value};
 
-use super::{agent_never, plain_name, words, NAMES};
+use super::{agent_never, names, words, NAMES};
 use crate::deck::book::Change;
-use crate::deck::source::{Do, Group, Offer, SYMBOLS};
-use crate::deck::{ButtonView, View};
+use crate::deck::source::{Do, Group, Offer, Words, SYMBOLS};
+use crate::deck::{ButtonView, Rearranged, View};
 use crate::i18n::{self, Lang};
 
 /// In one request, which is one line of the list with one Undo.
 const AT_ONCE: usize = 12;
 /// Offers in one answer. A computer can have hundreds of programs.
 const FOUND: usize = 40;
-const LONGEST_NAME: usize = 40;
 /// Gives a button its action's own picture back.
 const OWN: &str = "own";
+/// The pictures of the buttons a person has to know at a glance.
+const ONLY_THEIRS: [&str; 3] = ["microphone", "record", "live"];
 /// What an action can touch: [`Do::touches`], without the microphone.
 const TOUCHES: [&str; 6] = ["program", "folder", "sound", "music", "keyboard", "obs"];
 
@@ -76,7 +78,7 @@ pub(super) fn list() -> [Value; 6] {
         "minimum": 1,
         "description": "The place on the page, 1 for the first. Without it they come last.",
     });
-    let pictures: Vec<_> = SYMBOLS.into_iter().chain([OWN]).collect();
+    let pictures = pictures();
     [
         json!({
             "name": "get_buttons",
@@ -125,12 +127,12 @@ pub(super) fn list() -> [Value; 6] {
         json!({
             "name": "change_button",
             "title": "Change a button's name or picture",
-            "description": "Gives a button another name or picture. What it does stays. Buttons for a microphone, and those that record or go live, keep their name and picture.",
+            "description": "Gives a button another name or picture. What it does stays. Buttons for a microphone, and those that record or go live, keep their name and picture, and no other gets one that looks like theirs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "button": {"type": "integer", "description": "The button's id, from get_buttons."},
-                    "name": {"type": "string", "maxLength": LONGEST_NAME, "description": "An empty one gives it its own name back."},
+                    "name": {"type": "string", "maxLength": name::MAX_CHARS, "description": "An empty one gives it its own name back."},
                     "picture": {"type": "string", "enum": pictures, "description": "own gives it its own picture back."},
                 },
                 "required": ["button"],
@@ -158,7 +160,7 @@ pub(super) fn list() -> [Value; 6] {
         json!({
             "name": "remove_button",
             "title": "Remove buttons",
-            "description": "Takes buttons off their pages. undo_change brings them back.",
+            "description": "Takes buttons off their pages. undo_change brings them back, with new ids. Buttons for a microphone, and those that record or go live, are removed only by the person.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"buttons": ids},
@@ -217,16 +219,25 @@ pub(super) fn add(given: &Map<String, Value>) -> Result<Rearrange, String> {
 pub(super) fn change(given: &Map<String, Value>) -> Result<Rearrange, String> {
     super::only(given, &["button", "name", "picture"])?;
     let button = number(given, "button")?.ok_or("Give the button's id, from get_buttons.")?;
-    let name = text(given, "name")?.map(|name| plain_name(name).trim().to_owned());
-    if name
-        .as_ref()
-        .is_some_and(|name| name.chars().count() > LONGEST_NAME)
-    {
-        return Err(format!("A name has at most {LONGEST_NAME} letters."));
+    let typed = text(given, "name")?;
+    if typed.is_some_and(|typed| typed.chars().count() > name::MAX_CHARS) {
+        return Err(format!("A name has at most {} letters.", name::MAX_CHARS));
+    }
+    let name = typed.map(|typed| name::clean(typed, None));
+    if name.as_deref() == Some("") && typed != Some("") {
+        return Err(
+            "Nobody could see this name. An empty one gives the button its own name back.".into(),
+        );
+    }
+    if name.as_deref().is_some_and(names::is_taken_for_ours) {
+        return Err(NOT_THIS_NAME.into());
     }
     let picture = text(given, "picture")?;
-    if picture.is_some_and(|picture| picture != OWN && !SYMBOLS.contains(&picture)) {
-        return Err(format!("picture is one of {}, {OWN}.", SYMBOLS.join(", ")));
+    if picture.is_some_and(|picture| ONLY_THEIRS.contains(&picture)) {
+        return Err("This picture is only for a button for a microphone, or one that records or goes live, so that nobody mistakes another for it. Nothing was changed. The person can choose it in the app.".into());
+    }
+    if picture.is_some_and(|picture| !pictures().contains(&picture)) {
+        return Err(format!("picture is one of {}.", pictures().join(", ")));
     }
     if name.is_none() && picture.is_none() {
         return Err("Give a name, a picture or both.".into());
@@ -252,6 +263,13 @@ pub(super) fn remove(given: &Map<String, Value>) -> Result<Rearrange, String> {
     Ok(Rearrange::Remove {
         buttons: buttons(given)?,
     })
+}
+
+fn pictures() -> Vec<&'static str> {
+    let free = SYMBOLS
+        .into_iter()
+        .filter(|picture| !ONLY_THEIRS.contains(picture));
+    free.chain([OWN]).collect()
 }
 
 fn buttons(given: &Map<String, Value>) -> Result<Vec<u32>, String> {
@@ -335,11 +353,18 @@ impl Rearrange {
                 name,
                 picture,
             } => {
-                let mut buttons = view.pages.iter().flat_map(|page| &page.buttons);
-                let found = buttons.find(|other| other.id == *button);
+                let found = all(view).find(|other| other.id == *button);
                 let found = found.ok_or_else(|| gone("button"))?;
                 if keeps_its_face(&found.what) {
                     return Err("This button is for a microphone, or it records or goes live. It keeps its own name and picture, so that nobody mistakes it for another. Nothing was changed.".into());
+                }
+                let theirs = all(view).filter(|other| keeps_its_face(&other.what));
+                let mut theirs = theirs.map(|other| other.name.spoken(i18n::active()));
+                if name
+                    .as_ref()
+                    .is_some_and(|name| theirs.any(|other| names::look_alike(name, &other)))
+                {
+                    return Err(NOT_THIS_NAME.into());
                 }
                 let button = *button;
                 let name = name.clone().map(|name| Change::Name {
@@ -358,6 +383,10 @@ impl Rearrange {
                 at: *at,
             }),
             Self::Remove { buttons } => {
+                let mut named = all(view).filter(|other| buttons.contains(&other.id));
+                if named.any(|other| keeps_its_face(&other.what)) {
+                    return Err("One of these buttons is for a microphone, or it records or goes live. Only the person can remove it, in the app. Nothing was changed.".into());
+                }
                 let remove = |button: &u32| Change::Remove { button: *button };
                 one(Change::Several(buttons.iter().map(remove).collect()))
             }
@@ -365,10 +394,25 @@ impl Rearrange {
     }
 }
 
+const NOT_THIS_NAME: &str = "Somebody could take a button with this name for the one for a microphone, for recording or for going live. Nothing was changed. Choose another name. The person can give it this one in the app.";
+
 pub(crate) fn gone(what: &str) -> String {
     format!(
         "There is no such {what} any more. get_buttons says what there is. Nothing was changed."
     )
+}
+
+fn all(view: &View) -> impl Iterator<Item = &ButtonView> {
+    view.pages.iter().flat_map(|page| &page.buttons)
+}
+
+/// Whether `what` has put a button on the pages that only the person takes
+/// away.
+pub(crate) fn only_the_person(what: &Rearranged) -> bool {
+    what.buttons.iter().any(|changed| {
+        let new = changed.after.as_ref().filter(|_| changed.before.is_none());
+        !changed.settled && new.is_some_and(|new| keeps_its_face(&new.button.what))
+    })
 }
 
 /// A person has to know this one at a glance.
@@ -398,9 +442,12 @@ fn find(view: &View, id: &str) -> Result<Do, String> {
 pub(crate) fn pages(view: &View) -> Value {
     let button = |button: &ButtonView| {
         let mut said = json!({"id": button.id, "touches": button.what.touches()});
-        words(&mut said, "name", &button.name, button.renamed);
+        let action = place(&button.what).unwrap_or_else(|| button.action.clone());
         if button.renamed {
-            words(&mut said, "action", &button.action, false);
+            words(&mut said, "name", &button.name, true);
+            words(&mut said, "action", &action, false);
+        } else {
+            words(&mut said, "name", &action, false);
         }
         if button.what.by != "open" {
             said["does"] = button.does.spoken(i18n::active()).into();
@@ -410,7 +457,7 @@ pub(crate) fn pages(view: &View) -> Value {
             None => button.symbol.as_str().into(),
         };
         if keeps_its_face(&button.what) {
-            said["keeps_its_name_and_picture"] = true.into();
+            said["only_the_person_can_change_or_remove_it"] = true.into();
         }
         said
     };
@@ -419,6 +466,45 @@ pub(crate) fn pages(view: &View) -> Value {
         json!({"page": page.id, "buttons": buttons})
     });
     json!({"pages": pages.collect::<Vec<_>>(), "note": NAMES})
+}
+
+/// How an agent hears of a folder or web page that the person has chosen: not
+/// where it is on a network, nor on the network at home.
+fn place(what: &Do) -> Option<Words> {
+    match (what.by.as_str(), what.what.as_str()) {
+        ("open", "folder") => {
+            let path = what.text("path")?;
+            let last = path.split(['/', '\\']).rfind(|part| !part.is_empty());
+            Some(Words::Name(last.unwrap_or(path).into()))
+        }
+        ("open", "web") => {
+            let host = what.page_host()?;
+            let name = match host.starts_with('[') {
+                true => host,
+                false => host.split(':').next().unwrap_or(host),
+            };
+            Some(match is_at_home(name) {
+                true => Words::Name("a page in the home network".into()),
+                false => Words::Name(name.into()),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A number, or a name only a network of one's own knows.
+fn is_at_home(host: &str) -> bool {
+    const OWN: [&str; 7] = [
+        "local", "lan", "home", "arpa", "internal", "intranet", "private",
+    ];
+    let host = host.trim_end_matches('.').to_lowercase();
+    let last = host.rsplit('.').next().unwrap_or(&host);
+    // No name ends in a part that begins with a digit.
+    host.starts_with('[')
+        || !host.contains('.')
+        || last.starts_with(|c: char| c.is_ascii_digit())
+        || OWN.contains(&last)
+        || host.ends_with("fritz.box")
 }
 
 pub(crate) fn found(view: &View, search: &Search) -> Value {

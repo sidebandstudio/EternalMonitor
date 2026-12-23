@@ -9,7 +9,9 @@
 
 pub(crate) mod buttons;
 pub(crate) mod device;
+mod names;
 
+use eternal_wire::name;
 use eternal_wire::v2::control::{
     ScreenState, Wish, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET,
     SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW,
@@ -26,7 +28,7 @@ use buttons::{Rearrange, Search};
 /// [`NEVER`], where a text is put together.
 macro_rules! agent_never {
     () => {
-        "No agent can press a button, pair or forget a device, see the code for it, use keys or passwords, a camera or a microphone, open private connections, install updates, use Fix it or administrator rights, or close EternalMonitor: ask the person to do that in the app."
+        "No agent can press a button, pair or forget a device, see the code for it, remove or rename the buttons for a microphone, recording or going live, use keys or passwords, a camera or a microphone, open private connections, install updates, use Fix it or administrator rights, or close EternalMonitor: ask the person to do that in the app."
     };
 }
 pub(super) use agent_never;
@@ -234,7 +236,7 @@ pub fn list() -> Value {
         {
             "name": "undo_change",
             "title": "Undo the last change",
-            "description": "Takes back the last change this agent made that can be taken back now. If somebody has chosen something else since, that stays and the answer says so. Call it again for the change before.",
+            "description": "Takes back the last change this agent made that can be taken back now. If somebody has chosen something else since, that stays and the answer says so. Call it again for the change before. A button it added for recording or going live is removed only by the person.",
             "inputSchema": nothing(),
             "annotations": changes(false),
         },
@@ -350,6 +352,16 @@ pub(crate) enum Outcome {
     NotBegun,
     /// The person took back the permission.
     Stopped,
+}
+
+impl Outcome {
+    /// Something may have moved. The others left everything as it was.
+    pub fn counts(self) -> bool {
+        matches!(
+            self,
+            Self::Done | Self::SetNotShowing | Self::DidNotHappen | Self::StillChanging
+        )
+    }
 }
 
 pub(crate) fn result(step: &Step, outcome: Outcome) -> Value {
@@ -472,29 +484,10 @@ pub(crate) fn screen(state: &ScreenState, waits: &[(u8, u8)]) -> Value {
     screen
 }
 
-/// A name someone else chose, for an agent: short, on one line, and nothing
-/// that isn't seen.
-pub(crate) fn plain_name(name: &str) -> String {
-    use unicode_general_category::{get_general_category, GeneralCategory as Kind};
-    let seen = |c: &char| {
-        !matches!(
-            get_general_category(*c),
-            Kind::Control
-                | Kind::Format
-                | Kind::LineSeparator
-                | Kind::ParagraphSeparator
-                | Kind::PrivateUse
-                | Kind::Surrogate
-                | Kind::Unassigned
-        )
-    };
-    name.chars().filter(seen).take(60).collect()
-}
-
 /// Puts `words` into `said` as `key`. What isn't the app's own text is marked
 /// as that.
 fn words(said: &mut Value, key: &str, words: &Words, given: bool) {
-    let text = plain_name(&words.spoken(i18n::active()));
+    let text = name::of_program(&words.spoken(i18n::active()));
     let own = !given && !matches!(words, Words::Name(_));
     let key = match own {
         true => key.to_owned(),

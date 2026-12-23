@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use eternal_wire::name;
 use eternal_wire::v2::control::{
     ScreenState, Wish, DEVICE_NAME, FEATURE_SCREEN_CONTROLS, FIT_FILL, FIT_WHOLE_PICTURE,
     MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
@@ -24,9 +25,9 @@ use super::{
 };
 use crate::agents::tools::buttons::{self, Rearrange};
 use crate::agents::tools::{self, device, Ask, Outcome, Step};
-use crate::agents::{can_undo, Agent, Answer, Call, Made, What, ANSWERED_WITHIN};
+use crate::agents::{is_known, later, Agent, Answer, Call, Made, What, ANSWERED_WITHIN};
 use crate::deck::book::Refused;
-use crate::i18n::Lang;
+use crate::i18n::{tr, Lang};
 use crate::picture::Picture;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
@@ -43,6 +44,7 @@ const NO_BUTTONS: &str =
 /// out: a program can be stuck.
 const SOURCES_LOOK: Duration = Duration::from_secs(5);
 const NOTHING_TO_UNDO: &str = "There is no change of this agent that can be undone now.";
+const ONLY_THE_PERSON: &str = "The last change of this agent added a button for a microphone, or one that records or goes live. Only the person can remove it: in EternalMonitor, Settings, Use with your AI agent, with Undo beside this change. Nothing was undone.";
 
 /// Requests that change something, one at a time.
 #[derive(Default)]
@@ -50,8 +52,8 @@ pub(super) struct AgentAsks {
     waiting: VecDeque<Job>,
     /// Questions about the buttons, until the deck knows.
     buttons: Vec<Call>,
-    /// Changes an agent was refused to undo, because the person chose
-    /// something else: the next time it gets the one before.
+    /// Changes an agent was refused to undo, because somebody chose something
+    /// else: the next time it gets the one before.
     refused: Vec<u64>,
 }
 
@@ -68,6 +70,10 @@ struct Job {
     results: Vec<(Step, Outcome)>,
     /// Buttons are back where they were.
     buttons: bool,
+    /// Why nothing of it was done, for the agent.
+    refused: Option<String>,
+    /// When it was counted as a change of the agent.
+    counted: Option<Instant>,
 }
 
 enum Does {
@@ -81,6 +87,8 @@ enum Does {
 /// The change on its way.
 struct Going {
     step: Step,
+    /// What the list has of it, or would have if it is an Undo.
+    what: What,
     /// It is new: the setting was another before.
     new: bool,
     /// How the device had it.
@@ -102,14 +110,15 @@ enum Begun {
 }
 
 /// What the page has beside a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Undo {
     Offered,
     /// It is being undone, or waits for its turn.
     Waits,
     Undone,
     Overruled,
-    NotNow,
+    /// With the reason in a few words.
+    NotNow(String),
 }
 
 fn wish(kind: u8, value: u8) -> Wish {
@@ -182,10 +191,12 @@ impl AnalyzerApp {
         let (does, device, steps) = match begun {
             Ok(begun) => begun,
             Err(answer) => {
+                self.control.shared.agents.came(call.agent, call.asked, 0);
                 let _ = call.reply.send(answer);
                 return;
             }
         };
+        let counted = matches!(does, Does::Change).then_some(call.asked);
         self.agents.waiting.push_back(Job {
             agent: Some((call.agent, call.reply)),
             device,
@@ -195,6 +206,8 @@ impl AnalyzerApp {
             going: None,
             results: Vec::new(),
             buttons: false,
+            refused: None,
+            counted,
         });
     }
 
@@ -227,15 +240,17 @@ impl AnalyzerApp {
             going: None,
             results: Vec::new(),
             buttons: false,
+            refused: None,
+            counted: None,
         });
     }
 
-    /// What can be done about each of the newest `count` of `changes`, and
-    /// whether it is saved but not showing.
+    /// What can be done about each of `some` of the `changes`, and whether it
+    /// is saved but not showing.
     pub(super) fn agents_undos(
         &mut self,
         changes: &[Made],
-        count: usize,
+        some: &[Made],
         client: &ClientSnapshot,
     ) -> Vec<(Undo, bool)> {
         let screen = self.agents_screen(client);
@@ -244,8 +259,10 @@ impl AnalyzerApp {
             _ if made.undone => Undo::Undone,
             _ if self.agents.undoes(made.id) => Undo::Waits,
             _ if made.overruled => Undo::Overruled,
-            _ if self.undo_is_possible(changes, made, screen.as_ref(), client) => Undo::Offered,
-            _ => Undo::NotNow,
+            _ => match self.undo_is_possible(changes, made, screen.as_ref(), client) {
+                Ok(()) => Undo::Offered,
+                Err(why) => Undo::NotNow(why),
+            },
         };
         let hidden = |made: &Made| {
             let What::Screen {
@@ -261,8 +278,7 @@ impl AnalyzerApp {
             standing.iter().any(|standing| standing.id == made.id)
                 && state.is_some_and(|(_, state)| tools::value_of(state, kind) != after)
         };
-        let newest = changes.iter().take(count);
-        newest.map(|made| (undo(made), hidden(made))).collect()
+        some.iter().map(|made| (undo(made), hidden(made))).collect()
     }
 
     /// The connected device and how its screen is.
@@ -271,33 +287,48 @@ impl AnalyzerApp {
         Some((info.device_id, self.agent_sees(info)))
     }
 
-    /// Whether taking back `made` would do something now.
+    /// Whether taking back `made` would do something now. If not, why, in a few
+    /// words for the page.
     fn undo_is_possible(
         &self,
         changes: &[Made],
         made: &Made,
         screen: Option<&(u64, ScreenState)>,
         client: &ClientSnapshot,
-    ) -> bool {
-        can_undo(changes, made.id)
-            && match &made.what {
-                What::Screen {
-                    device,
-                    kind,
-                    before,
-                    ..
-                } => screen.is_some_and(|(here, state)| {
-                    here == device && tools::possible(state, wish(*kind, *before))
-                }),
-                What::Device {
-                    device, setting, ..
-                } => {
-                    let here = client.info.as_ref().map(|info| info.device_id);
-                    here == Some(*device) && self.device_says(*setting, client).is_some()
-                }
-                What::Picture { .. } => true,
-                What::Buttons(what) => self.control.shared.deck.can_take_back(what) == Some(Ok(())),
+    ) -> Result<(), String> {
+        let not_now = || Err(tr("Not possible now").to_owned());
+        if made.undone || made.overruled || !is_known(made) {
+            return not_now();
+        }
+        if later(changes, made).is_some() {
+            return Err(tr("Undo the later change first").to_owned());
+        }
+        let here = client.info.as_ref().map(|info| info.device_id);
+        let possible = match &made.what {
+            What::Screen { device, .. } | What::Device { device, .. } if here != Some(*device) => {
+                let away = self.platform.says(
+                    tr("Your iPad isn't connected"),
+                    tr("Your device isn't connected"),
+                );
+                return Err(away.to_owned());
             }
+            What::Screen { kind, before, .. } => {
+                screen.is_some_and(|(_, state)| tools::possible(state, wish(*kind, *before)))
+            }
+            What::Device { setting, .. } => self.device_says(*setting, client).is_some(),
+            What::Picture { .. } => true,
+            What::Buttons(what) => {
+                return match self.control.shared.deck.can_take_back(what) {
+                    Some(Ok(_)) => Ok(()),
+                    Some(Err(why)) => Err(why.says().shown()),
+                    None => Err(tr("One moment").to_owned()),
+                }
+            }
+        };
+        match possible {
+            true => Ok(()),
+            false => not_now(),
+        }
     }
 
     /// The person's later choice, here or on the device, takes the changes it
@@ -305,6 +336,16 @@ impl AnalyzerApp {
     fn settle_agents_changes(&mut self, client: &ClientSnapshot) {
         let shared = self.control.shared.clone();
         for made in shared.agents.standing() {
+            // What this app itself is changing, an Undo say, is nobody else's
+            // choice.
+            let mut going = self
+                .agents
+                .waiting
+                .iter()
+                .filter_map(|job| job.going.as_ref());
+            if going.any(|going| going.what.meets(&made.what)) {
+                continue;
+            }
             let info = client.info.as_ref();
             let other = match &made.what {
                 What::Screen {
@@ -336,7 +377,57 @@ impl AnalyzerApp {
         }
         let touched = shared.deck.take_touched();
         let agents = &shared.agents;
-        agents.settle_buttons(&touched, |what| shared.deck.stands(what) != Some(false));
+        agents.settle_buttons(&touched, |changed| {
+            shared.deck.is_as_left(changed) != Some(false)
+        });
+    }
+
+    /// The last change of `agent` that can be undone now. If somebody else has
+    /// to undo something first, the error says that to the agent, and which
+    /// change to leave out the next time.
+    fn last_of<'a>(
+        &self,
+        agent: Agent,
+        changes: &'a [Made],
+        screen: Option<&(u64, ScreenState)>,
+        client: &ClientSnapshot,
+    ) -> Result<Option<&'a Made>, (Option<u64>, String)> {
+        let possible = |made: &Made| self.undo_is_possible(changes, made, screen, client).is_ok();
+        let own = changes.iter().filter(|made| {
+            let left_out = self.agents.refused.contains(&made.id);
+            made.agent == agent && !made.undone && (!left_out || possible(made))
+        });
+        let here = |made: &&Made| match made.what {
+            What::Screen { device, .. } | What::Device { device, .. } => {
+                screen.is_some_and(|(here, _)| *here == device)
+            }
+            What::Picture { .. } | What::Buttons(_) => true,
+        };
+        for made in own.clone().filter(here) {
+            let again = "Nothing was undone. Call undo_change again for the change before.";
+            if made.overruled {
+                return Err((Some(made.id), format!(
+                    "Somebody has chosen something else for {} since this agent changed it, so that stays. {again}",
+                    name_of(&made.what)
+                )));
+            }
+            if matches!(&made.what, What::Buttons(what) if buttons::only_the_person(what)) {
+                return Err((None, ONLY_THE_PERSON.into()));
+            }
+            if possible(made) {
+                return Ok(Some(made));
+            }
+            if later(changes, made).is_some_and(|later| later.agent != agent) {
+                return Err((Some(made.id), format!(
+                    "Another agent has changed {} since, and that has to be undone first: by that agent, or by the person in the app. {again}",
+                    name_of(&made.what)
+                )));
+            }
+        }
+        if screen.is_none() && own.clone().any(|made| !made.overruled) {
+            return Err((None, NO_DEVICE.into()));
+        }
+        Ok(None)
     }
 
     /// Chooses what to do about `job`'s undo. The error is for the agent.
@@ -344,41 +435,38 @@ impl AnalyzerApp {
         let shared = self.control.shared.clone();
         let changes = shared.agents.changes();
         let screen = self.agents_screen(client);
-        let possible = |made: &Made| self.undo_is_possible(&changes, made, screen.as_ref(), client);
         let made = match (&job.does, &job.agent) {
             (Does::Undo(id), _) => {
-                let mut changes = changes.iter();
-                changes.find(|made| made.id == *id && possible(made))
+                let made = changes.iter().find(|made| made.id == *id);
+                made.filter(|made| {
+                    self.undo_is_possible(&changes, made, screen.as_ref(), client)
+                        .is_ok()
+                })
             }
             (Does::UndoLast, Some((agent, _))) => {
-                let here = |made: &&Made| match made.what {
-                    What::Screen { device, .. } | What::Device { device, .. } => {
-                        screen.as_ref().is_some_and(|(here, _)| *here == device)
+                match self.last_of(*agent, &changes, screen.as_ref(), client) {
+                    Ok(made) => made,
+                    Err((next, why)) => {
+                        self.agents.refused.extend(next);
+                        return Err(why);
                     }
-                    What::Picture { .. } | What::Buttons(_) => true,
-                };
-                let own = changes.iter().filter(|made| {
-                    made.agent == *agent && !made.undone && !self.agents.refused.contains(&made.id)
-                });
-                let found = own
-                    .clone()
-                    .filter(here)
-                    .find(|made| made.overruled || possible(made));
-                if let Some(made) = found.filter(|made| made.overruled) {
-                    self.agents.refused.push(made.id);
-                    return Err(format!(
-                        "Somebody has chosen something else for {} since this agent changed it, so that stays. Nothing was undone. Call undo_change again for the change before.",
-                        name_of(&made.what)
-                    ));
                 }
-                if found.is_none() && screen.is_none() && own.clone().any(|made| !made.overruled) {
-                    return Err(NO_DEVICE.into());
-                }
-                found
             }
             _ => return Ok(()),
         };
         let made = made.ok_or(NOTHING_TO_UNDO)?;
+        if let Some((agent, _)) = &job.agent {
+            let changes = match &made.what {
+                What::Buttons(what) => {
+                    let count = shared.deck.can_take_back(what);
+                    (count.map_or(0, |count| count.unwrap_or(0)), true)
+                }
+                _ => (1, false),
+            };
+            let now = Instant::now();
+            shared.agents.count(*agent, changes, now)?;
+            job.counted = Some(now);
+        }
         job.does = Does::Undo(made.id);
         match &made.what {
             What::Screen {
@@ -408,8 +496,8 @@ impl AnalyzerApp {
             }
             What::Buttons(what) => {
                 let back = shared.deck.take_back(what);
-                back.map_err(|_| NOTHING_TO_UNDO)?;
-                shared.agents.undone(made.id);
+                let numbers = back.map_err(|_| NOTHING_TO_UNDO)?;
+                shared.agents.undone_buttons(made.id, &numbers);
                 job.buttons = true;
             }
         }
@@ -493,9 +581,10 @@ impl AnalyzerApp {
                         .as_ref()
                         .filter(|_| matches!(job.does, Does::Change));
                     let agents = &self.control.shared.agents;
-                    let listed = agent.map(|(agent, _)| agents.note(*agent, what));
+                    let listed = agent.map(|(agent, _)| agents.note(*agent, what.clone()));
                     job.going = Some(Going {
                         step,
+                        what,
                         new,
                         before,
                         listed,
@@ -649,7 +738,18 @@ impl AnalyzerApp {
                 self.control.shared.agents.undone(*id);
             }
         }
-        let Some((_, reply)) = job.agent else { return };
+        let Some((agent, reply)) = job.agent else {
+            return;
+        };
+        if let Some(counted) = job.counted.filter(|_| !job.buttons) {
+            let done = job.results.iter().filter(|(_, outcome)| outcome.counts());
+            let agents = &self.control.shared.agents;
+            agents.came(agent, counted, done.count());
+        }
+        if let Some(why) = job.refused {
+            let _ = reply.send(Err(why));
+            return;
+        }
         let results = job.results.iter();
         let results: Vec<_> = results
             .map(|(step, how)| tools::result(step, *how))
@@ -678,6 +778,7 @@ impl AnalyzerApp {
         let ready = deck.ready_for_an_agent(call.asked);
         let view = deck.view();
         if view.starting && waited >= ANSWERED_WITHIN {
+            self.control.shared.agents.came(call.agent, call.asked, 0);
             let _ = call.reply.send(Err(NO_BUTTONS.into()));
             return;
         }
@@ -685,7 +786,7 @@ impl AnalyzerApp {
             self.agents.buttons.push(call);
             return;
         }
-        let answer = match &call.ask {
+        let answer: Answer = match &call.ask {
             Ask::Find(search) => Ok(buttons::found(&view, search)),
             Ask::Rearrange(_) if !self.control.shared.agents.may_change(call.agent) => {
                 Err(STOPPED.into())
@@ -693,6 +794,12 @@ impl AnalyzerApp {
             Ask::Rearrange(change) => self.agent_rearranges(call.agent, change),
             _ => Ok(buttons::pages(&view)),
         };
+        if !answer
+            .as_ref()
+            .is_ok_and(|answer| answer["outcome"] == "done")
+        {
+            self.control.shared.agents.came(call.agent, call.asked, 0);
+        }
         let _ = call.reply.send(answer);
     }
 
@@ -743,11 +850,11 @@ impl AnalyzerApp {
     /// The one device there is, if `name` is how it is called.
     fn agent_names(&self, name: Option<&str>) -> Result<u64, String> {
         let known = self.last_ipad.as_ref().ok_or(NEVER_CONNECTED)?;
-        let plain = |name: &str| tools::plain_name(name).trim().to_lowercase();
+        let plain = |given: &str| name::of_program(given).to_lowercase();
         if name.is_some_and(|name| plain(name) != plain(&known.name)) {
             return Err(format!(
                 "EternalMonitor knows no device of that name. The one that was connected last has this name, chosen by a person: {}",
-                json!(tools::plain_name(&known.name))
+                json!(name::of_program(&known.name))
             ));
         }
         Ok(known.id)
@@ -791,7 +898,7 @@ impl AnalyzerApp {
         let Some(known) = &self.last_ipad else {
             return answer;
         };
-        answer["name_chosen_by_a_person"] = tools::plain_name(&known.name).into();
+        answer["name_chosen_by_a_person"] = name::of_program(&known.name).into();
         let windows = self.platform == Platform::Windows;
         let session = client.session_id.filter(|_| client.info.is_some());
         let said = session.and_then(|session| self.control.shared.device_settings.said(session));
@@ -884,7 +991,7 @@ impl AnalyzerApp {
         if let Some(info) = &client.info {
             let state = self.agent_sees(info);
             status["device"] = json!({
-                "name_chosen_by_a_person": tools::plain_name(&info.device_name),
+                "name_chosen_by_a_person": name::of_program(&info.device_name),
                 "connected_by": if client.on_usb() { "cable" } else { "wifi" },
             });
             let waits: Vec<_> = tools::kinds()
@@ -982,9 +1089,7 @@ impl Job {
     /// Nothing of it was done. It is over.
     fn refuse(&mut self, why: &str) -> bool {
         self.steps.clear();
-        if let Some((_, reply)) = self.agent.take() {
-            let _ = reply.send(Err(why.into()));
-        }
+        self.refused = Some(why.into());
         true
     }
 

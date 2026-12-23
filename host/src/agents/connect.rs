@@ -4,6 +4,7 @@
 //! keeps its settings itself, so its own command changes them. Where each
 //! looks, and what it reads there, is in docs/ai-agents.md.
 
+use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
+use super::file::{self, New};
 use super::{bridge, Agent};
 
 mod codex;
@@ -20,8 +22,12 @@ mod entry;
 /// This program's name in an agent's settings.
 const NAME: &str = "eternalmonitor";
 /// Added to the name of an agent's file: how that was before this program's
-/// entry came into it.
-const BEFORE: &str = ".before-eternalmonitor";
+/// entry came into it, the first time and the last time.
+const BEFORE: [&str; 2] = [".before-eternalmonitor", ".before-eternalmonitor-2"];
+/// How often a change begins again when the agent writes its file meanwhile.
+const ROUNDS: usize = 10;
+/// Another program has written its file by then.
+const HALF_WRITTEN: Duration = Duration::from_millis(100);
 const COMMAND_TAKES: Duration = Duration::from_secs(20);
 
 /// Where this user's programs keep their settings.
@@ -42,10 +48,15 @@ pub struct Folders {
 
 impl Folders {
     pub fn of_this_user() -> Option<Self> {
-        let folder = |name| std::env::var_os(name).map(PathBuf::from);
+        Self::from(|name| std::env::var_os(name))
+    }
+
+    /// `var` has the environment.
+    fn from(var: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
+        let folder = |name| var(name).map(PathBuf::from);
         let moved = |name| folder(name).filter(|folder| folder.is_absolute());
         let home = folder(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = var("PATH").unwrap_or_default();
         Some(Self {
             settings: if cfg!(windows) {
                 folder("APPDATA")?
@@ -232,6 +243,12 @@ pub enum Failed {
     /// Its file isn't as expected, and stays as it is. The reason is for the
     /// log.
     Unreadable(String),
+    /// Its file is a link to a place that isn't there now.
+    Unreachable,
+    /// Another program holds its file, or writes it again and again.
+    Busy,
+    /// There is no room for a copy of its file, say. Nothing was changed.
+    NoCopy(String),
     /// The reason is for the log.
     Other(String),
 }
@@ -251,7 +268,7 @@ pub fn add(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), Faile
             Ok(run(&claude, &folders.home, &helper.command())?)
         }
         Agent::Other => Ok(()),
-        _ => change_files(agent, folders, Some(helper)),
+        _ => add_to_files(agent, folders, helper),
     }
 }
 
@@ -263,7 +280,49 @@ pub fn remove(agent: Agent, folders: &Folders) -> Result<(), Failed> {
         }
         // Nobody knows where its settings are.
         Agent::Other => Ok(()),
-        _ => change_files(agent, folders, None),
+        _ => {
+            let files = files(agent, folders)?.into_iter();
+            // Whatever comes of one: an entry that stays is worth nothing.
+            let gone: Vec<_> = files
+                .map(|file| {
+                    let file = Settings::at(agent, file, &folders.home)?;
+                    file.change(|text| changed(agent, text, None))?;
+                    file.tidy();
+                    Ok(())
+                })
+                .collect();
+            gone.into_iter().collect()
+        }
+    }
+}
+
+/// All of the agent's files have the entry then, or none.
+fn add_to_files(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), Failed> {
+    let mut done = Vec::new();
+    let added = files(agent, folders)?.into_iter().try_for_each(|file| {
+        let file = Settings::at(agent, file, &folders.home)?;
+        match file.change(|text| changed(agent, text, Some(helper))) {
+            Ok(was) => done.extend(was.map(|was| (file, was))),
+            Err(why) => {
+                file.tidy();
+                return Err(why);
+            }
+        }
+        Ok(())
+    });
+    if added.is_err() {
+        for (file, was) in done {
+            file.back_to(&was);
+        }
+    }
+    added
+}
+
+fn files(agent: Agent, folders: &Folders) -> Result<Vec<PathBuf>, Failed> {
+    let found = folders.files(agent);
+    match found.is_empty() {
+        true => Err("no settings folder of this agent".into()),
+        false => Ok(found),
     }
 }
 
@@ -276,38 +335,52 @@ pub(super) fn mend(
     (program, place): (&Path, &str),
     ours: impl Fn(&str) -> bool,
 ) {
-    for file in folders.files(agent) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let entry = match agent {
-            Agent::Codex => codex::of(&text),
-            _ => entry::of(&text, comments(agent)),
-        };
-        let Some(entry) = entry else { continue };
+    let mended = |text: &str| {
+        let entry = entry_of(agent, text).unwrap_or_default();
         let (Some(command), Some(key)) = (
             entry["command"].as_str(),
             entry["env"][bridge::KEY].as_str(),
         ) else {
-            continue;
+            return Ok(None);
         };
         if Path::new(command) == program || Path::new(command).exists() || !ours(key) {
-            continue;
+            return Ok(None);
         }
         let helper = Helper {
             program: program.into(),
             place: place.into(),
             key: key.into(),
         };
-        match change_file(agent, &file, Some(&helper)) {
-            Ok(()) => info!(agent = agent.name(), "The AI agent has the new place"),
+        changed(agent, text, Some(&helper))
+    };
+    for file in folders.files(agent) {
+        let file = Settings::at(agent, file, &folders.home);
+        match file.and_then(|file| file.change(mended)) {
+            Ok(None) => {}
+            Ok(Some(_)) => info!(agent = agent.name(), "The AI agent has the new place"),
             Err(error) => warn!(
                 agent = agent.name(),
                 ?error,
-                "The AI agent has the old place"
+                "The AI agent can have the old place"
             ),
         }
     }
+}
+
+/// Whether the entry with the key of `ours` is gone from the agent's settings,
+/// though it was there. False where this program can't tell.
+pub(super) fn is_gone(agent: Agent, folders: &Folders, ours: impl Fn(&str) -> bool) -> bool {
+    let without = |file: &PathBuf| match file::look(file) {
+        Ok(None) => !file.is_symlink(),
+        Ok(Some(text)) => std::str::from_utf8(&text).is_ok_and(|text| {
+            let entry = entry_of(agent, text).unwrap_or_default();
+            changed(agent, text, None).is_ok()
+                && !entry["env"][bridge::KEY].as_str().is_some_and(&ours)
+        }),
+        Err(_) => false,
+    };
+    let files = folders.files(agent);
+    !files.is_empty() && files.iter().all(without)
 }
 
 fn removal() -> Vec<String> {
@@ -322,55 +395,193 @@ fn comments(agent: Agent) -> bool {
     agent == Agent::GeminiCli
 }
 
-fn change_files(agent: Agent, folders: &Folders, helper: Option<&Helper>) -> Result<(), Failed> {
-    let found = folders.files(agent);
-    if found.is_empty() {
-        return Err("no settings folder of this agent".into());
-    }
-    for file in found {
-        change_file(agent, &file, helper)?;
-    }
-    Ok(())
-}
-
-fn change_file(agent: Agent, path: &Path, helper: Option<&Helper>) -> Result<(), Failed> {
-    // A link stays one.
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let before = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-        Err(error) if error.kind() == ErrorKind::InvalidData => {
-            return Err(Failed::Unreadable(error.to_string()))
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let after = match agent {
-        Agent::Codex => codex::changed(&before, helper),
+/// The settings `text` with the entry of `helper`, or without one. `None` when
+/// nothing changes.
+fn changed(agent: Agent, text: &str, helper: Option<&Helper>) -> Result<Option<String>, String> {
+    match agent {
+        Agent::Codex => codex::changed(text, helper),
         _ => {
             let entry = helper.map(|helper| helper.entry(agent));
-            entry::changed(&before, entry.as_ref(), comments(agent))
-        }
-    };
-    let Some(after) = after.map_err(Failed::Unreadable)? else {
-        return Ok(());
-    };
-    // Replacing a file works also where writing to it doesn't.
-    match std::fs::OpenOptions::new().append(true).open(&path) {
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(Failed::ReadOnly),
-        _ => super::replace_file(&path, after.as_bytes())?,
-    }
-    let had_ours = match agent {
-        Agent::Codex => codex::of(&before).is_some(),
-        _ => entry::of(&before, comments(agent)).is_some(),
-    };
-    if helper.is_some() && !had_ours && !before.is_empty() {
-        let mut copy = path.into_os_string();
-        copy.push(BEFORE);
-        if let Err(error) = super::replace_file(Path::new(&copy), before.as_bytes()) {
-            warn!(agent = agent.name(), %error, "No copy of the AI agent's old settings");
+            entry::changed(text, entry.as_ref(), comments(agent))
         }
     }
-    Ok(())
+}
+
+/// This program's entry in the settings `text`.
+fn entry_of(agent: Agent, text: &str) -> Option<Value> {
+    match agent {
+        Agent::Codex => codex::of(text),
+        _ => entry::of(text, comments(agent)),
+    }
+}
+
+/// One settings file of an agent, which writes it whenever it likes.
+struct Settings {
+    agent: Agent,
+    /// Behind any links, which stay links.
+    file: PathBuf,
+    /// Where it is kept as it was: the first is never written over.
+    copies: [PathBuf; 2],
+}
+
+/// What a change has made of a file.
+struct Was {
+    before: Option<Vec<u8>>,
+    after: Vec<u8>,
+}
+
+impl Settings {
+    fn at(agent: Agent, path: PathBuf, home: &Path) -> Result<Self, Failed> {
+        let file = match std::fs::canonicalize(&path) {
+            Ok(file) => file,
+            Err(_) if path.is_symlink() => return Err(Failed::Unreachable),
+            Err(_) => path.clone(),
+        };
+        let beside = beside_links(&path, home);
+        let copies = BEFORE.map(|added| {
+            let mut copy = beside.clone().into_os_string();
+            copy.push(added);
+            copy.into()
+        });
+        Ok(Self {
+            agent,
+            file,
+            copies,
+        })
+    }
+
+    /// Writes what `make` makes of the text in the file, if it makes
+    /// something. What the agent saves meanwhile is not lost: then it begins
+    /// again with that.
+    fn change(
+        &self,
+        make: impl Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Option<Was>, Failed> {
+        let mut was_there = false;
+        for _ in 0..ROUNDS {
+            let before = file::read(&self.file).map_err(held)?;
+            // Some programs take the old file away before the new one comes.
+            if before.is_none() && was_there {
+                std::thread::sleep(HALF_WRITTEN);
+                continue;
+            }
+            was_there = before.is_some();
+            let text = std::str::from_utf8(before.as_deref().unwrap_or_default());
+            let made = text
+                .map_err(|error| error.to_string())
+                .and_then(|text| make(text).map(|made| (text, made)));
+            let whole = made.as_ref().is_ok_and(|(text, _)| !text.trim().is_empty());
+            if was_there && !whole {
+                // Or they are in the middle of writing it.
+                std::thread::sleep(HALF_WRITTEN);
+                if file::read(&self.file).map_err(held)? != before {
+                    continue;
+                }
+            }
+            let (text, after) = made.map_err(Failed::Unreadable)?;
+            let Some(after) = after.filter(|after| after != text) else {
+                return Ok(None);
+            };
+            // Replacing a file works also where writing to it doesn't.
+            let writes = std::fs::OpenOptions::new().append(true).open(&self.file);
+            if writes.is_err_and(|error| error.kind() == ErrorKind::PermissionDenied) {
+                return Err(Failed::ReadOnly);
+            }
+            let of = |text| entry_of(self.agent, text);
+            if !text.is_empty() && of(text).is_none() && of(&after).is_some() {
+                self.keep(text.as_bytes())
+                    .map_err(|error| Failed::NoCopy(error.to_string()))?;
+            }
+            let after = after.into_bytes();
+            let new = New::beside(&self.file, &after, Some(&self.file))?;
+            let still = || Ok(file::look(&self.file)? == before);
+            if new.takes_the_place_of(&self.file, still).map_err(held)? {
+                return Ok(Some(Was { before, after }));
+            }
+        }
+        Err(Failed::Busy)
+    }
+
+    /// Keeps `text`, how the file is without this program's entry.
+    fn keep(&self, text: &[u8]) -> std::io::Result<()> {
+        if self.copies.iter().any(|copy| has(copy, text)) {
+            return Ok(());
+        }
+        let [first, second] = &self.copies;
+        let free = || first.symlink_metadata().is_err();
+        let copy = if free() { first } else { second };
+        // On a Mac only this user reads it, whoever may read the file.
+        let like = cfg!(windows).then_some(&*self.file);
+        let new = New::beside(copy, text, like)?;
+        match new.takes_the_place_of(copy, || Ok(copy == second || free()))? {
+            true => Ok(()),
+            false => Err(ErrorKind::AlreadyExists.into()),
+        }
+    }
+
+    /// A copy that is what the file is now helps nobody.
+    fn tidy(&self) {
+        let Ok(Some(now)) = file::look(&self.file) else {
+            return;
+        };
+        for copy in self.copies.iter().filter(|copy| has(copy, &now)) {
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    /// Takes a change back. If the agent has written the file since, only this
+    /// program's entry goes.
+    fn back_to(&self, was: &Was) {
+        let still = || Ok(file::look(&self.file)?.as_ref() == Some(&was.after));
+        let back = match &was.before {
+            Some(before) => New::beside(&self.file, before, Some(&self.file))
+                .and_then(|old| old.takes_the_place_of(&self.file, still)),
+            None => still().and_then(|still| match still {
+                true => std::fs::remove_file(&self.file).map(|()| true),
+                false => Ok(false),
+            }),
+        };
+        if !matches!(back, Ok(true)) {
+            if let Err(error) = self.change(|text| changed(self.agent, text, None)) {
+                warn!(
+                    agent = self.agent.name(),
+                    ?error,
+                    "The AI agent's settings keep an entry that is worth nothing"
+                );
+            }
+        }
+        self.tidy();
+    }
+}
+
+fn has(copy: &Path, text: &[u8]) -> bool {
+    !copy.is_symlink() && matches!(file::look(copy), Ok(Some(there)) if there == text)
+}
+
+/// On Windows a file can't be replaced while a program keeps others from it.
+fn held(error: std::io::Error) -> Failed {
+    match cfg!(windows) && error.kind() != ErrorKind::NotFound {
+        true => Failed::Busy,
+        false => error.into(),
+    }
+}
+
+/// `path`, or if a folder of this user it goes through is a link, a name beside
+/// that link: people keep what is behind one in a folder that is shared.
+fn beside_links(path: &Path, home: &Path) -> PathBuf {
+    let folders = path.ancestors().skip(1).enumerate();
+    let own = folders
+        .take_while(|(at, folder)| *at == 0 || folder.starts_with(home) && *folder != home)
+        .map(|(_, folder)| folder);
+    let Some(link) = own.filter(|folder| folder.is_symlink()).last() else {
+        return path.to_owned();
+    };
+    let within = link.parent().and_then(|dir| path.strip_prefix(dir).ok());
+    let names = within
+        .unwrap_or(path)
+        .iter()
+        .map(|name| name.to_string_lossy());
+    link.with_file_name(names.collect::<Vec<_>>().join("-"))
 }
 
 /// Runs `program` without a window, and waits for it.
@@ -480,10 +691,398 @@ mod tests {
     }
 
     fn written(agent: Agent, file: &Path) -> Option<Value> {
-        let text = std::fs::read_to_string(file).unwrap();
-        match agent {
-            Agent::Codex => codex::of(&text),
-            _ => entry::of(&text, comments(agent)),
+        entry_of(agent, &std::fs::read_to_string(file).unwrap())
+    }
+
+    fn copy_of(file: &Path, which: usize) -> PathBuf {
+        let mut copy = file.as_os_str().to_owned();
+        copy.push(BEFORE[which]);
+        copy.into()
+    }
+
+    /// A made-up home with a file of Cursor's in it.
+    fn cursor(name: &str, text: &str) -> (PathBuf, Folders, PathBuf) {
+        let (dir, folders) = folder(name);
+        let file = dir.join(".cursor/mcp.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        (dir, folders, file)
+    }
+
+    fn files_in(folder: &Path) -> Vec<String> {
+        let files = std::fs::read_dir(folder).unwrap().flatten();
+        let mut names: Vec<_> = files
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    const DOCS: &str = "{\"mcpServers\": {\"docs\": {\"env\": {\"KEY\": \"secret\"}}}}";
+
+    /// The agent saves its file while this program reads and writes it.
+    #[test]
+    fn what_the_agent_saves_meanwhile_is_kept() {
+        let (dir, folders, file) = cursor("connect-meanwhile", DOCS);
+        let settings = || Settings::at(Agent::Cursor, file.clone(), &folders.home).unwrap();
+        let saves = std::cell::Cell::new(3u32);
+        let saved = |left: u32| format!("{{\"n\": {left}, \"mcpServers\": {{\"docs\": {{}}}}}}");
+        let made = |entry: Option<Helper>| {
+            let saves = &saves;
+            let file = &file;
+            move |text: &str| {
+                // After it was read, and before the other is in its place.
+                if let Some(left) = saves.get().checked_sub(1) {
+                    saves.set(left);
+                    std::fs::write(file, saved(left)).unwrap();
+                }
+                changed(Agent::Cursor, text, entry.as_ref())
+            }
+        };
+        let added = settings().change(made(Some(helper()))).unwrap();
+        assert!(added.is_some());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(parsed(&text)["n"], 0, "{text}");
+        assert!(parsed(&text)["mcpServers"]["docs"].is_object(), "{text}");
+        assert!(written(Agent::Cursor, &file).is_some());
+
+        // One that never stops keeps its file as it wrote it.
+        std::fs::write(&file, DOCS).unwrap();
+        saves.set(1_000);
+        let added = settings().change(made(Some(helper())));
+        assert!(matches!(added, Err(Failed::Busy)));
+        let left = 1_000 - ROUNDS as u32;
+        assert_eq!(saves.get(), left);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved(left));
+        let names = files_in(file.parent().unwrap());
+        assert!(
+            !names.iter().any(|name| name.ends_with(".tmp")),
+            "{names:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// It takes the old file away before the new one comes, or is in the
+    /// middle of writing it.
+    #[test]
+    fn a_file_that_is_being_written_is_not_taken_for_an_empty_one() {
+        let (dir, folders, file) = cursor("connect-half", DOCS);
+        let settings = Settings::at(Agent::Cursor, file.clone(), &folders.home).unwrap();
+        let first = std::cell::Cell::new(true);
+        for half in [None, Some(""), Some("{\"mcpServers\": {\"do")] {
+            first.set(true);
+            std::fs::write(&file, DOCS).unwrap();
+            std::thread::scope(|scope| {
+                let made = |text: &str| {
+                    if first.replace(false) {
+                        match half {
+                            None => std::fs::remove_file(&file).unwrap(),
+                            Some(half) => std::fs::write(&file, half).unwrap(),
+                        }
+                        let file = &file;
+                        scope.spawn(move || {
+                            std::thread::sleep(HALF_WRITTEN / 2);
+                            std::fs::write(file, DOCS).unwrap();
+                        });
+                    }
+                    changed(Agent::Cursor, text, Some(&helper()))
+                };
+                settings.change(made).unwrap();
+            });
+            let text = std::fs::read_to_string(&file).unwrap();
+            let docs = &parsed(&text)["mcpServers"]["docs"];
+            assert!(docs.is_object(), "{half:?} {text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The agent has its file open, as most programs do it, and saves into it
+    /// while this one waits.
+    #[cfg(windows)]
+    #[test]
+    fn what_an_agent_saves_into_its_open_file_is_kept() {
+        use std::io::Write;
+        use std::os::windows::fs::OpenOptionsExt;
+        const READ_AND_WRITE: u32 = 3;
+        let (dir, folders, file) = cursor("connect-open", DOCS);
+        for _ in 0..10 {
+            std::fs::write(&file, DOCS).unwrap();
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).write(true).share_mode(READ_AND_WRITE);
+            let mut held = open.open(&file).unwrap();
+            std::thread::scope(|scope| {
+                let added = scope.spawn(|| add(Agent::Cursor, &folders, &helper()));
+                // It has tried and waits.
+                while files_in(file.parent().unwrap()).len() < 3 {
+                    std::thread::yield_now();
+                }
+                held.write_all(b"{\"new\": 1, \"mcpServers\": {\"docs\": {\"saved\": \"since\"}}}")
+                    .unwrap();
+                drop(held);
+                assert_eq!(added.join().unwrap(), Ok(()));
+            });
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(parsed(&text)["new"], 1, "{text}");
+            assert!(written(Agent::Cursor, &file).is_some());
+            remove(Agent::Cursor, &folders).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_first_copy_stays_and_a_later_one_has_a_name_of_its_own() {
+        let (dir, folders, file) = cursor("connect-copies", DOCS);
+        let [first, second] = [0, 1].map(|which| copy_of(&file, which));
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        add(Agent::Cursor, &folders, &helper()).unwrap();
+        // Something begins the file anew, twice.
+        for (at, anew) in ["{\"a\": 1}", "{\"b\": 2}"].iter().enumerate() {
+            std::fs::write(&file, anew).unwrap();
+            add(Agent::Cursor, &folders, &helper()).unwrap();
+            assert_eq!(read(&first), DOCS, "{at}");
+            assert_eq!(read(&second), *anew);
+        }
+        // It is again as the second one has it, but for an empty object.
+        remove(Agent::Cursor, &folders).unwrap();
+        assert!(first.exists() && second.exists());
+        // What is again what a copy has needs none.
+        std::fs::write(&file, DOCS).unwrap();
+        add(Agent::Cursor, &folders, &helper()).unwrap();
+        assert_eq!(read(&second), "{\"b\": 2}");
+        remove(Agent::Cursor, &folders).unwrap();
+        assert_eq!(read(&file), DOCS);
+        assert!(!first.exists(), "it is what the file is now");
+        assert!(second.exists(), "it differs");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn without_a_copy_nothing_is_changed() {
+        let (dir, folders, file) = cursor("connect-no-copy", DOCS);
+        // Folders with things in them where both would go.
+        for which in 0..2 {
+            std::fs::create_dir_all(copy_of(&file, which).join("full")).unwrap();
+        }
+        let added = add(Agent::Cursor, &folders, &helper());
+        assert!(matches!(added, Err(Failed::NoCopy(_))), "{added:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), DOCS);
+        assert_eq!(files_in(file.parent().unwrap()).len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nothing of somebody else's is written over, whatever it is called.
+    #[test]
+    fn what_lies_beside_the_file_stays() {
+        let (dir, folders, file) = cursor("connect-beside", DOCS);
+        for name in ["mcp.json.new", "mcp.json.tmp", "mcp.json.bak"] {
+            std::fs::write(file.with_file_name(name), name).unwrap();
+        }
+        add(Agent::Cursor, &folders, &helper()).unwrap();
+        remove(Agent::Cursor, &folders).unwrap();
+        for name in ["mcp.json.new", "mcp.json.tmp", "mcp.json.bak"] {
+            let text = std::fs::read_to_string(file.with_file_name(name));
+            assert_eq!(text.unwrap(), name);
+        }
+        assert_eq!(files_in(file.parent().unwrap()).len(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// People keep these files in a folder that is shared, and link to them.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_lies_beside_the_link_and_not_where_it_leads() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (dir, folders, file) = cursor("connect-links", DOCS);
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let real = shared.join("mcp.json");
+        std::fs::rename(&file, &real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(&real, &file).unwrap();
+        let both = |folder: &Path, copy: &Path| {
+            add(Agent::Cursor, &folders, &helper()).unwrap();
+            assert!(written(Agent::Cursor, &real).is_some());
+            assert_eq!(files_in(&shared), ["mcp.json"]);
+            assert!(folder.is_symlink(), "a link stays one");
+            assert_eq!(std::fs::read_to_string(copy).unwrap(), DOCS);
+            let mode = std::fs::metadata(copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "it holds keys");
+            remove(Agent::Cursor, &folders).unwrap();
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), DOCS);
+            assert!(!copy.exists());
+        };
+        both(&file, &copy_of(&file, 0));
+
+        // The whole folder is a link.
+        std::fs::remove_file(&file).unwrap();
+        let its = dir.join(".cursor");
+        std::fs::remove_dir(&its).unwrap();
+        symlink(&shared, &its).unwrap();
+        both(&its, &dir.join(".cursor-mcp.json.before-eternalmonitor"));
+
+        // To a place that isn't there now.
+        std::fs::remove_file(&its).unwrap();
+        std::fs::create_dir(&its).unwrap();
+        let away = dir.join("away/mcp.json");
+        symlink(&away, &file).unwrap();
+        for changed in [
+            add(Agent::Cursor, &folders, &helper()),
+            remove(Agent::Cursor, &folders),
+        ] {
+            assert_eq!(changed, Err(Failed::Unreachable));
+        }
+        assert_eq!(std::fs::read_link(&file).unwrap(), away);
+        assert_eq!(files_in(&its), ["mcp.json"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What someone has set in this program's entry is theirs.
+    #[test]
+    fn a_new_place_or_key_leaves_what_the_person_set() {
+        let (dir, folders, file) = cursor("connect-own-fields", "{}");
+        let codex = dir.join(".codex/config.toml");
+        std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        std::fs::write(&codex, "a = 1\n").unwrap();
+        let mut gone = helper();
+        gone.program = dir.join("gone");
+        for agent in [Agent::Cursor, Agent::Codex] {
+            add(agent, &folders, &gone).unwrap();
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text.replacen("\"args\"", "\"disabled\": true,\n      \"args\"", 1);
+        let json = text.replacen("\"env\": {", "\"env\": {\"MINE\": \"1\", ", 1);
+        std::fs::write(&file, &json).unwrap();
+        let text = std::fs::read_to_string(&codex).unwrap();
+        let toml = format!("{text}enabled = false # for now\n\n[mcp_servers.eternalmonitor.tools.remove_button]\napproval_mode = \"prompt\"\n");
+        std::fs::write(&codex, &toml).unwrap();
+        let old = Value::from(gone.program.to_string_lossy()).to_string();
+        let new = dir.join("new");
+        let written = Value::from(new.to_string_lossy()).to_string();
+        for agent in [Agent::Cursor, Agent::Codex] {
+            super::mend(agent, &folders, (&new, "cd34"), |_| true);
+        }
+        let renewed = |text: &str| text.replace(&old, &written).replace("ab12", "cd34");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), renewed(&json));
+        let now = std::fs::read_to_string(&codex).unwrap();
+        assert!(now.contains("cd34") && !now.contains("ab12"), "{now}");
+        for theirs in ["enabled = false # for now", "approval_mode = \"prompt\""] {
+            assert!(now.contains(theirs), "{now}");
+        }
+        assert_eq!(now.lines().count(), toml.lines().count());
+
+        // Connected again, with another key.
+        let mut again = helper();
+        again.key = "ee".repeat(32);
+        for (agent, file) in [(Agent::Cursor, &file), (Agent::Codex, &codex)] {
+            add(agent, &folders, &again).unwrap();
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains(&again.key) && !text.contains(&gone.key));
+            assert!(text.contains("disabled") || text.contains("enabled = false"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Claude has two folders, and the second file can't be written.
+    #[test]
+    fn if_one_of_several_files_fails_the_others_are_as_before() {
+        let (dir, folders) = folder("connect-two");
+        let plain = dir.join("Roaming/Claude/claude_desktop_config.json");
+        let store = dir
+            .join("Local/Packages/Claude_x/LocalCache/Roaming/Claude/claude_desktop_config.json");
+        for file in [&plain, &store] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, DOCS).unwrap();
+        }
+        let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+        std::fs::write(&store, "not json").unwrap();
+        for before in [Some(DOCS), None] {
+            if before.is_none() {
+                std::fs::remove_file(&plain).unwrap();
+            }
+            let added = add(Agent::Claude, &folders, &helper());
+            assert!(matches!(added, Err(Failed::Unreadable(_))), "{added:?}");
+            assert_eq!(std::fs::read_to_string(&plain).ok().as_deref(), before);
+            let there = files_in(plain.parent().unwrap()).len();
+            assert_eq!(there, usize::from(before.is_some()));
+        }
+        // On the way out each is for itself.
+        std::fs::write(&store, DOCS).unwrap();
+        std::fs::write(&plain, DOCS).unwrap();
+        add(Agent::Claude, &folders, &helper()).unwrap();
+        std::fs::write(&plain, "not json").unwrap();
+        let gone = remove(Agent::Claude, &folders);
+        assert!(matches!(gone, Err(Failed::Unreadable(_))), "{gone:?}");
+        assert_eq!(read(&store), DOCS);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_entry_that_somebody_took_out_is_noticed() {
+        for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
+            let (dir, folders) = folder(&format!("connect-gone-{at}"));
+            let file = dir.join(file);
+            let gone = |ours: bool| is_gone(agent, &folders, |_| ours);
+            assert!(!gone(true), "no folder: it may be anywhere");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, before).unwrap();
+            assert!(gone(true), "{agent:?}");
+            add(agent, &folders, &helper()).unwrap();
+            assert!(!gone(true) && gone(false), "{agent:?}");
+            std::fs::write(&file, "{ \"a\": ").unwrap();
+            assert!(!gone(true), "nobody can tell");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        let (_, folders) = folder("connect-gone-none");
+        for unknown in [Agent::ClaudeCode, Agent::Other] {
+            assert!(!is_gone(unknown, &folders, |_| true));
+        }
+    }
+
+    /// As each agent itself finds its folder.
+    #[test]
+    fn a_folder_that_was_moved_is_read_from_the_environment() {
+        let (dir, _) = folder("connect-environment");
+        let var = |moved: bool| {
+            let dir = dir.clone();
+            move |name: &str| {
+                let folder = match name {
+                    "HOME" | "USERPROFILE" => dir.clone(),
+                    "APPDATA" => dir.join("Roaming"),
+                    "CODEX_HOME" | "COPILOT_HOME" | "GEMINI_CLI_HOME" if moved => dir.join(name),
+                    // One that isn't a whole path is none.
+                    "CODEX_HOME" | "COPILOT_HOME" => "there".into(),
+                    _ => return None,
+                };
+                Some(folder.into_os_string())
+            }
+        };
+        let usual = Folders::from(var(false)).unwrap();
+        assert_eq!(
+            (usual.codex, usual.copilot, usual.gemini_home),
+            (None, None, None)
+        );
+        let folders = Folders::from(var(true)).unwrap();
+        for (agent, folder) in [
+            (Agent::Codex, "CODEX_HOME"),
+            (Agent::VsCode, "COPILOT_HOME"),
+        ] {
+            assert!(!folders.has(agent));
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            assert_eq!(folders.files(agent)[0].parent().unwrap(), dir.join(folder));
+        }
+        assert_eq!(folders.gemini_home, Some(dir.join("GEMINI_CLI_HOME")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Copilot offers no tool of a server that doesn't name them.
+    #[test]
+    fn each_agent_gets_the_fields_it_wants() {
+        for agent in Agent::ALL {
+            let entry = helper().entry(agent);
+            let tools = (agent == Agent::VsCode).then(|| json!(["*"]));
+            assert_eq!(entry.get("tools"), tools.as_ref(), "{agent:?}");
+            let kind = [Agent::Cursor, Agent::VsCode].contains(&agent);
+            assert_eq!(entry.get("type").is_some(), kind, "{agent:?}");
         }
     }
 
@@ -508,20 +1107,17 @@ mod tests {
                 r"C:\Program Files\EternalMonitor\EternalMonitor-host.exe"
             );
             assert_eq!(entry["env"][bridge::KEY], helper().key);
-            let mut copy = file.clone().into_os_string();
-            copy.push(BEFORE);
-            let copy = PathBuf::from(copy);
+            let copy = copy_of(&file, 0);
             assert_eq!(std::fs::read_to_string(&copy).unwrap(), before);
 
             remove(agent, &folders).unwrap();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
             remove(agent, &folders).unwrap();
-            assert_eq!(std::fs::read_dir(its).unwrap().count(), 2, "and the copy");
+            assert_eq!(std::fs::read_dir(its).unwrap().count(), 1, "no copy");
 
             // It is there and has no file yet. Gemini CLI is known by it.
             if agent != Agent::GeminiCli {
                 std::fs::remove_file(&file).unwrap();
-                std::fs::remove_file(&copy).unwrap();
                 add(agent, &folders, &helper()).unwrap();
                 assert!(written(agent, &file).is_some(), "{agent:?}");
                 assert!(!copy.exists(), "there was nothing to keep");
@@ -669,11 +1265,12 @@ mod tests {
                 .open(&file)
                 .unwrap();
             let added = add(Agent::Claude, &folders, &helper());
-            assert!(matches!(added, Err(Failed::Other(_))), "{added:?}");
+            assert_eq!(added, Err(Failed::Busy));
             drop(held);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         }
-        assert_eq!(std::fs::read_dir(&claude).unwrap().count(), 1);
+        // Nor a copy: it would be what the file still is.
+        assert_eq!(files_in(&claude).len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -719,6 +1316,28 @@ mod tests {
         let before = icacls(&[]);
         add(Agent::Claude, &folders, &helper()).unwrap();
         assert_eq!(icacls(&[]), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The folder lets everyone read, the file only its owner.
+    #[cfg(windows)]
+    #[test]
+    fn the_copy_is_read_by_no_more_people_than_the_file() {
+        let (dir, folders, file) = cursor("connect-copy-rights", DOCS);
+        let icacls = |of: &Path, args: &[&str]| {
+            let ran = Command::new("icacls").arg(of).args(args).output().unwrap();
+            assert!(ran.status.success(), "{ran:?}");
+            let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+            said.replace(&*of.to_string_lossy(), "")
+        };
+        icacls(file.parent().unwrap(), &["/grant", "*S-1-1-0:(OI)(CI)(R)"]);
+        let me = std::env::var("USERNAME").unwrap();
+        icacls(&file, &["/inheritance:r", "/grant", &format!("{me}:F")]);
+        let words = |said: String| said.split_whitespace().collect::<Vec<_>>().join(" ");
+        let before = words(icacls(&file, &[]));
+        add(Agent::Cursor, &folders, &helper()).unwrap();
+        assert_eq!(words(icacls(&copy_of(&file, 0), &[])), before);
+        assert_eq!(words(icacls(&file, &[])), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

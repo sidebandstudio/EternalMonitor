@@ -1,0 +1,155 @@
+//! Puts a file in the place of another, whole or not at all: this app's record
+//! of the agents, and an agent's own settings, which the agent writes too.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Another program, a virus scanner say, can hold a file for a moment.
+const HELD_FOR: Duration = Duration::from_secs(1);
+const AGAIN: Duration = Duration::from_millis(50);
+
+/// `text` for `path`. Who may read and write that stays as it is; a new file
+/// is only this user's.
+pub fn replace(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let new = New::beside(path, text, Some(path))?;
+    new.takes_the_place_of(path, || Ok(true)).map(drop)
+}
+
+/// What is in `path`. `None`: there is no such file.
+pub fn look(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
+}
+
+/// The same, as soon as another program lets this one.
+pub fn read(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    patiently(|| look(path))
+}
+
+/// Tries again for a moment where another program can keep this one out.
+fn patiently<T>(mut goes: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let started = Instant::now();
+    loop {
+        match goes() {
+            Err(_) if cfg!(windows) && started.elapsed() < HELD_FOR => std::thread::sleep(AGAIN),
+            result => return result,
+        }
+    }
+}
+
+/// A file that is written and on the disk, but not yet in its place. Its name
+/// is its own, so nothing of anybody else's is lost. It goes if it isn't used.
+pub struct New {
+    path: PathBuf,
+    /// Kept open: on Windows no other program can then keep it from being
+    /// moved.
+    file: std::fs::File,
+}
+
+impl New {
+    /// In the folder of `path`. Who may read `like` may read it too; without
+    /// that it is only this user's.
+    pub fn beside(path: &Path, text: &[u8], like: Option<&Path>) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let name = super::new_key().map_err(std::io::Error::other)?;
+        let mut new = path.as_os_str().to_owned();
+        new.push(format!(".eternalmonitor-{}.tmp", &name[..12]));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, rights::NEEDED);
+        let path = PathBuf::from(new);
+        let mut new = Self {
+            file: options.open(&path)?,
+            path,
+        };
+        if let Some(like) = like.filter(|like| like.exists()) {
+            #[cfg(unix)]
+            new.file
+                .set_permissions(std::fs::metadata(like)?.permissions())?;
+            #[cfg(windows)]
+            rights::copy(like, &new.file)?;
+        }
+        std::io::Write::write_all(&mut new.file, text)?;
+        // Else a power cut can leave an empty file in the place of a good one.
+        new.file.sync_all()?;
+        Ok(new)
+    }
+
+    /// Moves it to `path`, if `still` says yes right before. False if not.
+    pub fn takes_the_place_of(
+        self,
+        path: &Path,
+        still: impl Fn() -> std::io::Result<bool>,
+    ) -> std::io::Result<bool> {
+        patiently(|| Ok(still()? && std::fs::rename(&self.path, path).map(|()| true)?))
+    }
+}
+
+impl Drop for New {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(windows)]
+mod rights {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{LocalFree, GENERIC_WRITE, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        GetNamedSecurityInfoW, SetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::{
+        GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    use windows::Win32::Storage::FileSystem::{DELETE, READ_CONTROL, WRITE_DAC};
+
+    /// While a file is open for deleting, no other program can open it in a
+    /// way that keeps it from being moved or removed.
+    pub const NEEDED: u32 = GENERIC_WRITE.0 | DELETE.0 | READ_CONTROL.0 | WRITE_DAC.0;
+
+    /// Whoever may read and write `from` may do the same with `to`.
+    pub fn copy(from: &std::path::Path, to: &std::fs::File) -> std::io::Result<()> {
+        unsafe {
+            let mut list = std::ptr::null_mut();
+            let mut all = PSECURITY_DESCRIPTOR::default();
+            GetNamedSecurityInfoW(
+                &HSTRING::from(from),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(&mut list),
+                None,
+                &mut all,
+            )
+            .ok()?;
+            let (mut control, mut revision) = (0, 0);
+            let copied =
+                GetSecurityDescriptorControl(all, &mut control, &mut revision).and_then(|()| {
+                    // Whether it also takes the folder's.
+                    let folder = match control & SE_DACL_PROTECTED.0 {
+                        0 => UNPROTECTED_DACL_SECURITY_INFORMATION,
+                        _ => PROTECTED_DACL_SECURITY_INFORMATION,
+                    };
+                    let what = DACL_SECURITY_INFORMATION | folder;
+                    let to = HANDLE(to.as_raw_handle());
+                    let nobody = PSID::default();
+                    SetSecurityInfo(to, SE_FILE_OBJECT, what, nobody, nobody, Some(list), None).ok()
+                });
+            let _ = LocalFree(HLOCAL(all.0));
+            Ok(copied?)
+        }
+    }
+}

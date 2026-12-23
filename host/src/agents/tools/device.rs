@@ -10,7 +10,7 @@ use eternal_wire::v2::control::{
 };
 use serde_json::{json, Map, Value};
 
-use super::{agent_never, plain_name, Outcome, Step};
+use super::{agent_never, Outcome, Step};
 use crate::picture::Picture;
 
 /// What the iPad itself lets one choose, in percent.
@@ -159,7 +159,7 @@ impl Setting {
                 word.1.into()
             }
             Takes::Percent => first?.into(),
-            Takes::Name => plain_name(std::str::from_utf8(value).ok()?).into(),
+            Takes::Name => name::of_program(std::str::from_utf8(value).ok()?).into(),
         })
     }
 
@@ -192,7 +192,7 @@ impl Setting {
             }
             Takes::Name => {
                 let typed = word().unwrap_or_default();
-                let typed = name::clean(&plain_name(typed), Some(MAX_NAME_LEN));
+                let typed = name::clean(typed, Some(MAX_NAME_LEN));
                 let named = !typed.is_empty();
                 named
                     .then(|| typed.into_bytes())

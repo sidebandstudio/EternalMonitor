@@ -1625,6 +1625,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
  "libc",
  "mdns-sd",
  "objc2 0.6.4",

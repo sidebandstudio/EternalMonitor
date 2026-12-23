@@ -663,6 +663,28 @@ fn a_change_goes_back_beside_what_others_did_since() {
     assert_eq!(ids(0), full);
 }
 
+/// Its old number can be another button's by then, and a press on its way.
+#[test]
+fn a_button_that_comes_back_has_a_new_number() {
+    let (deck, _room) = deck();
+    until(|| !deck.view().starting);
+    let there = |deck: &Arc<Deck>| {
+        let buttons = deck.view().pages[0].buttons.clone().into_iter();
+        let buttons = buttons.map(|button| (button.id, button.name));
+        buttons.collect::<Vec<_>>()
+    };
+    let before = there(&deck);
+    let (id, name) = before[0].clone();
+    let removed = deck.change_for_an_agent(Change::Remove { button: id });
+    let removed = removed.unwrap();
+    let numbers = deck.take_back(&removed).unwrap();
+    let new = there(&deck)[0].0;
+    assert_eq!(numbers, [(id, new)]);
+    assert!(before.iter().all(|(old, _)| *old != new));
+    assert_eq!(there(&deck)[0].1, name, "at its place, and known at once");
+    assert_eq!(there(&deck)[1..], before[1..]);
+}
+
 /// Nobody looks at the buttons, and still an agent hears how things are now.
 #[test]
 fn the_computer_is_looked_at_for_an_agent() {

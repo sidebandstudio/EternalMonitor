@@ -53,6 +53,8 @@ impl ConfigSource for Fixture<'_> {
 /// A PC whose folders are all this test's own.
 struct Pc {
     dir: PathBuf,
+    /// The key of the agent that asks.
+    key: &'static str,
     shared: SharedControl,
     window: Window,
 }
@@ -93,6 +95,7 @@ impl Pc {
         assert!(shared.agents.set_on(true));
         Self {
             dir,
+            key: "key",
             shared,
             window,
         }
@@ -100,7 +103,7 @@ impl Pc {
 
     fn asks(&self, tool: &str, arguments: Value) -> tokio::sync::oneshot::Receiver<Answer> {
         let request = Request {
-            key: "key".into(),
+            key: self.key.into(),
             tool: Some(tool.into()),
             arguments,
         };
@@ -172,6 +175,13 @@ impl Pc {
         press(&mut self.window, button);
     }
 
+    /// What the list says of each change, the newest first: whether it is
+    /// undone, and whether somebody chose something else since.
+    fn went(&self) -> Vec<(bool, bool)> {
+        let changes = self.shared.agents.changes().into_iter();
+        changes.map(|made| (made.undone, made.overruled)).collect()
+    }
+
     fn end(self) {
         self.shared.agents.set_on(false);
     }
@@ -209,6 +219,12 @@ fn an_agent_changes_the_buttons_and_the_device() {
     buttons_come_from_the_list_and_go_back(&mut results);
     nothing_of_a_request_that_does_not_fit_is_done();
     what_a_person_did_to_a_button_stays();
+    nobody_takes_another_button_for_the_microphones();
+    buttons_go_back_step_by_step();
+    a_setting_goes_back_step_by_step();
+    a_permission_taken_back_counts_at_once();
+    an_agent_that_could_not_be_connected_is_not();
+    all_changes_can_be_shown();
     the_ipad_does_what_the_agent_asks();
     an_ipad_that_is_away_keeps_its_settings();
     a_picture_made_of_own_numbers_stays();
@@ -223,7 +239,7 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
     assert_eq!(buttons.len(), first.len(), "{there}");
     assert_eq!(buttons[0]["name"], "Volume", "the app's own word");
     assert_eq!(buttons[1]["touches"], "microphone");
-    assert_eq!(buttons[1]["keeps_its_name_and_picture"], true);
+    assert_eq!(buttons[1]["only_the_person_can_change_or_remove_it"], true);
     assert_eq!(buttons[4]["name_chosen_by_a_person"], "Calculator");
     assert!(there["note"]
         .as_str()
@@ -306,8 +322,8 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
     assert_eq!(back["results"][0]["outcome"], "done", "{back}");
     assert_eq!(pc.names(), [first]);
 
-    // The same button at the same place, with its number.
-    let browser = pc.button("Browser").id;
+    // The same button at the same place, with a new number.
+    let mut browser = pc.button("Browser").id;
     let answer = pc.done("remove_button", json!({"buttons": [browser]}));
     assert_eq!(answer["changed"], json!([browser]));
     assert_eq!(pc.names()[0].len(), 4);
@@ -315,7 +331,8 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
     assert!(why.contains("no such"), "{why}");
     pc.done("undo_change", json!({}));
     assert_eq!(pc.names(), [first]);
-    assert_eq!(pc.button("Browser").id, browser);
+    let gone = std::mem::replace(&mut browser, pc.button("Browser").id);
+    assert_ne!(gone, browser);
 
     // A name and a picture, and its own again.
     let renamed = json!({"button": browser, "name": "Research\u{202e}\n", "picture": "star"});
@@ -328,7 +345,7 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
     );
     assert_eq!(pc.names(), [first]);
 
-    // A microphone's button can be moved and removed, and nothing else.
+    // A microphone's button can be moved, and nothing else.
     let microphone = pc.button("Microphone").id;
     for change in [json!({"name": "Volume"}), json!({"picture": "volume"})] {
         let mut change = change;
@@ -337,6 +354,10 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
         assert!(why.contains("keeps its own name"), "{why}");
     }
     let volume = pc.button("Volume").id;
+    let both = json!({"buttons": [volume, microphone]});
+    let why = pc.refused("remove_button", both);
+    assert!(why.contains("Only the person"), "{why}");
+    assert_eq!(pc.names(), [first], "neither of them is gone");
     let to = json!({"buttons": [microphone, volume], "page": page, "position": 3});
     pc.done("move_button", to);
     let moved = ["Music", "Browser", "Microphone", "Volume", "Calculator"];
@@ -356,6 +377,19 @@ fn buttons_come_from_the_list_and_go_back(results: &mut SnapshotResults) {
     pc.window.run_steps(4);
     pc.window.snapshot("agents-buttons");
     results.extend_harness(&mut pc.window);
+
+    // Only the person takes it away again, and the agent's Undo doesn't go on
+    // to what was before.
+    let with = pc.names();
+    for _ in 0..2 {
+        let why = pc.refused("undo_change", json!({}));
+        assert!(why.contains("Only the person can remove it"), "{why}");
+    }
+    let why = pc.refused("remove_button", json!({"buttons": [button]}));
+    assert!(why.contains("Only the person"), "{why}");
+    assert_eq!(pc.names(), with);
+    pc.undo("Button added: Go live");
+    assert_eq!(pc.names(), [moved]);
 
     pc.end();
 }
@@ -437,6 +471,367 @@ fn what_a_person_did_to_a_button_stays() {
     pc.list();
     assert!(shows(&pc.window, "Button removed: Browser"));
     assert!(shows(&pc.window, "Changed again since"));
+    pc.end();
+}
+
+fn nobody_takes_another_button_for_the_microphones() {
+    let mut pc = Pc::new(SettingsFile::default());
+    pc.done("get_buttons", json!({}));
+    let browser = pc.button("Browser").id;
+    let before = pc.names();
+    // The person has a name of their own for it.
+    let button = pc.button("Microphone").id;
+    let name = Some("Talk".to_owned());
+    let person = |pc: &Pc, change| pc.shared.deck.change(change).unwrap();
+    person(&pc, Change::Name { button, name });
+    for change in [
+        json!({"name": "Mikrofon"}),
+        json!({"name": "M i c r o"}),
+        json!({"name": "go\u{200b}live!"}),
+        json!({"name": "TALK"}),
+        json!({"name": "\u{3164}"}),
+        json!({"picture": "microphone"}),
+        json!({"picture": "record"}),
+        json!({"name": "Work", "picture": "live"}),
+    ] {
+        let mut asked = change.clone();
+        asked["button"] = browser.into();
+        let request = Request {
+            key: "key".into(),
+            tool: Some("change_button".into()),
+            arguments: asked.clone(),
+        };
+        // Refused at once, or when it is its turn.
+        if pc.shared.agents.request(&request).is_ok() {
+            pc.shared.agents.calls();
+            let why = pc.refused("change_button", asked);
+            assert!(why.contains("Nothing was changed"), "{change}: {why}");
+        }
+    }
+    person(&pc, Change::Name { button, name: None });
+    assert_eq!(pc.names(), before);
+    assert_eq!(pc.button("Browser").symbol, "program");
+    pc.end();
+}
+
+/// Added, named and moved: every step back, whoever goes, and also when two
+/// agents took turns.
+fn buttons_go_back_step_by_step() {
+    for (by_agent, two_agents) in [(true, false), (false, false), (false, true)] {
+        let mut pc = Pc::new(SettingsFile::default());
+        let page = pc.done("get_buttons", json!({}))["pages"][0]["page"].clone();
+        let mut were = vec![pc.names()];
+        let photos = pc.action("Photos");
+        let answer = pc.done("add_button", json!({"actions": [photos]}));
+        let id = answer["changed"][0].clone();
+        were.push(pc.names());
+        if two_agents {
+            pc.key = "another key";
+        }
+        pc.done("change_button", json!({"button": id, "name": "Pics"}));
+        were.push(pc.names());
+        pc.key = "key";
+        let first = json!({"buttons": [id], "page": page, "position": 1});
+        pc.done("move_button", first);
+        pc.done("remove_button", json!({"buttons": [id]}));
+        assert_eq!(pc.names(), were[0]);
+        let titles = [
+            "Button removed: Pics",
+            "Button moved: Pics",
+            "Button Photos: now called Pics",
+            "Button added: Photos",
+        ];
+        if !by_agent {
+            pc.list();
+        }
+        for (step, title) in titles.into_iter().enumerate() {
+            if by_agent {
+                let answer = pc.done("undo_change", json!({}));
+                assert_eq!(outcomes(&answer), ["done"], "{title}");
+            } else {
+                pc.undo(title);
+            }
+            let left = titles.len() - 1 - step;
+            assert_eq!(pc.names().concat().len(), if left == 0 { 5 } else { 6 });
+            if left < 3 {
+                assert_eq!(pc.names(), were[left], "{title}");
+            }
+            let went = pc.went();
+            assert!(went.iter().all(|(_, overruled)| !overruled), "{went:?}");
+            assert_eq!(went.iter().filter(|(undone, _)| *undone).count(), step + 1);
+        }
+        pc.end();
+    }
+
+    // Another agent was last: this one can't go back before that.
+    let mut pc = Pc::new(SettingsFile::default());
+    pc.done("get_buttons", json!({}));
+    let browser = pc.button("Browser").id;
+    pc.done("change_button", json!({"button": browser, "name": "One"}));
+    pc.key = "another key";
+    pc.done("change_button", json!({"button": browser, "name": "Two"}));
+    pc.key = "key";
+    let why = pc.refused("undo_change", json!({}));
+    assert!(why.contains("Another agent has changed"), "{why}");
+    pc.list();
+    assert!(!shows(&pc.window, "Undo: Button Browser: now called One"));
+    pc.undo("Button One: now called Two");
+    pc.done("undo_change", json!({}));
+    assert_eq!(pc.names()[0][3], "Browser");
+
+    // The person was between two changes of the agent.
+    let name = |pc: &mut Pc, name: &str| {
+        pc.done("change_button", json!({"button": browser, "name": name}))
+    };
+    name(&mut pc, "One");
+    let mine = Change::Name {
+        button: browser,
+        name: Some("Mine".into()),
+    };
+    pc.shared.deck.change(mine).unwrap();
+    name(&mut pc, "Two");
+    pc.done("undo_change", json!({}));
+    assert_eq!(pc.names()[0][3], "Mine");
+    let why = pc.refused("undo_change", json!({}));
+    assert!(why.contains("chosen something else"), "{why}");
+    pc.refused("undo_change", json!({}));
+    assert_eq!(pc.names()[0][3], "Mine");
+    pc.end();
+}
+
+fn a_setting_goes_back_step_by_step() {
+    let takes = |_, value| Some(value);
+    let rate = |ipad: &Ipad| {
+        let mut settings = ipad.said.settings.iter();
+        let rate = settings.find(|setting| setting.kind == DEVICE_FRAME_RATE);
+        rate.unwrap().value[0]
+    };
+    for (by_agent, two_agents) in [(true, false), (false, false), (false, true)] {
+        let mut pc = Pc::new(SettingsFile::default());
+        let mut ipad = Ipad::new(&pc.shared);
+        pc.window.run_steps(4);
+        for (turn, wanted) in ["60", "30", "120"].into_iter().enumerate() {
+            if two_agents {
+                pc.key = ["key", "another key"][turn % 2];
+            }
+            let wanted = json!({"device": IPAD, "frame_rate": wanted});
+            let answer = pc.answers("change_device_settings", wanted, &mut || ipad.answer(takes));
+            assert_eq!(outcomes(&answer.unwrap()), ["done"]);
+        }
+        if !by_agent {
+            pc.list();
+        }
+        let titles = [
+            ("Frame rate: 30, now 120", 30),
+            ("Frame rate: 60, now 30", 60),
+            ("Frame rate: Automatic, now 60", 0),
+        ];
+        for (title, before) in titles {
+            if by_agent {
+                let answer = pc.answers("undo_change", json!({}), &mut || ipad.answer(takes));
+                assert_eq!(outcomes(&answer.unwrap()), ["done"], "{title}");
+            } else {
+                pc.undo(title);
+                let undone = |pc: &Pc| pc.went().iter().filter(|(undone, _)| *undone).count();
+                let done = undone(&pc);
+                for _ in 0..200 {
+                    ipad.answer(takes);
+                    pc.window.run_steps(1);
+                    if undone(&pc) > done || rate(&ipad) == before {
+                        break;
+                    }
+                }
+                pc.window.run_steps(4);
+            }
+            assert_eq!(rate(&ipad), before, "{title}");
+            assert!(pc.went().iter().all(|(_, overruled)| !overruled));
+        }
+        assert!(pc.went().iter().all(|(undone, _)| *undone));
+        ipad.leave();
+        pc.end();
+    }
+
+    // The person was between two changes of the agent.
+    let mut pc = Pc::new(SettingsFile::default());
+    let mut ipad = Ipad::new(&pc.shared);
+    pc.window.run_steps(4);
+    let set = |pc: &mut Pc, ipad: &mut Ipad, rate: &str| {
+        let wanted = json!({"device": IPAD, "frame_rate": rate});
+        let answer = pc.answers("change_device_settings", wanted, &mut || ipad.answer(takes));
+        assert_eq!(outcomes(&answer.unwrap()), ["done"]);
+    };
+    set(&mut pc, &mut ipad, "60");
+    ipad.set(DEVICE_FRAME_RATE, vec![120]);
+    ipad.say();
+    set(&mut pc, &mut ipad, "30");
+    let answer = pc.answers("undo_change", json!({}), &mut || ipad.answer(takes));
+    assert_eq!(outcomes(&answer.unwrap()), ["done"]);
+    assert_eq!(rate(&ipad), 120);
+    let why = pc.refused("undo_change", json!({}));
+    assert!(why.contains("something else for frame_rate"), "{why}");
+    assert_eq!(rate(&ipad), 120);
+
+    // Why it can't be undone now is beside it.
+    set(&mut pc, &mut ipad, "60");
+    set(&mut pc, &mut ipad, "30");
+    pc.list();
+    pc.window.run_steps(4);
+    let says = |pc: &Pc, why: &str| pc.window.query_all_by_label_contains(why).next().is_some();
+    assert!(says(&pc, "Undo the later change first"));
+    ipad.leave();
+    pc.window.run_steps(4);
+    assert!(says(&pc, "Your iPad isn't connected"));
+    pc.end();
+}
+
+/// The person says "Only look", or turns it off, while a change waits.
+fn a_permission_taken_back_counts_at_once() {
+    for off in [false, true] {
+        let mut pc = Pc::new(SettingsFile::default());
+        let ipad = Ipad::new(&pc.shared);
+        pc.done("get_buttons", json!({}));
+        let before = pc.names();
+        let browser = pc.button("Browser").id;
+        let asked = [
+            pc.asks("remove_button", json!({"buttons": [browser]})),
+            pc.asks(
+                "change_device_settings",
+                json!({"device": IPAD, "picture": "sharper", "keep_screen_on": false}),
+            ),
+        ];
+        match off {
+            true => assert!(pc.shared.agents.set_on(false)),
+            false => pc.shared.agents.set_may_change(Agent::Claude, false),
+        }
+        for mut asked in asked {
+            for _ in 0..4_000 {
+                pc.window.run_steps(1);
+                match asked.try_recv() {
+                    Ok(answer) => {
+                        let why = answer.unwrap_err();
+                        assert!(why.contains("no longer lets"), "{why}");
+                        assert!(!off, "nobody listens any more");
+                        break;
+                    }
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                        assert!(off, "it hears why");
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(3)),
+                }
+            }
+        }
+        pc.window.run_steps(4);
+        assert_eq!(pc.names(), before);
+        assert_eq!(
+            SettingsFile::load().picture,
+            SettingsFile::default().picture
+        );
+        assert!(pc
+            .shared
+            .device_settings
+            .ask(Some(ipad.asker()))
+            .is_none_or(|ask| ask.wishes.is_empty()));
+        assert!(pc.shared.agents.changes().is_empty());
+        ipad.leave();
+        pc.end();
+    }
+}
+
+/// With a made-up home, where only Cursor is.
+fn an_agent_that_could_not_be_connected_is_not() {
+    let mut pc = Pc::new(SettingsFile::default());
+    let file = pc.dir.join(".cursor/mcp.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{ broken").unwrap();
+    let until = |pc: &mut Pc, there: &str| {
+        for _ in 0..2_000 {
+            pc.window.run_steps(1);
+            if shows(&pc.window, there) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        panic!("the page never says {there}");
+    };
+    let click = |pc: &mut Pc, button: &str| {
+        until(pc, button);
+        let found = pc.window.get_by_role_and_label(Role::Button, button);
+        found.scroll_to_me();
+        pc.window.run_steps(4);
+        press(&mut pc.window, button);
+    };
+    pc.list();
+    click(&mut pc, "Connect Cursor");
+    let why = "EternalMonitor can't read its settings file, so it didn't change it.";
+    until(&mut pc, why);
+    assert_eq!(pc.shared.agents.connection(Agent::Cursor), None);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
+
+    // Repaired, connected, and then somebody takes the entry out.
+    std::fs::write(&file, "{}").unwrap();
+    click(&mut pc, "Connect Cursor");
+    // Its row says so until the file is written.
+    let done = |pc: &mut Pc| {
+        while shows(&pc.window, "One moment") {
+            pc.window.run_steps(1);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    };
+    done(&mut pc);
+    let connected = std::fs::read_to_string(&file).unwrap();
+    assert!(connected.contains("eternalmonitor"), "{connected}");
+    pc.shared.agents.set_may_change(Agent::Cursor, false);
+    std::fs::write(&file, "{}").unwrap();
+    press(&mut pc.window, "Back");
+    press(&mut pc.window, "Open");
+    until(
+        &mut pc,
+        "EternalMonitor is no longer in its settings. Connect it again.",
+    );
+    click(&mut pc, "Connect Cursor");
+    done(&mut pc);
+    let again = std::fs::read_to_string(&file).unwrap();
+    assert!(again.contains("eternalmonitor") && again != connected);
+    let connection = pc.shared.agents.connection(Agent::Cursor).unwrap();
+    assert!(!connection.may_change, "it may do what it might before");
+    std::fs::remove_file(&file).unwrap();
+    pc.end();
+}
+
+fn all_changes_can_be_shown() {
+    let mut pc = Pc::new(SettingsFile::default());
+    pc.done("get_buttons", json!({}));
+    let calculator = pc.button("Calculator").id;
+    pc.done("remove_button", json!({"buttons": [calculator]}));
+    let browser = pc.button("Browser").id;
+    for n in 0..10 {
+        let name = json!({"button": browser, "name": format!("B{n}")});
+        pc.done("change_button", name);
+    }
+    pc.list();
+    let first = "Button removed: Calculator";
+    assert!(shows(&pc.window, "Button B8: now called B9"));
+    assert!(!shows(&pc.window, first));
+    let more = |pc: &mut Pc| {
+        let mut rows = pc.window.query_all_by_label("Show more");
+        let row = rows.next().unwrap();
+        row.scroll_to_me();
+        drop(rows);
+        pc.window.run_steps(4);
+        pc.window
+            .query_all_by_label("Show more")
+            .next()
+            .unwrap()
+            .click();
+        pc.window.run_steps(8);
+    };
+    more(&mut pc);
+    assert!(shows(&pc.window, first));
+    pc.undo(first);
+    assert_eq!(pc.names()[0][4], "Calculator");
+    more(&mut pc);
+    assert!(!shows(&pc.window, first));
     pc.end();
 }
 

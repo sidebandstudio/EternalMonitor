@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use eternal_wire::name;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tracing::warn;
@@ -22,7 +23,6 @@ const VERSION: u32 = 1;
 pub const COLUMNS: usize = 3;
 pub const ROWS: usize = 4;
 const MOST_PAGES: usize = 20;
-const LONGEST_NAME: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Button {
@@ -169,14 +169,14 @@ impl Changed {
         let place = |placed: &Option<Placed>| placed.as_ref().map(|p| (p.page, p.at));
         self.before.is_some() && place(&self.before) == place(&self.after)
     }
+}
 
-    /// `now` is what it was made, wherever on its page.
-    fn stands(&self, now: Option<&Placed>) -> bool {
-        match (&self.after, now) {
-            (Some(after), Some(now)) => (after.page, &after.button) == (now.page, &now.button),
-            (after, now) => after.is_none() && now.is_none(),
-        }
-    }
+/// The pages after something was taken back.
+pub(crate) struct Back {
+    pub book: Book,
+    /// Buttons that are there again have a new number: their old one, and
+    /// that.
+    pub numbers: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,23 +253,33 @@ impl Book {
         changed.collect()
     }
 
+    /// The button is what `changed` made it, wherever on its page.
+    pub fn is_as_left(&self, changed: &Changed) -> bool {
+        let now = self.pages.iter().find_map(|page| {
+            let mut buttons = page.buttons.iter();
+            let button = buttons.find(|button| button.id == changed.button)?;
+            Some((page.id, button))
+        });
+        let after = changed.after.as_ref();
+        now == after.map(|after| (after.page, &after.button))
+    }
+
     /// The buttons of `what` that still are as it left them.
     pub fn standing(&self, what: &Rearranged) -> Vec<Changed> {
-        let stands = |changed: &&Changed| {
-            !changed.settled && changed.stands(self.placed(changed.button).as_ref())
-        };
+        let stands = |changed: &&Changed| !changed.settled && self.is_as_left(changed);
         what.buttons.iter().filter(stands).cloned().collect()
     }
 
-    /// Makes the buttons of [`Self::standing`] as they were before, all of
-    /// them or none, and takes away the pages of `what` that are empty then.
-    pub fn take_back(&mut self, what: &Rearranged) -> Result<(), Refused> {
+    /// With the buttons of [`Self::standing`] as they were before, all of them
+    /// or none, and without the pages of `what` that are empty then.
+    pub fn taken_back(&self, what: &Rearranged) -> Result<Back, Refused> {
         let changed = self.standing(what);
         if changed.is_empty() {
             return Err(Refused::NothingToUndo);
         }
         let mut after = self.clone();
         let mut put_back = Vec::new();
+        let mut numbers = Vec::new();
         for change in &changed {
             // It keeps its place, whatever is beside it now.
             if let Some(before) = change.before.as_ref().filter(|_| change.stayed()) {
@@ -279,11 +289,20 @@ impl Book {
             if change.after.is_some() {
                 after.take(change.button)?;
             }
-            put_back.extend(&change.before);
+            let Some(mut before) = change.before.clone() else {
+                continue;
+            };
+            // Another button can have got its number since, and a press can
+            // still be on its way.
+            if change.after.is_none() {
+                before.button.id = after.number();
+                numbers.push((change.button, before.button.id));
+            }
+            put_back.push(before);
         }
         put_back.sort_by_key(|placed| (placed.page, placed.at));
         for placed in put_back {
-            after.put(placed.page, placed.at, placed.button.clone())?;
+            after.put(placed.page, placed.at, placed.button)?;
         }
         after
             .pages
@@ -291,8 +310,10 @@ impl Book {
         if after.pages.is_empty() {
             return Err(Refused::LastPage);
         }
-        *self = after;
-        Ok(())
+        Ok(Back {
+            book: after,
+            numbers,
+        })
     }
 
     fn page(&mut self, id: u32) -> Result<&mut Page, Refused> {
@@ -376,7 +397,8 @@ impl Book {
             }
             Change::Remove { button } => self.take(button).map(drop),
             Change::Name { button, name } => {
-                self.button_mut(button)?.name = name.and_then(|name| tidy(&name));
+                let name = name.map(|name| name::clean(&name, None));
+                self.button_mut(button)?.name = name.filter(|name| !name.is_empty());
                 Ok(())
             }
             Change::Picture { button, picture } => {
@@ -425,17 +447,6 @@ impl Book {
             Change::Undo => Err(Refused::NothingToUndo),
         }
     }
-}
-
-/// A name in one line, or none if nothing is left of it.
-fn tidy(name: &str) -> Option<String> {
-    let name: String = name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(LONGEST_NAME)
-        .collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Where the pages are kept.
@@ -610,7 +621,7 @@ mod tests {
         book.change(name("  Mein\nBrowser ")).unwrap();
         assert_eq!(
             book.button(button).unwrap().name.as_deref(),
-            Some("MeinBrowser")
+            Some("Mein Browser")
         );
         book.change(name("   ")).unwrap();
         assert_eq!(book.button(button).unwrap().name, None);
