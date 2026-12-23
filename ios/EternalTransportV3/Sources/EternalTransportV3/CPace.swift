@@ -177,9 +177,12 @@ enum CPace {
         /// real exchange.
         func isk(theirs: [UInt8], sid: [UInt8], transcript: [UInt8]) -> SecretBytes? {
             guard let k = Self.multiply(secret, theirs) else { return nil }
-            var text = k.withUnsafeBytes { V3.lvCat([dsiISK, sid, Array($0)]) } + transcript
-            defer { wipe(&text) }
-            return SecretBytes(copying: Array(SHA512.hash(data: text)))
+            // `lvCat([dsiISK, sid, k]) + transcript`, with no copy of `k`.
+            var hash = SHA512()
+            hash.update(data: V3.lvCat([dsiISK, sid]) + [32])
+            k.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            hash.update(data: transcript)
+            return SecretBytes(copying: hash.finalize())
         }
 
         /// X25519, nil if the result is zero.
