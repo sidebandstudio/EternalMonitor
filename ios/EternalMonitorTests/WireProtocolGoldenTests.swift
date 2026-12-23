@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 58,
+            Self.vectors.count, 61,
             "golden vector count drifted — update both test suites together"
         )
     }

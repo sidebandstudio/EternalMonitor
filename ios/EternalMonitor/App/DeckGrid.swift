@@ -188,7 +188,7 @@ struct DeckTile: View {
     @ViewBuilder private var content: some View {
         if editing {
             // The whole tile is one thing to move or change.
-            Menu { if let editor { menu(editor) } } label: { shape(plain.padding(13)) }
+            Menu { if let editor { menu(editor) } } label: { shape(plain.padding(large ? 13 : 11)) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(button.name)
                 .accessibilityIdentifier("deck.edit.\(button.id)")
@@ -204,7 +204,7 @@ struct DeckTile: View {
     // MARK: Forms
 
     private var single: some View {
-        Button { model.press(button.id) } label: { plain.padding(13) }
+        Button { model.press(button.id) } label: { plain.padding(large ? 13 : 11) }
             .buttonStyle(PanelButtonStyle(fill: fill, radius: Self.radius, focused: focus == .deck(button.id, .middle)))
             .accessibilityLabel(button.name)
             .accessibilityValue(says ?? "")
@@ -223,12 +223,12 @@ struct DeckTile: View {
                 Spacer(minLength: 0)
                 if press == .waiting { ProgressView().controlSize(.mini).tint(Theme.textMuted) }
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             Text(button.name)
                 .font(.app(15, .medium, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .lineLimit(large || says == nil ? 2 : 1)
+                .minimumScaleFactor(0.7)
             if let says {
                 Text(says)
                     .font(.app(13, relativeTo: .footnote))
