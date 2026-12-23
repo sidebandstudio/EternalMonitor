@@ -131,7 +131,7 @@ struct DeckScreen: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 8)
             .accessibilityIdentifier("deck.trouble")
-            .onAppear { AccessibilityNotification.Announcement(text).post() }
+            .onChange(of: text, initial: true) { AccessibilityNotification.Announcement(text).post() }
     }
 
     // MARK: - Pages

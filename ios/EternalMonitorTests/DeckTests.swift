@@ -134,5 +134,9 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
         model.change(.remove(2))
         XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 3])
+        // The PC wouldn't.
+        model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"It isn't there any more."}}"#.utf8))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [2, 3, 4])
+        XCTAssertEqual(model.changeFailure, "It isn't there any more.")
     }
 }

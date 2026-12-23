@@ -33,6 +33,8 @@ final class DeckModel: ObservableObject {
     private var number: UInt32 = 0
     private var sent: [UInt32: UInt32] = [:]
     private var asked: Set<String> = []
+    /// The pages as the computer said them last, for a change it refuses.
+    private var told: [Deck.Page]?
     private var clearing: [UInt32: Task<Void, Never>] = [:]
     private var failureTask: Task<Void, Never>?
     private var undoTask: Task<Void, Never>?
@@ -102,6 +104,7 @@ final class DeckModel: ObservableObject {
             let there = Set(pages.flatMap(\.buttons).map(\.id))
             new.now = new.now.filter { there.contains($0.key) }
             deck = new
+            told = pages
             fetch(pages.flatMap(\.buttons).compactMap(\.picture))
             // They are here for when someone opens them.
             if !isSeen { say(.look(false)) }
@@ -143,7 +146,10 @@ final class DeckModel: ObservableObject {
     private func done(_ n: UInt32, _ failure: String?) {
         guard let button = sent.removeValue(forKey: n) else {
             // The answer to a change.
-            if let failure { tell(failure) }
+            if let failure {
+                deck.pages = told
+                tell(failure)
+            }
             return
         }
         if let failure {
