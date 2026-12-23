@@ -98,9 +98,22 @@ impl KeyLayout {
         })
     }
 
+    /// What `kvk` types with `held`.
+    pub fn typed(&self, kvk: u16, held: Held) -> Option<char> {
+        let key = self.keys.iter().find(|key| key.kvk == kvk)?;
+        match (held.shift, held.command) {
+            (false, false) => key.plain,
+            (true, false) => key.shift,
+            (false, true) => key.command,
+            (true, true) => key.command_shift,
+        }
+    }
+
     /// The key for a shortcut's character. `Some(shift)` says whether Shift
     /// belongs to it here, whatever the US keyboard needs; a letter keeps
-    /// the Shift the user asked for (`None`). `None` if no key types it, as
+    /// the Shift the user asked for (`None`). A digit is its key alone, also
+    /// where typing it takes Shift, as on a French keyboard: Cmd+3 with
+    /// Shift is a picture of the screen. `None` if no key types it, as
     /// for `a` on an Arabic layout without Command: the US position stands
     /// then, as macOS has it for shortcuts.
     pub fn shortcut(&self, character: char, command: bool) -> Option<(u16, Option<bool>)> {
@@ -109,7 +122,10 @@ impl KeyLayout {
         match (letter, stroke.shift) {
             (true, true) => None,
             (true, false) => Some((stroke.kvk, None)),
-            (false, shift) => Some((stroke.kvk, Some(shift))),
+            (false, shift) => {
+                let digit = character.is_ascii_digit();
+                Some((stroke.kvk, Some(shift && !digit)))
+            }
         }
     }
 }
@@ -194,10 +210,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_digit_or_sign_takes_the_shift_this_layout_needs() {
+    fn a_sign_takes_the_shift_this_layout_needs_and_a_digit_none() {
         for (character, kvk, shift) in [
-            ('1', 0x12, true),
-            ('0', 0x1d, true),
+            ('1', 0x12, false),
+            ('3', 0x14, false),
+            ('0', 0x1d, false),
             ('.', 0x2b, true),
             ('/', 0x2f, true),
             ('+', 0x2c, true),

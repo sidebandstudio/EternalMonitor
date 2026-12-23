@@ -832,12 +832,13 @@ final class ConnectionManager: ObservableObject {
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
     /// `asleep`, `locked`, `lost`, or `silent` for a PC that never answers.
-    func previewDeck(only: Bool) {
-        previewScreen(.mirror)
+    func previewDeck(only: Bool, mac: Bool = false) {
+        previewScreen(.mirror, mac: mac)
         sessionWantsOnlyDeck = only
-        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: mac ? "Studio Mac" : "STUDIO-PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: .init(),
             hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard
+                | (mac ? HelloAck.hostCapMac : 0)
                 | (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings, authToken: Data())
         let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
         if trouble == "asleep" || trouble == "lost" {
@@ -846,7 +847,7 @@ final class ConnectionManager: ObservableObject {
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
-                          connected: state == .connected, answers: trouble != "silent")
+                          connected: state == .connected, mac: mac, answers: trouble != "silent")
     }
 
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
@@ -1608,8 +1609,7 @@ final class ConnectionManager: ObservableObject {
         if isUSB && cableTookOver { showCableNotice() }
         cableTookOver = false
         transportMode = isUSB ? "USB" : "WiFi"
-        UIApplication.shared.isIdleTimerDisabled =
-            UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        StaysAwake.forPicture = UserDefaults.standard.flag(forKey: "keepScreenAwake")
         var saved = true
         if let move = attemptMove {
             saved = savedMove(move, to: (normalizedHost, port), pairingAddress: pairingAddress)
@@ -2537,7 +2537,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func startDeck(with computer: String, over channel: ControlChannel?) {
-        deck.start(with: computer) { [weak channel] in channel?.sendDeck($0) }
+        deck.start(with: computer, isMac: sessionHostIsMac) { [weak channel] in channel?.sendDeck($0) }
     }
 
     /// Nothing goes on with this PC by itself: the person decides, on a screen
@@ -3999,7 +3999,7 @@ final class ConnectionManager: ObservableObject {
         hostInfo = nil
         notPrivate = nil
         hostStreamConfig = nil
-        UIApplication.shared.isIdleTimerDisabled = false
+        StaysAwake.forPicture = false
     }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,

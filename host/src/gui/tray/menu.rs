@@ -2,23 +2,25 @@
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
 use super::super::ScreenMode;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
     Second,
     Mirror,
     Tablet,
+    StopCamera,
     Open,
     Disconnect,
     Quit,
 }
 
 impl Button {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Second,
         Self::Mirror,
         Self::Tablet,
+        Self::StopCamera,
         Self::Open,
         Self::Disconnect,
         Self::Quit,
@@ -29,7 +31,7 @@ impl Button {
             Self::Second => Some(ScreenMode::Second),
             Self::Mirror => Some(ScreenMode::Mirror),
             Self::Tablet => Some(ScreenMode::Tablet),
-            Self::Open | Self::Disconnect | Self::Quit => None,
+            Self::StopCamera | Self::Open | Self::Disconnect | Self::Quit => None,
         }
     }
 
@@ -38,6 +40,7 @@ impl Button {
             Self::Second => tr("Second screen"),
             Self::Mirror => tr("Mirror"),
             Self::Tablet => tr("Graphics tablet"),
+            Self::StopCamera => tr("Stop the camera"),
             Self::Open => tr("Open"),
             Self::Disconnect => tr("Disconnect"),
             Self::Quit => tr("Quit"),
@@ -49,6 +52,7 @@ impl Button {
 pub(super) enum TrayAction {
     Open,
     Mode(ScreenMode),
+    StopCamera,
     Disconnect,
     Quit,
 }
@@ -83,11 +87,19 @@ pub(super) struct TraySnapshot {
     pub now: Now,
     pub device: String,
     pub mode: ScreenMode,
+    /// The device whose camera is on, whichever shows the screen.
+    pub camera: Option<String>,
 }
 
 /// Windows shapes and orders the characters itself.
 pub(super) fn label(text: &'static str) -> &'static str {
     i18n::logical(text).unwrap_or(text)
+}
+
+/// [`label`] for a text with a value in it. Not `trf`, which orders it for
+/// egui, nor `spoken`: Windows would draw what sets the value apart.
+fn label_with(key: &str, value: (&str, &str)) -> String {
+    i18n::text_in(i18n::active(), key, &[value])
 }
 
 impl TraySnapshot {
@@ -102,6 +114,7 @@ impl TraySnapshot {
         match button {
             Button::Open => Some(TrayAction::Open),
             Button::Quit => Some(TrayAction::Quit),
+            Button::StopCamera => self.camera.as_ref().map(|_| TrayAction::StopCamera),
             Button::Disconnect => self.live().then_some(TrayAction::Disconnect),
             Button::Second | Button::Mirror | Button::Tablet => {
                 button.mode().filter(|_| self.live()).map(TrayAction::Mode)
@@ -113,7 +126,7 @@ impl TraySnapshot {
     pub fn button_name(&self, button: Button) -> String {
         let caption = button.caption();
         if button.mode() == Some(self.mode) {
-            trf("{name} (chosen)", &[("name", caption)])
+            label_with("{name} (chosen)", ("name", caption))
         } else {
             caption.to_owned()
         }
@@ -155,6 +168,13 @@ impl TraySnapshot {
         })
     }
 
+    /// Over the button that stops it, or empty.
+    pub fn camera_line(&self) -> String {
+        self.camera.as_ref().map_or_else(String::new, |device| {
+            label_with("The camera of {device} is on", ("device", device))
+        })
+    }
+
     pub fn dot(&self) -> Dot {
         match self.now {
             Now::Connected(_) | Now::Code | Now::Ready => Dot::Good,
@@ -176,6 +196,7 @@ impl TraySnapshot {
             self.status(),
             mode,
             self.note(),
+            &self.camera_line(),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -250,7 +271,38 @@ mod tests {
             now,
             device: "Sam's iPad".into(),
             mode: ScreenMode::Second,
+            camera: None,
         }
+    }
+
+    /// Also that of a device which isn't the screen, or while there is none.
+    #[test]
+    fn a_camera_that_is_on_can_be_stopped() {
+        for now in ALL {
+            let mut view = snapshot(now);
+            assert_eq!(view.action(Button::StopCamera), None);
+            view.camera = Some("Sam's iPhone".into());
+            assert_eq!(
+                view.action(Button::StopCamera),
+                Some(TrayAction::StopCamera)
+            );
+            assert!(view.window_name().contains("Sam's iPhone"));
+        }
+    }
+
+    #[test]
+    fn windows_gets_texts_with_a_value_in_reading_order() {
+        let mut view = snapshot(Now::Connected(false));
+        view.camera = Some("Sam's iPhone".into());
+        i18n::activate(i18n::Lang::Ar);
+        let line = view.camera_line();
+        let (caption, name) = (Button::Second.caption(), view.button_name(Button::Second));
+        i18n::activate(i18n::Lang::En);
+        let arabic = |key| i18n::text_in(i18n::Lang::Ar, key, &[]);
+        let camera = arabic("The camera of {device} is on");
+        assert_eq!(line, camera.replace("{device}", "Sam's iPhone"));
+        assert_eq!(caption, arabic("Second screen"));
+        assert_eq!(name, arabic("{name} (chosen)").replace("{name}", caption));
     }
 
     #[test]

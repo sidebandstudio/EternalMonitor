@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::camera::wire::{read_piece, Missing, Report, MISSING, REPORT};
 use eternal_wire::reassembly::Reassembler;
+use eternal_wire::v2::media::MediaHeader;
 use ffmpeg_next::codec::{decoder, threading, Context, Flags, Id};
 use ffmpeg_next::frame::Video;
 use ffmpeg_next::Packet;
@@ -20,11 +21,20 @@ const REPORT_EVERY: Duration = Duration::from_millis(500);
 const ASK_AGAIN: Duration = Duration::from_millis(250);
 /// How late a picture may come. A call notices this less than a gap.
 const PATIENCE: Duration = Duration::from_millis(80);
+/// Never later than this, however long the way is: in a call it is worse to
+/// come late than to miss a picture.
+const MOST_PATIENCE: Duration = Duration::from_millis(200);
 /// The most pictures in a row asked for whole. With more gone, one that stands
 /// alone is there sooner.
 const MOST_GONE: u32 = 4;
 /// Until the first repair shows how long one takes.
 const USUAL_ROUND_TRIP: Duration = Duration::from_millis(20);
+/// The most requests for pieces in a tenth of a second. A bad network needs a
+/// third of them.
+const MOST_REQUESTS: u32 = 60;
+/// A picture is counted when this many newer ones began: its last pieces may
+/// come out of order.
+const SETTLED: u32 = 3;
 /// No camera of an iPad or iPhone gives us more.
 const LONGEST_SIDE: u32 = 4096;
 
@@ -47,9 +57,57 @@ pub struct Receiver {
     asked: Option<(u32, Instant)>,
     /// The newest picture a piece came of.
     newest: u32,
-    /// Pictures of which no piece came, and when each was asked for.
-    gone: BTreeMap<u32, Instant>,
+    /// Pictures of which no piece came: since when, and when each was asked
+    /// for last.
+    gone: BTreeMap<u32, (Instant, Instant)>,
+    arrivals: Arrivals,
+    /// Requests since then.
+    requests: (Instant, u32),
     outbox: Vec<Message>,
+}
+
+/// Which pieces came at the first try. Those that had to be sent again say how
+/// good the network is, not those that never came.
+#[derive(Default)]
+struct Arrivals {
+    /// For each of the newest pictures, how many came, and how many it has.
+    pictures: BTreeMap<u32, (u32, u32)>,
+    /// The last picture in the sums.
+    counted: u32,
+    came: u32,
+    missed: u32,
+}
+
+impl Arrivals {
+    fn piece(&mut self, header: &MediaHeader) {
+        let picture = header.frame_seq;
+        if picture <= self.counted {
+            return;
+        }
+        let entry = self.pictures.entry(picture);
+        let (came, _) = entry.or_insert((0, header.frag_count.into()));
+        *came += u32::from(!header.is_retransmit);
+        while let Some((&oldest, &(came, pieces))) = self.pictures.first_key_value() {
+            if picture < oldest.saturating_add(SETTLED) {
+                break;
+            }
+            // Of those in between nothing came at all. They were about as
+            // large.
+            let gone = match self.counted {
+                0 => 0,
+                last => oldest - last - 1,
+            };
+            self.came = self.came.wrapping_add(came);
+            self.miss(pieces.saturating_sub(came));
+            self.miss(pieces.saturating_mul(gone));
+            self.counted = oldest;
+            self.pictures.pop_first();
+        }
+    }
+
+    fn miss(&mut self, pieces: u32) {
+        self.missed = self.missed.saturating_add(pieces);
+    }
 }
 
 impl Receiver {
@@ -68,8 +126,22 @@ impl Receiver {
             asked: None,
             newest: 0,
             gone: BTreeMap::new(),
+            arrivals: Arrivals::default(),
+            requests: (now, 0),
             outbox: Vec::new(),
         })
+    }
+
+    /// Waits for a picture that stands alone. This PC threw pieces away,
+    /// because it is too slow for them: to the device that is like losing them.
+    pub fn start_over(&mut self, thrown_away: u32) {
+        self.assembler = assembler(self.round_trip);
+        self.decoded = 0;
+        self.broken = true;
+        self.asked = None;
+        self.newest = 0;
+        self.gone.clear();
+        self.arrivals.miss(thrown_away);
     }
 
     /// A piece came. Decodes what it completes into `picture`; true when there
@@ -83,13 +155,10 @@ impl Receiver {
         }
         if header.stream_epoch > self.epoch {
             self.epoch = header.stream_epoch;
-            self.assembler = assembler(self.round_trip);
-            self.decoded = 0;
-            self.broken = true;
-            self.asked = None;
-            self.newest = 0;
-            self.gone.clear();
+            self.arrivals = Arrivals::default();
+            self.start_over(0);
         }
+        self.arrivals.piece(&header);
         self.look_for_gone(header.frame_seq, now);
         if header.is_retransmit {
             self.learn_round_trip(header.frame_seq, now);
@@ -125,38 +194,55 @@ impl Receiver {
         let between = picture.saturating_sub(self.newest).saturating_sub(1);
         if self.newest > 0 && (1..=MOST_GONE).contains(&between) {
             let gone = self.newest + 1..picture;
-            self.gone.extend(gone.map(|picture| (picture, now)));
+            self.gone.extend(gone.map(|picture| (picture, (now, now))));
             for picture in self.newest + 1..picture {
-                self.ask_for(picture);
+                self.ask_for(picture, now);
             }
         }
         self.newest = self.newest.max(picture);
     }
 
     fn ask_for_gone(&mut self, now: Instant) {
-        let decoded = self.decoded;
-        self.gone.retain(|picture, _| *picture > decoded);
+        let (decoded, patience) = (self.decoded, patience(self.round_trip));
+        self.gone.retain(|picture, (since, _)| {
+            *picture > decoded && now.duration_since(*since) < patience
+        });
         let again = self.round_trip + Duration::from_millis(5);
         let due: Vec<u32> = self
             .gone
             .iter()
-            .filter(|(_, asked)| now.duration_since(**asked) >= again)
+            .filter(|(_, (_, asked))| now.duration_since(*asked) >= again)
             .map(|(picture, _)| *picture)
             .collect();
         for picture in due {
-            self.gone.insert(picture, now);
-            self.ask_for(picture);
+            if let Some((_, asked)) = self.gone.get_mut(&picture) {
+                *asked = now;
+            }
+            self.ask_for(picture, now);
         }
     }
 
-    fn ask_for(&mut self, picture: u32) {
+    fn ask_for(&mut self, picture: u32, now: Instant) {
         let missing = Missing {
             epoch: self.epoch,
             picture,
             pieces: 0,
             missing: Vec::new(),
         };
-        self.outbox.push((MISSING, missing.write()));
+        self.request(&missing, now);
+    }
+
+    /// A device that sends nothing but broken pictures isn't asked without
+    /// end.
+    fn request(&mut self, missing: &Missing, now: Instant) {
+        let (since, count) = &mut self.requests;
+        if now.duration_since(*since) >= Duration::from_millis(100) {
+            (*since, *count) = (now, 0);
+        }
+        *count += 1;
+        if *count <= MOST_REQUESTS {
+            self.outbox.push((MISSING, missing.write()));
+        }
     }
 
     fn take(&mut self, now: Instant, picture: &mut Video) -> bool {
@@ -190,7 +276,7 @@ impl Receiver {
                 pieces: nack.frag_count,
                 missing: nack.missing,
             };
-            self.outbox.push((MISSING, missing.write()));
+            self.request(&missing, now);
         }
         let lost = self.assembler.take_keyframe_request().is_some();
         let again = self
@@ -219,12 +305,11 @@ impl Receiver {
 
     fn report(&mut self, now: Instant) {
         self.report_at = now + REPORT_EVERY;
-        let counters = self.assembler.counters();
         let report = Report {
             epoch: self.epoch,
             newest: self.assembler.latest_completed_seq(),
-            received: counters.frags_received as u32,
-            lost: counters.frags_lost as u32,
+            received: self.arrivals.came,
+            missed: self.arrivals.missed,
             needs_whole_picture: self.broken,
         };
         self.outbox.push((REPORT, report.write()));
@@ -234,17 +319,25 @@ impl Receiver {
         if let Some((_, asked_at)) = self.asked.take_if(|(asked, _)| *asked == seq) {
             let took = now.duration_since(asked_at).min(Duration::from_millis(200));
             self.round_trip = (self.round_trip * 3 + took) / 4;
-            self.assembler
-                .configure_repair(true, PICTURE_TIME, self.round_trip);
+            tune(&mut self.assembler, self.round_trip);
         }
     }
 }
 
 fn assembler(round_trip: Duration) -> Reassembler {
     let mut assembler = Reassembler::new();
-    assembler.configure_repair(true, PICTURE_TIME, round_trip);
-    assembler.wait_for_repair(PATIENCE);
+    tune(&mut assembler, round_trip);
     assembler
+}
+
+fn tune(assembler: &mut Reassembler, round_trip: Duration) {
+    assembler.configure_repair(true, PICTURE_TIME, round_trip);
+    assembler.wait_for_repair(patience(round_trip));
+}
+
+/// Long enough to see that a piece is missing and to ask for it twice.
+fn patience(round_trip: Duration) -> Duration {
+    (Duration::from_millis(60) + 2 * round_trip).clamp(PATIENCE, MOST_PATIENCE)
 }
 
 /// FFmpeg's own decoder, on the processor: every PC has it, and one picture of

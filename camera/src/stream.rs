@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use eternal_wire::camera::feed::{FRAMES_PER_SECOND, SIZES, USER_ATTRIBUTE};
+use eternal_wire::camera::feed::{self, Asked, FRAMES_PER_SECOND, SIZES, USER_ATTRIBUTE};
 use windows::core::{implement, IUnknown, Interface, Result, GUID, HRESULT, PROPVARIANT, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SET_NOT_FOUND, HANDLE, S_OK};
 use windows::Win32::Media::KernelStreaming::{
@@ -40,13 +40,19 @@ const LOOK_EVERY: Duration = Duration::from_millis(3);
 const REPEAT_AFTER: Duration = Duration::from_millis(100);
 /// How often to look for the host while it shows nothing.
 const FIND_HOST_EVERY: Duration = Duration::from_millis(500);
+/// The service writes the opening program's process id here, over whatever was
+/// there before: MF_FRAMESERVER_CLIENTCONTEXT_CLIENTPID.
+const PROGRAM: GUID = GUID::from_u128(0x5f8d322e_0fe4_43e4_9e50_d83ecd9fc2b8);
 
 #[implement(IMFMediaStream2, IKsControl)]
 pub struct Stream {
     attributes: IMFAttributes,
     descriptor: IMFStreamDescriptor,
-    /// Whose pictures these are.
+    /// Whose pictures these are, as the camera says. Any program can write
+    /// that on a camera of its own.
     user_sid: String,
+    /// The process id of the program that opened the camera, as Windows says.
+    program: u32,
     source: Mutex<Option<IMFMediaSource>>,
     shared: Arc<Shared>,
     worker: Mutex<Option<Worker>>,
@@ -103,6 +109,7 @@ impl Stream {
                 attributes: store,
                 descriptor,
                 user_sid: user_sid(given),
+                program: given.GetUINT32(&PROGRAM).unwrap_or(0),
                 source: Mutex::new(None),
                 shared: Arc::new(Shared(Mutex::new(State {
                     events: Some(MFCreateEventQueue()?),
@@ -205,10 +212,10 @@ impl Stream {
     fn begin_worker(&self, size: usize) {
         let stop = Arc::new(AtomicBool::new(false));
         let (shared, asked_to_stop) = (self.shared.clone(), stop.clone());
-        let user_sid = self.user_sid.clone();
+        let (user_sid, program) = (self.user_sid.clone(), self.program);
         let started = std::thread::Builder::new()
             .name("eternal-camera".into())
-            .spawn(move || Pictures::new(user_sid, size).answer(&shared, &asked_to_stop));
+            .spawn(move || Pictures::new(user_sid, program, size).answer(&shared, &asked_to_stop));
         if let Ok(thread) = started {
             *self.worker() = Some(Worker { stop, thread });
         }
@@ -366,6 +373,7 @@ impl IMFMediaStream2_Impl for Stream_Impl {
 /// The thread's side: where pictures come from, and when the next is due.
 struct Pictures {
     user_sid: String,
+    program: u32,
     size: usize,
     memory: Option<Memory>,
     find_host_at: Instant,
@@ -377,10 +385,11 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn new(user_sid: String, size: usize) -> Self {
+    fn new(user_sid: String, program: u32, size: usize) -> Self {
         let now = Instant::now();
         Self {
             user_sid,
+            program,
             size,
             memory: None,
             find_host_at: now,
@@ -399,7 +408,8 @@ impl Pictures {
                 continue;
             }
             if let Some(memory) = &self.memory {
-                memory.wish.ask(self.size, now_ms());
+                let (size, program) = (self.size, self.program);
+                memory.wish.ask(Asked { size, program }, now_ms());
             }
             // Without a free sample the request stays for the next round.
             if self.deliver(shared).is_err() {
@@ -425,22 +435,24 @@ impl Pictures {
         }
     }
 
+    /// The host's pictures, while it lets this program see them.
+    fn seen(&self) -> Option<&feed::Pictures> {
+        let pictures = &self.memory.as_ref()?.pictures;
+        pictures.may_be_seen_by(self.program).then_some(pictures)
+    }
+
     fn newest(&self) -> Option<u64> {
-        let memory = self.memory.as_ref()?;
-        memory.pictures.newest(self.size, now_ms())
+        self.seen()?.newest(self.size, now_ms())
     }
 
     fn deliver(&mut self, shared: &Shared) -> Result<()> {
-        let mut state = shared.lock();
-        let State {
-            events: Some(events),
-            allocator: Some(allocator),
-            requests,
-            ..
-        } = &mut *state
-        else {
-            return Err(MF_E_SHUTDOWN.into());
+        let (events, allocator) = {
+            let state = shared.lock();
+            let events = state.events.clone().ok_or(MF_E_SHUTDOWN)?;
+            (events, state.allocator.clone().ok_or(MF_E_SHUTDOWN)?)
         };
+        // Without a lock: when a program keeps every sample, Windows waits a
+        // second for the next one, and no call to the camera waits with it.
         // SAFETY: live objects; the buffer is unlocked before it is used on.
         let sample = unsafe {
             let sample = allocator.AllocateSample()?;
@@ -461,11 +473,11 @@ impl Pictures {
             sample.SetSampleDuration((PICTURE_TIME.as_nanos() / 100) as i64)?;
             sample
         };
-        if let Some(Some(token)) = requests.pop_front() {
+        if let Some(Some(token)) = shared.lock().requests.pop_front() {
             // SAFETY: live objects.
             unsafe { sample.SetUnknown(&MFSampleExtension_Token, &token)? };
         }
-        tell(events, MEMediaSample, &sample.cast()?)
+        tell(&events, MEMediaSample, &sample.cast()?)
     }
 
     /// Fills a sample with the host's picture, or with the still one.
@@ -481,10 +493,9 @@ impl Pictures {
         }
         let now = Instant::now();
         self.shown = self
-            .memory
-            .as_ref()
+            .seen()
             // SAFETY: checked above.
-            .and_then(|memory| unsafe { memory.pictures.copy(self.size, now_ms(), rows, pitch) });
+            .and_then(|pictures| unsafe { pictures.copy(self.size, now_ms(), rows, pitch) });
         self.shown_at = now;
         if self.shown.is_none() {
             let still = self.still.get_or_insert_with(|| still::picture(size));

@@ -385,8 +385,9 @@ impl SharedControl {
         }
     }
 
-    /// The app on a Mac: its screens instead of the test pattern, and its
-    /// pointer and keyboard instead of the recorder. Asks for nothing: both
+    /// The app on a Mac: its screens instead of the test pattern, its
+    /// pointer and keyboard instead of the recorder, and buttons for its
+    /// sound and programs. Asks for nothing: both
     /// wait for the permissions the window asks for. Called once at start,
     /// before anything streams.
     #[cfg(target_os = "macos")]
@@ -395,6 +396,7 @@ impl SharedControl {
         self.input = Arc::new(crate::input::InputThread::controlling_this_mac(
             self.input_display.clone(),
         ));
+        self.deck = Arc::new(crate::deck::Deck::of_this_mac());
         crate::input::mac::watch::start(self, crate::input::mac::cg::blocked);
         crate::power::watch_this_mac(self.clone());
     }

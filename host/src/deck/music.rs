@@ -28,6 +28,22 @@ pub(crate) trait Player {
     fn playing(&mut self) -> Option<Playing>;
     /// Whether the program did it. None when it doesn't answer.
     fn order(&mut self, order: Order) -> Option<bool>;
+
+    /// Whether [`Self::playing`] knows anything on this computer. Without it
+    /// there are the buttons, and nothing says what plays.
+    fn knows(&self) -> bool {
+        true
+    }
+
+    /// Why nothing can be ordered at the moment, if so.
+    fn blocked(&self) -> Option<Words> {
+        None
+    }
+
+    /// What to do about that.
+    fn note(&self) -> Option<Words> {
+        None
+    }
 }
 
 pub(crate) struct Music<P> {
@@ -54,7 +70,8 @@ impl<P: Player> Source for Music<P> {
     }
 
     fn offers(&mut self) -> Vec<Group> {
-        let offers = ["player", "play", "next", "back"].map(|what| {
+        let all = ["player", "play", "next", "back"];
+        let offers = all[usize::from(!self.player.knows())..].iter().map(|what| {
             let what = action(what);
             Offer {
                 face: self.face(&what),
@@ -64,23 +81,25 @@ impl<P: Player> Source for Music<P> {
         vec![Group {
             id: "music",
             name: say("Music"),
-            offers: offers.into(),
+            offers: offers.collect(),
             searching: false,
-            note: None,
+            note: self.player.note(),
         }]
     }
 
     fn first(&mut self) -> Vec<Do> {
-        vec![action("player")]
+        let knows = self.player.knows();
+        vec![action(if knows { "player" } else { "play" })]
     }
 
     fn face(&mut self, what: &Do) -> Face {
         let state = match &self.playing {
+            _ if !self.player.knows() => Now::default(),
             None => Now::new(Look::Plain, say("Nothing is playing")),
             Some(playing) if playing.plays => Now::new(Look::On, say("Playing")),
             Some(_) => Now::new(Look::Plain, say("Paused")),
         };
-        match what.what.as_str() {
+        let mut face = match what.what.as_str() {
             "player" => {
                 let named = |text: &str| (!text.is_empty()).then(|| Words::Name(text.into()));
                 let playing = self.playing.clone().unwrap_or_default();
@@ -102,8 +121,12 @@ impl<P: Player> Source for Music<P> {
             },
             "next" => Face::new("next", say("Next title")),
             "back" => Face::new("back", say("Previous title")),
-            _ => super::unknown_face(),
+            _ => return super::unknown_face(),
+        };
+        if let Some(why) = self.player.blocked() {
+            face.now = Now::new(Look::Gone, why);
         }
+        face
     }
 
     fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words> {
@@ -113,6 +136,9 @@ impl<P: Player> Source for Music<P> {
             ("player" | "play", _) => Order::PlayOrPause,
             _ => return Err(super::unknown()),
         };
+        if let Some(why) = self.player.blocked() {
+            return Err(why);
+        }
         let done = self.player.order(order).ok_or_else(no_answer)?;
         done.then_some(())
             .ok_or_else(|| say("The program that plays didn't do it."))
@@ -128,6 +154,8 @@ mod tests {
         playing: Option<Playing>,
         orders: Vec<Order>,
         hangs: bool,
+        blind: bool,
+        blocked: bool,
     }
 
     impl Player for Fake {
@@ -137,6 +165,12 @@ mod tests {
         fn order(&mut self, order: Order) -> Option<bool> {
             self.orders.push(order);
             (!self.hangs).then_some(true)
+        }
+        fn knows(&self) -> bool {
+            !self.blind
+        }
+        fn blocked(&self) -> Option<Words> {
+            self.blocked.then(|| say("Accessibility is off"))
         }
     }
 
@@ -185,5 +219,25 @@ mod tests {
         music.player.hangs = true;
         let next = music.press(&action("next"), &Press::on(Part::Middle));
         assert_eq!(next, Err(no_answer()));
+    }
+
+    #[test]
+    fn without_a_title_there_are_the_buttons() {
+        let mut music = Music::new(Fake {
+            blind: true,
+            ..Fake::default()
+        });
+        assert_eq!(music.first(), [action("play")]);
+        let offers = music.offers().remove(0).offers;
+        assert_eq!(offers.len(), 3);
+        // Nothing is said that nobody knows.
+        assert!(offers.iter().all(|offer| offer.face.now == Now::default()));
+        music
+            .press(&action("play"), &Press::on(Part::Middle))
+            .unwrap();
+        music.player.blocked = true;
+        assert_eq!(music.face(&action("next")).now.look, Look::Gone);
+        let press = music.press(&action("next"), &Press::on(Part::Middle));
+        assert!(press.is_err() && music.player.orders.len() == 1);
     }
 }

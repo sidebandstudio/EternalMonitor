@@ -298,7 +298,7 @@ struct StreamControls: View {
             if !has, connection.state == .connected, model.page == .deck { model.page = .tiles }
         }
         .onChange(of: settings.keepScreenAwake) { _, keepAwake in
-            UIApplication.shared.isIdleTimerDisabled = keepAwake
+            StaysAwake.forPicture = keepAwake
         }
         #if DEBUG
         .onAppear(perform: openForPreview)

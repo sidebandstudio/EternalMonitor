@@ -2,16 +2,22 @@
 //! uses it, but loaded here: nothing is registered and no camera is made.
 #![cfg(windows)]
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::fs::File;
+use std::os::windows::io::AsRawHandle;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use eternal_camera::{still, DllGetClassObject};
 use eternal_host::camera::pc_camera::{remove, PcCamera};
 use eternal_host::camera::Programs;
-use eternal_wire::camera::feed::{CAMERA_NAME, CLASS_ID, SIZES, USER_ATTRIBUTE};
-use windows::core::{Interface, GUID, HSTRING, PWSTR};
+use eternal_wire::camera::feed::{
+    feed_bytes, section_names, CAMERA_NAME, CLASS_ID, SIZES, USER_ATTRIBUTE,
+};
+use windows::core::{Interface, Result, GUID, HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaSource, IMFSampleAllocatorControl, IMFSourceReader,
+    IMFActivate, IMFMediaSource, IMFSample, IMFSampleAllocatorControl, IMFSourceReader,
     IMFVideoSampleAllocatorEx, MFCreateAttributes, MFCreateSourceReaderFromMediaSource,
     MFCreateVideoSampleAllocatorEx, MFEnumDeviceSources, MFStartup, MFSTARTUP_FULL,
     MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
@@ -19,6 +25,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, IClassFactory, COINIT_MULTITHREADED};
+use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE, SEC_RESERVE};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const LONG_ENOUGH: Duration = Duration::from_secs(20);
@@ -29,14 +36,29 @@ fn alone() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Where Windows writes the process id of the program that opened the camera:
+/// MF_FRAMESERVER_CLIENTCONTEXT_CLIENTPID.
+const PROGRAM: GUID = GUID::from_u128(0x5f8d322e_0fe4_43e4_9e50_d83ecd9fc2b8);
+
 /// A program that shows the camera.
 struct Program {
     source: IMFMediaSource,
     reader: IMFSourceReader,
+    /// Only for a camera that isn't in Windows' camera service.
+    allocator: Option<IMFVideoSampleAllocatorEx>,
 }
+
+// SAFETY: Media Foundation's objects may be used from any thread.
+unsafe impl Send for Program {}
+unsafe impl Sync for Program {}
 
 impl Program {
     fn new(user: &str) -> Self {
+        Self::of(std::process::id(), user)
+    }
+
+    /// With the camera of `user`, opened by this process.
+    fn of(program: u32, user: &str) -> Self {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
@@ -52,23 +74,24 @@ impl Program {
             activate
                 .SetString(&GUID::from_u128(USER_ATTRIBUTE), &HSTRING::from(user))
                 .unwrap();
+            activate.SetUINT32(&PROGRAM, program).unwrap();
             let source: IMFMediaSource = activate.ActivateObject().unwrap();
             let mut allocator = std::ptr::null_mut();
             MFCreateVideoSampleAllocatorEx(&IMFVideoSampleAllocatorEx::IID, &mut allocator)
                 .unwrap();
             let allocator = IMFVideoSampleAllocatorEx::from_raw(allocator.cast());
-            source
-                .cast::<IMFSampleAllocatorControl>()
-                .unwrap()
-                .SetDefaultAllocator(0, &allocator)
-                .unwrap();
-            Self::with(source)
+            give_allocator(&source, &allocator);
+            Self::with(source, Some(allocator))
         }
     }
 
-    fn with(source: IMFMediaSource) -> Self {
+    fn with(source: IMFMediaSource, allocator: Option<IMFVideoSampleAllocatorEx>) -> Self {
         let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, None) }.unwrap();
-        Self { source, reader }
+        Self {
+            source,
+            reader,
+            allocator,
+        }
     }
 
     /// Through Windows' list of cameras and its camera service.
@@ -95,7 +118,7 @@ impl Program {
                     .GetAllocatedString(key, &mut name, &mut 0)
                     .is_ok_and(|()| name.to_string().unwrap().starts_with(CAMERA_NAME))
             })?;
-            Some(Self::with(named.ActivateObject().unwrap()))
+            Some(Self::with(named.ActivateObject().unwrap(), None))
         }
     }
 
@@ -107,16 +130,24 @@ impl Program {
         }
     }
 
+    /// The next sample, or none when only something about them changed.
+    fn sample(&self) -> Result<Option<IMFSample>> {
+        let (mut flags, mut sample) = (0, None);
+        unsafe {
+            self.reader
+                .ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+        }
+        Ok(sample)
+    }
+
     /// The next picture, without padding.
     fn picture(&self) -> Vec<u8> {
         let until = Instant::now() + LONG_ENOUGH;
         while Instant::now() < until {
-            let (mut flags, mut sample) = (0, None);
             unsafe {
-                self.reader
-                    .ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))
-                    .unwrap();
-                let Some(sample) = sample else { continue };
+                let Some(sample) = self.sample().unwrap() else {
+                    continue;
+                };
                 let buffer = sample.ConvertToContiguousBuffer().unwrap();
                 let (mut start, mut length) = (std::ptr::null_mut(), 0);
                 buffer.Lock(&mut start, None, Some(&mut length)).unwrap();
@@ -136,9 +167,15 @@ impl Program {
     }
 }
 
+fn give_allocator(source: &IMFMediaSource, allocator: &IMFVideoSampleAllocatorEx) {
+    let control: IMFSampleAllocatorControl = source.cast().unwrap();
+    unsafe { control.SetDefaultAllocator(0, allocator).unwrap() };
+}
+
 impl Drop for Program {
     fn drop(&mut self) {
-        unsafe { self.source.Shutdown().unwrap() };
+        // A test may have ended it already.
+        let _ = unsafe { self.source.Shutdown() };
     }
 }
 
@@ -197,12 +234,126 @@ fn the_app_may_come_later_and_come_again() {
     for light in [70, 90] {
         let mut camera = PcCamera::without_windows_camera().unwrap();
         program.sees("the app's picture", |bytes| {
+            camera.wanted();
             camera.show(2, &mut |to| to.fill(light));
             bytes.iter().all(|b| *b == light)
         });
         drop(camera);
         program.sees("the still picture", |bytes| bytes == still);
     }
+}
+
+/// Another user's program gets the still picture, and asks nobody anything.
+#[test]
+fn only_this_users_programs_see_the_pictures() {
+    let _alone = alone();
+    let mut camera = PcCamera::without_windows_camera().unwrap();
+    // Process 4 is Windows itself.
+    let theirs = Program::of(4, &PcCamera::user());
+    theirs.choose(1);
+    let still = still::picture(SIZES[1]);
+    for _ in 0..30 {
+        assert!(theirs.picture() == still);
+        assert_eq!(camera.wanted(), None);
+        camera.show(1, &mut |to| to.fill(90));
+    }
+    drop(theirs);
+    let ours = Program::new(&PcCamera::user());
+    ours.choose(1);
+    ours.sees("the app's picture", |bytes| {
+        camera.wanted();
+        camera.show(1, &mut |to| to.fill(90));
+        bytes.iter().all(|b| *b == 90)
+    });
+}
+
+/// A program may keep the pictures it got. The camera then waits for a free
+/// place, and answers and ends all the same.
+#[test]
+fn the_camera_answers_when_a_program_keeps_its_pictures() {
+    let program = Arc::new(Program::new("nobody"));
+    program.choose(2);
+    let kept = Arc::new(AtomicUsize::new(0));
+    let (reads, count) = (program.clone(), kept.clone());
+    // It waits for the next picture for ever.
+    std::thread::spawn(move || {
+        let mut samples = Vec::new();
+        while let Ok(sample) = reads.sample() {
+            samples.extend(sample);
+            count.store(samples.len(), Ordering::Relaxed);
+        }
+    });
+    let (mut last, mut since) = (0, Instant::now());
+    while last < 5 || since.elapsed() < Duration::from_millis(500) {
+        let now = kept.load(Ordering::Relaxed);
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        assert!(since.elapsed() < LONG_ENOUGH, "only {last} pictures came");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..20 {
+        let start = Instant::now();
+        // As good as any other call: they all need the same lock.
+        give_allocator(&program.source, program.allocator.as_ref().unwrap());
+        let took = start.elapsed();
+        assert!(took < Duration::from_millis(300), "{last} kept, {took:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let start = Instant::now();
+    unsafe { program.source.Shutdown().unwrap() };
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+/// Memory of the same name that isn't the app's own isn't used.
+#[test]
+fn memory_of_others_is_left_alone() {
+    let _alone = alone();
+    let user = PcCamera::user();
+    let name = HSTRING::from(format!("Local\\{}", section_names(&user)[0]));
+    let bytes = feed_bytes() as u32;
+    // Everybody may read this one, as nobody said otherwise.
+    let theirs = unsafe {
+        CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, 0, bytes, &name).unwrap()
+    };
+    assert!(PcCamera::without_windows_camera().is_err());
+    unsafe { CloseHandle(theirs).unwrap() };
+
+    // The app's own may still be there from its last run.
+    let first = PcCamera::without_windows_camera().unwrap();
+    let mut second = PcCamera::without_windows_camera().unwrap();
+    drop(first);
+    let program = Program::new(&user);
+    program.choose(2);
+    program.sees("the app's picture", |bytes| {
+        second.wanted();
+        second.show(2, &mut |to| to.fill(90));
+        bytes.iter().all(|b| *b == 90)
+    });
+    drop((program, second));
+
+    // Only promised memory, or a file's: reading it could fail at any time.
+    let still = still::picture(SIZES[2]);
+    let path = std::env::temp_dir().join(format!("em-camera-{}", std::process::id()));
+    let file = File::create_new(&path).unwrap();
+    file.set_len(bytes.into()).unwrap();
+    let file = HANDLE(file.as_raw_handle());
+    for (file, kind) in [
+        (INVALID_HANDLE_VALUE, PAGE_READWRITE | SEC_RESERVE),
+        (file, PAGE_READWRITE),
+    ] {
+        unsafe {
+            let memory = CreateFileMappingW(file, None, kind, 0, bytes, &name).unwrap();
+            let program = Program::new(&user);
+            program.choose(2);
+            for _ in 0..3 {
+                assert!(program.picture() == still);
+            }
+            drop(program);
+            CloseHandle(memory).unwrap();
+        }
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 /// The whole way, through Windows' camera service. It needs the DLL to be
@@ -228,6 +379,7 @@ fn a_program_finds_the_camera_in_windows_list() {
         program.sees("the still picture", |bytes| bytes == still);
         eprintln!("size {size} after {:?}", start.elapsed());
         program.sees("the app's picture", |bytes| {
+            camera.wanted();
             camera.show(size, &mut |to| to.fill(90));
             bytes.iter().all(|b| *b == 90)
         });
@@ -243,6 +395,7 @@ fn a_program_finds_the_camera_in_windows_list() {
     let mut camera = PcCamera::open().unwrap();
     eprintln!("the app's next start took {:?}", start.elapsed());
     program.sees("the next app's picture", |bytes| {
+        camera.wanted();
         camera.show(1, &mut |to| to.fill(120));
         bytes.iter().all(|b| *b == 120)
     });

@@ -28,9 +28,11 @@ import SwiftUI
 /// while the mapped monitor is disconnected.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
-/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds.
+/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds, until it is
+/// touched.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
-/// `mac-locked` a locked one, and `mac-no-control` one without Accessibility.
+/// `mac-locked` a locked one, `mac-no-control` one without Accessibility, and
+/// `mac-deck` its buttons.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
@@ -121,9 +123,10 @@ enum UIPreview {
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
-        case "deck", "deck-panel", "role":
-            UserDefaults.standard.set(mode == "role" ? nil : mode == "deck", forKey: ConnectionManager.onlyDeckKey)
-            manager.previewDeck(only: mode == "deck")
+        case "deck", "deck-panel", "role", "mac-deck":
+            let only = mode == "deck" || mode == "mac-deck"
+            UserDefaults.standard.set(mode == "role" ? nil : only, forKey: ConnectionManager.onlyDeckKey)
+            manager.previewDeck(only: only, mac: mode == "mac-deck")
         case "draw": manager.previewScreen(.tablet)
         case "mac", "mac-no-control": manager.previewScreen(.secondScreen, mac: true, control: mode == "mac")
         case "mac-mirror": manager.previewScreen(.mirror, mac: true)
