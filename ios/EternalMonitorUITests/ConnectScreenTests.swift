@@ -143,13 +143,14 @@ final class ConnectScreenTests: UITestCase {
 
     /// The card can come up under a finger or a Pencil that is drawing.
     func testAStrokeNeverUsesAnotherComputer() {
-        var app = launch("reconnecting")
+        // The other computer is there, so its button leads to the list.
+        var app = launch("reconnecting", given: "Main Mac")
         let button = app.buttons["display.useAnother"], card = app.staticTexts["display.reconnecting"]
         XCTAssertTrue(button.waitForExistence(timeout: 12))
         let spot = button.frame
         // One that was already going when it came, and ends on the button once
         // that takes taps.
-        app = launch("reconnecting-touched")
+        app = launch("reconnecting-touched", given: "Main Mac")
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 12))
         XCTAssertFalse(card.exists)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.midX, dy: spot.midY)).press(forDuration: 2)
@@ -157,7 +158,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2), "the stroke pressed the button")
         useAnother(app)
         // And one that begins while the card has just come.
-        app = launch("reconnecting", card: "untouchable")
+        app = launch("reconnecting", given: "Main Mac", card: "untouchable")
         XCTAssertTrue(button.waitForExistence(timeout: 12))
         for _ in 0..<2 { button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         XCTAssertFalse(app.buttons["connect.pc"].waitForExistence(timeout: 2))
@@ -318,6 +319,8 @@ final class ConnectScreenTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "old-pc"
+        // No PC saved by an earlier test, which would be offered instead.
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
         let card = app.descendants(matching: .any)["connect.oldPC"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), app.debugDescription)
