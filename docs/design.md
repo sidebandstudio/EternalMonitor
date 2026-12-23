@@ -42,7 +42,24 @@ under the SIL Open Font License 1.1.
   `host/src/gui/widgets.rs` (buttons, toggle, segmented control, slider,
   setting rows, banners, charts).
 - iPad: `ios/EternalMonitor/App/DesignSystem.swift`.
-- Website: `docs/style.css`.
+- Website: `docs/style.css` for every page, `docs/home.css` and `docs/home.js`
+  for the home page only.
+
+## Website
+
+- One painted world. The desktops on the site are three paintings
+  (`docs/assets/world`: `bay`, `beach` and `town`), each wide enough to run on
+  from a computer onto the iPad or iPhone Duo beside it. Devices sit in front of
+  them as empty frames (`docs/assets/hardware`), so any picture fits any device.
+  `.pair` and `.gd-*` in `style.css` place them.
+- Show the feature by letting people use it: move the windows and the iPad,
+  draw, open the controls, run Fix it, fold the phone. A picture of the app
+  is the real app (`docs/assets/windows-home.webp`).
+- Lime fills a whole section only where someone draws. The ink there is
+  `docs/assets/world/harbour.json`, drawn stroke by stroke.
+- Headings are Geist SemiBold, two lines or fewer, sentence case. No small
+  labels above headings and no numbers on sections.
+- What isn't released yet says so in words next to its picture.
 
 ## Motion
 
@@ -52,8 +69,8 @@ and every surface honours the system's reduce-motion setting.
 
 - Website: `docs/style.css` keeps the `.reveal` scroll reveal (a short fade
   and 14 px rise); `docs/script.js` adds `.visible` and the nav's scroll
-  state. The hero film plays silently only when it is in view and the
-  visitor has not asked for reduced motion. Nothing is hidden without
+  state. `docs/home.js` runs each demo only while it is in view, and with
+  reduced motion shows its finished state instead. Nothing is hidden without
   JavaScript (`html.no-js`).
 - iPad: `Motion` in `ios/EternalMonitor/App/DesignSystem.swift` holds the shared
   springs. `entrance(_:delay:)` staggers the connect screen, `PulseRings` waits

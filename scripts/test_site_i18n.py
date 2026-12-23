@@ -100,10 +100,10 @@ class CheckTest(unittest.TestCase):
 
     def test_missing_and_extra_keys(self):
         data = self.strings("de")
-        del data["nav.how"]
+        del data["nav.help"]
         data["nav.extra"] = "Extra"
         self.save("de", data)
-        self.assertReports("de.json is missing ['nav.how']")
+        self.assertReports("de.json is missing ['nav.help']")
         self.assertReports("de.json has keys English does not: ['nav.extra']")
 
     def test_tags_must_match(self):
@@ -117,7 +117,7 @@ class CheckTest(unittest.TestCase):
 
     def test_markup_is_refused(self):
         data = self.strings("es")
-        data["nav.how"] = "Cómo <b>funciona</b>"
+        data["nav.help"] = "Cómo <b>funciona</b>"
         self.save("es", data)
         self.assertReports("stray < or >")
 
@@ -125,21 +125,21 @@ class CheckTest(unittest.TestCase):
         data = self.strings("ja")
         data["download.form.send"] = "送信"
         data["common.req.windows"] = "Windows 10 または 11"
-        data["film.pause"] = "フィルムを一時停止"
+        data["download.ipad.version"] = "バージョン{version}"
         self.save("ja", data)
         self.assertReports("ja.json 'download.form.send': missing ['hello@sideband.studio']")
         self.assertReports("ja.json 'common.req.windows': missing ['1809', '64']")
-        self.assertReports("ja.json 'film.pause': placeholders differ")
+        self.assertReports("ja.json 'download.ipad.version': placeholders differ")
 
     def test_empty_string(self):
         data = self.strings("ko")
-        data["nav.how"] = " "
+        data["nav.help"] = " "
         self.save("ko", data)
-        self.assertReports("ko.json 'nav.how': empty")
+        self.assertReports("ko.json 'nav.help': empty")
 
     def test_english_edit_without_extract(self):
-        self.edit_page("index.html", "Three steps.</h2>", "Four steps.</h2>")
-        self.assertReports("en.json 'index.how.title' is 'Three steps.'; the page says 'Four steps.'")
+        self.edit_page("index.html", "Two apps, both free</h2>", "Three apps, all free</h2>")
+        self.assertReports("en.json 'index.get.title' is 'Two apps, both free'; the page says 'Three apps, all free'")
 
     def test_unknown_key_in_page(self):
         self.edit_page("download.html", 'data-i18n="download.heading"', 'data-i18n="download.headline"')
@@ -147,18 +147,18 @@ class CheckTest(unittest.TestCase):
         self.assertReports("en.json 'download.heading' is not used anywhere")
 
     def test_one_key_one_english(self):
-        self.edit_page("download.html", 'data-i18n="nav.knownIssues">Known issues</a>\n',
-                       'data-i18n="nav.knownIssues">Known problems</a>\n')
+        self.edit_page("download.html", 'data-i18n="nav.knownIssues">Known issues</a></li>\n',
+                       'data-i18n="nav.knownIssues">Known problems</a></li>\n')
         self.assertReports("key 'nav.knownIssues' has two English texts")
 
     def test_attribute_key_needs_its_attribute(self):
-        self.edit_page("index.html", 'aria-label="Explore pairing" data-i18n-aria-label=', 'title="Explore pairing" data-i18n-aria-label=')
-        self.assertReports("data-i18n-aria-label='index.film.pair.more' on an element without aria-label")
+        self.edit_page("index.html", 'aria-label="Main" data-i18n-aria-label=', 'title="Main" data-i18n-aria-label=')
+        self.assertReports("data-i18n-aria-label='nav.main' on an element without aria-label")
 
     def test_extract_rewrites_english(self):
-        self.edit_page("index.html", "Three steps.</h2>", "Four steps.</h2>")
+        self.edit_page("index.html", "Two apps, both free</h2>", "Three apps, all free</h2>")
         self.assertEqual(site_i18n.extract(), [])
-        self.assertEqual(self.strings("en")["index.how.title"], "Four steps.")
+        self.assertEqual(self.strings("en")["index.get.title"], "Three apps, all free")
         self.assertEqual(self.strings("en")["page.englishOnly"], "This page is in English only.")
 
 
