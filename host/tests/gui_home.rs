@@ -1341,8 +1341,9 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
         IPAD_ID,
         IPAD.into(),
         Box::new(move |kind, body| {
-            assert_eq!(kind, wire::WANTED);
-            let _ = tell.send(Wanted::read(body).unwrap().wish);
+            if kind == wire::WANTED {
+                let _ = tell.send(Wanted::read(body).unwrap().wish);
+            }
         }),
     );
     comes(

@@ -70,8 +70,12 @@ fn draw(to: &mut [u8], width: usize, time: usize) {
         line[bar..(bar + width / 40).min(width)].fill(235);
     }
     for line in colour.chunks_exact_mut(width) {
-        for (x, two) in line.chunks_exact_mut(2).enumerate() {
-            two.copy_from_slice(if x < width / 4 { &RED[1..] } else { &BLUE[1..] });
+        for (x, two) in line.as_chunks_mut().0.iter_mut().enumerate() {
+            *two = if x < width / 4 {
+                [RED[1], RED[2]]
+            } else {
+                [BLUE[1], BLUE[2]]
+            };
         }
     }
 }
