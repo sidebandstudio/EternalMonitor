@@ -130,7 +130,7 @@ final class CodePairingTests: XCTestCase {
         XCTAssertTrue(ipad.poll(now: t0 + .milliseconds(100)).isEmpty)
         guard case .send(let again)? = ipad.poll(now: t0 + .milliseconds(150)).first else { return XCTFail("it asks again") }
         XCTAssertEqual(again, ipad.message)
-        guard case .unanswered(found: false)? = ipad.poll(now: t0 + .milliseconds(750)).first else { return XCTFail("nobody is there") }
+        guard case .unanswered(found: false)? = ipad.poll(now: t0 + .milliseconds(1750)).first else { return XCTFail("nobody is there") }
         XCTAssertTrue(hear(ipad, v, "answer.here").isEmpty, "over")
 
         let found = try exchange(v)
@@ -139,5 +139,20 @@ final class CodePairingTests: XCTestCase {
         let locked = try exchange(v)
         guard case .unanswered(found: true)? = locked.handleDatagram(now: t0, datagram: v["answer.here"], slotId: { _ in nil }).first
         else { return XCTFail("no keys, no share") }
+    }
+
+    /// Without a code it only finds the PC, which shows its own then.
+    func testWithoutACodeItOnlyAsks() throws {
+        let v = try Vectors("code_golden.txt")
+        let asks = { [self] in
+            try CodeExchange(now: t0, code: nil, version: text(v["input.ipad_version"]), random: SeededRandom(le64(v["input.random_seed"], 0)))
+        }
+        let ipad = try asks()
+        XCTAssertEqual(hex(ipad.message), hex(v["ask.who"]))
+        guard case .send? = ipad.poll(now: t0 + .seconds(4)).first else { return XCTFail("it still asks") }
+        guard case .found? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
+        XCTAssertTrue(hear(ipad, v, "answer.share").isEmpty, "over")
+        guard case .refused(.closed)? = hear(try asks(), v, "answer.closed").first else { return XCTFail("nobody can pair") }
+        guard case .unanswered(found: false)? = try asks().poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody is there") }
     }
 }

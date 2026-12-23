@@ -1152,7 +1152,7 @@ mod tests {
             screen_pt_w: 1366,
             screen_pt_h: 1024,
             refresh_hz: 120,
-            preferred_fps: 120,
+            preferred_fps: 60,
             device_id: 0x0102_0304_0506_0708,
             device_name: "iPad".into(),
             role: ROLE_COMPANION,

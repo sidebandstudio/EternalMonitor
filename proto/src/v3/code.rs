@@ -16,9 +16,10 @@
 //! and that exchange is over.
 //!
 //! CPace's inputs: the six ASCII digits; `CI` is `lv_cat("ipad:" ‖ slot_id,
-//! "host:" ‖ host_id)`; `sid` is the iPad's nonce; `ADa` is `lv_cat(iPad
-//! version, "code", [3])` and `ADb` `lv_cat(host version, nonce_r)`. The
-//! secret is HKDF-SHA-256 with salt `"EM v3 cpace psk"`, IKM the ISK and info
+//! "host:" ‖ host_id)`; `sid` is the iPad's nonce followed by the host's
+//! cookie, so both sides put in something the other can't choose or foresee;
+//! `ADa` is `lv_cat(iPad version, "code", [3])` and `ADb` `lv_cat(host
+//! version, nonce_r)`. The secret is HKDF-SHA-256 with salt `"EM v3 cpace psk"`, IKM the ISK and info
 //! `"pair"`.
 
 use std::time::Duration;
@@ -231,9 +232,17 @@ impl Answer {
     }
 }
 
+/// The exchange's `sid`.
+fn session_id(nonce: &Id16, cookie: &[u8; COOKIE_LEN]) -> [u8; 32] {
+    let mut sid = [0; 32];
+    sid[..16].copy_from_slice(nonce);
+    sid[16..].copy_from_slice(cookie);
+    sid
+}
+
 /// What both sides know once the host answered [`Ask::Who`].
 struct Parties<'a> {
-    nonce: &'a Id16,
+    sid: &'a [u8; 32],
     slot_id: &'a Id16,
     host_id: &'a Id16,
     ipad_version: &'a str,
@@ -245,7 +254,7 @@ impl Parties<'_> {
         let digits = Zeroizing::new(format!("{code:06}"));
         let ipad = [b"ipad:".as_slice(), self.slot_id].concat();
         let host = [b"host:".as_slice(), self.host_id].concat();
-        generator(digits.as_bytes(), &lv_cat(&[&ipad, &host]), self.nonce)
+        generator(digits.as_bytes(), &lv_cat(&[&ipad, &host]), self.sid)
     }
 
     fn transcript(&self, ya: &Key32, yb: &Key32, nonce_r: &Id16) -> Vec<u8> {
@@ -379,8 +388,9 @@ impl<A: PeerAddr> CodeHost<A> {
         if self.exchanges.len() >= MAX_EXCHANGES {
             return None;
         }
+        let sid = session_id(&nonce, cookie);
         let parties = Parties {
-            nonce: &nonce,
+            sid: &sid,
             slot_id,
             host_id: &self.host_id,
             ipad_version,
@@ -391,7 +401,7 @@ impl<A: PeerAddr> CodeHost<A> {
         self.rng.fill(&mut nonce_r);
         let ours = share.point;
         let said = parties.transcript(point, &ours, &nonce_r);
-        let secret = parties.secret(&*share.isk(point, &nonce, &said)?);
+        let secret = parties.secret(&*share.isk(point, &sid, &said)?);
         let answer = Answer::Share {
             nonce,
             nonce_r,
@@ -478,6 +488,13 @@ impl<A: PeerAddr> CodeHost<A> {
         heard
     }
 
+    /// Ends every exchange, and the pairing after one, without an answer.
+    pub fn clear(&mut self) {
+        self.exchanges.clear();
+        self.pairing.close();
+        self.pairing.abandon();
+    }
+
     /// Runs the timers.
     pub fn poll(&mut self, now: Duration) {
         self.exchanges.retain(|e| now < e.until);
@@ -507,6 +524,7 @@ pub struct CodeClient {
 
 struct Sharing {
     share: Share,
+    sid: [u8; 32],
     slot_id: Id16,
     host_id: Id16,
     host_version: String,
@@ -549,8 +567,9 @@ impl CodeClient {
                 ..
             } if self.sharing.is_none() => {
                 let slot_id = slot_id(&host_id);
+                let sid = session_id(&self.nonce, &cookie);
                 let generator = Parties {
-                    nonce: &self.nonce,
+                    sid: &sid,
                     slot_id: &slot_id,
                     host_id: &host_id,
                     ipad_version: &self.version,
@@ -567,6 +586,7 @@ impl CodeClient {
                 };
                 self.sharing = Some(Sharing {
                     share,
+                    sid,
                     slot_id,
                     host_id,
                     host_version,
@@ -576,14 +596,14 @@ impl CodeClient {
             Answer::Share { nonce_r, point, .. } => {
                 let sharing = self.sharing.take()?;
                 let parties = Parties {
-                    nonce: &self.nonce,
+                    sid: &sharing.sid,
                     slot_id: &sharing.slot_id,
                     host_id: &sharing.host_id,
                     ipad_version: &self.version,
                     host_version: &sharing.host_version,
                 };
                 let said = parties.transcript(&sharing.share.point, &point, &nonce_r);
-                let isk = sharing.share.isk(&point, &self.nonce, &said)?;
+                let isk = sharing.share.isk(&point, &sharing.sid, &said)?;
                 Some(CodeEvent::Agreed(Invitation {
                     method: PairMethod::Code,
                     host_id: sharing.host_id,

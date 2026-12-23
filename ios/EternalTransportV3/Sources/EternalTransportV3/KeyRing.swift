@@ -137,6 +137,12 @@ public struct KeyRing {
         keys.first { $0.listed == .active }?.key
     }
 
+    /// The host has said at least once that it holds a key of this ring, or
+    /// that it did.
+    public var wasPaired: Bool {
+        !tombstoned.isEmpty || keys.contains { $0.listed != nil }
+    }
+
     public func holds(_ devId: Id16) -> Bool {
         keys.contains { $0.key.devId == devId }
     }

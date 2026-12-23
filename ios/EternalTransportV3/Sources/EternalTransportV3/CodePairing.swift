@@ -27,6 +27,8 @@ public enum CodeOutput {
     /// Pair with this.
     case agreed(Invitation)
     case refused(CodeRefusal)
+    /// Without a code: a PC with v3 is there, and shows its code now.
+    case found
     /// No answer in time. `found`: a PC with v3 is there.
     case unanswered(found: Bool)
 }
@@ -34,7 +36,9 @@ public enum CodeOutput {
 public struct CodeConfig: Sendable {
     public var retryInterval: Duration = .milliseconds(150)
     /// How long the iPad asks whether a PC with v3 is there.
-    public var findWindow: Duration = .milliseconds(750)
+    public var findWindow: Duration = .milliseconds(1750)
+    /// The same without a code: nothing else goes on meanwhile.
+    public var askWindow: Duration = .seconds(5)
     public var shareWindow: Duration = .seconds(5)
 
     public init() {}
@@ -45,13 +49,13 @@ public struct CodeConfig: Sendable {
 public final class CodeExchange {
     private enum Step {
         case finding
-        case sharing(CPace.Share, slotId: Id16, hostId: Id16, hostVersion: String)
+        case sharing(CPace.Share, sid: [UInt8], hostId: Id16, hostVersion: String)
         case agreed
         case over
     }
 
     private let config: CodeConfig
-    private let code: UInt32
+    private let code: UInt32?
     private let version: String
     private let random: RandomSource
     private let nonce: [UInt8]
@@ -61,8 +65,9 @@ public final class CodeExchange {
     private var started: Duration
     private var lastSent: Duration
 
-    /// Send `message`, then feed it datagrams and `poll`.
-    public init(now: Duration, code: UInt32, version: String, config: CodeConfig = CodeConfig(), random: RandomSource = SystemRandom()) throws {
+    /// Send `message`, then feed it datagrams and `poll`. Without a code this
+    /// only asks for the PC, which then shows its own.
+    public init(now: Duration, code: UInt32?, version: String, config: CodeConfig = CodeConfig(), random: RandomSource = SystemRandom()) throws {
         guard V3.isVersion(version) else { throw V3Error.wire(.invalidField("version")) }
         var nonce = [UInt8](repeating: 0, count: 16)
         random.fill(&nonce)
@@ -88,24 +93,29 @@ public final class CodeExchange {
         case (.refused(let why), _):
             step = .over
             return [.refused(why)]
+        case (.here, .finding) where code == nil:
+            step = .over
+            return [.found]
         case (.here(let hostId, let cookie, let hostVersion), .finding):
             var secret = [UInt8](repeating: 0, count: 32)
             random.fill(&secret)
             defer { wipe(&secret) }
-            guard let slotId = slotId(hostId), let share = try? CPace.Share(generator: generator(slotId, hostId), secret: secret) else {
+            // Both sides put in something the other can't choose or foresee.
+            let sid = nonce + cookie
+            guard let slotId = slotId(hostId), let share = try? CPace.Share(generator: generator(slotId, hostId, sid), secret: secret) else {
                 step = .over
                 return [.unanswered(found: true)]
             }
-            step = .sharing(share, slotId: slotId, hostId: hostId, hostVersion: hostVersion)
+            step = .sharing(share, sid: sid, hostId: hostId, hostVersion: hostVersion)
             ask = CodeWire.share(nonce: nonce, cookie: cookie, slotId: slotId, version: version, point: share.point)
             started = now
             lastSent = now
             return [.send(ask)]
-        case (.share(let nonceR, let point), .sharing(let share, _, let hostId, let hostVersion)):
+        case (.share(let nonceR, let point), .sharing(let share, let sid, let hostId, let hostVersion)):
             let ada = V3.lvCat([Array(version.utf8), Array("code".utf8), [V3.protocolVersion]])
             let adb = V3.lvCat([Array(hostVersion.utf8), nonceR.bytes])
             let said = CPace.transcript(ya: share.point, ada: ada, yb: point, adb: adb)
-            guard let isk = share.isk(theirs: point, sid: nonce, transcript: said) else { return [] }
+            guard let isk = share.isk(theirs: point, sid: sid, transcript: said) else { return [] }
             step = .agreed
             let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: isk.symmetricKey, salt: Array("EM v3 cpace psk".utf8),
                                                 info: Array("pair".utf8), outputByteCount: 32)
@@ -120,7 +130,7 @@ public final class CodeExchange {
     public func poll(now: Duration) -> [CodeOutput] {
         let window: Duration, found: Bool
         switch step {
-        case .finding: (window, found) = (config.findWindow, false)
+        case .finding: (window, found) = (code == nil ? config.askWindow : config.findWindow, false)
         case .sharing: (window, found) = (config.shareWindow, true)
         case .agreed, .over: return []
         }
@@ -133,11 +143,11 @@ public final class CodeExchange {
         return [.send(ask)]
     }
 
-    private func generator(_ slotId: Id16, _ hostId: Id16) -> [UInt8] {
-        let digits = String(code)
+    private func generator(_ slotId: Id16, _ hostId: Id16, _ sid: [UInt8]) -> [UInt8] {
+        let digits = String(code ?? 0)
         let prs = Array((String(repeating: "0", count: max(0, 6 - digits.count)) + digits).utf8)
         let ci = V3.lvCat([Array("ipad:".utf8) + slotId.bytes, Array("host:".utf8) + hostId.bytes])
-        return CPace.generator(prs: prs, ci: ci, sid: nonce)
+        return CPace.generator(prs: prs, ci: ci, sid: sid)
     }
 }
 

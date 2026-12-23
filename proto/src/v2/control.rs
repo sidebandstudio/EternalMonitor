@@ -275,10 +275,12 @@ pub enum FailedReason {
     TooManyCaptureApps,
     SessionDisconnected,
     DriverNotResponding,
+    /// The PC is locked, and pairs nothing until it isn't.
+    Locked,
 }
 
 impl FailedReason {
-    pub const ALL: [FailedReason; 10] = [
+    pub const ALL: [FailedReason; 11] = [
         Self::Capture,
         Self::Encoder,
         Self::Transport,
@@ -289,6 +291,7 @@ impl FailedReason {
         Self::TooManyCaptureApps,
         Self::SessionDisconnected,
         Self::DriverNotResponding,
+        Self::Locked,
     ];
 
     pub fn token(self) -> &'static str {
@@ -303,6 +306,7 @@ impl FailedReason {
             Self::TooManyCaptureApps => "too_many_capture_apps",
             Self::SessionDisconnected => "session_disconnected",
             Self::DriverNotResponding => "driver_not_responding",
+            Self::Locked => "locked",
         }
     }
 
