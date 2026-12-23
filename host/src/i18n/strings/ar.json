@@ -845,5 +845,10 @@
   "Update the app on your iPhone or iPad to connect": "حدّث التطبيق على iPhone أو iPad للاتصال",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "التطبيق على iPhone أو iPad أقدم من EternalMonitor على هذا الـ Mac، لذلك لا يمكنهما الاتصال. حدّث EternalMonitor على جهازك من App Store، أو من TestFlight إذا كنت تستخدم الإصدار التجريبي.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "تعذر على مرمّز الفيديو في الـ Mac ترميز الفيديو بالخيارات المحددة في الإعدادات، لذلك قد تتأخر الصورة وقد يسخن الـ Mac. عد أولًا إلى الخيارات الموصى بها.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "قد تتأخر الصورة وقد يسخن الـ Mac. انقر على «إعادة التشغيل» لتجربة مرمّز الفيديو في الـ Mac مرة أخرى."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "قد تتأخر الصورة وقد يسخن الـ Mac. انقر على «إعادة التشغيل» لتجربة مرمّز الفيديو في الـ Mac مرة أخرى.",
+  "Nothing can connect": "لا يمكن لأي جهاز الاتصال",
+  "This Mac can't read its list of devices": "تعذّر على هذا الـ Mac قراءة قائمة أجهزته",
+  "Start over, then each device scans the code once more.": "ابدأ من جديد، ثم يمسح كل جهاز الرمز مرة أخرى.",
+  "This copy can't make a private connection": "لا تستطيع هذه النسخة إنشاء اتصال خاص",
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "هذه نسخة تجريبية، ولا يسمح macOS لنسخة تجريبية بحفظ المفاتيح. استخدم النسخة النهائية من EternalMonitor."
 }

@@ -223,8 +223,17 @@ mod mac {
         unsafe { CFString::wrap_under_get_rule(k) }
     }
 
+    /// The program isn't signed with a keychain access group.
+    const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018;
+
+    /// [`io::ErrorKind::Unsupported`] for a copy not signed for this Keychain.
     fn error(status: i32) -> io::Error {
-        io::Error::other(format!("Keychain status {status}"))
+        let kind = if status == ERR_SEC_MISSING_ENTITLEMENT {
+            io::ErrorKind::Unsupported
+        } else {
+            io::ErrorKind::Other
+        };
+        io::Error::new(kind, format!("Keychain status {status}"))
     }
 
     /// The item: generic password, service and account, in the

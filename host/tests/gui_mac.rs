@@ -3,6 +3,7 @@
 //! settings folder and the shared statistics.
 #![cfg(target_os = "macos")]
 
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -19,6 +20,8 @@ use egui_kittest::{
     kittest::{By, NodeT, Queryable},
     Harness, SnapshotResults,
 };
+use eternal_credstore::keyring::Durability;
+use eternal_credstore::Keyring;
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::capture::{SECOND_SCREEN_SWITCHED_OFF, SECOND_SCREEN_TRIED_AGAIN};
@@ -30,7 +33,8 @@ use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
 use eternal_host::transport::link::PeerId;
-use eternal_host::transport::session::ConfigSource;
+use eternal_host::transport::session::{ConfigSource, Connections};
+use eternal_host::transport::v3;
 use eternal_host::virtual_display::SecondScreenStatus;
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
@@ -38,6 +42,7 @@ use eternal_wire::v2::control::{
     MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
     SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TURN_UPRIGHT,
 };
+use eternal_wire::v3::Zeroizing;
 
 #[path = "support/window.rs"]
 mod support;
@@ -326,6 +331,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
+    a_mac_without_its_list_says_why(&mac);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     a_picture_that_stops_offers_no_repair(&mac);
     what_is_in_the_way_has_one_button(&mac, &mut results);
@@ -687,6 +693,49 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     mac.afresh();
 }
 
+/// The Keychain of a copy that isn't signed for it.
+struct NoKeychain;
+impl Keyring for NoKeychain {
+    fn load(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn store(&mut self, _: &[u8]) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn flush(&mut self) -> io::Result<Durability> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Without its list of paired devices a Mac takes no connection. The window
+/// says so where the code would be, and in Settings.
+fn a_mac_without_its_list_says_why(mac: &Mac) {
+    let shared = shared();
+    let dir = mac.dir.join("credentials");
+    let mut home = window(&shared, OPENS);
+    assert!(shows_code(&home));
+
+    v3::enable_in(&shared, &dir, NoKeychain);
+    let test_copy = "This copy can't make a private connection";
+    home.run_steps(4);
+    assert!(shows(&home, test_copy) && !shows_code(&home));
+    press(&mut home, "Settings");
+    assert!(shows(&home, test_copy));
+    assert_eq!(buttons(&home, "Start over"), 0);
+    drop(home);
+
+    std::fs::write(dir.join("host-id"), b"short").unwrap();
+    v3::enable_in(&shared, &dir, NoKeychain);
+    let mut home = window(&shared, OPENS);
+    let unreadable = "This Mac can't read its list of devices";
+    assert!(shows(&home, unreadable) && !shows_code(&home));
+    assert_eq!(buttons(&home, "Start over"), 1);
+    press(&mut home, "Settings");
+    assert!(shows(&home, unreadable));
+    assert_eq!(buttons(&home, "Start over"), 1);
+    mac.afresh();
+}
+
 fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut SnapshotResults) {
     let shared = shared();
     live(&shared, wifi());
@@ -970,6 +1019,11 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         home.run_steps(4);
         nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no local network"));
         shared.local_network_refused.store(false, Ordering::SeqCst);
+        v3::enable_in(&shared, &mac.dir.join("credentials"), NoKeychain);
+        home.run_steps(4);
+        nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no private connection"));
+        *shared.v3.lock() = None;
+        shared.session.lock().set_connections(Connections::V2);
         *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
         connect(&shared, wifi(), Duration::ZERO);
         fits(&mut home, "screen-recording-off");

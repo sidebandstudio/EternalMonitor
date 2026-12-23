@@ -845,5 +845,10 @@
   "Update the app on your iPhone or iPad to connect": "接続するにはiPhoneまたはiPadのアプリをアップデートしてください",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "iPhoneまたはiPadのアプリが、このMacのEternalMonitorより古いため、接続できません。デバイスのApp StoreでEternalMonitorをアップデートしてください。ベータ版をお使いの場合はTestFlightでアップデートしてください。",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "設定で選んだ内容では、Macのビデオエンコーダーが映像をエンコードできませんでした。映像が遅れたり、Macが熱くなったりすることがあります。まず、おすすめの設定に戻してください。",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "映像が遅れたり、Macが熱くなったりすることがあります。「再起動」をクリックして、Macのビデオエンコーダーをもう一度試してください。"
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "映像が遅れたり、Macが熱くなったりすることがあります。「再起動」をクリックして、Macのビデオエンコーダーをもう一度試してください。",
+  "Nothing can connect": "何も接続できません",
+  "This Mac can't read its list of devices": "このMacはデバイスの一覧を読み込めません",
+  "Start over, then each device scans the code once more.": "最初からやり直すと、各デバイスでもう一度コードを読み取ります。",
+  "This copy can't make a private connection": "このコピーではプライベート接続ができません",
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "これはテスト用のコピーで、macOSはテスト用のコピーに鍵の保存を許可しません。完成版のEternalMonitorをお使いください。"
 }

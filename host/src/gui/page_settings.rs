@@ -4,6 +4,7 @@
 
 use eframe::egui::{RichText, Ui};
 
+use super::connection_check;
 use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
@@ -12,6 +13,7 @@ use crate::control::VddStatus;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::picture::{Instead, Picture};
 use crate::transport::session::ClientInfo;
+use crate::transport::v3::NoList;
 
 impl AnalyzerApp {
     pub(super) fn settings_page(
@@ -202,7 +204,7 @@ impl AnalyzerApp {
     fn paired_rows(&mut self, ui: &mut Ui) {
         let devices = match crate::transport::v3::paired(&self.control.shared) {
             None => return,
-            Some(Err(_)) => return self.pairings_unreadable_row(ui),
+            Some(Err(why)) => return self.no_list_row(ui, why),
             Some(Ok(devices)) => devices,
         };
         let remove = tr("Remove");
@@ -229,18 +231,15 @@ impl AnalyzerApp {
         }
     }
 
-    fn pairings_unreadable_row(&mut self, ui: &mut Ui) {
-        let start_over = tr("Start over");
+    fn no_list_row(&mut self, ui: &mut Ui, why: NoList) {
+        let (title, text) = connection_check::no_list_text(self.platform, why);
+        let start_over = (why == NoList::Unreadable).then(|| tr("Start over"));
+        let width = start_over.map_or(0.0, |label| widgets::button_width(ui, None, label));
         let mut clicked = false;
-        widgets::setting_row(
-            ui,
-            tr("This PC can't read its list of iPads"),
-            tr("Start over, then each iPad scans the code once more."),
-            widgets::button_width(ui, None, start_over),
-            |ui| {
-                clicked = widgets::button(ui, Tone::Secondary, None, start_over).clicked();
-            },
-        );
+        widgets::setting_row(ui, title, text, width, |ui| {
+            clicked = start_over
+                .is_some_and(|label| widgets::button(ui, Tone::Secondary, None, label).clicked());
+        });
         widgets::rule(ui);
         if clicked {
             self.start_pairing_over();

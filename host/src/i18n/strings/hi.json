@@ -845,5 +845,10 @@
   "Update the app on your iPhone or iPad to connect": "कनेक्ट करने के लिए अपने iPhone या iPad का ऐप अपडेट करें",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "आपके iPhone या iPad का ऐप इस Mac के EternalMonitor से पुराना है, इसलिए वे कनेक्ट नहीं हो सकते। अपने डिवाइस पर App Store में EternalMonitor अपडेट करें, या बीटा में हों तो TestFlight में।",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "सेटिंग्स में चुने गए विकल्पों के साथ Mac का वीडियो एन्कोडर वीडियो एन्कोड नहीं कर सका, इसलिए तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। पहले सुझाए गए विकल्पों पर लौटें।",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। Mac का वीडियो एन्कोडर फिर से आज़माने के लिए “रीस्टार्ट करें” पर क्लिक करें।"
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "तस्वीर पीछे रह सकती है और Mac गर्म हो सकता है। Mac का वीडियो एन्कोडर फिर से आज़माने के लिए “रीस्टार्ट करें” पर क्लिक करें।",
+  "Nothing can connect": "कुछ भी कनेक्ट नहीं हो सकता",
+  "This Mac can't read its list of devices": "यह Mac अपनी डिवाइस सूची नहीं पढ़ पा रहा",
+  "Start over, then each device scans the code once more.": "फिर से शुरू करें, फिर हर डिवाइस एक बार और कोड स्कैन करेगा।",
+  "This copy can't make a private connection": "यह कॉपी प्राइवेट कनेक्शन नहीं बना सकती",
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "यह टेस्ट कॉपी है, और macOS टेस्ट कॉपी को कुंजियाँ रखने नहीं देता। इसकी जगह तैयार EternalMonitor इस्तेमाल करें।"
 }

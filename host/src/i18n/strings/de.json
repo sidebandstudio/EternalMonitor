@@ -845,5 +845,10 @@
   "Update the app on your iPhone or iPad to connect": "Aktualisiere die App auf deinem iPhone oder iPad zum Verbinden",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "Die App auf deinem iPhone oder iPad ist älter als EternalMonitor auf diesem Mac, deshalb können sie sich nicht verbinden. Aktualisiere EternalMonitor auf dem Gerät im App Store oder in TestFlight, wenn du bei der Beta dabei bist.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "Der Video-Encoder des Mac konnte mit den gewählten Einstellungen kein Video kodieren, deshalb kann das Bild verzögert sein und der Mac heiß werden. Geh zuerst zurück zu den empfohlenen Einstellungen.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Das Bild kann verzögert sein und der Mac heiß werden. Klicke auf „Neu starten“, um den Video-Encoder des Mac noch einmal zu versuchen."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Das Bild kann verzögert sein und der Mac heiß werden. Klicke auf „Neu starten“, um den Video-Encoder des Mac noch einmal zu versuchen.",
+  "Nothing can connect": "Nichts kann sich verbinden",
+  "This Mac can't read its list of devices": "Dieser Mac kann seine Geräteliste nicht lesen",
+  "Start over, then each device scans the code once more.": "Fang neu an, dann scannt jedes Gerät den Code noch einmal.",
+  "This copy can't make a private connection": "Diese Kopie kann keine private Verbindung herstellen",
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "Das ist eine Testkopie, und macOS lässt eine Testkopie die Schlüssel nicht aufbewahren. Nimm stattdessen das fertige EternalMonitor."
 }

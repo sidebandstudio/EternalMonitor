@@ -845,5 +845,10 @@
   "Update the app on your iPhone or iPad to connect": "Обновите приложение на iPhone или iPad, чтобы подключиться",
   "The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta.": "Приложение на iPhone или iPad старее, чем EternalMonitor на этом Mac, поэтому они не могут подключиться. Обновите EternalMonitor на устройстве в App Store или в TestFlight, если у вас бета-версия.",
   "The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.": "Видеокодер Mac не смог кодировать видео с параметрами из настроек, поэтому изображение может запаздывать, а Mac нагреваться. Сначала вернитесь к рекомендуемым параметрам.",
-  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Изображение может запаздывать, а Mac нагреваться. Нажмите «Перезапустить», чтобы снова попробовать видеокодер Mac."
+  "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Изображение может запаздывать, а Mac нагреваться. Нажмите «Перезапустить», чтобы снова попробовать видеокодер Mac.",
+  "Nothing can connect": "Подключиться нельзя",
+  "This Mac can't read its list of devices": "Этот Mac не может прочитать свой список устройств",
+  "Start over, then each device scans the code once more.": "Начните заново, затем каждое устройство ещё раз отсканирует код.",
+  "This copy can't make a private connection": "Эта копия не может создать личное подключение",
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "Это тестовая копия, а macOS не разрешает тестовой копии хранить ключи. Используйте готовую версию EternalMonitor."
 }

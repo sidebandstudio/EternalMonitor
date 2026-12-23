@@ -1355,10 +1355,13 @@ fn a_mac_takes_only_v3() {
         Pairings::Ready
     ));
     assert_eq!(takes_older(&shared), None);
+    // A copy that isn't signed for the Keychain, as this test isn't.
+    enable_in(&shared, &dir, keyring());
+    assert_eq!(paired(&shared).unwrap().unwrap_err(), NoList::Unsigned);
+    assert_eq!(shared.session.lock().connections(), Connections::V3);
     std::fs::write(dir.join("host-id"), b"short").unwrap();
-    let shared = crate::control::SharedControl::new(0, 10_000_000);
     enable_in(&shared, &dir, MemKeyring::new());
-    assert!(shared.v3.lock().is_none());
+    assert_eq!(paired(&shared).unwrap().unwrap_err(), NoList::Unreadable);
     assert_eq!(shared.session.lock().connections(), Connections::V3);
     std::fs::remove_dir_all(&dir).unwrap();
 }

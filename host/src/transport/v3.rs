@@ -318,6 +318,9 @@ pub enum Pairings {
     /// The store couldn't open (its keyring can't be read, or the disk
     /// failed). Nothing was changed; no iPad can connect until it opens.
     Unavailable(String),
+    /// macOS keeps the keyring only for a copy signed for it, and this one
+    /// isn't.
+    Unsigned,
 }
 
 /// What the session table reads: the store's snapshot, with what changed in
@@ -1835,12 +1838,23 @@ pub struct Paired {
     pub connected: bool,
 }
 
+/// Why there is no list of paired devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoList {
+    /// It can't be read. [`start_over`] helps.
+    Unreadable,
+    /// Only a signed copy can keep one ([`Pairings::Unsigned`]).
+    Unsigned,
+}
+
 /// The devices paired with this PC, in v3 mode, or why they can't be read.
-pub fn paired(shared: &crate::control::SharedControl) -> Option<Result<Vec<Paired>, String>> {
+pub fn paired(shared: &crate::control::SharedControl) -> Option<Result<Vec<Paired>, NoList>> {
     let v3 = shared.v3.lock();
     let host = &v3.as_ref()?.host;
-    if let Pairings::Unavailable(reason) = &host.pairings {
-        return Some(Err(reason.clone()));
+    match host.pairings {
+        Pairings::Ready => {}
+        Pairings::Unavailable(_) => return Some(Err(NoList::Unreadable)),
+        Pairings::Unsigned => return Some(Err(NoList::Unsigned)),
     }
     let snapshot = &host.creds.snapshot;
     let live = [host.streaming, host.companion].map(|live| snapshot.slot_of(&live?.dev_id));
@@ -2032,7 +2046,6 @@ pub fn enable_with<D, K>(
     D: eternal_credstore::Disk + Send + 'static,
     K: eternal_credstore::Keyring + Send + 'static,
 {
-    let now = Instant::now();
     let (snapshot, pairings, writer) =
         match eternal_credstore::CredentialStore::open(disk, keyring, rng()) {
             Ok((store, report)) => {
@@ -2046,19 +2059,38 @@ pub fn enable_with<D, K>(
                     Err(error) => (None, Pairings::Unavailable(error.to_string()), None),
                 }
             }
+            Err(eternal_credstore::StoreError::Io(error))
+                if error.kind() == std::io::ErrorKind::Unsupported =>
+            {
+                (None, Pairings::Unsigned, None)
+            }
             Err(error) => (None, Pairings::Unavailable(error.to_string()), None),
         };
-    if let Pairings::Unavailable(reason) = &pairings {
-        warn!(%reason, "v3 pairings unavailable: nothing was changed; no iPad can connect until the store opens");
-    } else {
-        info!("v3 transport on: iPads connect with their v3 pairings");
+    turn_on(shared, host_id, snapshot, pairings, writer);
+}
+
+fn turn_on(
+    shared: &crate::control::SharedControl,
+    host_id: Id16,
+    snapshot: Option<Arc<CredentialSnapshot>>,
+    pairings: Pairings,
+    writer: Option<Writer>,
+) {
+    match &pairings {
+        Pairings::Ready => info!("v3 transport on: iPads connect with their v3 pairings"),
+        Pairings::Unavailable(reason) => {
+            warn!(%reason, "v3 pairings unavailable: nothing was changed; no iPad can connect with one until the store opens")
+        }
+        Pairings::Unsigned => {
+            warn!("v3 pairings unavailable: this copy isn't signed to use the Keychain")
+        }
     }
     let host = V3Host::new(
         host_id,
         snapshot,
         pairings,
         Box::new(eternal_wire::v3::SystemRandom::default()),
-        now,
+        Instant::now(),
         wall_us(),
     );
     let older = !cfg!(target_os = "macos") && shared.pairing.lock().ipads.takes_older();
@@ -2096,13 +2128,12 @@ fn keyring() -> eternal_credstore::keyring::MacKeychain {
     )
 }
 
-/// The `transport_v3` setting: turns v3 on, or says why it can't. Then a PC
-/// stays on v2, and a Mac takes no connection.
+/// The `transport_v3` setting: turns v3 on, with the pairings unavailable if
+/// they can't be opened.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn enable(shared: &crate::control::SharedControl) {
     let Some(dir) = store_dir() else {
-        warn!("The v3 transport setting is on, but there is no folder for its pairings");
-        return;
+        return turn_on_without_pairings(shared, "no folder for them".into());
     };
     // The end-to-end scripts start with no pairings, and leave none behind.
     #[cfg(feature = "test-hooks")]
@@ -2126,6 +2157,11 @@ pub fn enable(_: &crate::control::SharedControl) {
 #[cfg(any(windows, target_os = "macos"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
     keyring().delete()?;
+    if let Some(id) = store_dir().map(|dir| dir.join("host-id")) {
+        if std::fs::read(&id).is_ok_and(|id| id.len() != 16) {
+            std::fs::remove_file(&id)?;
+        }
+    }
     enable(shared);
     Ok(())
 }
@@ -2141,27 +2177,23 @@ pub fn enable_in(
     dir: &std::path::Path,
     keyring: impl eternal_credstore::Keyring + Send + 'static,
 ) {
-    if cfg!(target_os = "macos") {
-        shared.session.lock().set_connections(Connections::V3);
-    }
     let mut rng = eternal_wire::v3::SystemRandom::default();
-    let host_id = match host_id(dir, &mut rng) {
-        Ok(id) => id,
-        Err(error) => {
-            warn!(%error, "The v3 host id can't be read: v3 stays off");
-            return;
-        }
-    };
-    let disk = match eternal_credstore::StdDisk::new(dir) {
-        Ok(disk) => disk,
-        Err(error) => {
-            warn!(%error, "The v3 credential folder can't be used: v3 stays off");
-            return;
-        }
-    };
-    enable_with(shared, host_id, disk, keyring, || {
-        Box::new(eternal_wire::v3::SystemRandom::default())
-    });
+    let opened =
+        host_id(dir, &mut rng).and_then(|id| Ok((id, eternal_credstore::StdDisk::new(dir)?)));
+    match opened {
+        Ok((id, disk)) => enable_with(shared, id, disk, keyring, || {
+            Box::new(eternal_wire::v3::SystemRandom::default())
+        }),
+        Err(error) => turn_on_without_pairings(shared, error.to_string()),
+    }
+}
+
+/// v3 on with no store at all. No iPad connects with v3, so none hears this
+/// host id.
+fn turn_on_without_pairings(shared: &crate::control::SharedControl, reason: String) {
+    let mut id = [0u8; 16];
+    eternal_wire::v3::SystemRandom::default().fill(&mut id);
+    turn_on(shared, id, None, Pairings::Unavailable(reason), None);
 }
 
 #[cfg(test)]
