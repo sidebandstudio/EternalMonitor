@@ -40,7 +40,7 @@ const STILL: Duration = Duration::from_millis(100);
 const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// So much of it is enough to see that many come again: until then each
 /// picture has twice the data that the connection was judged for.
-const MANY_AGAIN: Duration = Duration::from_millis(250);
+const MANY_AGAIN: Duration = Duration::from_millis(100);
 /// The first rest at Automatic's frame rate, and the longest.
 const REST: Duration = Duration::from_secs(60);
 const REST_MOST: Duration = Duration::from_secs(10 * 60);
@@ -637,9 +637,16 @@ mod tests {
                 now += Duration::from_secs(1) / 120;
                 live.picture_came(now, 120);
             }
-            assert!(now - scrolls <= Duration::from_millis(400), "{per_second}");
+            assert!(now - scrolls <= Duration::from_millis(200), "{per_second}");
             pictures(&mut live, &mut now, 120, 5);
             assert_eq!(live.planned_fps(120), 120);
+        }
+        // A film whose pictures come unevenly is still a film.
+        pictures(&mut live, &mut now, 60, 5);
+        for number in 0..600 {
+            now += Duration::from_millis(if number % 2 == 0 { 8 } else { 25 });
+            live.picture_came(now, 120);
+            assert_eq!(live.planned_fps(120), 60);
         }
         // Another encoder, which doesn't: it rests, as it always did.
         live.encoder_follows(false);

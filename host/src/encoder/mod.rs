@@ -413,6 +413,7 @@ fn run_encode_loop(
             .as_ref()
             .filter(|state| state.opened_encoder == desired_encoder)
             .map_or_else(|| shared.most_fps(), |state| state.opened_fps);
+        let real_bitrate = desired_bitrate;
         let (desired_bitrate, target_fps) = if carries(
             &desired_encoder,
             session_fps,
@@ -438,8 +439,12 @@ fn run_encode_loop(
         undecodable_retry.frame(undecodable, &mut failed_reopen, Instant::now());
 
         if let Some(state) = encoder_state.as_mut() {
-            if state.update_bitrate_without_reopening(&desired_encoder, desired_bitrate, target_fps)
-            {
+            if state.update_bitrate_without_reopening(
+                &desired_encoder,
+                desired_bitrate,
+                target_fps,
+                real_bitrate,
+            ) {
                 failed_reopen = None;
             }
         }
@@ -1217,11 +1222,16 @@ fn nvenc_reconfigured(lines: &[String]) -> bool {
 }
 
 impl EncoderState {
+    /// `real_bps` is what goes out in a second: less than `bitrate_bps`
+    /// while fewer pictures come than the session counts on. The buffer is
+    /// sized by it: NVENC empties one twice as big at once, and a film came
+    /// at one and a half times the bitrate for seconds.
     fn update_bitrate_without_reopening(
         &mut self,
         desired_encoder: &str,
         bitrate_bps: u32,
         target_fps: u32,
+        real_bps: u32,
     ) -> bool {
         if !takes_bitrate_in_place(&self.opened_encoder, refused_this_launch)
             || desired_encoder != self.opened_encoder
@@ -1240,7 +1250,7 @@ impl EncoderState {
             // A half-second VBV is enabled at open, as required for x264's live
             // bitrate reconfiguration. The context belongs to this encode thread.
             unsafe {
-                (*self.encoder.as_mut_ptr()).rc_buffer_size = (bitrate_bps.max(500_000) / 2) as i32
+                (*self.encoder.as_mut_ptr()).rc_buffer_size = (real_bps.max(500_000) / 2) as i32
             };
             info!(
                 from = self.opened_bitrate,
@@ -1255,7 +1265,7 @@ impl EncoderState {
                 // opened at it would have.
                 unsafe {
                     (*self.encoder.as_mut_ptr()).rc_buffer_size =
-                        (bitrate_bps.max(500_000) as i32).saturating_mul(2)
+                        (real_bps.max(500_000) as i32).saturating_mul(2)
                 };
             }
             // Quick Sync opened in VBR with no maximum rate or buffer size,
@@ -7039,7 +7049,7 @@ mod tests {
                 _ => None,
             };
             if let Some(bitrate) = change {
-                assert!(state.update_bitrate_without_reopening("h264_nvenc", bitrate, 60));
+                assert!(state.update_bitrate_without_reopening("h264_nvenc", bitrate, 60, bitrate));
                 assert_eq!(
                     state.bitrate_change.take(),
                     Some(Unconfirmed {
@@ -7162,8 +7172,9 @@ mod tests {
                 let mut random = 1u32;
                 let mut pts = 0i64;
                 for &(fps, bitrate) in parts {
+                    let real = scaled(bitrate, fps, opened);
                     let live = bitrate == state.opened_bitrate
-                        || state.update_bitrate_without_reopening(name, bitrate, opened);
+                        || state.update_bitrate_without_reopening(name, bitrate, opened, real);
                     let (mut bytes, mut keys, mut slowest) = (0, 0, 0u128);
                     for number in 0..6 * fps {
                         for value in state.frame.data_mut(0).chunks_mut(4) {
@@ -7223,7 +7234,7 @@ mod tests {
         for number in 0..360 {
             if number == 120 || number == 240 {
                 let bitrate = if number == 120 { 1_000_000 } else { 8_000_000 };
-                assert!(state.update_bitrate_without_reopening("libx264", bitrate, 60));
+                assert!(state.update_bitrate_without_reopening("libx264", bitrate, 60, bitrate));
             }
             // Changing noise forces rate control to work at both targets.
             for value in state.frame.data_mut(0) {
@@ -7272,17 +7283,24 @@ mod tests {
             "higher bitrate was not applied: {sizes:?}"
         );
         // FPS and codec changes must still use the existing reopen path.
-        assert!(!state.update_bitrate_without_reopening("libx264", 4_000_000, 120));
-        assert!(!state.update_bitrate_without_reopening("libx265", 4_000_000, 60));
+        assert!(!state.update_bitrate_without_reopening("libx264", 4_000_000, 120, 4_000_000));
+        assert!(!state.update_bitrate_without_reopening("libx265", 4_000_000, 60, 4_000_000));
         for name in ["h264_amf", "hevc_amf", "libx265"] {
             state.opened_encoder = name.to_string();
-            assert!(!state.update_bitrate_without_reopening(name, 4_000_000, 60));
+            assert!(!state.update_bitrate_without_reopening(name, 4_000_000, 60, 4_000_000));
         }
         // NVENC takes it in place, with the two-second VBV a session opened
         // at it gets, to be confirmed by the IDR its reconfigure forces.
         state.opened_encoder = "h264_nvenc".to_string();
-        assert!(state.update_bitrate_without_reopening("h264_nvenc", 5_000_000, 60));
+        assert!(state.update_bitrate_without_reopening("h264_nvenc", 5_000_000, 60, 5_000_000));
         assert_eq!(state.opened_bitrate, 5_000_000);
+        assert_eq!(
+            unsafe { (*state.encoder.as_ptr()).rc_buffer_size },
+            10_000_000
+        );
+        // Half as many pictures at twice the bitrate keep that buffer.
+        assert!(state.update_bitrate_without_reopening("h264_nvenc", 10_000_000, 60, 5_000_000));
+        assert_eq!(state.opened_bitrate, 10_000_000);
         assert_eq!(
             unsafe { (*state.encoder.as_ptr()).rc_buffer_size },
             10_000_000
@@ -7297,7 +7315,7 @@ mod tests {
         // Quick Sync takes it in place, to be confirmed by its next frame.
         state.opened_encoder = "h264_qsv".to_string();
         assert!(state.bitrate_change.is_none());
-        assert!(state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60));
+        assert!(state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60, 4_000_000));
         assert_eq!(state.opened_bitrate, 4_000_000);
         assert_eq!(
             state.bitrate_change,
@@ -7305,7 +7323,7 @@ mod tests {
                 live: LiveBitrate::QsvReset
             })
         );
-        assert!(!state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60));
+        assert!(!state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60, 4_000_000));
     }
 
     #[test]
