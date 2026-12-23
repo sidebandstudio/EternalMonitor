@@ -3,16 +3,20 @@
 
 use eframe::egui::{self, RichText, Ui};
 
+#[cfg(target_os = "macos")]
+use super::connection_check::{action_label, Action};
 use super::icons::Icon;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{AnalyzerApp, StatsSnapshot, ENCODER_AUTO_LABEL};
+use super::{AnalyzerApp, Platform, StatsSnapshot, ENCODER_AUTO_LABEL};
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
 use crate::encoder::{NvidiaDriverUpdate, NVENC_MIN_DRIVER};
 use crate::i18n::{join, tr, trf};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::VddProblem;
+#[cfg(target_os = "macos")]
+use crate::virtual_display::SecondScreenStatus;
 
 impl AnalyzerApp {
     /// Restart and fault notices, most urgent first. What keeps an iPad from
@@ -55,12 +59,15 @@ impl AnalyzerApp {
                 && (self.settings_encoder_choice != ENCODER_AUTO_LABEL
                     || self.settings_encoder_input
                         != crate::encoder::input::EncoderInput::default());
-            let notice = software_fallback_notice(
-                customized,
-                snap.nvidia_driver_update,
-                snap.gpu_detection_stalled,
-                &snap.driver_update_vendors,
-            );
+            let notice = match self.platform {
+                Platform::Windows => software_fallback_notice(
+                    customized,
+                    snap.nvidia_driver_update,
+                    snap.gpu_detection_stalled,
+                    &snap.driver_update_vendors,
+                ),
+                Platform::Mac => mac_software_fallback_notice(customized),
+            };
             let mut reset = false;
             let mut restart = false;
             let recommended = tr("Use recommended settings");
@@ -133,9 +140,14 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         let capture_block = self.problems().0;
-        if let Some((icon, title, body)) =
-            capture_block_notice(capture_block, snap.pipeline_running)
-        {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            self.mac_pause_notice(ui, capture_block, snap);
+            self.restart_notice(ui);
+            return;
+        }
+        let notice = capture_block_notice(capture_block, snap.pipeline_running);
+        if let Some((icon, title, body)) = notice {
             if capture_block == Some(CaptureBlock::UnsupportedOnThisGpu) {
                 self.graphics_card_notice(ui, icon, title, body);
             } else {
@@ -144,6 +156,36 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         self.restart_notice(ui);
+    }
+
+    /// Why this Mac sends no picture just now, and a way on where waiting may
+    /// not be enough.
+    #[cfg(target_os = "macos")]
+    fn mac_pause_notice(&mut self, ui: &mut Ui, block: Option<CaptureBlock>, snap: &StatsSnapshot) {
+        let shared = &self.control.shared;
+        let since = *shared.capture_blocked_since.lock();
+        let long = since.is_some_and(|at| at.elapsed() >= LONG_CHANGE);
+        let slow = shared
+            .waits_a_minute
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let notice = if slow {
+            Some((
+                Icon::Warning,
+                tr("The picture keeps stopping"),
+                tr("EternalMonitor tries again every minute. If that doesn't help, restart this Mac."),
+                Action::Retry,
+            ))
+        } else {
+            mac_capture_block_notice(block, long, snap.pipeline_running)
+        };
+        if let Some((icon, title, body, action)) = notice {
+            let width = action_label(action)
+                .map_or(0.0, |label| widgets::button_width(ui, None, tr(label)));
+            widgets::banner(ui, WARNING, icon, title, body, width, |ui| {
+                self.action_button(ui, action, snap)
+            });
+            ui.add_space(GAP - 10.0);
+        }
     }
 
     /// What stops the picture, and the second screen's state with what the
@@ -171,6 +213,10 @@ impl AnalyzerApp {
     /// Why the second screen the user asked for isn't there, so the iPad
     /// mirrors the main one.
     pub(super) fn second_screen_problem(&self) -> Option<SecondScreenNotice> {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            return mac_second_screen_notice(&self.control.shared.mac_second_screen.lock());
+        }
         let (_, status, health, problem) = self.problems();
         let failure = crate::capture::second_screen::notice_failure(&self.control.shared);
         let mut notice = second_screen_notice(status, health, problem, failure)?;
@@ -330,7 +376,10 @@ impl AnalyzerApp {
             ACCENT,
             Icon::Refresh,
             tr("Restart the stream to use your changes"),
-            tr("Your iPad reconnects by itself."),
+            self.platform.says(
+                tr("Your iPad reconnects by itself."),
+                tr("Your device reconnects by itself."),
+            ),
             width,
             |ui| {
                 restart = widgets::button(ui, Tone::Primary, None, label).clicked();
@@ -379,6 +428,20 @@ pub(super) fn software_fallback_notice(
         body,
         offer_restart: !customized || detection_stalled,
         offer_recommended_settings: customized && !detection_stalled,
+    }
+}
+
+/// The same on a Mac, which has one video encoder and no driver to update.
+fn mac_software_fallback_notice(customized: bool) -> EncoderNotice {
+    let body = if customized {
+        tr("The Mac's video encoder could not encode video with the options chosen in Settings, so the picture may lag and the Mac may run hot. Go back to the recommended options first.")
+    } else {
+        tr("The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.")
+    };
+    EncoderNotice {
+        body: body.to_string(),
+        offer_restart: !customized,
+        offer_recommended_settings: customized,
     }
 }
 
@@ -657,6 +720,32 @@ pub(super) fn second_screen_notice(
     }
 }
 
+/// The same on a Mac, which has no driver to repair.
+#[cfg(target_os = "macos")]
+fn mac_second_screen_notice(status: &SecondScreenStatus) -> Option<SecondScreenNotice> {
+    let (body, retry) = match status {
+        SecondScreenStatus::NotCapturable(_) => (
+            tr("macOS doesn't share the new screen yet. EternalMonitor keeps trying and switches to it by itself."),
+            false,
+        ),
+        SecondScreenStatus::Unavailable(_) => (
+            tr("macOS couldn't add the second screen. If it keeps happening, restart the Mac."),
+            true,
+        ),
+        SecondScreenStatus::Off
+        | SecondScreenStatus::Waiting
+        | SecondScreenStatus::Active(_)
+        | SecondScreenStatus::Retrying(_) => {
+            return None
+        }
+    };
+    Some(SecondScreenNotice {
+        body: body.into(),
+        retry,
+        installer: false,
+    })
+}
+
 /// Say that the host tries the second screen again by itself, after a
 /// failure it remembers for this PC.
 pub(super) fn add_later_retry(notice: &mut SecondScreenNotice, retries_later: bool) {
@@ -819,6 +908,55 @@ pub(super) fn capture_block_notice(
             tr("The graphics driver isn't responding"),
             tr("The iPad keeps the last picture, and EternalMonitor waits for the driver. The picture comes back by itself when it responds. If it doesn't, restart the PC."),
         ),
+        // The home page says it, with its button.
+        #[cfg(target_os = "macos")]
+        CaptureBlock::ScreenRecordingDenied => return None,
+    })
+}
+
+/// How long macOS may change the display before the window offers a way on.
+#[cfg(target_os = "macos")]
+const LONG_CHANGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The same on a Mac, for what macOS does. Each goes away by itself, except
+/// that a change of the display that takes `long` may not.
+#[cfg(target_os = "macos")]
+pub(super) fn mac_capture_block_notice(
+    block: Option<CaptureBlock>,
+    long: bool,
+    running: bool,
+) -> Option<(Icon, &'static str, &'static str, Action)> {
+    if !running {
+        return None;
+    }
+    Some(match block? {
+        CaptureBlock::SecureDesktop => (
+            Icon::Lock,
+            tr("This Mac is locked"),
+            tr("The picture comes back by itself when you unlock it or switch back to your account."),
+            Action::None,
+        ),
+        CaptureBlock::NoDisplay => (
+            Icon::Display,
+            tr("The display is asleep"),
+            tr("The picture comes back by itself when you wake this Mac or turn a display on."),
+            Action::None,
+        ),
+        CaptureBlock::DisplayChanging if long => (
+            Icon::Display,
+            tr("macOS is changing the display"),
+            tr("This is taking longer than usual. If the picture doesn't come back, open EternalMonitor again."),
+            Action::Reopen,
+        ),
+        CaptureBlock::DisplayChanging => (
+            Icon::Display,
+            tr("macOS is changing the display"),
+            tr("The picture comes back by itself when it's done."),
+            Action::None,
+        ),
+        // The home page asks for a missing permission, and the rest is
+        // Windows' own.
+        _ => return None,
     })
 }
 

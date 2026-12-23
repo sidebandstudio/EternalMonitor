@@ -22,7 +22,7 @@ struct DisplayView: View {
                 if UIPreview.showsBackdrop { UIPreview.Backdrop() }
                 #endif
 
-                if connectionManager.sessionWantsInput {
+                if connectionManager.sessionHasControl {
                     // Every touch belongs to the PC, except three fingers at
                     // once: they open the panel, as its handle does.
                     TouchRelayView(keyboardVisible: $controls.keyboard,
@@ -42,6 +42,13 @@ struct DisplayView: View {
                 pcLockedPill
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            } else if connectionManager.macNeedsScreenRecording {
+                // The picture itself says this.
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(L("Your Mac can't share its screen yet. On your Mac, open EternalMonitor and click Open System Settings."))
+                    .accessibilityIdentifier("display.macNeedsScreenRecording")
             } else if connectionManager.pcNoDisplay {
                 noDisplayPill
                     .transition(.opacity)
@@ -65,8 +72,11 @@ struct DisplayView: View {
             }
 
             VStack {
-                if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen {
-                    Text(L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
+                if connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
+                    && !connectionManager.macNeedsScreenRecording {
+                    Text(connectionManager.sessionHostIsMac
+                        ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
+                        : L("Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later."))
                         .font(.app(14, relativeTo: .footnote))
                         .foregroundStyle(Theme.text)
                         .padding(12)
@@ -90,6 +100,10 @@ struct DisplayView: View {
         .animation(.easeInOut(duration: 0.25), value: connectionManager.secondScreenNeedsWindows11)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: appeared)
         .onAppear { appeared = true }
+        // A Mac can stop taking keys during a session.
+        .onChange(of: connectionManager.sessionHasKeyboard) { _, available in
+            if !available, connectionManager.state == .connected { controls.keyboard = false }
+        }
     }
 
     private var reconnectingCard: some View {
@@ -109,6 +123,11 @@ struct DisplayView: View {
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
     }
 
+    private var pcLockedText: String {
+        connectionManager.sessionHostIsMac ? L("Your Mac is locked. Unlock it to continue.")
+            : L("Your PC is locked. Unlock it to continue.")
+    }
+
     /// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
     private var pcLockedPill: some View {
@@ -117,7 +136,7 @@ struct DisplayView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC is locked. Unlock it to continue."))
+            Text(pcLockedText)
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -125,7 +144,7 @@ struct DisplayView: View {
         .frame(minHeight: 44)
         .background(glass(Capsule()))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC is locked. Unlock it to continue."))
+        .accessibilityLabel(pcLockedText)
         .accessibilityIdentifier("display.pcLocked")
     }
 

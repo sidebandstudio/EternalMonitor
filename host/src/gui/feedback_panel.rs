@@ -18,7 +18,7 @@ use tracing::info;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
+use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
 use crate::i18n::tr;
 use crate::transport::link::LinkId;
@@ -27,6 +27,7 @@ pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
 
 const ASK_TITLE: &str = "How's EternalMonitor working for you? :)";
 const ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
+const MAC_ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPhone or iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
 
 /// The Send feedback dialog while it is open.
 #[derive(Default)]
@@ -70,8 +71,13 @@ fn windows() -> Option<String> {
 
 /// What "Include app and PC details" adds. The iPad is described by its
 /// screen; its name, the PC's name and every address stay out.
-pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::Details {
+pub(super) fn details(
+    platform: Platform,
+    mode: ScreenMode,
+    client: &ClientSnapshot,
+) -> feedback::Details {
     feedback::Details {
+        platform,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         windows: windows(),
         graphics: graphics().to_vec(),
@@ -136,8 +142,8 @@ impl AnalyzerApp {
             .iter()
             .map(|label| widgets::button_width(ui, None, label) + 8.0)
             .sum();
-        let (title, body) = (tr(ASK_TITLE), tr(ASK_BODY));
-        widgets::banner(ui, ACCENT, Icon::Mail, title, body, width, |ui| {
+        let body = self.platform.says(tr(ASK_BODY), tr(MAC_ASK_BODY));
+        widgets::banner(ui, ACCENT, Icon::Mail, tr(ASK_TITLE), body, width, |ui| {
             later = widgets::button(ui, Tone::Ghost, None, labels[0]).clicked();
             send = widgets::button(ui, Tone::Primary, None, labels[1]).clicked();
         });
@@ -154,7 +160,12 @@ impl AnalyzerApp {
         let Some(mut draft) = self.feedback.take() else {
             return;
         };
-        let details = details(self.screen_mode(), client);
+        let platform = self.platform;
+        let details_label = platform.says(
+            tr("Include app and PC details"),
+            tr("Include app and Mac details"),
+        );
+        let details = details(self.platform, self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))
@@ -222,9 +233,9 @@ impl AnalyzerApp {
                         let mut include = !draft.exclude_details;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            let label = tr("Include app and PC details");
+                            let label = tr(details_label);
                             widgets::named_by(ui, label, |ui| {
-                                widgets::toggle(ui, &mut include, "Include app and PC details")
+                                widgets::toggle(ui, &mut include, details_label)
                             });
                             widgets::wrapped(ui, label, |text| {
                                 egui::RichText::new(text).color(TEXT)
@@ -239,7 +250,10 @@ impl AnalyzerApp {
                         }
                         widgets::wrapped(
                             ui,
-                            tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                            platform.says(
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses."),
+                            ),
                             faint,
                         );
                     });
@@ -323,9 +337,15 @@ impl AnalyzerApp {
         let include = (!draft.exclude_details).then_some(&details);
         match action {
             Some(Action::Email) => {
-                let (url, shortened) = feedback::mailto(draft.kind, &draft.message, include);
+                let (url, shortened) =
+                    feedback::mailto(self.platform, draft.kind, &draft.message, include);
                 if shortened {
-                    ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                    ctx.copy_text(feedback::full_text(
+                        self.platform,
+                        draft.kind,
+                        &draft.message,
+                        include,
+                    ));
                 }
                 open_email(ctx, &url);
                 draft.note = Some(if shortened {
@@ -336,12 +356,18 @@ impl AnalyzerApp {
                 self.finish_feedback_ask();
             }
             Some(Action::CopyMessage) => {
-                ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                ctx.copy_text(feedback::full_text(
+                    self.platform,
+                    draft.kind,
+                    &draft.message,
+                    include,
+                ));
                 draft.note = Some(Note::Copied);
                 self.finish_feedback_ask();
             }
             Some(Action::CopyWithLogs) => {
-                let message = feedback::full_text(draft.kind, &draft.message, include);
+                let message =
+                    feedback::full_text(self.platform, draft.kind, &draft.message, include);
                 draft.note = Some(match crate::logging::session_log_text() {
                     Some(logs) => {
                         ctx.copy_text(feedback::with_logs(&message, &logs));
@@ -449,7 +475,10 @@ impl AnalyzerApp {
         } else {
             (
                 tr("Enjoying EternalMonitor?"),
-                tr("A GitHub star helps others put a spare iPad to work"),
+                self.platform.says(
+                    tr("A GitHub star helps others put a spare iPad to work"),
+                    tr("A GitHub star helps others put a spare iPhone or iPad to work"),
+                ),
             )
         };
         let width = ui.available_width();

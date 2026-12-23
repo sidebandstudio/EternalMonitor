@@ -197,6 +197,9 @@ impl PipelineStats {
         self.driver_update_vendors = previous.driver_update_vendors;
         self.mdns_active = previous.mdns_active;
         self.usb_looks = previous.usb_looks;
+        // Until the new stream looks: an iPad that connects first would hear
+        // that the cable can't work here.
+        self.usb_service_reachable = previous.usb_service_reachable;
         self.stream_status = previous.stream_status;
         self.stream_start_attempt = previous.stream_start_attempt;
         previous.audio
@@ -384,6 +387,7 @@ mod tests {
         stats.codec_name = "H.264".to_string();
         stats.using_software_fallback = true;
         stats.mdns_active = true;
+        stats.usb_service_reachable = true;
         stats.capture_frame_count = 10;
         stats.encode_frame_count = 8;
         stats.transport_packets_sent = 5;
@@ -398,6 +402,7 @@ mod tests {
         assert_eq!(stats.codec_name, "H.264");
         assert!(stats.using_software_fallback);
         assert!(stats.mdns_active);
+        assert!(stats.usb_service_reachable);
         assert_eq!(stats.capture_frame_count, 0);
         assert_eq!(stats.encode_frame_count, 0);
         assert_eq!(stats.transport_packets_sent, 0);

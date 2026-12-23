@@ -9,7 +9,7 @@ use eframe::egui::{self, vec2, Color32, Frame, Margin, Rect, Sense, Stroke, Ui};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{update_toast, AnalyzerApp, ClientSnapshot, Page};
+use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, Platform};
 use crate::handoff::Handoff;
 use crate::i18n::{join, tr, trf};
 use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
@@ -501,8 +501,13 @@ impl AnalyzerApp {
         if !old_app || self.ipad_notice_dismissed {
             return;
         }
-        let (title, body) = IPAD_OUT_OF_DATE;
-        let (title, body) = (tr(title), tr(body));
+        let (title, body) = match self.platform {
+            Platform::Windows => (tr(IPAD_OUT_OF_DATE.0), tr(IPAD_OUT_OF_DATE.1)),
+            Platform::Mac => (
+                tr("The app on your iPhone or iPad is out of date"),
+                tr("Update it there. It's highly recommended."),
+            ),
+        };
         widgets::banner(ui, ACCENT, Icon::Download, title, body, 60.0, |ui| {
             if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
                 self.ipad_notice_dismissed = true;
@@ -539,9 +544,21 @@ impl AnalyzerApp {
     }
 
     fn mismatch_banner(&mut self, ui: &mut Ui, side: OlderSide) {
-        let (title, body) = crate::updates::mismatch_text(side);
+        let (title, body) = match self.platform {
+            Platform::Windows => crate::updates::mismatch_text(side),
+            Platform::Mac => mac_mismatch_text(side),
+        };
         let mut update = false;
         match side {
+            // The Mac host has no updates to offer (no Windows installer, no
+            // download page for it): it says what is older, and that's all.
+            OlderSide::Pc if self.platform == Platform::Mac => {
+                widgets::banner(ui, WARNING, Icon::Warning, title, body, 60.0, |ui| {
+                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
+                        crate::updates::clear_mismatch();
+                    }
+                });
+            }
             OlderSide::Pc => {
                 let available = self.updates.available_version().is_some();
                 let label = if available {
@@ -580,8 +597,22 @@ impl AnalyzerApp {
         }
     }
 
-    /// The rows in Settings > Advanced.
+    /// The rows in Settings > Advanced. The Mac host shows only its version:
+    /// it has no updates yet.
     pub(super) fn update_rows(&mut self, ui: &mut Ui) {
+        if self.platform == Platform::Mac {
+            widgets::setting_row(
+                ui,
+                &trf(
+                    "Version {version}",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                ),
+                tr("This Mac doesn't update itself yet. Ask for a new build to update it."),
+                0.0,
+                |_| {},
+            );
+            return;
+        }
         if crate::updates::is_beta(env!("CARGO_PKG_VERSION")) {
             let mut beta = self.settings_beta_updates;
             widgets::setting_row(
@@ -645,6 +676,20 @@ impl AnalyzerApp {
                 self.updates.check_now();
             }
         }
+    }
+}
+
+/// The Mac window's [`crate::updates::mismatch_text`].
+fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
+    match side {
+        OlderSide::Pc => (
+            tr("EternalMonitor on this Mac is out of date"),
+            tr("The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac."),
+        ),
+        OlderSide::Ipad => (
+            tr("Update the app on your iPhone or iPad to connect"),
+            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
+        ),
     }
 }
 
