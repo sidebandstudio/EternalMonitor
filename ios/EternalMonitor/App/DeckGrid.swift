@@ -350,13 +350,13 @@ struct DeckTile: View {
             Button { editor.change(.move(button.id, page: page.id, at: at + 1)) } label: { Label(L("Move on"), systemImage: "arrow.forward") }
         }
         if let pages = model.deck.pages, pages.count > 1 {
-            Menu(L("Move to page")) {
+            Menu {
                 ForEach(Array(pages.enumerated()), id: \.element.id) { number, other in
                     if other.id != page.id {
                         Button(L("Page \(number + 1)")) { editor.change(.move(button.id, page: other.id, at: other.buttons.count)) }
                     }
                 }
-            }
+            } label: { Label(L("Move to page"), systemImage: "square.stack") }
         }
         Button(role: .destructive) { editor.change(.remove(button.id)) } label: { Label(L("Remove"), systemImage: "trash") }
     }

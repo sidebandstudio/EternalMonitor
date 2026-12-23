@@ -312,8 +312,7 @@ impl AnalyzerApp {
 
     fn page_tabs(&mut self, ui: &mut Ui, view: &View, changes: &mut Vec<Change>) {
         ui.add_space(4.0);
-        let rows = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
-        ui.with_layout(rows, |ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for n in 0..view.pages.len() {
                 let label = trf("Page {number}", &[("number", &number(n))]);
@@ -623,9 +622,12 @@ fn item(ui: &mut Ui, label: &str) -> bool {
 fn own_row(ui: &mut Ui, icon: Icon, name: &str, does: &str) {
     ui.add_space(12.0);
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-        icons::paint(ui.painter(), rect.shrink(4.0), icon, TEXT);
-        ui.add_space(8.0);
+        // The same columns as in the rows that need none.
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::hover());
+        let middle = pos2(rect.left() + 17.0, rect.center().y);
+        let picture = Rect::from_center_size(middle, Vec2::splat(24.0));
+        icons::paint(ui.painter(), picture, icon, TEXT);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             widgets::wrapped(ui, name, strong);

@@ -246,6 +246,11 @@ fn buttons_are_added_moved_named_and_taken_away() {
     });
     shared.deck.sample_asks_for_password();
     press(&mut window, "OBS");
+    // Opening the page asks OBS again. This is its answer.
+    shared.deck.sample_asks_for_password();
+    until(&mut window, "the password", |window| {
+        window.query_by_label("Then paste it here.").is_some()
+    });
     window.snapshot("buttons-obs-password");
     press(&mut window, "Back");
     press(&mut window, "Page 2");
