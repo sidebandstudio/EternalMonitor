@@ -252,6 +252,7 @@ struct DeckPanel: View {
 /// there, and buttons aren't.
 struct RoleChoice: View {
     let pc: String
+    let mac: Bool
     let choose: (_ onlyDeck: Bool) -> Void
 
     var body: some View {
@@ -265,7 +266,8 @@ struct RoleChoice: View {
                     .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
                     .padding(.bottom, 12)
                 card(L("Screen"), L("A second screen, or a copy of the first"), "display.2", "role.screen") { choose(false) }
-                card(L("Deck"), L("Buttons for your PC: sound, programs and more"), "square.grid.2x2", "role.deck") { choose(true) }
+                card(L("Deck"), mac ? L("Buttons for your Mac: sound, programs and more") : L("Buttons for your PC: sound, programs and more"),
+                     "square.grid.2x2", "role.deck") { choose(true) }
                 Text(L("You can change this at any time."))
                     .font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
                     .padding(.top, 6)

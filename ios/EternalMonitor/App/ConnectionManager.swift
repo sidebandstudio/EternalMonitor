@@ -772,12 +772,12 @@ final class ConnectionManager: ObservableObject {
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
     /// `asleep`, `locked` or `lost`.
-    func previewDeck(only: Bool) {
-        previewScreen(.mirror)
+    func previewDeck(only: Bool, mac: Bool = false) {
+        previewScreen(.mirror, mac: mac)
         sessionWantsOnlyDeck = only
-        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: mac ? "Studio Mac" : "STUDIO-PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: .init(),
-            hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard, authToken: Data())
+            hostCaps: (mac ? HelloAck.hostCapMac : 0) | HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard, authToken: Data())
         let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
         if trouble == "asleep" || trouble == "lost" {
             state = .disconnected
@@ -785,7 +785,7 @@ final class ConnectionManager: ObservableObject {
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
-                          connected: state == .connected)
+                          connected: state == .connected, mac: mac)
     }
 
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
@@ -1745,7 +1745,7 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
-                if hasDeck { self.deck.start(with: info.hostName) { [weak channel] in channel?.sendDeck($0) } }
+                if hasDeck { self.deck.start(with: info.hostName, isMac: info.hostCaps & HelloAck.hostCapMac != 0) { [weak channel] in channel?.sendDeck($0) } }
                 if noPicture {
                     self.audioPlayer?.stop()
                     self.audioPlayer = nil

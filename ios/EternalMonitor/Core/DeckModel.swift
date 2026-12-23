@@ -32,6 +32,8 @@ final class DeckModel: ObservableObject {
     private var send: ((Data) -> Void)?
     /// Whose buttons these are.
     private var computer: String?
+    /// It has a Mac's keys.
+    private(set) var isMac = false
     private var isSeen = false
     private var number: UInt32 = 0
     /// The button of each press that waits for its answer, and of those that
@@ -61,9 +63,10 @@ final class DeckModel: ObservableObject {
     // MARK: - The connection
 
     /// The session with a computer that has buttons for this device.
-    func start(with computer: String, language: AppLanguage = LanguageStore.shared.current, send: @escaping (Data) -> Void) {
+    func start(with computer: String, isMac: Bool = false, language: AppLanguage = LanguageStore.shared.current, send: @escaping (Data) -> Void) {
         if computer != self.computer { forget() }
         self.computer = computer
+        self.isMac = isMac
         self.send = send
         isConnected = true
         say(.hello(language: language.rawValue))
@@ -249,7 +252,8 @@ final class DeckModel: ObservableObject {
     }
 
     #if DEBUG
-    func previewPages(notReady: String?, connected: Bool) {
+    func previewPages(notReady: String?, connected: Bool, mac: Bool) {
+        isMac = mac
         func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
             .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
         }
@@ -261,7 +265,7 @@ final class DeckModel: ObservableObject {
                 UIImage(systemName: symbol)?.withTintColor(.white).draw(in: CGRect(x: 22, y: 22, width: 52, height: 52))
             }
         }
-        deck = Deck(computer: "STUDIO-PC", pages: [
+        deck = Deck(computer: mac ? "Studio Mac" : "STUDIO-PC", pages: [
             .init(id: 1, buttons: [button(1, .level, "Volume", "volume"), button(2, .button, "Microphone", "microphone"),
                                    button(3, .player, "Music", "music"), button(4, .button, "Browser", "web", "browser"),
                                    button(5, .button, "Notes", "program", "notes"), button(6, .button, "Paint", "program", "paint")]),

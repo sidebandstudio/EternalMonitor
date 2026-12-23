@@ -53,6 +53,22 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
     }
 
+    /// A Mac's keys, with the one most of its shortcuts begin with.
+    func testAMacHasItsOwnKeys() {
+        let app = launch("mac-deck")
+        XCTAssertTrue(app.buttons["deck.change"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        app.buttons["deck.add"].firstMatch.tap()
+        let own = app.buttons["deck.own.keys"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        own.tap()
+        let command = app.switches["deck.keys.cmd"]
+        XCTAssertTrue(command.waitForExistence(timeout: 5))
+        XCTAssertEqual(command.value as? String, "1")
+        XCTAssertEqual(app.switches["deck.keys.ctrl"].value as? String, "0")
+        capture("mac-keys")
+    }
+
     func testThePanelHasBothTabs() {
         let app = launch("deck-panel")
         XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
