@@ -268,6 +268,32 @@ pub(crate) fn frame_budget_for(target_fps: u32) -> Duration {
     Duration::from_micros(1_000_000 / fps)
 }
 
+/// Spaces the capture loop's rounds. Windows always sleeps a little longer
+/// than asked, about 0.3 ms. Counted from where each sleep ended, that made
+/// 58.9 pictures a second of 60 and 115.7 of 120, and the iPad showed the
+/// missing ones as small jerks. So each round is due one budget after the
+/// one before was due, however late that sleep ended.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    due: Option<Instant>,
+}
+
+impl Pace {
+    /// How long to wait, `now`, at the end of a round that began at `began`.
+    /// After a round that ran late by a whole budget, and after a break, the
+    /// spacing starts again: nothing is caught up in a burst.
+    pub(crate) fn wait(&mut self, began: Instant, now: Instant, budget: Duration) -> Duration {
+        let due = self
+            .due
+            .map(|due| due + budget)
+            .filter(|&due| due >= began)
+            .unwrap_or(began + budget);
+        self.due = Some(due);
+        due.saturating_duration_since(now)
+    }
+}
+
 /// Frame data sent downstream for encoding/transport. The pixels are shared
 /// (`Arc`) so keepalive resends and the capture loop's buffer reuse never copy
 /// a full frame again — the staging-texture readback is the only full-frame
@@ -2771,6 +2797,69 @@ pub(crate) mod tests {
 
     use super::*;
     use std::cell::Cell;
+
+    /// Rounds that each work for `work` and then sleep 310 us longer than
+    /// asked, as Windows does, and how many of them began in ten seconds.
+    fn rounds_in_ten_seconds(fps: u32, work: impl Fn(u32) -> Duration) -> u32 {
+        let (mut pace, budget) = (Pace::default(), frame_budget_for(fps));
+        let start = Instant::now();
+        let (mut now, mut rounds) = (start, 0);
+        while now < start + Duration::from_secs(10) {
+            let began = now;
+            now += work(rounds);
+            let wait = pace.wait(began, now, budget);
+            if !wait.is_zero() {
+                now += wait + Duration::from_micros(310);
+            }
+            rounds += 1;
+        }
+        rounds
+    }
+
+    #[test]
+    fn a_sleep_that_runs_long_costs_no_pictures() {
+        for fps in [30, 60, 90, 120] {
+            let rounds = rounds_in_ten_seconds(fps, |_| Duration::from_millis(3));
+            assert!(
+                (fps * 10..=fps * 10 + 2).contains(&rounds),
+                "{fps}: {rounds}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_round_is_followed_by_no_burst() {
+        let budget = frame_budget_for(120);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut pace = Pace::default();
+        assert_eq!(
+            pace.wait(ms(0), ms(3), budget),
+            budget - Duration::from_millis(3)
+        );
+        // 40 ms of work: what was missed stays missed.
+        assert_eq!(pace.wait(ms(9), ms(49), budget), Duration::ZERO);
+        let whole = budget - Duration::from_millis(3);
+        assert_eq!(pace.wait(ms(49), ms(52), budget), whole);
+        // Nobody watched for a while.
+        assert_eq!(pace.wait(ms(5000), ms(5003), budget), whole);
+        // The rate went down to 60, and up again.
+        let slower = frame_budget_for(60);
+        let wait = pace.wait(ms(5009), ms(5012), slower);
+        assert!(wait > budget && wait <= slower, "{wait:?}");
+        assert!(pace.wait(ms(5012) + wait, ms(5015) + wait, budget) <= whole);
+    }
+
+    #[test]
+    fn a_pc_that_is_too_slow_works_without_a_wait() {
+        let rounds = rounds_in_ten_seconds(120, |_| Duration::from_millis(15));
+        assert_eq!(rounds, 667);
+        // One slow round in ten costs only itself.
+        let rounds = rounds_in_ten_seconds(120, |n| {
+            Duration::from_millis(if n % 10 == 0 { 12 } else { 3 })
+        });
+        assert!(rounds >= 1198, "{rounds}");
+    }
 
     /// The LUIDs of the hybrid laptop of the 0.3.4 beta report.
     pub(crate) const NVIDIA: crate::gpu_preference::AdapterId = (0, 0x14c81);
