@@ -21,35 +21,64 @@ const LONG_END: usize = 16;
 const ARRIVES_WITHIN: Duration = Duration::from_millis(50);
 // How long after a loss the network counts as one that loses fragments.
 const LOSES_FOR: Duration = Duration::from_secs(1);
+// The iPad's second request comes a round trip and 5 ms after the first. From
+// this round trip on the answer to it is too late for the picture.
+const SECOND_IN_TIME: Duration = Duration::from_millis(8);
+
+/// The end of a frame the iPad asked for last, in one or more requests.
+#[derive(Clone, Copy)]
+struct AskedEnd {
+    from: usize,
+    through: usize,
+    still_arriving: bool,
+}
 
 struct StoredFrame {
     epoch: u32,
     seq: u32,
     stored_at: Instant,
     datagrams: Vec<Vec<u8>>,
-    last_resend: Vec<Option<Instant>>,
-    /// The fragments whose first request came while they were on their way.
-    awaited: Vec<bool>,
+    /// When each fragment was sent again last, and how long that one counts.
+    last_resend: Vec<Option<(Instant, Duration)>>,
+    asked_end: Option<AskedEnd>,
     bytes: usize,
 }
 
 impl StoredFrame {
-    /// Whether `missing` is the end of a frame that is still arriving. One
-    /// frame period after its first fragment the iPad asks for all the rest,
-    /// however large the frame and slow the Wi-Fi. That rest is on its way,
-    /// and sending it again doubles the traffic just where Wi-Fi is at its
-    /// limit. It is one unbroken row, in requests of [`REQUEST_LIMIT`]. If
-    /// it was lost after all, the iPad asks again after its RTT plus 5 ms.
-    fn still_arriving(&self, missing: &[u16], now: Instant) -> bool {
-        let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
-            return false;
+    /// The fragment from which on `missing` is the end of a frame that is
+    /// still arriving. One frame period after its first fragment the iPad asks
+    /// for all the rest, however large the frame and slow the Wi-Fi, and asks
+    /// again a little later. That rest is on its way, and sending it again
+    /// doubles the traffic just where Wi-Fi is at its limit. It is one
+    /// unbroken row, in requests of [`REQUEST_LIMIT`]. While it is arriving it
+    /// begins later in every request; if it was lost it begins where it did.
+    /// The first request says neither, and waits if `patient`.
+    fn still_arriving(&mut self, missing: &[u16], patient: bool, now: Instant) -> Option<usize> {
+        let last = usize::from(*missing.last()?);
+        let row = 1 + missing
+            .windows(2)
+            .rev()
+            .take_while(|pair| pair[0] + 1 == pair[1])
+            .count();
+        let from = last + 1 - row;
+        let before = self.asked_end;
+        // The next request of the same row.
+        let goes_on = row == missing.len() && before.is_some_and(|end| end.through + 1 == from);
+        let ends = last + 1 == self.datagrams.len() || missing.len() >= REQUEST_LIMIT;
+        if !goes_on && !(ends && row > LONG_END) {
+            return None;
+        }
+        let still_arriving = match before {
+            Some(end) if goes_on => end.still_arriving,
+            Some(end) => from > end.from,
+            None => patient && now.saturating_duration_since(self.stored_at) < ARRIVES_WITHIN,
         };
-        let (first, last) = (usize::from(first), usize::from(last));
-        let goes_on = first > 0 && self.awaited.get(first - 1) == Some(&true);
-        let ends = last + 1 == self.datagrams.len() && missing.len() > LONG_END;
-        now.saturating_duration_since(self.stored_at) < ARRIVES_WITHIN
-            && missing.windows(2).all(|pair| pair[0] + 1 == pair[1])
-            && (missing.len() >= REQUEST_LIMIT || ends || goes_on)
+        self.asked_end = Some(AskedEnd {
+            from: before.filter(|_| goes_on).map_or(from, |end| end.from),
+            through: last,
+            still_arriving,
+        });
+        still_arriving.then_some(from)
     }
 
     /// Whether `missing` has a hole: fragments after it have arrived.
@@ -68,6 +97,8 @@ pub struct RetransmitRing {
     sending: Option<(u32, u32, usize)>,
     /// When a request last named fragments that later ones had overtaken.
     lost_at: Option<Instant>,
+    /// The round trip the iPad measured.
+    rtt: Duration,
     bytes: usize,
     frame_limit: usize,
     byte_limit: usize,
@@ -79,6 +110,7 @@ impl Default for RetransmitRing {
             frames: VecDeque::new(),
             sending: None,
             lost_at: None,
+            rtt: Duration::ZERO,
             bytes: 0,
             frame_limit: FRAME_LIMIT,
             byte_limit: BYTE_LIMIT,
@@ -117,10 +149,15 @@ impl RetransmitRing {
             seq,
             stored_at: Instant::now(),
             last_resend: vec![None; datagrams.len()],
-            awaited: vec![false; datagrams.len()],
+            asked_end: None,
             datagrams,
             bytes,
         });
+    }
+
+    /// The round trip in the iPad's last report.
+    pub fn round_trip(&mut self, rtt: Duration) {
+        self.rtt = rtt;
     }
 
     /// Fragment `next` of this frame is the next to go out. A request for it
@@ -135,11 +172,11 @@ impl RetransmitRing {
     }
 
     /// Ignores expired frames, conflicting fragment counts, rate-limited
-    /// indices, fragments not sent yet and the first request for those
+    /// indices, fragments not sent yet and those
     /// [still arriving](StoredFrame::still_arriving). On a network that loses
-    /// fragments the first request counts too: the iPad may ask only twice,
-    /// and a request or its answer can be lost as well. Only byte 4 changes;
-    /// the saved originals are never modified.
+    /// fragments, or with a long round trip, the first request counts: the
+    /// iPad may ask only twice, and a request or its answer can be lost as
+    /// well. Only byte 4 changes; the saved originals are never modified.
     pub fn resend(
         &mut self,
         epoch: u32,
@@ -172,28 +209,27 @@ impl RetransmitRing {
         let loses = self
             .lost_at
             .is_some_and(|at| now.saturating_duration_since(at) < LOSES_FOR);
-        let still_arriving = !loses && frame.still_arriving(missing, now);
+        let patient = !loses && self.rtt <= SECOND_IN_TIME;
+        let arriving_from = frame.still_arriving(missing, patient, now);
         let mut result = Vec::with_capacity(missing.len().min(REQUEST_LIMIT));
         for &index in missing.iter().take(REQUEST_LIMIT) {
             let index = usize::from(index);
-            if index >= sent {
+            if index >= sent || arriving_from.is_some_and(|from| index >= from) {
                 continue;
             }
             let Some(original) = frame.datagrams.get(index) else {
                 continue;
             };
-            if frame.last_resend[index]
-                .is_some_and(|last| now.saturating_duration_since(last) < RESEND_INTERVAL)
-            {
-                continue;
-            }
-            if still_arriving && !std::mem::replace(&mut frame.awaited[index], true) {
-                continue;
-            }
+            let wait = match frame.last_resend[index] {
+                Some((last, wait)) if now.saturating_duration_since(last) < wait => continue,
+                // The last one may still be queued as well.
+                Some((_, wait)) => wait * 2,
+                None => RESEND_INTERVAL,
+            };
             let mut datagram = original.clone();
             if let Some(flags) = datagram.get_mut(4) {
                 *flags |= MEDIA_FLAG_RETRANSMIT;
-                frame.last_resend[index] = Some(now);
+                frame.last_resend[index] = Some((now, wait));
                 result.push(datagram);
             }
         }
@@ -284,11 +320,14 @@ mod tests {
             .resend(1, 7, 2, &[0], now + Duration::from_millis(4))
             .is_empty());
         assert_eq!(ring.resend(1, 7, 2, &[1], now).len(), 1);
-        assert_eq!(
-            ring.resend(1, 7, 2, &[0], now + Duration::from_millis(5))
-                .len(),
-            1
-        );
+        // Twice as long after each: the last one may still be on its way.
+        let sent: Vec<u64> = (5..100)
+            .filter(|ms| {
+                let at = now + Duration::from_millis(*ms);
+                !ring.resend(1, 7, 2, &[0], at).is_empty()
+            })
+            .collect();
+        assert_eq!(sent, [5, 15, 35, 75]);
         ring.clear();
         assert_eq!(ring.bytes, 0);
         assert!(ring.resend(1, 7, 2, &[0], now).is_empty());
@@ -343,10 +382,52 @@ mod tests {
                 "asked for again"
             );
         }
+        // A lost end begins where it did. One still arriving begins later
+        // each time, however long that takes.
+        ring.insert(1, 9, frame(1, 9, 200));
+        for (ms, from) in [(0, 40), (10, 70), (70, 90), (100, 110)] {
+            let at = now + Duration::from_millis(ms);
+            for part in row(from, 200).chunks(REQUEST_LIMIT) {
+                assert!(ring.resend(1, 9, 200, part, at).is_empty(), "{ms} ms");
+            }
+        }
+        // A hole in it is repaired meanwhile.
+        let at = now + Duration::from_millis(110);
+        let missing = [vec![105], row(130, 193)].concat();
+        assert_eq!(ring.resend(1, 9, 200, &missing, at).len(), 1);
+        assert!(ring.resend(1, 9, 200, &row(193, 200), at).is_empty());
+        let at = now + Duration::from_millis(120);
+        assert_eq!(ring.resend(1, 9, 200, &row(130, 194), at).len(), 64);
+        assert_eq!(ring.resend(1, 9, 200, &row(194, 200), at).len(), 6);
         // A frame this old isn't arriving any more.
         ring.insert(1, 8, frame(1, 8, 200));
         let late = now + 2 * ARRIVES_WITHIN;
         assert_eq!(ring.resend(1, 8, 200, &row(100, 164), late).len(), 64);
+    }
+
+    #[test]
+    fn the_end_is_repaired_at_once_when_the_second_request_would_be_too_late() {
+        let mut ring = RetransmitRing::default();
+        let end: Vec<u16> = (60..80).collect();
+        let now = Instant::now();
+        for (seq, rtt_ms, answered) in [(1, 8, 0), (2, 9, end.len())] {
+            ring.round_trip(Duration::from_millis(rtt_ms));
+            ring.insert(1, seq, frame(1, seq, 80));
+            assert_eq!(ring.resend(1, seq, 80, &end, now).len(), answered);
+        }
+    }
+
+    #[test]
+    fn a_request_for_an_end_not_sent_yet_is_remembered() {
+        let mut ring = RetransmitRing::default();
+        let end: Vec<u16> = (60..80).collect();
+        let now = Instant::now();
+        ring.insert(1, 7, frame(1, 7, 80));
+        ring.sending(1, 7, 60);
+        assert!(ring.resend(1, 7, 80, &end, now).is_empty());
+        ring.sent();
+        let again = now + Duration::from_millis(10);
+        assert_eq!(ring.resend(1, 7, 80, &end, again).len(), end.len());
     }
 
     #[test]
@@ -418,7 +499,15 @@ mod tests {
     /// and up to 830 of them went out again although none was lost.
     #[test]
     fn a_large_frame_over_slow_wifi_is_not_sent_twice() {
-        for (count, per_ms) in [(687, 17), (290, 17), (170, 17), (170, 8), (170, 5)] {
+        for (count, per_ms) in [
+            (687, 17),
+            (290, 17),
+            (170, 17),
+            (170, 8),
+            (170, 5),
+            (280, 2),
+            (280, 1),
+        ] {
             let (took, twice) = deliver(count, per_ms, &[]);
             eprintln!("{count} fragments at {per_ms} per ms: {took:?}, {twice} sent twice");
             assert!(

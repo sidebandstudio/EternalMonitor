@@ -785,7 +785,7 @@ final class ConnectionManager: ObservableObject {
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
                 case .fit: now.fit = wish.value
-                case nil: break
+                case .tour, nil: break
                 }
             }
             now.handled = ask.wishes.last?.number ?? 0
@@ -834,13 +834,23 @@ final class ConnectionManager: ObservableObject {
     /// The user wants the PC to change something. It shows as on its way
     /// until the PC says that it is so.
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
-        clearScreenFailure()
+        // The tour ends because of a failure, and says so to the PC. The person
+        // still has to read what went wrong.
+        if kind != .tour { clearScreenFailure() }
         screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
         record(.info, "screen", "Asked the PC for \(kind)=\(value)")
         askForScreen()
         #if DEBUG
         previewAnswer()
         #endif
+    }
+
+    /// The PC says how its screen is, that stays so, and nothing is in the
+    /// picture's way.
+    var screenIsSettled: Bool {
+        (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && pcGraphicsCard == nil
+            && !secondScreenNeedsWindows11
     }
 
     /// The PC on the other end can change its screen from here.
@@ -1013,10 +1023,11 @@ final class ConnectionManager: ObservableObject {
     private static let returnByCableKey = "returnByCable"
 
     /// The app just opened: connect to the PC that was in use, as it was.
-    /// After a cable session that means waiting for the cable.
+    /// After a cable session that means waiting for the cable. "Connect by
+    /// itself" is on while either of its two parts is.
     func returnToLastPC() {
-        guard state == .disconnected, lastTarget == nil, autoReconnectEnabled,
-              UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
+        guard state == .disconnected, lastTarget == nil,
+              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
               UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
         if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
         guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }

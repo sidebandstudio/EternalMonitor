@@ -362,15 +362,58 @@ begin
     RemoveCameraFiles('{#CameraDll}');
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ Windows' Restart Manager, which also closes the app for an update. }
+function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD;
+  external 'RmStartSession@rstrtmgr.dll stdcall uninstallonly';
+function RmRegisterResources(Session: DWORD; Files: UINT; var FileName: String;
+  Apps: UINT; AppList: DWORD; Services: UINT; ServiceList: DWORD): DWORD;
+  external 'RmRegisterResources@rstrtmgr.dll stdcall uninstallonly';
+function RmShutdown(Session, Flags, Progress: DWORD): DWORD;
+  external 'RmShutdown@rstrtmgr.dll stdcall uninstallonly';
+function RmEndSession(Session: DWORD): DWORD;
+  external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
+
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  RmForceShutdown = 1;
+  RmSessionKeyLength = 32;
+
+{ The app is asked to close, which ends the stream and turns the second screen
+  off. Windows ends it by force when it doesn't answer. }
+procedure CloseApp(FileName: String);
+var
+  Session, Error: DWORD;
 begin
+  Error := RmStartSession(Session, 0, StringOfChar(' ', RmSessionKeyLength + 1));
+  if Error = 0 then begin
+    Error := RmRegisterResources(Session, 1, FileName, 0, 0, 0, 0);
+    if Error = 0 then
+      Error := RmShutdown(Session, RmForceShutdown, 0);
+    RmEndSession(Session);
+  end;
+  if Error <> 0 then
+    Log('EternalMonitor could not be closed: ' + SysErrorMessage(Error));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  App, Command: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    exit;
+  App := ExpandConstant('{app}\EternalMonitor-host.exe');
+  // Before [UninstallRun]: closing the app needs the display tasks, which go there.
+  CloseApp(App);
+  // What the app wrote for its user, who is the one uninstalling here. The
+  // start entry of a copy somewhere else stays.
+  if RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor', Command) and
+      (Pos(Lowercase(App), Lowercase(Command)) > 0) then
+    RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor');
   // The app's own graphics card choice, which it writes only when its user
   // asks (Windows Settings > Display > Graphics writes the same value). The
-  // key and every other app's value stay. HKCU is the user who uninstalls.
-  if CurUninstallStep = usUninstall then begin
-    RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'));
-    RemoveCamera;
-  end;
+  // key and every other app's value stay.
+  RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'));
+  RemoveCamera;
 end;
 
 #ifdef IncludeDriver

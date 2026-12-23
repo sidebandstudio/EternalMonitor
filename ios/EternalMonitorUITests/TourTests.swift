@@ -1,0 +1,261 @@
+import XCTest
+
+/// The short tour over a made-up PC that answers what is asked.
+final class TourTests: UITestCase {
+    private let arguments = ["-allowUSB", "NO", "-playPCaudio", "NO", "-controlPC", "YES", "-uiTestProbe", "YES"]
+
+    override func setUpWithError() throws { continueAfterFailure = false }
+
+    /// An install that has seen the welcome screen. With `tour` its first
+    /// picture is still to come.
+    private func launch(_ preview: String, tour: Bool = true, fresh: Bool = true, _ environment: [String: String] = [:],
+                        _ more: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments + more
+        app.launchEnvironment = environment
+        app.launchEnvironment["EM_UI_PREVIEW"] = preview
+        if fresh { app.launchEnvironment["EM_FRESH_INSTALL"] = "1" }
+        if tour { app.launchEnvironment["EM_UI_TOUR"] = "1" }
+        launchCleanly(app)
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        return app
+    }
+
+    private func words(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["tour.words"] }
+
+    private func says(_ app: XCUIApplication, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let words = words(app)
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label BEGINSWITH %@", text), object: words)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 6), .completed,
+                       "\(text): \(words.exists ? words.label : "no tour")", file: file, line: line)
+        capture(text, app)
+    }
+
+    private func ends(_ app: XCUIApplication, saying: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(words(app).waitForNonExistence(timeout: 5), "still on", file: file, line: line)
+        XCTAssertEqual(app.staticTexts["tour.ending"].waitForExistence(timeout: 1.5), saying, file: file, line: line)
+    }
+
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testEachStepIsDoneInTheAppItself() {
+        let app = launch("second")
+        says(app, "Tap this small bar")
+        XCTAssertTrue(app.staticTexts["1 of 3"].exists)
+        app.touch(app.controlsHandle)
+        says(app, "Too small to read?")
+        // It covers nothing that can be pressed.
+        XCTAssertGreaterThanOrEqual(words(app).frame.minY, app.controlPanel.frame.maxY)
+        app.buttons["display.text.3"].tap()
+        says(app, "Is your iPad on another side?")
+        app.buttons["display.position"].tap()
+        says(app, "Tap the side it really sits on")
+        XCTAssertTrue(app.staticTexts["3 of 3"].exists)
+        app.buttons["display.side.1"].tap()
+        ends(app, saying: true)
+        XCTAssertFalse(app.controlPanel.exists)
+        // The next day nothing comes back.
+        let again = launch("second", tour: false, fresh: false)
+        XCTAssertFalse(words(again).waitForExistence(timeout: 3))
+    }
+
+    /// Everything else goes on working, and the tour comes along.
+    func testItWaitsWhileThePanelIsClosed() {
+        let app = launch("second")
+        says(app, "Tap this small bar")
+        let before = app.inputs ?? 0
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        let sent = NSPredicate { _, _ in (app.inputs ?? 0) > before }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,
+                       "the PC doesn't get the touch")
+        app.touch(app.controlsHandle)
+        says(app, "Too small to read?")
+        app.closeControls()
+        says(app, "Tap the bar again")
+        app.openControls()
+        // Ahead of the tour.
+        says(app, "Too small to read?")
+        app.buttons["display.position"].tap()
+        says(app, "Tap the side it really sits on")
+        app.buttons["display.done"].tap()
+        says(app, "Is your iPad on another side?")
+        app.buttons["tour.next"].tap()
+        ends(app, saying: true)
+    }
+
+    /// The second tap was meant for the step that is done.
+    func testADoubleTapOnNextSkipsNothing() {
+        let app = launch("second")
+        app.openControls()
+        says(app, "Too small to read?")
+        app.buttons["tour.next"].doubleTap()
+        says(app, "Is your iPad on another side?")
+        XCTAssertFalse(app.staticTexts["tour.ending"].waitForExistence(timeout: 1.5))
+        XCTAssertTrue(app.controlPanel.exists)
+        // A moment later it counts.
+        app.buttons["tour.next"].tap()
+        ends(app, saying: true)
+    }
+
+    /// What the PC couldn't do is said for as long as without the tour.
+    func testWhatWentWrongIsSaidInsteadOfTheTour() {
+        let app = launch("second", ["EM_UI_PC_REFUSES": "1"])
+        let sentence = app.descendants(matching: .any)["display.screenFailure"].firstMatch
+        app.openControls()
+        says(app, "Too small to read?")
+        app.buttons["display.text.3"].tap()
+        XCTAssertTrue(sentence.waitForExistence(timeout: 4))
+        ends(app, saying: false)
+        XCTAssertTrue(sentence.exists, "gone with the tour")
+        capture("refused", app)
+        // The panel is closed by then: the last step was done.
+        let again = launch("second", ["EM_UI_PC_REFUSES": "1", "EM_UI_PC_SLOW": "1500"])
+        again.openControls()
+        says(again, "Too small to read?")
+        again.buttons["display.position"].tap()
+        says(again, "Tap the side it really sits on")
+        again.buttons["display.side.1"].tap()
+        XCTAssertTrue(again.staticTexts["Your PC couldn't move this screen."].waitForExistence(timeout: 5))
+        XCTAssertTrue(again.staticTexts["tour.ending"].waitForNonExistence(timeout: 1.5), "both at once")
+        XCTAssertTrue(again.staticTexts["Your PC couldn't move this screen."].exists)
+        XCTAssertFalse(again.controlPanel.exists)
+        capture("refused, closed", again)
+    }
+
+    func testOnlyWhatIsTrueWithAMac() {
+        let app = launch("mac")
+        says(app, "Tap this small bar")
+        XCTAssertTrue(app.staticTexts["1 of 2"].exists)
+        app.touch(app.controlsHandle)
+        says(app, "Is your iPad on another side?")
+        app.buttons["display.position"].tap()
+        says(app, "Tap the side it really sits on")
+        app.buttons["display.side.1"].tap()
+        ends(app, saying: true)
+    }
+
+    func testSkipIsThereFromTheFirstMoment() {
+        let app = launch("second")
+        XCTAssertTrue(app.buttons["tour.skip"].waitForExistence(timeout: 6))
+        app.buttons["tour.skip"].tap()
+        ends(app, saying: true)
+        XCTAssertTrue(app.staticTexts["tour.ending"].waitForNonExistence(timeout: 6))
+        capture("skipped", app)
+        // From Settings it comes again.
+        app.openControls()
+        app.tapControl("display.settings", until: app.buttons["settings.tour"])
+        app.buttons["settings.tour"].tap()
+        says(app, "Tap this small bar")
+    }
+
+    /// Its buttons come after the panel's own for a hardware keyboard.
+    func testTheKeyboardReachesIt() {
+        let app = launch("second")
+        app.openControls()
+        says(app, "Too small to read?")
+        for _ in 0..<7 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        ends(app, saying: true)
+        XCTAssertTrue(app.controlPanel.exists)
+        // The button is gone, and so is the keyboard's place on it.
+        let ending = app.staticTexts["tour.ending"]
+        XCTAssertTrue(ending.waitForNonExistence(timeout: 6))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertFalse(ending.waitForExistence(timeout: 1.5))
+    }
+
+    func testOnlyWhatIsTrueInMirrorAndOnTheTablet() {
+        let mirror = launch("mirror")
+        says(mirror, "Tap this small bar")
+        XCTAssertTrue(mirror.staticTexts["1 of 2"].exists)
+        mirror.touch(mirror.controlsHandle)
+        says(mirror, "Black bars?")
+        mirror.buttons["display.pictureFit"].tap()
+        ends(mirror, saying: true)
+        let tablet = launch("draw")
+        says(tablet, "Tap this small bar")
+        XCTAssertTrue(tablet.staticTexts["1 of 1"].exists)
+        tablet.touch(tablet.controlsHandle)
+        ends(tablet, saying: false)
+        XCTAssertTrue(tablet.controlPanel.exists)
+    }
+
+    /// Whatever comes in between, it goes away without a word and stays away.
+    func testWhatComesInBetweenEndsIt() {
+        let device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        device.orientation = .portrait
+        let between: [(String, (XCUIApplication) -> Void)] = [
+            ("another mode", { app in app.openControls(); app.buttons["display.mode.2"].tap() }),
+            ("turned", { _ in device.orientation = .landscapeLeft }),
+            ("another app", { app in device.press(.home); sleep(1); app.activate() }),
+            ("Settings", { app in
+                app.tapControl("display.settings", until: app.buttons["settings.done"])
+                app.buttons["settings.done"].tap()
+            }),
+            ("a PC that can't", { app in app.openControls(); app.buttons["display.text.3"].tap() }),
+        ]
+        for (what, comes) in between {
+            let app = launch("second", what == "a PC that can't" ? ["EM_UI_PC_REFUSES": "1"] : [:])
+            says(app, "Tap this small bar")
+            comes(app)
+            XCTAssertTrue(words(app).waitForNonExistence(timeout: 6), what)
+            XCTAssertFalse(app.staticTexts["tour.ending"].exists, what)
+            XCTAssertFalse(words(app).waitForExistence(timeout: 3), "\(what): it came back")
+        }
+    }
+
+    /// A new install gets it with its first picture, once nothing is in
+    /// front of that. An update brings nobody the tour.
+    func testOnlyANewInstallGetsItByItself() {
+        let app = XCUIApplication()
+        app.launchArguments = arguments
+        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1"]
+        launchCleanly(app)
+        let close = app.buttons["help.cancel"]
+        XCTAssertTrue(close.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        XCTAssertFalse(words(app).waitForExistence(timeout: 2), "under Get help")
+        close.tap()
+        says(app, "Tap this small bar")
+        // The same, with a setting from before.
+        let before = launch("second", tour: false)
+        before.openControls()
+        before.buttons["display.sound"].tap()
+        app.launchEnvironment["EM_FRESH_INSTALL"] = nil
+        app.launchArguments.removeAll { ["-playPCaudio", "NO"].contains($0) }
+        launchCleanly(app)
+        XCTAssertTrue(close.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        close.tap()
+        XCTAssertFalse(words(app).waitForExistence(timeout: 3))
+    }
+
+    /// In the largest text, upright and on its side.
+    func testTheLargestTextLeavesRoomForThePanel() {
+        let device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            device.orientation = orientation
+            let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            says(app, "Tap this small bar")
+            app.touch(app.controlsHandle)
+            says(app, "Too small to read?")
+            let (panel, skip) = (app.controlPanel.frame, app.buttons["tour.skip"].frame)
+            XCTAssertGreaterThan(panel.height, 150)
+            XCTAssertLessThanOrEqual(skip.maxY, app.frame.maxY)
+            XCTAssertGreaterThanOrEqual(words(app).frame.minY, panel.maxY)
+            // What it points at is in view.
+            app.buttons["display.text.3"].tap()
+            says(app, "Is your iPad on another side?")
+            XCTAssertTrue(app.buttons["display.position"].isHittable)
+            app.terminate()
+        }
+    }
+}

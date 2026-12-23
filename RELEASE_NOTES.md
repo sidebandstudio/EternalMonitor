@@ -22,6 +22,8 @@ parts.
   position, the text size, the sound and more without going to the PC.
 - Turn the second screen upright or sideways. It takes about a second.
 - Settings are short now. What you rarely need is under **Advanced**.
+- A short tour shows the most useful controls after a new install. If you
+  update, start it in **Settings**, or under **Help** on the PC.
 
 ### Fix it
 
@@ -60,8 +62,8 @@ parts.
 - On the iPad, the frame rate starts as **Automatic**, and the app connects to
   your last PC when you open it. You can turn that off in Settings.
 
-Good to know: quit EternalMonitor near the clock before you uninstall it. If
-Setup seems to stand still for a minute, it is waiting for the open app to end.
+Good to know: if Setup seems to stand still for a minute, it is waiting for the
+open app to end.
 
 This is a Beta. To go back, install the current version from
 eternalmonitor.dev over it. Your pairings and settings stay. Choices that are

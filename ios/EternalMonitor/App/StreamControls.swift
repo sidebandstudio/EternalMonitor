@@ -19,6 +19,13 @@ final class StreamControlsModel: ObservableObject {
     /// Someone draws or drags: the handle is out of the way.
     @Published private(set) var handleAway = false
     private var handleTask: Task<Void, Never>?
+    /// The short tour, while it is on.
+    @Published private(set) var tour: Tour?
+    /// It just ended by itself or with Skip, and says so for a moment.
+    @Published private(set) var tourEnding: Tour.Ending?
+    private var tourTask: Task<Void, Never>?
+    /// When the bubble got the words of its next step.
+    private var tourWentOn: Date?
 
     /// A sheet with its own keys is over the picture.
     var hasSheet: Bool { settings || help != nil || feedback != nil }
@@ -29,7 +36,11 @@ final class StreamControlsModel: ObservableObject {
         guard !isOpen else { return }
         page = .tiles
         focus = nil
-        withAnimation(Motion.screen) { isOpen = true }
+        withAnimation(Motion.screen) {
+            isOpen = true
+            // Nothing more to say where the handle is all there is.
+            if tour?.step == .handle { if tour?.isLast == true { endTour() } else { tour?.goOn() } }
+        }
         UserDefaults.standard.set(true, forKey: Self.foundKey)
     }
 
@@ -56,8 +67,63 @@ final class StreamControlsModel: ObservableObject {
         }
     }
 
+    // MARK: - The tour
+
+    func startTour(_ tour: Tour) {
+        endTour()
+        UserDefaults.standard.set(false, forKey: Tour.waitsKey)
+        self.tour = tour
+        // Whoever has opened the panel knows where it is.
+        if isOpen { if tour.isLast { endTour() } else { self.tour?.goOn() } }
+    }
+
+    /// `step` is done. The PC gets `seconds` to show what was chosen.
+    func tourGoesOn(from step: Tour.Step, after seconds: Double = 0) {
+        guard let tour, tour.step == step else { return }
+        tourTask?.cancel()
+        tourTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled, self.tour == tour else { return }
+            if !tour.isLast {
+                self.tour?.goOn()
+                self.tourWentOn = .now
+                return
+            }
+            // In one go, so the leaving bubble keeps its words.
+            withAnimation(Motion.leave) {
+                self.isOpen = false
+                self.endTour(.done)
+            }
+        }
+    }
+
+    /// Next or Skip in the bubble. The second tap of a double tap is still
+    /// meant for the step before.
+    func pressTour(_ press: () -> Void) {
+        if let tourWentOn, Date.now.timeIntervalSince(tourWentOn) < 0.5 { return }
+        press()
+    }
+
+    /// Without an `ending` something came in between, and it only goes away.
+    func endTour(_ ending: Tour.Ending? = nil) {
+        tourTask?.cancel()
+        tour = nil
+        tourWentOn = nil
+        // Its buttons are gone, and the next key must not press them again.
+        if focus == .tourNext || focus == .tourSkip { focus = nil }
+        tourEnding = ending
+        guard let ending else { return }
+        // Skipped before the panel was ever open: no other hint either.
+        UserDefaults.standard.set(true, forKey: Self.foundKey)
+        tourTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(ending == .done ? 3.6 : 3.2))
+            if !Task.isCancelled { self?.tourEnding = nil }
+        }
+    }
+
     /// The session is over. Get help and Send feedback stay.
     func reset() {
+        endTour()
         handleTask?.cancel()
         isOpen = false
         keyboard = false
@@ -78,6 +144,7 @@ struct StreamControls: View {
     @EnvironmentObject private var model: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
+    @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage("tablet.scale") private var scale = 1.0
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
@@ -92,12 +159,32 @@ struct StreamControls: View {
     /// The last session's answer counts until the next one's, so the panel's
     /// tiles stay in place while the PC changes its mode.
     @State private var hasKeyboard = false
+    /// How much the tour's bubble needs below the panel.
+    @State private var bubbleHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var handleFocused: Bool
 
     var body: some View {
+        layers
+            .overlayPreferenceValue(TourPlaces.self) { places in
+                TourLayer(places: places, page: model.isOpen ? model.page : nil, panelEnd: panelEnd, focus: model.focus,
+                          frames: frames, height: $bubbleHeight, act: act)
+            }
+            .coordinateSpace(name: PanelFrames.space)
+            .onChange(of: tourIsClear) { _, clear in if !clear { model.endTour() } }
+            // The PC has a tour of its own, and never at the same time.
+            .onChange(of: model.tour != nil) { _, on in
+                let now: ScreenControls.Tour = on ? .on : model.tourEnding != nil ? .done : .brokenOff
+                connection.choose(.tour, now.rawValue)
+            }
+    }
+
+    private var layers: some View {
         ZStack(alignment: .top) {
-            ZStack {
+            // Words that don't fit yet must not make everything here taller:
+            // the panel takes its height from it.
+            GeometryReader { _ in
                 if let mode = connection.modeOnItsWay {
                     ModeOnItsWay(words: mode.coming(mac: connection.screen.isMac), top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
@@ -120,7 +207,8 @@ struct StreamControls: View {
                 }
             } else {
                 ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
-                               hint: !found && !model.handleAway) { model.open() }
+                               hint: !found && !model.handleAway && !tourWaits && model.tour == nil,
+                               sizesText: connection.sessionChangesScreen) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
             }
@@ -130,11 +218,11 @@ struct StreamControls: View {
                     ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
                                  width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
                         .equatable()
-                        .coordinateSpace(name: PanelFrames.space)
+                        .environment(\.tourTarget, model.tour?.target(on: model.page))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
                         // It scrolls sooner to leave room for the words.
-                        .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28 - (connection.modeOnItsWay == nil ? 0 : wordsHeight),
-                               alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28 - (connection.modeOnItsWay == nil ? 0 : wordsHeight)
+                                   - (model.tour == nil ? 0 : bubbleHeight + 14), alignment: .top)
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
                         .accessibilityAction(.escape) { model.close() }
@@ -142,6 +230,7 @@ struct StreamControls: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
+            GeometryReader { tourWatch($0) }.allowsHitTesting(false).accessibilityHidden(true)
 
             if !model.isOpen, let failure = connection.screenFailure {
                 FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
@@ -174,11 +263,36 @@ struct StreamControls: View {
 
     #if DEBUG
     private func openForPreview() {
+        if UIPreview.showsTour { tourWaits = true }
         guard let page = UIPreview.panel ?? (UIPreview.opensQuality ? .tiles : nil) else { return }
         model.open()
         model.page = page
     }
     #endif
+
+    /// The picture is there, nothing is wrong and nothing is changing: the
+    /// tour can be on.
+    private var tourIsClear: Bool {
+        connection.state == .connected && connection.screenIsSettled && !model.hasSheet && scenePhase != .background
+    }
+
+    /// Starts the tour once it can be on, and ends it when the device turns
+    /// or folds.
+    private func tourWatch(_ geometry: GeometryProxy) -> some View {
+        Color.clear
+            .task(id: TourStart(waits: tourWaits, clear: tourIsClear, size: geometry.fullSize)) {
+                guard tourWaits, tourIsClear else { return }
+                // The first picture has a moment to itself.
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { model.startTour(Tour(facts(in: geometry))) }
+            }
+            .onChange(of: geometry.fullSize) { model.endTour() }
+    }
+
+    private struct TourStart: Equatable {
+        let waits: Bool, clear: Bool
+        let size: CGSize
+    }
 
     private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
         ControlPanel.Facts(
@@ -205,19 +319,28 @@ struct StreamControls: View {
     private func act(_ action: ControlPanel.Action) {
         switch action {
         case .mode(let mode): connection.choose(.mode, mode.rawValue)
-        case .side(let side): connection.choose(.side, side.rawValue)
-        case .text(let size): connection.choose(.text, size.rawValue)
+        case .side(let side):
+            connection.choose(.side, side.rawValue)
+            model.tourGoesOn(from: .side, after: 0.8)
+        case .text(let size):
+            connection.choose(.text, size.rawValue)
+            model.tourGoesOn(from: .text, after: 0.75)
         case .turn:
             let turn: ScreenControls.Turn = connection.screen.turn == .upright ? .sideways : .upright
             connection.choose(.turn, turn.rawValue)
-        case .fit: connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
+        case .fit:
+            connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
+            model.tourGoesOn(from: .picture, after: 0.7)
         case .sound: settings.playPCaudio.toggle()
         case .stayAwake: settings.keepScreenAwake.toggle()
         case .keyboard:
             model.keyboard.toggle()
             // It needs the room, and the keys go to the PC now.
             if model.keyboard { model.close() }
-        case .position: show(.position)
+        case .position:
+            // Ahead of the tour: it comes along.
+            model.tourGoesOn(from: .text)
+            show(.position)
         case .area: show(.area)
         case .done: show(.tiles)
         case .tool: tool = tool == .pencil ? .finger : .pencil
@@ -226,6 +349,8 @@ struct StreamControls: View {
         case .matchDisplay: matchDisplay.toggle()
         case .resetArea: (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
         case .slider: break
+        case .tourNext: model.pressTour { (model.tour?.step).map { model.tourGoesOn(from: $0) } }
+        case .tourSkip: model.pressTour { model.endTour(.skipped) }
         case .settings:
             model.close()
             model.keyboard = false
@@ -286,6 +411,8 @@ private struct ControlsHandle: View {
     let away: Bool
     let faint: Bool
     let hint: Bool
+    /// An old PC has no text size to change from here.
+    let sizesText: Bool
     let open: () -> Void
 
     static let size = CGSize(width: 96, height: 30)
@@ -311,13 +438,15 @@ private struct ControlsHandle: View {
                     .simultaneousGesture(drag(geometry.size.width))
                     .accessibilityElement()
                     .accessibilityLabel(L("Controls"))
-                    .accessibilityHint(mac ? L("Second screen, Mirror and more") : L("Text size, sound and more"))
+                    .accessibilityHint(mac ? L("Second screen, Mirror and more")
+                                       : sizesText ? L("Text size, sound and more") : L("Sound and more"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, open)
                     .accessibilityIdentifier("display.handle")
+                    .anchorPreference(key: TourPlaces.self, value: .bounds) { TourPlaces(handle: $0) }
                     .position(x: x, y: top + Self.size.height / 2)
                 if hint {
-                    HandleHint(mac: mac, open: open)
+                    HandleHint(mac: mac, sizesText: sizesText, open: open)
                         .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
                         .transition(.opacity)
                 }
@@ -359,11 +488,13 @@ private struct ControlsHandle: View {
 /// Until the panel was opened once.
 private struct HandleHint: View {
     let mac: Bool
+    let sizesText: Bool
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            Text(mac ? L("Tap here for Second screen, Mirror and more") : L("Tap here for text size, sound and more"))
+            Text(mac ? L("Tap here for Second screen, Mirror and more")
+                 : sizesText ? L("Tap here for text size, sound and more") : L("Tap here for sound and more"))
                 .font(.app(16, .semibold, relativeTo: .callout))
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 17)

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
     newer_wish, ScreenAsk, ScreenState, Wish, FIT_FILL, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_BELOW, TEXT_BIGGER, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_BELOW, TEXT_BIGGER, TOUR_BROKEN_OFF,
+    TURN_UPRIGHT,
 };
 use parking_lot::Mutex;
 
@@ -25,6 +26,7 @@ fn highest(kind: u8) -> Option<u8> {
         SCREEN_TURN => TURN_UPRIGHT,
         SCREEN_TEXT => TEXT_BIGGER,
         SCREEN_FIT => FIT_FILL,
+        SCREEN_TOUR => TOUR_BROKEN_OFF,
         _ => return None,
     })
 }
@@ -302,7 +304,7 @@ mod tests {
             wish(2, SCREEN_MODE, MODE_TABLET + 1),
             wish(3, SCREEN_FIT, 200),
             wish(4, 0, 1),
-            wish(5, 6, 1),
+            wish(5, SCREEN_TOUR + 1, 1),
             wish(6, 255, 255),
         ];
         ask(&controls, IPAD, &odd);

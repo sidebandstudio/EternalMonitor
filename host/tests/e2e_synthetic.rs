@@ -18,7 +18,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eternal_host::capture::synthetic::decode_frame_counter_from_luma;
-use eternal_host::control::{SharedControl, SupervisorCommand};
+use eternal_host::control::SupervisorCommand;
 use eternal_host::gpu::GpuInfo;
 use eternal_host::pipeline;
 use eternal_host::transport::session::EndReason;
@@ -31,6 +31,10 @@ use eternal_wire::v2::control::{
 };
 use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::{classify, Classified};
+
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 /// The fake virtual display exists in debug builds only.
 #[cfg(debug_assertions)]
@@ -234,8 +238,7 @@ fn usb_framed_stream_end_to_end() {
     let address = reservation.local_addr().unwrap();
     drop(reservation);
     std::env::set_var("ETERNAL_USB_DIRECT", address.to_string());
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -602,8 +605,7 @@ fn run_slow_usb(bytes_per_sec: f64, run_for: Duration) -> SlowUsbRun {
     let address = reservation.local_addr().unwrap();
     drop(reservation);
     std::env::set_var("ETERNAL_USB_DIRECT", address.to_string());
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     let drops_before = PIPELINE_STATS.lock().usb_frames_dropped;
@@ -842,8 +844,7 @@ fn lossy_wifi_recovery_measurement() {
     if env("ETERNAL_JITTER_MS").is_none() {
         std::env::set_var("ETERNAL_JITTER_MS", "4");
     }
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some(encoder.clone());
     shared
@@ -1278,16 +1279,6 @@ fn only_the_preamble_and_known_probes_are_told_apart() {
     assert_eq!(classify_dial(&[0xde, 0xad, 0xbe, 0xef]), Dial::Unknown);
 }
 
-/// A port for the host's stream, which binds every address: a port that is
-/// free on loopback only may be taken on another, by a connected UDP socket
-/// such as a QUIC or NTP client's, and the host then waits for it.
-fn free_udp_port() -> u16 {
-    UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .expect("ephemeral port")
-}
-
 struct H264TestDecoder {
     decoder: ffmpeg_next::codec::decoder::Video,
     frame: ffmpeg_next::frame::Video,
@@ -1562,8 +1553,7 @@ fn audio_stream_end_to_end() {
     for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
         std::env::remove_var(name);
     }
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     shared.max_dgram.store(576, Ordering::SeqCst);
@@ -1840,8 +1830,7 @@ fn an_ipad_gets_the_smaller_media_datagrams_it_asks_for() {
     for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
         std::env::remove_var(name);
     }
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -1950,8 +1939,7 @@ fn a_loss_soon_after_a_recovery_gets_its_own_keyframe() {
     for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
         std::env::remove_var(name);
     }
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     shared
@@ -2034,8 +2022,7 @@ fn wasapi_connect_first_second_audio() {
         std::env::remove_var(name);
     }
     let connects: usize = std::env::var("EM_CONNECTS").map_or(8, |value| value.parse().unwrap());
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -2111,8 +2098,7 @@ fn synthetic_stream_end_to_end_v2() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -2166,9 +2152,12 @@ fn synthetic_stream_end_to_end_v2() {
         match classify(bytes) {
             Classified::Control(_) => {
                 if let Ok((_, ControlMessage::Heartbeat(hb))) = parse_control(bytes) {
-                    heartbeats_seen += 1;
-                    assert_eq!(hb.stream_config.width, SYNTH_W as u16);
-                    assert_eq!(hb.stream_config.height, SYNTH_H as u16);
+                    // Heartbeats before the first capture carry no size.
+                    let size = (hb.stream_config.width, hb.stream_config.height);
+                    if size != (0, 0) {
+                        heartbeats_seen += 1;
+                        assert_eq!(size, (SYNTH_W as u16, SYNTH_H as u16));
+                    }
                 }
             }
             Classified::Media { .. } => {
@@ -2305,8 +2294,7 @@ fn a_session_ends_with_one_summary_naming_the_clients_nonce() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -2428,8 +2416,7 @@ fn a_screen_refused_from_this_graphics_card_is_told_to_the_ipad() {
     std::env::set_var("ETERNAL_SYNTH_REFUSE_GPU", "1");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -2560,8 +2547,7 @@ fn lossy_stream_recovers_and_adapts() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::set_var("ETERNAL_DROP", "0.05");
     std::env::set_var("ETERNAL_REORDER", "0.02");
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     let (tx, rx) = mpsc::channel();
@@ -2907,8 +2893,7 @@ fn lossy_legacy_stream_uses_keyframe_recovery() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::set_var("ETERNAL_DROP", "0.05");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -3094,8 +3079,7 @@ fn videotoolbox_advertises_the_rate_it_encodes() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     shared.target_fps.store(120, Ordering::SeqCst);
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -3187,8 +3171,7 @@ fn stream_hevc_and_decode(encoder_override: Option<&str>, gpu_info: GpuInfo) {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = encoder_override.map(str::to_string);
     shared
@@ -3389,8 +3372,7 @@ fn an_older_ipad_gets_a_picture_from_a_pc_left_as_a_tablet() {
     std::env::remove_var("ETERNAL_DROP");
     // Here no second screen can come on: the iPad gets the mirror.
     for shared_before in [CaptureTarget::PrimaryAuto, CaptureTarget::VirtualExtended] {
-        let listen_port = free_udp_port();
-        let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+        let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
         shared.pairing.lock().required = false;
         shared.tablet_requested.store(true, Ordering::SeqCst);
         *shared.capture_target.lock() = shared_before.clone();
@@ -3537,8 +3519,7 @@ fn input_relay(tablet: bool) {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     if tablet {
         // Other tests in this process have already run video supervisors.
@@ -3828,8 +3809,7 @@ fn an_odd_screen_streams_cropped_and_input_still_reaches_its_edge() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -3997,8 +3977,7 @@ fn encoder_crash_auto_restarts_and_stream_recovers() {
     std::env::remove_var("ETERNAL_DROP");
     std::env::set_var("ETERNAL_FAULT_ENCODER_AFTER", "45");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let gpu_info = GpuInfo::software_fallback();
@@ -4133,8 +4112,7 @@ fn pairing_flow_end_to_end() {
     ] {
         std::env::remove_var(name);
     }
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     assert!(
         shared.pairing.lock().required,
         "production defaults must require pairing"
@@ -4356,8 +4334,7 @@ fn preferred_fps_caps_the_host() {
     ] {
         std::env::remove_var(name);
     }
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     shared.target_fps.store(120, Ordering::SeqCst);
@@ -4466,8 +4443,7 @@ fn smoother_plans_for_the_pictures_that_come() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::set_var("ETERNAL_SYNTH_SIZE", "640x360");
     std::env::set_var("ETERNAL_SYNTH_HZ", "60");
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
     shared.target_fps.store(120, Ordering::SeqCst);
@@ -4526,8 +4502,7 @@ fn quiet_clients_keep_their_session_until_they_go_silent() {
     for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
         std::env::remove_var(name);
     }
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -4665,8 +4640,7 @@ fn the_pointer_moves_without_video_frames_for_an_ipad_that_draws_it() {
         std::env::remove_var(name);
     }
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
@@ -4862,8 +4836,7 @@ fn pointer_messages_start_once_the_ipad_has_answered() {
     for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
         std::env::remove_var(name);
     }
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".to_string());
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
