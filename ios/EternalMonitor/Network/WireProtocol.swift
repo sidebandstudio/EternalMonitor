@@ -657,6 +657,8 @@ struct WireInputEvent: Equatable {
 struct WireOffer: Equatable {
     /// The pairing takes this iPad's pairing token too.
     var withToken: Bool
+    /// The HELLO2's this answers.
+    var clientNonce: UInt32
     /// 16 bytes each.
     var hostId: Data
     var nonce: Data
@@ -851,6 +853,7 @@ extension Wire {
             body.append(wish.rawValue)
         case .offer(let o):
             body.append(o.withToken ? 1 : 0)
+            body.appendLE(o.clientNonce)
             for part in [o.hostId, o.nonce, o.secret] { body.append(part) }
             body.append(UInt8(o.hostVersion.utf8.count))
             body.append(contentsOf: o.hostVersion.utf8)
@@ -1020,10 +1023,10 @@ extension Wire {
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)
         case .offer:
-            guard let flags = r.readU8(), let hostId = r.take(16), let nonce = r.take(16), let secret = r.take(32),
+            guard let flags = r.readU8(), let clientNonce = r.readU32(), let hostId = r.take(16), let nonce = r.take(16), let secret = r.take(32),
                   let version = r.readName() else { return nil }
-            message = .offer(WireOffer(withToken: flags & 1 != 0, hostId: Data(hostId), nonce: Data(nonce), secret: Data(secret),
-                                       hostVersion: version))
+            message = .offer(WireOffer(withToken: flags & 1 != 0, clientNonce: clientNonce, hostId: Data(hostId), nonce: Data(nonce),
+                                       secret: Data(secret), hostVersion: version))
         case .computer:
             guard let kind = r.readU8(), let name = r.readName(max: WireComputer.maxNameLength) else { return nil }
             message = .computer(WireComputer(kind: kind, name: name))

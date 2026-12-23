@@ -875,7 +875,10 @@ impl V3Host {
                 (offer, token, now + OFFER_SHOWN)
             }
         });
-        let offer = ControlMessage::Offer(offer.clone());
+        let offer = ControlMessage::Offer(Offer {
+            client_nonce: hello.client_nonce,
+            ..offer.clone()
+        });
         Some(eternal_wire::v2::control::encode_control(0, 1, &offer))
     }
 
@@ -910,8 +913,8 @@ impl V3Host {
             let why = Refusal::Closed;
             return Some(Answer::Refused { nonce, why }.encode());
         }
-        if let Ask::Who { nonce } = ask {
-            session.someone_asks(source, nonce, now);
+        if matches!(ask, Ask::Who { .. }) {
+            session.someone_asks(now);
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);

@@ -587,6 +587,8 @@ pub const IDENTIFY_BODY_SIZE: usize = 1 + 16 + 2 + 1 + 4 * IDENTITY_MAX_ADDRESSE
 pub struct Offer {
     /// The pairing takes the iPad's v2 token too.
     pub with_token: bool,
+    /// The HELLO2's this answers. The iPad takes no other offer.
+    pub client_nonce: u32,
     pub host_id: [u8; 16],
     pub nonce_r: [u8; 16],
     /// Random, for one pairing.
@@ -1112,6 +1114,7 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
         ControlMessage::Call(wish) => body.push(*wish as u8),
         ControlMessage::Offer(o) => {
             body.push(if o.with_token { OFFER_WITH_TOKEN } else { 0 });
+            body.extend_from_slice(&o.client_nonce.to_le_bytes());
             body.extend_from_slice(&o.host_id);
             body.extend_from_slice(&o.nonce_r);
             body.extend_from_slice(&o.secret);
@@ -1463,6 +1466,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         ),
         PacketType::Offer => ControlMessage::Offer(Offer {
             with_token: r.u8()? & OFFER_WITH_TOKEN != 0,
+            client_nonce: r.u32()?,
             host_id: r.take(16)?.try_into().unwrap(),
             nonce_r: r.take(16)?.try_into().unwrap(),
             secret: r.take(32)?.try_into().unwrap(),
@@ -1851,6 +1855,7 @@ mod tests {
             ControlMessage::Call(CallWish::Connect),
             ControlMessage::Offer(Offer {
                 with_token: true,
+                client_nonce: 7,
                 host_id: [1; 16],
                 nonce_r: [2; 16],
                 secret: [3; 32],

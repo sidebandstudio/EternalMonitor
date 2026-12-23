@@ -795,6 +795,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             1,
             &ControlMessage::Offer(Offer {
                 with_token: true,
+                client_nonce: 0xA1B2_C3D4,
                 host_id: std::array::from_fn(|i| 0x30 + i as u8),
                 nonce_r: std::array::from_fn(|i| 0x50 + i as u8),
                 secret: std::array::from_fn(|i| 0x80 + i as u8),

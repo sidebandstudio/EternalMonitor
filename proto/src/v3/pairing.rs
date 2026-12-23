@@ -581,11 +581,13 @@ impl<A: PeerAddr> PairingHost<A> {
 
     /// Opens the window with a fresh offer, as [`open`](Self::open) does with
     /// a QR. `v2_token` is for an iPad that has it: the offer is no use
-    /// without.
+    /// without. The caller puts in the `client_nonce` of each HELLO2 it
+    /// answers with it.
     pub fn offer(&mut self, now: Duration, v2_token: Option<&Id16>) -> Offer {
         let (secret, nonce_r) = self.open_window(now + OFFER_LIFETIME, v2_token);
         Offer {
             with_token: v2_token.is_some(),
+            client_nonce: 0,
             host_id: self.host_id,
             nonce_r,
             secret: *secret,

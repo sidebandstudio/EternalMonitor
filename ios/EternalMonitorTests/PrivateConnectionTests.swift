@@ -179,9 +179,9 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.sessionId, 42)
     }
 
-    private func offer(withToken: Bool) -> Data {
+    private func offer(withToken: Bool, nonce: UInt32 = 7) -> Data {
         App.encodeControl(sessionId: 0, msgSeq: 1, message: .offer(WireOffer(
-            withToken: withToken, hostId: Data(host.bytes), nonce: Data(id16(3).bytes), secret: Data(repeating: 6, count: 32),
+            withToken: withToken, clientNonce: nonce, hostId: Data(host.bytes), nonce: Data(id16(3).bytes), secret: Data(repeating: 6, count: 32),
             hostVersion: "0.4.0")))
     }
 
@@ -317,7 +317,61 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertFalse(queue.sync { connection.hasSession })
     }
 
-    func testAnOfferThatComesToNothingLeavesTheSessionAsBefore() throws {
+    /// Once a PC has offered a sealed connection, this iPad doesn't go back to
+    /// the old way by itself.
+    func testAnOfferThatComesToNothingIsNoReasonToSpeakTheOldWay() throws {
+        let token = Data(1...16)
+        open(to: nil)
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        _ = sent()
+        queue.sync { connection.receive(offer(withToken: true)) }
+        XCTAssertEqual(try stops(), .unanswered(mayBeOlder: false), "the PC went quiet")
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        queue.sync { connection.sendFromApp(hello(nonce: 8, token: token)) }
+        XCTAssertTrue(sent().allSatisfy { EternalTransportV3.Wire.classify($0) == .handshake1 })
+    }
+
+    /// An answer that doesn't carry its question's number is none.
+    func testAnswersToOtherQuestionsCountForNothing() throws {
+        let token = Data(1...16)
+        open(to: nil)
+        var showed = false
+        connection.onKnowsV3 = { showed = true }
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        _ = sent()
+        for nonce: UInt32 in [0, 8] {
+            queue.sync {
+                connection.receive(turnedDown(accepted: 3, nonce: nonce))
+                connection.receive(offer(withToken: true, nonce: nonce))
+                connection.receive(FakeUDPHost.ack(nonce: nonce, hostName: "PC", authToken: Data(count: 16)))
+            }
+        }
+        XCTAssertEqual(try heard(), [])
+        XCTAssertEqual(sent(), [])
+        XCTAssertFalse(queue.sync { connection.needsPairing || showed })
+        queue.sync { connection.receive(offer(withToken: true)) }
+        try pairAndConnect(invitation(token: token), clientKey(1, 2))
+    }
+
+    /// A pairing the PC refuses takes no other key with it.
+    func testARefusedPairingLeavesTheOtherKeys() throws {
+        let old = clientKey(1, 2)
+        try hold(old)
+        open(to: nil, isUSB: true, decision: .pair(host))
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(offer(withToken: false)) }
+        let first = try take(old, id: 41)
+        try give(.refused(SlotStatus()), first.sealer)
+        let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(3, 4), hostName: "PC", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.count, 2)
+        let refused = PairMessage.refused(1)
+        queue.sync { connection.receive(Data(try! pc.sealer.seal(innerType: refused.innerType, body: refused.encodeBody()))) }
+        XCTAssertEqual(try stops(), .notRecognized(host))
+        XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.map(\.key.devId), [old.devId])
+    }
+
+    func testAnOfferWhoseKeyCannotBeKeptStopsIt() throws {
         keys.failure = .keychain(-1)
         open(to: nil, isUSB: true, decision: .pair(host))
         queue.sync { connection.sendFromApp(hello()) }
@@ -326,12 +380,10 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.receive(Data(pc.msg2)) }
         let out = sent()
         XCTAssertEqual(try pc.opener.open(XCTUnwrap(out.first)).innerType, PairMessage.innerAbort, "its key can't be kept")
-        XCTAssertEqual(out.dropFirst(), [[UInt8](hello())])
-        queue.sync { connection.receive(offer(withToken: false)) }
-        XCTAssertEqual(sent(), [])
-        // The app asks again as it would without any of this.
+        XCTAssertEqual(out.count, 1, "and nothing else goes out")
+        XCTAssertEqual(hears(), .unreadable)
         queue.sync { connection.sendFromApp(hello()) }
-        XCTAssertEqual(sent(), [[UInt8](hello())])
+        XCTAssertEqual(sent(), [])
     }
 
     // MARK: - The typed code

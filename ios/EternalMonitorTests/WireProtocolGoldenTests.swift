@@ -72,7 +72,8 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testOffer() throws {
         let data = try vector("offer")
-        let offer = WireOffer(withToken: true, hostId: Data(0x30...0x3F), nonce: Data(0x50...0x5F), secret: Data(0x80...0x9F), hostVersion: "0.4.0")
+        let offer = WireOffer(withToken: true, clientNonce: 0xA1B2_C3D4, hostId: Data(0x30...0x3F), nonce: Data(0x50...0x5F),
+                              secret: Data(0x80...0x9F), hostVersion: "0.4.0")
         XCTAssertEqual(Wire.parseControl(data)?.message, .offer(offer))
         XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .offer(offer)), data)
     }
