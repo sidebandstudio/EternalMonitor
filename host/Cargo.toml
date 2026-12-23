@@ -166,6 +166,10 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 tokio = { version = "1", features = ["test-util"] }
 eternal-host = { path = ".", features = ["test-hooks"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+# The camera DLL, loaded without registering it.
+eternal-camera = { path = "../camera" }
+
 # It starts itself as the helper, which an agent's settings name.
 [[test]]
 name = "agent_helper"
@@ -191,6 +195,7 @@ features = [
     "Win32_Security_Cryptography",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
@@ -201,6 +206,7 @@ features = [
     "Win32_System_Ole",
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Pipes",
     "Win32_System_Power",
