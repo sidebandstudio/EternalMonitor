@@ -303,6 +303,11 @@ final class ConnectionManager: ObservableObject {
     private var lagMs: Double = 0
     private var lastTarget: (host: String, port: UInt16)?
     private var livenessTimeoutUs: UInt64 = 3_000_000
+    /// Since when the PC's graphics card is no longer in the way of the
+    /// picture this attempt still waits for (see `waitForGraphicsCard`).
+    private var graphicsCardFreeAt: TimeInterval?
+    /// The PC's last heartbeat said that it is restarting its stream.
+    private var saysItRestarts = false
     private var degradedSinceUs: UInt64?
     private var reconnectTask: Task<Void, Never>?
     /// The automatic reconnect cycle allowed to write state. A cycle checks
@@ -370,6 +375,9 @@ final class ConnectionManager: ObservableObject {
         /// How long the PC on the cable has to call again after a change of
         /// mode, before Wi-Fi is tried.
         var cableModeSeconds = 6.0
+        /// How long a PC may restart its stream once its graphics card is no
+        /// longer in the way.
+        var restartAfterCardSeconds = ScreenControls.secondsWhileBusy
         /// How long the PC has to be back in its new mode, on either link.
         var modeChangeSeconds = ScreenControls.secondsToChange
         /// How long the sentence about a change that didn't work shows.
@@ -1361,6 +1369,8 @@ final class ConnectionManager: ObservableObject {
         pcLocked = false
         pcNoDisplay = false
         pcGraphicsCard = nil
+        graphicsCardFreeAt = nil
+        saysItRestarts = false
         pcSentVideo = false
         clearRestartNotice()
         secondScreenNeedsWindows11 = false
@@ -1860,7 +1870,8 @@ final class ConnectionManager: ObservableObject {
                     self.pcLocked = locked
                     self.record(.info, "ctrl", locked ? "PC locked: holding the picture" : "PC unlocked")
                 }
-                if heartbeat.notice == Heartbeat.noticeRestarting {
+                self.saysItRestarts = heartbeat.notice == Heartbeat.noticeRestarting
+                if self.saysItRestarts {
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
@@ -1885,7 +1896,10 @@ final class ConnectionManager: ObservableObject {
                 // in the way after it.
                 if self.waitsForGraphicsCard, !locked, !noDisplay, self.problem != card.map({ .pcGraphicsCard($0) }) {
                     self.problem = card.map { .pcGraphicsCard($0) }
-                    if card == nil { self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds) }
+                    if card == nil {
+                        self.graphicsCardFreeAt = ProcessInfo.processInfo.systemUptime
+                        self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
+                    }
                 }
             }
         }
@@ -1957,9 +1971,10 @@ final class ConnectionManager: ObservableObject {
                 let waiting = error.kind == .pathUnavailable || error.kind == .localNetworkDenied
                 self.record(waiting ? .warning : .error, isUSB ? "usb" : "udp", "state=\(self.state) \(error.message)")
                 let failure = ConnectionProblem.linkFailure(error, isUSB: isUSB, host: normalizedHost)
-                // A live stream rides out transient errors; a USB link that
-                // failed for good closes next, and that close reports this.
-                guard self.state == .connecting else {
+                // A live stream rides out transient errors, as does the wait
+                // for the PC's graphics card; a USB link that failed for good
+                // closes next, and that close reports this.
+                guard self.state == .connecting, !self.waitsForGraphicsCard, self.graphicsCardFreeAt == nil else {
                     if isUSB { self.linkFailure = failure }
                     return
                 }
@@ -2974,6 +2989,7 @@ final class ConnectionManager: ObservableObject {
                 self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone) + self.attemptTimings)
                 if self.leaveRememberedAddress(.connectTimeout, result: "no_picture") { return }
                 if let card = self.pcGraphicsCard { return self.waitForGraphicsCard(card) }
+                if self.goesOnAfterGraphicsCard(isUSB: isUSB) { return }
                 // Only an attempt the PC answered counts.
                 if handshakeDone { self.noPictureStreak.endedWithoutPicture() }
                 // A PC that said it isn't streaming and then went quiet (it
@@ -3017,10 +3033,30 @@ final class ConnectionManager: ObservableObject {
     /// picture comes on it, and every new session would start the PC's screen
     /// anew. A PC that ends it or goes silent is followed as from a picture.
     private func waitForGraphicsCard(_ card: PCGraphicsCard) {
+        graphicsCardFreeAt = nil
         record(.info, "connection", "Waiting while the PC can't capture from its graphics card")
         endReconnectCycle()
         endLostCheck()
         problem = .pcGraphicsCard(card)
+    }
+
+    /// The PC's graphics card is no longer in the way, and its picture didn't
+    /// come in time. A PC that says it is restarting its stream gets longer:
+    /// a second screen can take most of a minute. After that the PC is tried
+    /// as if a picture had stopped. Over the cable the PC calls again by
+    /// itself.
+    private func goesOnAfterGraphicsCard(isUSB: Bool) -> Bool {
+        guard let freeAt = graphicsCardFreeAt else { return false }
+        let heard = controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
+        if saysItRestarts, ControlChannel.clientNowUs() &- heard < livenessTimeoutUs,
+           ProcessInfo.processInfo.systemUptime - freeAt < timing.restartAfterCardSeconds {
+            armConnectTimeout(seconds: timing.connectTimeoutSeconds)
+            return true
+        }
+        guard !isUSB, autoReconnectEnabled else { return false }
+        noPictureStreak.restartCount()
+        beginReconnect(.pcStoppedResponding, end: .connectTimeout)
+        return true
     }
 
     private var waitsForGraphicsCard: Bool {
@@ -3032,8 +3068,9 @@ final class ConnectionManager: ObservableObject {
     /// picture, as a PC on 0.3.1 does over the cable each time its second
     /// screen restarts. That counts like a no-picture timeout; at the limit
     /// it ends the attempt here and returns true, instead of reconnecting.
+    /// A PC that said why there is no picture isn't counted.
     private func stopsAfterClosingWithoutPicture() -> Bool {
-        guard state == .connecting, hostInfo != nil else { return false }
+        guard state == .connecting, hostInfo != nil, !waitsForGraphicsCard else { return false }
         noPictureStreak.endedWithoutPicture()
         guard noPictureStreak.stopsReconnecting else { return false }
         let isUSB = transportMode == "USB"
