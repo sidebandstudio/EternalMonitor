@@ -52,6 +52,13 @@ function Run([string]$Answer, [string[]]$More) {
 }
 try {
     & icacls.exe $root /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+    # Where PowerShell can't run the script, the uninstaller must not take its code for one of the app's.
+    $damaged = Join-Path $root 'damaged.ps1'
+    [IO.File]::WriteAllText($damaged, 'param([string]$App) if (')
+    foreach ($broken in $damaged, (Join-Path $root 'missing.ps1')) {
+        cmd.exe /c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$broken`" -App x >nul 2>&1"
+        if ($LASTEXITCODE -in 0, 3) { throw "PowerShell can't run $broken, but says $LASTEXITCODE" }
+    }
     $session = (Get-Process -Id $PID).SessionId
     $desktop = Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Select-Object -First 1
     if (!$desktop) {
@@ -72,7 +79,8 @@ try {
     }
     foreach ($case in @(
         @{Answer = '0'; More = @(); Args = '--clean-up'; Code = 0},
-        @{Answer = '1'; More = @(); Args = '--clean-up'; Code = 1},
+        @{Answer = '3'; More = @(); Args = '--clean-up'; Code = 3},
+        @{Answer = '1'; More = @(); Args = '--clean-up'; Code = 2},
         @{Answer = '2'; More = @('-Settings'); Args = '--clean-up|settings'; Code = 2},
         @{Answer = '-1073741819'; More = @('-Settings'); Args = '--clean-up|settings'; Code = 2},
         @{Answer = 'hang'; More = @(); Args = '--clean-up'; Code = 2})) {

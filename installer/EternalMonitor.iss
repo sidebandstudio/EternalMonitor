@@ -300,11 +300,12 @@ Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
 [UninstallDelete]
 Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
 Type: files; Name: "{app}\language.txt"
-; What a Setup that was ended halfway had not renamed yet.
-Type: files; Name: "{app}\is-*.tmp"
+; What a Setup that was ended halfway had not renamed yet. In a folder somebody
+; chose, another program's Setup can have left them.
+Type: files; Name: "{app}\is-*.tmp"; Check: InOwnFolder
 #ifdef IncludeDriver
-Type: files; Name: "{app}\driver\is-*.tmp"
-Type: files; Name: "{app}\scripts\is-*.tmp"
+Type: files; Name: "{app}\driver\is-*.tmp"; Check: InOwnFolder
+Type: files; Name: "{app}\scripts\is-*.tmp"; Check: InOwnFolder
 Type: files; Name: "{app}\scripts\display-layout.json"
 Type: files; Name: "{app}\driver\installed-by-eternalmonitor.txt"
 Type: dirifempty; Name: "{app}\driver"
@@ -335,6 +336,12 @@ begin
     Result := 20
   else if VddTasksFailed and WizardSilent then
     Result := 21;
+end;
+
+{ Setup asks for no folder, but its command line takes one. }
+function InOwnFolder: Boolean;
+begin
+  Result := CompareText(ExpandConstant('{app}'), ExpandConstant('{#SetupSetting("DefaultDirName")}')) = 0;
 end;
 
 const
@@ -375,8 +382,9 @@ const
   AskAgain = 4;
   { The program's name while it is uninstalled (host\src\clean_up.rs knows it, too). }
   RenamedApp = 'EternalMonitor-uninstall.exe';
-  { The clean-up script says this when settings stayed. }
-  SettingsStayed = 2;
+  { The clean-up script says this when only something small stayed. PowerShell
+    itself never does: it says 1 for a script that it can't run. }
+  SomethingStayed = 3;
 
 var
   { The person wants their settings and paired devices gone, too. }
@@ -470,29 +478,62 @@ begin
   if not Exec(ExpandConstant('{#WindowsPowerShell}'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\clean-up.ps1') +
       '" -App "' + App + '"' + Args, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
-    ExitCode := SettingsStayed;
+    ExitCode := -1;
   Log('The app cleaned up for its user with code ' + IntToStr(ExitCode));
-  if RemoveSettings and (ExitCode = SettingsStayed) then
+  if RemoveSettings and (ExitCode <> 0) and (ExitCode <> SomethingStayed) then
     MsgBox(CustomMessage('SettingsStayed'), mbInformation, MB_OK);
 end;
 
+{ Whether an uninstaller's list is ours: 64 characters say what it is, then
+  comes the AppId. }
+function IsOurs(const List: String): Boolean;
+var
+  Text: AnsiString;
+  Id: String;
+begin
+  Id := ExpandConstant('{#SetupSetting("AppId")}');
+  Result := LoadStringFromFile(List, Text) and
+    (String(Copy(Text, 65, Length(Id) + 1)) = Id + #0);
+end;
+
 { A Setup that was ended halfway leaves an uninstaller Windows doesn't know,
-  and the next Setup writes its own beside it. }
+  and the next Setup writes its own beside it. Another program's can be there,
+  too. }
 procedure RemoveOtherUninstallers;
 var
   Found: TFindRec;
-  Own: String;
+  Own, Other: String;
 begin
-  Own := ChangeFileExt(ExtractFileName(ExpandConstant('{uninstallexe}')), '');
-  if FindFirst(ExpandConstant('{app}\unins???.*'), Found) then
+  Own := ChangeFileExt(ExpandConstant('{uninstallexe}'), '');
+  if FindFirst(ExpandConstant('{app}\unins???.dat'), Found) then
     try
       repeat
-        if CompareText(ChangeFileExt(Found.Name, ''), Own) <> 0 then
-          DeleteFile(ExpandConstant('{app}\') + Found.Name);
+        Other := ExpandConstant('{app}\') + ChangeFileExt(Found.Name, '');
+        if (CompareText(Other, Own) <> 0) and IsOurs(Other + '.dat') then begin
+          DeleteFile(Other + '.exe');
+          DeleteFile(Other + '.msg');
+          DeleteFile(Other + '.dat');
+        end;
       until not FindNext(Found);
     finally
       FindClose(Found);
     end;
+end;
+
+{ A virus scanner, say, can have held the program when its turn came. }
+procedure RemoveHeldProgram(const FileName: String);
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  while FileExists(FileName) and (Tries < LetGoTries) do begin
+    if not DeleteFile(FileName) then
+      Sleep(LetGoStep);
+    Tries := Tries + 1;
+  end;
+  // Only when nothing is in it.
+  if Tries > 0 then
+    RemoveDir(ExpandConstant('{app}'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -505,6 +546,8 @@ begin
   if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent then
     RemoveSettings := MsgBox(CustomMessage('RemoveSettings'), mbConfirmation,
       MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  if CurUninstallStep = usPostUninstall then
+    RemoveHeldProgram(Renamed);
   if CurUninstallStep <> usUninstall then
     exit;
   // Before [UninstallRun]: closing the app needs the display tasks, which go there.

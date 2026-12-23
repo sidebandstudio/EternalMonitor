@@ -3,8 +3,9 @@
 # person's password; the app must run as its own user, without those rights. Windows does that with a
 # scheduled task that exists only for this.
 #
-# Exit code: the app's (0 done, 1 something small stayed, 2 settings stayed that should have gone),
-# or 2 when nobody is signed in or the app couldn't be started or didn't end in time.
+# Exit code: the app's (0 done, 3 something small stayed, 2 settings stayed that should have gone),
+# or 2 when nobody is signed in or the app couldn't be started or didn't end in time. Never 1:
+# PowerShell says that when it can't run a script at all.
 param(
     [Parameter(Mandatory = $true)][string]$App,
     [switch]$Settings,
@@ -36,6 +37,8 @@ try {
     $principal = New-ScheduledTaskPrincipal -UserId $person -LogonType Interactive -RunLevel Limited
     $options = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+    # One that was left behind would still show its old result.
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $principal -Settings $options -Force | Out-Null
     $registered = $true
     Start-ScheduledTask -TaskName $TaskName
@@ -51,7 +54,7 @@ try {
         exit $notDone
     }
     Write-Output "The app ended with $result."
-    if ($result -in 0, 1) { exit $result }
+    if ($result -in 0, 3) { exit $result }
     exit $notDone
 } catch {
     Write-Output "Not cleaned up: $($_.Exception.Message)"

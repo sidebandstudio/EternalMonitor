@@ -1,6 +1,7 @@
 # Static checks for the uninstaller: it asks before anything is removed, with No preselected and
 # never in a silent run; it stops before its first change while the app is open; and Setup never
-# runs any of it, so an update or a repair loses no settings. Nothing is compiled or installed.
+# runs any of it, so an update or a repair loses no settings. What it deletes is ours, also in a
+# folder shared with another program. Nothing is compiled or installed.
 # The checks also run against broken copies of the script, which they must reject.
 param([string]$IssPath)
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,11 @@ function Get-Failures([string]$Text) {
     $steps = Get-Routine $Text 'procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);'
     $person = Get-Routine $Text 'procedure CleanUpForPerson(const App: String);'
     $closed = Get-Routine $Text 'function ClosedForGood(const App, Renamed: String): Boolean;'
-    if (!$steps -or !$person -or !$closed) { return @('The uninstaller has no steps of its own') }
+    $runs = Get-Routine $Text 'function StillRuns(const FileName: String): Boolean;'
+    $rename = Get-Routine $Text 'function Renames(const OldName, NewName: String): Boolean;'
+    $others = Get-Routine $Text 'procedure RemoveOtherUninstallers;'
+    $ours = Get-Routine $Text 'function IsOurs(const List: String): Boolean;'
+    if (!$steps -or !$person -or !$closed -or !$runs -or !$rename) { return @('The uninstaller has no steps of its own') }
 
     if ($steps -notmatch "(?s)if \(CurUninstallStep = usAppMutexCheck\) and not UninstallSilent then\s+RemoveSettings := MsgBox\(CustomMessage\('RemoveSettings'\), mbConfirmation,\s+MB_YESNO or MB_DEFBUTTON2\) = IDYES;") {
         $failures += 'The question is not asked first, with No preselected, and only when someone can answer'
@@ -25,6 +30,16 @@ function Get-Failures([string]$Text) {
     if ([regex]::Matches($Text, 'RemoveSettings :=').Count -ne 1) { $failures += 'Something else decides about the settings' }
     if ($person -notmatch "(?s)if RemoveSettings then\s+Args := ' -Settings';" -or [regex]::Matches($Text, "' -Settings'").Count -ne 1) {
         $failures += 'The settings can go without a yes'
+    }
+    # PowerShell has codes of its own for a script it can't run.
+    if ($person -notmatch "(?s) then\s+ExitCode := -1;.*\n  if RemoveSettings and \(ExitCode <> 0\) and \(ExitCode <> SomethingStayed\) then\s+MsgBox\(CustomMessage\('SettingsStayed'\)" -or
+        $Text -notmatch '(?m)^  SomethingStayed = 3;$') {
+        $failures += 'The settings can stay after a yes, and nobody says so'
+    }
+    # As the person at the screen: the script does that, never the uninstaller itself.
+    if ([regex]::Matches($person, '\bExec\w*\(').Count -ne 1 -or
+        $person -notmatch "(?s)Exec\(ExpandConstant\('\{#WindowsPowerShell\}'\),\s+'[^']*-File `"' \+ ExpandConstant\('\{app\}\\scripts\\clean-up\.ps1'\)") {
+        $failures += 'The app cleans up with the rights of the uninstaller'
     }
 
     # In this order: close the app, stop if it is still open, and only then take something away.
@@ -37,12 +52,39 @@ function Get-Failures([string]$Text) {
     # The program has another name before what still runs is closed for the last time, so that an
     # agent can't start it again, and gets its own back when the uninstaller stops.
     if ($closed -notmatch '(?s)CloseApp\(App\);.*Renames\(App, Renamed\);\s+end;\s+if Result then\s+Result := not StillRuns\(Renamed\);' -or
-        (Get-Routine $Text 'function StillRuns(const FileName: String): Boolean;') -notmatch '(?s)while .*CloseApp\(FileName\);.*fmShareExclusive') {
+        $runs -notmatch '(?s)while .*CloseApp\(FileName\);.*fmShareExclusive') {
         $failures += 'Somebody can start the program again while it is removed'
     }
     if ($closed -notmatch 'if not Result and not FileExists\(App\) and not Renames\(Renamed, App\) then') {
         $failures += 'The program keeps the wrong name when the uninstaller stops'
     }
+    if ([regex]::Matches($closed, 'Result := True;').Count -ne 1 -or
+        $closed -notmatch "(?s)\nbegin\n  Result := True;.*\n    Log\('The program could not get its name back\.'\);\nend;$" -or
+        $runs -notmatch '(?s)fmShareExclusive\)\.Free;\s+Result := False;' -or [regex]::Matches($runs, 'Result := ').Count -ne 2) {
+        $failures += 'The app counts as closed while it runs'
+    }
+
+    # What goes besides the files Setup put there: single files by name, and folders only when empty.
+    # In a folder that somebody chose, another program's files stay.
+    $deletes = @([regex]::Matches($Text, '\b(DeleteFile|DelTree|RemoveDir)\(.*') | ForEach-Object Value)
+    $known = 'DeleteFile(Renamed);', "DeleteFile(Other + '.exe');", "DeleteFile(Other + '.msg');", "DeleteFile(Other + '.dat');",
+        'DeleteFile(FileName) then', "RemoveDir(ExpandConstant('{app}'));"
+    if (Compare-Object $known $deletes -SyncWindow 0) { $failures += "The uninstaller deletes something else: $($deletes -join ' ')" }
+    if ($others -notmatch "(?s)FindFirst\(ExpandConstant\('\{app\}\\unins\?\?\?\.dat'\).*if \(CompareText\(Other, Own\) <> 0\) and IsOurs\(Other \+ '\.dat'\) then begin\s+DeleteFile" -or
+        $ours -notmatch "(?s)Id := ExpandConstant\('\{#SetupSetting\(`"AppId`"\)\}'\);\s+Result := LoadStringFromFile\(List, Text\) and\s+\(String\(Copy\(Text, 65, Length\(Id\) \+ 1\)\) = Id \+ #0\);") {
+        $failures += "Another program's uninstaller can go"
+    }
+    $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
+        Where-Object { $_ -and $_ -notmatch '^[;#]' }
+    foreach ($line in $listed) {
+        if ($line -notmatch '^Type: files; Name: "\{app\}\\[^*?]+"$' -and
+            $line -notmatch '^Type: files; Name: "\{app\}\\((driver|scripts)\\)?is-\*\.tmp"; Check: InOwnFolder$' -and
+            $line -notmatch '^Type: dirifempty; Name: "\{app\}(\\\w+)?"$') { $failures += "More goes than what Setup put there: $line" }
+    }
+    if ((Get-Routine $Text 'function InOwnFolder: Boolean;') -notmatch "Result := CompareText\(ExpandConstant\('\{app\}'\), ExpandConstant\('\{#SetupSetting\(`"DefaultDirName`"\)\}'\)\) = 0;") {
+        $failures += "Setup's own folder is not told from another"
+    }
+
     foreach ($section in 'InstallDelete', 'UninstallDelete') {
         if ($Text -notmatch "(?m)^\[$section\]\n(;.*\n)*Type: files; Name: `"\{app\}\\EternalMonitor-uninstall\.exe`"`$") {
             $failures += "The renamed program can stay behind ([$section])"
@@ -51,7 +93,9 @@ function Get-Failures([string]$Text) {
 
     # Setup, which also updates and repairs, has none of it.
     $rest = $Text
-    foreach ($routine in $steps, $person) { $rest = $rest.Replace($routine, '') }
+    foreach ($routine in $steps, $person, $closed, $rename) { $rest = $rest.Replace($routine, '') }
+    if ($rest -match 'ClosedForGood\(|Renames\(|RenameFile\(') { $failures += 'Setup renames the program, too' }
+    if ($rest -match 'RegDelete|\[Registry\]') { $failures += 'Setup takes something out of the registry' }
     if ($rest -match 'CleanUpForPerson|--clean-up') { $failures += 'Setup cleans up, too' }
     $lines = @($rest -split "\n" | Where-Object { $_ -match 'clean-up\.ps1' })
     if ($lines.Count -ne 1 -or $lines[0] -notmatch '^Source: ') { $failures += 'Setup does more with clean-up.ps1 than install it' }
@@ -74,6 +118,17 @@ $broken = [ordered]@{
     'an agent that was faster stays open' = $iss.Replace("    if Tries mod AskAgain = 0 then`n      CloseApp(FileName);`n", '')
     'keeps the wrong name after stopping' = $iss.Replace(' and not Renames(Renamed, App) then', ' then')
     'the renamed program stays' = $iss.Replace("[UninstallDelete]`nType: files; Name: `"{app}\EternalMonitor-uninstall.exe`"`n", "[UninstallDelete]`n")
+    'says closed although the app runs' = $iss.Replace("could not get its name back.');`n", "could not get its name back.');`n  Result := True;`n")
+    'silent when the script cannot run' = $iss.Replace('(ExitCode <> 0) and (ExitCode <> SomethingStayed)', '(ExitCode = 2)')
+    'takes a script that cannot run for the app' = $iss.Replace('SomethingStayed = 3;', 'SomethingStayed = 1;')
+    'never says that settings stayed' = $iss.Replace("    MsgBox(CustomMessage('SettingsStayed'), mbInformation, MB_OK);`n", "    Log('');`n")
+    'cleans up as administrator' = $iss.Replace("Exec(ExpandConstant('{#WindowsPowerShell}'),`n      '-NoProfile -ExecutionPolicy Bypass -File `"' + ExpandConstant('{app}\scripts\clean-up.ps1')", "Exec(App,`n      '--clean-up `"' + ExpandConstant('{app}\scripts\clean-up.ps1')")
+    'every file of the folder goes' = $iss.Replace("'{app}\unins???.dat'", "'{app}\*.*'")
+    "another program's uninstaller goes" = $iss.Replace(" and IsOurs(Other + '.dat') then", ' then')
+    'the whole folder goes' = $iss.Replace("Type: dirifempty; Name: `"{app}`"", "Type: filesandordirs; Name: `"{app}`"")
+    "another program's temporary files go" = $iss.Replace("Name: `"{app}\is-*.tmp`"; Check: InOwnFolder", "Name: `"{app}\is-*.tmp`"")
+    'Setup deletes the key of the pairings' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\Local Settings\Software\EternalMonitor');")
+    'Setup renames the program' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  ClosedForGood('', '');")
     'an update cleans up' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  CleanUpForPerson('');")
     'Setup starts the script' = $iss.Replace("[Run]`n", "[Run]`nFilename: `"powershell.exe`"; Parameters: `"-File clean-up.ps1`"`n")
     'Setup deletes a folder' = $iss.Replace("[InstallDelete]`n", "[InstallDelete]`nType: filesandordirs; Name: `"{userappdata}\EternalMonitor`"`n")
@@ -82,4 +137,4 @@ foreach ($case in $broken.Keys) {
     if ($broken[$case] -ceq $iss) { throw "The '$case' copy is the real script; update this test" }
     if (!(Get-Failures $broken[$case])) { throw "The checks accept the '$case' copy" }
 }
-Write-Output "PASS: the uninstaller asks, stops while the app is open, and Setup runs none of it ($($broken.Count) broken copies rejected)"
+Write-Output "PASS: the uninstaller asks, stops while the app is open, takes only what is ours, and Setup runs none of it ($($broken.Count) broken copies rejected)"

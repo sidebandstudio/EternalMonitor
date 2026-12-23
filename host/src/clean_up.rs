@@ -32,7 +32,8 @@ const RENAMED: &str = "EternalMonitor-uninstall.exe";
 pub const WITHIN: Duration = Duration::from_secs(25);
 
 /// The exit code when something stayed that means nothing without the program.
-const LEFT_SOMETHING: i32 = 1;
+/// Not 1: PowerShell says that when it can't run the script.
+const LEFT_SOMETHING: i32 = 3;
 /// The exit code when settings or pairings stayed that should have gone.
 const LEFT_SETTINGS: i32 = 2;
 /// Another program, a virus scanner say, can hold a file for a moment.
@@ -114,8 +115,12 @@ fn installed(exe: &Path) -> PathBuf {
     }
 }
 
-/// Removes `folder` with what is in it, if it is there.
+/// Removes `folder` with what is in it, if it is there. A link to somewhere
+/// else stays, and so does what is there.
 fn remove(folder: &Path) -> io::Result<()> {
+    if folder.is_symlink() {
+        return Err(io::Error::other("a link"));
+    }
     let mut tries = 1;
     loop {
         match std::fs::remove_dir_all(folder) {
@@ -328,6 +333,32 @@ mod tests {
         let iss = include_str!("../../installer/EternalMonitor.iss");
         assert!(iss.contains(&format!("RenamedApp = '{RENAMED}';")));
         assert!(iss.contains(&format!(r"ExpandConstant('{{app}}\{INSTALLED}')")));
+        assert!(iss.contains(&format!("SomethingStayed = {LEFT_SOMETHING};")));
+    }
+
+    #[test]
+    fn settings_that_were_moved_elsewhere_stay_and_it_is_said() {
+        let used = Used::new("clean-up-link");
+        let elsewhere = used.dir.join("elsewhere");
+        let folder = &used.person.settings;
+        std::fs::rename(folder, &elsewhere).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, folder).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            // cmd takes a slash for an option.
+            .arg(folder.to_string_lossy().replace('/', "\\"))
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let code = clean_up(&used.person, &mut Fake::default(), true);
+        assert_eq!(code, LEFT_SETTINGS);
+        assert!(folder.is_symlink());
+        assert!(elsewhere.join("settings.json").is_file());
+        assert!(elsewhere.join("logs/session.log").is_file());
     }
 
     #[test]
