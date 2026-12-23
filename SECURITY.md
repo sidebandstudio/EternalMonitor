@@ -30,6 +30,10 @@ Knowing these limits helps you judge whether a finding is new.
   in its Keychain. USB connections trust physical access and need no code.
 - The Windows host runs as the signed-in user. It turns the virtual display on and
   off through two scheduled tasks that the installer registers to run as SYSTEM.
+- AI agents reach the app only after its user turned that on and connected them, and
+  only from the same user account on the same computer. Each has its own key, which
+  is kept in the agent's own settings, and can do no more than the home page's
+  controls. Other software already running as the same user is outside this limit.
 - The installer is not code-signed yet. Check its SHA-256 against the release page.
 - In-app updates (Windows) trust the network for nothing: the host fetches over
   HTTPS from an allowlist of GitHub hosts, and the installer must match the

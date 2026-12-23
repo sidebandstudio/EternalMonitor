@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
+use eternal_host::agents::{channel::Request, Agent, Answer};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
@@ -294,6 +295,17 @@ fn home_from_the_code_to_the_picture_and_back() {
     quick_taps_on_the_ipad_restart_the_stream_once(&pc);
     what_the_pc_cannot_do_stays_as_it_was(&pc);
     the_ipad_hears_what_came_of_a_turn(&pc);
+    an_agent_changes_what_this_page_shows(&pc, &mut results);
+    an_agent_hears_what_is_not_possible(&pc);
+    what_a_person_chose_after_an_agent_stays(&pc);
+    an_undo_is_offered_only_where_it_does_something(&pc);
+    what_is_set_but_does_not_show_is_listed_as_that(&pc);
+    nothing_begins_for_an_agent_that_may_not_or_has_gone(&pc);
+    the_first_change_of_the_fit_can_be_undone(&pc);
+    two_undos_at_once_take_back_two_changes(&pc);
+    a_turn_that_waits_for_the_next_start_can_be_undone(&pc);
+    an_agent_hears_of_the_last_seconds_on_every_page(&pc);
+    an_off_that_cannot_be_saved_is_said_on_the_page(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
@@ -920,6 +932,483 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     pc.afresh();
 }
 
+/// What an AI agent asks, and the answer once there is one.
+struct Asked(tokio::sync::oneshot::Receiver<Answer>);
+
+impl Asked {
+    fn new(shared: &SharedControl, tool: &str, arguments: serde_json::Value) -> Self {
+        let request = Request {
+            key: "key".into(),
+            tool: Some(tool.into()),
+            arguments,
+        };
+        Self(shared.agents.request(&request).unwrap().unwrap())
+    }
+
+    fn answer(&mut self) -> Option<Answer> {
+        self.0.try_recv().ok()
+    }
+
+    /// What came of each change.
+    fn outcomes(&mut self) -> Vec<String> {
+        let answer = self.answer().expect("an answer").expect("results");
+        let results = answer["results"].as_array().unwrap().iter();
+        results
+            .map(|result| result["outcome"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn refusal(&mut self) -> String {
+        self.answer().expect("an answer").unwrap_err()
+    }
+}
+
+/// The switch in Settings is on, and Claude is connected.
+fn let_an_agent_in(pc: &Pc, shared: &SharedControl) {
+    let _ = std::fs::remove_file(pc.dir.join(eternal_host::agents::RECORD));
+    shared.agents.open(&pc.dir, "gui".into());
+    shared.agents.connected(Agent::Claude, "key");
+    shared.agents.attach(|| {});
+    assert!(shared.agents.set_on(true));
+}
+
+fn an_agent_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults) {
+    use serde_json::json;
+    pc.save(mirror());
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    let_an_agent_in(pc, &shared);
+
+    let mut asked = Asked::new(&shared, "get_status", json!({}));
+    home.run_steps(1);
+    let status = asked.answer().unwrap().unwrap();
+    assert_eq!(status["stream"], "showing");
+    assert_eq!(status["device"]["name_chosen_by_a_person"], IPAD);
+    assert_eq!(status["screen"]["now"]["mode"], "mirror");
+    let said = status.to_string();
+    let code = format!("{:06}", shared.pairing.lock().code());
+    for secret in [code.as_str(), "192.0.2", "DESK-PC", "2222", "1111"] {
+        assert!(!said.contains(secret), "{secret} in {said}");
+    }
+    let mut asked = Asked::new(&shared, "get_stream_health", json!({}));
+    home.run_steps(1);
+    let health = asked.answer().unwrap().unwrap();
+    assert!(
+        health["pictures_a_second"]["wanted"].is_number(),
+        "{health}"
+    );
+
+    // The second screen with bigger text: one request, one restart.
+    let wanted = json!({"text_size": "bigger", "mode": "second_screen"});
+    let mut asked = Asked::new(&shared, "change_screen", wanted);
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 1);
+    assert!(asked.answer().is_none(), "the stream has yet to restart");
+    restarted();
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    home.run_steps(4);
+    let answer = asked.answer().unwrap().unwrap();
+    assert_eq!(answer["results"][0]["outcome"], "done", "{answer}");
+    assert_eq!(answer["results"][1]["outcome"], "done", "{answer}");
+    let now = &answer["status"]["screen"]["now"];
+    assert_eq!(now["mode"], "second_screen");
+    assert_eq!(now["text_size"], "bigger");
+    assert!(shows(&home, "Test iPad is your second screen"));
+
+    // It takes back its newest.
+    let mut asked = Asked::new(&shared, "undo_change", json!({}));
+    home.run_steps(4);
+    let answer = asked.answer().unwrap().unwrap();
+    assert_eq!(answer["results"][0]["outcome"], "done", "{answer}");
+    assert_eq!(answer["status"]["screen"]["now"]["text_size"], "normal");
+
+    // The person takes back the other, on the page Settings opens. Another
+    // agent has yet to come.
+    shared.agents.connected(Agent::ClaudeCode, "another key");
+    press(&mut home, "Settings");
+    press(&mut home, "Open");
+    home.get_by_label("Text size: Normal, now Bigger text");
+    home.get_by_label("Your iPad: Mirror, now Second screen");
+    home.get_by_label("Undone");
+    snapshot(&mut home, "agents");
+    let undo = "Undo: Your iPad: Mirror, now Second screen";
+    home.get_by_role_and_label(Role::Button, undo)
+        .scroll_to_me();
+    home.run_steps(4);
+    press(&mut home, undo);
+    assert_eq!(commands.try_iter().count(), 1);
+    assert!(shows(&home, "One moment"), "the click was heard");
+    assert!(!shows(&home, undo));
+    restarted();
+    home.run_steps(4);
+    assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+    assert!(shared.agents.changes().iter().all(|made| made.undone));
+    assert!(!offers_undo(&home));
+
+    // From here on it may only look, and then not even that.
+    home.get_by_role_and_label(Role::CheckBox, "Let AI agents use EternalMonitor")
+        .scroll_to_me();
+    home.run_steps(4);
+    home.get_by_label("Claude: Only look").click();
+    home.run_steps(4);
+    let allowed = |shared: &SharedControl| shared.agents.connection(Agent::Claude).unwrap();
+    assert!(!allowed(&shared).may_change);
+    home.get_by_role_and_label(Role::CheckBox, "Let AI agents use EternalMonitor")
+        .click();
+    home.run_steps(4);
+    assert!(!shared.agents.on());
+    assert!(!shows(&home, "Claude: Only look"));
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+fn an_agent_hears_what_is_not_possible(pc: &Pc) {
+    use serde_json::json;
+    pc.save(mirror());
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let_an_agent_in(pc, &shared);
+    let mut asked = Asked::new(&shared, "change_screen", json!({"mode": "mirror"}));
+    home.run_steps(1);
+    let none = asked.answer().unwrap().unwrap_err();
+    assert!(none.contains("No iPad or iPhone is connected"), "{none}");
+
+    live(&shared, wifi());
+    home.run_steps(2);
+    // A mirror stands nowhere, and is one already.
+    let mut asked = Asked::new(
+        &shared,
+        "change_screen",
+        json!({"mode": "mirror", "side": "left"}),
+    );
+    home.run_steps(2);
+    let answer = asked.answer().unwrap().unwrap();
+    assert_eq!(
+        answer["results"][0]["outcome"], "was_already_so",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["results"][1]["outcome"], "not_possible_now",
+        "{answer}"
+    );
+    assert_eq!(shared.agents.changes(), []);
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+/// A window with an iPad and an agent, on a PC that starts with `settings`.
+fn with_an_agent(
+    pc: &Pc,
+    settings: SettingsFile,
+) -> (
+    SharedControl,
+    Harness<'static, AnalyzerApp>,
+    Receiver<SupervisorCommand>,
+) {
+    pc.save(settings);
+    let shared = shared();
+    live(&shared, wifi());
+    let (home, commands) = window(&shared, OPENS, 1.0);
+    let_an_agent_in(pc, &shared);
+    (shared, home, commands)
+}
+
+/// From mirroring to a second screen with bigger text.
+fn an_agent_sets_up_the_second_screen(shared: &SharedControl, home: &mut Harness<'_, AnalyzerApp>) {
+    let wanted = serde_json::json!({"mode": "second_screen", "text_size": "bigger"});
+    let mut asked = Asked::new(shared, "change_screen", wanted);
+    home.run_steps(4);
+    second_screen_comes(shared, home);
+    assert_eq!(asked.outcomes(), ["done", "done"]);
+}
+
+fn second_screen_comes(shared: &SharedControl, home: &mut Harness<'_, AnalyzerApp>) {
+    restarted();
+    eternal_host::capture::second_screen::set_test_second_screen(shared);
+    home.run_steps(4);
+}
+
+fn undo(shared: &SharedControl) -> Asked {
+    Asked::new(shared, "undo_change", serde_json::Value::Null)
+}
+
+fn open_the_agents_page(home: &mut Harness<'_, AnalyzerApp>) {
+    press(home, "Settings");
+    press(home, "Open");
+}
+
+fn offers_undo(home: &Harness<'_, AnalyzerApp>) -> bool {
+    home.query_all_by_role(Role::Button).any(|button| {
+        button
+            .accesskit_node()
+            .label()
+            .is_some_and(|label| label.starts_with("Undo"))
+    })
+}
+
+/// Which text size is saved: 0 is the smallest text.
+fn text_size(shared: &SharedControl) -> Option<usize> {
+    let menu = eternal_host::capture::vdd_resolution_menu(shared).unwrap();
+    let sizes = menu.text_sizes().unwrap();
+    sizes.iter().position(|size| *size == menu.saved)
+}
+
+fn what_a_person_chose_after_an_agent_stays(pc: &Pc) {
+    let (shared, mut home, commands) = with_an_agent(pc, mirror());
+    an_agent_sets_up_the_second_screen(&shared, &mut home);
+    home.get_by_label("More room").click();
+    home.run_steps(4);
+    assert_eq!(text_size(&shared), Some(0));
+    commands.try_iter().count();
+
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    let why = asked.refusal();
+    assert!(why.contains("chosen something else for text_size"), "{why}");
+    assert_eq!(text_size(&shared), Some(0));
+
+    // The change before it is still the agent's own.
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    assert_eq!(commands.try_iter().count(), 1);
+    restarted();
+    home.run_steps(4);
+    assert_eq!(asked.outcomes(), ["done"]);
+    assert_eq!(*shared.capture_target.lock(), CaptureTarget::PrimaryAuto);
+
+    open_the_agents_page(&mut home);
+    assert!(shows(&home, "Changed again since"));
+    assert!(shows(&home, "Undone"));
+    assert!(!offers_undo(&home));
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+fn an_undo_is_offered_only_where_it_does_something(pc: &Pc) {
+    let (shared, mut home, commands) = with_an_agent(pc, mirror());
+    an_agent_sets_up_the_second_screen(&shared, &mut home);
+    // A mirror has no text size of its own: that waits for the second screen.
+    home.get_by_label("Mirror").click();
+    home.run_steps(4);
+    restarted();
+    home.run_steps(4);
+    commands.try_iter().count();
+    open_the_agents_page(&mut home);
+    assert!(!offers_undo(&home));
+
+    // It is in the way of nothing: the agent hears about the mode at once.
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    let why = asked.refusal();
+    assert!(why.contains("chosen something else for mode"), "{why}");
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    assert!(asked.refusal().contains("no change of this agent"));
+    assert_eq!(commands.try_iter().count(), 0);
+
+    // With the second screen it can be undone again.
+    press(&mut home, "Back");
+    press(&mut home, "Back");
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    second_screen_comes(&shared, &mut home);
+    open_the_agents_page(&mut home);
+    let text = "Undo: Text size: Normal, now Bigger text";
+    home.get_by_role_and_label(Role::Button, text)
+        .scroll_to_me();
+    home.run_steps(4);
+    press(&mut home, text);
+    assert_eq!(text_size(&shared), Some(1));
+    assert!(!offers_undo(&home));
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+fn what_is_set_but_does_not_show_is_listed_as_that(pc: &Pc) {
+    use serde_json::json;
+    let (shared, mut home, commands) = with_an_agent(pc, mirror());
+    let wanted = json!({"mode": "second_screen"});
+    let mut asked = Asked::new(&shared, "change_screen", wanted);
+    home.run_steps(4);
+    assert_eq!(shared.agents.changes().len(), 1, "listed as it begins");
+    restarted();
+    *shared.vdd_status.lock() = VddStatus::Failed;
+    home.run_steps(4);
+    assert_eq!(asked.outcomes(), ["set_but_not_showing"]);
+    let mut asked = Asked::new(&shared, "get_status", json!({}));
+    home.run_steps(1);
+    let screen = asked.answer().unwrap().unwrap()["screen"].clone();
+    assert_eq!(screen["now"]["mode"], "mirror");
+    assert_eq!(screen["set_but_not_showing"]["mode"], "second_screen");
+
+    open_the_agents_page(&mut home);
+    home.get_by_label("Your iPad: Mirror, now Second screen");
+    home.get_by_label_contains("Saved, but not showing now");
+    assert!(offers_undo(&home));
+
+    commands.try_iter().count();
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    restarted();
+    home.run_steps(4);
+    assert_eq!(asked.outcomes(), ["done"]);
+    assert_eq!(pc.saved().capture_display, None);
+    assert!(!offers_undo(&home));
+    assert!(home
+        .query_by_label_contains("Saved, but not showing now")
+        .is_none());
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+/// One change is on its way, and another waits behind it when the agent loses
+/// its permission or goes.
+fn nothing_begins_for_an_agent_that_may_not_or_has_gone(pc: &Pc) {
+    use serde_json::json;
+    for how in ["switched off", "only look", "disconnected", "gone"] {
+        for tool in ["undo_change", "change_screen"] {
+            let (shared, mut home, commands) = with_an_agent(pc, mirror());
+            an_agent_sets_up_the_second_screen(&shared, &mut home);
+            let tablet = json!({"mode": "graphics_tablet"});
+            let _slow = Asked::new(&shared, "change_screen", tablet);
+            home.run_steps(2);
+            let arguments = match tool {
+                "change_screen" => json!({"mode": "mirror"}),
+                _ => json!({}),
+            };
+            let waits = Asked::new(&shared, tool, arguments);
+            home.run_steps(2);
+            commands.try_iter().count();
+            match how {
+                "switched off" => assert!(shared.agents.set_on(false)),
+                "only look" => shared.agents.set_may_change(Agent::Claude, false),
+                "disconnected" => shared.agents.disconnected(Agent::Claude),
+                _ => drop(waits),
+            }
+            restarted();
+            home.run_steps(6);
+            assert_eq!(commands.try_iter().count(), 0, "{how}, {tool}");
+            let tablet = &shared.tablet_requested;
+            assert!(tablet.load(std::sync::atomic::Ordering::SeqCst), "{how}");
+            shared.agents.set_on(false);
+        }
+    }
+    pc.afresh();
+}
+
+fn the_first_change_of_the_fit_can_be_undone(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, mirror());
+    let wanted = serde_json::json!({"picture_fit": "fill"});
+    let mut asked = Asked::new(&shared, "change_screen", wanted);
+    home.run_steps(4);
+    assert_eq!(asked.outcomes(), ["done"]);
+    let changes = shared.agents.changes();
+    let fits: Vec<_> = changes
+        .iter()
+        .map(|made| (made.before, made.after))
+        .collect();
+    assert_eq!(fits, [(FIT_WHOLE_PICTURE, FIT_FILL)]);
+    let mut asked = undo(&shared);
+    home.run_steps(4);
+    assert_eq!(asked.outcomes(), ["done"]);
+    home.get_by_label_contains("bars above and below");
+    assert!(shared.agents.changes()[0].undone);
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+fn two_undos_at_once_take_back_two_changes(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, second_screen());
+    for size in ["bigger", "more_room"] {
+        let wanted = serde_json::json!({"text_size": size});
+        let mut asked = Asked::new(&shared, "change_screen", wanted);
+        home.run_steps(4);
+        assert_eq!(asked.outcomes(), ["done"]);
+    }
+    let mut both = [undo(&shared), undo(&shared)];
+    home.run_steps(6);
+    for asked in &mut both {
+        assert_eq!(asked.outcomes(), ["done"]);
+    }
+    assert_eq!(text_size(&shared), Some(1), "as at first");
+    assert!(shared.agents.changes().iter().all(|made| made.undone));
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+/// A screen with sizes Windows chose isn't turned before it starts again.
+fn a_turn_that_waits_for_the_next_start_can_be_undone(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, second_screen());
+    let menu = eternal_host::capture::vdd_resolution_menu(&shared).unwrap();
+    shared.vdd_live.lock().size = Some(menu.saved);
+    let wanted = serde_json::json!({"orientation": "upright"});
+    let mut asked = Asked::new(&shared, "change_screen", wanted);
+    home.run_steps(6);
+    assert_eq!(asked.outcomes(), ["set_but_not_showing"]);
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Portrait);
+    let mut asked = undo(&shared);
+    home.run_steps(6);
+    assert_eq!(asked.outcomes(), ["done"]);
+    assert_eq!(pc.saved().vdd_orientation, Orientation::Landscape);
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
+fn an_off_that_cannot_be_saved_is_said_on_the_page(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, mirror());
+    open_the_agents_page(&mut home);
+    let says = |home: &Harness<'_, AnalyzerApp>| {
+        home.query_by_label_contains("couldn't be saved").is_some()
+    };
+    assert!(!says(&home));
+    // Nothing can be put in the place of a folder.
+    let record = pc.dir.join(eternal_host::agents::RECORD);
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    home.get_by_role_and_label(Role::CheckBox, "Let AI agents use EternalMonitor")
+        .click();
+    home.run_steps(4);
+    assert!(!shared.agents.on() && says(&home));
+    std::fs::remove_dir(&record).unwrap();
+    pc.afresh();
+}
+
+/// The numbers are from one report to the next, on a page without them too.
+fn an_agent_hears_of_the_last_seconds_on_every_page(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, mirror());
+    open_the_agents_page(&mut home);
+    let mut report = ReceiverReport {
+        stream_epoch: 1,
+        frames_complete: 40,
+        frags_received: 900,
+        rtt_ms_x10: 32,
+        ..Default::default()
+    };
+    let mut reports = |received, lost| {
+        report.frags_received += received;
+        report.frags_lost += lost;
+        let mut session = shared.session.lock();
+        let id = session.session_id().unwrap();
+        let said = ControlMessage::ReceiverReport(report);
+        session.handle_control(wifi(), id, said, &Fixture(&shared), Instant::now());
+    };
+    let lost = |home: &mut Harness<'_, AnalyzerApp>| {
+        let mut asked = Asked::new(&shared, "get_stream_health", serde_json::json!({}));
+        home.run_steps(1);
+        asked.answer().unwrap().unwrap()["lost_percent"].clone()
+    };
+    reports(500, 500);
+    home.run_steps(1);
+    assert_eq!(lost(&mut home), 50.0);
+    reports(1000, 0);
+    home.run_steps(1);
+    reports(1000, 0);
+    assert_eq!(lost(&mut home), 0.0, "the bad seconds are over");
+    shared.agents.set_on(false);
+    pc.afresh();
+}
+
 fn quick_taps_on_the_ipad_restart_the_stream_once(pc: &Pc) {
     pc.save(mirror());
     let shared = shared();
@@ -1286,6 +1775,78 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
     press(&mut home, "That's not my iPad");
     assert_ne!(shared.pairing.lock().code(), before);
     home.get_by_role_and_label(Role::Image, "QR code");
+}
+
+/// "Use with your AI agent" at every step, for review.
+/// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_home review_agents -- --ignored`
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_agents() {
+    use serde_json::json;
+    let out = PathBuf::from(
+        std::env::var("EM_UI_REVIEW_DIR").unwrap_or_else(|_| "/tmp/eternal-ui-review".into()),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let pc = Pc::new();
+    for (name, size, language) in [
+        ("", OPENS, "en"),
+        ("-smallest", SMALLEST, "en"),
+        ("-de", OPENS, "de"),
+        ("-ar", OPENS, "ar"),
+    ] {
+        pc.save(SettingsFile {
+            language: Some(language.into()),
+            ..mirror()
+        });
+        let shared = shared();
+        live(&shared, wifi());
+        let (mut home, _commands) = window(&shared, size, 2.0);
+        let _ = std::fs::remove_file(pc.dir.join(eternal_host::agents::RECORD));
+        shared.agents.open(&pc.dir, "review".into());
+        let picture = |home: &mut Harness<'_, AnalyzerApp>, step: &str| {
+            home.run_steps(6);
+            let image = home.render().unwrap();
+            image
+                .save(out.join(format!("agents-{step}{name}.png")))
+                .unwrap();
+        };
+        let tr = |text| {
+            let shown = eternal_host::i18n::tr(text);
+            eternal_host::i18n::logical(shown).unwrap_or(shown)
+        };
+        home.get_by_role_and_label(Role::Button, tr("Settings"))
+            .click();
+        picture(&mut home, "0-settings");
+        home.get_by_role_and_label(Role::Button, tr("Open")).click();
+        picture(&mut home, "1-off");
+        shared.agents.attach(|| {});
+        assert!(shared.agents.set_on(true));
+        picture(&mut home, "2-on");
+        shared.agents.connected(Agent::Claude, "key");
+        picture(&mut home, "3-connected");
+        for fit in ["whole_picture", "fill"] {
+            let mut asked = Asked::new(&shared, "change_screen", json!({"picture_fit": fit}));
+            home.run_steps(6);
+            asked.answer().unwrap().unwrap();
+        }
+        picture(&mut home, "4-changed");
+        // Set but not showing, one the person changed, and one undone.
+        let mut asked = Asked::new(&shared, "undo_change", json!({}));
+        home.run_steps(6);
+        asked.answer().unwrap().unwrap();
+        for mode in ["graphics_tablet", "second_screen"] {
+            let _asked = Asked::new(&shared, "change_screen", json!({"mode": mode}));
+            home.run_steps(4);
+            restarted();
+            *shared.vdd_status.lock() = VddStatus::Failed;
+            home.run_steps(4);
+        }
+        home.get_by_label(tr("What they changed")).scroll_to_me();
+        picture(&mut home, "5-not-showing");
+        shared.agents.set_on(false);
+        pc.afresh();
+    }
+    std::fs::remove_dir_all(&pc.dir).unwrap();
 }
 
 /// Every state at the default size, the smallest and twice the scale, and

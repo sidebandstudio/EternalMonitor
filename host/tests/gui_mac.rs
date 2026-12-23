@@ -19,6 +19,7 @@ use egui_kittest::{
     kittest::{By, NodeT, Queryable},
     Harness, SnapshotResults,
 };
+use eternal_host::agents::{channel::Request, Agent};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::capture::{SECOND_SCREEN_SWITCHED_OFF, SECOND_SCREEN_TRIED_AGAIN};
@@ -333,6 +334,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     what_is_in_the_way_has_one_button(&mac, &mut results);
     a_known_device_is_waited_for_by_name(&mac, &mut results);
     the_other_pages_speak_of_a_mac(&mac, &mut results);
+    the_page_for_ai_agents_speaks_of_a_mac(&mac, &mut results);
     home_fits_in_every_language(&mac, &mut results);
     every_quit_saves_and_cleans_up(&mac);
     updates_are_off(&shared(), &mac.dir, &mut results);
@@ -1084,6 +1086,37 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         assert!(bottom <= SMALLEST.y, "{code}: Disconnect ends at {bottom}");
         results.extend_harness(&mut home);
     }
+    mac.afresh();
+}
+
+fn the_page_for_ai_agents_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, wifi());
+    shared.agents.open(&mac.dir, "gui-mac".into());
+    shared.agents.attach(|| {});
+    let mut home = window(&shared, OPENS);
+    press(&mut home, "Settings");
+    press(&mut home, "Open");
+    assert!(shows(&home, "“Put my device on the left”"));
+    no_windows_wording(&mut home, "agents, off");
+
+    // Both are connected: whether they are on this Mac changes nothing.
+    assert!(shared.agents.set_on(true));
+    for (agent, key) in [(Agent::Claude, "key"), (Agent::ClaudeCode, "another key")] {
+        shared.agents.connected(agent, key);
+    }
+    let request = Request {
+        key: "key".into(),
+        tool: Some("change_screen".into()),
+        arguments: serde_json::json!({"side": "left"}),
+    };
+    let answer = shared.agents.request(&request).unwrap().unwrap();
+    home.run_steps(4);
+    drop(answer);
+    home.get_by_label("Your device: Right of your Mac, now Left of your Mac");
+    snapshot(&mut home, "mac-agents");
+    shared.agents.set_on(false);
+    results.extend_harness(&mut home);
     mac.afresh();
 }
 

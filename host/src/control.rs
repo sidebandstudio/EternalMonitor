@@ -174,6 +174,8 @@ pub struct SharedControl {
     pub screen_controls: Arc<crate::screen_controls::ScreenControls>,
     /// The buttons a device can show (`crate::deck`).
     pub deck: Arc<crate::deck::Deck>,
+    /// The user's AI agents, and what they ask.
+    pub agents: Arc<crate::agents::Agents>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
@@ -349,6 +351,7 @@ impl SharedControl {
             power: Default::default(),
             screen_controls: Default::default(),
             deck: Default::default(),
+            agents: Default::default(),
             cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
