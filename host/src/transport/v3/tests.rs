@@ -644,11 +644,7 @@ fn a_new_ipad_asks_for_the_code_unless_another_one_is_connected() {
         let hello = encode_control(0, header.msg_seq, &ControlMessage::Hello2(hello));
         rig.receive(new, &hello)
     };
-    let sends = asked(&mut rig, 6);
-    let ControlMessage::HelloAck(ack) = parsed(&sends[0].1) else {
-        panic!("a HelloAck");
-    };
-    assert_eq!(ack.status, HelloStatus::Busy);
+    assert_version_3_refusal(&asked(&mut rig, 6));
     assert_eq!(asks(&rig), None);
     // An older app hears the same as ever.
     assert_version_3_refusal(&rig.receive(new, &v2_hello()));

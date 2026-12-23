@@ -727,6 +727,7 @@ pub struct Session {
     /// The last device turned away for want of the pairing code
     /// ([`Self::asking_for_code`]).
     asking: Option<Asking>,
+    asks: crate::pairing::Asks,
     /// Wi-Fi addresses whose session ended before they answered (see
     /// [`UNANSWERED_FOR`]).
     unanswered: std::collections::VecDeque<(std::net::IpAddr, Instant)>,
@@ -772,6 +773,7 @@ impl Session {
             refused: std::collections::VecDeque::new(),
             refusal_minute: None,
             asking: None,
+            asks: Default::default(),
             unanswered: std::collections::VecDeque::new(),
             unanswered_media: (0, Instant::now()),
             identify_limiter: IdentifyLimiter::default(),
@@ -1153,10 +1155,13 @@ impl Session {
             .map(|asking| asking.name.as_str())
     }
 
-    /// A device that says no name wants to pair with the code. None does any
-    /// good while another one is connected.
-    pub(super) fn someone_asks(&mut self, now: Instant) {
-        if self.active.as_ref().is_some_and(|s| s.held_since.is_none()) {
+    /// A device at `peer` that says no name wants to pair with the code. None
+    /// does any good while another one is connected. `nonce` is its own for
+    /// the try.
+    pub(super) fn someone_asks(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
+        if self.active.as_ref().is_some_and(|s| s.held_since.is_none())
+            || !self.asks.allow(peer, nonce, now)
+        {
             return;
         }
         match &mut self.asking {
@@ -1696,12 +1701,8 @@ impl Session {
             if let Some(pairing) = config.pairing().filter(|_| source.link == LinkId::Udp) {
                 pairing.lock().code_in_the_clear(source, &hello, now);
             }
-            // As below: a newer app would ask for the code.
-            let status = if speaks_v3(&hello) && self.taken(source, hello.device_id) {
-                HelloStatus::Busy
-            } else {
-                HelloStatus::VersionUnsupported
-            };
+            // The same with an iPad connected or not: who asks is a stranger.
+            let status = HelloStatus::VersionUnsupported;
             return self.refuse(source, status, &hello, hello_len, config, now);
         }
 
@@ -2471,6 +2472,8 @@ impl Session {
                     self.connections == Connections::V3
                         && source.link == LinkId::Udp
                         && speaks_v3(hello)
+                        && !self.taken(source, hello.device_id)
+                        && self.asks.allow(source, hello, now)
                 }
                 _ => false,
             };

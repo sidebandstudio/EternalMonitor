@@ -509,12 +509,7 @@ impl Pairing {
 
     /// A v3 iPad at `peer` typed a wrong code. `nonce` is its own for the try.
     pub fn wrong_code(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
-        let request = FailedRequest {
-            nonce: 0,
-            code: u32::MAX,
-            token: nonce,
-        };
-        self.fail(Source::of(peer), false, request, now);
+        self.fail(Source::of(peer), false, nonce.into(), now);
     }
 
     /// Counts a failed request. True if it is one too many.
@@ -649,10 +644,41 @@ struct Attempts {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FailedRequest {
+pub(crate) struct FailedRequest {
     nonce: u32,
     code: u32,
     token: [u8; 16],
+}
+
+/// How often somebody at one address can have the window ask who it is: as
+/// often as it may try to pair.
+#[derive(Default)]
+pub(crate) struct Asks(RateLimiter);
+
+impl Asks {
+    pub(crate) fn allow(
+        &mut self,
+        peer: PeerId,
+        ask: impl Into<FailedRequest>,
+        now: Instant,
+    ) -> bool {
+        let Some(source) = Source::of(peer) else {
+            return true;
+        };
+        let blocked = self.0.blocked(source, now);
+        self.0.fail(source, ask.into(), now);
+        !blocked
+    }
+}
+
+impl From<[u8; 16]> for FailedRequest {
+    fn from(nonce: [u8; 16]) -> Self {
+        Self {
+            nonce: 0,
+            code: u32::MAX,
+            token: nonce,
+        }
+    }
 }
 
 impl From<&Hello2> for FailedRequest {

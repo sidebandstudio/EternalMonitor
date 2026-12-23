@@ -910,8 +910,8 @@ impl V3Host {
             let why = Refusal::Closed;
             return Some(Answer::Refused { nonce, why }.encode());
         }
-        if matches!(ask, Ask::Who { .. }) {
-            session.someone_asks(now);
+        if let Ask::Who { nonce } = ask {
+            session.someone_asks(source, nonce, now);
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);
