@@ -97,7 +97,9 @@ struct StreamControls: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            ZStack {
+            // Words that don't fit yet must not make everything here taller:
+            // the panel takes its height from it.
+            GeometryReader { _ in
                 if let mode = connection.modeOnItsWay {
                     ModeOnItsWay(mode: mode, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
