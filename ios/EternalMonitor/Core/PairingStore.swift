@@ -40,8 +40,10 @@ struct KeychainPairingStorage: PairingStorage {
     func save(account: String, token: Data) throws {
         var query = query
         query[kSecAttrAccount as String] = account
+        // A reference is no secret, and the keys it stands for are readable as long.
         let values: [String: Any] = [kSecValueData as String: token,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            kSecAttrAccessible as String: PairingStore.privateHost(token) == nil
+                ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
             query.merge(values) { _, new in new }
@@ -82,6 +84,7 @@ final class PairingStore: ObservableObject {
         token.count == 17 && token.first == V3.protocolVersion ? Id16(token.dropFirst()) : nil
     }
 
+    /// Nil: this iPad has none for that address. It throws when it can't tell.
     func token(address: String) throws -> Data? {
         try storage.records().first { $0.account.hasSuffix("|\(address)") && Self.valid($0.token) }?.token
     }
