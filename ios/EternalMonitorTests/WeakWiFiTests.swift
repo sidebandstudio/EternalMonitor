@@ -36,6 +36,26 @@ final class WeakWiFiTests: XCTestCase {
         XCTAssertEqual(changes(over: 60, answers: 9) { _ in 900 }, [])
     }
 
+    @MainActor
+    func testTheCableNeverSaysSo() {
+        let manager = ConnectionManager()
+        manager.state = .connected
+        var now = 0.0
+        func late(seconds: Double, over link: String) -> [Bool] {
+            manager.transportMode = link
+            return stride(from: 0, to: seconds, by: 0.25).map { _ in
+                now += 0.25
+                manager.noteDelay(lateMs: 900, answerMs: 900, now: now)
+                return manager.wifiIsWeak
+            }
+        }
+        XCTAssertEqual(late(seconds: 10, over: "USB"), Array(repeating: false, count: 40))
+        XCTAssertEqual(late(seconds: 3, over: "WiFi").last, true)
+        // The cable goes in while the words show.
+        XCTAssertEqual(late(seconds: 10, over: "USB"), Array(repeating: false, count: 40))
+        XCTAssertEqual(late(seconds: 1, over: "WiFi").last, false)
+    }
+
     func testAnAnswerThatStaysAwayIsLateAsWell() {
         var clock = ControlChannel.ClockSnapshot(offsetUs: 0, rttUs: 3000)
         XCTAssertEqual(clock.answersAfterMs(nowUs: 5_000_000), 0)

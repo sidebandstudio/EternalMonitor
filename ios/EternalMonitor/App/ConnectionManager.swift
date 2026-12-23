@@ -2456,6 +2456,17 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Whether the Wi-Fi is weak, which over the cable it never is.
+    func noteDelay(lateMs: Double, answerMs: Double, now: Double) {
+        if transportMode == "USB" {
+            weakWiFi = WeakWiFi()
+        } else {
+            weakWiFi.hears(lateMs: lateMs, answerMs: answerMs, now: now)
+        }
+        let weak = state == .connected && weakWiFi.shows
+        if weak != wifiIsWeak { wifiIsWeak = weak }
+    }
+
     /// Recomputes the HUD stats from the hot-path counters and runs the
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
@@ -2490,12 +2501,8 @@ final class ConnectionManager: ObservableObject {
         }
         next.bars = StreamStats.bars(lossPercent: next.lossPercent, rttMs: next.rttMs)
         stats = next
-        if transportMode != "USB" {
-            let now = ControlChannel.clientNowUs()
-            weakWiFi.hears(lateMs: lagMs, answerMs: clock.answersAfterMs(nowUs: now), now: Double(now) / 1_000_000)
-        }
-        let weak = state == .connected && weakWiFi.shows
-        if weak != wifiIsWeak { wifiIsWeak = weak }
+        let now = ControlChannel.clientNowUs()
+        noteDelay(lateMs: lagMs, answerMs: clock.answersAfterMs(nowUs: now), now: Double(now) / 1_000_000)
         notePictureIsSlow(lastHeartbeat: channel.lastHeartbeatAtUs.withLock { $0 })
         let restoring = state == .connected
             && (videoDecoder?.keyframeWaitUs ?? 0) >= VideoDecoder.showRestoringAfterUs

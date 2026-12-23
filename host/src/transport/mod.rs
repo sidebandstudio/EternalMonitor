@@ -2344,6 +2344,19 @@ mod tests {
         act(accepted, state, &links, &shared, &config, &supervisor).await;
     }
 
+    #[tokio::test]
+    async fn the_next_ipad_does_not_wait_for_the_last_ones_pictures() {
+        let mut state = loop_state();
+        let sent = Instant::now();
+        for seq in 0..10 {
+            state.on_the_way.sent(1, seq, sent);
+        }
+        accept_usb_session(&mut state).await;
+        let later = sent + Duration::from_secs(1);
+        let waits = state.on_the_way.reported(1, 0, Duration::ZERO, later);
+        assert_eq!(waits, Duration::ZERO);
+    }
+
     /// Review: a session kept through a pipeline restart has no
     /// `new_target`, so the new generation's ABR never took its link. A
     /// WiFi probe undone there doubled the wait, and the cable taking over
