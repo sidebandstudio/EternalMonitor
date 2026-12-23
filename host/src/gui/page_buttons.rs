@@ -221,10 +221,15 @@ impl AnalyzerApp {
             );
             let icon = Rect::from_min_size(rect.min + vec2(11.0, 11.0), Vec2::splat(26.0));
             self.button_picture(ui, icon, button.picture.as_ref(), &button.symbol);
-            let text = widgets::fit_line(ui, &name, rect.width() - 20.0, &|text| {
-                RichText::new(text).size(SMALL)
-            });
-            let galley = clipped(ui, text, FontId::new(SMALL, medium()), rect.width() - 20.0);
+            let (width, font) = (rect.width() - 20.0, FontId::new(SMALL, medium()));
+            let galley = if i18n::is_rtl() {
+                let text =
+                    widgets::fit_line(ui, &name, width, &|text| RichText::new(text).size(SMALL));
+                clipped(ui, text, font, width, 1)
+            } else {
+                // What tells two shortcuts apart is at the end.
+                clipped(ui, name, font, width, 2)
+            };
             let at = pos2(rect.left() + 11.0, rect.bottom() - 9.0 - galley.size().y);
             ui.painter().galley(at, galley, TEXT);
         }
@@ -443,8 +448,8 @@ impl AnalyzerApp {
             self.button_picture(ui, icon, face.picture.as_ref(), face.symbol);
             let left = rect.left() + 48.0;
             let width = rect.right() - 34.0 - left;
-            let name = clipped(ui, name, FontId::new(BODY, medium()), width);
-            let does = clipped(ui, does.into(), FontId::proportional(SMALL), width);
+            let name = clipped(ui, name, FontId::new(BODY, medium()), width, 1);
+            let does = clipped(ui, does.into(), FontId::proportional(SMALL), width, 1);
             let top = middle - (name.size().y + does.size().y + 2.0) / 2.0;
             let second = top + name.size().y + 2.0;
             ui.painter().galley(pos2(left, top), name, TEXT);
@@ -677,9 +682,13 @@ fn pictures(ui: &mut Ui, button: &ButtonView) -> Option<Option<String>> {
     picked
 }
 
-fn clipped(ui: &Ui, text: String, font: FontId, width: f32) -> Arc<egui::Galley> {
+fn clipped(ui: &Ui, text: String, font: FontId, width: f32, rows: usize) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text, font, Color32::PLACEHOLDER);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    job.wrap = egui::text::TextWrapping {
+        break_anywhere: rows == 1,
+        max_rows: rows,
+        ..egui::text::TextWrapping::truncate_at_width(width.max(1.0))
+    };
     ui.painter().layout_job(job)
 }
 
