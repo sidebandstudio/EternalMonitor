@@ -2152,11 +2152,11 @@ fn synthetic_stream_end_to_end_v2() {
         match classify(bytes) {
             Classified::Control(_) => {
                 if let Ok((_, ControlMessage::Heartbeat(hb))) = parse_control(bytes) {
-                    heartbeats_seen += 1;
-                    // The size is known once the capture has started.
-                    if first_frame_checked {
-                        assert_eq!(hb.stream_config.width, SYNTH_W as u16);
-                        assert_eq!(hb.stream_config.height, SYNTH_H as u16);
+                    // Heartbeats before the first capture carry no size.
+                    let size = (hb.stream_config.width, hb.stream_config.height);
+                    if size != (0, 0) {
+                        heartbeats_seen += 1;
+                        assert_eq!(size, (SYNTH_W as u16, SYNTH_H as u16));
                     }
                 }
             }
