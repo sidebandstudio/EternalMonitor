@@ -90,7 +90,13 @@ pub fn advertise_service(
 
     let mut names_seen = 0;
     computer.wait_for_change(&mut names_seen, Duration::ZERO);
-    let service_info = build_service_info(port, &host_fqdn, &instance_name, &computer.shown())?;
+    let service_info = build_service_info(
+        port,
+        &host_fqdn,
+        &instance_name,
+        &computer.shown(),
+        computer.proto(),
+    )?;
 
     let full_name = service_info.get_fullname().to_string();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
@@ -125,6 +131,7 @@ pub fn advertise_service(
             &host_fqdn_for_thread,
             &instance_for_thread,
             &computer.shown(),
+            computer.proto(),
         ) else {
             warn!("mDNS re-advertisement: failed to rebuild ServiceInfo");
             continue;
@@ -427,11 +434,11 @@ pub(crate) fn announced_names() -> (String, String) {
 }
 
 /// What the service says about itself in its TXT record. `name` is the one
-/// iPads show.
-pub(crate) fn txt_entries(name: &str) -> [(&'static str, &str); 4] {
+/// iPads show, `proto` the newest protocol it speaks.
+pub(crate) fn txt_entries<'a>(name: &'a str, proto: &'a str) -> [(&'static str, &'a str); 4] {
     [
         ("version", env!("CARGO_PKG_VERSION")),
-        ("proto", "2"),
+        ("proto", proto),
         ("platform", computer_name::platform()),
         ("name", name),
     ]
@@ -443,6 +450,7 @@ fn build_service_info(
     host_fqdn: &str,
     instance_name: &str,
     name: &str,
+    proto: &str,
 ) -> Option<ServiceInfo> {
     match ServiceInfo::new(
         SERVICE_TYPE,
@@ -450,7 +458,7 @@ fn build_service_info(
         host_fqdn,
         "",
         port,
-        &txt_entries(name)[..],
+        &txt_entries(name, proto)[..],
     )
     .map(|info| info.enable_addr_auto())
     {
@@ -561,6 +569,7 @@ mod tests {
                 "test-pc.local.",
                 "EternalMonitor (test-pc)",
                 "Main PC \u{1F5A5}",
+                "3",
             )
             .expect("the host can construct a Bonjour record");
             assert_eq!(info.get_property_val_str("name"), Some("Main PC \u{1F5A5}"));
@@ -571,7 +580,7 @@ mod tests {
             assert_eq!(info.get_hostname(), "test-pc.local.");
             assert_eq!(info.get_port(), port);
             assert!(info.is_addr_auto());
-            assert_eq!(info.get_property_val_str("proto"), Some("2"));
+            assert_eq!(info.get_property_val_str("proto"), Some("3"));
             assert_eq!(
                 info.get_property_val_str("version"),
                 Some(env!("CARGO_PKG_VERSION"))
@@ -684,7 +693,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn every_address_is_advertised() {
-        let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)", "PC").unwrap();
+        let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)", "PC", "2").unwrap();
         assert!(info.is_addr_auto());
         assert!(info.get_addresses().is_empty());
     }

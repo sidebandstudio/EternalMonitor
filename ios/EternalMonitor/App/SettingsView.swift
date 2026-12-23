@@ -39,6 +39,12 @@ struct SettingsView: View {
         NavigationStack {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
+                    if let why = connectionManager.notPrivate {
+                        SettingsCard {
+                            SettingsRow(title: L("This connection isn't private yet"), detail: why.text) {}
+                                .accessibilityIdentifier("settings.notPrivate")
+                        }
+                    }
                     if connectionManager.pcHasSettings {
                         SettingsMoved(pc: connectionManager.sessionComputer?.fullInText, isMac: connectionManager.sessionHostIsMac)
                         connecting

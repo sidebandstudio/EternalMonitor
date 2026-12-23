@@ -1,0 +1,869 @@
+import EternalTransportV3
+import Foundation
+
+/// A sealed connection to a PC (transport v3), between the link and the rest
+/// of the app, which goes on speaking v2.
+///
+/// For a PC this iPad has a key for, the app's HELLO2 never leaves. It starts
+/// a session here, after pairing with the QR code if one was scanned, and the
+/// app hears of it as a PC's HELLO_ACK. From then on each message goes out
+/// sealed, and what the PC sealed comes back as the v2 datagram it was. A new
+/// session under the old one (its keys last 12 hours) goes unseen: the app
+/// keeps the id and the message numbers of the first.
+///
+/// A PC that is known to seal its connections, but not at this address, is
+/// asked who it is first (`startsWithTheQuestion`). With a key for the PC
+/// that answers it goes on as above, otherwise with the code that PC shows.
+///
+/// To any other PC, and over the cable, the HELLO2 goes out and says that
+/// this iPad knows v3. A PC that does too answers with an offer: it goes on
+/// as above, with a key for that PC or after pairing with the offer, and in
+/// no other way. Over Wi-Fi an offer counts only with the pairing from before
+/// v3 that both have. Without an offer all datagrams pass as they are. An
+/// answer that doesn't carry its question's number is none.
+///
+/// The code the user typed goes sealed. If no PC answers that way, nothing
+/// else happens by itself (`Stop.unanswered`).
+///
+/// The one rule for all of this: a PC this iPad has, or had, a sealed pairing
+/// with never hears v2 from it, gets no code from it unsealed and can't pair
+/// with it by an offer, unless the person decides so on a screen that says it
+/// (`Decision`). Nor does a PC that is known to seal its connections open an
+/// unsealed session. `startsWithTheQuestion`, `mayOpen`, `mayGoOpenly` and
+/// `take` keep it, whatever the caller asks for.
+///
+/// What anyone could have sent never ends the wait for the PC's own answer:
+/// that the PC lacks the key, or that it has an older version, counts only
+/// when nothing better came in the time after it (`patience`).
+///
+/// The first message to a PC can be read later by who holds the key by then;
+/// everything after it can't. A move from an older pairing trusts the network
+/// that once: who can change its datagrams and knows the old token could take
+/// the PC's place.
+///
+/// Everything runs on the link's queue.
+final class PrivateConnection {
+    /// Off until every part of it is there. `-privateConnection YES` turns it on.
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "privateConnection") }
+
+    /// What the person decided on a screen that says so.
+    enum Decision: Equatable {
+        case none
+        /// Pair again: with the code the PC shows, or over the cable with
+        /// this PC.
+        case pair(Id16?)
+        /// Connect without encryption. Over the cable: with the PC there that
+        /// this iPad doesn't know.
+        case openly
+    }
+
+    /// What this iPad knows of the PC before it answers.
+    struct Known {
+        /// The PC said or announced that it knows v3.
+        var knowsV3 = false
+        /// This iPad has a sealed pairing with a PC of that name.
+        var isPrivate = false
+        /// The names of all PCs known to seal their connections.
+        var privateNames: Set<String> = []
+        /// The pairings from before v3, once this iPad has a sealed one: any
+        /// other PC on the cable needs the person's word. Nil before that.
+        var cableTokens: Set<Data>?
+    }
+
+    /// Why nothing goes on here until the person decides.
+    enum Stop: Equatable {
+        /// The PC takes none of this iPad's keys.
+        case notRecognized(Id16?)
+        /// Nobody answered the code, or the PC's offer came to nothing.
+        /// `mayBeOlder`: nothing has ever shown that the PC knows v3.
+        case unanswered(mayBeOlder: Bool)
+        /// Something answered for a PC that is known to seal its connections
+        /// as one from before v3 does.
+        case wentBack
+        /// The PC paired and then didn't know the key.
+        case notPaired
+        /// The keys can't be read. That isn't the same as having none.
+        case unreadable
+        /// A PC on the cable that this iPad doesn't know, with its name. No
+        /// id: it doesn't seal its connection.
+        case newPC(Id16?, String)
+    }
+
+    /// The pairing an attempt goes with: `saved` for the PC's address, unless
+    /// the person just scanned another one's code. `asked` is what the attempt
+    /// would go with otherwise.
+    static func pairing(saved: Data?, asked: Data?, scan: Invitation?) -> Data? {
+        if let scan { return PairingStore.reference(scan.hostId) }
+        if let asked, PairingStore.privateHost(asked) != nil { return asked }
+        if let saved, PairingStore.privateHost(saved) != nil { return saved }
+        return asked ?? saved
+    }
+
+    /// What this iPad lets a PC's screen session do.
+    private static let rights: DeviceRights = [.screen, .controls]
+    private static let pollMs = 50
+    /// How long the PC's own answer is waited for after a word that anyone
+    /// could have sent. A PC that is there has been asked a few times by then.
+    static let patience: Duration = .milliseconds(750)
+    private static let askAgain: Duration = .milliseconds(200)
+
+    /// The PC, once it is known.
+    private(set) var hostId: Id16?
+    /// A pairing is done as far as this iPad goes: it holds a key for the PC
+    /// with this name. A scanned code can't be used again.
+    var onPaired: ((String) -> Void)?
+    /// The PC showed that it knows v3.
+    var onKnowsV3: (() -> Void)?
+    /// A new session goes on under the app's. For the PC, what the two said
+    /// about the buttons begins again.
+    var onRenewed: (() -> Void)?
+    var onDiagnostic: ((String) -> Void)?
+
+    private let queue: DispatchQueue
+    private let isUSB: Bool
+    /// Out over the link, and in to the app.
+    private let send: (Data) -> Void
+    private let deliver: (Data) -> Void
+    private let keys: any KeyStore
+    private var ring: KeyRing?
+    /// A scanned code pairs first; an offer, once no key is left to try.
+    private var scan: Invitation?
+    /// What the pairing goes with now.
+    private var invitation: Invitation?
+    /// The PC's place for this iPad was taken once.
+    private var hasMovedPlace = false
+    /// The PC confirmed a pairing here.
+    private var hasPaired = false
+    private var offer: Invitation?
+    private var isOfferUsed = false
+    /// Finds out about the PC whose code was typed, and of a wrong code. Or
+    /// has the PC show its code.
+    private var exchange: CodeExchange?
+    /// The app's HELLO2 it is for.
+    private var codeNonce: UInt32 = 0
+    /// Of the HELLO2 that went out last.
+    private var sentNonce: UInt32 = 0
+    /// Of the HELLO2 that `halt` answered.
+    private var stoppedNonce: UInt32 = 0
+    private var ringIsUnreadable = false
+    private var timer: DispatchSourceTimer?
+    private var stopped = false
+
+    private var hello: Hello2?
+    private var pairing: PairingClient?
+    /// The key `pairing` made, once it's stored.
+    private var newKey: Id16?
+    private var client: Client?
+    private var cycle = KeyCycle()
+    /// Keys the PC won't start another session with.
+    private var spent: Set<Id16> = []
+    /// Goes out beside an attempt that has no answer yet: a PC without the
+    /// key doesn't answer the attempt itself.
+    private var question: Question?
+    private struct Question {
+        let devId: Id16
+        let asks: ProofQuestion
+        var sentAt: Duration
+        /// The PC showed that it has the key.
+        var isProven = false
+        /// Something says that the PC doesn't have it.
+        var isDoubted = false
+    }
+    /// Since when something says that the PC lacks a key, or is one from
+    /// before v3. Anyone could have sent that.
+    private var doubtedAt: Duration?
+    private var olderAt: Duration?
+    /// The first thing to send asks who the PC is, for its code or the key
+    /// this iPad has for it.
+    private var asksFirst: Bool
+    private var hasStarted = false
+    /// The app speaks to the PC itself: there was no offer yet, or the person
+    /// decided so.
+    private var speaksV2: Bool
+    private var takesOffer: Bool
+    private var decision: Decision
+    private var known: Known
+    private var hasShownV3 = false
+    /// The PC has shown that it knows v3.
+    private var knowsV3: Bool { known.knowsV3 }
+    /// Neither a key nor anything else says that the PC knows v3.
+    private var mayGoOpenly: Bool { hostId == nil && !knowsV3 && !known.isPrivate }
+
+    /// The app's session; 0 before one.
+    private var sessionId: UInt32 = 0
+    /// Added to a record's counter for the number the app sees.
+    private var firstSeq: UInt32 = 0
+    private var lastSeq: UInt32 = 0
+
+    /// `hostId`: the PC, if this iPad has a key for it or scanned its code.
+    init(hostId: Id16?, scan: Invitation?, isUSB: Bool, known: Known = Known(), decision: Decision = .none, keys: any KeyStore,
+         queue: DispatchQueue, send: @escaping (Data) -> Void, deliver: @escaping (Data) -> Void) {
+        self.hostId = hostId
+        self.isUSB = isUSB
+        self.known = known
+        let mayGoOpenly = hostId == nil && (isUSB || !known.knowsV3 && !known.isPrivate)
+        let decision = decision == .openly && !mayGoOpenly ? .none : decision
+        self.decision = decision
+        // The cable has no code: there the PC's offer pairs.
+        let pairsAgain = if case .pair = decision { !isUSB } else { false }
+        asksFirst = pairsAgain
+        speaksV2 = hostId == nil && !pairsAgain
+        takesOffer = speaksV2 && decision != .openly
+        self.scan = scan
+        self.keys = keys
+        self.queue = queue
+        self.send = send
+        self.deliver = deliver
+    }
+
+    deinit { timer?.cancel() }
+
+    /// The session came of an offer: this is the PC the iPad was paired with.
+    var isOffered: Bool { offer != nil }
+    /// The PC takes sealed connections only, and this iPad has no key for it.
+    private(set) var needsPairing = false
+    /// The code wasn't looked at: the PC doesn't show one.
+    private(set) var showsNoCode = false
+    /// Set when the app hears of it, as a refusal.
+    private(set) var stopReason: Stop?
+    /// The PC answered at an address without a pairing, or with one from
+    /// before v3, and this iPad has a key for it.
+    private(set) var hadKey = false
+    /// The app has a sealed session.
+    var hasSession: Bool { sessionId != 0 }
+
+    func stop() {
+        queue.async { [self] in
+            stopped = true
+            timer?.cancel()
+            timer = nil
+        }
+    }
+
+    // MARK: - From the app
+
+    func sendFromApp(_ datagram: Data) {
+        guard !stopped else { return }
+        guard datagram.count >= ControlHeader.size else { return send(datagram) }
+        if Self.type(of: datagram) == .hello2 {
+            guard case .hello2(let hello)? = Wire.parseControl(datagram)?.message else { return }
+            return start(hello, datagram)
+        }
+        guard !speaksV2 else { return send(datagram) }
+        let bytes = [UInt8](datagram)
+        guard let record = client?.seal(now: now, innerType: bytes[3], body: Array(bytes[ControlHeader.size...])) else { return }
+        send(Data(record))
+    }
+
+    /// The app asks for a session, and asks again until it has an answer.
+    private func start(_ hello: Hello2, _ datagram: Data) {
+        self.hello = hello
+        if stopReason != nil {
+            guard hello.clientNonce != stoppedNonce else { return }
+            stopReason = nil
+            (olderAt, doubtedAt) = (nil, nil)
+        }
+        if !hasStarted {
+            hasStarted = true
+            if startsWithTheQuestion(hello) { asksFirst = true }
+        }
+        if decision != .openly, hello.pairingCode != 0, hello.clientNonce != codeNonce, !isUSB { return enter(hello) }
+        guard exchange == nil else { return }
+        if asksFirst, codeNonce == 0 { return begin(code: nil) }
+        guard !speaksV2 else {
+            guard takesOffer else { return send(datagram) }
+            var hello = hello
+            hello.protoMax = V3.protocolVersion
+            return send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .hello2(hello)))
+        }
+        if timer == nil { startTimer() }
+        if ring == nil, !loadRing() { return halt(.unreadable) }
+        if let scan, pairing == nil {
+            pair(scan, hello)
+        } else if pairing == nil, client.map({ !$0.isConnecting && !$0.isConfirming && $0.liveSession == nil }) ?? true {
+            connect()
+        }
+    }
+
+    /// A PC known to seal its connections, without a key for it at this
+    /// address. A pairing from before v3 goes first if nothing says that this
+    /// iPad has a sealed one with it: with that the PC offers one.
+    private func startsWithTheQuestion(_ hello: Hello2) -> Bool {
+        guard speaksV2, !isUSB, scan == nil, decision == .none else { return false }
+        return known.isPrivate || knowsV3 && !PairingStore.valid(hello.authToken)
+    }
+
+    /// Whether a PC may open an unsealed session by saying so.
+    private func mayOpen(_ ack: HelloAck) -> Bool {
+        if decision == .openly { return true }
+        if isUSB { return known.cableTokens.map { PairingStore.valid(ack.authToken) && $0.contains(ack.authToken) } ?? true }
+        return !knowsV3 && !known.isPrivate && !known.privateNames.contains(ack.hostName)
+    }
+
+    /// It opened one all the same. The PC hears that nobody is there. Over the
+    /// cable the person says whether they know it; over Wi-Fi the PC is asked
+    /// for a sealed connection.
+    private func turnDown(_ ack: HelloAck) {
+        send(Wire.encodeControl(sessionId: ack.sessionId, msgSeq: 2, message: .bye(.userDisconnect)))
+        guard !isUSB else {
+            takesOffer = false
+            return halt(.newPC(nil, ack.hostName))
+        }
+        onDiagnostic?("The PC opened a session that isn't sealed: asking it for a sealed one")
+        if ack.hostCaps & HelloAck.hostCapV3 == 0 { olderAt = now }
+        asksFirst = true
+        begin(code: nil)
+    }
+
+    // MARK: - From the link
+
+    func receive(_ datagram: Data) {
+        guard !stopped else { return }
+        guard !speaksV2 else {
+            guard datagram.count >= ControlHeader.size else { return deliver(datagram) }
+            switch Self.type(of: datagram) {
+            case .offer:
+                if takesOffer { take(datagram) }
+                return
+            case .helloAck:
+                guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message, ack.clientNonce == hello?.clientNonce else { return }
+                if ack.hostCaps & HelloAck.hostCapV3 != 0 { noteV3() }
+                if ack.status == .ok {
+                    guard mayOpen(ack) else { return turnDown(ack) }
+                    takesOffer = false
+                }
+                if ack.status == .versionUnsupported, ack.acceptedVersion == V3.protocolVersion {
+                    noteV3()
+                    decision = .none
+                    needsPairing = !isUSB
+                    return answer(isUSB ? .error : .unauthorized)
+                }
+            default: break
+            }
+            return deliver(datagram)
+        }
+        let bytes = [UInt8](datagram)
+        if !hasSession, bytes.count >= ControlHeader.size, Self.type(of: datagram) == .helloAck {
+            // As a PC from before v3 says it. Nothing else of that counts.
+            guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message, ack.status == .versionUnsupported,
+                  ack.acceptedVersion < V3.protocolVersion, ack.clientNonce == sentNonce, !isUSB else { return }
+            olderAt = olderAt ?? now
+            return
+        }
+        if let exchange { act(exchange.handleDatagram(now: now, datagram: bytes) { self.slot(on: $0) }) }
+        if let pairing { act(pairing.handleDatagram(now: now, datagram: bytes)) }
+        if let asks = question?.asks, let isProof = asks.isProof(datagram) {
+            if isProof {
+                question?.isProven = true
+            } else {
+                question?.isDoubted = true
+                doubtedAt = doubtedAt ?? now
+            }
+            return
+        }
+        if let client { act(client.handleDatagram(now: now, datagram: bytes, clockUs: clockUs)) }
+    }
+
+    private static func type(of datagram: Data) -> Wire.PacketType? {
+        Wire.PacketType(rawValue: datagram[datagram.startIndex + 3])
+    }
+
+    /// Nothing better came after what anyone could have said.
+    private func stopWaiting() {
+        guard !hasSession, stopReason == nil, exchange == nil, pairing == nil, question?.isProven != true, client?.isConfirming != true else { return }
+        if let olderAt, now - olderAt >= Self.patience { return halt(.wentBack) }
+        guard let question, question.isDoubted, let doubtedAt, now - doubtedAt >= Self.patience else { return }
+        // The key stays on this iPad: that a PC lacks it proves nothing.
+        onDiagnostic?("The PC doesn't have this iPad's key")
+        spent.insert(question.devId)
+        client = nil
+        connect()
+    }
+
+    /// The PC offers a sealed connection.
+    private func take(_ datagram: Data) {
+        guard let hello, case .offer(let offer)? = Wire.parseControl(datagram)?.message, offer.clientNonce == hello.clientNonce,
+              let hostId = Id16([UInt8](offer.hostId)) else { return }
+        // Over Wi-Fi only the PC this iPad was paired with before v3 can offer
+        // one: both know that pairing's token, and pairing shows it. Over the
+        // cable the person says whether they know the PC (`store`).
+        guard isUSB || offer.withToken && PairingStore.valid(hello.authToken),
+              let invitation = Invitation(offerFrom: hostId, nonceR: Id16([UInt8](offer.nonce))!, secret: [UInt8](offer.secret),
+                                          hostVersion: offer.hostVersion, token: offer.withToken ? [UInt8](hello.authToken) : nil)
+        else { return }
+        takesOffer = false
+        noteV3()
+        self.hostId = hostId
+        guard loadRing() else { return halt(.unreadable) }
+        self.offer = invitation
+        speaksV2 = false
+        startTimer()
+        connect()
+    }
+
+    /// The offer, if it may pair. Anyone can name a PC this iPad was paired
+    /// with: only its key shows that it is the one, or the person says so.
+    private var usableOffer: Invitation? {
+        ring?.wasPaired == true && decision != .pair(hostId) ? nil : offer
+    }
+
+    /// No sealed connection now. A PC that offered one gets no HELLO2 instead.
+    private func fail() {
+        guard offer != nil, !hasSession else { return answer(.error) }
+        halt(ring?.wasPaired == true ? .notRecognized(hostId) : .unanswered(mayBeOlder: false))
+    }
+
+    private func startTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(Self.pollMs), repeating: .milliseconds(Self.pollMs), leeway: .milliseconds(10))
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.stopped else { return }
+            if let exchange = self.exchange { self.act(exchange.poll(now: self.now)) }
+            if let pairing = self.pairing { self.act(pairing.poll(now: self.now)) }
+            if let client = self.client { self.act(client.poll(now: self.now, clockUs: self.clockUs)) }
+            self.askForProof()
+            self.stopWaiting()
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    private func askForProof() {
+        guard !hasSession, let question, !question.isProven, let client, client.isConnecting, !client.isConfirming,
+              now - question.sentAt >= Self.askAgain else { return }
+        self.question?.sentAt = now
+        send(question.asks.datagram)
+    }
+
+    /// Sends what goes out in the clear, or sealed already.
+    private func send(_ datagram: [UInt8]) {
+        if datagram[3] == Wire.PacketType.hello2.rawValue { sentNonce = datagram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: ControlHeader.size + 2, as: UInt32.self) } }
+        send(Data(datagram))
+    }
+
+    private func noteV3() {
+        guard !hasShownV3 else { return }
+        hasShownV3 = true
+        known.knowsV3 = true
+        onKnowsV3?()
+    }
+
+    /// The person decides what comes next. The app hears a refusal and reads
+    /// `stopReason`; it may still try again with another HELLO2.
+    private func halt(_ reason: Stop) {
+        stopReason = reason
+        stoppedNonce = hello?.clientNonce ?? 0
+        answer(.error)
+    }
+
+    // MARK: - The typed code
+
+    /// The user typed the code on the PC's screen.
+    private func enter(_ hello: Hello2) {
+        codeNonce = hello.clientNonce
+        showsNoCode = false
+        begin(code: hello.pairingCode)
+    }
+
+    /// Asks the PC who it is, and with a code for a pairing with it.
+    private func begin(code: UInt32?) {
+        takesOffer = false
+        offer = nil
+        client = nil
+        pairing = nil
+        do {
+            let exchange = try CodeExchange(now: now, code: code, version: Self.version)
+            self.exchange = exchange
+            speaksV2 = false
+            if timer == nil { startTimer() }
+            send(exchange.message)
+        } catch {
+            onDiagnostic?("The code couldn't be used: \(error)")
+            answer(.error)
+        }
+    }
+
+    /// This iPad's place on the PC that answered.
+    private func slot(on hostId: Id16) -> Id16? {
+        noteV3()
+        self.hostId = hostId
+        ring = nil
+        cycle = KeyCycle()
+        return loadRing() ? ring?.slotId : nil
+    }
+
+    private func act(_ outputs: [CodeOutput]) {
+        for output in outputs {
+            switch output {
+            case .send(let datagram):
+                send(datagram)
+            case .agreed(let invitation):
+                guard let hello else { return }
+                pair(invitation, hello)
+            case .found(let hostId):
+                noteV3()
+                exchange = nil
+                if decision == .none {
+                    if meets(hostId) { return }
+                    needsPairing = true
+                }
+                answer(.unauthorized)
+            case .refused(let why):
+                noteV3()
+                onDiagnostic?("The PC turned the code down (\(why))")
+                exchange = nil
+                pairing = nil
+                switch why {
+                case .wrong: answer(.unauthorized)
+                case .paused: answer(.rateLimited)
+                case .closed: answer(.error)
+                case .notShown:
+                    showsNoCode = true
+                    answer(.unauthorized)
+                }
+            case .unanswered(let found):
+                onDiagnostic?("The PC didn't answer the code")
+                exchange = nil
+                pairing = nil
+                if ringIsUnreadable { return halt(.unreadable) }
+                halt(!found && olderAt != nil ? .wentBack : .unanswered(mayBeOlder: !found && mayGoOpenly))
+            }
+        }
+    }
+
+    /// Whether this iPad has a key for the PC that answered, which goes on
+    /// with that. The PC still has to show that it is the one.
+    private func meets(_ hostId: Id16) -> Bool {
+        self.hostId = hostId
+        ring = nil
+        cycle = KeyCycle()
+        guard loadRing() else {
+            halt(.unreadable)
+            return true
+        }
+        guard ring?.keys.isEmpty == false else {
+            self.hostId = nil
+            ring = nil
+            return false
+        }
+        hadKey = true
+        asksFirst = false
+        olderAt = nil
+        connect()
+        return true
+    }
+
+    // MARK: - Pairing
+
+    private static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    private func pair(_ invitation: Invitation, _ hello: Hello2) {
+        guard let ring else { return }
+        self.invitation = invitation
+        do {
+            let pairing = try PairingClient(now: now, invitation: invitation, slotId: ring.slotId, version: Self.version, deviceName: hello.deviceName,
+                                            rights: Self.rights, listenPort: hello.listenPort)
+            self.pairing = pairing
+            newKey = nil
+            send(pairing.message1)
+        } catch {
+            onDiagnostic?("Pairing couldn't start: \(error)")
+            fail()
+        }
+    }
+
+    private func act(_ outputs: [PairingOutput]) {
+        for output in outputs {
+            switch output {
+            case .send(let datagram):
+                send(datagram)
+            case .store(let key, let hostName, _):
+                store(key, hostName: hostName)
+            case .paired(let status):
+                onDiagnostic?("Paired with the PC")
+                pairing = nil
+                hasPaired = true
+                change { $0.apply(status) }
+                connect()
+            case .refused(let reason):
+                onDiagnostic?("The PC turned the pairing down (\(reason))")
+                pairing = nil
+                if let newKey { change { $0.discardRefusedPairing(newKey) } }
+                if reason == PairingClient.refusedPlaceTaken, !hasMovedPlace { pairElsewhere() } else { fail() }
+            case .unanswered(let stored):
+                onDiagnostic?(stored ? "The PC didn't confirm the pairing: connecting to find out" : "The PC didn't answer the pairing")
+                pairing = nil
+                if stored { connect() } else if offer != nil { fail() }
+            }
+        }
+    }
+
+    /// Somebody else's key is in this iPad's place on the PC. With another
+    /// place the same code or offer pairs; nobody has to know.
+    private func pairElsewhere() {
+        guard let hello, let invitation else { return }
+        hasMovedPlace = true
+        change { $0.moveToAnotherPlace() }
+        if invitation.method == .code { begin(code: hello.pairingCode) } else { pair(invitation, hello) }
+    }
+
+    /// Keeps the new key, then tells the PC so. A PC never holds a key this
+    /// iPad couldn't store.
+    private func store(_ key: ClientKey, hostName: String) {
+        guard let pairing, var next = ring else { return }
+        exchange = nil
+        let replace = next.believedActive
+        do {
+            // By a code, or an older pairing that proves itself: the person or
+            // the PC has shown that it is the one. Nothing has otherwise.
+            if let hostId, invitation?.vouchesForHost == false, decision != .pair(hostId) {
+                onDiagnostic?("A PC this iPad doesn't know is on the cable")
+                act(pairing.couldNotStore())
+                self.pairing = nil
+                return halt(.newPC(hostId, hostName))
+            }
+            guard next.add(key) == .added else { throw KeyStoreError.corrupt }
+            try keys.save(next)
+        } catch {
+            onDiagnostic?("The PC's key wasn't stored on this iPad: \(error)")
+            act(pairing.couldNotStore())
+            self.pairing = nil
+            return halt(.unreadable)
+        }
+        ring = next
+        newKey = key.devId
+        scan = nil
+        onPaired?(hostName)
+        act(pairing.stored(now: now, replace: replace))
+    }
+
+    // MARK: - The session
+
+    /// Tries the next key for this PC. With none left it wants to pair again.
+    private func connect() {
+        guard let ring, let hello, let hostId else { return }
+        let key = cycle.nextKey(in: ring, excluding: spent)
+        // What the PC showed about a key counts for its next attempt too.
+        if question?.devId != key?.devId {
+            question = key.map { Question(devId: $0.devId, asks: ProofQuestion(key: $0), sentAt: now - Self.askAgain) }
+            doubtedAt = nil
+        }
+        if let usableOffer, !isOfferUsed, key == nil || cycle.completedCycles > 0 {
+            isOfferUsed = true
+            return pair(usableOffer, hello)
+        }
+        guard let key else {
+            onDiagnostic?("This iPad has no key the PC takes")
+            if hasPaired { return halt(.notPaired) }
+            return usableOffer == nil ? halt(.notRecognized(hostId)) : fail()
+        }
+        let client = client ?? makeClient(hello, hostId, lastTimestamp: ring.lastTimestamp)
+        self.client = client
+        act(client.connect(now: now, key: key, clockUs: clockUs))
+    }
+
+    private func makeClient(_ hello: Hello2, _ hostId: Id16, lastTimestamp: UInt64) -> Client {
+        var payload = HelloPayload()
+        payload.listenPort = hello.listenPort
+        payload.decoderCaps = hello.decoderCaps
+        payload.featureCaps = hello.featureCaps
+        payload.screenPxW = hello.screenPxW
+        payload.screenPxH = hello.screenPxH
+        payload.screenPtW = hello.screenPtW
+        payload.screenPtH = hello.screenPtH
+        payload.refreshHz = hello.refreshHz
+        payload.preferredFps = hello.preferredFPS
+        payload.deviceId = hello.deviceId
+        payload.deviceName = hello.deviceName
+        let client = Client(config: ClientConfig(hostId: hostId), hello: payload)
+        client.setLastTimestamp(lastTimestamp)
+        return client
+    }
+
+    private func act(_ outputs: [ClientOutput]) {
+        // Kept before anything is sent, as the PC takes each time once.
+        if let client, client.lastTimestamp != ring?.lastTimestamp {
+            change { $0.lastTimestamp = client.lastTimestamp }
+        }
+        var tryNext = false
+        for output in outputs {
+            switch output {
+            case .send(let datagram):
+                send(datagram)
+            case .live(let id, let accept):
+                goLive(id, accept)
+            case .deliver(_, let counter, let innerType, let body, let draining):
+                let isMedia = innerType == V2.mediaType || innerType == V2.audioType
+                // An older session's last messages would come out of order.
+                guard isMedia || !draining else { break }
+                let seq = firstSeq &+ UInt32(truncatingIfNeeded: counter)
+                if Int32(bitPattern: seq &- lastSeq) > 0 { lastSeq = seq }
+                if let datagram = EternalTransportV3.Wire.v2Datagram(innerType: innerType, body: body, sessionId: sessionId, msgSeq: seq) {
+                    deliver(Data(datagram))
+                }
+            case .status(_, let status):
+                change { $0.apply(status) }
+            case .refused(_, let status):
+                change { $0.apply(status) }
+                tryNext = true
+            case .pairAgain(let devId):
+                spent.insert(devId)
+                tryNext = true
+            case .attemptFailed:
+                tryNext = true
+            case .declined(_, let declined):
+                answer(HelloStatus(rawValue: declined.status) ?? .error, reason: declined.reason)
+            case .closed(_, .hostBye(let reason)):
+                sayBye(ByeReason(rawValue: reason) ?? .error)
+            case .closed(_, .expired):
+                tryNext = true
+            case .closed(_, let reason):
+                if reason == .liveness { onDiagnostic?("The PC went quiet: starting a new session with it") }
+            case .releaseAllInput:
+                break
+            }
+        }
+        if tryNext { connect() }
+    }
+
+    private func goLive(_ id: UInt32, _ accept: Accept) {
+        firstSeq = lastSeq &+ 1
+        guard sessionId == 0 else {
+            onDiagnostic?("Session \(id) goes on from session \(sessionId)")
+            onRenewed?()
+            return
+        }
+        sessionId = id
+        let config = accept.streamConfig
+        giveAck(HelloAck(
+            status: .ok, acceptedVersion: Wire.version, clientNonce: 0, sessionId: id,
+            heartbeatIntervalMs: accept.heartbeatIntervalMs, reportIntervalMs: accept.reportIntervalMs,
+            livenessTimeoutMs: accept.livenessTimeoutMs,
+            streamConfig: StreamConfig(streamEpoch: config.streamEpoch, width: config.width, height: config.height,
+                                       fps: config.fps, codec: config.codec, flags: config.flags, bitrateBps: config.bitrateBps),
+            hostName: accept.hostName, hostCaps: accept.hostCaps))
+    }
+
+    // MARK: - What the app hears
+
+    /// Why there is no session, or no longer.
+    private func answer(_ status: HelloStatus, reason: String = "") {
+        guard !hasSession else { return sayBye(.error) }
+        giveAck(HelloAck(status: status, acceptedVersion: Wire.version, clientNonce: 0, sessionId: 0, heartbeatIntervalMs: 0,
+                         reportIntervalMs: 0, livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "", reason: reason))
+    }
+
+    private func giveAck(_ ack: HelloAck) {
+        guard let hello else { return }
+        var ack = ack
+        ack.clientNonce = hello.clientNonce
+        deliver(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(ack)))
+    }
+
+    private func sayBye(_ reason: ByeReason) {
+        guard hasSession else { return }
+        lastSeq &+= 1
+        deliver(Wire.encodeControl(sessionId: sessionId, msgSeq: lastSeq, message: .bye(reason)))
+    }
+
+    // MARK: - The keys
+
+    private func loadRing() -> Bool {
+        guard let hostId else { return false }
+        do {
+            ring = try keys.load(hostId: hostId) ?? .fresh(hostId: hostId)
+            return true
+        } catch {
+            onDiagnostic?("The PC's keys can't be read on this iPad: \(error)")
+            // Pairing with a code replaces keys that are damaged.
+            guard scan != nil || exchange != nil, error as? KeyStoreError == .corrupt else {
+                ringIsUnreadable = true
+                return false
+            }
+            ring = .fresh(hostId: hostId)
+            return true
+        }
+    }
+
+    /// Changes the ring and stores it. What couldn't be stored still counts
+    /// while the app runs.
+    private func change(_ edit: (inout KeyRing) -> Void) {
+        guard var next = ring else { return }
+        edit(&next)
+        ring = next
+        do { try keys.save(next) } catch { onDiagnostic?("A change to the PC's keys wasn't stored on this iPad: \(error)") }
+    }
+
+    // MARK: - Time
+
+    /// Goes on while the iPad sleeps.
+    private var now: Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW))) }
+    private var clockUs: UInt64 { UInt64(max(0, Date().timeIntervalSince1970 * 1_000_000)) }
+}
+
+/// What shows, besides a pairing, that a PC seals its connections: it did so
+/// before, or said so. This only ever keeps the iPad from opening an unsealed
+/// connection. Kept in UserDefaults, and so in a backup, by address and name
+/// until the person forgets the PC.
+enum PrivatePCs {
+    private static let key = "privatePCs"
+    /// Addresses of PCs that the person uses unsealed after all.
+    private static let openKey = "openPCs"
+    private static let kept = 32
+
+    static func contains(address: String, name: String?) -> Bool {
+        let known = names
+        return !isOpen(address) && (known.contains(address) || name.map(known.contains) == true)
+    }
+
+    static func isOpen(_ address: String) -> Bool { list(openKey).contains(address) }
+
+    static func remember(_ names: String?...) {
+        let new = names.compactMap { $0 }.filter { !$0.isEmpty }
+        add(new, to: key)
+        remove(new, from: openKey)
+    }
+
+    /// The person forgets the PC at `address`, whatever it is called.
+    static func forget(address: String, name: String?) {
+        remove([address, name ?? ""], from: key)
+        add([address], to: openKey)
+    }
+
+    static func forgetAll() {
+        for key in [key, openKey] { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    /// The names and addresses.
+    static var names: Set<String> { Set(list(key)) }
+
+    private static func list(_ key: String) -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    private static func add(_ new: [String], to key: String) {
+        guard !new.isEmpty else { return }
+        UserDefaults.standard.set(Array((list(key).filter { !new.contains($0) } + new).suffix(kept)), forKey: key)
+    }
+    private static func remove(_ old: [String], from key: String) {
+        let now = list(key)
+        if now.contains(where: old.contains) { UserDefaults.standard.set(now.filter { !old.contains($0) }, forKey: key) }
+    }
+}
+
+/// Why a session isn't sealed, as Settings says it.
+enum NotPrivate {
+    case olderPC
+    /// Over the cable, from a PC that offered nothing.
+    case notThisTime
+
+    init(_ info: ControlChannel.SessionInfo) {
+        self = info.hostCaps & HelloAck.hostCapV3 == 0 ? .olderPC : .notThisTime
+    }
+
+    var text: String {
+        switch self {
+        case .olderPC: return L("Your PC has an older version. It becomes private once you update EternalMonitor there.")
+        case .notThisTime: return L("Your PC couldn't make it private this time. Restart EternalMonitor there, then connect again.")
+        }
+    }
+}

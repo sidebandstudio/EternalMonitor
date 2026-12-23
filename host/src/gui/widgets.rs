@@ -391,6 +391,11 @@ pub fn truncated(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -
     response
 }
 
+/// Whether the person has this window in front. A test's window doesn't say.
+pub fn in_front(ui: &Ui) -> bool {
+    ui.input(|input| input.viewport().focused != Some(false))
+}
+
 /// `shown` cut to `width` at the end of its sentence where it holds
 /// right-to-left text drawn reordered: a translation, or a status line of
 /// parts joined with " · " left to right, which keeps the parts that fit and
@@ -454,6 +459,22 @@ pub fn button(ui: &mut Ui, tone: Tone, icon: Option<Icon>, label: &str) -> Respo
 pub fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
     let (galley, icon_width) = button_content(ui, icon, label);
     icon_width + galley.size().x + 28.0
+}
+
+/// Room for these buttons side by side in a banner or a row.
+pub fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widths = labels
+        .iter()
+        .map(|label| button_width(ui, None, label) + 8.0);
+    widths.sum()
+}
+
+/// The answers to the question before Remove, from the right.
+pub fn remove_or_cancel(ui: &mut Ui) -> Option<bool> {
+    let remove = button(ui, Tone::Danger, None, i18n::tr("Remove")).clicked();
+    ui.add_space(8.0);
+    let cancel = button(ui, Tone::Secondary, None, i18n::tr("Cancel")).clicked();
+    (remove || cancel).then_some(remove)
 }
 
 /// A button's label laid out, and the room its icon takes.
