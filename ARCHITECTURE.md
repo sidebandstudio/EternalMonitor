@@ -153,8 +153,8 @@ hand. Neither covers real Wi-Fi or a real display driver.
 
 An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
 either side: its pictures and messages are the bodies of a private connection's
-records, and that connection isn't there. On a Mac and on Windows 10 there is no such camera,
-and the app doesn't mention one.
+records, and that connection isn't there. On a Mac and on Windows 10 there is no
+such camera, and the app doesn't mention one.
 
 ```
 iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
@@ -177,8 +177,8 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   stops when the app leaves the screen, when the program lets go, and three
   seconds after the PC falls silent.
 
-A lost piece is asked for again for up to 80 ms, which a call notices less than a
-gap; a picture that builds on a lost one is never shown. The device sends less
+A piece missing for 5 ms counts as lost, not as out of order. It is asked for again
+for up to 80 ms, which a call notices less than a gap; a picture that builds on a lost one is never shown. The device sends less
 when pieces get lost, 720 lines instead of 1080 when that isn't enough or it gets
 warm, and never more than 8 pieces at once, so that the second screen goes first.
 
