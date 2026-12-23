@@ -13,6 +13,7 @@
 //! Only whole lines can be reordered, so wrapped Arabic is broken into lines
 //! first ([`wrap`]).
 
+use eternal_wire::name::is_bidi_control;
 use unicode_bidi::{BidiInfo, Level};
 
 /// First strong isolate: what follows keeps its own direction.
@@ -29,8 +30,17 @@ pub fn visual(text: &str) -> String {
         .join("\n")
 }
 
+/// A name on its own line, which may be in either direction.
+pub fn visual_name(name: &str) -> String {
+    ordered(name, None)
+}
+
 fn visual_line(line: &str) -> String {
-    let info = BidiInfo::new(line, Some(Level::rtl()));
+    ordered(line, Some(Level::rtl()))
+}
+
+fn ordered(line: &str, level: Option<Level>) -> String {
+    let info = BidiInfo::new(line, level);
     let mut out = String::with_capacity(line.len());
     for paragraph in &info.paragraphs {
         let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
@@ -88,10 +98,6 @@ pub fn is_arabic(c: char) -> bool {
         | '\u{FE70}'..='\u{FEFC}'
         // Joiners inside an Arabic word.
         | '\u{200C}' | '\u{200D}')
-}
-
-fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 fn mirror(c: char) -> char {

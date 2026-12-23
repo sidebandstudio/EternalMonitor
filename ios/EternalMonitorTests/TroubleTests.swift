@@ -17,7 +17,7 @@ final class TroubleTests: XCTestCase {
         for problem in Self.problems {
             for known in [true, false] {
                 for comesBack in [true, false] {
-                    let trouble = Trouble(problem, pc: "Studio", known: known, comesBack: comesBack)
+                    let trouble = Trouble(problem, pc: Computer(name: "Studio"), known: known, comesBack: comesBack)
                     XCTAssertFalse(trouble.title.english.isEmpty, "\(problem)")
                     XCTAssertFalse(trouble.detail.english.isEmpty, "\(problem)")
                     // A PC that isn't streaming is only shown while it is asked.
@@ -34,28 +34,50 @@ final class TroubleTests: XCTestCase {
         }
     }
 
+    /// What is about one PC says which, on screen. A report keeps its name out.
+    func testWhatIsAboutAPCSaysItsName() {
+        let studio = Computer(name: "Studio", kind: .windows)
+        let aboutAPC: [ConnectionProblem] = [
+            .noReply(usb: false), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .lost(.pcStoppedResponding), .reconnectFailed,
+            .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.manual), .pcUpdating(.notBack),
+            .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")), .pcGraphicsCard(.screen),
+        ]
+        for problem in Self.problems {
+            let trouble = Trouble(problem, pc: studio)
+            XCTAssertFalse(trouble.title.english.contains("Studio"), "\(problem)")
+            XCTAssertEqual(trouble.shownTitle.contains("Studio"), trouble.pc != nil, "\(problem)")
+            if aboutAPC.contains(problem) { XCTAssertEqual(trouble.pc, studio, "\(problem)") }
+            XCTAssertNil(Trouble(problem).pc, "\(problem)")
+        }
+        XCTAssertEqual(Trouble(.noReply(usb: false), pc: studio).shownTitle, "Studio isn't answering")
+        XCTAssertEqual(Trouble(.pcEndedSession, pc: studio).shownTitle, "It was stopped on Studio")
+        XCTAssertEqual(Trouble(VersionMismatch.pcOlder, pc: studio).pc, studio)
+        XCTAssertNil(Trouble(VersionMismatch.iPadOlder, pc: studio).pc, "this one is about the iPad")
+        XCTAssertNil(Trouble(.lost(.cableUnplugged), pc: studio).pc, "and this one about the cable")
+    }
+
     /// Only an iPad that is still watching for the PC says it will connect
     /// by itself, and then nobody has to tap Try again.
     func testOnlyAWatchingIPadSaysItIsWaiting() {
         let watched: [ConnectionProblem] = [.noReply(usb: false), .reconnectFailed, .pcAsleep, .pcPoweringOff, .noReplyAtNewAddress("192.0.2.31")]
         for problem in watched {
-            let waiting = Trouble(problem, pc: "Studio", comesBack: true)
+            let waiting = Trouble(problem, pc: Computer(name: "Studio"), comesBack: true)
             XCTAssertTrue(waiting.waiting?.english.contains("Studio") == true, "\(problem)")
             XCTAssertNil(waiting.action, "\(problem)")
-            let unasked = Trouble(problem, pc: "Studio", comesBack: true, tryAgain: true)
+            let unasked = Trouble(problem, pc: Computer(name: "Studio"), comesBack: true, tryAgain: true)
             XCTAssertNotNil(unasked.waiting, "\(problem)")
             XCTAssertEqual(unasked.action, .retry, "\(problem) is asked by nobody else")
-            let stopped = Trouble(problem, pc: "Studio", comesBack: false)
+            let stopped = Trouble(problem, pc: Computer(name: "Studio"), comesBack: false)
             XCTAssertNil(stopped.waiting, "\(problem)")
             XCTAssertEqual(stopped.action, .retry, "\(problem)")
         }
         for card in [PCGraphicsCard.screen, .secondScreen] {
-            let waiting = Trouble(.pcGraphicsCard(card), pc: "Studio", comesBack: true)
+            let waiting = Trouble(.pcGraphicsCard(card), pc: Computer(name: "Studio"), comesBack: true)
             XCTAssertNotNil(waiting.waiting, "\(card)")
             XCTAssertNil(waiting.action, "\(card)")
         }
         // Its sentence names Try again, so that stays.
-        let late = Trouble(.pcUpdating(.notBack), pc: "Studio", comesBack: true)
+        let late = Trouble(.pcUpdating(.notBack), pc: Computer(name: "Studio"), comesBack: true)
         XCTAssertNotNil(late.waiting)
         XCTAssertEqual(late.action, .retry)
         XCTAssertNotNil(Trouble(.pcAsleep, comesBack: true).waiting, "a PC without a name is waited for too")

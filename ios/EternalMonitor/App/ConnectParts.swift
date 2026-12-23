@@ -161,24 +161,102 @@ struct ConnectButtons<Content: View>: View {
     }
 }
 
-/// A PC, as its monitor. `empty` is the place where one will show up.
+/// A computer, as its screen: a Windows PC's monitor, a Mac's laptop, or for
+/// one that doesn't say which it is, a monitor without anything of either.
+/// `empty` is the place where one will show up.
 struct PCPicture: View {
+    var kind: Computer.Kind?
     var empty = false
     var width: CGFloat = 250
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
+            if kind == .mac { MacPicture(width: width) } else { monitor }
+        }
+        // As high as a monitor, so names under them stand on one line.
+        .frame(height: width * 0.684, alignment: .bottom)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
+    }
+
+    private var monitor: some View {
+        let unit = width / 250
+        return VStack(spacing: 0) {
             Group {
                 if empty { EmptyScreen() } else { Image("PCDesktop").resizable().scaledToFill() }
             }
-            .frame(width: width - 12, height: width * 0.6 - 12)
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .padding(6)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x2B2C31)))
-            Rectangle().fill(Color(hex: 0x24252A)).frame(width: 26, height: 17)
-            Capsule().fill(Color(hex: 0x2B2C31)).frame(width: 84, height: 4)
+            .frame(width: width - 12 * unit, height: width * 0.6 - 12 * unit)
+            .overlay(alignment: .bottom) { if kind == .windows { Taskbar() } }
+            .clipShape(RoundedRectangle(cornerRadius: 3 * unit, style: .continuous))
+            .padding(6 * unit)
+            .background(RoundedRectangle(cornerRadius: 9 * unit, style: .continuous).fill(Color(hex: 0x2B2C31)))
+            Rectangle().fill(Color(hex: 0x24252A)).frame(width: 26 * unit, height: 17 * unit)
+            Capsule().fill(Color(hex: 0x2B2C31)).frame(width: 84 * unit, height: 4 * unit)
         }
-        .accessibilityHidden(true)
+    }
+
+    /// Windows' taskbar with its row of buttons, over the picture.
+    private struct Taskbar: View {
+        var body: some View {
+            Canvas { context, size in
+                let bar = CGRect(x: 0, y: size.height * 0.91, width: size.width, height: size.height * 0.09)
+                context.fill(Path(bar), with: .color(Color(hex: 0x20252D)))
+                let row = size.width * 0.34, height = size.height * 0.044
+                for index in 0..<5 {
+                    let button = CGRect(x: (size.width - row) / 2 + row * 0.215 * CGFloat(index), y: bar.midY - height / 2,
+                                        width: row * 0.14, height: height)
+                    context.fill(Path(roundedRect: button, cornerRadius: height * 0.15), with: .color(Color(hex: 0xCFD3DA)))
+                }
+            }
+        }
+    }
+
+    /// A Mac laptop with its menu bar and dock.
+    private struct MacPicture: View {
+        let width: CGFloat
+
+        var body: some View {
+            let screen = CGSize(width: width * 0.86, height: width * 0.86 * 0.625)
+            let edge = width * 0.024
+            let top = UnevenRoundedRectangle(topLeadingRadius: width * 0.04, topTrailingRadius: width * 0.04, style: .continuous)
+            let foot = UnevenRoundedRectangle(bottomLeadingRadius: width * 0.03, bottomTrailingRadius: width * 0.03, style: .continuous)
+            VStack(spacing: 0) {
+                desktop
+                    .frame(width: screen.width - 2 * edge, height: screen.height - 2 * edge)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: width * 0.02, topTrailingRadius: width * 0.02, style: .continuous))
+                    .padding(edge)
+                    .background(top.fill(Color(hex: 0x1B1C20)))
+                    .overlay(top.strokeBorder(Color(hex: 0x34353B), lineWidth: 1))
+                foot.fill(Color(hex: 0x3A3B42))
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(Color(hex: 0x55565E)).frame(width: width * 0.16, height: width * 0.015)
+                    }
+                    .frame(width: width, height: width * 0.034)
+            }
+        }
+
+        private var desktop: some View {
+            ZStack {
+                LinearGradient(stops: [.init(color: Color(hex: 0x22315F), location: 0), .init(color: Color(hex: 0x5B4B86), location: 0.7)],
+                               startPoint: .top, endPoint: .bottom)
+                EllipticalGradient(colors: [Color(hex: 0xB8577C), Color(hex: 0xB8577C).opacity(0)],
+                                   center: .init(x: 0.9, y: 1), endRadiusFraction: 0.58)
+                EllipticalGradient(colors: [Color(hex: 0xF0A36B), Color(hex: 0xF0A36B).opacity(0)],
+                                   center: .init(x: 0.2, y: 1.05), endRadiusFraction: 0.5)
+                Canvas { context, size in
+                    let bar = CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.06)
+                    context.fill(Path(bar), with: .color(.white.opacity(0.25)))
+                    context.fill(Path(bar.insetBy(dx: size.width * 0.425, dy: 0)), with: .color(Color(hex: 0x0B0B0D)))
+                    let dock = CGRect(x: size.width * 0.22, y: size.height * 0.865, width: size.width * 0.56, height: size.height * 0.095)
+                    context.fill(Path(roundedRect: dock, cornerRadius: dock.height * 0.28), with: .color(.white.opacity(0.2)))
+                    let row = dock.insetBy(dx: dock.width * 0.06, dy: dock.height * 0.21)
+                    for index in 0..<7 {
+                        let icon = CGRect(x: row.minX + row.width * 0.151 * CGFloat(index), y: row.minY, width: row.width * 0.094, height: row.height)
+                        context.fill(Path(icon), with: .color(.white.opacity(0.75)))
+                    }
+                }
+            }
+        }
     }
 
     private struct EmptyScreen: View {
@@ -201,6 +279,7 @@ struct PCPicture: View {
 
 /// A PC's picture with what belongs to it below, or beside it on a low screen.
 struct PCAndWords<Content: View>: View {
+    var kind: Computer.Kind?
     var empty = false
     var width: CGFloat = 250
     var spacing: CGFloat = 15
@@ -212,10 +291,58 @@ struct PCAndWords<Content: View>: View {
         let beside = low && canBeBeside
         let layout = beside ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
         layout {
-            PCPicture(empty: empty, width: beside ? 150 : low ? 64 : width)
+            PCPicture(kind: kind, empty: empty, width: beside ? 150 : low ? 64 : width)
                 .padding(.bottom, empty || beside ? 0 : 4)
             VStack(spacing: spacing) { content }
                 .frame(maxWidth: beside ? .infinity : nil)
+        }
+    }
+}
+
+/// The computer's name. A new one, set on the computer, shows itself for a
+/// moment.
+struct ComputerNameText: View {
+    let name: String
+    var size: CGFloat = 22
+    @State private var isNew = false
+
+    var body: some View {
+        Text(verbatim: name)
+            .font(.app(size, .semibold, relativeTo: .title3))
+            .foregroundStyle(isNew ? Theme.accent : Theme.text)
+            .contentTransition(.opacity)
+            .animation(Motion.fade, value: name)
+            // On an iPhone a long word gets smaller before it breaks.
+            .lineLimit(DeviceNoun.isPhone ? min(2, max(1, name.split(separator: " ").count)) : nil)
+            .minimumScaleFactor(DeviceNoun.isPhone ? 0.4 : 1)
+            .fixedSize(horizontal: false, vertical: true)
+            .onChange(of: name) { _, _ in
+                isNew = true
+                withAnimation(.easeOut(duration: 0.7).delay(0.5)) { isNew = false }
+            }
+    }
+}
+
+/// "Windows PC" or "Mac", with what else there is to say about it: for one of
+/// two with the same name, the network name. Nothing for a computer that
+/// doesn't tell.
+struct KindLine: View {
+    let pc: Computer?
+    /// Replaces the plain words.
+    var text: String?
+    var size: CGFloat = 16
+
+    var body: some View {
+        if let words = text ?? pc?.kindWords {
+            HStack(spacing: 6) {
+                if let kind = pc?.kind { Image(systemName: kind.symbol).accessibilityHidden(true) }
+                Text(words)
+            }
+            .font(.app(size, relativeTo: .callout))
+            .foregroundStyle(Theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("connect.kind")
         }
     }
 }
@@ -235,7 +362,9 @@ struct PCCardBackground: ViewModifier {
 
 /// A PC to connect to: the whole card is the button.
 struct PCCard: View {
-    let name: String
+    let computer: Computer
+    /// The kind, with what tells it from another of the same name.
+    var kind: String?
     var note: String?
     var pictureWidth: CGFloat = 250
     var prominent = true
@@ -245,18 +374,14 @@ struct PCCard: View {
     var body: some View {
         Button(action: connect) {
             // Several share the width of a low screen.
-            PCAndWords(width: pictureWidth, canBeBeside: prominent) {
-                Text(name)
-                    .font(.app(22, .semibold, relativeTo: .title3))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                if let note {
-                    Text(note)
-                        .font(.app(15, relativeTo: .callout))
-                        .foregroundStyle(Theme.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+            PCAndWords(kind: computer.kind, width: pictureWidth, canBeBeside: prominent) {
+                VStack(spacing: 4) {
+                    ComputerNameText(name: computer.name)
+                    KindLine(pc: computer, text: kind)
                 }
+                if let note { PCNote(text: note) }
+                // Side by side, the buttons stand on one line.
+                if !prominent { Spacer(minLength: 0) }
                 Group {
                     if ready { Text(L("Connect")) } else { ProgressView().tint(Theme.textMuted) }
                 }
@@ -276,12 +401,7 @@ struct PCCard: View {
         }
         .buttonStyle(PCCardStyle())
         .disabled(!ready)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: [name, note].compactMap { $0 }.joined(separator: ". ")))
-        .accessibilityHint(ready ? L("Connects to this PC") : "")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(.default, connect)
-        .accessibilityIdentifier("connect.pc")
+        .modifier(PCButton(label: [computer.name, kind ?? computer.kindWords, note], ready: ready, connect: connect))
     }
 
     private struct PCCardStyle: ButtonStyle {
@@ -296,6 +416,73 @@ struct PCCard: View {
                 .scaleEffect(configuration.isPressed ? 0.985 : 1)
                 .animation(Motion.press, value: configuration.isPressed)
         }
+    }
+}
+
+/// One of several PCs in a narrow window: the whole row is the button.
+struct PCRow: View {
+    let computer: Computer
+    var kind: String?
+    var note: String?
+    var ready = true
+    let connect: () -> Void
+
+    var body: some View {
+        Button(action: connect) {
+            HStack(spacing: 12) {
+                PCPicture(kind: computer.kind, width: 80)
+                VStack(alignment: .leading, spacing: 4) {
+                    ComputerNameText(name: computer.name, size: 18)
+                    KindLine(pc: computer, text: kind, size: 14.5)
+                    if let note { PCNote(text: note) }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if ready {
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textFaint)
+                } else {
+                    ProgressView().tint(Theme.textMuted)
+                }
+            }
+            .padding(14)
+            .frame(minHeight: 92)
+        }
+        .buttonStyle(RowButtonStyle())
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(hex: 0x34343B), lineWidth: 1))
+        .disabled(!ready)
+        .modifier(PCButton(label: [computer.name, kind ?? computer.kindWords, note], ready: ready, connect: connect))
+    }
+}
+
+private struct PCNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.app(15, relativeTo: .callout))
+            .foregroundStyle(Theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A PC's card or row as one button for VoiceOver.
+private struct PCButton: ViewModifier {
+    let label: [String?]
+    let ready: Bool
+    let connect: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: label.compactMap { $0 }.joined(separator: ". ")))
+            .accessibilityHint(ready ? L("Connects to this PC") : "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, connect)
+            .accessibilityIdentifier("connect.pc")
     }
 }
 

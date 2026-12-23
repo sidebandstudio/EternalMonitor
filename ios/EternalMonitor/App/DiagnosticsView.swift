@@ -19,6 +19,7 @@ struct DiagnosticsView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var connectionManager: ConnectionManager
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @State private var exported: DiagnosticsExport?
     @State private var preparing = false
     @State private var error: String?
@@ -116,9 +117,9 @@ struct DiagnosticsView: View {
 
     /// Live values from HELLO_ACK, refreshed by heartbeats.
     @ViewBuilder private var connectedPC: some View {
-        if let host = connectionManager.hostInfo, let config = connectionManager.hostStreamConfig {
+        if let computer = connectionManager.sessionComputer, let config = connectionManager.hostStreamConfig {
             SettingsCard {
-                SettingsValue(title: L("PC"), value: host.hostName)
+                SettingsValue(title: computer.kind?.words ?? L("PC"), value: computer.fullInText)
                 SettingsLine()
                 SettingsValue(title: L("Resolution"),
                               value: L("\(Int(config.width)) × \(Int(config.height)) at \(Int(config.fps)) fps"))

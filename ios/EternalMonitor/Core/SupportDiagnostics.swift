@@ -161,6 +161,7 @@ final class SupportDiagnostics: @unchecked Sendable {
         "user", "users", "admin", "administrator", "owner", "guest", "default", "public", "home", "pc",
         "desktop", "laptop", "notebook", "computer", "workstation", "server", "display", "monitor", "screen",
         "intel", "nvidia", "amd", "radeon", "geforce", "microsoft", "windows", "apple", "qualcomm", "realtek",
+        "eternalmonitor",
         "true", "false", "yes", "off", "none", "auto", "unknown", "null",
     ]
     /// A field's value (`reason=x`) and a name this redaction wrote.

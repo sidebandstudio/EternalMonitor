@@ -38,13 +38,13 @@ https://apps.apple.com/app/id6774838098
    or click Open, Disconnect or Quit.
 2. Open EternalMonitor on the iPad and tap "Find my PC". When the iPad asks
    to find devices on your local network, tap Allow.
-3. When the iPad asks "Is this your PC?", tap "Connect". If your PC isn't
-   there, tap "My PC isn't here". Then tap "Scan the code" and point the
+3. When the iPad asks "Is this your computer?", tap "Connect". If your PC isn't
+   there, tap "It isn't here". Then tap "Scan the code" and point the
    iPad at the code in this window. Or tap "Type an address" and type the
    Address shown in this window's Settings, under Advanced.
-4. The first time, the iPad says "Type the code on your PC". Type the
-   six-digit code from this window. You only do this once. Scanning the
-   code skips it.
+4. The first time, the iPad says "Type the code on" and your PC's name.
+   Type the six-digit code from this window. You only do this once.
+   Scanning the code skips it.
 
 If Windows asks about EternalMonitor in a Windows Security Alert, tick
 Private networks and click Allow access. On Windows 11 the prompt is called

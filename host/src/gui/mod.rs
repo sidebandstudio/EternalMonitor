@@ -34,6 +34,7 @@
 //! (`Updater::off`): no checks, banners or popup, and a version mismatch
 //! only says which side is older.
 
+mod agent_asks;
 mod connection_check;
 mod desk;
 mod driver_wait;
@@ -42,7 +43,9 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+mod name_box;
 mod notices;
+mod page_agents;
 mod page_fix;
 mod page_performance;
 mod page_settings;
@@ -126,6 +129,7 @@ enum Page {
     Home,
     Performance,
     Settings,
+    Agents,
     Fix,
 }
 
@@ -411,6 +415,7 @@ enum Copied {
     Address,
     Logs,
     Email,
+    AgentLine,
 }
 
 pub struct AnalyzerApp {
@@ -485,6 +490,8 @@ pub struct AnalyzerApp {
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
+    agents: agent_asks::AgentAsks,
+    agents_page: page_agents::AgentsPage,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
@@ -672,6 +679,8 @@ impl AnalyzerApp {
             .shared
             .screen_controls
             .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control.shared.agents.attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
@@ -725,6 +734,8 @@ impl AnalyzerApp {
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
+            agents: Default::default(),
+            agents_page: Default::default(),
             address_hint: Default::default(),
             copied: None,
             feedback: None,
@@ -875,6 +886,7 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            computer_name: self.control.shared.computer.chosen(),
             mac_second_screen: on_disk.mac_second_screen,
             mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
@@ -1241,6 +1253,7 @@ impl AnalyzerApp {
             language = language.code(),
             "Window language changed"
         );
+        self.control.shared.computer.suggest(language);
         self.pending_language = Some(language);
         ctx.request_repaint();
     }
@@ -1653,6 +1666,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
+                                Page::Agents => self.agents_page(ui, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
                             }
                             ui.add_space(12.0);
@@ -1701,6 +1715,7 @@ impl eframe::App for AnalyzerApp {
         }
         self.ipads_tour_ends(&client);
         self.screen_asks(&client);
+        self.agent_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
@@ -1930,7 +1945,7 @@ impl AnalyzerApp {
                             ui.add_space(-12.0);
                             if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
                                 open = Some(match page {
-                                    Page::Performance => Page::Settings,
+                                    Page::Performance | Page::Agents => Page::Settings,
                                     _ => Page::Home,
                                 });
                             }

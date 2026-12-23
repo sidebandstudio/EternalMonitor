@@ -34,7 +34,7 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/TourTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
@@ -158,15 +158,21 @@ paths=sorted(shots.glob('*.png'))
 # The tablet test deliberately turns every pixel off. Check that exact
 # attachment for black, keeping the ordinary UI check for all other shots.
 blank=set()
-# The PC's own picture with white words on it: no accent of ours is there.
+# The PC's own picture with words or the reconnecting card on it: hardly any
+# accent of ours is there.
 plain=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
+            # The short tour has just gone.
+            if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
+                        ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
+                plain.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
-            if shot == ('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'):
+            if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
+                        ('StreamLifecycleTests/testHostRestart()', 'signal-lost')]:
                 plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)

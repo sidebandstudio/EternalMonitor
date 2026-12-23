@@ -100,7 +100,10 @@ fn the_app_never_answers_for_this_macs_name() {
         &resolved,
         &[&format!("can be reached at {own_name}.local.:{port} ")],
     );
-    line_with(&resolved, &["proto=2", "platform=other", "version="]);
+    line_with(
+        &resolved,
+        &["proto=2", "platform=macos", "version=", "name="],
+    );
 
     // Without a socket on the mDNS port nothing can answer from here.
     let pid = app.0.id().to_string();
@@ -117,4 +120,14 @@ fn the_app_never_answers_for_this_macs_name() {
     drop(app);
     line_with(&listed, &[" Rmv ", &instance]);
     let _ = std::fs::remove_dir_all(&dir);
+
+    // A rename reaches whoever looks at the service, which stays.
+    let service = eternal_host::bonjour::Announcement::start(port, "Studio").unwrap();
+    line_with(&listed, &[" Add ", &instance]);
+    let (_resolver, resolved) = dns_sd(&["-L", &instance, "_eternaldisplay._udp", "local"]);
+    line_with(&resolved, &["platform=macos", "name=Studio"]);
+    service.rename("Attic");
+    line_with(&resolved, &["platform=macos", "name=Attic"]);
+    let gone = |line: String| line.contains(" Rmv ");
+    assert!(!listed.try_iter().any(gone), "the service was gone");
 }

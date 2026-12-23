@@ -44,6 +44,14 @@ extern "C-unwind" {
         reply: Reply,
         context: *mut c_void,
     ) -> i32;
+    fn DNSServiceUpdateRecord(
+        service: ServiceRef,
+        record: *mut c_void,
+        flags: u32,
+        len: u16,
+        data: *const c_void,
+        ttl: u32,
+    ) -> i32;
     fn DNSServiceSetDispatchQueue(service: ServiceRef, queue: &DispatchQueue) -> i32;
     fn DNSServiceRefDeallocate(service: ServiceRef);
 }
@@ -57,11 +65,12 @@ pub struct Announcement {
 }
 
 // SAFETY: a `DNSServiceRef` belongs to no thread. macOS uses it on `queue`,
-// where it is also given back.
+// where it is also changed and given back.
 unsafe impl Send for Announcement {}
 
 impl Announcement {
-    pub fn start(port: u16) -> Option<Self> {
+    /// `shown` is the name iPads show.
+    pub fn start(port: u16, shown: &str) -> Option<Self> {
         let (_, instance) = announced_names();
         let (kind, domain) = SERVICE_TYPE
             .trim_end_matches('.')
@@ -72,7 +81,7 @@ impl Announcement {
             error!("This Mac's name can't be announced");
             return None;
         };
-        let txt = txt_record();
+        let txt = txt_record(shown);
         let ended = Arc::new(AtomicBool::new(false));
         let queue = DispatchQueue::new("com.sidebandstudio.eternalmonitor.bonjour", None);
         let mut service: ServiceRef = std::ptr::null_mut();
@@ -117,16 +126,46 @@ impl Announcement {
         })
     }
 
+    /// iPads show `shown` from now on. The service keeps its name.
+    pub fn rename(&self, shown: &str) {
+        let txt = txt_record(shown);
+        let service = Service(self.service);
+        let mut status = 0;
+        self.queue.exec_sync(|| {
+            let service = &service;
+            // SAFETY: on its queue. Without a record it is the TXT record,
+            // which the call copies.
+            status = unsafe {
+                DNSServiceUpdateRecord(
+                    service.0,
+                    std::ptr::null_mut(),
+                    0,
+                    txt.len() as u16,
+                    txt.as_ptr().cast(),
+                    0, // As long as macOS keeps such a record.
+                )
+            };
+        });
+        if status == 0 {
+            info!("The new name of this Mac is announced");
+        } else {
+            warn!(status, "The new name of this Mac can't be announced");
+        }
+    }
+
     pub fn has_ended(&self) -> bool {
         self.ended.load(Ordering::SeqCst)
     }
 }
 
+/// The service on its way to its queue.
+struct Service(ServiceRef);
+// SAFETY: as for `Announcement`.
+unsafe impl Send for Service {}
+unsafe impl Sync for Service {}
+
 impl Drop for Announcement {
     fn drop(&mut self) {
-        struct Service(ServiceRef);
-        // SAFETY: as for `Announcement`.
-        unsafe impl Send for Service {}
         let service = Service(self.service);
         self.queue.exec_sync(move || {
             let service = service;
@@ -156,9 +195,9 @@ extern "C-unwind" fn registered(
 }
 
 /// The TXT record: each entry behind its length.
-fn txt_record() -> Vec<u8> {
+fn txt_record(shown: &str) -> Vec<u8> {
     let mut record = Vec::new();
-    for (key, value) in txt_entries() {
+    for (key, value) in txt_entries(shown) {
         let entry = format!("{key}={value}");
         record.push(entry.len() as u8);
         record.extend_from_slice(entry.as_bytes());
@@ -176,7 +215,8 @@ mod tests {
         let version = concat!("version=", env!("CARGO_PKG_VERSION"));
         let mut expected = vec![version.len() as u8];
         expected.extend_from_slice(version.as_bytes());
-        expected.extend_from_slice(b"\x07proto=2\x0eplatform=other");
-        assert_eq!(txt_record(), expected);
+        expected
+            .extend_from_slice(b"\x07proto=2\x0eplatform=macos\x13name=Studio\xe2\x80\x99s Mac");
+        assert_eq!(txt_record("Studio’s Mac"), expected);
     }
 }

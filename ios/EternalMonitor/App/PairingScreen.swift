@@ -4,7 +4,7 @@ import SwiftUI
 /// last digit. A hardware keyboard and paste work too.
 struct PairingScreen: View {
     @ObservedObject var model: PairingModel
-    let pc: String?
+    let pc: Computer?
     let submit: () -> Void
     let cancel: () -> Void
     @ObservedObject private var language = LanguageStore.shared
@@ -71,9 +71,9 @@ struct PairingScreen: View {
     }
 
     @ViewBuilder private var title: some View {
-        ConnectTitle(text: L("Type the code on your PC"), size: 30)
-        Text(pc.map { L("It's showing on \($0) now. You only do this once.") }
-             ?? L("It's showing on your PC now. You only do this once."))
+        ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your PC"), size: 30)
+        KindLine(pc: pc).padding(.top, 8)
+        Text(pc == nil ? L("It's showing on your PC now. You only do this once.") : L("It's showing there now. You only do this once."))
             .font(.app(17, relativeTo: .body))
             // An iPhone keeps most of its screen for the keys.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))

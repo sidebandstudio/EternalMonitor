@@ -25,7 +25,7 @@ final class StreamControlsModel: ObservableObject {
     @Published private(set) var tourEnding: Tour.Ending?
     private var tourTask: Task<Void, Never>?
     /// When the bubble got the words of its next step.
-    private var tourWentOn: Date?
+    private var tourWentOn: TimeInterval?
 
     /// A sheet with its own keys is over the picture.
     var hasSheet: Bool { settings || help != nil || feedback != nil }
@@ -86,7 +86,7 @@ final class StreamControlsModel: ObservableObject {
             guard let self, !Task.isCancelled, self.tour == tour else { return }
             if !tour.isLast {
                 self.tour?.goOn()
-                self.tourWentOn = .now
+                self.tourWentOn = ProcessInfo.processInfo.systemUptime
                 return
             }
             // In one go, so the leaving bubble keeps its words.
@@ -100,7 +100,7 @@ final class StreamControlsModel: ObservableObject {
     /// Next or Skip in the bubble. The second tap of a double tap is still
     /// meant for the step before.
     func pressTour(_ press: () -> Void) {
-        if let tourWentOn, Date.now.timeIntervalSince(tourWentOn) < 0.5 { return }
+        if let tourWentOn, ProcessInfo.processInfo.systemUptime - tourWentOn < 0.5 { return }
         press()
     }
 
@@ -143,6 +143,7 @@ struct StreamControls: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage("tablet.scale") private var scale = 1.0
@@ -301,7 +302,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
-            pc: connection.hostInfo?.hostName,
+            pc: connection.sessionComputer,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),
