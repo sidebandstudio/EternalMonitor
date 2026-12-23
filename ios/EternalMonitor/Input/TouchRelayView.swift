@@ -202,7 +202,11 @@ final class RelayTouchUIView: UIView {
         fingerTimer = nil
         guard fingers.needsRepeat else { return }
         let timer = Timer(timeInterval: FingerRelayMachine.repeatSeconds, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sayFingers(edge: false) }
+            MainActor.assumeIsolated {
+                // In a new session there is nothing to repeat.
+                guard let self, self.fingers.needsRepeat else { return }
+                self.sayFingers(edge: false)
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         fingerTimer = timer

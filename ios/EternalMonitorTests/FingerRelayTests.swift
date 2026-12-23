@@ -249,6 +249,18 @@ final class FingerRelayTests: XCTestCase {
         XCTAssertEqual(screen.said.last?.fingers.fingers.map(\.contact), [0])
     }
 
+    /// The old session still had something to repeat when the next one began.
+    func testANewSessionHearsNoRepeatFromTheOldOne() async throws {
+        let relay = FingerRelayMachine()
+        let screen = Screen(relay: relay)
+        screen.view.touchesBegan([TestTouch(30, 50)], with: nil)
+        relay.startOver()
+        try await Task.sleep(nanoseconds: UInt64(FingerRelayMachine.repeatSeconds * 3e9))
+        XCTAssertEqual(screen.said.count, 1)
+        screen.view.touchesBegan([TestTouch(60, 50)], with: nil)
+        XCTAssertEqual(screen.said.last?.fingers.number, 1)
+    }
+
     func testAMessageNeverNamesMoreThanItCan() {
         let machine = FingerRelayMachine()
         let touches = (0..<60).map { _ in NSObject() }
