@@ -28,6 +28,8 @@ pub const SERVICE_GONE: Duration = Duration::from_secs(5);
 /// Apple's driver looks this often whether to show the iPad's second
 /// interface, counted from the iPad's arrival.
 const DRIVER_LOOKS: Duration = Duration::from_secs(5);
+/// So one that leaves sooner after it came was pulled out.
+const FIRST_LOOK: Duration = Duration::from_secs(3);
 /// A start this soon after a look has the service up before the next one.
 const RIGHT_AFTER: Duration = Duration::from_millis(1_200);
 /// The second interface has gone by then.
@@ -50,8 +52,13 @@ const STAYS: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(2);
 /// After a connection that ended: nobody else may have the interface then.
 const REOPENS: Duration = Duration::from_millis(500);
+/// Opening or closing the interface takes no longer, unless the driver hangs.
+pub const HANGS: Duration = Duration::from_secs(5);
 /// Nobody looked for longer than this: the PC slept.
 const SLEPT: Duration = Duration::from_secs(10);
+/// An iPad may be gone for a moment right after the PC woke. By then it is
+/// back.
+const WAKES: Duration = Duration::from_secs(10);
 
 /// An iPad on a cable, as Windows has it.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -64,6 +71,8 @@ pub struct Plugged {
     pub port: Option<String>,
     /// Since it arrived.
     pub arrived: Option<Duration>,
+    /// Which socket of the PC it is in.
+    pub socket: Option<String>,
     /// It has used our app over a cable here before.
     pub known: bool,
     /// Tunnels through Apple's service are still open.
@@ -220,6 +229,8 @@ pub enum Say {
     Unlock,
     /// The window: it didn't connect, and Apple Devices can do it.
     Sorry,
+    /// The window: Windows' driver hangs, and only somebody's hand helps.
+    Unplug,
     Installing,
     NotInstalled(NotInstalled),
     /// Apple's service starts and looks for the iPad.
@@ -240,8 +251,14 @@ impl Say {
         use Say::*;
         matches!(
             self,
-            Sorry | Installing | NotInstalled(_) | Starting | Replug
+            Sorry | Unplug | Installing | NotInstalled(_) | Starting | Replug
         )
+    }
+
+    /// The cable was tried and didn't connect.
+    pub fn failed(self) -> bool {
+        use Say::*;
+        matches!(self, Sorry | Unplug | NotInstalled(_) | Failed)
     }
 }
 
@@ -279,7 +296,10 @@ struct Ipad {
     left: Option<Duration>,
     driver: bool,
     port: bool,
+    socket: Option<String>,
     since: Duration,
+    /// Since it came or came back.
+    came: Duration,
     /// Since Windows set it up.
     ready_since: Option<Duration>,
     /// Since its second interface is there.
@@ -292,6 +312,7 @@ struct Ipad {
     quiet: Duration,
     trouble: Option<Trouble>,
     opening: bool,
+    opening_since: Duration,
     retry: Duration,
     /// It has answered over this connection.
     answers: bool,
@@ -303,6 +324,10 @@ struct Ipad {
     /// It is missing because its second interface comes or goes, and not
     /// because somebody took the cable out.
     changes: bool,
+    /// Certainly somebody's hand: the driver hadn't looked at it yet.
+    hand: bool,
+    /// It went missing while the PC woke, and nobody may have touched it.
+    wakes: bool,
     /// How often in a row it left before that interface was there.
     resets: u32,
     /// Another number each time somebody plugs it in.
@@ -317,7 +342,9 @@ impl Ipad {
             left: None,
             driver: false,
             port: false,
+            socket: None,
             since: now,
+            came: now,
             ready_since: None,
             port_since: now,
             way_since: now,
@@ -326,12 +353,15 @@ impl Ipad {
             quiet: Duration::ZERO,
             trouble: None,
             opening: false,
+            opening_since: now,
             retry: now,
             answers: false,
             mute: false,
             yielded: false,
             missing: None,
             changes: false,
+            hand: false,
+            wakes: false,
             resets: 0,
             plug: 0,
         }
@@ -359,6 +389,11 @@ impl Ipad {
     /// Locked, or waiting for its user to trust this PC, as far as we know.
     fn waits(&self) -> bool {
         self.trouble == Some(Trouble::Silent) && self.silent < UNLOCKS
+    }
+
+    /// Our way is tried, or about to be.
+    fn is_tried(&self) -> bool {
+        self.way == Way::None && self.for_us() && self.spent < LIMIT
     }
 }
 
@@ -393,6 +428,11 @@ pub struct Ways {
     own: bool,
     last: Duration,
     held: bool,
+    /// Whether the event was there at the look before.
+    event: bool,
+    /// It can't be held, so not before then.
+    hold_again: Duration,
+    woke: Option<Duration>,
     ipads: BTreeMap<String, Ipad>,
     service: Service,
     service_since: Duration,
@@ -412,6 +452,9 @@ impl Ways {
             own,
             last: Duration::ZERO,
             held: false,
+            event: false,
+            hold_again: Duration::ZERO,
+            woke: None,
             ipads: BTreeMap::new(),
             service: Service::Unknown,
             service_since: Duration::ZERO,
@@ -422,6 +465,12 @@ impl Ways {
             told: Told::default(),
             plugs: 0,
         }
+    }
+
+    /// Our own way takes nobody any more. An iPad that is on it stays until
+    /// its connection ends.
+    pub fn turn_off(&mut self) {
+        self.own = false;
     }
 
     /// One look at the cable and at Apple's service. `now` only grows.
@@ -439,6 +488,7 @@ impl Ways {
         if passed > SLEPT {
             passed = Duration::ZERO;
             self.service_since = now;
+            self.woke = Some(now);
             for ipad in self.ipads.values_mut() {
                 (ipad.spent, ipad.silent, ipad.port_since) = (passed, passed, now);
             }
@@ -491,6 +541,9 @@ impl Ways {
     /// Who is on a cable.
     fn see(&mut self, now: Duration, plugged: &[Plugged], acts: &mut Vec<Act>) {
         let event = self.event();
+        // The driver may have looked just before it changed.
+        let before = std::mem::replace(&mut self.event, event);
+        let waking = (self.woke).is_some_and(|woke| now.saturating_sub(woke) < WAKES);
         for seen in plugged {
             let new = !self.ipads.contains_key(&seen.key);
             let ipad = (self.ipads.entry(seen.key.clone())).or_insert_with(|| Ipad::new(now));
@@ -498,15 +551,22 @@ impl Ways {
             // Whether somebody plugged it in, or only its interface changed.
             let mut plugged_in = new;
             if let Some(since) = missing {
-                let changes = std::mem::take(&mut ipad.changes) || ipad.port != event;
+                let gone_for = now.saturating_sub(since);
+                // One we gave up is only taken away once more, and not for long.
+                let changes = (std::mem::take(&mut ipad.changes) || ipad.port != event)
+                    && !std::mem::take(&mut ipad.hand)
+                    && (ipad.left.is_none() || gone_for <= LETS_GO);
                 if !changes {
-                    plugged_in = true;
-                    *ipad = Ipad::new(now);
+                    plugged_in = !(ipad.wakes && ipad.socket == seen.socket);
+                    *ipad = Ipad {
+                        plug: ipad.plug,
+                        ..Ipad::new(now)
+                    };
                 } else {
                     if ipad.left.is_none() && !ipad.port {
                         ipad.resets += 1;
                     }
-                    if now.saturating_sub(since) > COMES_BACK {
+                    if gone_for > COMES_BACK {
                         *ipad = Ipad {
                             wanted: ipad.wanted,
                             left: ipad.left,
@@ -523,6 +583,7 @@ impl Ways {
                     }
                     (ipad.port, ipad.yielded) = (false, false);
                 }
+                ipad.came = now;
             }
             if plugged_in {
                 self.plugs += 1;
@@ -541,6 +602,7 @@ impl Ways {
                 (ipad.port_since, ipad.retry) = (now, now);
             }
             (ipad.driver, ipad.port) = (seen.driver, seen.port.is_some());
+            (ipad.socket, ipad.wakes) = (seen.socket.clone(), false);
         }
         self.ipads.retain(|key, ipad| {
             if plugged.iter().any(|seen| seen.key == *key) {
@@ -551,10 +613,10 @@ impl Ways {
                 if ipad.stop() {
                     acts.push(Act::Close(key.clone()));
                 }
-                // Its interface was about to change with the event, or did
-                // just now.
-                let just = |since| now.saturating_sub(since) <= LETS_GO;
-                ipad.changes = ipad.port != event || ipad.left.is_some_and(just);
+                // Its interface was about to change with the event.
+                ipad.hand = !ipad.port && now.saturating_sub(ipad.came) < FIRST_LOOK;
+                ipad.changes = !ipad.hand && (ipad.port != event || ipad.port != before);
+                ipad.wakes = waking;
             }
             // The driver looks at the event again when the iPad is back, so
             // a quick replug finds it there.
@@ -596,8 +658,13 @@ impl Ways {
                 }
             }
             if ipad.wanted == Wanted::Quietly && ipad.for_us() && ipad.way != Way::Apple {
-                ipad.quiet += passed;
-                if ipad.quiet >= LIMIT {
+                // The first time somebody has to trust this PC, and type the
+                // iPad's code for it.
+                let silent = ipad.way == Way::None && ipad.trouble == Some(Trouble::Silent);
+                if !silent {
+                    ipad.quiet += passed;
+                }
+                if ipad.quiet >= LIMIT || silent && ipad.silent >= UNLOCKS {
                     // Our app isn't on it, or not open.
                     ipad.left = Some(now);
                     if ipad.stop() {
@@ -652,18 +719,16 @@ impl Ways {
                 ipad.trouble = Some(Trouble::Off);
                 continue;
             }
-            if ipad.spent >= LIMIT && ipad.trouble.is_none() {
-                ipad.trouble = Some(if ipad.opening {
-                    Trouble::Stuck
-                } else {
-                    Trouble::NoInterface
-                });
+            if ipad.opening && now.saturating_sub(ipad.opening_since) >= HANGS {
+                ipad.trouble = Some(Trouble::Stuck);
+            } else if ipad.spent >= LIMIT && !ipad.opening {
+                ipad.trouble.get_or_insert(Trouble::NoInterface);
             }
             let Some(path) = &seen.port else {
                 continue;
             };
             if free && !handing && !ipad.opening && now >= ipad.retry {
-                ipad.opening = true;
+                (ipad.opening, ipad.opening_since) = (true, now);
                 acts.push(Act::Open {
                     key: seen.key.clone(),
                     path: path.clone(),
@@ -678,7 +743,11 @@ impl Ways {
                 && ipad.driver
         };
         match self.fallback {
-            Fallback::No if !self.wifi && self.ipads.values().any(late) => {
+            // One that is just being opened gets that far first.
+            Fallback::No
+                if !self.wifi
+                    && (self.ipads.values()).any(|ipad| late(ipad) && ipad.trouble.is_some()) =>
+            {
                 self.fallback = Fallback::Sorry;
                 let trouble = self.ipads.values().filter(|ipad| late(ipad));
                 self.told = Told {
@@ -712,10 +781,14 @@ impl Ways {
         // Taken only when Apple's service is gone. Kept for an iPad that is
         // ours already or that Apple's service doesn't see.
         let may = self.held && self.service != Service::Unknown || self.service_gone(self.last);
-        let wanted = self.own
-            && !self.handing_over()
+        // Turned off, it is held for those that are ours until they end.
+        let wants = |ipad: &Ipad| {
+            ipad.for_us() && (ipad.way == Way::Own || self.own && ipad.way == Way::None)
+        };
+        let wanted = !self.handing_over()
             && may
-            && (self.ipads.values()).any(|ipad| ipad.for_us() && ipad.way != Way::Apple);
+            && (self.held || self.last >= self.hold_again)
+            && self.ipads.values().any(wants);
         if wanted != self.held {
             self.held = wanted;
             acts.push(if wanted { Act::Hold } else { Act::LetGo });
@@ -802,8 +875,9 @@ impl Ways {
         let Some(ipad) = self.ipads.get_mut(key) else {
             return false;
         };
-        // Pulled out, listed by Apple's service or given to it meanwhile.
-        if !std::mem::take(&mut ipad.opening) || handing || !ipad.for_us() {
+        // Pulled out, listed by Apple's service or given to it meanwhile, or
+        // our way was turned off.
+        if !std::mem::take(&mut ipad.opening) || handing || !ipad.for_us() || !self.own {
             return false;
         }
         match result {
@@ -826,6 +900,14 @@ impl Ways {
         }
     }
 
+    /// The connection before is still being closed, so `key` is opened a
+    /// little later.
+    pub fn not_yet(&mut self, key: &str) {
+        if let Some(ipad) = self.ipads.get_mut(key) {
+            (ipad.opening, ipad.retry) = (false, self.last + REOPENS);
+        }
+    }
+
     /// The iPad has answered a call, whatever its answer was.
     pub fn answers(&mut self, key: &str) {
         if let Some(ipad) = self.ipads.get_mut(key) {
@@ -842,8 +924,7 @@ impl Ways {
     }
 
     /// The connection to `key` ended by itself.
-    pub fn ended(&mut self, key: &str) {
-        let now = self.last;
+    pub fn ended(&mut self, key: &str, now: Duration) {
         if let Some(ipad) = self.ipads.get_mut(key) {
             if ipad.way == Way::Own {
                 // One that ends again and again still runs out of time.
@@ -861,8 +942,10 @@ impl Ways {
         }
     }
 
-    /// The event can't be held, so the interface won't come by itself.
+    /// The event can't be held, so the interface won't come by itself. It is
+    /// tried again.
     pub fn cant_hold(&mut self) {
+        (self.held, self.hold_again) = (false, self.last + RETRY);
         for ipad in self.ipads.values_mut() {
             ipad.trouble = Some(Trouble::Event);
         }
@@ -946,6 +1029,9 @@ impl Ways {
             ipads.filter(|ipad| ipad.missing.is_none() && ipad.wanted == Wanted::Yes)
         };
         match self.fallback {
+            Fallback::Sorry if here().any(|ipad| ipad.trouble == Some(Trouble::Stuck)) => {
+                return Say::Unplug
+            }
             Fallback::Sorry => return Say::Sorry,
             Fallback::Installing => return Say::Installing,
             Fallback::NotInstalled(why) => return Say::NotInstalled(why),
@@ -986,7 +1072,10 @@ impl Ways {
     /// interface comes or goes.
     pub fn here(&self) -> HashMap<String, u64> {
         let is_here = |ipad: &Ipad| match ipad.missing {
-            Some(since) => ipad.changes && self.last.saturating_sub(since) <= COMES_BACK,
+            Some(since) => {
+                let gone_for = self.last.saturating_sub(since);
+                ipad.changes && gone_for <= COMES_BACK || ipad.wakes && gone_for < WAKES
+            }
             None => true,
         };
         let here = self.ipads.iter().filter(|(_, ipad)| is_here(ipad));
@@ -999,10 +1088,16 @@ impl Ways {
 
     /// Something is about to change, so look often.
     pub fn busy(&self) -> bool {
-        self.handing_over()
-            || self
-                .ipads
-                .values()
-                .any(|ipad| ipad.way == Way::None && ipad.for_us() && ipad.spent < LIMIT)
+        self.handing_over() || self.ipads.values().any(Ipad::is_tried)
+    }
+
+    /// Somebody can expect an iPad here to connect. Not one that nobody
+    /// takes, and nothing that isn't an iPad.
+    pub fn trying(&self) -> bool {
+        let here = |ipad: &&Ipad| ipad.missing.is_none();
+        let sets_up = |ipad: &Ipad| !ipad.driver && ipad.wanted != Wanted::No;
+        self.fallback == Fallback::Installing
+            || self.handing_over()
+            || (self.ipads.values().filter(here)).any(|ipad| ipad.is_tried() || sets_up(ipad))
     }
 }

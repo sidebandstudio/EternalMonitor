@@ -615,23 +615,27 @@ pub fn read(path: &Path, now: u64) -> Applied {
 /// Saves what a fetched manifest says for the next app run. A manifest that
 /// isn't JSON, or has no Windows entry, saves nothing to apply: defaults.
 pub fn write(path: &Path, manifest: &[u8], now: u64) -> std::io::Result<()> {
-    let windows = serde_json::from_slice::<Value>(manifest)
-        .ok()
-        .filter(|manifest| manifest.get("schema").and_then(Value::as_u64) == Some(1))
-        .and_then(|mut manifest| manifest.get_mut("windows").map(Value::take))
-        .unwrap_or_default();
-    let saved = Saved {
-        format: FORMAT,
-        fetched_at: now,
-        rollout: windows.get("rollout").cloned().unwrap_or_default(),
-        config: windows.get("config").cloned().unwrap_or_default(),
-    };
+    let saved = saved(manifest, now);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(&saved)?)?;
     std::fs::rename(tmp, path)
+}
+
+fn saved(manifest: &[u8], now: u64) -> Saved {
+    let windows = serde_json::from_slice::<Value>(manifest)
+        .ok()
+        .filter(|manifest| manifest.get("schema").and_then(Value::as_u64) == Some(1))
+        .and_then(|mut manifest| manifest.get_mut("windows").map(Value::take))
+        .unwrap_or_default();
+    Saved {
+        format: FORMAT,
+        fetched_at: now,
+        rollout: windows.get("rollout").cloned().unwrap_or_default(),
+        config: windows.get("config").cloned().unwrap_or_default(),
+    }
 }
 
 fn path() -> Option<PathBuf> {
@@ -674,10 +678,20 @@ pub fn log_launch() {
     tracing::info!("{}", current().summary(SS_RULE.get().copied()));
 }
 
-/// Called by the update worker with each manifest it fetched.
+/// Called by the update worker with each manifest it fetched. Everything in
+/// it is for the next app run but one: people leave the app open for weeks,
+/// and a cable that stopped working can't wait for that.
 pub fn save_fetched(manifest: &[u8]) {
-    if let Some(path) = path() {
-        if let Err(error) = write(&path, manifest, now_secs()) {
+    fetched(manifest, path().as_deref());
+}
+
+pub(crate) fn fetched(manifest: &[u8], path: Option<&Path>) {
+    let config = saved(manifest, now_secs()).config;
+    if parse_config(Some(&config)).is_ok_and(|config| config.cable_uses_apple_devices) {
+        crate::transport::cable::turn_off();
+    }
+    if let Some(path) = path {
+        if let Err(error) = write(path, manifest, now_secs()) {
             tracing::warn!(%error, "Could not save the update manifest's settings");
         }
     }

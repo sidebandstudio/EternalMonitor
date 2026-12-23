@@ -14,7 +14,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Locate_DevNodeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
 };
 use windows::Win32::Devices::Properties::{
-    DEVPKEY_Device_InstanceId, DEVPKEY_Device_LastArrivalDate, DEVPROPTYPE,
+    DEVPKEY_Device_InstanceId, DEVPKEY_Device_LastArrivalDate, DEVPKEY_Device_LocationPaths,
+    DEVPROPTYPE,
 };
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_IO_PENDING, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE,
@@ -143,6 +144,24 @@ fn arrived(id: &str) -> Option<Duration> {
     SystemTime::now().duration_since(at).ok()
 }
 
+/// The socket an iPad is in, as a way through the PC's hubs.
+fn socket(id: &str) -> Option<String> {
+    let (mut kind, mut text) = (DEVPROPTYPE::default(), [0u16; 1024]);
+    let mut size = std::mem::size_of_val(&text) as u32;
+    let asked = unsafe {
+        CM_Get_DevNode_PropertyW(
+            node(id)?,
+            &DEVPKEY_Device_LocationPaths,
+            &mut kind,
+            Some(text.as_mut_ptr().cast()),
+            &mut size,
+            0,
+        )
+    };
+    let path = (asked == CR_SUCCESS).then(|| split(&text).into_iter().next());
+    path.flatten()
+}
+
 /// Whether Apple's driver looks after the iPad: on a new PC Windows gets it
 /// from the internet first.
 fn has_driver(id: &str) -> bool {
@@ -257,6 +276,7 @@ impl Pc for ThisPc {
                     driver: has_driver(id),
                     port: port.map(|at| ports.swap_remove(at).1),
                     arrived: arrived(id),
+                    socket: socket(id),
                     ..Plugged::default()
                 }
             })

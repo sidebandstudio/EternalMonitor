@@ -416,6 +416,7 @@ struct FakeIpad {
     arrived: Duration,
     /// Opened by us.
     ours: bool,
+    socket: &'static str,
 }
 
 impl World {
@@ -444,6 +445,7 @@ impl World {
             port: false,
             arrived: self.now,
             ours: false,
+            socket: "left",
         });
         // Who arrives while the service runs is taken at once.
         if let Some(listed) = &mut self.service {
@@ -484,6 +486,7 @@ impl World {
                 arrived: Some(self.now - ipad.arrived),
                 known: ipad.known,
                 tunnels: false,
+                socket: Some(ipad.socket.into()),
             })
             .collect();
         let service = self.service.clone().map_or(Service::Away, Service::Lists);
@@ -537,7 +540,7 @@ impl World {
     }
 
     fn end(&mut self, key: &str) {
-        self.ways.ended(key);
+        self.ways.ended(key, self.now);
         for ipad in &mut self.ipads {
             ipad.ours &= ipad.key != key;
         }
@@ -1127,6 +1130,100 @@ fn an_ipad_that_never_comes_up_is_reset_three_times_and_then_said_so() {
     }
 }
 
+/// Before the driver has looked at it, only a hand takes an iPad away.
+#[test]
+fn whoever_replugs_again_and_again_isn_t_given_up() {
+    let mut world = World::new();
+    for _ in 0..5 {
+        world.plug("a");
+        world.run(2);
+        world.unplug("a");
+        world.run(1);
+        assert!(world.ways.here().is_empty());
+    }
+    world.plug("a");
+    world.until(6, |world| world.ours("a"));
+}
+
+/// The window has just come. Whoever sees it takes the cable out and puts it
+/// back in.
+#[test]
+fn a_replug_right_after_the_window_starts_from_the_beginning() {
+    for (wait, away) in [(1, 1), (1, 9), (5, 2), (5, 4), (9, 1), (9, 6), (11, 2)] {
+        let mut world = World::new();
+        world.plug("a");
+        never_comes_up(&mut world);
+        world.run(wait);
+        world.unplug("a");
+        world.run(away);
+        world.plug("a");
+        world.until(6, |world| world.ours("a"));
+        assert_eq!(world.say(), Say::Nothing);
+    }
+}
+
+/// At each look of its driver "a" leaves for a second, until we give up.
+fn never_comes_up(world: &mut World) {
+    while world.say() != Say::Sorry {
+        world.until(20, |world| world.held || world.say() == Say::Sorry);
+        if world.held {
+            world.run(4);
+            world.unplug("a");
+            world.run(1);
+            world.plug("a");
+            world.step();
+        }
+    }
+    assert!(!world.held);
+}
+
+/// Our app wasn't open on it, so it was let go. Its interface goes, and then
+/// somebody takes it out and puts it back in with our app open.
+#[test]
+fn an_ipad_let_go_silently_is_tried_again_after_a_replug() {
+    for away in [1, 2, 5, 12] {
+        let mut world = World::new();
+        world.wish = Wish::Wifi;
+        world.answer = Err(Trouble::Refused);
+        world.plug("a");
+        world.ipads[0].known = false;
+        world.until(6, |world| world.held);
+        world.until(30, |world| !world.held);
+        // Letting go takes it away for a moment, and that is nobody's hand.
+        (world.ipads[0].port, world.ipads[0].arrived) = (true, world.now);
+        world.step();
+        for away in [1, away] {
+            world.unplug("a");
+            world.run(away);
+            assert!(!world.held);
+            world.answer = Ok(());
+            world.plug("a");
+            world.ipads[0].known = false;
+            world.step();
+        }
+        world.until(6, |world| world.ours("a"));
+    }
+}
+
+/// "Trust This Computer?" and the iPad's code take a while the first time.
+/// Nobody looks at our window, and the iPad shows its picture over Wi-Fi.
+#[test]
+fn a_first_ipad_gets_a_minute_to_be_trusted() {
+    for (trusted_after, comes) in [(5, true), (20, true), (55, true), (90, false)] {
+        let mut world = World::new();
+        world.wish = Wish::Wifi;
+        world.answer = Err(Trouble::Silent);
+        world.plug("a");
+        world.ipads[0].known = false;
+        world.run(trusted_after);
+        assert_eq!(world.held, comes, "{trusted_after} s");
+        world.answer = Ok(());
+        world.run(8);
+        assert_eq!(world.ours("a"), comes, "{trusted_after} s");
+        assert_eq!(world.say(), Say::Nothing);
+    }
+}
+
 /// "Unplug the cable" is only there while that helps.
 #[test]
 fn the_replug_is_asked_for_only_while_the_ipad_is_in() {
@@ -1171,6 +1268,34 @@ fn the_replug_is_asked_for_only_while_the_ipad_is_in() {
     world.ipads[1].port = true;
     world.service = Some(HashSet::new());
     world.until(20, |world| world.ours("a") && world.ours("b"));
+}
+
+/// Our window says "connecting" only of an iPad that somebody takes.
+#[test]
+fn only_an_ipad_that_is_taken_is_said_to_connect() {
+    let trying = |world: &World| world.ways.trying();
+    let mut world = World::new();
+    world.plug("a");
+    world.ipads[0].known = false;
+    world.run(30);
+    assert!(!trying(&world), "nobody asked");
+    world.wish = Wish::Person;
+    world.step();
+    assert!(trying(&world));
+    world.until(6, |world| world.ours("a"));
+    assert!(!trying(&world), "it is there");
+
+    let mut world = World::new();
+    world.answer = Err(Trouble::Refused);
+    world.plug("a");
+    world.ipads[0].driver = false;
+    world.run(30);
+    assert!(trying(&world), "Windows still sets it up");
+    world.ipads[0].driver = true;
+    world.until(20, |world| world.say() == Say::Sorry);
+    assert!(!trying(&world));
+    world.order(Order::UseApple);
+    assert!(trying(&world));
 }
 
 /// An iPad that answers no call isn't there yet, though its interface opens.
@@ -1235,6 +1360,99 @@ fn only_somebody_s_hand_plugs_an_ipad_in() {
     world.plug("a");
     world.step();
     assert_ne!(world.ways.here()["a"], first);
+}
+
+/// The PC sleeps, and right after it wakes its iPads are gone for a moment.
+#[test]
+fn an_ipad_that_is_back_after_the_pc_slept_was_not_plugged_in() {
+    for (late, socket, stays) in [
+        (0, "left", true),
+        (5, "left", true),
+        (12, "left", false),
+        (0, "right", false),
+    ] {
+        let mut world = World::new();
+        world.plug("a");
+        world.until(6, |world| world.ours("a"));
+        world.run(20);
+        let before = world.ways.here()["a"];
+        world.now += Duration::from_secs(8 * 3600);
+        world.run(late);
+        world.unplug("a");
+        for _ in 0..8 {
+            world.step();
+            assert_eq!(world.ways.here().contains_key("a"), late < 10);
+        }
+        world.plug("a");
+        world.ipads[0].socket = socket;
+        world.until(6, |world| world.ours("a"));
+        let after = world.ways.here()["a"];
+        assert_eq!(after == before, stays, "{late} s, {socket}");
+        // From then on it is a hand again.
+        world.run(10);
+        world.unplug("a");
+        world.run(1);
+        world.plug("a");
+        world.step();
+        assert_ne!(world.ways.here()["a"], after);
+    }
+}
+
+/// Whatever happened before: with a healthy iPad and nobody else at it, out
+/// and in again is all it takes.
+#[test]
+fn after_a_thousand_random_worlds_a_replug_heals_everything() {
+    let mut x = 0x9545_f491_4f6c_dd1d_u64;
+    let mut any = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    for round in 0..1000 {
+        let mut world = World::new();
+        world.service_works = any(2) == 0;
+        world.wish = Wish::Person;
+        for _ in 0..40 {
+            match any(12) {
+                0 | 1 if world.ipads.is_empty() => world.plug("a"),
+                2 => world.unplug("a"),
+                3 => world.service = Some(HashSet::new()),
+                4 => world.service = None,
+                5 => {
+                    use Trouble::*;
+                    let answers = [Ok(()), Err(Silent), Err(Refused), Err(Stuck)];
+                    world.answer = answers[any(4) as usize];
+                }
+                6 => {
+                    use Order::*;
+                    world.order([LetGo, UseApple, TryAgain, UseWifi][any(4) as usize]);
+                }
+                7 => world.end("a"),
+                8 => world.now += Duration::from_secs(any(40)),
+                9 => world.wish = [Wish::Nobody, Wish::Wifi, Wish::Person][any(3) as usize],
+                _ => {}
+            }
+            world.run(any(12));
+        }
+        (world.answer, world.wish) = (Ok(()), Wish::Person);
+        (world.service, world.comes) = (None, None);
+        if world.ipads.is_empty() {
+            world.plug("a");
+        }
+        world.run(1);
+        world.unplug("a");
+        world.run([2, 12][any(2) as usize]);
+        world.plug("a");
+        world.run(40);
+        let listed = world.service.iter().flatten().any(|key| key == "a");
+        assert!(
+            world.ours("a") || listed,
+            "round {round}: {:?} {:?}",
+            world.say(),
+            world.acts
+        );
+    }
 }
 
 /// Everything at random: an iPad never has two owners, and in peace nothing
@@ -1313,6 +1531,56 @@ fn turned_off_for_everyone_only_apple_devices_is_used() {
     assert_eq!(world.done(), ["start service"]);
 }
 
+/// The word comes while the app runs: a picture goes on, and nobody new is
+/// taken.
+#[test]
+fn turned_off_in_the_middle_only_what_runs_goes_on() {
+    let mut world = World::new();
+    world.plug("a");
+    world.until(6, |world| world.ours("a"));
+    world.ways.turn_off();
+    world.plug("b");
+    world.run(60);
+    assert!(world.ours("a") && !world.ours("b") && world.held);
+    assert_eq!(world.say(), Say::Sorry, "about the other one");
+    assert_eq!(world.ways.told().trouble, Some(Trouble::Off));
+    world.unplug("b");
+    world.run(1);
+    assert_eq!(world.say(), Say::Nothing);
+    world.end("a");
+    world.run(60);
+    assert!(!world.ours("a") && !world.held);
+    assert_eq!(world.say(), Say::Sorry);
+    world.order(Order::UseApple);
+    world.until(30, |world| world.ways.told().way == Way::Apple);
+}
+
+/// It came while the iPad was only just being opened.
+#[test]
+fn turned_off_a_connection_that_opens_is_let_go() {
+    let mut ways = Ways::new(true);
+    let ipad = Plugged {
+        key: "a".into(),
+        driver: true,
+        port: Some("a".into()),
+        ..Plugged::default()
+    };
+    let look = |ways: &mut Ways, ms| {
+        let now = Duration::from_millis(ms);
+        ways.look(
+            now,
+            Service::Away,
+            Wish::Person,
+            std::slice::from_ref(&ipad),
+        )
+    };
+    let acts = look(&mut ways, 1_000);
+    assert!(acts.iter().any(|act| matches!(act, Act::Open { .. })));
+    ways.turn_off();
+    look(&mut ways, 1_250);
+    assert!(!ways.opened("a", Ok(())));
+}
+
 // ── The thread that does it ─────────────────────────────────────────────────
 
 /// A PC whose iPads are stand-ins and appear as soon as the event is held.
@@ -1323,6 +1591,8 @@ struct FakePc(Arc<Mutex<FakeState>>);
 struct FakeState {
     ipads: BTreeSet<&'static str>,
     held: bool,
+    /// Windows refuses the event.
+    no_event: bool,
     manners: Manners,
     pipes: Vec<Arc<StandIn>>,
     log: Vec<&'static str>,
@@ -1351,7 +1621,11 @@ impl Pc for FakePc {
             .collect()
     }
     fn hold(&mut self) -> io::Result<()> {
-        self.0.lock().held = true;
+        let mut state = self.0.lock();
+        if state.no_event {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        state.held = true;
         Ok(())
     }
     fn let_go(&mut self) {
@@ -1555,7 +1829,7 @@ fn a_driver_that_never_opens_is_asked_once_and_leads_to_the_window() {
     for _ in 0..64 {
         steps.step(1);
     }
-    assert_eq!(steps.say(), Say::Sorry);
+    assert_eq!(steps.say(), Say::Unplug);
     assert_eq!(steps.runner.ways.told().trouble, Some(Trouble::Stuck));
     // Also when Apple Devices got its turn meanwhile and didn't come up.
     steps.runner.cable.state.lock().orders.push(Order::UseApple);
@@ -1624,7 +1898,7 @@ fn a_driver_that_never_closes_holds_up_nobody() {
         ["a"],
         "the old one is still there"
     );
-    assert_eq!(steps.say(), Say::Sorry);
+    assert_eq!(steps.say(), Say::Unplug);
     assert_eq!(steps.runner.ways.told().trouble, Some(Trouble::Stuck));
 
     // The buttons work, and so does another iPad.
@@ -1646,6 +1920,142 @@ fn a_driver_that_never_closes_holds_up_nobody() {
     assert_eq!(steps.own().len(), 2);
 }
 
+/// The log and the diagnostics name what happened. A closing that takes a
+/// moment is no driver that hangs, and costs no more than that moment.
+#[test]
+fn a_connection_that_ended_is_called_that_and_back_at_once() {
+    let mut steps = Steps::new(FakeState {
+        ipads: BTreeSet::from(["a"]),
+        closing_hangs: Some("a"),
+        ..FakeState::default()
+    });
+    for _ in 0..8 {
+        steps.step(0);
+    }
+    steps.pc.0.lock().pipes[0].close();
+    let own = steps.runner.cable.state.lock();
+    let mux = Arc::clone(&own.own.values().next().unwrap().mux);
+    drop(own);
+    while mux.dead().is_none() {
+        std::thread::yield_now();
+    }
+    // The next look may come a second later.
+    steps.now += Duration::from_millis(750);
+    steps.pc.0.lock().closing_hangs = None;
+    steps.step(1);
+    let (number, _) = steps.runner.closing["a"];
+    for _ in 0..3 {
+        steps.step(1);
+    }
+    assert_eq!(steps.own().len(), 0, "the old one is still being closed");
+    let closed = News::Closed("a".into(), number);
+    steps.runner.news.0.send(closed).unwrap();
+    for _ in 0..3 {
+        steps.step(0);
+    }
+    assert_eq!(steps.own(), ["a"]);
+    assert_eq!(steps.runner.ways.told().trouble, Some(Trouble::Ended));
+}
+
+/// It is only back once its app can be called.
+#[test]
+fn the_window_goes_once_the_ipad_answers_a_call() {
+    let mut steps = Steps::new(FakeState {
+        ipads: BTreeSet::from(["a"]),
+        refuses: Some(5),
+        ..FakeState::default()
+    });
+    for _ in 0..80 {
+        steps.step(0);
+    }
+    assert_eq!(steps.say(), Say::Sorry);
+    steps.pc.0.lock().refuses = None;
+    for _ in 0..40 {
+        steps.step(0);
+    }
+    assert_eq!((steps.own().len(), steps.say()), (1, Say::Sorry));
+    let cable = Arc::clone(&steps.runner.cable);
+    let number = *cable.own().keys().next().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _stream = runtime.block_on(cable.connect(number)).unwrap();
+    steps.step(0);
+    assert_eq!(steps.say(), Say::Nothing);
+}
+
+/// Windows didn't give us the event: maybe it does a moment later.
+#[test]
+fn the_event_is_asked_for_again() {
+    let mut steps = Steps::new(FakeState {
+        ipads: BTreeSet::from(["a"]),
+        no_event: true,
+        ..FakeState::default()
+    });
+    for _ in 0..80 {
+        steps.step(0);
+    }
+    assert_eq!(steps.say(), Say::Sorry);
+    assert_eq!(steps.runner.ways.told().trouble, Some(Trouble::Event));
+    steps.pc.0.lock().no_event = false;
+    for _ in 0..12 {
+        steps.step(0);
+    }
+    assert_eq!(steps.own(), ["a"]);
+}
+
+/// The word from afar reaches the thread, and what others ask of the cable.
+#[test]
+fn the_switch_from_afar_works_while_the_app_runs() {
+    let mut steps = Steps::new(FakeState {
+        ipads: BTreeSet::from(["a"]),
+        ..FakeState::default()
+    });
+    for _ in 0..4 {
+        steps.step(0);
+    }
+    steps.runner.cable.is_this_thread_s();
+    let fetched = |value: bool| {
+        let config = serde_json::json!({ "schema": 1, "cable_uses_apple_devices": value });
+        let manifest = serde_json::json!({ "schema": 1, "windows": { "config": config } });
+        crate::remote_config::fetched(&serde_json::to_vec(&manifest).unwrap(), None);
+    };
+    fetched(false);
+    assert!(without_apple_devices());
+    for _ in 0..2 {
+        // Back on only with the next start.
+        fetched(true);
+        fetched(false);
+        assert!(!without_apple_devices() && !steps.runner.cable.is_on());
+    }
+    steps.pc.0.lock().ipads.insert("b");
+    for _ in 0..80 {
+        steps.step(0);
+    }
+    assert_eq!(steps.own(), ["a"]);
+}
+
+/// Apple's tunnels to it are still open, says who looks after them.
+#[test]
+fn an_ipad_apple_still_has_tunnels_to_is_not_opened() {
+    let mut steps = Steps::new(FakeState {
+        ipads: BTreeSet::from(["a"]),
+        ..FakeState::default()
+    });
+    let cable = Arc::clone(&steps.runner.cable);
+    cable.tunnels(HashSet::from(["a".into()]));
+    for _ in 0..12 {
+        steps.step(0);
+    }
+    assert!(steps.pc.0.lock().opened.is_empty());
+    cable.tunnels(HashSet::new());
+    for _ in 0..4 {
+        steps.step(0);
+    }
+    assert_eq!(steps.own(), ["a"]);
+}
+
 /// The answer to a try from before the cable was pulled out isn't one to the
 /// try after it.
 #[test]
@@ -1658,7 +2068,7 @@ fn an_answer_that_comes_after_the_replug_is_let_go() {
     for _ in 0..4 {
         steps.step(1);
     }
-    let late = *steps.runner.opening.values().next().unwrap();
+    let (late, _) = *steps.runner.opening.values().next().unwrap();
     let old = Arc::new(StandIn::new(Manners::default()));
     let mux = Mux::start(old.clone(), PATIENCE).unwrap();
     steps.pc.0.lock().ipads.clear();
@@ -1853,6 +2263,50 @@ pub(crate) fn cable_with_an_ipad() -> (Arc<Cable>, impl Fn()) {
         let pipe = pc.0.lock().pipes.last().cloned();
         pipe.unwrap().close();
     })
+}
+
+/// A PC with one iPad for the tests of others, in a time of its own that only
+/// they move.
+pub(crate) struct Bench(Steps);
+
+impl Bench {
+    /// Our own way takes its iPad, whose cable is kept by `key`.
+    pub(crate) fn new(key: &'static str) -> Self {
+        let ipads = BTreeSet::from([key]);
+        Self(Steps::new(FakeState {
+            ipads,
+            ..FakeState::default()
+        }))
+    }
+
+    /// It is the cable of this thread's PC, too.
+    pub(crate) fn cable(&self) -> &'static Arc<Cable> {
+        self.0.runner.cable.is_this_thread_s();
+        Box::leak(Box::new(Arc::clone(&self.0.runner.cable)))
+    }
+
+    pub(crate) fn knows(&self, key: &str) -> bool {
+        self.0.runner.known.has(key)
+    }
+
+    pub(crate) fn has_tunnels_through_apple(&self) -> bool {
+        !self.0.runner.cable.state.lock().tunnels.is_empty()
+    }
+
+    pub(crate) fn passes(&mut self, seconds: u64) {
+        for _ in 0..seconds * 4 {
+            self.0.step(0);
+        }
+    }
+
+    pub(crate) fn sleeps(&mut self) {
+        self.0.now += Duration::from_secs(3600);
+    }
+
+    /// Windows shows the iPad, or not.
+    pub(crate) fn shows(&mut self, ipad: Option<&'static str>) {
+        self.0.pc.0.lock().ipads = ipad.into_iter().collect();
+    }
 }
 
 #[test]

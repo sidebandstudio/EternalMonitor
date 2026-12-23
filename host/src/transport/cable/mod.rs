@@ -28,7 +28,7 @@ mod windows;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -69,6 +69,8 @@ pub struct View {
     pub progress: Progress,
     /// Apple Devices is on this PC.
     pub apple_devices: bool,
+    /// An iPad on a cable is being connected.
+    pub trying: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -108,7 +110,7 @@ pub struct Install(Arc<InstallState>);
 
 struct InstallState {
     progress: Mutex<Progress>,
-    stop: std::sync::atomic::AtomicBool,
+    stop: AtomicBool,
     done: mpsc::Sender<News>,
 }
 
@@ -151,7 +153,7 @@ pub struct Cable {
     /// An iPad came or went our way.
     changed: Notify,
     /// Our way isn't turned off for everyone.
-    on: bool,
+    on: AtomicBool,
 }
 
 #[derive(Default)]
@@ -176,6 +178,23 @@ struct Own {
 }
 
 static CABLE: OnceLock<Arc<Cable>> = OnceLock::new();
+/// Our own way was turned off for everyone since the app started.
+static TURNED_OFF: AtomicBool = AtomicBool::new(false);
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Tests: the cable of the thread that runs one.
+    static FOR_TEST: std::cell::RefCell<Option<Arc<Cable>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The cable of this PC, if it is looked after yet.
+fn this() -> Option<Arc<Cable>> {
+    #[cfg(debug_assertions)]
+    if let Some(cable) = FOR_TEST.with_borrow(Clone::clone) {
+        return Some(cable);
+    }
+    CABLE.get().cloned()
+}
 
 /// Our own way, on a PC that has one. Its thread starts with the first call.
 pub fn start() -> Option<&'static Arc<Cable>> {
@@ -188,7 +207,11 @@ pub fn start() -> Option<&'static Arc<Cable>> {
             let known = Known::load(crate::settings::app_data_dir().map(file));
             Cable::start(windows::ThisPc::default(), own, known, show)
         };
-        Some(CABLE.get_or_init(start))
+        let cable = CABLE.get_or_init(start);
+        if TURNED_OFF.load(Ordering::SeqCst) {
+            cable.turn_off();
+        }
+        Some(cable)
     }
     #[cfg(not(windows))]
     None
@@ -196,13 +219,23 @@ pub fn start() -> Option<&'static Arc<Cable>> {
 
 /// Whether this PC can reach an iPad on the cable without Apple Devices.
 pub fn without_apple_devices() -> bool {
-    CABLE.get().is_some_and(|cable| cable.on)
+    this().is_some_and(|cable| cable.is_on())
+}
+
+/// Our own way is turned off for everyone, while the app runs: from now on no
+/// iPad goes it. One that does stays until its cable ends. It is back with
+/// the next start of the app, if it is on again then.
+pub fn turn_off() {
+    TURNED_OFF.store(true, Ordering::SeqCst);
+    if let Some(cable) = this() {
+        cable.turn_off();
+    }
 }
 
 /// The user's answer in the window.
 pub fn order(order: Order) {
     info!(?order, "Asked about the cable");
-    if let Some(cable) = CABLE.get() {
+    if let Some(cable) = this() {
         cable.state.lock().orders.push(order);
         cable.wake();
     }
@@ -210,7 +243,7 @@ pub fn order(order: Order) {
 
 /// Who wants the cable now. To be told whenever that may have changed.
 pub fn wish(wish: Wish) {
-    if let Some(cable) = CABLE.get() {
+    if let Some(cable) = this() {
         cable.wish(wish);
     }
 }
@@ -218,14 +251,14 @@ pub fn wish(wish: Wish) {
 /// Our app has answered on the iPad whose cable is kept by `key`: from now on
 /// it goes our own way without being asked.
 pub fn answered(key: &str) {
-    if let Some(cable) = CABLE.get() {
+    if let Some(cable) = this() {
         cable.answered(key);
     }
 }
 
 /// No iPad is known any more. One that is here stays until it is unplugged.
 pub fn forget() {
-    if let Some(cable) = CABLE.get() {
+    if let Some(cable) = this() {
         let mut state = cable.state.lock();
         state.forget = true;
         state.answered.clear();
@@ -240,13 +273,42 @@ pub fn key(serial: &str) -> String {
     serial.replace('-', "").to_ascii_lowercase()
 }
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+impl Cable {
+    /// Tests: a cable nobody looks after, which this thread takes for the
+    /// one of the PC.
+    pub fn for_test() -> Arc<Self> {
+        let cable = Arc::new(Self::new(true));
+        cable.is_this_thread_s();
+        cable
+    }
+
+    fn is_this_thread_s(self: &Arc<Self>) {
+        FOR_TEST.set(Some(Arc::clone(self)));
+    }
+
+    /// Tests: who wants the cable, and whether all iPads are to be forgotten.
+    pub fn heard(&self) -> (Wish, bool) {
+        let state = self.state.lock();
+        (state.wish, state.forget)
+    }
+}
+
 impl Cable {
     fn new(on: bool) -> Self {
         Self {
             state: Mutex::default(),
             wake: Condvar::new(),
             changed: Notify::new(),
-            on,
+            on: on.into(),
+        }
+    }
+
+    fn turn_off(&self) {
+        if self.on.swap(false, Ordering::SeqCst) {
+            info!("Our own way over the cable was turned off");
+            self.wake();
         }
     }
 
@@ -288,7 +350,7 @@ impl Cable {
     /// Our own way isn't turned off, so an iPad goes it once Apple's service
     /// has been gone for [`way::SERVICE_GONE`].
     pub fn is_on(&self) -> bool {
-        self.on
+        self.on.load(Ordering::SeqCst)
     }
 
     /// The iPads with tunnels through Apple's service, after its last answer.
@@ -365,11 +427,15 @@ struct Runner<P> {
     tries: u64,
     /// A driver that doesn't answer keeps its thread, and no second one
     /// starts for the same iPad while its cable is in. By the number of the
-    /// try.
-    opening: HashMap<String, u64>,
+    /// try, with the time it began.
+    opening: HashMap<String, (u64, Duration)>,
     /// The same for the closing: until it is done the old connection may take
     /// the answers of the next.
-    closing: HashMap<String, u64>,
+    closing: HashMap<String, (u64, Duration)>,
+    /// Of the look that runs.
+    now: Duration,
+    /// The event can't be held, and the log says so.
+    cant_hold: bool,
     known: Known,
     /// Apple's service has come up, or isn't waited for any more.
     settled: bool,
@@ -381,7 +447,7 @@ struct Runner<P> {
 impl<P: Pc> Runner<P> {
     fn new(cable: Arc<Cable>, pc: P, known: Known, show: impl Fn(View) + Send + 'static) -> Self {
         Self {
-            ways: Ways::new(cable.on),
+            ways: Ways::new(cable.is_on()),
             cable,
             pc,
             since: Instant::now(),
@@ -389,6 +455,8 @@ impl<P: Pc> Runner<P> {
             tries: 0,
             opening: HashMap::new(),
             closing: HashMap::new(),
+            now: Duration::ZERO,
+            cant_hold: false,
             known,
             settled: false,
             install: None,
@@ -410,6 +478,10 @@ impl<P: Pc> Runner<P> {
     }
 
     fn look(&mut self, now: Duration) {
+        self.now = now;
+        if !self.cable.is_on() {
+            self.ways.turn_off();
+        }
         let mut plugged = self.pc.plugged();
         let (service, wish, orders) = self.hear(&mut plugged);
         // Whatever hangs for one that was pulled out belongs to that time.
@@ -426,7 +498,7 @@ impl<P: Pc> Runner<P> {
             match news {
                 News::Opened(key, number, result) => self.opened(key, number, result),
                 News::Closed(key, number) => {
-                    if self.closing.get(&key) == Some(&number) {
+                    if self.closing.get(&key).is_some_and(|(of, _)| *of == number) {
                         self.closing.remove(&key);
                     }
                 }
@@ -504,14 +576,14 @@ impl<P: Pc> Runner<P> {
         for own in ended {
             let why = own.mux.dead().unwrap_or_default();
             info!(%why, "The cable ended");
-            self.ways.ended(&own.key);
+            self.ways.ended(&own.key, self.now);
             self.close(own.key, own.mux);
             self.cable.changed.notify_one();
         }
     }
 
     fn opened(&mut self, key: String, number: u64, result: io::Result<Mux>) {
-        if self.opening.get(&key) != Some(&number) {
+        if (self.opening.get(&key)).is_none_or(|(of, _)| *of != number) {
             // Its iPad was pulled out meanwhile.
             if let Ok(mux) = result {
                 self.close(String::new(), Arc::new(mux));
@@ -550,7 +622,7 @@ impl<P: Pc> Runner<P> {
     fn close(&mut self, key: String, mux: Arc<Mux>) {
         self.tries += 1;
         let number = self.tries;
-        self.closing.insert(key.clone(), number);
+        self.closing.insert(key.clone(), (number, self.now));
         let (news, cable) = (self.news.0.clone(), Arc::clone(&self.cable));
         let about = key.clone();
         let started = std::thread::Builder::new()
@@ -569,9 +641,15 @@ impl<P: Pc> Runner<P> {
     fn act(&mut self, act: Act) {
         match act {
             Act::Hold => match self.pc.hold() {
-                Ok(()) => info!("Holding the event that brings up the iPad's second interface"),
+                Ok(()) => {
+                    info!("Holding the event that brings up the iPad's second interface");
+                    self.cant_hold = false;
+                }
                 Err(error) => {
-                    warn!(%error, "Can't hold the event for the iPad's second interface");
+                    // Tried again and again, and said once.
+                    if !std::mem::replace(&mut self.cant_hold, true) {
+                        warn!(%error, "Can't hold the event for the iPad's second interface");
+                    }
                     self.ways.cant_hold();
                 }
             },
@@ -616,14 +694,19 @@ impl<P: Pc> Runner<P> {
     }
 
     fn open(&mut self, key: String, path: String) {
-        if self.opening.contains_key(&key) || self.closing.contains_key(&key) {
-            // The last try hasn't come back, or its end.
-            self.ways.opened(&key, Err(Trouble::Stuck));
+        // The last try hasn't come back, or its end.
+        let runs = [&self.opening, &self.closing].map(|which| which.get(&key));
+        if let Some((_, since)) = runs.into_iter().flatten().min_by_key(|(_, since)| *since) {
+            if self.now.saturating_sub(*since) < way::HANGS {
+                self.ways.not_yet(&key);
+            } else {
+                self.ways.opened(&key, Err(Trouble::Stuck));
+            }
             return;
         }
         self.tries += 1;
         let number = self.tries;
-        self.opening.insert(key.clone(), number);
+        self.opening.insert(key.clone(), (number, self.now));
         let open = self.pc.open();
         let (news, cable) = (self.news.0.clone(), Arc::clone(&self.cable));
         let about = key.clone();
@@ -651,6 +734,7 @@ impl<P: Pc> Runner<P> {
             progress: progress.unwrap_or_default(),
             // Only asked for when it is said.
             apple_devices: say != Say::Nothing && self.pc.apple_devices(),
+            trying: self.ways.trying(),
         };
         if view.told != self.last.told {
             info!(
