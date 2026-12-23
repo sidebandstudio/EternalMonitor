@@ -12,6 +12,8 @@
 //! only while someone does. Each device has a talk of its own ([`talks`]).
 
 pub mod book;
+#[cfg(windows)]
+mod explorer;
 mod keys;
 pub(crate) mod messages;
 mod music;

@@ -1,12 +1,7 @@
-use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, Mutex};
-use windows::core::{w, Interface, Result, HSTRING, PWSTR};
+use windows::core::{w, Interface, HSTRING, PWSTR};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
@@ -25,39 +20,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use crate::deck::open::{Program, Shell, Target};
+use crate::deck::explorer::{Found, System};
+use crate::deck::open::Target;
 use crate::deck::png;
-use crate::deck::source::Picture;
 
 /// The side of an icon, for a phone's three pixels a point.
 const ICON: i32 = 128;
-/// A program installed meanwhile shows up in a list opened this much later.
-const FRESH: Duration = Duration::from_secs(60);
-/// The first page waits this long for the names of the programs.
-const NAMES: Duration = Duration::from_secs(5);
-/// How long a press waits to hear whether Windows opened something. The next
-/// one waits for it.
-const OPENS: Duration = Duration::from_secs(1);
 /// What an entry of the Start menu ends in that is only something to read.
 const PAPERS: [&str; 6] = [".url", ".htm", ".html", ".chm", ".txt", ".pdf"];
 
-#[derive(Default)]
-struct List {
-    programs: Arc<Vec<Program>>,
-    browser: Option<String>,
-    named: bool,
-    searching: bool,
-    looked: Option<Instant>,
-}
-
-/// The programs of the Start menu, listed on a thread of their own: their
-/// icons take a few seconds.
-pub(super) struct Explorer {
-    list: Arc<(Mutex<List>, Condvar)>,
-    /// What Windows is still busy opening. Pressed again, it isn't opened a
-    /// second time.
-    opening: Arc<Mutex<HashSet<HSTRING>>>,
-}
+/// The programs of the Start menu.
+pub(super) struct Windows;
 
 /// `path` as nothing but a folder: without the end, Windows would rather
 /// open a `Tools.bat` beside `Tools`.
@@ -65,85 +38,9 @@ pub(super) fn as_folder(path: &Path) -> OsString {
     path.join("").into_os_string()
 }
 
-impl Explorer {
-    pub fn new() -> Self {
-        let explorer = Self {
-            list: Arc::default(),
-            opening: Arc::default(),
-        };
-        explorer.search();
-        explorer
-    }
-
-    /// Lists the programs again, unless that was a moment ago.
-    fn search(&self) {
-        let mut list = self.list.0.lock();
-        let recent = list.looked.is_some_and(|at| at.elapsed() < FRESH);
-        if list.searching || recent {
-            return;
-        }
-        list.searching = true;
-        drop(list);
-        let into = Arc::clone(&self.list);
-        std::thread::spawn(move || {
-            if let Err(error) = in_apartment(|| look(&into)) {
-                tracing::warn!(%error, "Could not list the programs");
-            }
-            let mut list = into.0.lock();
-            list.named = true;
-            list.searching = false;
-            list.looked = Some(Instant::now());
-            into.1.notify_all();
-        });
-    }
-}
-
-/// The shell wants an apartment with one thread.
-fn in_apartment<T>(work: impl FnOnce() -> T) -> T {
-    unsafe {
-        let entered = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let result = work();
-        if entered.is_ok() {
-            CoUninitialize();
-        }
-        result
-    }
-}
-
-fn look(into: &(Mutex<List>, Condvar)) -> Result<()> {
-    let found = items()?;
-    let before = Arc::clone(&into.0.lock().programs);
-    let mut programs: Vec<_> = found
-        .iter()
-        .map(|(app, name, _)| Program {
-            app: app.clone(),
-            name: name.clone(),
-            icon: before
-                .iter()
-                .find(|program| program.app == *app)
-                .and_then(|program| program.icon.clone()),
-        })
-        .collect();
-    let browser = opens_web_pages();
-    {
-        let mut list = into.0.lock();
-        list.programs = Arc::new(programs.clone());
-        list.browser = browser;
-        list.named = true;
-        into.1.notify_all();
-    }
-    for (program, (.., item)) in programs.iter_mut().zip(&found) {
-        if program.icon.is_none() {
-            program.icon = icon(item).map(Picture::new);
-        }
-    }
-    into.0.lock().programs = Arc::new(programs);
-    Ok(())
-}
-
-/// The programs by name: their id, their name and the shell's own item.
-fn items() -> Result<Vec<(String, String, IShellItem)>> {
-    let mut found: Vec<(String, String, IShellItem)> = Vec::new();
+/// The programs with the shell's own item for each.
+fn items() -> windows::core::Result<Vec<Found<IShellItem>>> {
+    let mut found = Vec::new();
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
         let items: IEnumShellItems = folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)?;
@@ -163,11 +60,10 @@ fn items() -> Result<Vec<(String, String, IShellItem)>> {
                 || PAPERS.iter().any(|end| file.ends_with(end))
                 || name.to_lowercase().contains("uninstall");
             if !noise {
-                found.push((app, name, item));
+                found.push(Found { app, name, item });
             }
         }
     }
-    found.sort_by_cached_key(|(_, name, _)| name.to_lowercase());
     Ok(found)
 }
 
@@ -267,24 +163,34 @@ unsafe fn pixels(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     Some((width as u32, height as u32, pixels))
 }
 
-impl Shell for Explorer {
-    fn programs(&mut self) -> (Arc<Vec<Program>>, bool) {
-        let list = self.list.0.lock();
-        (Arc::clone(&list.programs), list.searching)
+impl System for Windows {
+    type Item = IShellItem;
+
+    /// The shell wants an apartment with one thread.
+    fn within<T>(work: impl FnOnce() -> T) -> T {
+        unsafe {
+            let entered = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let result = work();
+            if entered.is_ok() {
+                CoUninitialize();
+            }
+            result
+        }
     }
 
-    fn look_again(&mut self) {
-        self.search();
+    fn programs() -> Result<Vec<Found<IShellItem>>, String> {
+        items().map_err(|error| error.to_string())
     }
 
-    fn browser(&mut self) -> Option<String> {
-        let mut list = self.list.0.lock();
-        let until = Instant::now() + NAMES;
-        while !list.named && !self.list.1.wait_until(&mut list, until).timed_out() {}
-        list.browser.clone()
+    fn browser() -> Option<String> {
+        opens_web_pages()
     }
 
-    fn place(&self, place: &str) -> Option<PathBuf> {
+    fn icon(item: &IShellItem) -> Option<Vec<u8>> {
+        icon(item)
+    }
+
+    fn place(place: &str) -> Option<PathBuf> {
         let folder = match place {
             "downloads" => FOLDERID_Downloads,
             "documents" => FOLDERID_Documents,
@@ -298,29 +204,18 @@ impl Shell for Explorer {
         Some(PathBuf::from(unsafe { taken(path) }))
     }
 
-    fn open(&mut self, target: Target<'_>) -> bool {
-        let file = match target {
-            Target::Program(app) => HSTRING::from(format!("shell:AppsFolder\\{app}")),
-            Target::Folder(path) => HSTRING::from(as_folder(&path).as_os_str()),
-            Target::Web(address) => HSTRING::from(address),
-        };
-        if !self.opening.lock().insert(file.clone()) {
-            return true;
-        }
-        // Its own thread: a slow program must not hold up the next press.
-        let (tell, told) = mpsc::channel();
-        let opening = Arc::clone(&self.opening);
-        std::thread::spawn(move || {
-            let code = in_apartment(|| unsafe {
-                ShellExecuteW(None, w!("open"), &file, None, None, SW_SHOWNORMAL).0 as isize
-            });
-            if code <= 32 {
-                tracing::warn!(code, "Windows did not open what a button asked for");
-            }
-            opening.lock().remove(&file);
-            let _ = tell.send(code > 32);
-        });
-        // No answer yet is no failure.
-        told.recv_timeout(OPENS).unwrap_or(true)
+    fn file(target: Target<'_>) -> Option<OsString> {
+        Some(match target {
+            Target::Program(app) => format!("shell:AppsFolder\\{app}").into(),
+            Target::Folder(path) => as_folder(&path),
+            Target::Web(address) => address.into(),
+        })
+    }
+
+    fn open(file: &OsStr) -> bool {
+        let file = HSTRING::from(file);
+        let code =
+            unsafe { ShellExecuteW(None, w!("open"), &file, None, None, SW_SHOWNORMAL).0 as isize };
+        code > 32
     }
 }
