@@ -636,6 +636,7 @@ pub async fn start_sender(
             ));
             state.pointer.repeat_due(budget)
         };
+        let deck_due = shared.deck.due();
         beat.mark(Phase::Waiting);
         tokio::select! {
             // Service timers and queued control before another paced frame.
@@ -668,6 +669,12 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            }
+            // A press has to be quick, and its answer as well.
+            _ = shared.deck.changed() => {}
+            _ = tokio::time::sleep_until(deck_due.unwrap_or_else(Instant::now).into()), if deck_due.is_some() => {
+                beat.mark(Phase::Tick);
+                send_talk(&links, &shared).await;
             }
             // The iPad's wish was carried out, or something changed on the PC.
             _ = shared.screen_controls.changed() => {
@@ -765,6 +772,9 @@ pub async fn start_sender(
                     video_open = false;
                     continue;
                 };
+                if shared.session.lock().only_deck() {
+                    continue;
+                }
                 let Some(session_id) = shared.session.lock().session_id() else { continue; };
                 let target_addr = *shared.target_addr.lock();
                 if target_addr.link == LinkId::Udp && target_addr.addr.is_none_or(|a| a.ip().is_unspecified() || a.port() == 0) {
@@ -1360,6 +1370,14 @@ async fn act(
         shared.screen_controls.ask(asker, &ask);
         send_screen_state(links, shared).await;
     }
+    if let Some((session, talk)) = actions.talk.take() {
+        shared.deck.hear(session, talk, now(), |at_us| {
+            shared.session.lock().lateness(at_us, now())
+        });
+    }
+    if actions.client_lost {
+        shared.deck.hang_up();
+    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
         return;
@@ -1453,6 +1471,22 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
     let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Sends the device what it should hear about its buttons.
+async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
+    let session = shared.session.lock().deck_session();
+    let Some(session) = session else {
+        shared.deck.hang_up();
+        return;
+    };
+    while let Some(talk) = shared.deck.next(session, now()) {
+        let message = ControlMessage::Talk(talk);
+        let datagram = shared.session.lock().encode_for_client(&message);
+        if let Some((peer, datagram)) = datagram {
+            let _ = links.send_to(&datagram, peer).await;
+        }
     }
 }
 

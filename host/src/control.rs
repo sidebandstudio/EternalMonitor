@@ -140,6 +140,8 @@ pub struct SharedControl {
     pub power: Arc<crate::power::Signal>,
     /// What the iPad asks of the screen, and what it hears back.
     pub screen_controls: Arc<crate::screen_controls::ScreenControls>,
+    /// The buttons a device can show (`crate::deck`).
+    pub deck: Arc<crate::deck::Deck>,
     /// The USB cables that are in, and whether the PC dials the iPads there.
     pub cables: Arc<crate::transport::usb::Cables>,
     /// The links of browsers viewing this PC (`transport::browser`).
@@ -290,6 +292,7 @@ impl SharedControl {
             transport_beat: Default::default(),
             power: Default::default(),
             screen_controls: Default::default(),
+            deck: Default::default(),
             cables: Default::default(),
             #[cfg(feature = "browser-viewer")]
             browsers: Default::default(),
@@ -353,9 +356,10 @@ impl SharedControl {
     /// persisted `target_ip`, a stale value from a previous client) must never
     /// read as "someone is connected" — that would keep the capture loop at
     /// full rate with nobody watching and bring the virtual display up with no
-    /// viewer.
+    /// viewer. Nor does a device that shows nothing but its buttons.
     pub fn client_connected(&self) -> bool {
-        self.session.lock().is_active()
+        let session = self.session.lock();
+        session.is_active() && !session.only_deck()
     }
 
     /// A client is connected and heard from: one whose session is on hold
