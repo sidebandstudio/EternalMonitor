@@ -25,6 +25,8 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(6);
 pub struct Failure {
     pub kind: u8,
     pub value: Vec<u8>,
+    /// What the device has instead, as far as it said.
+    pub is: Option<Vec<u8>>,
     pub why: Why,
 }
 
@@ -80,10 +82,12 @@ impl DeviceSettings {
             if newer_wish(wish.number, said.handled) {
                 return true;
             }
-            if value_of(&said.settings, *kind) != Some(&wish.value) {
+            let is = value_of(&said.settings, *kind);
+            if is != Some(&wish.value) {
                 failures.push(Failure {
                     kind: *kind,
                     value: std::mem::take(&mut wish.value),
+                    is: is.cloned(),
                     why: Why::Kept,
                 });
             }
@@ -205,12 +209,14 @@ impl State {
 
     fn give_up(&mut self, over: impl Fn(&Waiting) -> bool) {
         let before = self.failures.len();
+        let said = self.heard.as_ref().map(|heard| &heard.settings[..]);
         self.waiting.retain(|kind, wish| {
             let over = over(wish);
             if over {
                 self.failures.push(Failure {
                     kind: *kind,
                     value: std::mem::take(&mut wish.value),
+                    is: said.and_then(|said| value_of(said, *kind)).cloned(),
                     why: Why::Left,
                 });
             }
@@ -317,6 +323,7 @@ mod tests {
         let failure = Failure {
             kind: DEVICE_TOUCH,
             value: vec![DEVICE_ON],
+            is: Some(vec![DEVICE_OFF]),
             why: Why::Kept,
         };
         assert_eq!(settings.take_failures(), [failure]);
@@ -330,7 +337,9 @@ mod tests {
         settings.choose(DEVICE_TOUCH, vec![DEVICE_ON]);
         assert_eq!(numbers(settings.ask(None)), []);
         assert_eq!(settings.shown(IPAD.session), None);
-        assert_eq!(settings.take_failures()[0].why, Why::Left);
+        let failure = &settings.take_failures()[0];
+        assert_eq!(failure.why, Why::Left);
+        assert_eq!(failure.is, Some(vec![DEVICE_OFF]));
 
         // Back again: nothing of before is asked for.
         let again = Asker {

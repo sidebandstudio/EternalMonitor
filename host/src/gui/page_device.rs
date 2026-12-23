@@ -105,7 +105,14 @@ impl AnalyzerApp {
     pub(super) fn follow_device(&mut self, client: &ClientSnapshot) {
         let shared = self.control.shared.clone();
         let mut went = false;
-        if let Some(failure) = shared.device_settings.take_failures().pop() {
+        let mut failures = shared.device_settings.take_failures();
+        // What was clicked isn't so.
+        for failure in &failures {
+            if let Some(is) = &failure.is {
+                self.note_setting(failure.kind, is);
+            }
+        }
+        if let Some(failure) = failures.pop() {
             went = failure.why == Why::Left;
             // Of several the last is the one that was just clicked.
             self.device.failure = (self.page == super::Page::Device).then_some(failure);
@@ -216,14 +223,17 @@ impl AnalyzerApp {
         self.device.failure = None;
         self.device.changed.remove(&kind);
         // This window's own change isn't news.
-        if let Some(known) = &mut self.last_ipad {
-            for setting in &mut known.settings {
-                if setting.kind == kind {
-                    setting.value.clone_from(&value);
-                }
-            }
-        }
+        self.note_setting(kind, &value);
         self.control.shared.device_settings.choose(kind, value);
+    }
+
+    fn note_setting(&mut self, kind: u8, value: &[u8]) {
+        let known = self.last_ipad.as_mut();
+        let setting = known.and_then(|known| known.settings.iter_mut().find(|s| s.kind == kind));
+        if let Some(setting) = setting {
+            setting.value = value.to_vec();
+            self.settings_dirty_at = Some(Instant::now());
+        }
     }
 
     pub(super) fn device_page(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
