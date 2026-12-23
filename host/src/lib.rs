@@ -12,6 +12,7 @@ pub mod browser;
 pub mod camera;
 pub mod capture;
 pub mod clock;
+pub mod computer_name;
 pub mod console;
 pub mod control;
 pub mod diagnostics;

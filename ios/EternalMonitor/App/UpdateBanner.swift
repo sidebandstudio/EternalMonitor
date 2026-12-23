@@ -70,11 +70,12 @@ struct UpdateBanner: View {
 /// EternalMonitor older than 0.3.4. Quiet, and only in the screen's flow.
 struct OldPCCard: View {
     let card: OldPCPrompt.Card
+    let pc: Computer
     let close: () -> Void
 
     var body: some View {
         let title = L("Your PC app is out of date")
-        let detail = L("Update EternalMonitor on \(card.pc) for faster, steadier streaming. Download it on the PC from eternalmonitor.dev.")
+        let detail = L("Update EternalMonitor on \(pc.fullInText) for faster, steadier streaming. Download it on the PC from eternalmonitor.dev.")
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 15, weight: .semibold))
