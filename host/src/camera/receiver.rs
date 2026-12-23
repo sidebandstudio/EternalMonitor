@@ -257,7 +257,6 @@ fn open_decoder() -> Result<decoder::Video, ffmpeg_next::Error> {
     context.set_threading(threading::Config {
         kind: threading::Type::Slice,
         count: 2,
-        ..Default::default()
     });
     context.decoder().video().inspect_err(|error| {
         warn!(%error, "The camera's decoder did not open");

@@ -79,7 +79,7 @@ fn place(
     let rows = to.len() / line;
     let across = width.min(line);
     // Even, so that both halves of a colour stay together.
-    let (from_x, to_x) = ((width - across) / 2 & !1, (line - across) / 2 & !1);
+    let (from_x, to_x) = (((width - across) / 2) & !1, ((line - across) / 2) & !1);
     let down = height.min(rows);
     let (from_y, to_y) = ((height - down) / 2, (rows - down) / 2);
     for (row, out) in to.chunks_exact_mut(line).enumerate() {
