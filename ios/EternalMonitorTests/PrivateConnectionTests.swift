@@ -361,7 +361,7 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.sendFromApp(hello()) }
         queue.sync { connection.receive(offer(withToken: false)) }
         let first = try take(old, id: 41)
-        try give(.refused(SlotStatus()), first.sealer)
+        try give(.refused(SlotStatus(held: [(old.devId, .active)])), first.sealer)
         let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(3, 4), hostName: "PC", sessionId: 5)
         queue.sync { connection.receive(Data(pc.msg2)) }
         XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.count, 2)

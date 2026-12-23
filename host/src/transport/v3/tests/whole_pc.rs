@@ -435,8 +435,10 @@ fn a_removed_ipad_leaves_at_once() {
 fn closing_to_older_ipads_ends_their_token() {
     let pc = Pc::new("closing");
     let offered = offer(&pc.hello(wifi(5), 77, TOKEN, 0)).unwrap();
+    pc.pairing.lock().required = false;
     take_older(&pc.shared, false);
     assert!(pc.pairing.lock().take_unsaved());
+    assert!(pc.pairing.lock().required);
     let invitation = Invitation::from_offer(&offered, &TOKEN);
     assert_eq!(pc.pair(wifi(5), &invitation, 2), None);
     take_older(&pc.shared, true);
@@ -446,6 +448,7 @@ fn closing_to_older_ipads_ends_their_token() {
     let mut pc = Pc::new("closes");
     pc.pairing.lock().ipads.take_older(true, 1);
     pc.move_over(wifi(5), 77, 2);
+    pc.pairing.lock().required = false;
     pc.now += EXPIRE_CHECK * 2;
     pc.tick();
     assert_eq!(pc.shared.session.lock().connections(), Connections::V3);
