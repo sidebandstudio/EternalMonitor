@@ -147,9 +147,8 @@ mod windows_impl {
 
     /// For the uninstaller: takes the entry away, and what Windows noted about
     /// it. That of a copy somewhere else stays.
-    pub fn forget() -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        forget_in(RUN_KEY_PATH, APPROVED_KEY_PATH, &exe)
+    pub fn forget(exe: &std::path::Path) -> Result<(), String> {
+        forget_in(RUN_KEY_PATH, APPROVED_KEY_PATH, exe)
     }
 
     fn forget_in(run: PCWSTR, approved: PCWSTR, exe: &std::path::Path) -> Result<(), String> {

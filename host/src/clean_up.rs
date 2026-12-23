@@ -8,6 +8,9 @@
 //! settings and paired devices only if the person said so. This start does
 //! nothing else, and ends within [`WITHIN`].
 //!
+//! Meanwhile the program has another name ([`RENAMED`]), so that no AI agent
+//! starts its helper again.
+//!
 //! Setup never starts it, so an update or a repair loses nothing.
 
 use std::io;
@@ -20,6 +23,11 @@ use crate::agents::{connect, Agent, Agents};
 pub const ARG: &str = "--clean-up";
 /// The second one: the settings and paired devices go too.
 pub const SETTINGS: &str = "settings";
+/// The program's name as installed, which the start entry and the graphics
+/// card choice carry.
+const INSTALLED: &str = "EternalMonitor-host.exe";
+/// Its name while the uninstaller works (installer/EternalMonitor.iss).
+const RENAMED: &str = "EternalMonitor-uninstall.exe";
 /// Longest this start takes. The script waits a little longer.
 pub const WITHIN: Duration = Duration::from_secs(25);
 
@@ -96,6 +104,16 @@ fn disconnect_agents(person: &Person) -> bool {
     all
 }
 
+/// The installed program that the one at `exe` is: itself, or the one it was
+/// before the uninstaller renamed it. Never a program somebody names.
+fn installed(exe: &Path) -> PathBuf {
+    if exe.file_name().is_some_and(|name| name == RENAMED) {
+        exe.with_file_name(INSTALLED)
+    } else {
+        exe.to_owned()
+    }
+}
+
 /// Removes `folder` with what is in it, if it is there.
 fn remove(folder: &Path) -> io::Result<()> {
     let mut tries = 1;
@@ -154,8 +172,10 @@ mod windows_registry {
 
     impl super::Registry for Own {
         fn forget_app(&mut self) -> Result<(), String> {
-            let start = crate::autostart::forget();
-            let mut card = OwnValue::new()?;
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            let exe = super::installed(&exe);
+            let start = crate::autostart::forget(&exe);
+            let mut card = OwnValue::of(&exe);
             if card.read()?.is_some() {
                 card.write(None)?;
             }
@@ -296,6 +316,18 @@ mod tests {
         // Once more finds nothing to do.
         assert_eq!(clean_up(&used.person, &mut registry, true), 0);
         assert!(!used.person.settings.exists());
+    }
+
+    #[test]
+    fn the_renamed_program_cleans_up_for_the_installed_one() {
+        let folder = Path::new("Program Files").join("EternalMonitor");
+        assert_eq!(installed(&folder.join(RENAMED)), folder.join(INSTALLED));
+        for other in [INSTALLED, "eternal-host.exe", "Notes.exe"] {
+            assert_eq!(installed(&folder.join(other)), folder.join(other));
+        }
+        let iss = include_str!("../../installer/EternalMonitor.iss");
+        assert!(iss.contains(&format!("RenamedApp = '{RENAMED}';")));
+        assert!(iss.contains(&format!(r"ExpandConstant('{{app}}\{INSTALLED}')")));
     }
 
     #[test]

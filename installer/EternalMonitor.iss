@@ -293,7 +293,12 @@ Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypas
 Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\display-guard.ps1"" -Action check -Path ""{app}\scripts\display-layout.json"""; Flags: runhidden waituntilterminated; RunOnceId: "DisplayGuardCheck"
 #endif
 
+[InstallDelete]
+; The program's name while it is uninstalled, from an uninstall that was ended halfway.
+Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
+
 [UninstallDelete]
+Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
 Type: files; Name: "{app}\language.txt"
 ; What a Setup that was ended halfway had not renamed yet.
 Type: files; Name: "{app}\is-*.tmp"
@@ -366,6 +371,10 @@ const
   { How long Windows may take to let go of the app's file once it ended. }
   LetGoTries = 20;
   LetGoStep = 250;
+  { After so many steps Windows is asked again to close it. }
+  AskAgain = 4;
+  { The program's name while it is uninstalled (host\src\clean_up.rs knows it, too). }
+  RenamedApp = 'EternalMonitor-uninstall.exe';
   { The clean-up script says this when settings stayed. }
   SettingsStayed = 2;
 
@@ -390,7 +399,10 @@ begin
     Log('EternalMonitor could not be closed: ' + SysErrorMessage(Error));
 end;
 
-{ Windows lets nobody write to a program that runs, for whoever it runs. }
+{ Closes what runs from the file, and says whether something still does:
+  Windows lets nobody write to a program that runs, for whoever it runs. It
+  is asked to close more than once, because Windows refuses for one that
+  started a moment ago. }
 function StillRuns(const FileName: String): Boolean;
 var
   Tries: Integer;
@@ -398,6 +410,8 @@ begin
   Result := FileExists(FileName);
   Tries := 0;
   while Result and (Tries < LetGoTries) do begin
+    if Tries mod AskAgain = 0 then
+      CloseApp(FileName);
     try
       TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive).Free;
       Result := False;
@@ -406,6 +420,41 @@ begin
     end;
     Tries := Tries + 1;
   end;
+end;
+
+{ Another program, a virus scanner say, can hold a file for a moment. }
+function Renames(const OldName, NewName: String): Boolean;
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  repeat
+    Result := RenameFile(OldName, NewName);
+    if not Result then
+      Sleep(LetGoStep);
+    Tries := Tries + 1;
+  until Result or (Tries >= LetGoTries);
+end;
+
+{ Closes the app and gives its program another name, so that nobody starts it
+  again meanwhile: an AI agent does that with its helper, which is the same
+  program. Windows lets a program that runs be renamed. False when it could
+  not be closed or renamed; then it has its own name again.
+  An uninstall that was ended halfway can have left the other name, alone or
+  beside the program that Setup put back. }
+function ClosedForGood(const App, Renamed: String): Boolean;
+begin
+  Result := True;
+  if FileExists(App) then begin
+    CloseApp(App);
+    if FileExists(Renamed) then
+      Result := not StillRuns(Renamed) and DeleteFile(Renamed);
+    Result := Result and Renames(App, Renamed);
+  end;
+  if Result then
+    Result := not StillRuns(Renamed);
+  if not Result and not FileExists(App) and not Renames(Renamed, App) then
+    Log('The program could not get its name back.');
 end;
 
 { The app itself takes away what it made for the person at the screen, who may
@@ -448,9 +497,10 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  App, Command: String;
+  App, Renamed, Command: String;
 begin
   App := ExpandConstant('{app}\EternalMonitor-host.exe');
+  Renamed := ExpandConstant('{app}\') + RenamedApp;
   // After "Do you really want to remove it?". A silent uninstall keeps them.
   if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent then
     RemoveSettings := MsgBox(CustomMessage('RemoveSettings'), mbConfirmation,
@@ -458,14 +508,13 @@ begin
   if CurUninstallStep <> usUninstall then
     exit;
   // Before [UninstallRun]: closing the app needs the display tasks, which go there.
-  CloseApp(App);
-  if StillRuns(App) then begin
+  if not ClosedForGood(App, Renamed) then begin
     Log('EternalMonitor is still open. Nothing was removed.');
     if not UninstallSilent then
       MsgBox(CustomMessage('StillOpen'), mbError, MB_OK);
     Abort;
   end;
-  CleanUpForPerson(App);
+  CleanUpForPerson(Renamed);
   RemoveOtherUninstallers;
   // The same for whoever this runs as, in case the app couldn't. The start
   // entry of a copy somewhere else stays.

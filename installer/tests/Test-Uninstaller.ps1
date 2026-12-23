@@ -16,7 +16,8 @@ function Get-Failures([string]$Text) {
     $failures = @()
     $steps = Get-Routine $Text 'procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);'
     $person = Get-Routine $Text 'procedure CleanUpForPerson(const App: String);'
-    if (!$steps -or !$person) { return @('The uninstaller has no steps of its own') }
+    $closed = Get-Routine $Text 'function ClosedForGood(const App, Renamed: String): Boolean;'
+    if (!$steps -or !$person -or !$closed) { return @('The uninstaller has no steps of its own') }
 
     if ($steps -notmatch "(?s)if \(CurUninstallStep = usAppMutexCheck\) and not UninstallSilent then\s+RemoveSettings := MsgBox\(CustomMessage\('RemoveSettings'\), mbConfirmation,\s+MB_YESNO or MB_DEFBUTTON2\) = IDYES;") {
         $failures += 'The question is not asked first, with No preselected, and only when someone can answer'
@@ -27,10 +28,25 @@ function Get-Failures([string]$Text) {
     }
 
     # In this order: close the app, stop if it is still open, and only then take something away.
-    $order = @("CloseApp(App);", 'if StillRuns(App) then begin', 'Abort;', 'CleanUpForPerson(App);', 'RegDeleteValue(') |
+    $order = @('if not ClosedForGood(App, Renamed) then begin', 'Abort;', 'CleanUpForPerson(Renamed);', 'RegDeleteValue(') |
         ForEach-Object { $steps.IndexOf($_) }
     if ($order -contains -1 -or (Compare-Object $order @($order | Sort-Object) -SyncWindow 0)) {
         $failures += 'The uninstaller changes something before the app is closed'
+    }
+
+    # The program has another name before what still runs is closed for the last time, so that an
+    # agent can't start it again, and gets its own back when the uninstaller stops.
+    if ($closed -notmatch '(?s)CloseApp\(App\);.*Renames\(App, Renamed\);\s+end;\s+if Result then\s+Result := not StillRuns\(Renamed\);' -or
+        (Get-Routine $Text 'function StillRuns(const FileName: String): Boolean;') -notmatch '(?s)while .*CloseApp\(FileName\);.*fmShareExclusive') {
+        $failures += 'Somebody can start the program again while it is removed'
+    }
+    if ($closed -notmatch 'if not Result and not FileExists\(App\) and not Renames\(Renamed, App\) then') {
+        $failures += 'The program keeps the wrong name when the uninstaller stops'
+    }
+    foreach ($section in 'InstallDelete', 'UninstallDelete') {
+        if ($Text -notmatch "(?m)^\[$section\]\n(;.*\n)*Type: files; Name: `"\{app\}\\EternalMonitor-uninstall\.exe`"`$") {
+            $failures += "The renamed program can stay behind ([$section])"
+        }
     }
 
     # Setup, which also updates and repairs, has none of it.
@@ -53,10 +69,14 @@ $broken = [ordered]@{
     'settings always go' = $iss.Replace("  if RemoveSettings then`n    Args", "  if True then`n    Args")
     'yes by itself' = $iss.Replace("  if CurUninstallStep <> usUninstall then", "  RemoveSettings := True;`n  if CurUninstallStep <> usUninstall then")
     'goes on while the app is open' = $iss.Replace("    Abort;`n", '')
-    'cleans up before the app is closed' = $iss.Replace("  CloseApp(App);`n", "  CleanUpForPerson(App);`n  CloseApp(App);`n")
+    'cleans up before the app is closed' = $iss.Replace("  if not ClosedForGood(", "  CleanUpForPerson(Renamed);`n  if not ClosedForGood(")
+    'keeps its name while it is removed' = $iss.Replace("    Result := Result and Renames(App, Renamed);`n", '')
+    'an agent that was faster stays open' = $iss.Replace("    if Tries mod AskAgain = 0 then`n      CloseApp(FileName);`n", '')
+    'keeps the wrong name after stopping' = $iss.Replace(' and not Renames(Renamed, App) then', ' then')
+    'the renamed program stays' = $iss.Replace("[UninstallDelete]`nType: files; Name: `"{app}\EternalMonitor-uninstall.exe`"`n", "[UninstallDelete]`n")
     'an update cleans up' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  CleanUpForPerson('');")
     'Setup starts the script' = $iss.Replace("[Run]`n", "[Run]`nFilename: `"powershell.exe`"; Parameters: `"-File clean-up.ps1`"`n")
-    'Setup deletes a folder' = $iss.Replace("[UninstallDelete]`n", "[InstallDelete]`nType: filesandordirs; Name: `"{userappdata}\EternalMonitor`"`n[UninstallDelete]`n")
+    'Setup deletes a folder' = $iss.Replace("[InstallDelete]`n", "[InstallDelete]`nType: filesandordirs; Name: `"{userappdata}\EternalMonitor`"`n")
 }
 foreach ($case in $broken.Keys) {
     if ($broken[$case] -ceq $iss) { throw "The '$case' copy is the real script; update this test" }
