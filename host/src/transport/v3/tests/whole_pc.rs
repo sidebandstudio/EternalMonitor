@@ -1659,10 +1659,11 @@ impl crate::camera::Programs for WantsCamera {
         Some(crate::camera::Taken {
             size: 0,
             at: Instant::now(),
-            program: crate::camera::Program {
+            programs: vec![crate::camera::Program {
                 id: "call".into(),
                 name: None,
-            },
+                file: None,
+            }],
         })
     }
     fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
@@ -1746,6 +1747,7 @@ fn a_private_session_carries_the_camera() {
         doing: Doing::NotNow,
         side: Side::Front,
         epoch: 0,
+        other: None,
     };
     let record = pad.client.seal(Duration::ZERO, STATE, &answer.write());
     pc.say(PeerId::udp(pad.addr), &record.unwrap());
