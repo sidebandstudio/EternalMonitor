@@ -81,7 +81,6 @@
   --accent-rgb: 232, 255, 71;
   --on-accent: #0c0d04;
   --warning: #fbbf24;
-  --danger: #f87171;
 
   --font: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'Geist Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, monospace;
@@ -131,14 +130,14 @@ img { height: auto; }
 [hidden] { display: none !important; }
 
 a { color: inherit; text-decoration: none; }
-p a, li a, dd a, .prose a, .notice a, .lead a, .fallback a, .source-body a, .dl-meta a, .card a:not(.btn) {
+p a, li a, dd a, .notice a, .lead a, .fallback a, .source-body a, .dl-meta a, .card a:not(.btn) {
   color: var(--text);
   text-decoration: underline;
   text-decoration-color: rgba(255, 255, 255, 0.3);
   text-underline-offset: 0.18em;
   transition: text-decoration-color 0.15s ease-out;
 }
-p a:hover, li a:hover, dd a:hover, .prose a:hover, .notice a:hover, .lead a:hover, .fallback a:hover, .source-body a:hover, .dl-meta a:hover, .card a:not(.btn):hover { text-decoration-color: var(--accent); }
+p a:hover, li a:hover, dd a:hover, .notice a:hover, .lead a:hover, .fallback a:hover, .source-body a:hover, .dl-meta a:hover, .card a:not(.btn):hover { text-decoration-color: var(--accent); }
 
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -606,6 +605,7 @@ small { font-size: 0.875rem; }
 .channel-switch a[aria-current] { background: var(--text); color: var(--bg); }
 .no-js .channel-switch { display: none; }
 .channel-note { margin-top: 14px; color: var(--muted); }
+.channel-note + .dl-actions { margin-top: 22px; }
 /* Windows 10's Second screen note under the requirements, at the list's size. */
 .win10-note { line-height: 1.55; }
 /* On Stable, a handwritten note beside the switch with an arrow to Beta. The
@@ -895,23 +895,6 @@ html:not(.channel-beta) #windows-beta,
 }
 .install-steps li { padding: 3px 0; }
 .install-steps strong { color: var(--text); font-weight: 500; }
-.status-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 18px;
-  font-size: 0.9rem;
-  color: var(--muted);
-}
-.status-line .dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.15);
-}
-
 .notice {
   display: flex;
   gap: 12px;
@@ -985,7 +968,7 @@ html:not(.channel-beta) #windows-beta,
 @media (max-width: 560px) { .field-row { grid-template-columns: 1fr; gap: 0; } }
 
 fieldset { border: 0; min-width: 0; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .chip { position: relative; }
 .chip input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .chip span {
@@ -1611,3 +1594,16 @@ html:lang(ko) { word-break: keep-all; }
 /* Geist Mono has no Arabic, Devanagari or CJK: translated labels set in it
    (badges, the link chip, Copy) use the text font there. */
 html:is(:lang(ar), :lang(hi), :lang(zh), :lang(ja), :lang(ko)) :is(.badge:not([data-win-version]), .sha .btn) { font-family: var(--font); }
+
+/* A thumb needs 40px: the bar, the footer and the small buttons grow to it. */
+@media (max-width: 760px), (pointer: coarse) {
+  .nav-links { gap: 0; }
+  .nav .nav-link { min-width: 40px; height: 44px; justify-content: center; }
+  .nav .btn-sm { height: 40px; }
+  .brand { min-height: 44px; }
+  .footer-links { gap: 0; }
+  .footer-links a { display: inline-block; padding-block: 9px; }
+  .chip span { height: 44px; padding-inline: 16px; }
+  .sha .btn-sm { height: 40px; padding-inline: 14px; font-size: 0.875rem; }
+  .mac-notice-close { width: 44px; height: 44px; margin-right: -12px; }
+}

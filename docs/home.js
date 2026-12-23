@@ -1,5 +1,5 @@
 /* EternalMonitor home page: the desk, the lime canvas, the iPad's controls,
-   Fix it, 120, the folding phone and the small lists. No dependencies.
+   Fix it, 120, the folding phone and three things to try. No dependencies.
    docs/script.js carries what every page shares. Everything here adds to a
    page that already reads and works without it. */
 (function () {
@@ -274,6 +274,8 @@
         var from = null;
         el.addEventListener('pointerdown', function (e) {
           if (e.button || e.target.closest('.song-play')) return;
+          // On a phone a window moves by its bar; the rest of it scrolls the page.
+          if (e.pointerType === 'touch' && narrow.matches && !e.target.closest('.win-bar')) return;
           mine(); w.move = (w.move || 0) + 1;
           var scale = i && mode === 'mirror' ? PW / W : 1;
           from = { id: e.pointerId, x: e.clientX, y: e.clientY, wx: w.x, wy: w.y, s: scale };
@@ -293,6 +295,9 @@
         el.addEventListener('pointerup', up);
         el.addEventListener('pointercancel', up);
       });
+      // The keyboard's focus sits in the monitor's copy; both show it.
+      w.els[0].addEventListener('focusin', function (e) { if (e.target.matches(':focus-visible')) w.els.forEach(function (c) { c.classList.add('is-focus'); }); });
+      w.els[0].addEventListener('focusout', function () { w.els.forEach(function (c) { c.classList.remove('is-focus'); }); });
       $('.win-bar', w.els[0]).addEventListener('click', function (e) {
         if (e.detail || mode !== 'second') return; // a pointer already moved it
         mine(); send(w, w.on === 'pad' ? 'mon' : 'pad');
@@ -317,12 +322,14 @@
     /* Graphics tablet: what is drawn on the iPad appears on the monitor. */
     var inkMon = $('.mon .ink', desk), inkPad = $('.pad .ink', desk), pens = null, sketching = 0;
     var MX = 13.7, MY = 29.5, MS = 402.6 / W; // the marked area on the iPad
+    var drawnInk = []; // every step so far, to draw it again at another size
     var sheets = function () {
       var a = fit(inkMon, W * u, H * u), b = fit(inkPad, PW * u, PH * u);
       pens = [pen(a, '#e8ff47', 3 * u, 13 * u), pen(b, '#e8ff47', 2 * u, 7.5 * u)];
-      sketched = 0;
+      drawnInk.splice(0).forEach(function (step) { both.apply(null, step); });
     };
     var both = function (what, x, y, p, r) {
+      drawnInk.push([what, x, y, p, r]);
       pens[0][what](x * u, y * u, p, r === undefined ? r : r * u);
       pens[1][what]((MX + x * MS) * u, (MY + y * MS + (PH - 2 * MY - H * MS) / 2) * u, p, r === undefined ? r : r * MS * 1.15 * u);
     };
@@ -371,6 +378,7 @@
       if (to === mode) return;
       var from = mode; mode = to;
       desk.setAttribute('data-mode', to);
+      desk.classList.remove('is-moving'); held = null; peek.style.visibility = '';
       var id = ++moving, a = mirror, b = to === 'mirror' ? 1 : 0;
       stand();
       // Without a second screen its windows go home, and come back with it.
@@ -409,23 +417,24 @@
       }).then(function () { cursor.classList.remove('on'); });
     };
 
-    var start = function () {
-      measure(); stand(); home(); draw(); sheets();
-      if (mode === 'tablet') sketch();
-    };
-    start();
+    measure(); stand(); home(); draw(); sheets();
     if (still) { send(wins.pdf, 'pad'); wins.pdf.on = 'pad'; }
     else {
       var seen = false;
       watch(desk, function (on) { if (on && !seen) { seen = true; setTimeout(function () { if (!touched && !document.hidden) show(); }, 1500); } }, 0.4);
     }
+    watch(desk, function (on) { desk.classList.toggle('is-away', !on); });
     // The desk's size also changes when the note above the page is closed.
-    var drawn = mon.offsetWidth, later = 0;
+    // Windows and ink are in the desk's own units, so they stay where they were.
+    var drawn = mon.offsetWidth, slim = narrow.matches, later = 0;
     var again = function () {
-      if (mon.offsetWidth === drawn && place(side).y === P.y) return;
-      var was = Object.keys(wins).filter(function (id) { return wins[id].on === 'pad'; });
-      drawn = mon.offsetWidth; moving++; start(); mirror = mode === 'mirror' ? 1 : 0; draw();
-      if (mode === 'second') was.forEach(function (id) { var w = wins[id], a = area('pad'); w.on = 'pad'; w.x = a.x + (a.w - w.w) / 2; w.y = a.y + (a.h - w.h) / 2; put(w); });
+      if (mon.offsetWidth === drawn && slim === narrow.matches) return;
+      drawn = mon.offsetWidth; moving++; held = null; desk.classList.remove('is-moving');
+      mirror = mode === 'mirror' ? 1 : 0; peek.style.visibility = '';
+      measure(); stand();
+      if (slim !== narrow.matches) { slim = narrow.matches; var on = {}; Object.keys(wins).forEach(function (id) { on[id] = wins[id].on; }); home(); Object.keys(on).forEach(function (id) { wins[id].on = on[id]; }); }
+      Object.keys(wins).forEach(function (id) { var w = wins[id], to = inside(w, area(w.on)); w.move = (w.move || 0) + 1; w.x = to.x; w.y = to.y; put(w); });
+      draw(); sheets();
     };
     var soon = function () { cancelAnimationFrame(later); later = requestAnimationFrame(again); };
     if ('ResizeObserver' in window) new ResizeObserver(soon).observe(mon); else window.addEventListener('resize', soon);
@@ -438,7 +447,7 @@
   var field = $('.draw');
   if (field) (function () {
     var canvas = $('#draw-ink'), pencil = $('#pencil'), feel = $('.feel');
-    var INK = '#0c0d04', w = 0, h = 0, ctx = null, line = null, own = false, running = 0, visible = false;
+    var INK = '#0c0d04', w = 0, h = 0, ctx = null, line = null, own = false, running = 0, visible = false, done = 0, log = [];
     var at = { x: 0, y: 0, a: 32 }, up = 1;
     var hold = function (x, y, angle, lifted) {
       at.x = x; at.y = y; at.a = angle;
@@ -449,8 +458,15 @@
       w = field.clientWidth; h = field.clientHeight;
       ctx = fit(canvas, w, h);
       var big = clamp(w / 1440, 0.62, 1.25);
-      line = pen(ctx, INK, 1.6 * big, 34 * big);
+      var nib = pen(ctx, INK, 1.6 * big, 34 * big);
+      // Keeps every step, so a drawing survives a change of size.
+      line = {
+        down: function (x, y, p, r) { log.push(['down', x / w, y / w, p, r === undefined ? r : r / w]); nib.down(x, y, p, r); },
+        move: function (x, y, p, r) { log.push(['move', x / w, y / w, p, r === undefined ? r : r / w]); nib.move(x, y, p, r); },
+        up: function () { log.push(['up']); nib.up(); }
+      };
     };
+    var redraw = function () { log.splice(0).forEach(function (n) { line[n[0]](n[1] * w, n[2] * w, n[3], n[4] === undefined ? n[4] : n[4] * w); }); };
     var auto = function () {
       var id = ++running, off = function () { return id !== running; };
       drawing().then(function (art) {
@@ -459,18 +475,20 @@
         var phone = w < 760, foot = $('.draw-note', field).offsetHeight;
         var s = phone ? w / 1310 : Math.min(w * 0.8 / 1536, (h - foot) * 0.98 / 1024);
         var ox = phone ? -236 * s : w - 1530 * s, oy = h - foot - 1006 * s;
-        var i = 0, X = function (p) { return ox + p[0] * s; }, Y = function (p) { return oy + p[1] * s; }, R = function (p) { return Math.max(0.7, p[2] * s); };
+        var X = function (p) { return ox + p[0] * s; }, Y = function (p) { return oy + p[1] * s; }, R = function (p) { return Math.max(0.7, p[2] * s); };
         var lay = function (pts, from, to) { for (; from < to; from++) line[from ? 'move' : 'down'](X(pts[from]), Y(pts[from]), 0, R(pts[from])); };
         // A phone has no sea to the left of the boat.
         var strokes = phone ? art.strokes.filter(function (pts, n) { return n < art.left[0] || n >= art.left[1]; }) : art.strokes;
-        if (still) { strokes.forEach(function (pts) { lay(pts, 0, pts.length); line.up(); }); return; }
+        log = [];
+        strokes.forEach(function (pts, n) { if (still || n < done) { lay(pts, 0, pts.length); line.up(); } });
+        if (still || done >= strokes.length) return;
         field.classList.add('has-pencil');
         var next = function () {
           if (off()) return;
-          if (i >= strokes.length) { hold(at.x, at.y, at.a, 6); field.classList.remove('has-pencil'); show(0.3, 28); return; }
+          if (done >= strokes.length) { hold(at.x, at.y, at.a, 6); field.classList.remove('has-pencil'); show(0.3, 28); return; }
           if (!visible) { setTimeout(next, 200); return; }
-          var pts = strokes[i], n = 0, fx = at.x, fy = at.y, x0 = X(pts[0]), y0 = Y(pts[0]);
-          tween(i ? clamp(Math.hypot(x0 - fx, y0 - fy) * 0.5, 50, 300) : 1, function (t) { t = ease(t); hold(mix(fx, x0, t), mix(fy, y0, t), at.a, Math.sin(Math.PI * t) * 1.6); }, off).then(function (ok) {
+          var pts = strokes[done], n = 0, fx = at.x, fy = at.y, x0 = X(pts[0]), y0 = Y(pts[0]);
+          tween(done ? clamp(Math.hypot(x0 - fx, y0 - fy) * 0.5, 50, 300) : 1, function (t) { t = ease(t); hold(mix(fx, x0, t), mix(fy, y0, t), at.a, Math.sin(Math.PI * t) * 1.6); }, off).then(function (ok) {
             if (!ok) return;
             return tween(clamp(length(pts) * s * 0.55, 90, 850), function (t) {
               var to = Math.max(1, Math.ceil((t * 0.4 + ease(t) * 0.6) * pts.length)), p;
@@ -478,9 +496,9 @@
               var lean = 28 + Math.sin(p[0] * 0.012) * 10;
               hold(X(p), Y(p), lean, 0); show(p[2] / 12, lean);
             }, off);
-          }).then(function (ok) { if (ok) { line.up(); i++; next(); } });
+          }).then(function (ok) { if (ok) { line.up(); done++; next(); } });
         };
-        hold(X(strokes[0][0]), Y(strokes[0][0]), 32, 0);
+        hold(X(strokes[done][0]), Y(strokes[done][0]), 32, 0);
         next();
       });
     };
@@ -536,7 +554,7 @@
       e.preventDefault(); go(t.clientX, t.clientY, t.force, 90 - (t.altitudeAngle || 1) * 57.3);
     }, { passive: false });
     ['touchend', 'touchcancel'].forEach(function (n) { canvas.addEventListener(n, function () { if (stylus) { end(); setTimeout(function () { stylus = false; }, 60); } }); });
-    $('#draw-clear').addEventListener('click', function () { take(); ctx.clearRect(0, 0, w, h); field.classList.remove('has-pencil'); show(0.3, 28); });
+    $('#draw-clear').addEventListener('click', function () { take(); log = []; ctx.clearRect(0, 0, w, h); field.classList.remove('has-pencil'); show(0.3, 28); });
 
     size();
     var begun = false;
@@ -545,7 +563,7 @@
     window.addEventListener('resize', function () {
       if (field.clientWidth === lastW) return; // a phone's bars coming and going
       clearTimeout(wait2);
-      wait2 = setTimeout(function () { lastW = field.clientWidth; running++; size(); if (begun && !own) auto(); }, 200);
+      wait2 = setTimeout(function () { lastW = field.clientWidth; running++; size(); if (own) redraw(); else if (begun) auto(); }, 200);
     });
   })();
 
@@ -606,7 +624,6 @@
         if (id !== round) return;
         if (n === rows.length) {
           done.classList.remove('wait'); run.classList.remove('is-broken'); run.classList.add('is-fixed');
-          if (!chosen) setTimeout(function () { if (id === round && !chosen) open((i + 1) % tabs.length, true); }, 4200);
           return;
         }
         rows[n].classList.remove('wait'); rows[n].classList.add('run');
@@ -652,6 +669,7 @@
       }
     };
     var target = function () {
+      if (still) return 0.014 * w;
       if (pull !== null) return pull;
       var r = speed.getBoundingClientRect(), t = clamp((window.innerHeight - r.top) / (window.innerHeight + r.height), 0, 1);
       return mix(0.3, 2.5, Math.sin(Math.PI * t)) * w / 100;
@@ -670,7 +688,7 @@
       size();
       watch(speed, function (v) { on = v; if (v) kick(); });
       window.addEventListener('scroll', function () { if (on) kick(); }, { passive: true });
-      speed.addEventListener('pointermove', function (e) { if (e.pointerType === 'touch') return; pull = (e.clientX / w - 0.32) * w * 0.05; kick(); });
+      speed.addEventListener('pointermove', function (e) { if (still || e.pointerType === 'touch') return; pull = (e.clientX / w - 0.32) * w * 0.05; kick(); });
       speed.addEventListener('pointerleave', function () { pull = null; kick(); });
       window.addEventListener('resize', function () { size(); kick(); });
       document.addEventListener('em:language', function () { size(); kick(); });
@@ -681,15 +699,29 @@
   var fam = $('#family');
   if (fam) (function () {
     var duo = $('.duo', fam), body = $('.duo-body', fam), open = 1, id = 0, used = false, drag = null;
-    var pose = function (v) { open = v; body.style.setProperty('--open', v.toFixed(4)); };
-    var to = function (v) {
+    var small = window.matchMedia('(max-width: 760px)');
+    // The drawing on the Mac crosses to the phone while its second half opens.
+    var pose = function (v) {
+      open = v; body.style.setProperty('--open', v.toFixed(4));
+      var t = clamp((v - 0.42) / 0.58, 0, 1); t = t * t * (3 - 2 * t);
+      fam.style.setProperty('--wx', mix(small.matches ? 500 : 505, small.matches ? 880 : 1023, t).toFixed(1));
+      fam.style.setProperty('--wy', mix(232, 216, t).toFixed(1));
+      fam.classList.toggle('is-open', v > 0.5);
+    };
+    var to = function (v, ms) {
       var mineId = ++id, from = open;
       duo.setAttribute('aria-pressed', v ? 'true' : 'false');
-      return tween(900, function (t) { pose(mix(from, v, 1 - Math.pow(1 - t, 3))); }, function () { return mineId !== id; });
+      return tween(ms || 900, function (t) { pose(mix(from, v, ms ? ease(t) : 1 - Math.pow(1 - t, 3))); }, function () { return mineId !== id; });
     };
     var use = function () { used = true; fam.classList.add('was-folded'); };
-    if (!still) pose(0);
-    watch(duo, function (on) { if (on && !used && !still) setTimeout(function () { if (!used) to(0.62); }, 300); }, 0.6);
+    pose(0);
+    // Once, on arrival, it shows what it does and closes again.
+    var shown = still;
+    watch(duo, function (on) {
+      if (!on || shown) return;
+      shown = true;
+      wait(500).then(function () { return !used && to(1, 1700); }).then(function (ok) { return ok && wait(1900); }).then(function () { if (!used && !drag) to(0, 1300); });
+    }, 0.6);
     duo.addEventListener('pointerdown', function (e) { if (e.button) return; id++; drag = { id: e.pointerId, x: e.clientX, from: open, far: 0 }; try { duo.setPointerCapture(e.pointerId); } catch (err) {} });
     duo.addEventListener('pointermove', function (e) {
       if (!drag || e.pointerId !== drag.id) return;
@@ -699,11 +731,12 @@
     var up = function (e) {
       if (!drag || e.pointerId !== drag.id) return;
       var far = drag.far, from = drag.from; drag = null;
-      if (far > 4) to(open > 0.5 ? 1 : 0); else if (e.type === 'pointerup') { use(); to(from > 0.8 ? 0 : 1); }
+      if (far > 4 || e.type === 'pointercancel') to(open > 0.5 ? 1 : 0);
+      else { use(); to(from > 0.5 ? 0 : 1); }
     };
     duo.addEventListener('pointerup', up);
     duo.addEventListener('pointercancel', up);
-    duo.addEventListener('click', function (e) { if (!e.detail) { use(); to(open > 0.8 ? 0 : 1); } });
+    duo.addEventListener('click', function (e) { if (!e.detail) { use(); to(open > 0.5 ? 0 : 1); } });
     // The tower tells the visitor's time.
     var clock = $('.clock', fam);
     var tell = function () {
@@ -715,20 +748,131 @@
     tell(); setInterval(tell, 20000);
   })();
 
-  /* --- The list, one at a time ----------------------------------------------------------- */
-  var bits = $$('.bit');
-  bits.forEach(function (bit) {
-    var b = $('button', bit);
-    var pick = function () {
-      if (bit.classList.contains('on')) return false;
-      bits.forEach(function (o) { var me = o === bit; o.classList.toggle('on', me); $('button', o).setAttribute('aria-expanded', me ? 'true' : 'false'); });
-      return true;
-    };
-    b.addEventListener('click', function () {
-      if (!pick() && window.matchMedia('(max-width: 760px)').matches) { bit.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); }
+  /* --- Three things to try ----------------------------------------------------------------
+     Each picture is 1000 units wide (see --q in home.css). Each shows itself
+     once when it comes into view, one after the other, then waits for a hand. */
+  var toy = function (el, demo, turn) {
+    var me = { touched: false, q: function () { return el.clientWidth / 1000; } }, seen = still;
+    watch(el, function (on) {
+      el.classList.toggle('is-away', !on);
+      if (on && !seen) { seen = true; setTimeout(function () { if (!me.touched) demo(); }, 500 + (window.innerWidth > 760 ? turn * 1500 : 0)); }
+    }, 0.6);
+    return me;
+  };
+  /* Drags el: start(), move(x, y) in units from where it was, end(moved). A
+     press that didn't move is a click, and so is Enter. */
+  var pull = function (el, q, on) {
+    var from = null, moved = false;
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button) return;
+      moved = false; from = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      on.start();
     });
-    b.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse' && !window.matchMedia('(max-width: 760px)').matches) pick(); });
-  });
+    el.addEventListener('pointermove', function (e) {
+      if (!from || e.pointerId !== from.id) return;
+      var x = (e.clientX - from.x) / q(), y = (e.clientY - from.y) / q();
+      if (Math.abs(x) + Math.abs(y) > 12) moved = true;
+      if (moved) on.move(x, y);
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) {
+      el.addEventListener(n, function (e) { if (from && e.pointerId === from.id) { from = null; on.end(moved || n === 'pointercancel'); } });
+    });
+    el.addEventListener('click', function (e) { if (!e.detail) { on.start(); on.end(false); } });
+  };
+
+  /* USB or Wi-Fi: carry the plug to the iPad. */
+  var wire = $('#wire');
+  if (wire) (function () {
+    var plug = $('.wire-plug', wire), path = $('.wire-cable', wire);
+    var REST = { x: 556, y: 512, a: -52 }, PORT = { x: 793, y: 462, a: 0 };
+    var P = { x: PORT.x, y: PORT.y, a: 0 }, base = null, id = 0, on = true;
+    var me = toy(wire, function () {
+      go(PORT, 1100).then(function (ok) { return ok && wait(2600); }).then(function (ok) { if (ok !== false && !me.touched) go(REST, 800); });
+    }, 0);
+    var draw = function () {
+      var r = P.a * Math.PI / 180, sin = Math.sin(r), cos = Math.cos(r);
+      var tx = P.x - sin * 96, ty = P.y + cos * 96;
+      plug.style.transform = 'translate(' + P.x * me.q() + 'px,' + P.y * me.q() + 'px) rotate(' + P.a + 'deg)';
+      path.setAttribute('d', 'M322 440C322 ' + (560 + (ty - 500) * 0.5) + ' ' + (tx - sin * 150 - 60) + ' ' + (ty + cos * 130) + ' ' + tx + ' ' + ty);
+    };
+    var set = function (v) { if (v !== on) { on = v; wire.classList.toggle('is-plugged', v); plug.setAttribute('aria-pressed', v ? 'true' : 'false'); } };
+    var go = function (to, ms) {
+      var mine = ++id, a = { x: P.x, y: P.y, a: P.a };
+      if (to === REST) set(false);
+      return tween(ms, function (t) {
+        // In from below, so the plug goes in straight.
+        var e = ease(t), up = to === PORT ? ease(clamp(t * 1.25 - 0.25, 0, 1)) : e;
+        P.x = mix(a.x, to.x, to === PORT ? ease(clamp(t * 1.3, 0, 1)) : e); P.y = mix(a.y, to.y, up) + (to === PORT ? Math.sin(Math.PI * t) * 40 : 0); P.a = mix(a.a, to.a, ease(clamp(t * 1.3, 0, 1)));
+        draw();
+      }, function () { return mine !== id; }).then(function (ok) { if (ok && to === PORT) set(true); return ok; });
+    };
+    pull(plug, me.q, {
+      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y, on: on }; wire.classList.add('is-held'); },
+      move: function (x, y) {
+        var at = { x: clamp(base.x + x, 60, 940), y: clamp(base.y + y, 90, 610) };
+        // The iPad is solid.
+        if (at.x > 660 && at.x < 926 && at.y < PORT.y) at.y = PORT.y;
+        var far = Math.hypot(at.x - PORT.x, at.y - PORT.y);
+        if (far < (on ? 84 : 56)) { P.x = PORT.x; P.y = PORT.y; P.a = 0; set(true); }
+        else { P.x = at.x; P.y = at.y; P.a = REST.a * clamp((far - 60) / 260, 0, 1); set(false); }
+        draw();
+      },
+      end: function (moved) { wire.classList.remove('is-held'); if (!moved) go(base.on ? REST : PORT, 700); else if (!on) go(REST, 600); }
+    });
+    var again = function () { draw(); };
+    if ('ResizeObserver' in window) new ResizeObserver(again).observe(wire); else window.addEventListener('resize', again);
+    if (!still) { P = { x: REST.x, y: REST.y, a: REST.a }; set(false); }
+    draw();
+  })();
+
+  /* Scan to pair: the iPad's camera shows what is behind it. */
+  var scan = $('#scan');
+  if (scan) (function () {
+    var pad = $('.scan-pad', scan), view = $('.scan-view', scan);
+    var REST = { x: 500, y: 655 }, CODE = { x: 500, y: 370 }, W = 430, H = 297; // the iPad, and the middle of the code
+    var P = { x: REST.x, y: REST.y }, base = null, id = 0;
+    var draw = function () {
+      var q = me.q();
+      pad.style.transform = 'translate(' + P.x * q + 'px,' + P.y * q + 'px)';
+      view.style.transform = 'translate(' + -(P.x + W * 0.0353) * q + 'px,' + -(P.y + H * 0.0542) * q + 'px)';
+      if (!scan.classList.contains('is-paired') && Math.hypot(P.x + W / 2 - CODE.x, P.y + H / 2 - CODE.y) < 62) scan.classList.add('is-paired');
+    };
+    var go = function (to, ms) {
+      var mine = ++id, a = { x: P.x, y: P.y };
+      return tween(ms, function (t) { t = ease(t); P.x = mix(a.x, to.x, t); P.y = mix(a.y, to.y, t); draw(); }, function () { return mine !== id; });
+    };
+    var demo = function () {
+      scan.classList.remove('is-paired');
+      return go({ x: CODE.x - W / 2, y: CODE.y - H / 2 }, 1300).then(function (ok) { return ok && wait(900); }).then(function (ok) { if (ok !== false && !base) return go(REST, 900); });
+    };
+    view.appendChild($('.dv-mon', scan).cloneNode(true));
+    var me = toy(scan, demo, 1);
+    pull(pad, me.q, {
+      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y }; scan.classList.add('is-held', 'was-moved'); },
+      move: function (x, y) {
+        if (base.x === REST.x && base.y === REST.y && !base.fresh) { base.fresh = true; scan.classList.remove('is-paired'); }
+        P.x = clamp(base.x + x, -40, 610); P.y = clamp(base.y + y, 20, 690); draw();
+      },
+      end: function (moved) { base = null; scan.classList.remove('is-held'); if (moved) go(REST, 700); else demo(); }
+    });
+    var again = function () { draw(); };
+    if ('ResizeObserver' in window) new ResizeObserver(again).observe(scan); else window.addEventListener('resize', again);
+    if (!still) scan.classList.remove('is-paired');
+    draw();
+  })();
+
+  /* Back after a restart: switch the PC off and on. */
+  var back = $('#back');
+  if (back) (function () {
+    var id = 0;
+    var run = function () {
+      var mine = ++id, step = function (name, ms) { return function () { if (mine !== id) return; back.setAttribute('data-power', name); return wait(ms); }; };
+      Promise.resolve().then(step('off', still ? 500 : 750)).then(step('starts', still ? 900 : 1500)).then(step('pc', 850)).then(step('on', 0));
+    };
+    var me = toy(back, run, 2);
+    $('button', back).addEventListener('click', function () { me.touched = true; run(); });
+  })();
 
   /* --- Get it ---------------------------------------------------------------------------------- */
   var get = $('.get');
