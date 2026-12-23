@@ -7,7 +7,8 @@
 #   packaging/macos/release-app.sh APP    -> EternalMonitor-<version>.dmg beside APP
 #
 # EM_SIGN_IDENTITY, EM_SIGN_KEYCHAIN and EM_SIGN_PASSWORD_FILE are those of
-# sign-app.sh. Apple's check needs an App Store Connect API key:
+# sign-app.sh, and so is EM_PROVISIONING_PROFILE: with it the app can make
+# private connections. Apple's check needs an App Store Connect API key:
 #   EM_NOTARY_KEY_FILE      the key itself, AuthKey_<ID>.p8
 #   EM_NOTARY_KEY_ID        its ID
 #   EM_NOTARY_ISSUER        the issuer ID of the team

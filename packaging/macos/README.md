@@ -24,13 +24,13 @@ The designated requirement pins the bundle ID and this certificate, so the Scree
 
 ## Private connections
 
-The keys of paired devices are in the Keychain, in the app's own access group. macOS gives an app one only through a provisioning profile, so `sign-app.sh`, and with it `build-app.sh` and `release-app.sh`, takes one:
+The keys of paired devices are in the Keychain, in the app's own access group. macOS gives an app one only through a provisioning profile, and ends an app at launch whose profile doesn't fit. `sign-app.sh`, and with it `release-app.sh`, takes the profile from the environment:
 
-- `EM_PROVISIONING_PROFILE`: the file with a Mac profile for the bundle ID `com.sidebandstudio.eternalmonitor.machost` and the certificate the app is signed with. A development profile also names the Macs it is for; a Developer ID profile is for every Mac.
+- `EM_PROVISIONING_PROFILE`: the file with the Developer ID profile for the bundle ID `com.sidebandstudio.eternalmonitor.machost`. It works on every Mac and only with the Developer ID certificate, so only a copy from `release-app.sh` can have it.
 
-The app is then signed with `Keychain.entitlements`: the application identifier and the only keychain access group, both `9X79V37Q89.com.sidebandstudio.eternalmonitor.machost`, and the team. `verify-app.sh` checks that the profile allows them for this certificate and hasn't ended; macOS ends an app at launch when it doesn't.
+The app is then signed with `Keychain.entitlements`: the application identifier and the only keychain access group, both `9X79V37Q89.com.sidebandstudio.eternalmonitor.machost`, and the team. `verify-app.sh` checks that the profile allows them for this certificate and hasn't ended.
 
-Without a profile nothing changes for the build. With `transport_v3` on in `settings.json`, that copy takes no connection, and its window says why.
+A development copy has no profile and so no private connection. With `transport_v3` on in `settings.json` it takes no connection at all, and its window says why.
 
 ## For other people
 
@@ -39,7 +39,7 @@ Without a profile nothing changes for the build. With `transport_v3` on in `sett
 It needs, in the environment:
 
 - `EM_SIGN_IDENTITY`: the "Developer ID Application" certificate, by SHA-1 or name. `EM_SIGN_KEYCHAIN` and `EM_SIGN_PASSWORD_FILE` if it isn't in the development keychain.
-- `EM_PROVISIONING_PROFILE`, for private connections: a Developer ID profile.
+- `EM_PROVISIONING_PROFILE`, for private connections: see above.
 - `EM_NOTARY_KEY_FILE`, `EM_NOTARY_KEY_ID` and `EM_NOTARY_ISSUER`: the file with an App Store Connect API key, its ID and the issuer ID. `notarytool` reads the key from the file.
 
 The development copy and this one have the same bundle ID but different certificates. macOS ties each permission to the certificate, so after replacing one with the other the switches in System Settings still look on but no longer count. Remove EternalMonitor there with the minus button under Screen Recording and Accessibility, open the app and allow it again. Updates from one copy to a newer one with the same certificate keep the permissions. Settings, paired devices and logs stay in either case. Only keep one of the two on a Mac.

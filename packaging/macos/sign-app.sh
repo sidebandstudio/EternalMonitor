@@ -14,8 +14,8 @@
 # the keychain it is in and EM_SIGN_PASSWORD_FILE the file with that keychain's
 # password. They and EM_SIGN_TIMEOUT override the defaults.
 #
-# EM_PROVISIONING_PROFILE is the Mac provisioning profile for the bundle ID and
-# the certificate. The app then carries it and may use the Keychain, which a
+# EM_PROVISIONING_PROFILE is the Developer ID profile for the bundle ID, for
+# --release only. The app then carries it and may use the Keychain, which a
 # private connection needs. Without one the app says that it can't make any.
 set -euo pipefail
 here=${0:A:h}
