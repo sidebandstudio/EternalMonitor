@@ -119,7 +119,8 @@ The next time you open EternalMonitor, it connects to the same PC by itself.
 Turn off **Connect by itself** in the app's settings to choose each time.
 
 To give your PC a name of its own, such as "Main PC", click the pencil under its
-picture in the PC window. Your iPad shows that name. Windows keeps its own.
+picture in the PC window. Your iPad shows that name, and other devices on your
+network can see it. Windows keeps its own.
 
 If Windows shows a **Windows Security Alert** about EternalMonitor, tick
 **Private networks** and click **Allow access**. On Windows 11 the prompt is
