@@ -115,7 +115,7 @@
             "name": "Is it free?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Free, open source under MIT, with no account and no subscription."
+              "text": "Yes. EternalMonitor is open source under the MIT license. You don’t need an account or subscription."
             }
           },
           {
@@ -123,7 +123,7 @@
             "name": "Which Apple Pencils give pressure?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Apple Pencil (1st and 2nd generation) and Apple Pencil Pro, on the iPads they work with. Apple Pencil (USB-C) has no pressure sensor, so its strokes keep one width."
+              "text": "Apple Pencil (1st or 2nd generation) and Apple Pencil Pro support pressure on compatible iPads. Apple Pencil (USB-C) has no pressure sensor."
             }
           },
           {
@@ -131,7 +131,7 @@
             "name": "Can I rest my hand on the iPad?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. In Drawing mode, fingers and palms on the canvas are ignored. Only the Pencil draws."
+              "text": "Yes. Drawing mode ignores your palm and fingers on the canvas."
             }
           },
           {
@@ -139,7 +139,7 @@
             "name": "USB or Wi-Fi?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Both work. A USB cable gives the steadiest strokes and can charge the iPad from a USB-C port. It needs Apple's Apple Devices app, on Windows 10 version 22H2 or Windows 11."
+              "text": "Both work. USB gives the steadiest strokes. Keep Apple Devices open on Windows 10 version 22H2 or Windows 11."
             }
           },
           {
@@ -147,7 +147,7 @@
             "name": "Does it need a tablet driver?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. EternalMonitor hands the Pencil to Windows' own pen input, Windows Ink, so there is no tablet driver to install."
+              "text": "No. EternalMonitor uses Windows Ink, which comes with Windows."
             }
           },
           {
@@ -155,7 +155,7 @@
             "name": "How does it compare with other apps?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The comparison of the alternatives puts price, connection and Pencil pressure side by side, from each maker's own pages."
+              "text": "Compare apps by price, connection and Apple Pencil pressure."
             }
           }
         ]
@@ -170,13 +170,13 @@
   <header class="nav">
     <nav class="container nav-inner" aria-label="Main">
       <a href="./" class="brand" aria-label="EternalMonitor home">
-        <img src="assets/icon.png" alt="" width="26" height="26">
+        <img src="assets/icon.png" alt="" width="28" height="28">
         <span>EternalMonitor</span>
       </a>
       <div class="nav-links">
-        <a href="./#how" class="nav-link hide-sm">How it works</a>
+        <a href="index.html#features" class="nav-link hide-sm">Features</a>
         <a href="updates.html" class="nav-link hide-sm">Updates</a>
-        <a href="download.html#feedback" class="nav-link hide-sm">Feedback</a>
+        <a href="known-issues.html" class="nav-link hide-sm">Help</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="Star on GitHub">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
           <span aria-hidden="true">GitHub</span>
@@ -203,16 +203,17 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><strong>On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <p><a href="index.html#coming">EternalMonitor for Mac</a> is coming, with support for iPad and iPhone Duo.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
 
   <main id="main">
-    <section class="page-head">
+    <section class="page-head is-lime">
+      <img class="lime-ink" src="assets/world/harbour.webp" width="2304" height="1536" alt="">
       <div class="container">
-        <h1>Use your iPad as a drawing tablet for Windows</h1>
-        <p class="lead">EternalMonitor turns an iPad and Apple Pencil into a pen display for your Windows PC. Windows gets the Pencil as a Windows Ink pen, with pressure and tilt, so your art app treats it like any other pen tablet. It's free and open source, with no account and no subscription.</p>
+        <h1>iPad as a drawing tablet for Windows</h1>
+        <p class="lead">Draw right on your iPad with Apple Pencil pressure and tilt, or use it as a pad while you watch your PC.</p>
       </div>
     </section>
 
@@ -223,7 +224,7 @@
           <li>A 64-bit PC with Windows 10 version 1809 or later, or Windows 11.</li>
           <li>An iPad with iPadOS 17 or later.</li>
           <li>For pressure, Apple Pencil (1st or 2nd generation) or Apple Pencil Pro.</li>
-          <li>For the smoothest strokes, a USB cable that carries data and Apple's free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app on the PC. Apple Devices needs Windows 10 version 22H2 or Windows 11. On earlier Windows 10, draw over Wi-Fi.</li>
+          <li>For the smoothest strokes, use a USB data cable and <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> on Windows 10 version 22H2 or Windows 11. Earlier versions of Windows 10 need Wi-Fi.</li>
         </ul>
         <p>No tablet driver to install. Windows Ink is part of Windows.</p>
       </article>
@@ -232,52 +233,26 @@
         <h2 id="setup-title">Set it up</h2>
         <div class="post-update">
           <h3>1. Install both apps</h3>
-          <p>Get EternalMonitor for Windows from the <a href="download.html">download page</a> and the <a href="https://apps.apple.com/app/id6774838098">iPad app from the App Store</a>. The <a href="ipad-second-monitor-windows.html">second monitor guide</a> walks through installing and pairing.</p>
+          <p>Get EternalMonitor for <a href="download.html">Windows</a> and <a href="https://apps.apple.com/app/id6774838098">iPad</a>. The <a href="ipad-second-monitor-windows.html">second monitor guide</a> covers pairing.</p>
         </div>
         <div class="post-update">
           <h3>2. Turn on Drawing mode</h3>
-          <p>In the iPad app's settings, turn on <strong>Drawing mode</strong>. It applies from the next connection; if you're already connected, tap <strong>Reconnect now to apply</strong>. Drawing mode ignores your palm and fingers on the canvas, so you can rest your hand while you draw. It also mutes PC audio. The round sliders button in the top right corner brings the controls back.</p>
+          <p>On your iPad, open <strong>Settings</strong>, then <strong>Apple Pencil</strong>. Turn on <strong>Drawing mode</strong>. If you’re connected, tap <strong>Reconnect now to apply</strong>. You can rest your hand on the canvas. PC audio stays muted.</p>
         </div>
         <div class="post-update">
-          <h3>3. Connect, by cable if you can</h3>
-          <p>On Windows 10 version 22H2 or Windows 11, open <strong>Apple Devices</strong> on the PC, plug in the iPad and open EternalMonitor on it. Otherwise connect over Wi-Fi. Over USB, Drawing mode asks for the iPad's highest refresh rate. In the PC app's <strong>Settings</strong>, set <strong>Frame rate</strong> to 60, or to 120 for an iPad with ProMotion.</p>
+          <h3>3. Choose where to look</h3>
+          <p>Keep <strong>Apple Devices</strong> open on your PC and plug in your iPad, or connect over Wi-Fi. To see your canvas on the iPad, choose <strong>Mirror</strong> or move your art app onto the iPad in <strong>Second screen</strong>.</p><p>To watch your PC as you draw, choose <strong>Graphics tablet</strong>. The iPad sends pen strokes, and the PC sends no picture or sound. Tap the bar at the top of the iPad to adjust <strong>Drawing area</strong>.</p>
         </div>
         <div class="post-update">
-          <h3>4. Pick Windows Ink in your art app</h3>
-          <p>Most Windows art apps have a tablet setting. Choose Windows Ink there, as below. Open the app normally, not with <strong>Run as administrator</strong>, so Windows lets the pen reach it.</p>
+          <h3>4. Set up your pen</h3>
+          <p>Open your art app normally. Running it as administrator can block the Pencil. Choose the Windows Ink setting for your app below.</p>
         </div>
       </article>
-    </section>
-
-    <section class="container guide-films">
-      <div class="bento">
-        <article class="demo demo-w3" aria-labelledby="d-pencil">
-          <div class="demo-media">
-            <picture class="demo-poster" aria-hidden="true">
-              <source media="(max-width: 600px)" srcset="assets/demos/pencil-m.webp" width="728" height="1040">
-              <img src="assets/demos/pencil.webp" width="1104" height="1040" alt="An iPad showing a Windows painting, with Apple Pencil strokes that change width with pressure" loading="lazy" decoding="async">
-            </picture>
-            <video class="demo-film" muted loop playsinline preload="none" width="1104" height="1040" aria-label="Film: the iPad app shows the PC's painting full screen. An Apple Pencil paints blades of grass that swell where it presses and thin where it lifts, then tilts over to shade moonlight on the water.">
-              <source media="(max-width: 600px)" src="assets/demos/pencil-m.webm" type='video/webm; codecs="vp9"'>
-              <source media="(max-width: 600px)" src="assets/demos/pencil-m.mp4" type="video/mp4">
-              <source src="assets/demos/pencil.webm" type='video/webm; codecs="vp9"'>
-              <source src="assets/demos/pencil.mp4" type="video/mp4">
-            </video>
-          </div>
-          <div class="demo-foot">
-            <h3 id="d-pencil">Apple Pencil, with pressure and tilt</h3>
-            <a class="demo-more" href="#apps" aria-label="Set up your art app">Explore <span class="demo-arrow" aria-hidden="true"></span></a>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <section class="container posts policy">
       <article class="post" id="apps" aria-labelledby="apps-title">
         <h2 id="apps-title">Your art app</h2>
         <div class="post-update" id="clip-studio-paint">
           <h3>Clip Studio Paint</h3>
-          <p>Open <strong>File</strong>, then <strong>Preferences</strong>, then <strong>Tablet</strong>. Under <strong>Using tablet service</strong>, choose <strong>Tablet PC</strong>. Then open <strong>File</strong>, then <strong>Pen Pressure Settings</strong>, and draw a few light and heavy strokes so Clip Studio Paint learns your hand. For tilt, pick a brush with tilt turned on for one of its settings.</p>
+          <p>Open <strong>Preferences</strong>, then <strong>Tablet</strong>. Under <strong>Using tablet service</strong>, choose <strong>Tablet PC</strong>. Open <strong>File</strong>, then <strong>Pen Pressure Settings</strong> and draw a few light and heavy strokes. Pick a brush that responds to pressure and tilt.</p>
         </div>
         <div class="post-update" id="krita">
           <h3>Krita</h3>
@@ -294,13 +269,13 @@
       </article>
 
       <article class="post" id="strokes" aria-labelledby="strokes-title">
-        <h2 id="strokes-title">How strokes stay true</h2>
+        <h2 id="strokes-title">How the Pencil responds</h2>
         <ul class="post-list">
-          <li><strong>Every sample, in order.</strong> The iPad sends every Pencil position it measures, not one per video frame, and no predicted points that would have to be undone once painted.</li>
-          <li><strong>Under the tip.</strong> The pen lands where the Pencil touches on any monitor layout, including a monitor to the left of or above your main one, and on scaled displays.</li>
-          <li><strong>Pressure and tilt.</strong> Windows gets pressure on its full scale and tilt in both directions, the same fields a pen tablet sends.</li>
-          <li><strong>Straight down the cable.</strong> Over USB, each batch of Pencil samples leaves as soon as it's drawn, and Drawing mode drops audio traffic to leave room for it.</li>
-          <li><strong>Hover.</strong> On iPads and Pencils that sense hover, Windows sees the pen before it touches.</li>
+          <li><strong>Fast strokes.</strong> The iPad sends each point it measures in order, even between video frames.</li>
+          <li><strong>Position.</strong> In Graphics tablet, each corner of the drawing area matches a corner of your monitor.</li>
+          <li><strong>Pressure and tilt.</strong> Press harder for a heavier line or tilt the Pencil to shade with a brush that supports it.</li>
+          <li><strong>Palm rejection.</strong> Drawing mode ignores your fingers on the canvas.</li>
+          <li><strong>Hover.</strong> With a compatible iPad and Pencil, you can aim before the tip touches the screen.</li>
         </ul>
       </article>
 
@@ -309,27 +284,27 @@
         <div class="faq">
           <details>
             <summary>Is it free?</summary>
-            <div><p>Yes. Free, open source under MIT, with no account and no subscription.</p></div>
+            <div><p>Yes. EternalMonitor is open source under the MIT license. You don’t need an account or subscription.</p></div>
           </details>
           <details>
             <summary>Which Apple Pencils give pressure?</summary>
-            <div><p>Apple Pencil (1st and 2nd generation) and Apple Pencil Pro, on the iPads they work with. Apple Pencil (USB-C) has no pressure sensor, so its strokes keep one width.</p></div>
+            <div><p>Apple Pencil (1st or 2nd generation) and Apple Pencil Pro support pressure on compatible iPads. Apple Pencil (USB-C) has no pressure sensor.</p></div>
           </details>
           <details>
             <summary>Can I rest my hand on the iPad?</summary>
-            <div><p>Yes. In Drawing mode, fingers and palms on the canvas are ignored. Only the Pencil draws.</p></div>
+            <div><p>Yes. Drawing mode ignores your palm and fingers on the canvas.</p></div>
           </details>
           <details>
             <summary>USB or Wi-Fi?</summary>
-            <div><p>Both work. A USB cable gives the steadiest strokes and can charge the iPad from a USB-C port. It needs Apple's Apple Devices app, on Windows 10 version 22H2 or Windows 11.</p></div>
+            <div><p>Both work. USB gives the steadiest strokes. Keep Apple Devices open on Windows 10 version 22H2 or Windows 11.</p></div>
           </details>
           <details>
             <summary>Does it need a tablet driver?</summary>
-            <div><p>No. EternalMonitor hands the Pencil to Windows' own pen input, Windows Ink, so there is no tablet driver to install.</p></div>
+            <div><p>No. EternalMonitor uses Windows Ink, which comes with Windows.</p></div>
           </details>
           <details>
             <summary>How does it compare with other apps?</summary>
-            <div><p>The <a href="alternatives.html">comparison of the alternatives</a> puts price, connection and Pencil pressure side by side, from each maker's own pages.</p></div>
+            <div><p><a href="alternatives.html">Compare apps</a> by price, connection and Apple Pencil pressure.</p></div>
           </details>
         </div>
       </article>
@@ -350,25 +325,34 @@
   </main>
 
   <footer class="footer">
-    <div class="container footer-inner">
-      <p class="footer-copy">Built by <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a>. Open source under MIT.</p>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="./">Home</a>
-        <a href="download.html">Download</a>
-        <a href="known-issues.html">Known issues</a>
-        <a href="updates.html">Updates</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a>
-        <a href="ipad-second-monitor-windows.html">Second monitor guide</a>
-        <a href="ipad-drawing-tablet-windows.html" aria-current="page">Drawing guide</a>
-        <a href="sidecar-for-windows.html">Sidecar alternative</a>
-        <a href="compatibility.html">Compatibility</a>
-        <a href="alternatives.html">Alternatives</a>
-        <a href="press.html">Press kit</a>
-        <a href="privacy.html">Privacy</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
-        <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>
+    <div class="container">
+      <nav class="footer-inner" aria-label="Footer">
+        <p class="footer-copy">Made by <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> · Open source under MIT</p>
+        <ul class="footer-links">
+          <li><a href="download.html">Download</a></li>
+          <li><a href="updates.html">Updates</a></li>
+          <li><a href="compatibility.html">Compatibility</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a></li>
+          <li><a href="known-issues.html">Known issues</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-second-monitor-windows.html">Second monitor guide</a></li>
+          <li><a href="ipad-drawing-tablet-windows.html" aria-current="page">Drawing guide</a></li>
+          <li><a href="sidecar-for-windows.html">Sidecar alternative</a></li>
+          <li><a href="alternatives.html">Alternatives</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="press.html">Press kit</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a></li>
+          <li><a href="mailto:hello@sideband.studio">hello@sideband.studio</a></li>
+        </ul>
       </nav>
+    </div>
+    <div class="footer-name" aria-hidden="true">
+      <span>EternalMonitor</span>
+      <div class="footer-pad"><img src="assets/world/bay.webp" alt="" width="1600" height="901" loading="lazy" decoding="async"><b>EternalMonitor</b></div>
     </div>
   </footer>
 

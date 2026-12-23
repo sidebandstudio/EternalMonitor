@@ -29,20 +29,6 @@
   var t = function (key, english) { return window.emI18n ? window.emI18n.t(key, english) : english; };
   var onLanguage = function (redraw) { document.addEventListener('em:language', redraw); };
 
-  /* --- Nav: hairline once the page scrolls ------------------------------ */
-  var nav = document.querySelector('.nav');
-  if (nav) {
-    var ticking = false;
-    var updateNav = function () {
-      nav.classList.toggle('scrolled', window.scrollY > 4);
-      ticking = false;
-    };
-    window.addEventListener('scroll', function () {
-      if (!ticking) { ticking = true; window.requestAnimationFrame(updateNav); }
-    }, { passive: true });
-    updateNav();
-  }
-
   /* --- Mac visitors: one line under the header, dismissable ------------ */
   // Each page's head script adds html.mac before the first paint, so the line
   // never moves the page. iPadOS reports 'MacIntel' too, so it requires a
@@ -53,49 +39,6 @@
       sessionStorage.setItem('mac-notice', 'off');
       document.documentElement.classList.remove('mac');
     });
-  }
-
-  /* --- Hero: second screen or mirror, USB or Wi-Fi ---------------------
-     The radios set the stage's data-mode and data-link; each screen picture
-     names the state it belongs to in data-for and shows while all of its
-     words match. The other states' pictures load once the page has. */
-  var stage = document.querySelector('.stage[data-mode]');
-  if (stage) {
-    var later = stage.querySelectorAll('img[data-src]');
-    var fetched = false;
-    var fetchStates = function () {
-      if (fetched) return;
-      fetched = true;
-      later.forEach(function (img) {
-        img.srcset = img.getAttribute('data-srcset');
-        img.src = img.getAttribute('data-src');
-      });
-    };
-    if (document.readyState === 'complete') setTimeout(fetchStates, 300);
-    else window.addEventListener('load', function () { setTimeout(fetchStates, 300); });
-    var showState = function () {
-      var state = [stage.getAttribute('data-mode'), stage.getAttribute('data-link')];
-      var has = function (words) {
-        return words.split(' ').every(function (w) { return state.indexOf(w) >= 0; });
-      };
-      stage.querySelectorAll('.scr[data-for]').forEach(function (img) {
-        img.classList.toggle('on', has(img.getAttribute('data-for')));
-      });
-      stage.querySelectorAll('[data-say]').forEach(function (line) {
-        line.hidden = !has(line.getAttribute('data-say'));
-      });
-    };
-    stage.addEventListener('change', function (e) {
-      fetchStates();
-      if (e.target.name === 'hero-mode') stage.setAttribute('data-mode', e.target.value);
-      if (e.target.name === 'hero-link') stage.setAttribute('data-link', e.target.value);
-      showState();
-    });
-    // A restored page can come back with other radios checked.
-    stage.querySelectorAll('input:checked').forEach(function (input) {
-      stage.setAttribute(input.name === 'hero-mode' ? 'data-mode' : 'data-link', input.value);
-    });
-    showState();
   }
 
   /* --- Scroll reveal ----------------------------------------------------- */
@@ -114,98 +57,40 @@
     reveals.forEach(function (el) { el.classList.add('visible'); });
   }
 
-  /* --- Connection clip -------------------------------------------------------
-     The short clip in How it works plays silently while it is in view,
-     unless the visitor prefers reduced motion; the Play button covers both. */
-  var clip = document.getElementById('clip');
-  if (clip) {
-    var playBtn = document.getElementById('clip-play');
-    var wantsPlay = !reducedMotion;
-    // Without JS the clip keeps its native controls; with JS the button takes over.
-    clip.removeAttribute('controls');
-
-    var setPlayLabel = function () {
-      if (!playBtn) return;
-      var playing = !clip.paused && !clip.ended;
-      playBtn.querySelector('.label').textContent = playing ? t('clip.pause', 'Pause') : t('clip.play', 'Play');
-      playBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-      // SVG elements have no `hidden` property, so toggle the attribute.
-      playBtn.querySelector('.ico-play').toggleAttribute('hidden', playing);
-      playBtn.querySelector('.ico-pause').toggleAttribute('hidden', !playing);
+  /* --- Footer: the name through a small iPad ---------------------------------
+     Its picture and lime letters are the page's own, held still while the iPad
+     moves over them. */
+  var lens = document.querySelector('.footer-pad');
+  if (lens) {
+    var band = lens.parentNode, word = band.querySelector('span');
+    var inner = lens.querySelector('b'), scene = lens.querySelector('img');
+    var lensX = 0, lensY = 0, lensDrag = null;
+    var showLens = function () {
+      var b = band.getBoundingClientRect(), w = word.getBoundingClientRect(), edge = lens.clientLeft;
+      lens.style.transform = 'translate(' + lensX + 'px,' + lensY + 'px)';
+      inner.style.transform = 'translate(' + (w.left - b.left - lensX - edge) + 'px,' + (w.top - b.top - lensY - edge) + 'px)';
+      scene.style.transform = 'translate(' + (-lensX - edge) + 'px,' + (-lensY - edge - b.width * 0.2) + 'px)';
     };
-    var tryPlay = function () {
-      var p = clip.play();
-      if (p && p.catch) p.catch(function () { wantsPlay = false; setPlayLabel(); });
+    var restLens = function () {
+      var b = band.getBoundingClientRect();
+      lensX = b.width * (b.width < 860 ? 0.55 : 0.66); lensY = (b.height - lens.offsetHeight) / 2 - b.width * 0.012;
+      showLens();
     };
-    clip.addEventListener('play', setPlayLabel);
-    clip.addEventListener('pause', setPlayLabel);
-    setPlayLabel();
-    onLanguage(setPlayLabel);
-
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (entries) {
-        if (entries[0].isIntersecting) { if (wantsPlay) tryPlay(); } else clip.pause();
-      }, { threshold: 0.35 }).observe(clip);
-    } else if (wantsPlay) {
-      tryPlay();
-    }
-    if (playBtn) {
-      playBtn.addEventListener('click', function () {
-        if (clip.paused) { wantsPlay = true; tryPlay(); } else { wantsPlay = false; clip.pause(); }
-      });
-    }
-  }
-
-  /* --- Feature films ---------------------------------------------------------
-     Each film in Watch it work plays while it is mostly on screen and pauses
-     when it leaves or the tab is hidden. Every film has its own Pause button,
-     and a film the visitor paused stays paused until they play it again. With
-     reduced motion the posters stay until a film's Play button is pressed. */
-  var films = Array.prototype.slice.call(document.querySelectorAll('.demo-film'));
-  if (films.length && 'IntersectionObserver' in window) {
-    var inView = new Set();
-    var held = new Set();
-    var ICONS = '<svg class="ico-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>' +
-      '<svg class="ico-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.9v10.2a.8.8 0 0 0 1.2.7l8.3-5.1a.8.8 0 0 0 0-1.4L5.7 2.2a.8.8 0 0 0-1.2.7z"/></svg>';
-    var playFilm = function (film) {
-      if (held.has(film) || document.hidden) return;
-      var p = film.play();
-      if (p && p.catch) p.catch(function () {});
-    };
-    films.forEach(function (film) {
-      if (reducedMotion) held.add(film);
-      var card = film.closest('.demo');
-      var title = card && card.querySelector('h3');
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'demo-toggle';
-      btn.innerHTML = ICONS;
-      var show = function () {
-        var playing = !held.has(film);
-        // The heading follows the language, so its text is read each time.
-        var name = title ? title.textContent.trim() : '';
-        btn.setAttribute('aria-label', (playing ? t('film.pause', 'Pause film: {name}') : t('film.play', 'Play film: {name}')).replace('{name}', name));
-        btn.classList.toggle('is-paused', !playing);
-      };
-      btn.addEventListener('click', function () {
-        if (held.has(film)) { held.delete(film); if (inView.has(film)) playFilm(film); }
-        else { held.add(film); film.pause(); }
-        show();
-      });
-      show();
-      onLanguage(show);
-      card.appendChild(btn);
+    restLens();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(restLens);
+    window.addEventListener('resize', restLens);
+    lens.addEventListener('pointerdown', function (e) {
+      if (e.button) return;
+      lensDrag = { id: e.pointerId, x: e.clientX - lensX, y: e.clientY - lensY };
+      try { lens.setPointerCapture(e.pointerId); } catch (err) {}
     });
-    var filmWatcher = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) { inView.add(entry.target); playFilm(entry.target); }
-        else { inView.delete(entry.target); entry.target.pause(); }
-      });
-    }, { threshold: 0.4 });
-    films.forEach(function (film) { filmWatcher.observe(film); });
-    document.addEventListener('visibilitychange', function () {
-      inView.forEach(function (film) { if (document.hidden) film.pause(); else playFilm(film); });
+    lens.addEventListener('pointermove', function (e) {
+      if (!lensDrag || e.pointerId !== lensDrag.id) return;
+      lensX = Math.max(-lens.offsetWidth / 3, Math.min(band.clientWidth - lens.offsetWidth * 0.66, e.clientX - lensDrag.x));
+      lensY = Math.max(-lens.offsetHeight / 2, Math.min(band.clientHeight - lens.offsetHeight / 2, e.clientY - lensDrag.y));
+      showLens();
     });
+    ['pointerup', 'pointercancel'].forEach(function (n) { lens.addEventListener(n, function () { lensDrag = null; }); });
   }
 
   /* --- GitHub stars -------------------------------------------------------------
@@ -275,22 +160,14 @@
   /* --- Known issues: highlight the section in view -------------------------- */
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
   if (tocLinks.length && 'IntersectionObserver' in window) {
-    var byId = {};
-    tocLinks.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
-    var current = null;
-    var sectionObserver = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          if (current) current.classList.remove('active');
-          current = byId[entry.target.id];
-          if (current) current.classList.add('active');
-        }
-      });
-    }, { rootMargin: '-20% 0px -70% 0px' });
-    Object.keys(byId).forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) sectionObserver.observe(el);
-    });
+    var heads = tocLinks.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+    // Fires as a heading crosses the line 30% down the window, in either direction.
+    var sectionObserver = new IntersectionObserver(function () {
+      var now = 0;
+      heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < window.innerHeight * 0.3) now = i; });
+      tocLinks.forEach(function (a, i) { a.classList.toggle('active', i === now); });
+    }, { rootMargin: '0px 0px -70% 0px' });
+    heads.forEach(function (h) { sectionObserver.observe(h); });
   }
 
   /* --- Copy buttons ------------------------------------------------------------ */
