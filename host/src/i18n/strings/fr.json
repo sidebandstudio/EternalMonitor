@@ -164,6 +164,7 @@
   "Save": "Enregistrer",
   "Your iPhone and iPad show this name. Windows keeps its own.": "Votre iPhone et votre iPad affichent ce nom. Windows garde le sien.",
   "Leave it empty to use the suggested name.": "Laissez le champ vide pour utiliser le nom suggéré.",
+  "It can't be longer than this.": "Il ne peut pas être plus long.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "Un autre PC à proximité porte aussi ce nom. Un nom différent permet de mieux les distinguer.",
   "This PC isn't on a network": "Ce PC n’est sur aucun réseau",
   "This takes a moment.": "Cela prend un instant.",

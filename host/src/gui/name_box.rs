@@ -149,6 +149,8 @@ fn contents(ui: &mut Ui, naming: &mut Naming) -> Option<bool> {
             tr("Another PC near you has this name too. A different one is easier to tell apart."),
             WARNING,
         )
+    } else if naming.typed.chars().count() >= MAX_CHARS {
+        (tr("It can't be longer than this."), TEXT_MUTED)
     } else {
         (
             tr("Your iPhone and iPad show this name. Windows keeps its own."),

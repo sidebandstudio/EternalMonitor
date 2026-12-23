@@ -10,9 +10,9 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::i18n::{self, Lang};
 
-/// The longest name, in characters. It also stays within
-/// [`MAX_COMPUTER_NAME_LEN`] bytes.
-pub const MAX_CHARS: usize = 40;
+/// The longest name, in characters. A character has four bytes at most, so it
+/// fits in the message too.
+pub const MAX_CHARS: usize = MAX_COMPUTER_NAME_LEN / 4;
 
 pub struct ComputerName {
     names: Mutex<Names>,
@@ -134,7 +134,7 @@ pub(crate) fn platform() -> &'static str {
 }
 
 /// `typed` as one line without anything that would change the text around
-/// it, cut to the longest a name can be.
+/// it. One that is too long ends in "…".
 pub fn clean(typed: &str) -> String {
     let words = typed
         .split(|c: char| c.is_whitespace() || c.is_control())
@@ -146,14 +146,11 @@ pub fn clean(typed: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let mut name = String::new();
-    for c in words.chars().take(MAX_CHARS) {
-        if name.len() + c.len_utf8() > MAX_COMPUTER_NAME_LEN {
-            break;
-        }
-        name.push(c);
+    if words.chars().count() <= MAX_CHARS {
+        return words;
     }
-    name.trim_end().to_string()
+    let start: String = words.chars().take(MAX_CHARS - 1).collect();
+    format!("{}…", start.trim_end())
 }
 
 fn network_name() -> String {
@@ -272,9 +269,13 @@ mod tests {
             clean("\u{1F468}\u{200D}\u{1F4BB} PC"),
             "\u{1F468}\u{200D}\u{1F4BB} PC"
         );
-        assert_eq!(clean(&"x".repeat(90)).chars().count(), MAX_CHARS);
-        assert_eq!(clean(&format!("{} y", "x".repeat(39))), "x".repeat(39));
-        assert_eq!(clean(&"\u{1F5A5}".repeat(90)).len(), MAX_COMPUTER_NAME_LEN);
+        assert_eq!(MAX_CHARS, 40);
+        assert_eq!(clean(&"x".repeat(40)), "x".repeat(40));
+        let cut = format!("{}…", "x".repeat(39));
+        assert_eq!(clean(&"x".repeat(41)), cut);
+        assert_eq!(clean(&cut), cut);
+        let words = format!("{} yyy", "x".repeat(38));
+        assert_eq!(clean(&words), format!("{}…", "x".repeat(38)));
     }
 
     #[test]

@@ -24,7 +24,9 @@ final class ComputerTests: XCTestCase {
         XCTAssertEqual(Computer.clean("Main \u{202E}PC\u{2069}"), "Main PC", "nothing turns the text around it")
         XCTAssertEqual(Computer.clean("كمبيوتر سامي"), "كمبيوتر سامي")
         XCTAssertEqual(Computer.clean("👩‍🚀 PC"), "👩‍🚀 PC", "an emoji of several stays whole")
-        XCTAssertEqual(Computer.clean(String(repeating: "a", count: 500))?.count, Computer.maxCharacters)
+        let longest = String(repeating: "a", count: Computer.maxCharacters)
+        XCTAssertEqual(Computer.clean(longest), longest)
+        XCTAssertEqual(Computer.clean(longest + "a"), longest.dropLast() + "…")
         for empty in [nil, "", " \n", "\u{200F}\u{2066}"] { XCTAssertNil(Computer.clean(empty)) }
         // Something that looks like a command or markup is a name like any other.
         XCTAssertEqual(Computer.clean("<b>%@ $(x)"), "<b>%@ $(x)")

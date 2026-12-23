@@ -53,9 +53,9 @@ struct Computer: Codable, Equatable {
     static let maxCharacters = 40
 
     /// `name` as one line of at most `maxCharacters`, without anything that
-    /// would change the text around it, or nil if nothing is left. The
-    /// computer does this too, but what comes over the network can be
-    /// anything.
+    /// would change the text around it, or nil if nothing is left. One
+    /// that is too long ends in "…". The computer does this too, but what
+    /// comes over the network can be anything.
     static func clean(_ name: String?) -> String? {
         guard let name else { return nil }
         let kept = String(String.UnicodeScalarView(name.unicodeScalars.map { scalar -> Unicode.Scalar in
@@ -68,9 +68,9 @@ struct Computer: Codable, Equatable {
         }))
         let line = kept.split(separator: " ").joined(separator: " ")
         // By scalars, as the computer counts.
-        let short = String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxCharacters)))
-            .trimmingCharacters(in: .whitespaces)
-        return short.isEmpty ? nil : short
+        guard line.unicodeScalars.count > maxCharacters else { return line.isEmpty ? nil : line }
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxCharacters - 1)))
+            .trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 

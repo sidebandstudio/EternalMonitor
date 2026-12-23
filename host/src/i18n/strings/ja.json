@@ -164,6 +164,7 @@
   "Save": "保存",
   "Your iPhone and iPad show this name. Windows keeps its own.": "iPhoneとiPadにはこの名前が表示されます。Windowsの名前は変わりません。",
   "Leave it empty to use the suggested name.": "空欄のままにすると、おすすめの名前が使われます。",
+  "It can't be longer than this.": "これより長くはできません。",
   "Another PC near you has this name too. A different one is easier to tell apart.": "近くにある別のPCも同じ名前です。違う名前にすると見分けやすくなります。",
   "This PC isn't on a network": "このPCはネットワークに接続されていません",
   "This takes a moment.": "少し時間がかかります。",

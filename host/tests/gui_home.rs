@@ -1482,6 +1482,20 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     let warning = "Another PC near you has this name too. A different one is easier to tell apart.";
     assert!(shows(&home, warning));
     snapshot(&mut home, "home-name-twin");
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+
+    // At the longest it can be, the field takes no more and says so.
+    let long = "The big gaming PC in the room up the stairs";
+    type_name(&mut home, "DESK-PC", long);
+    assert!(shows(&home, "It can't be longer than this."));
+    let field = home.get_by_role_and_label(Role::TextInput, NAME);
+    assert_eq!(field.value().as_deref(), Some(&long[..40]));
+    snapshot(&mut home, "home-name-full");
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+
+    type_name(&mut home, "DESK-PC", "main pc");
     home.key_press(Key::Enter);
     home.run_steps(4);
     assert_eq!(
