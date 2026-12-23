@@ -2,7 +2,7 @@
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
 use super::super::ScreenMode;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
@@ -96,6 +96,12 @@ pub(super) fn label(text: &'static str) -> &'static str {
     i18n::logical(text).unwrap_or(text)
 }
 
+/// [`label`] for a text with a value in it. Not `trf`, which orders it for
+/// egui, nor `spoken`: Windows would draw what sets the value apart.
+fn label_with(key: &str, value: (&str, &str)) -> String {
+    i18n::text_in(i18n::active(), key, &[value])
+}
+
 impl TraySnapshot {
     /// An iPad is connected, so there is something to choose and to
     /// disconnect.
@@ -120,7 +126,7 @@ impl TraySnapshot {
     pub fn button_name(&self, button: Button) -> String {
         let caption = button.caption();
         if button.mode() == Some(self.mode) {
-            trf("{name} (chosen)", &[("name", caption)])
+            label_with("{name} (chosen)", ("name", caption))
         } else {
             caption.to_owned()
         }
@@ -165,10 +171,7 @@ impl TraySnapshot {
     /// Over the button that stops it, or empty.
     pub fn camera_line(&self) -> String {
         self.camera.as_ref().map_or_else(String::new, |device| {
-            // Not `trf`: Windows orders it itself, see `label`, and would draw
-            // what sets the name apart.
-            let args = [("device", device.as_str())];
-            i18n::text_in(i18n::active(), "The camera of {device} is on", &args)
+            label_with("The camera of {device} is on", ("device", device))
         })
     }
 
@@ -288,14 +291,18 @@ mod tests {
     }
 
     #[test]
-    fn windows_gets_the_cameras_line_in_reading_order() {
-        let mut view = snapshot(Now::Ready);
+    fn windows_gets_texts_with_a_value_in_reading_order() {
+        let mut view = snapshot(Now::Connected(false));
         view.camera = Some("Sam's iPhone".into());
         i18n::activate(i18n::Lang::Ar);
         let line = view.camera_line();
+        let (caption, name) = (Button::Second.caption(), view.button_name(Button::Second));
         i18n::activate(i18n::Lang::En);
-        let text = i18n::text_in(i18n::Lang::Ar, "The camera of {device} is on", &[]);
-        assert_eq!(line, text.replace("{device}", "Sam's iPhone"));
+        let arabic = |key| i18n::text_in(i18n::Lang::Ar, key, &[]);
+        let camera = arabic("The camera of {device} is on");
+        assert_eq!(line, camera.replace("{device}", "Sam's iPhone"));
+        assert_eq!(caption, arabic("Second screen"));
+        assert_eq!(name, arabic("{name} (chosen)").replace("{name}", caption));
     }
 
     #[test]
