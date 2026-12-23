@@ -11,7 +11,7 @@ final class TroubleTests: XCTestCase {
         .pcEndedSessionOnError, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.reconnecting), .pcUpdating(.manual),
         .pcUpdating(.notBack), .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")),
         .pcNotStreaming(.failed("encoder")), .pcGraphicsCard(.screen), .pcGraphicsCard(.secondScreen),
-        .pcNotStreaming(.failed("locked")), .notRecognized, .mayBeOlder, .pcWentBack, .pairingsUnreadable,
+        .pcNotStreaming(.failed("locked")), .notRecognized, .notPaired, .mayBeOlder, .pcWentBack, .pairingsUnreadable,
     ]
 
     func testEveryProblemSaysWhatHappenedAndWhatToDoInPlainWords() {
@@ -103,6 +103,24 @@ final class TroubleTests: XCTestCase {
         }
         XCTAssertEqual(Trouble(.iPadOlder).action, .updateThisApp)
         XCTAssertEqual(Trouble(VersionMismatch.pcOlder).action, .retry)
+    }
+
+    /// Trying again comes first; what gives the private connection up is never
+    /// the big button, and says what it means.
+    func testGivingUpThePrivateConnectionIsNeverTheFirstButton() {
+        let gives: [Trouble.Action] = [.connectOpenly, .forgetPC, .forgetAll]
+        for problem in Self.problems {
+            let trouble = Trouble(problem)
+            XCTAssertFalse(trouble.action.map(gives.contains) ?? false, "\(problem)")
+            if let otherwise = trouble.otherwise { XCTAssertEqual(trouble.action, .retry, "\(problem): \(otherwise)") }
+        }
+        for (problem, otherwise) in [(ConnectionProblem.mayBeOlder, Trouble.Action.connectOpenly), (.pcWentBack, .forgetPC)] {
+            XCTAssertEqual(Trouble(problem).otherwise, otherwise)
+            XCTAssertTrue(Trouble(problem).detail.english.contains("Others on your network could look on")
+                || Trouble(problem).detail.english.contains("others on your network could look on"), "\(problem)")
+        }
+        XCTAssertEqual(Trouble(.pairingsUnreadable).otherwise, .forgetAll)
+        XCTAssertEqual(Trouble(.notPaired).action, .pairAgain)
     }
 
     /// What this iPad found out about a silent PC changes the advice.

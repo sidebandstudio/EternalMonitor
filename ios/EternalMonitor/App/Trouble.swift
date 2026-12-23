@@ -14,7 +14,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, openSettings, editAddress, updateThisApp, pairAgain, pair, connectOpenly
+        case retry, openSettings, editAddress, updateThisApp, pairAgain, pair, connectOpenly, forgetPC, forgetAll
     }
 
     let symbol: String
@@ -25,6 +25,8 @@ struct Trouble: Equatable {
     var waiting: Phrase?
     /// The one main button. None while nothing but waiting helps.
     var action: Action?
+    /// A way on for when that one didn't help, which gives something up.
+    private(set) var otherwise: Action?
     /// The PC this is about, and the title with its name.
     private(set) var pc: Computer?
     private var named: Phrase?
@@ -37,13 +39,14 @@ struct Trouble: Equatable {
 
     /// `named`: the title with the name of the PC it is about.
     private init(_ symbol: String, _ title: String.LocalizationValue, _ detail: String.LocalizationValue,
-                 waiting: String.LocalizationValue? = nil, action: Action? = .retry,
+                 waiting: String.LocalizationValue? = nil, action: Action? = .retry, otherwise: Action? = nil,
                  pc: Computer? = nil, named: ((String) -> String.LocalizationValue)? = nil) {
         self.symbol = symbol
         self.title = Phrase(title)
         self.detail = Phrase(detail)
         self.waiting = waiting.map(Phrase.init)
         self.action = action
+        self.otherwise = otherwise
         if let pc, let named {
             self.pc = pc
             self.named = Phrase(named(pc.inText))
@@ -181,23 +184,28 @@ struct Trouble: Equatable {
         case .notRecognized:
             self.init("lock.slash", "This PC doesn't recognize this iPad",
                       cable ? "It may have been removed there. Pair it again only if this is your PC."
-                          : "It may have been removed there. To pair it again, type the code your PC shows.", action: .pairAgain,
+                          : "It may have been removed there, or somebody else is signed in on that PC. To pair it again, type the code your PC shows.",
+                      action: .pairAgain,
                       pc: pc, named: { "\($0) doesn't recognize this iPad" })
+        case .notPaired:
+            self.init("lock.slash", "Pairing didn't work", "Your PC didn't keep it. Restart EternalMonitor there, then pair again.",
+                      action: .pairAgain)
         case .mayBeOlder:
-            self.init("lock.slash", "This PC may have an older version",
-                      "It didn't answer. Check that EternalMonitor is open there. An older version can only connect without encryption.",
-                      action: .connectOpenly)
+            self.init("lock.slash", "This PC didn't answer the code",
+                      "Check that EternalMonitor is open there, then try again. If it has an older version, you can connect anyway. Others on your network could look on.",
+                      otherwise: .connectOpenly)
         case .pcWentBack:
-            self.init("arrow.up.circle", "Your PC has an older version now",
-                      "Update EternalMonitor there. To go on with the older version, forget your paired PCs in Settings first.",
-                      pc: pc, named: { "\($0) has an older version now" })
+            self.init("lock.slash", "Your PC didn't connect privately",
+                      "Restart EternalMonitor there, then try again. If it has an older version now, forget this PC. Then the connection isn't private, and others on your network could look on.",
+                      otherwise: .forgetPC, pc: pc, named: { "\($0) didn't connect privately" })
         case .newPC(let name):
             self.init("cable.connector", "Pair with this PC?",
                       "This iPad doesn't know the PC on the cable. Pair only with a PC you trust.", action: .pair,
                       pc: Computer.clean(name).map { Computer(name: $0) }, named: { "Pair with \($0)?" })
         case .pairingsUnreadable:
             self.init("exclamationmark.triangle", "This iPad can't read its paired PCs",
-                      "Restart the iPad and try again. If that doesn't help, forget your paired PCs in Settings and pair again.")
+                      "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows.",
+                      otherwise: .forgetAll)
         }
     }
 

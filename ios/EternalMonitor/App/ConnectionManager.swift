@@ -1693,7 +1693,7 @@ final class ConnectionManager: ObservableObject {
         let pcTarget = isUSB ? "USB" : "\(normalizedHost):\(port)"
         // What one PC said about Apple Devices says nothing about another.
         if appleDevicesUnreachable?.target != pcTarget { keepAppleDevicesSighting(nil) }
-        let decision = isUSB ? cableDecision : decision
+        var decision = isUSB ? cableDecision : decision
         if isUSB { cableDecision = .none } else { self.decision = .none }
         let asked = explicitPairingToken
         explicitPairingToken = nil
@@ -1702,6 +1702,9 @@ final class ConnectionManager: ObservableObject {
             // Without them it can't tell which PCs it only speaks to sealed.
             if PrivateConnection.isOn { return cannotReadPairings(error, over: receiver) }
         }
+        // The person uses that PC without encryption, as long as it doesn't
+        // say that it can do better.
+        if decision == .none, PrivatePCs.isOpen(pairingAddress), !isUSB, !announcesSealing(normalizedHost) { decision = .openly }
         let scan = scannedKey.flatMap { $0.address == pairingAddress && $0.key == asked ? $0.scan : nil }
         let pairingToken = PrivateConnection.pairing(saved: saved, asked: asked, scan: scan) ?? Data(count: 16)
         attemptMove = isUSB ? nil : pendingMove
@@ -1985,7 +1988,9 @@ final class ConnectionManager: ObservableObject {
             var info = info
             // Its keys show which PC it is, as a token given back does.
             let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
-            if let pairing { info.authToken = isSamePC ? pairingToken : pairing }
+            // Or it is one this iPad has a key for, met where an older pairing is saved.
+            let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
+            if let pairing { info.authToken = isSamePC || isKnownPC ? pairingToken : pairing }
             if pairing != nil { PrivatePCs.remember(isUSB ? nil : pairingAddress, info.hostName) }
             Task { @MainActor [info] in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
@@ -2023,7 +2028,7 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
-                self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info, isUSB: isUSB)
+                self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
                     name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
@@ -2055,7 +2060,7 @@ final class ConnectionManager: ObservableObject {
                     // From now on this iPad connects to it with its keys.
                     self.attemptMove?.token = pairing
                     do {
-                        try self.pairingStore.moveOver(info.hostName, from: isSamePC ? pairingToken : nil, to: pairing)
+                        if isSamePC { try self.pairingStore.moveOver(from: pairingToken, to: pairing) }
                         try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress)
                     } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
@@ -2089,6 +2094,7 @@ final class ConnectionManager: ObservableObject {
             // Read on the channel's queue, where the refusal was recorded.
             let mismatch = channel?.lastMismatch
             let needsPairing = connection?.needsPairing == true
+            let showsNoCode = connection?.showsNoCode == true
             let stop = connection?.stopReason
             let pc = channel?.refusedBy ?? ""
             Task { @MainActor in
@@ -2139,7 +2145,7 @@ final class ConnectionManager: ObservableObject {
                     // may belong to another PC that had this address.
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
-                    prompt.reject(status)
+                    if showsNoCode { prompt.showsNoCode() } else { prompt.reject(status) }
                     self.pairingPrompt = prompt
                     self.record(.info, "pairing", status == .rateLimited ? "Pairing rate limited for 60 seconds" : "Pairing code required")
                     return
@@ -2149,9 +2155,6 @@ final class ConnectionManager: ObservableObject {
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
                     self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
-                // Only a PC from before v3 says it here, whichever version it names.
-                case .versionUnsupported where PairingStore.privateHost(pairingToken) != nil:
-                    self.problem = .pcWentBack
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
@@ -2161,7 +2164,7 @@ final class ConnectionManager: ObservableObject {
                 self.record(.error, "ctrl", self.connectionError ?? self.problem.map { "\($0)" } ?? "rejected")
                 switch status {
                 case .busy: self.disconnect(.pcBusy)
-                case .versionUnsupported where mismatch == .pcOlder || self.problem == .pcWentBack: self.disconnect(.oldPC)
+                case .versionUnsupported where mismatch == .pcOlder: self.disconnect(.oldPC)
                 default: self.disconnect(.pcRefused)
                 }
                 // Over the cable the PC dials again a second later, and would
@@ -2487,9 +2490,7 @@ final class ConnectionManager: ObservableObject {
         let hostId = pairing.flatMap(PairingStore.privateHost)
         guard hostId != nil || PrivateConnection.isOn else { return nil }
         let (isUSB, name) = (link.isUSB, attemptPCName)
-        let version = PCVersions.version(address: debugState.host, name: name.map(MovedPC.serviceName))
-        let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB,
-                                           knowsV3: PrivatePCs.contains(address: pairingAddress, name: name, version: version),
+        let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, known: known(pairingAddress, name, isUSB: isUSB),
                                            decision: decision, keys: privateKeys, queue: link.controlQueue, send: send,
                                            deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) })
         connection.onKnowsV3 = { if !isUSB { PrivatePCs.remember(pairingAddress, name) } }
@@ -2508,6 +2509,33 @@ final class ConnectionManager: ObservableObject {
         return connection
     }
 
+    /// What this iPad knows of the PC it is about to meet.
+    private func known(_ address: String, _ name: String?, isUSB: Bool) -> PrivateConnection.Known {
+        // `startAttempt` stopped if they can't be read.
+        let saved = try? pairingStore.sealed()
+        var known = PrivateConnection.Known()
+        if isUSB {
+            if let saved, saved.hasAny { known.cableTokens = saved.oldTokens }
+            return known
+        }
+        known.knowsV3 = announcesSealing(debugState.host)
+        guard !PrivatePCs.isOpen(address) else { return known }
+        // Bonjour numbers a second PC with one name.
+        let names = [name, name.map { String(Computer.withoutNumber($0)) }].compactMap { $0 }
+        if names.contains(where: { PrivatePCs.contains(address: address, name: $0) }) || PrivatePCs.contains(address: address, name: nil) {
+            known.knowsV3 = true
+        }
+        known.isPrivate = names.contains { saved?.names.contains($0) == true }
+        known.privateNames = (saved?.names ?? []).union(PrivatePCs.names)
+        return known
+    }
+
+    /// Whether the PC of this attempt, at `host`, announces that it takes
+    /// sealed connections.
+    private func announcesSealing(_ host: String) -> Bool {
+        PCVersions.seals(address: host, name: attemptPCName.map(MovedPC.serviceName)) == true
+    }
+
     private func startDeck(with computer: String, over channel: ControlChannel?) {
         deck.start(with: computer) { [weak channel] in channel?.sendDeck($0) }
     }
@@ -2516,11 +2544,15 @@ final class ConnectionManager: ObservableObject {
     /// that says why.
     private func askPerson(_ stop: PrivateConnection.Stop, isUSB: Bool) {
         record(.info, "private", "Waiting for a decision: \(stop)")
+        var stop = stop
+        // It is listed as a PC that doesn't seal its connections (any more).
+        if stop == .unanswered(mayBeOlder: false), !isUSB,
+           PCVersions.seals(address: debugState.host, name: attemptPCName.map(MovedPC.serviceName)) == false { stop = .wentBack }
         if awaitingPairing, stop == .unanswered(mayBeOlder: false) {
             pairingPrompt?.timedOut()
             return
         }
-        disconnect(stop == .unanswered(mayBeOlder: false) ? .connectTimeout : .pcRefused)
+        disconnect(stop == .unanswered(mayBeOlder: false) ? .connectTimeout : stop == .wentBack ? .oldPC : .pcRefused)
         switch stop {
         case .notRecognized(let hostId): stopFor(.notRecognized, cable: isUSB ? hostId : nil)
         case .newPC(let hostId, let name): stopFor(.newPC(name), cable: hostId)
@@ -2528,6 +2560,8 @@ final class ConnectionManager: ObservableObject {
         case .unanswered(mayBeOlder: false):
             stopFor(.noReply(usb: isUSB))
             refreshPCRecovery()
+        case .wentBack: stopFor(.pcWentBack)
+        case .notPaired: stopFor(.notPaired, cable: isUSB ? cablePC : nil)
         case .unreadable: stopFor(.pairingsUnreadable)
         }
         if isUSB { holdCable(.question) }
@@ -2556,9 +2590,11 @@ final class ConnectionManager: ObservableObject {
     /// with the PC's code, or over the cable.
     func pairAgain() {
         guard state == .disconnected else { return }
+        let isNewPC = if case .newPC = problem { true } else { false }
         problem = nil
-        if let cablePC {
-            cableDecision = .pair(cablePC)
+        if isNewPC || cablePC != nil {
+            // One that doesn't seal its connection has no id.
+            cableDecision = cablePC.map { .pair($0) } ?? .openly
             waitForCable(.asked)
             resumeUSBConnections()
         } else if let target = lastTarget {
@@ -2574,6 +2610,25 @@ final class ConnectionManager: ObservableObject {
         problem = nil
         decision = .openly
         connect(target: .udp(host: target.host, port: target.port))
+    }
+
+    /// The person lets go of a PC that didn't connect privately any more: it
+    /// is one this iPad never met, and it alone.
+    func forgetThisPC() {
+        guard state == .disconnected, problem == .pcWentBack, let target = lastTarget else { return }
+        let address = PairingStore.address(host: target.host, port: target.port)
+        do {
+            if let pairing = try pairingStore.token(address: address), let hostId = PairingStore.privateHost(pairing) {
+                try privateKeys.delete(hostId: hostId)
+                try pairingStore.forget(pairing)
+            }
+        } catch {
+            record(.error, "pairing", "The PC couldn't be forgotten: \(error)")
+            return stopFor(.pairingsUnreadable)
+        }
+        PrivatePCs.forget(address: address, name: attemptPCName)
+        problem = nil
+        connect(host: target.host, port: target.port, name: attemptPCName)
     }
 
     /// Drains the hot-path counters onto the MainActor at 4 Hz — cheap enough
@@ -3323,7 +3378,14 @@ final class ConnectionManager: ObservableObject {
                 return false
             }
         }
-        return await proves(host: host, port: pc.port, token: token)
+        switch await ask(host: host, port: pc.port, token: token) {
+        case .same: return true
+        case .other where PairingStore.privateHost(token) != nil && host == watch.host && !Task.isCancelled && pcReturnMayTry:
+            // It is back and doesn't know this iPad: only the person pairs it again.
+            stopFor(.notRecognized)
+            return false
+        default: return false
+        }
     }
 
     /// The one try at where Bonjour has the PC now, which proved the

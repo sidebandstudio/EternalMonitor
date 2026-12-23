@@ -15,7 +15,7 @@ final class ComingBackTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC",
-                        "returnByCable", "provenPCs", "privateConnection"]
+                        "returnByCable", "provenPCs", "privatePCs", "openPCs", "privateConnection"]
             .map { ($0, UserDefaults.standard.object(forKey: $0)) }
         // No cable listener in these tests.
         UserDefaults.standard.set(false, forKey: "allowUSB")
@@ -23,6 +23,7 @@ final class ComingBackTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: "autoResumeOnForeground")
         UserDefaults.standard.set(false, forKey: "returnByCable")
         ProvenPCs.forgetAll()
+        PrivatePCs.forgetAll()
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in defaults { UserDefaults.standard.set(value, forKey: key) }

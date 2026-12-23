@@ -126,14 +126,28 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
-    /// The PC named `name` has shown that it holds the keys `new` stands for:
-    /// it has that pairing at every address now. `old`: the one it showed it
-    /// had before.
-    func moveOver(_ name: String, from old: Data?, to new: Data) throws {
-        for record in try storage.records() where Self.privateHost(record.token) == nil
-            && (record.token == old || !name.isEmpty && record.account.hasPrefix("\(name)|")) {
+    /// The PC that has the pairing `old` has shown that it holds the keys
+    /// `new` stands for: it has that one at every address now. A name shows
+    /// nothing: two PCs may have the same.
+    func moveOver(from old: Data, to new: Data) throws {
+        for record in try storage.records() where record.token == old {
             try storage.save(account: record.account, token: new)
         }
+        revision += 1
+    }
+
+    /// The names of the PCs this iPad has sealed connections with, and the
+    /// pairings it has from before them.
+    func sealed() throws -> (names: Set<String>, hasAny: Bool, oldTokens: Set<Data>) {
+        let records = try storage.records().filter { Self.valid($0.token) }
+        let sealed = records.filter { Self.privateHost($0.token) != nil }
+        let names = sealed.map { $0.account.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|") }
+        return (Set(names).subtracting([""]), !sealed.isEmpty, Set(records.map(\.token).filter { Self.privateHost($0) == nil }))
+    }
+
+    /// The person forgets the PC `pairing` stands for, at every address.
+    func forget(_ pairing: Data) throws {
+        for record in try storage.records() where record.token == pairing { try storage.remove(account: record.account) }
         revision += 1
     }
 

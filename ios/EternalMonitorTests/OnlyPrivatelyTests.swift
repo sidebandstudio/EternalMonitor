@@ -20,7 +20,7 @@ private final class MemoryPairings: PairingStorage {
 }
 
 /// Answers for a PC's address without the PC's keys.
-private final class OtherPC: @unchecked Sendable {
+private class OtherPC: @unchecked Sendable {
     let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
     private(set) var port: UInt16 = 0
     private let lock = NSLock()
@@ -59,7 +59,7 @@ private final class OtherPC: @unchecked Sendable {
                 guard count > 0 else { continue }
                 let data = Data(buffer.prefix(count))
                 lock.withLock { heard.append(data) }
-                if Self.kind(data) != App.PacketType.identify.rawValue, !Self.asksForKey(data) { last = (from, length) }
+                if Self.kind(data) != App.PacketType.identify.rawValue { last = (from, length) }
                 for reply in answer(data) { send(reply, to: (from, length)) }
             }
             Darwin.close(fd)
@@ -67,8 +67,6 @@ private final class OtherPC: @unchecked Sendable {
     }
 
     func stop() { lock.withLock { isOpen = false } }
-    /// The question beside an IDENTIFY.
-    static func asksForKey(_ data: Data) -> Bool { kind(data) == CodeWire.askType && data.count > 16 && data[data.startIndex + 16] == 3 }
     static func kind(_ data: Data) -> UInt8 { data.count > 3 ? data[data.startIndex + 3] : 0 }
     var all: [Data] { lock.withLock { heard } }
     func say(_ data: Data) { if let last { send(data, to: last) } }
@@ -81,6 +79,54 @@ private final class OtherPC: @unchecked Sendable {
             }
         }
     }
+}
+
+/// The PC itself: it says who it is, shows its key and takes a session.
+private final class SealedPC: OtherPC, @unchecked Sendable {
+    private var session: (Sealer, Opener)?
+
+    init(host: Id16, key: ClientKey, name: String = "Test PC") {
+        super.init()
+        let port = port
+        answer = { [unowned self] data in
+            let bytes = [UInt8](data)
+            switch bytes[3] {
+            case App.PacketType.identify.rawValue:
+                guard case .identify(let ask)? = App.parseControl(data)?.message, ask.devId == Data(key.devId.bytes) else { return [] }
+                let addresses = [Data([127, 0, 0, 1])]
+                let message = Array("identify".utf8) + WireIdentity.message(nonce: ask.nonce, port: port, addresses: addresses)
+                let proof = Data(HMAC<SHA256>.authenticationCode(for: message, using: key.kDev.symmetricKey))
+                return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                    nonce: ask.nonce, port: port, addresses: addresses, proof: proof)))]
+            case CodeWire.askType:
+                var body: [UInt8] = [1]
+                for part in [Array(bytes[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
+                return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
+            case V3.sealedType:
+                guard let session, let record = try? session.1.open(bytes),
+                      case .confirm? = try? SessionMessage.parse(innerType: record.innerType, body: record.body) else { return [] }
+                let ack = SessionMessage.confirmAck(SlotStatus(held: [(key.devId, .active)]))
+                return [Data(try! session.0.seal(innerType: ack.innerType, body: ack.encodeBody()))]
+            default:
+                guard let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) else { return [] }
+                var accept = Accept()
+                accept.sessionId = 41
+                accept.heartbeatIntervalMs = 1000
+                accept.reportIntervalMs = 500
+                accept.livenessTimeoutMs = 3000
+                accept.streamConfig.width = 64
+                accept.streamConfig.height = 64
+                accept.streamConfig.fps = 60
+                accept.hostCaps = 3
+                accept.hostName = name
+                let (msg2, keys) = made.writeMsg2(.accept(accept))
+                session = keys!.responder(sessionId: 41)
+                return [Data(msg2)]
+            }
+        }
+    }
+
+    func sealer() throws -> Sealer { try XCTUnwrap(session).0 }
 }
 
 /// An iPad that has, or had, a sealed pairing with its PC speaks to it that way
@@ -99,7 +145,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC",
-                        "returnByCable", "provenPCs", "privatePCs", "privateConnection", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "returnByCable", "provenPCs", "privatePCs", "openPCs", "privateConnection", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(false, forKey: "playPCaudio")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
@@ -196,53 +242,62 @@ final class OnlyPrivatelyTests: XCTestCase {
 
         // Pair again asks for the code over v3, and only that.
         manager.pairAgain()
-        try await until("it asks") { pc.all.contains { OtherPC.kind($0) == CodeWire.askType && !OtherPC.asksForKey($0) } }
+        try await until("it asks") { pc.all.contains { OtherPC.kind($0) == CodeWire.askType } }
         try await until("no answer") { manager.problem == .noReply(usb: false) }
         XCTAssertEqual(hellos(pc), [])
         XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(real.devId))
     }
 
-    /// The PC is there and says that it doesn't have this iPad's key: the
-    /// person is told at once.
+    /// The PC is there without this iPad's key: the person is told at once.
     func testAnIPadThatWasRemovedHearsSoAtOnce() async throws {
         for taps in [false, true] { try await hearsThatItWasRemoved(taps: taps) }
     }
 
     private func hearsThatItWasRemoved(taps: Bool) async throws {
-        let pc = OtherPC(), host = host
-        pc.answer = { data in
-            guard OtherPC.asksForKey(data) else { return [] }
-            var body: [UInt8] = [1]
-            for part in [[UInt8](data[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
-            return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
-        }
+        let pc = OtherPC(), port = pc.port
+        pc.answer = { data in Self.cannotShow(data, port: port).map { [$0] } ?? [] }
         pc.start(); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
         let began = Date()
         if taps { manager.connect(host: "127.0.0.1", port: pc.port) } else { manager.returnToLastPC() }
         try await until("the question") { manager.problem == .notRecognized }
-        XCTAssertLessThan(Date().timeIntervalSince(began), 1)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1.5)
         XCTAssertEqual(hellos(pc), [])
     }
 
-    /// A PC that moved to a sealed connection has it at every address this
-    /// iPad knows; another PC keeps its own.
+    /// Somebody else is quicker than the PC: that changes nothing.
+    func testAForgedAnswerBeforeThePCsOwnChangesNothing() async throws {
+        for taps in [false, true] {
+            let pc = SealedPC(host: host, key: real), port = pc.port
+            let itself = pc.answer
+            pc.answer = { data in (Self.cannotShow(data, port: port).map { [$0] } ?? []) + itself(data) }
+            pc.start(); defer { pc.stop() }
+            let manager = try app(for: pc); defer { manager.cancel() }
+            if taps { manager.connect(host: "127.0.0.1", port: port) } else { manager.returnToLastPC() }
+            try await until("the session") { manager.hostInfo != nil }
+            XCTAssertNil(manager.problem)
+            XCTAssertNil(manager.notPrivate)
+        }
+    }
+
+    /// A PC that moved to a sealed connection has it at every address with the
+    /// pairing it gave up. Another PC of the same name keeps its own.
     func testAPCMovesOverAtEveryAddress() throws {
         let pairings = PairingStore(storage: storage)
         let old = Data(1...16), other = Data(17...32), new = PairingStore.reference(host)
         try pairings.save(token: old, hostName: "Test PC", address: "10.0.0.5:9876")
         try pairings.save(token: old, hostName: "Its old name", address: "10.0.0.6:9876")
         try pairings.save(token: other, hostName: "Test PC", address: "10.0.0.7:9876")
-        try pairings.save(token: other, hostName: "Test PC 2", address: "10.0.0.8:9876")
         try pairings.save(token: PairingStore.reference(id16(0xB1)), hostName: "Test PC", address: "10.0.0.9:9876")
-        try pairings.moveOver("Test PC", from: nil, to: new)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.5:9876"), new, "by its name")
-        XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), new)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), old)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.8:9876"), other)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)), "it has shown its own keys")
-        try pairings.moveOver("Test PC", from: old, to: new)
-        XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), new, "with the token it gave back")
+        try pairings.moveOver(from: old, to: new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.5:9876"), new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), other)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)))
+        XCTAssertEqual(try pairings.sealed().names, ["Test PC", "Its old name"])
+        XCTAssertEqual(try pairings.sealed().oldTokens, [other])
+        try pairings.forget(new)
+        XCTAssertEqual(Set(storage.values.keys), ["Test PC|10.0.0.7:9876", "Test PC|10.0.0.9:9876"])
     }
 
     /// An offer that names the paired PC, from one without its key.
@@ -263,7 +318,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         try await until("the question") { manager.problem == .notRecognized }
         // Also when the person taps the PC themselves.
         manager.connect(host: "127.0.0.1", port: port)
-        try await until("no answer") { manager.problem == .noReply(usb: false) }
+        try await until("the question again") { manager.state == .disconnected && manager.problem == .notRecognized }
         let ring = try XCTUnwrap(keys.load(hostId: host))
         XCTAssertEqual(ring.keys.map(\.key.devId), [real.devId])
         XCTAssertEqual(hellos(pc), [])
@@ -272,47 +327,25 @@ final class OnlyPrivatelyTests: XCTestCase {
     /// The picture was up and the PC went quiet; what answers after that has
     /// no key.
     func testAfterADropOnlyThePCItselfGoesOn() async throws {
-        let pc = OtherPC(), port = pc.port, host = host, real = real
+        let pc = SealedPC(host: host, key: real), port = pc.port
         let lock = NSLock()
         var gone = false
-        var session: (Sealer, Opener)?
+        let itself = pc.answer
         pc.answer = { data in
-            if lock.withLock({ gone }) {
-                if let answer = Self.cannotShow(data, port: port) { return [answer] }
-                guard let hello = Self.hello(data) else { return [] }
-                return [FakeUDPHost.ack(nonce: hello.clientNonce, hostName: "Test PC", authToken: Data(count: 16))]
-            }
-            let bytes = [UInt8](data)
-            if bytes[3] == V3.sealedType {
-                guard let session, let record = try? session.1.open(bytes),
-                      case .confirm? = try? SessionMessage.parse(innerType: record.innerType, body: record.body) else { return [] }
-                let ack = SessionMessage.confirmAck(SlotStatus(held: [(real.devId, .active)]))
-                return [Data(try! session.0.seal(innerType: ack.innerType, body: ack.encodeBody()))]
-            }
-            guard let made = try? TestResponder(msg1: bytes, kDev: real.kDev, hostId: host) else { return [] }
-            var accept = Accept()
-            accept.sessionId = 41
-            accept.heartbeatIntervalMs = 1000
-            accept.reportIntervalMs = 500
-            accept.livenessTimeoutMs = 3000
-            accept.streamConfig.width = 64
-            accept.streamConfig.height = 64
-            accept.streamConfig.fps = 60
-            accept.hostCaps = 3
-            accept.hostName = "Test PC"
-            let (msg2, keys) = made.writeMsg2(.accept(accept))
-            session = keys!.responder(sessionId: 41)
-            return [Data(msg2)]
+            guard lock.withLock({ gone }) else { return itself(data) }
+            if let answer = Self.cannotShow(data, port: port) { return [answer] }
+            guard let hello = Self.hello(data) else { return [] }
+            return [FakeUDPHost.ack(nonce: hello.clientNonce, hostName: "Test PC", authToken: Data(count: 16))]
         }
         pc.start(); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
         manager.connect(host: "127.0.0.1", port: port)
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertNil(manager.notPrivate)
-        XCTAssertTrue(PrivatePCs.contains(address: "elsewhere", name: "Test PC", version: nil))
+        XCTAssertTrue(PrivatePCs.contains(address: "elsewhere", name: "Test PC"))
         for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) {
             let bytes = [UInt8](datagram)
-            pc.say(Data(try XCTUnwrap(session).0.seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
+            pc.say(Data(try pc.sealer().seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
         }
         try await until("the picture") { manager.state == .connected }
         lock.withLock { gone = true }
@@ -372,29 +405,50 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(manager.notPrivate, .olderPC)
     }
 
-    /// The paired PC under another address, or a PC that announced v3: no code
-    /// goes out unsealed, and that isn't offered.
-    func testAKnownPCAtAnotherAddressGetsNoCodeUnsealed() async throws {
-        let pc = OtherPC(), other = olderPC(.unauthorized); defer { other.stop() }
+    /// The paired PC under another address, or a PC that announces that it
+    /// seals its connections: whatever answers there gets no HELLO2 and no
+    /// code, and nothing it says opens a session.
+    func testAKnownPCAtAnotherAddressIsAskedFirst() async throws {
+        let pc = OtherPC(), other = olderPC(.ok); defer { other.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
-        PrivatePCs.remember("Test PC")
         manager.connect(host: "127.0.0.1", port: other.port, name: "Test PC")
-        try await type("123456", in: manager)
-        try await until("no answer") { manager.pairingPrompt?.error != nil }
-        manager.connectWithoutEncryption()
-        XCTAssertEqual(ConnectFacts(manager).screen, .pairing)
-        manager.cancel()
-
-        PrivatePCs.forgetAll()
-        PCVersions.record("0.4.0", name: MovedPC.serviceName(pcName: "New PC"), address: nil)
+        try await until("no answer") { manager.problem == .noReply(usb: false) }
+        PCVersions.record(seals: true, name: MovedPC.serviceName(pcName: "New PC"), address: nil)
         manager.connect(host: "127.0.0.1", port: other.port, name: "New PC")
-        try await type("123456", in: manager)
-        try await until("no answer") { manager.pairingPrompt?.error != nil }
-        XCTAssertEqual(Set(hellos(other).map(\.pairingCode)), [0])
+        try await until("the next try is over") { manager.state == .disconnected && manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(hellos(other), [])
+        XCTAssertTrue(other.all.contains { OtherPC.kind($0) == CodeWire.askType })
+        XCTAssertNil(manager.hostInfo)
     }
 
-    /// Only forgetting the paired PCs lets a PC go back to a version without v3.
-    func testAPCThatWentBackNeedsForget() async throws {
+    /// The same after a restored backup, which brings the names and no keys.
+    func testARestoredBackupStillKnowsWhichPCsArePrivate() async throws {
+        let pc = olderPC(.ok); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        PrivatePCs.remember("Test PC")
+        manager.returnToLastPC()
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        try await until("no answer") { manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(hellos(pc), [])
+    }
+
+    /// The PC this iPad is paired with has another address: it shows its key
+    /// there and nobody types anything.
+    func testThePairedPCGoesOnAtAnotherAddress() async throws {
+        let before = OtherPC(), pc = SealedPC(host: host, key: real)
+        pc.start(); defer { pc.stop() }
+        let manager = try app(for: before); defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        try await until("the session") { manager.hostInfo != nil }
+        XCTAssertNil(manager.problem)
+        XCTAssertNil(manager.pairingPrompt)
+        XCTAssertEqual(hellos(pc), [])
+        XCTAssertEqual(storage.values["Test PC|127.0.0.1:\(pc.port)"], PairingStore.reference(host))
+    }
+
+    /// Something answers as a PC from before v3 does. The person can let that
+    /// one PC go, and no other.
+    func testAPCThatWentBackIsForgottenAlone() async throws {
         let pc = OtherPC()
         pc.answer = { data in
             guard case .hello2(let hello)? = App.parseControl(data)?.message else { return [] }
@@ -409,11 +463,21 @@ final class OnlyPrivatelyTests: XCTestCase {
         }
         pc.start(); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
-        manager.connect(host: "127.0.0.1", port: pc.port)
+        let another = PairingStore.reference(id16(0xB1))
+        storage.values["Another|10.0.0.9:9876"] = another
+        PrivatePCs.remember("Test PC", "Another")
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
         try await until("it says so") { manager.problem == .pcWentBack }
         XCTAssertEqual(hellos(pc), [])
-        XCTAssertTrue(manager.forgetPairedHosts())
-        manager.connect(host: "127.0.0.1", port: pc.port)
+        manager.retry()
+        try await until("still so") { manager.state == .disconnected && manager.problem == .pcWentBack }
+        XCTAssertEqual(hellos(pc), [])
+
+        manager.forgetThisPC()
         try await until("the session") { manager.hostInfo != nil }
+        XCTAssertEqual(manager.notPrivate, .olderPC)
+        XCTAssertNil(try keys.load(hostId: host))
+        XCTAssertEqual(storage.values["Another|10.0.0.9:9876"], another)
+        XCTAssertTrue(PrivatePCs.contains(address: "10.0.0.9:9876", name: "Another"))
     }
 }

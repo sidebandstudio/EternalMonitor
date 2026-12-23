@@ -73,78 +73,6 @@
         }
       }
     },
-    "%@ has an older version now" : {
-      "comment" : "The computer's name, as its owner set it",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لدى %@ الآن إصدار أقدم"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ hat jetzt eine ältere Version"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ has an older version now"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ tiene ahora una versión anterior"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ a maintenant une version plus ancienne"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ पर अब पुराना वर्शन है"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ のバージョンが古くなっています"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@이(가) 이제 이전 버전입니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ está com uma versão mais antiga agora"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На %@ теперь старая версия"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 现在使用的是旧版本"
-          }
-        }
-      }
-    },
     "%@ is locked" : {
       "comment" : "The computer's name, as its owner set it",
       "extractionState" : "manual",
@@ -1570,71 +1498,6 @@
         }
       }
     },
-    "Connect without encryption" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الاتصال بدون تشفير"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ohne Verschlüsselung verbinden"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conectar sin cifrado"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se connecter sans chiffrement"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "बिना एन्क्रिप्शन के कनेक्ट करें"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暗号化なしで接続"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "암호화 없이 연결"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conectar sem criptografia"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Подключиться без шифрования"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不加密连接"
-          }
-        }
-      }
-    },
     "Connected to %@ over the cable." : {
       "comment" : "The PC's name",
       "extractionState" : "manual",
@@ -2774,71 +2637,6 @@
         }
       }
     },
-    "It didn't answer. Check that EternalMonitor is open there. An older version can only connect without encryption." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لم يستجب. تأكد من أن EternalMonitor مفتوح عليه. الإصدار الأقدم لا يتصل إلا بدون تشفير."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Er hat nicht geantwortet. Prüfe, ob EternalMonitor dort geöffnet ist. Eine ältere Version kann sich nur ohne Verschlüsselung verbinden."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No respondió. Revisa que EternalMonitor esté abierto allí. Una versión anterior solo puede conectarse sin cifrado."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il n'a pas répondu. Vérifiez qu'EternalMonitor y est ouvert. Une version plus ancienne ne peut se connecter que sans chiffrement."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "उसने जवाब नहीं दिया। देखें कि वहाँ EternalMonitor खुला है। पुराना वर्शन केवल बिना एन्क्रिप्शन के कनेक्ट हो सकता है।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "応答がありませんでした。PC で EternalMonitor が開いているか確認してください。古いバージョンは暗号化なしでしか接続できません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "응답이 없습니다. PC에 EternalMonitor가 열려 있는지 확인하세요. 이전 버전은 암호화 없이만 연결할 수 있습니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ele não respondeu. Confira se o EternalMonitor está aberto lá. Uma versão mais antiga só se conecta sem criptografia."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Он не ответил. Проверьте, что EternalMonitor там открыт. Старая версия подключается только без шифрования."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它没有响应。请确认电脑上已打开 EternalMonitor。旧版本只能以不加密的方式连接。"
-          }
-        }
-      }
-    },
     "Getting your buttons" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3068,6 +2866,12 @@
             "value" : "Er ist gesperrt."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is locked."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3133,6 +2937,12 @@
             "value" : "Vielleicht wurde es dort entfernt. Kopple es nur neu, wenn das dein PC ist."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It may have been removed there. Pair it again only if this is your PC."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -3179,71 +2989,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它可能已在电脑上被移除。请确认这是你的电脑，再重新配对。"
-          }
-        }
-      }
-    },
-    "It may have been removed there. To pair it again, type the code your PC shows." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ربما أُزيل من هناك. لإقرانه من جديد، اكتب الرمز الذي يعرضه الكمبيوتر."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vielleicht wurde es dort entfernt. Um es neu zu koppeln, gib den Code ein, den dein PC zeigt."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Puede que lo hayan quitado allí. Para vincularlo de nuevo, escribe el código que muestra tu PC."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il y a peut-être été supprimé. Pour le jumeler de nouveau, saisissez le code affiché sur votre PC."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "हो सकता है उसे वहाँ से हटा दिया गया हो। फिर से पेयर करने के लिए अपने PC पर दिख रहा कोड डालें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC 側で削除された可能性があります。もう一度ペアリングするには、PC に表示されるコードを入力してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC에서 제거되었을 수 있습니다. 다시 페어링하려면 PC에 표시된 코드를 입력하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ele pode ter sido removido lá. Para parear de novo, digite o código que seu PC mostra."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Возможно, его там удалили. Чтобы выполнить сопряжение снова, введите код, который показывает ПК."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它可能已在电脑上被移除。要重新配对，请输入电脑显示的配对码。"
           }
         }
       }
@@ -5039,6 +4784,12 @@
             "value" : "Koppeln"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -5102,6 +4853,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Neu koppeln"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair again"
           }
         },
         "es" : {
@@ -5169,6 +4926,12 @@
             "value" : "Mit %@ koppeln?"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair with %@?"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -5232,6 +4995,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mit diesem PC koppeln?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair with this PC?"
           }
         },
         "es" : {
@@ -6634,71 +6403,6 @@
         }
       }
     },
-    "Restart the iPad and try again. If that doesn't help, forget your paired PCs in Settings and pair again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أعد تشغيل الـ iPad وحاول مرة أخرى. إذا لم ينفع ذلك، فانسَ أجهزة الكمبيوتر المقترنة في الإعدادات وأعد الاقتران."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Starte das iPad neu und versuch es noch einmal. Wenn das nicht hilft, vergiss deine gekoppelten PCs in den Einstellungen und kopple neu."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reinicia el iPad e inténtalo de nuevo. Si no funciona, olvida tus PC vinculados en Ajustes y vuelve a vincular."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redémarrez l'iPad et réessayez. Si cela ne suffit pas, oubliez les PC jumelés dans les réglages et jumelez à nouveau."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPad रीस्टार्ट करके फिर कोशिश करें। इससे मदद न मिले तो सेटिंग्स में पेयर किए गए PC भूल जाएँ और फिर से पेयर करें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPad を再起動して、もう一度お試しください。それでも直らない場合は、設定でペアリング済みの PC を削除し、ペアリングし直してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPad를 다시 시작한 뒤 다시 시도하세요. 그래도 안 되면 설정에서 페어링된 PC를 지우고 다시 페어링하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reinicie o iPad e tente de novo. Se não resolver, esqueça os PCs pareados em Ajustes e pareie de novo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Перезапустите iPad и попробуйте ещё раз. Если не поможет, забудьте сопряжённые ПК в настройках и выполните сопряжение снова."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请重新启动 iPad 后再试。如果仍不行，请在“设置”中忘记已配对的电脑，然后重新配对。"
-          }
-        }
-      }
-    },
     "Resume after switching apps" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7712,6 +7416,12 @@
             "value" : "Das hat diesmal nicht geklappt. Die nächste Verbindung versucht es wieder."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That didn't work this time. The next connection tries it again."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -7905,71 +7615,6 @@
         }
       }
     },
-    "This connection isn't private yet" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "هذا الاتصال ليس خاصًا بعد"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diese Verbindung ist noch nicht privat"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta conexión aún no es privada"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cette connexion n'est pas encore privée"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "यह कनेक्शन अभी निजी नहीं है"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この接続はまだ保護されていません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 연결은 아직 비공개가 아닙니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta conexão ainda não é privada"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Это подключение пока не защищено"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此连接尚未加密保护"
-          }
-        }
-      }
-    },
     "This iPad can't read its paired PCs" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7983,6 +7628,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dieses iPad kann seine gekoppelten PCs nicht lesen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This iPad can't read its paired PCs"
           }
         },
         "es" : {
@@ -8050,6 +7701,12 @@
             "value" : "Dieses iPad kennt den PC am Kabel nicht. Kopple es nur mit einem PC, dem du vertraust."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This iPad doesn't know the PC on the cable. Pair only with a PC you trust."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -8115,6 +7772,12 @@
             "value" : "Dieser PC erkennt dieses iPad nicht"
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This PC doesn't recognize this iPad"
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -8161,71 +7824,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这台电脑不认识这台 iPad"
-          }
-        }
-      }
-    },
-    "This PC may have an older version" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ربما لدى هذا الكمبيوتر إصدار أقدم"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser PC hat vielleicht eine ältere Version"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Es posible que este PC tenga una versión anterior"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ce PC a peut-être une version plus ancienne"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "इस PC पर शायद पुराना वर्शन है"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この PC は古いバージョンかもしれません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 PC에 이전 버전이 있을 수 있습니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este PC pode ter uma versão mais antiga"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Возможно, на этом ПК старая версия"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这台电脑可能使用旧版本"
           }
         }
       }
@@ -8385,6 +7983,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Entsperre ihn, um dieses iPad per Kabel zu koppeln."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock it to pair this iPad over the cable."
           }
         },
         "es" : {
@@ -8576,71 +8180,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新 %@ 上的 EternalMonitor，让串流更快更稳定。在 PC 上从 eternalmonitor.dev 下载。"
-          }
-        }
-      }
-    },
-    "Update EternalMonitor there. To go on with the older version, forget your paired PCs in Settings first." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "حدِّث EternalMonitor عليه. للمتابعة بالإصدار الأقدم، انسَ أولًا أجهزة الكمبيوتر المقترنة في الإعدادات."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aktualisiere EternalMonitor dort. Um bei der älteren Version zu bleiben, vergiss zuerst deine gekoppelten PCs in den Einstellungen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualiza EternalMonitor allí. Para seguir con la versión anterior, primero olvida tus PC vinculados en Ajustes."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mettez-y EternalMonitor à jour. Pour continuer avec l'ancienne version, oubliez d'abord les PC jumelés dans les réglages."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "वहाँ EternalMonitor अपडेट करें। पुराने वर्शन के साथ जारी रखने के लिए, पहले सेटिंग्स में पेयर किए गए PC भूल जाएँ।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC の EternalMonitor をアップデートしてください。古いバージョンのまま使うには、先に設定でペアリング済みの PC を削除します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC에서 EternalMonitor를 업데이트하세요. 이전 버전을 계속 쓰려면 먼저 설정에서 페어링된 PC를 지우세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Atualize o EternalMonitor lá. Para continuar com a versão mais antiga, primeiro esqueça os PCs pareados em Ajustes."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Обновите там EternalMonitor. Чтобы остаться на старой версии, сначала забудьте сопряжённые ПК в настройках."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在电脑上更新 EternalMonitor。如果要继续使用旧版本，请先在“设置”中忘记已配对的电脑。"
           }
         }
       }
@@ -9443,6 +8982,12 @@
             "value" : "Dein PC fragt nicht nach einem Code. Schalte das in seinen Einstellungen ein und verbinde dich neu."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC doesn't ask for a code. Turn that on in its Settings, then connect again."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -9493,71 +9038,6 @@
         }
       }
     },
-    "Your PC has an older version now" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لدى الكمبيوتر الآن إصدار أقدم"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dein PC hat jetzt eine ältere Version"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tu PC tiene ahora una versión anterior"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre PC a maintenant une version plus ancienne"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "आपके PC पर अब पुराना वर्शन है"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC のバージョンが古くなっています"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC가 이제 이전 버전입니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Seu PC está com uma versão mais antiga agora"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На ПК теперь старая версия"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的电脑现在使用的是旧版本"
-          }
-        }
-      }
-    },
     "Your PC has an older version. It becomes private once you update EternalMonitor there." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9571,6 +9051,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dein PC hat eine ältere Version. Sie wird privat, sobald du EternalMonitor dort aktualisierst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC has an older version. It becomes private once you update EternalMonitor there."
           }
         },
         "es" : {
@@ -9708,6 +9194,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dein PC ist gesperrt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC is locked"
           }
         },
         "es" : {
@@ -43595,6 +43087,1000 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择摄像头"
+          }
+        }
+      }
+    },
+    "It may have been removed there, or somebody else is signed in on that PC. To pair it again, type the code your PC shows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ربما أُزيل من هناك، أو سجّل شخص آخر الدخول على ذلك الكمبيوتر. لإقرانه من جديد، اكتب الرمز الذي يعرضه الكمبيوتر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vielleicht wurde es dort entfernt, oder an dem PC ist jemand anderes angemeldet. Um es neu zu koppeln, gib den Code ein, den dein PC zeigt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It may have been removed there, or somebody else is signed in on that PC. To pair it again, type the code your PC shows."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que lo hayan quitado allí o que otra persona haya iniciado sesión en ese PC. Para vincularlo de nuevo, escribe el código que muestra tu PC."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il y a peut-être été supprimé, ou quelqu'un d'autre a ouvert une session sur ce PC. Pour le jumeler de nouveau, saisissez le code affiché sur votre PC."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "हो सकता है उसे वहाँ से हटा दिया गया हो, या उस PC पर कोई और साइन इन हो। फिर से पेयर करने के लिए अपने PC पर दिख रहा कोड डालें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC 側で削除されたか、その PC に別の人がサインインしている可能性があります。もう一度ペアリングするには、PC に表示されるコードを入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에서 제거되었거나 그 PC에 다른 사람이 로그인했을 수 있습니다. 다시 페어링하려면 PC에 표시된 코드를 입력하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele pode ter sido removido lá, ou outra pessoa entrou nesse PC. Para parear de novo, digite o código que seu PC mostra."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возможно, его там удалили или на этом ПК вошёл другой человек. Чтобы выполнить сопряжение снова, введите код, который показывает ПК."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它可能已在电脑上被移除，或者那台电脑登录的是其他人。要重新配对，请输入电脑显示的配对码。"
+          }
+        }
+      }
+    },
+    "Pairing didn't work" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم ينجح الاقتران"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Koppeln hat nicht geklappt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pairing didn't work"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo vincular"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jumelage n'a pas fonctionné"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पेयरिंग नहीं हो पाई"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングできませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링하지 못했습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O pareamento não funcionou"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось выполнить сопряжение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对未成功"
+          }
+        }
+      }
+    },
+    "Your PC didn't keep it. Restart EternalMonitor there, then pair again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يحتفظ به الكمبيوتر. أعد تشغيل EternalMonitor هناك، ثم أعد الاقتران."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein PC hat die Kopplung nicht behalten. Starte EternalMonitor dort neu und kopple dann noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC didn't keep it. Restart EternalMonitor there, then pair again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu PC no lo guardó. Reinicia EternalMonitor allí y vuelve a vincular."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre PC ne l'a pas conservé. Redémarrez EternalMonitor sur le PC, puis jumelez de nouveau."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके PC ने उसे सहेजा नहीं। वहाँ EternalMonitor रीस्टार्ट करें, फिर दोबारा पेयर करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC に保存されませんでした。PC で EternalMonitor を再起動してから、もう一度ペアリングしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에 저장되지 않았습니다. PC에서 EternalMonitor를 다시 시작한 뒤 다시 페어링하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu PC não o guardou. Reinicie o EternalMonitor lá e pareie de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ПК не сохранил сопряжение. Перезапустите там EternalMonitor и выполните сопряжение снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑没有保存这次配对。请在电脑上重新启动 EternalMonitor，然后再次配对。"
+          }
+        }
+      }
+    },
+    "This PC didn't answer the code" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يرد هذا الكمبيوتر على الرمز"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser PC hat auf den Code nicht geantwortet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This PC didn't answer the code"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este PC no respondió al código"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce PC n'a pas répondu au code"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस PC ने कोड का जवाब नहीं दिया"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この PC はコードに応答しませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC가 코드에 응답하지 않았습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este PC não respondeu ao código"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот ПК не ответил на код"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑没有回应配对码"
+          }
+        }
+      }
+    },
+    "Check that EternalMonitor is open there, then try again. If it has an older version, you can connect anyway. Others on your network could look on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تأكد من أن EternalMonitor مفتوح هناك، ثم حاول مرة أخرى. إذا كان لديه إصدار أقدم، يمكنك الاتصال على أي حال. وقد يتمكن آخرون على شبكتك من المشاهدة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe, ob EternalMonitor dort geöffnet ist, und versuch es noch einmal. Hat er eine ältere Version, kannst du dich trotzdem verbinden. Andere in deinem Netzwerk könnten dann mitsehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check that EternalMonitor is open there, then try again. If it has an older version, you can connect anyway. Others on your network could look on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba que EternalMonitor esté abierto allí e inténtalo de nuevo. Si tiene una versión anterior, puedes conectar de todos modos. Otras personas de tu red podrían ver la pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez qu'EternalMonitor y est ouvert, puis réessayez. S'il a une version plus ancienne, vous pouvez vous connecter quand même. D'autres personnes sur votre réseau pourraient alors regarder."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "देखें कि वहाँ EternalMonitor खुला है, फिर दोबारा कोशिश करें। अगर उस पर पुराना वर्शन है, तो आप फिर भी कनेक्ट कर सकते हैं। आपके नेटवर्क पर दूसरे लोग देख सकते हैं।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC で EternalMonitor が開いていることを確認して、もう一度お試しください。古いバージョンの場合は、このまま接続できます。ただし、同じネットワークの他の人に見られる可能性があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에서 EternalMonitor가 열려 있는지 확인한 뒤 다시 시도하세요. 이전 버전이라면 그래도 연결할 수 있습니다. 다만 같은 네트워크의 다른 사람이 볼 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confira se o EternalMonitor está aberto lá e tente de novo. Se ele tiver uma versão mais antiga, você pode conectar mesmo assim. Outras pessoas na sua rede poderiam ver a tela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверьте, что там открыт EternalMonitor, и попробуйте ещё раз. Если там старая версия, можно подключиться всё равно. Тогда другие в вашей сети смогут видеть экран."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请确认电脑上已打开 EternalMonitor，然后重试。如果它是旧版本，你仍可继续连接。同一网络中的其他人可能会看到画面。"
+          }
+        }
+      }
+    },
+    "Your PC didn't connect privately" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتصل جهاز الكمبيوتر بشكل خاص"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein PC hat sich nicht privat verbunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC didn't connect privately"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu PC no se conectó de forma privada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre PC ne s'est pas connecté de façon privée"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपका PC निजी तौर पर कनेक्ट नहीं हुआ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お使いの PC は保護された接続になりませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC가 비공개로 연결되지 않았습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu PC não se conectou de forma privada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ПК не установил защищённое подключение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的电脑没有建立加密连接"
+          }
+        }
+      }
+    },
+    "%@ didn't connect privately" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتصل %@ بشكل خاص"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ hat sich nicht privat verbunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ didn't connect privately"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no se conectó de forma privada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ne s'est pas connecté de façon privée"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ निजी तौर पर कनेक्ट नहीं हुआ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は保護された接続になりませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 비공개로 연결되지 않았습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não se conectou de forma privada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ не установил защищённое подключение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 没有建立加密连接"
+          }
+        }
+      }
+    },
+    "Restart EternalMonitor there, then try again. If it has an older version now, forget this PC. Then the connection isn't private, and others on your network could look on." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعد تشغيل EternalMonitor هناك، ثم حاول مرة أخرى. إذا كان لديه الآن إصدار أقدم، فانسَ هذا الكمبيوتر. عندها لا يكون الاتصال خاصًا، وقد يتمكن آخرون على شبكتك من المشاهدة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starte EternalMonitor dort neu und versuch es noch einmal. Hat er jetzt eine ältere Version, vergiss diesen PC. Dann ist die Verbindung nicht privat, und andere in deinem Netzwerk könnten mitsehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart EternalMonitor there, then try again. If it has an older version now, forget this PC. Then the connection isn't private, and others on your network could look on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reinicia EternalMonitor allí e inténtalo de nuevo. Si ahora tiene una versión anterior, olvida este PC. Entonces la conexión no será privada y otras personas de tu red podrían ver la pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redémarrez EternalMonitor sur le PC, puis réessayez. S'il a maintenant une version plus ancienne, oubliez ce PC. La connexion ne sera alors pas privée, et d'autres personnes sur votre réseau pourraient regarder."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वहाँ EternalMonitor रीस्टार्ट करें, फिर दोबारा कोशिश करें। अगर उस पर अब पुराना वर्शन है, तो इस PC को भूल जाएँ। तब कनेक्शन निजी नहीं रहेगा और आपके नेटवर्क पर दूसरे लोग देख सकते हैं।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC で EternalMonitor を再起動して、もう一度お試しください。古いバージョンに戻した場合は、この PC を削除してください。その場合、接続は保護されなくなり、同じネットワークの他の人に見られる可能性があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에서 EternalMonitor를 다시 시작한 뒤 다시 시도하세요. 지금 이전 버전이라면 이 PC를 지우세요. 그러면 연결이 비공개가 아니며 같은 네트워크의 다른 사람이 볼 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reinicie o EternalMonitor lá e tente de novo. Se agora ele tiver uma versão mais antiga, esqueça este PC. Aí a conexão não será privada, e outras pessoas na sua rede poderiam ver a tela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезапустите там EternalMonitor и попробуйте ещё раз. Если теперь там старая версия, забудьте этот ПК. Тогда подключение не будет защищено, и другие в вашей сети смогут видеть экран."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在电脑上重新启动 EternalMonitor，然后重试。如果它现在是旧版本，请忘记这台电脑。这样连接将不再加密，同一网络中的其他人可能会看到画面。"
+          }
+        }
+      }
+    },
+    "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعد تشغيل الـ iPad وحاول مرة أخرى. إذا لم ينفع ذلك، فانسَ أجهزة الكمبيوتر المقترنة. ثم أعد الاقتران بالرمز الذي يعرضه الكمبيوتر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starte das iPad neu und versuch es noch einmal. Wenn das nicht hilft, vergiss deine gekoppelten PCs. Kopple dann neu mit dem Code, den dein PC zeigt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reinicia el iPad e inténtalo de nuevo. Si no funciona, olvida tus PC vinculados. Después vuelve a vincular con el código que muestra tu PC."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redémarrez l'iPad et réessayez. Si cela ne suffit pas, oubliez les PC jumelés. Jumelez ensuite de nouveau avec le code affiché sur votre PC."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPad रीस्टार्ट करके फिर कोशिश करें। इससे मदद न मिले तो पेयर किए गए PC भूल जाएँ। फिर अपने PC पर दिख रहे कोड से दोबारा पेयर करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPad を再起動して、もう一度お試しください。それでも直らない場合は、ペアリング済みの PC を削除してください。その後、PC に表示されるコードでペアリングし直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPad를 다시 시작한 뒤 다시 시도하세요. 그래도 안 되면 페어링된 PC를 지우세요. 그런 다음 PC에 표시된 코드로 다시 페어링하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reinicie o iPad e tente de novo. Se não resolver, esqueça os PCs pareados. Depois pareie de novo com o código que seu PC mostra."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезапустите iPad и попробуйте ещё раз. Если не поможет, забудьте сопряжённые ПК. Затем выполните сопряжение снова с кодом, который показывает ПК."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新启动 iPad 后再试。如果仍不行，请忘记已配对的电脑，然后用电脑显示的配对码重新配对。"
+          }
+        }
+      }
+    },
+    "Connect anyway" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاتصال على أي حال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trotzdem verbinden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect anyway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar de todos modos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter quand même"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फिर भी कनेक्ट करें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このまま接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그래도 연결"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar mesmo assim"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё равно подключиться"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然连接"
+          }
+        }
+      }
+    },
+    "Forget this PC" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نسيان هذا الكمبيوتر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diesen PC vergessen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forget this PC"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olvidar este PC"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublier ce PC"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस PC को भूल जाएँ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この PC を削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC 지우기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esquecer este PC"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Забыть этот ПК"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忘记这台电脑"
+          }
+        }
+      }
+    },
+    "This PC doesn't show a code right now. Open EternalMonitor on it, then type the code." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يعرض هذا الكمبيوتر رمزًا الآن. افتح EternalMonitor عليه، ثم اكتب الرمز."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser PC zeigt gerade keinen Code. Öffne EternalMonitor dort und gib dann den Code ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This PC doesn't show a code right now. Open EternalMonitor on it, then type the code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este PC no muestra ningún código ahora. Abre EternalMonitor en él y escribe el código."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce PC n'affiche pas de code pour le moment. Ouvrez-y EternalMonitor, puis saisissez le code."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह PC अभी कोड नहीं दिखा रहा। उस पर EternalMonitor खोलें, फिर कोड डालें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この PC には今コードが表示されていません。PC で EternalMonitor を開いてから、コードを入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 PC에 지금 표시된 코드가 없습니다. PC에서 EternalMonitor를 연 다음 코드를 입력하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este PC não está mostrando um código agora. Abra o EternalMonitor nele e digite o código."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот ПК сейчас не показывает код. Откройте на нём EternalMonitor и введите код."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电脑现在没有显示配对码。请在电脑上打开 EternalMonitor，然后输入配对码。"
+          }
+        }
+      }
+    },
+    "Your PC couldn't make it private this time. Restart EternalMonitor there, then connect again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر على الكمبيوتر جعله خاصًا هذه المرة. أعد تشغيل EternalMonitor هناك، ثم اتصل مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein PC konnte sie diesmal nicht privat machen. Starte EternalMonitor dort neu und verbinde dich dann noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your PC couldn't make it private this time. Restart EternalMonitor there, then connect again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu PC no pudo hacerla privada esta vez. Reinicia EternalMonitor allí y vuelve a conectar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre PC n'a pas pu la rendre privée cette fois. Redémarrez EternalMonitor sur le PC, puis reconnectez-vous."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस बार आपका PC कनेक्शन को निजी नहीं बना पाया। वहाँ EternalMonitor रीस्टार्ट करें, फिर दोबारा कनेक्ट करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回は PC が接続を保護できませんでした。PC で EternalMonitor を再起動してから、もう一度接続してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번에는 PC가 연결을 비공개로 만들지 못했습니다. PC에서 EternalMonitor를 다시 시작한 뒤 다시 연결하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desta vez seu PC não conseguiu deixá-la privada. Reinicie o EternalMonitor lá e conecte de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этот раз ПК не смог защитить подключение. Перезапустите там EternalMonitor и подключитесь снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这次电脑没能建立加密连接。请在电脑上重新启动 EternalMonitor，然后重新连接。"
+          }
+        }
+      }
+    },
+    "This connection isn't private yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الاتصال ليس خاصًا بعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Verbindung ist noch nicht privat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This connection isn't private yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conexión aún no es privada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette connexion n'est pas encore privée"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह कनेक्शन अभी निजी नहीं है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この接続はまだ保護されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 연결은 아직 비공개가 아닙니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conexão ainda não é privada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это подключение пока не защищено"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此连接尚未加密保护"
           }
         }
       }
