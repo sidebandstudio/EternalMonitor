@@ -84,6 +84,16 @@ final class ControlChannel {
     struct ClockSnapshot {
         var offsetUs: Int64?
         var rttUs: UInt64?
+        /// The last round trip alone, however long it was.
+        var lastRttUs: UInt64?
+        /// When the oldest question without an answer went out.
+        var askedUs: UInt64?
+
+        /// How long the host's answers take now.
+        func answersAfterMs(nowUs: UInt64) -> Double {
+            let waiting = askedUs.map { nowUs > $0 ? nowUs - $0 : 0 } ?? 0
+            return Double(max(lastRttUs ?? 0, waiting)) / 1000
+        }
     }
 
     /// Monotonic client clock in microseconds (same domain as CACurrentMediaTime).
@@ -252,7 +262,9 @@ final class ControlChannel {
             let t4 = Self.clientNowUs()
             estimator.addExchange(t1: pong.t1Us, t2: pong.t2Us, t3: pong.t3Us, t4: t4)
             clockSnapshot.withLock {
-                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs)
+                let open = $0.askedUs.flatMap { $0 > pong.t1Us ? $0 : nil }
+                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs,
+                                   lastRttUs: t4 > pong.t1Us ? t4 - pong.t1Us : 0, askedUs: open)
             }
         case .streamConfig(let config):
             // The host sends this the moment the stream changes (an ABR step,
@@ -495,7 +507,9 @@ final class ControlChannel {
 
     private func pingTick() {
         guard sessionId != 0 else { return }
-        sendMessage(.ping(WirePing(t1Us: Self.clientNowUs())))
+        let now = Self.clientNowUs()
+        clockSnapshot.withLock { if $0.askedUs == nil { $0.askedUs = now } }
+        sendMessage(.ping(WirePing(t1Us: now)))
         if burstPingsRemaining > 0 {
             burstPingsRemaining -= 1
             if burstPingsRemaining == 0 {
