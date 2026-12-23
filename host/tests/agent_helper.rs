@@ -4,10 +4,12 @@
 //! program is both.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+use eternal_host::agents::connect;
 use eternal_host::agents::{bridge, channel, new_key, Agent, Agents};
 use serde_json::{json, Value};
 
@@ -56,10 +58,102 @@ impl Helper {
     }
 }
 
+/// Set for the stand-in for Claude Code's command, which says what it was
+/// given.
+const CLAUDE: &str = "EM_TEST_CLAUDE";
+
+/// The line the page copies gives `claude` the same in every terminal, also
+/// where `claude` is a script, as npm installs it.
+fn the_copied_line_works_in_every_terminal(dir: &Path) {
+    let helper = connect::Helper {
+        program: dir.join("Program Files").join("EternalMonitor-host.exe"),
+        place: "ab12".into(),
+        key: "0f".repeat(32),
+    };
+    let key = format!("{}={}", bridge::KEY, helper.key);
+    let program = helper.program.to_str().unwrap();
+    let expected = [
+        "mcp",
+        "add",
+        "eternalmonitor",
+        "--scope",
+        "user",
+        "--env",
+        &key,
+        "--",
+        program,
+        bridge::ARG,
+        "ab12",
+    ];
+    let program = dir.join("program");
+    let script = dir.join("script");
+    std::fs::create_dir_all(&program).unwrap();
+    std::fs::create_dir_all(&script).unwrap();
+    let claude = program.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(std::env::current_exe().unwrap(), claude).unwrap();
+    let (cmd, ps1, sh) = (
+        "@\"%~dp0..\\program\\claude.exe\" %*\r\n",
+        "$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\r\n& \"$basedir/../program/claude.exe\" $args\r\nexit $LASTEXITCODE\r\n",
+        "#!/bin/sh\nexec \"$(dirname \"$0\")/../program/claude\" \"$@\"\n",
+    );
+    for (name, text) in [("claude.cmd", cmd), ("claude.ps1", ps1), ("claude", sh)] {
+        let path = script.join(name);
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    // The line, as someone pastes it, in a file for the terminal to read.
+    const POWERSHELL: &[&str] = &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"];
+    let terminals: &[(&str, &[&str], &str)] = if cfg!(windows) {
+        &[
+            ("powershell", POWERSHELL, "ps1"),
+            ("pwsh", POWERSHELL, "ps1"),
+            ("cmd", &["/D", "/C"], "cmd"),
+        ]
+    } else {
+        &[("zsh", &["-f"], "sh"), ("bash", &[], "sh")]
+    };
+    for (terminal, options, ending) in terminals {
+        let pasted = dir.join(format!("pasted.{ending}"));
+        let quiet = if *ending == "cmd" { "@" } else { "" };
+        std::fs::write(&pasted, format!("{quiet}{}\n", helper.line())).unwrap();
+        for folder in [&program, &script] {
+            let path = std::env::var_os("PATH").unwrap();
+            let path = std::iter::once(folder.clone()).chain(std::env::split_paths(&path));
+            let ran = Command::new(terminal)
+                .args(*options)
+                .arg(&pasted)
+                .env("PATH", std::env::join_paths(path).unwrap())
+                .env(CLAUDE, "1")
+                .output();
+            let ran = match ran {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    println!("{terminal} isn't on this computer");
+                    break;
+                }
+                ran => ran.unwrap(),
+            };
+            let said = String::from_utf8(ran.stdout).unwrap();
+            let given: Vec<_> = said.lines().collect();
+            assert_eq!(given, expected, "{terminal}, {}", folder.display());
+        }
+    }
+}
+
 fn main() {
+    if std::env::var_os(CLAUDE).is_some() {
+        for argument in std::env::args().skip(1) {
+            println!("{argument}");
+        }
+        return;
+    }
     bridge::run_if_requested();
 
     let dir = std::env::temp_dir().join(format!("eh{}", std::process::id()));
+    the_copied_line_works_in_every_terminal(&dir);
     std::env::set_var("APPDATA", &dir);
     let folder = eternal_host::settings::app_data_dir().unwrap();
     std::fs::create_dir_all(&folder).unwrap();
@@ -108,4 +202,5 @@ fn main() {
     agents.set_on(false);
     std::fs::remove_dir_all(&dir).unwrap();
     println!("the helper passes requests on, for a connected agent only");
+    println!("the copied line gives claude the same in every terminal");
 }
