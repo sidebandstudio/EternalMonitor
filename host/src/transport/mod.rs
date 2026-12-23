@@ -2436,7 +2436,8 @@ mod tests {
         for features in [FEATURE_COMPUTER, buttons, 0] {
             let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
-            shared.pairing.lock().required = false;
+            // Buttons are only for a paired device.
+            let token = shared.pairing.lock().token();
             shared.computer.choose("Main PC");
             let config = SharedConfigSource {
                 shared: &shared,
@@ -2464,7 +2465,7 @@ mod tests {
                 device_name: "name test".into(),
                 device_id: 0,
                 preferred_fps: 0,
-                auth_token: [0; 16],
+                auth_token: token,
                 pairing_code: 0,
             });
             let actions = shared
