@@ -19,6 +19,18 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+/// The Duo's inner screen, landscape.
+pub const DUO_INNER: (u32, u32) = (2670, 1878);
+/// The Duo's outer screen, portrait-native as the client reports it.
+pub const DUO_OUTER: (u32, u32) = (1398, 2034);
+
+/// Whether a reported screen is either of the Duo's, in either orientation.
+pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
+    [DUO_INNER, DUO_OUTER]
+        .iter()
+        .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
+}
+
 /// A display mode for the virtual display's mode list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VddMode {
@@ -363,7 +375,7 @@ impl ResolutionMemory {
             return None;
         }
         text_sizes(&sizes(modes)).map(|[own, normal, bigger]| {
-            if self.duo_bigger_text && crate::display_profile::is_duo_screen(own) {
+            if self.duo_bigger_text && is_duo_screen(own) {
                 bigger
             } else {
                 normal

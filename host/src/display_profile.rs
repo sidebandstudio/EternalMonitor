@@ -27,10 +27,7 @@ use parking_lot::RwLock;
 
 use serde::{Deserialize, Serialize};
 
-/// The Duo's inner screen, landscape.
-pub const DUO_INNER: (u32, u32) = (2670, 1878);
-/// The Duo's outer screen, portrait-native as the client reports it.
-pub const DUO_OUTER: (u32, u32) = (1398, 2034);
+use crate::vdd_settings::{is_duo_screen, DUO_INNER};
 
 /// The device's own picture in pixels, both sides even. The desktop on it is
 /// one of [`desktop_sizes`], in points; with `hidpi` macOS draws the smaller
@@ -70,13 +67,6 @@ pub struct ClientScreen {
     pub device_id: u64,
     pub screen_px: (u16, u16),
     pub refresh_hz: u8,
-}
-
-/// Whether a reported screen is either of the Duo's, in either orientation.
-pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
-    [DUO_INNER, DUO_OUTER]
-        .iter()
-        .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
 }
 
 /// The mode to create for `client`: its saved profile if it has one, the
@@ -409,6 +399,7 @@ impl ProfileIo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vdd_settings::DUO_OUTER;
 
     fn client(screen_px: (u16, u16), refresh_hz: u8) -> ClientScreen {
         ClientScreen {
