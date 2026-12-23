@@ -29,6 +29,8 @@ semver = "1"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "json"] }
 # SHA-256 of downloaded updates (already used by rustls)
 ring = "0.17"
+# What OBS wants its password in (already used by ureq)
+base64 = "0.23"
 
 # Shared state
 parking_lot = "0.12"
@@ -38,6 +40,8 @@ regex = "1"
 unicode-general-category = "1.1"
 # Arabic labels: the Unicode bidirectional algorithm, which egui lacks
 unicode-bidi = "0.3"
+# The icons of the programs on the deck (already used by eframe)
+png = "0.18"
 # Picks the UI face out of a Windows font collection (already used by egui)
 skrifa = "0.44"
 
@@ -177,17 +181,25 @@ egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.58"
 features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Security",
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Com_StructuredStorage",

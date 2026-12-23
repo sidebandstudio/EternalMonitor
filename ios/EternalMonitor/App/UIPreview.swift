@@ -22,6 +22,9 @@ import SwiftUI
 /// and with `EM_UI_CARD=untouchable` the card stays as it is at first.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
+/// `deck` shows nothing but buttons, `deck-panel` has them in the panel
+/// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
+/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
 /// `mac-locked` a locked one, and `mac-no-control` one without Accessibility.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
@@ -30,7 +33,7 @@ import SwiftUI
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") || mode.hasPrefix("camera-over") }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") || mode.hasPrefix("camera-over") }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -38,10 +41,12 @@ enum UIPreview {
         case "tiles": .tiles
         case "position": .position
         case "area": .area
+        case "deck": .deck
         default: nil
         }
     }
     static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
+    static var secondsToDim: Double? { ProcessInfo.processInfo.environment["EM_UI_DIM"].flatMap(Double.init) }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
@@ -112,6 +117,9 @@ enum UIPreview {
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
+        case "deck", "deck-panel", "role":
+            UserDefaults.standard.set(mode == "role" ? nil : mode == "deck", forKey: ConnectionManager.onlyDeckKey)
+            manager.previewDeck(only: mode == "deck")
         case "draw": manager.previewScreen(.tablet)
         case "mac", "mac-no-control": manager.previewScreen(.secondScreen, mac: true, control: mode == "mac")
         case "mac-mirror": manager.previewScreen(.mirror, mac: true)
