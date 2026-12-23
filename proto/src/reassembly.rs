@@ -28,6 +28,9 @@ pub const MAX_STALL_ALLOWANCE: Duration = Duration::from_millis(100);
 /// (see `FrameAssembler.hold(_:now:)`).
 pub const MAX_HOLD: Duration = Duration::from_secs(1);
 pub const MAX_HOLD_RETRY: Duration = Duration::from_millis(200);
+/// How long a frame with patience waits before it asks for a piece: one that
+/// only comes out of order is there by then.
+pub const OUT_OF_ORDER: Duration = Duration::from_millis(5);
 pub const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -521,13 +524,18 @@ impl Reassembler {
         };
         if frame.deadline.is_none() {
             frame.gap_at = Some(now);
-            frame.retry_at = Some(now + self.rtt + Duration::from_millis(5));
+            frame.retry_at = Some(match self.patience {
+                Some(_) => now + OUT_OF_ORDER,
+                None => now + self.rtt + Duration::from_millis(5),
+            });
             let window = self.repair_window();
             if let Some(frame) = self.pending.get_mut(&seq) {
                 frame.deadline = Some(now + window);
             }
         }
-        self.request(seq, through, false, now);
+        if self.patience.is_none() {
+            self.request(seq, through, false, now);
+        }
     }
 
     /// A keyframe asks again every RTT + 5 ms; after its first retry, only
@@ -552,9 +560,17 @@ impl Reassembler {
         let Some(frame) = self.pending.get_mut(&seq) else {
             return;
         };
-        frame.retried = true;
         frame.retry_at = Some(next);
-        let through = frame.header.frag_count - 1;
+        // With patience the first request comes here, too. More of this frame
+        // may still be on its way.
+        let first = self.patience.is_some() && frame.requested_at.is_none();
+        let still_coming = first && now < frame.created_at + self.frame_period;
+        frame.retried = !first;
+        let through = if still_coming {
+            frame.highest_index
+        } else {
+            frame.header.frag_count - 1
+        };
         self.request(seq, through, true, now);
     }
 
@@ -1199,6 +1215,30 @@ mod tests {
             is_retransmit: true,
             ..media(seq, index, count, false)
         }
+    }
+
+    /// With patience a gap is not asked for at once: the piece may only be out
+    /// of order.
+    #[test]
+    fn a_frame_with_patience_asks_only_for_what_stays_missing() {
+        let start = Instant::now();
+        let mut r = repairing();
+        r.wait_for_repair(Duration::from_millis(80));
+        for index in [3, 1] {
+            r.add_media(media(1, index, 6, false), &[1], start);
+        }
+        tick_every_ms(&mut r, start, 0, 3_000);
+        assert!(r.take_nacks().is_empty());
+        let later = start + Duration::from_millis(3);
+        r.add_media(media(1, 0, 6, false), &[1], later);
+        r.tick(start + OUT_OF_ORDER);
+        // The last two may still be on their way.
+        let nacks = r.take_nacks();
+        assert_eq!(nacks.len(), 1);
+        assert_eq!(nacks[0].missing, [2]);
+        // After a round trip, everything that is missing.
+        r.tick(start + OUT_OF_ORDER + Duration::from_millis(17));
+        assert_eq!(r.take_nacks()[0].missing, [2, 4, 5]);
     }
 
     /// Two incomplete frames (352 at 0 ms, 353 at 16.7 ms) and a silent PC.

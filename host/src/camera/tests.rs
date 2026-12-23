@@ -141,6 +141,8 @@ struct Outcome {
     longest: Duration,
     /// All pieces sent, with those sent again.
     pieces: u64,
+    lost: u64,
+    again: u64,
     whole_asked: usize,
     round_trip: Duration,
 }
@@ -151,14 +153,16 @@ const DELAY: Duration = Duration::from_millis(3);
 /// piece's order of sending.
 fn send_through(pictures: u32, mut lost: impl FnMut(u64) -> bool) -> Outcome {
     let camera = TestCamera::new((640, 480), 1);
-    send_from(camera, pictures, |piece| (!lost(piece)).then_some(DELAY))
+    send_from(camera, pictures, |piece, now| {
+        (!lost(piece)).then_some(now + DELAY)
+    })
 }
 
-/// `arrives` says how long a piece takes, if it arrives.
+/// `arrives` says when a piece sent now is there, if it arrives.
 fn send_from(
     mut camera: TestCamera,
     pictures: u32,
-    mut arrives: impl FnMut(u64) -> Option<Duration>,
+    mut arrives: impl FnMut(u64, Instant) -> Option<Instant>,
 ) -> Outcome {
     let start = Instant::now();
     let mut network = Network {
@@ -173,6 +177,8 @@ fn send_from(
         shown: Vec::new(),
         longest: Duration::ZERO,
         pieces: 0,
+        lost: 0,
+        again: 0,
         whole_asked: 0,
         round_trip: Duration::ZERO,
     };
@@ -184,14 +190,15 @@ fn send_from(
     };
     let mut next_picture = start;
     let mut made = 0;
-    let mut sent = 0;
+    let (mut sent, mut lost, mut again) = (0, 0, 0);
     let mut send = |network: &mut Network, pieces: Vec<Vec<u8>>| {
         for piece in pieces {
             network.order += 1;
             sent += 1;
-            if let Some(delay) = arrives(network.order) {
-                let at = (network.now + delay, network.order);
-                network.to_pc.insert(at, piece);
+            if let Some(at) = arrives(network.order, network.now) {
+                network.to_pc.insert((at, network.order), piece);
+            } else {
+                lost += 1;
             }
         }
     };
@@ -212,6 +219,7 @@ fn send_from(
             }
             let (kind, body) = network.to_device.remove(&(at, order)).unwrap();
             let pieces = camera.hears(kind, &body);
+            again += pieces.len() as u64;
             send(&mut network, pieces);
         }
         let mut shown = receiver.tick(now, &mut picture);
@@ -238,7 +246,7 @@ fn send_from(
         }
     }
     outcome.round_trip = receiver.round_trip();
-    outcome.pieces = sent;
+    (outcome.pieces, outcome.lost, outcome.again) = (sent, lost, again);
     outcome
 }
 
@@ -302,6 +310,16 @@ fn a_lost_piece_is_sent_again_in_time() {
 }
 
 #[test]
+fn a_piece_out_of_order_is_not_sent_again() {
+    let camera = TestCamera::new((640, 480), 1);
+    let outcome = send_from(camera, 90, |piece, now| {
+        Some(now + DELAY + Duration::from_millis(piece * 7 % 5))
+    });
+    assert_eq!(outcome.shown.len(), 90);
+    assert_eq!(outcome.again, 0);
+}
+
+#[test]
 fn a_picture_of_which_nothing_came_is_sent_again() {
     // At this rate a picture is 11 pieces or so: some are gone as a whole.
     let outcome = send_through(90, |piece| (300..316).contains(&piece));
@@ -344,31 +362,41 @@ fn pictures_from_before_and_from_nowhere_are_nothing() {
 
 /// What is left of a camera on a bad network, and what it costs this PC.
 #[test]
-#[ignore = "measures; cargo test --release -- --ignored --nocapture camera::tests::measure"]
+#[ignore = "measures; cargo test -p eternal-host --lib camera::tests::measure -- --ignored --nocapture"]
 fn measure_what_arrives() {
     println!("1920x1080, 30 pictures a second, 20 s");
-    println!("lost  shown of 600  longest gap  whole asked  sent again  time");
     let every = |share: u64| move |random: u64| random % 1000 < share;
-    for share in [0, 5, 10, 20, 50, 100] {
+    let shares = [0, 5, 10, 20, 50, 100];
+    for (in_order, share) in [true, false].iter().flat_map(|o| shares.map(|s| (*o, s))) {
+        if share == 0 {
+            println!("in order: {in_order}");
+            println!("lost  shown of 600  longest gap  whole asked  pieces   lost  again");
+        }
         let mut random = 7_u64;
         let lost = every(share);
-        let started = Instant::now();
-        let outcome = send_from(TestCamera::new((1920, 1080), 1), 600, |_| {
+        let mut last = Instant::now();
+        let outcome = send_from(TestCamera::new((1920, 1080), 1), 600, |_, now| {
             // xorshift
             random ^= random << 13;
             random ^= random >> 7;
             random ^= random << 17;
-            // Wi-Fi delivers unevenly: up to 5 ms more, so out of order.
-            (!lost(random >> 20)).then(|| DELAY + Duration::from_micros(random % 5000))
+            if lost(random >> 20) {
+                return None;
+            }
+            // Wi-Fi delivers unevenly: up to 5 ms more.
+            let at = now + DELAY + Duration::from_micros(random % 5000);
+            last = if in_order { at.max(last) } else { at };
+            Some(last)
         });
         println!(
-            "{:>3.1} %  {:>12}  {:>8} ms  {:>11}  {:>10}  {:.1} s with making them",
+            "{:>3.1} %  {:>12}  {:>8} ms  {:>11}  {:>6}  {:>5}  {:>5}",
             share as f64 / 10.0,
             outcome.shown.len(),
             outcome.longest.as_millis(),
             outcome.whole_asked,
             outcome.pieces,
-            started.elapsed().as_secs_f64(),
+            outcome.lost,
+            outcome.again,
         );
     }
 
