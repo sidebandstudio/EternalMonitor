@@ -1644,7 +1644,16 @@ fn open_encoder_on(
     let probing = matches!(opening, Opening::Probe(_));
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
-        let open = || encoder.open_with(encoder_options(&name));
+        let open = || {
+            let mut options = encoder_options(&name);
+            if name == "h264_amf" {
+                let fps = encoder.frame_rate();
+                let fps = (fps.numerator().max(1) as u32).div_ceil(fps.denominator().max(1) as u32);
+                let level = h264_level(encoder.width(), encoder.height(), fps);
+                options.set("level", level);
+            }
+            encoder.open_with(options)
+        };
         if probing {
             crate::diagnostics::while_probing(open)
         } else {
@@ -3059,6 +3068,21 @@ pub(crate) fn note_encoder_opened(
     accepted == Some(true)
 }
 
+/// The level to declare for H.264 from AMF, which doesn't work it out by
+/// itself. It must cover the size and the rate, or strict decoders (Apple
+/// VideoToolbox) can refuse the stream. A level that is higher than needed is
+/// harmless, so 5.1 is the least. Limits from H.264 table A-1. AMF writes 5.0
+/// when asked for one above 5.2 (measured), so 5.2 is the most, also where a
+/// large size at 120 needs 6.0.
+fn h264_level(width: u32, height: u32, fps: u32) -> &'static str {
+    let blocks = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
+    if blocks <= 36_864 && blocks * u64::from(fps) <= 983_040 {
+        "5.1"
+    } else {
+        "5.2"
+    }
+}
+
 fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
     let mut opts = ffmpeg_next::Dictionary::new();
     match encoder_name {
@@ -3075,12 +3099,7 @@ fn encoder_options(encoder_name: &str) -> ffmpeg_next::Dictionary<'_> {
             opts.set("latency", "1");
             opts.set("quality", "speed");
             opts.set("profile", "constrained_baseline");
-            // Level must cover the actual frame complexity or strict decoders (Apple
-            // VideoToolbox) reject the stream even though lenient ones (ffmpeg) accept it.
-            // 4.1 only covers ~1080p30; 1080p60 needs 4.2. Declare 5.1 for headroom across
-            // resolutions — over-declaring a level is harmless, under-declaring is fatal.
-            // NVENC works on iPad precisely because it auto-selects an adequate level.
-            opts.set("level", "5.1");
+            // The level depends on the size and the rate: [`h264_level`], set by the open.
             opts.set("coder", "cavlc");
             // No AUD (NAL 9): the iPad decoder strips AUDs before submitting to VideoToolbox,
             // so emitting them only wastes bytes. One FramePacket == one access unit, so the
@@ -8060,7 +8079,6 @@ mod tests {
         for (key, value) in [
             ("usage", "lowlatency"),
             ("profile", "constrained_baseline"),
-            ("level", "5.1"),
             ("coder", "cavlc"),
             ("aud", "0"),
             ("header_spacing", "1"),
@@ -8076,6 +8094,29 @@ mod tests {
             ("rc", "cbr"),
         ] {
             assert_eq!(hevc.get(key), Some(value), "hevc_amf {key}");
+        }
+    }
+
+    /// H.264 table A-1: 5.1 takes 983,040 blocks of 16x16 a second.
+    #[test]
+    fn the_declared_h264_level_is_the_best_amf_has_for_the_size_and_the_rate() {
+        for (width, height, fps, level) in [
+            (1920, 1080, 60, "5.1"),
+            (1920, 1080, 120, "5.1"),
+            (2048, 1536, 60, "5.1"),
+            (2048, 1536, 120, "5.2"),
+            (2420, 1668, 60, "5.1"),
+            (2732, 2048, 60, "5.2"),
+            (2732, 2048, 120, "5.2"),
+            (3440, 1440, 60, "5.2"),
+            (3840, 2160, 60, "5.2"),
+            (5120, 2880, 60, "5.2"),
+        ] {
+            assert_eq!(
+                h264_level(width, height, fps),
+                level,
+                "{width}x{height}@{fps}"
+            );
         }
     }
 
