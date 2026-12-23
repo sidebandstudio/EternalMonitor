@@ -10,6 +10,7 @@
 //! | `0x62` [`State`] | device | what the camera does |
 //! | `0x63` [`Missing`] | host | pieces to send again |
 //! | `0x64` [`Report`] | host | what arrived |
+//! | `0x65` [`SPARE`] | device | a piece that stands in for a lost one ([`super::spare`]) |
 //!
 //! **Nothing here starts the camera.** The host says that it is wanted; the
 //! person starts it on the device, each time. The host can end its wish, which
@@ -19,9 +20,10 @@
 //! or the camera runs, and the device answers each with its [`State`].
 //!
 //! All integers are little-endian. A newer version may append to a body, and a
-//! reader ignores what it doesn't know, except to [`PIECE`] and [`Missing`],
-//! which end in a list.
+//! reader ignores what it doesn't know, except to [`PIECE`], [`Missing`] and
+//! [`SPARE`], which end in a list.
 
+use crate::name;
 use crate::v2::media::{MediaHeader, MAX_FRAG_COUNT, MEDIA_FLAG_KEYFRAME, MEDIA_FLAG_RETRANSMIT};
 use crate::v2::WireError;
 
@@ -30,12 +32,15 @@ pub const WANTED: u8 = 0x61;
 pub const STATE: u8 = 0x62;
 pub const MISSING: u8 = 0x63;
 pub const REPORT: u8 = 0x64;
+pub const SPARE: u8 = 0x65;
 
 /// `flags u8, epoch u32, picture u32, piece u16, pieces u16, time u64`, then
 /// H.264 with start codes. `flags` are v2 media's.
 pub const PIECE_HEADER_SIZE: usize = 21;
 /// Most pieces one [`Missing`] names.
 pub const MAX_MISSING: usize = 64;
+/// The longest name of a program, in bytes.
+const MAX_PROGRAM: usize = 120;
 
 /// One piece's header, as v2 media's, so that the same code puts pictures
 /// together. A record names the session, so `session_id` is 1 here.
@@ -87,8 +92,8 @@ pub fn write_piece(header: &MediaHeader, payload: &[u8]) -> Vec<u8> {
     body
 }
 
-/// `wish u32, height u16`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `wish u32, height u16, length u8`, then so many bytes of the program's name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// Each time a program begins to want the camera has a number of its own,
     /// so that an answer holds for that time only. 0: nothing is wanted, and a
@@ -96,20 +101,30 @@ pub struct Wanted {
     pub wish: u32,
     /// The lines of the picture the program takes. More is never needed.
     pub height: u16,
+    /// What the program calls itself, for the question. Any program can call
+    /// itself anything. `None` when it isn't known.
+    pub program: Option<String>,
 }
 
 impl Wanted {
-    pub fn write(self) -> Vec<u8> {
+    pub fn write(&self) -> Vec<u8> {
         let mut body = self.wish.to_le_bytes().to_vec();
         body.extend_from_slice(&self.height.to_le_bytes());
+        let program = name::clean(self.program.as_deref().unwrap_or(""), Some(MAX_PROGRAM));
+        body.push(program.len() as u8);
+        body.extend_from_slice(program.as_bytes());
         body
     }
 
     pub fn read(body: &[u8]) -> Result<Self, WireError> {
         let mut r = Reader(body);
+        let (wish, height, length) = (r.u32()?, r.u16()?, r.u8()?);
+        let program = r.0.get(..length.into()).ok_or(WireError::Truncated)?;
+        let program = name::clean(&String::from_utf8_lossy(program), Some(MAX_PROGRAM));
         Ok(Self {
-            wish: r.u32()?,
-            height: r.u16()?,
+            wish,
+            height,
+            program: Some(program).filter(|name| !name.is_empty()),
         })
     }
 }
@@ -130,6 +145,9 @@ pub enum Doing {
     NotAllowed = 4,
     /// It was on and gave no picture, so it is off again.
     NoPicture = 5,
+    /// The person switched the camera off in the app's settings there, so
+    /// nobody is asked.
+    SwitchedOff = 6,
 }
 
 /// Which camera.
@@ -171,6 +189,7 @@ impl State {
                 3 => Doing::On,
                 4 => Doing::NotAllowed,
                 5 => Doing::NoPicture,
+                6 => Doing::SwitchedOff,
                 _ => return Err(WireError::InvalidField("doing")),
             },
             side: match r.u8()? {
@@ -297,9 +316,10 @@ impl Reader<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::spare::spares;
     use super::*;
 
-    fn samples() -> [(u8, Vec<u8>); 5] {
+    fn samples() -> [(u8, Vec<u8>); 6] {
         let header = MediaHeader {
             session_id: 1,
             stream_epoch: 3,
@@ -318,6 +338,7 @@ mod tests {
                 Wanted {
                     wish: 258,
                     height: 720,
+                    program: Some("Größer".into()),
                 }
                 .write(),
             ),
@@ -352,12 +373,34 @@ mod tests {
                 }
                 .write(),
             ),
+            (SPARE, spare()),
         ]
+    }
+
+    /// The one for a picture of three pieces.
+    fn spare() -> Vec<u8> {
+        let header = |index| MediaHeader {
+            session_id: 1,
+            stream_epoch: 3,
+            frame_seq: 0x0102_0304,
+            frag_index: index,
+            frag_count: 3,
+            is_keyframe: true,
+            is_retransmit: false,
+            capture_ts_us: 0x1122_3344_5566,
+            payload_len: 0,
+        };
+        let pieces: Vec<_> = [&[1, 2, 3, 4][..], &[5, 6, 7, 8], &[9]]
+            .iter()
+            .zip(0..)
+            .map(|(payload, index)| write_piece(&header(index), payload))
+            .collect();
+        spares(&pieces).remove(0)
     }
 
     fn read(kind: u8, body: &[u8]) -> Result<Vec<u8>, WireError> {
         Ok(match kind {
-            PIECE => {
+            PIECE | SPARE => {
                 let (header, payload) = read_piece(body)?;
                 write_piece(&header, payload)
             }
@@ -393,7 +436,7 @@ mod tests {
         for (kind, body) in samples() {
             assert_eq!(read(kind, &body).as_ref(), Ok(&body), "{kind:#x}");
             let fixed = match kind {
-                PIECE => PIECE_HEADER_SIZE,
+                PIECE | SPARE => PIECE_HEADER_SIZE,
                 MISSING => 12,
                 _ => body.len(),
             };
@@ -401,11 +444,34 @@ mod tests {
                 assert!(read(kind, &body[..length]).is_err(), "{kind:#x} {length}");
             }
             // A newer version may append to any but a picture's piece.
-            if !matches!(kind, PIECE | MISSING) {
+            if !matches!(kind, PIECE | MISSING | SPARE) {
                 let longer = [&body[..], &[1, 2]].concat();
                 assert_eq!(read(kind, &longer), Ok(body));
             }
         }
+    }
+
+    /// The device shows it to the person in a sentence.
+    #[test]
+    fn a_programs_name_is_one_line_of_words() {
+        let wanted = |program: &str| Wanted {
+            program: Some(program.into()),
+            ..Wanted::default()
+        };
+        let read = |body: &[u8]| Wanted::read(body).unwrap().program;
+        for (called, shown) in [
+            ("Video\n\u{202E}Call ", Some("Video Call")),
+            ("\u{200B}", None),
+        ] {
+            assert_eq!(read(&wanted(called).write()).as_deref(), shown);
+            // Also from a PC that sends it as it is.
+            let mut body = Wanted::default().write();
+            body[6] = called.len() as u8;
+            body.extend_from_slice(called.as_bytes());
+            assert_eq!(read(&body).as_deref(), shown);
+        }
+        let long = read(&wanted(&"界".repeat(90)).write()).unwrap();
+        assert!(long.ends_with('…') && long.len() <= MAX_PROGRAM);
     }
 
     #[test]

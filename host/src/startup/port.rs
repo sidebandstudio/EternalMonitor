@@ -414,7 +414,7 @@ fn owner(_port: u16, _family: Family) -> Option<u32> {
 
 /// The file process `pid` runs, and when it started.
 #[cfg(windows)]
-fn image_path(pid: u32) -> Option<(String, Option<u64>)> {
+pub(crate) fn image_path(pid: u32) -> Option<(String, Option<u64>)> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
@@ -443,8 +443,9 @@ fn image_path(_pid: u32) -> Option<(String, Option<u64>)> {
     None
 }
 
+/// What the program in this file calls itself.
 #[cfg(windows)]
-fn description(image: &str) -> Option<String> {
+pub(crate) fn description(image: &str) -> Option<String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,

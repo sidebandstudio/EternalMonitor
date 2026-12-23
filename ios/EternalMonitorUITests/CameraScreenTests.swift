@@ -2,9 +2,9 @@ import XCTest
 
 /// The question about the camera, and Stop, with a test picture and no PC.
 final class CameraScreenTests: UITestCase {
-    private func open(_ preview: String) -> XCUIApplication {
+    private func open(_ preview: String, _ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES"]
+        app.launchArguments = ["-didSeeOnboarding", "YES"] + arguments
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
         launchCleanly(app)
         return app
@@ -17,6 +17,27 @@ final class CameraScreenTests: UITestCase {
         add(attachment)
     }
 
+    /// The edge at the middle of each side of the screen.
+    private func assertRedEdge(_ isThere: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        var red: [Bool] = []
+        let end = Date() + 5
+        repeat {
+            let screen = XCUIScreen.main.screenshot().image
+            guard let picture = screen.cgImage else { return XCTFail(what, file: file, line: line) }
+            let (width, height) = (CGFloat(picture.width), CGFloat(picture.height))
+            let inside = 3 * screen.scale
+            red = [(inside, height / 2), (width - inside, height / 2), (width / 2, inside), (width / 2, height - inside)].map { x, y in
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(picture, in: CGRect(x: -x, y: y - height, width: width, height: height))
+                return pixel[0] > 180 && pixel[1] < 110 && pixel[2] < 110
+            }
+            if red.allSatisfy({ $0 == isThere }) { return }
+        } while Date() < end
+        XCTFail("\(what): left, right, top, bottom \(red)", file: file, line: line)
+    }
+
     func testATapStartsTheCameraAndStopEndsIt() {
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
@@ -24,9 +45,12 @@ final class CameraScreenTests: UITestCase {
         let front = app.buttons["camera.front"]
         XCTAssertTrue(front.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["camera.stop"].exists)
+        assertRedEdge(false, "the question")
+        capture("camera-asks")
         front.tap()
         let stop = app.buttons["camera.stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        assertRedEdge(true, "the camera")
         device.orientation = .landscapeLeft
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
         app.buttons["camera.flip"].tap()
@@ -36,8 +60,23 @@ final class CameraScreenTests: UITestCase {
         stop.tap()
         XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 5))
         XCTAssertFalse(stop.exists)
+        assertRedEdge(false, "after Stop")
         app.buttons["camera.askAgain"].tap()
         XCTAssertTrue(app.buttons["camera.back"].waitForExistence(timeout: 5))
+    }
+
+    /// However large the text is, nobody has to scroll to say no.
+    func testTheAnswersStayInViewUnderTheLargestText() {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let app = open("camera-over-unknown", ["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 10))
+        capture("camera-asks-in-the-largest-text")
+        for answer in ["camera.front", "camera.back", "camera.notNow"] {
+            XCTAssertTrue(app.buttons[answer].isHittable, answer)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(app.buttons[answer].frame), answer)
+        }
     }
 
     func testNotNowLeavesTheScreenAsItWas() {
@@ -63,6 +102,7 @@ final class CameraScreenTests: UITestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         XCTAssertTrue(stop.isHittable)
+        assertRedEdge(true, "over the settings")
         XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
         app.buttons["settings.help"].tap()
         let comment = app.descendants(matching: .any)["help.comment"].firstMatch
@@ -83,6 +123,23 @@ final class CameraScreenTests: UITestCase {
         front.tap()
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "typing goes on")
+    }
+
+    /// Settings turn the camera off for good, and on again only to ask.
+    func testTheSwitchInSettings() {
+        let app = open("camera-over-on")
+        let stop = app.buttons["camera.stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        let camera = app.switches["settings.camera"]
+        XCTAssertTrue(app.swipeUp(toReveal: camera))
+        capture("camera-switch")
+        camera.switches.firstMatch.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["camera.notNow"].exists)
+        camera.switches.firstMatch.tap()
+        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 5))
+        XCTAssertFalse(stop.exists)
     }
 
     /// Leaving the app turns the camera off, and coming back doesn't turn it on.

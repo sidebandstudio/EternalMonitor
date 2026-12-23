@@ -46,7 +46,7 @@ final class CameraFeed: @unchecked Sendable {
     private var lines = 0
     private var encoder: CameraEncoder?
     private var sender = CameraSender(epoch: 0)
-    private var waiting: [Data] = []
+    private var waiting: [(kind: UInt8, body: Data)] = []
     private var isSending = false
     private var heat: NSObjectProtocol?
 
@@ -183,19 +183,21 @@ final class CameraFeed: @unchecked Sendable {
         guard side != nil, epoch == sender.epoch else { return }
         let time = UInt64(max(0, CMTimeConvertScale(picture.time, timescale: 1_000_000, method: .default).value))
         gate.sawPicture()
-        put(sender.pieces(of: picture.data, isWhole: picture.isWhole, time: time))
+        let pieces = sender.pieces(of: picture.data, isWhole: picture.isWhole, time: time)
+        put(pieces)
+        put(CameraSender.spares(of: pieces), as: CameraMessage.spare)
     }
 
     /// A piece asked for again goes before the next picture's.
-    private func put(_ pieces: [Data], first: Bool = false) {
-        waiting.insert(contentsOf: pieces, at: first ? 0 : waiting.endIndex)
+    private func put(_ pieces: [Data], as kind: UInt8 = CameraMessage.piece, first: Bool = false) {
+        waiting.insert(contentsOf: pieces.map { (kind, $0) }, at: first ? 0 : waiting.endIndex)
         guard !isSending else { return }
         isSending = true
         sendGroup()
     }
 
     private func sendGroup() {
-        for body in waiting.prefix(Self.group) { gate.send(CameraMessage.piece, body) }
+        for (kind, body) in waiting.prefix(Self.group) { gate.send(kind, body) }
         waiting.removeFirst(min(Self.group, waiting.count))
         guard !waiting.isEmpty else {
             isSending = false

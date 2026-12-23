@@ -286,7 +286,7 @@ impl AnalyzerApp {
             crate::transport::v3::take_older(&self.control.shared, take);
             self.save_new_token();
         }
-        self.no_camera_note(ui);
+        self.camera_row(ui);
     }
 
     fn help_rows(&mut self, ui: &mut Ui) {

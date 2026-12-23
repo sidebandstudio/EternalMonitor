@@ -479,6 +479,7 @@ pub struct AnalyzerApp {
     tour_due: bool,
     tour: tour::Tour,
     settings_keep_running_in_tray: bool,
+    settings_camera: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
@@ -747,6 +748,7 @@ impl AnalyzerApp {
             tour_due: persisted.tour_due,
             tour: Default::default(),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            settings_camera: persisted.camera_for_calls,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
@@ -916,6 +918,7 @@ impl AnalyzerApp {
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
+            camera_for_calls: self.settings_camera,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),

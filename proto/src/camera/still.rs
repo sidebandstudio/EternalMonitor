@@ -1,9 +1,10 @@
 //! What programs get while no device sends a picture: a grey camera, crossed
-//! out. Everybody in a call sees it, so it says no name and asks for nothing.
+//! out. Everybody in a call sees it, so it says no name. The host may write a
+//! few words below it, for the person in front of the PC.
 
-use eternal_wire::camera::feed::Size;
+use super::feed::Size;
 
-const BACKGROUND: f32 = 32.0;
+pub const BACKGROUND: f32 = 32.0;
 const LINES: f32 = 124.0;
 const NO_COLOUR: u8 = 128;
 
@@ -53,8 +54,8 @@ fn to_slash(x: f32, y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::feed::SIZES;
     use super::*;
-    use eternal_wire::camera::feed::SIZES;
 
     /// Also writes them as PGM files into the folder `ETERNAL_STILL_DIR` names,
     /// to look at them.

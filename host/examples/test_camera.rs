@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if unsafe { WaitForSingleObject(stop, wait.as_millis() as u32) } != WAIT_TIMEOUT {
             return Ok(());
         }
-        let wanted = camera.wanted();
+        let wanted = camera.wanted().map(|taken| taken.size);
         if wanted != taken {
             match wanted {
                 Some(size) => println!("A program takes {:?}.", SIZES[size]),
