@@ -431,31 +431,35 @@ fn a_stopped_pc_still_asks_an_unpaired_ipad_to_pair() {
 /// While the supervisor waits out the pause before an automatic restart, a
 /// new iPad hears "restarting", and an old iPad is never turned down: it
 /// hears nothing and keeps retrying, as before.
+///
+/// The stream that fails may run long enough to let the new iPad in, and
+/// then rightly tells the old one that it's busy. So the old one asks only
+/// once the pause has begun, and the pause outlasts its questions.
 #[test]
 fn a_pc_restarting_after_a_failure_says_so() {
-    let host = Host::start(broken_gpu(), false);
+    let host = Host::start_with_backoff(broken_gpu(), false, 10_000);
     let ipad = FakeIpad::new(&host, 1, NEW);
     let old = FakeIpad::new(&host, 2, OLD);
     let deadline = Instant::now() + Duration::from_secs(20);
-    let mut restarting = 0;
-    let mut old_answers = Vec::new();
-    for nonce in 1.. {
-        assert!(Instant::now() < deadline, "never heard Restarting");
-        if let Some(ack) = ipad.ask(nonce) {
-            restarting += usize::from(ack.status == HelloStatus::Restarting);
-        }
+    let paused = (1..)
+        .find(|nonce| {
+            assert!(Instant::now() < deadline, "never heard Restarting");
+            ipad.ask(*nonce)
+                .is_some_and(|ack| ack.status == HelloStatus::Restarting)
+        })
+        .unwrap();
+    for nonce in paused + 1..=paused + 3 {
         old.hello(nonce);
-        if let Some(ack) = old.ack(nonce, Duration::from_millis(50)) {
-            old_answers.push(ack.status);
-        }
-        if restarting >= 3 {
-            break;
-        }
+        // Asked after the old one: still the same pause, and an answer to
+        // the old one has left the PC by now. As an iPad does, more than
+        // once: the port may be changing hands.
+        let ack = ipad
+            .ask_until_answered(nonce, Duration::from_secs(5))
+            .expect("a restarting PC must answer");
+        assert_eq!(ack.status, HelloStatus::Restarting);
+        let turned_down = old.ack(nonce, Duration::from_millis(50));
+        assert!(turned_down.is_none(), "{turned_down:?}");
     }
-    assert!(
-        old_answers.iter().all(|status| *status == HelloStatus::Ok),
-        "an old iPad must not be turned down mid-restart: {old_answers:?}"
-    );
 }
 
 /// Every HELLO2 sent across a Restart is answered: the port stays bound
