@@ -1,27 +1,71 @@
-## Unreleased
+## EternalMonitor v0.4.0
 
-### Find out why a connection stopped
+Released [date set at release].
 
-- On Windows, open **Stream** and choose **Check connection** to check the
-  network, firewall, USB connection, Second screen and app compatibility.
-  You can review a short summary before sending it with **Get help**.
-- On iPad, the next step depends on what the app could check. If the PC was
-  visible but didn't answer, look for a warning on Windows. If the address
-  looks like it belongs to another network, join the PC's network and scan
-  its QR code. For USB, check whether Apple Devices can see your iPad.
-- Paste a PC address and port together. If you entered a different port,
-  the iPad asks which one to use.
-- If a paired PC doesn't answer, turning off **Reconnect automatically** on
-  the iPad now stops pending retries. Tap **Try again** when you're ready.
+EternalMonitor looks new on both sides, and the everyday things take fewer
+steps. Your paired PCs and settings stay. For everything here, update both the
+PC and the iPad. An older app on one side keeps working, without the new
+parts.
 
-### Update without interrupting your stream
+### A new home on your PC
 
-- The banner identifies the device that needs updating and shows what's
-  changed when release notes are available. On Windows, **Update after
-  streaming** keeps your session open until you stop.
-- After the Windows update, reconnect your iPad to check that it's receiving
-  video. You can also check for an optional Beta for a specific problem.
-  You choose whether to try it.
+- The first page shows your desk. Drag the iPad to where it stands, and
+  windows move across that edge.
+- Choose **Second screen**, **Mirror** or **Graphics tablet** right there.
+- **Text size** has three steps, from more room for windows to easier to tap.
+- Click the icon near the clock for a small window with the most important
+  switches.
+
+### Controls on the iPad
+
+- Tap the small handle at the top of the picture. Change the mode, the
+  position, the text size, the sound and more without going to the PC.
+- Turn the second screen upright or sideways. It takes about a second.
+- Settings are short now. What you rarely need is under **Advanced**.
+
+### Fix it
+
+- Something doesn't work? On the PC, choose **Fix it** and say what you see:
+  the iPad can't find the PC, the cable or the second screen doesn't work, or
+  the picture freezes.
+- It checks one thing after the other, repairs what it can and tells you what
+  helped. If nothing did, everything goes back to how it was.
+
+### Smoother and steadier
+
+- **Smoother** shows up to 120 pictures a second on an iPad with ProMotion.
+  **Automatic** picks a good balance by itself.
+- Monitors keep their own refresh rate while the second screen is on.
+- After a crash or a restart, the second screen comes back by itself.
+
+### Also new since 0.3.8
+
+- Use the iPad as a **graphics tablet** while you look at your PC's own
+  monitor, with Apple Pencil or a finger.
+- The connect screens say what is wrong and what to do next, and find your PC
+  again when it wakes up.
+
+### Please try
+
+- Update both apps, connect as usual, and tell us what was unclear.
+- Move the iPad to another side, turn it, and change the text size.
+- If something breaks, try **Fix it** first and tell us what it said.
+
+### What works differently now
+
+- On the PC, choose the mode on the first page while your iPad is connected.
+  A click on the icon near the clock opens the small window, a double click
+  opens the app. Turning streaming off is in **Settings > Advanced**.
+- The code on the PC changes every 10 minutes. Paired iPads stay paired.
+- On the iPad, the frame rate starts as **Automatic**, and the app connects to
+  your last PC when you open it. You can turn that off in Settings.
+
+Good to know: quit EternalMonitor near the clock before you uninstall it. If
+Setup seems to stand still for a minute, it is waiting for the open app to end.
+
+This is a Beta. To go back, install the current version from
+eternalmonitor.dev over it. Your pairings and settings stay. Choices that are
+new in 0.4 are forgotten.
 
 ## EternalMonitor v0.3.8
 

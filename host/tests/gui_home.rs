@@ -12,7 +12,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::control::{
-    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
+    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
 };
 use eternal_host::gui::AnalyzerApp;
@@ -280,6 +280,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
     the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
     quick_taps_on_the_ipad_restart_the_stream_once(&pc);
@@ -719,6 +720,56 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The transport leaves the tablet mode for it, whether or not the window is
+/// there yet. The page says why, once, and the PC stays out of that mode.
+fn an_ipad_that_cannot_be_a_tablet_ends_that_mode(pc: &Pc) {
+    let as_tablet = SettingsFile {
+        tablet_mode: true,
+        ..mirror()
+    };
+    for before_the_window in [true, false] {
+        pc.save(as_tablet.clone());
+        let shared = shared();
+        let left = TabletLeft {
+            ipad: Some(IPAD_ID),
+        };
+        if before_the_window {
+            shared.leave_tablet(left);
+        }
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        if !before_the_window {
+            home.run_steps(2);
+            assert!(pc.saved().tablet_mode);
+            shared.leave_tablet(left);
+        }
+        live(&shared, wifi());
+        home.run_steps(4);
+        assert!(!pc.saved().tablet_mode, "it stays that way");
+        assert!(shows(&home, "Test iPad shows this screen"));
+        home.get_by_label_contains("can't be a graphics tablet yet");
+
+        // The same iPad later, with an app that can: nothing to say, and it
+        // isn't made a tablet.
+        let again = hello(13, TOKEN);
+        let actions = shared.session.lock().handle_control(
+            wifi(),
+            0,
+            again,
+            &Fixture(&shared),
+            Instant::now(),
+        );
+        assert_eq!(actions.new_target, Some(wifi()));
+        picture(&shared, wifi());
+        home.run_steps(4);
+        assert!(shows(&home, "Test iPad shows this screen"));
+        assert!(home
+            .query_by_label_contains("can't be a graphics tablet yet")
+            .is_none());
+        assert!(!pc.saved().tablet_mode);
+    }
     pc.afresh();
 }
 

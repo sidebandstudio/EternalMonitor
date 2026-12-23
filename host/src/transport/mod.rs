@@ -886,7 +886,8 @@ pub async fn start_sender(
                 let inject_faults = wifi && state.fault.enabled();
                 let mut backed_off = false;
                 let mut waited = Duration::ZERO;
-                for datagram in &stored {
+                state.retransmit_ring.sending(stream_epoch, frame_seq, 0);
+                for (index, datagram) in stored.iter().enumerate() {
                     // A busy machine can exhaust the pacing budget mid-frame.
                     // Keep serving audio even when there are no more pauses;
                     // otherwise a large IDR can fill its 60 ms capture queue.
@@ -930,6 +931,9 @@ pub async fn start_sender(
                         ease_congestion(&links, &mut state, &shared, &config).await;
                     }
 
+                    if !refused {
+                        state.retransmit_ring.sending(stream_epoch, frame_seq, index + 1);
+                    }
                     let paced = frame_pacer.after_send(Instant::now());
                     let pause = if refused { congestion::BACKOFF } else { paced };
                     if wifi && pause > Duration::ZERO {
@@ -964,6 +968,7 @@ pub async fn start_sender(
                     }
                 }
 
+                state.retransmit_ring.sent();
                 if wifi && !waited.is_zero() {
                     state.abr.note_socket_wait(waited);
                 }
@@ -1616,6 +1621,13 @@ async fn execute_actions(
                 warn!(peer = %destination, error = %e, "Failed to send control reply");
             }
             _ => {}
+        }
+    }
+
+    if let Some(left) = actions.leave_tablet {
+        shared.leave_tablet(left);
+        if let Err(error) = supervisor.restart() {
+            warn!(error = %error, "Failed to request a pipeline restart to leave the tablet mode");
         }
     }
 
