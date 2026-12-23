@@ -49,10 +49,10 @@ if [ "$MODE" = --real ]; then
 
 else
     skip=0
-    scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio pairing keyboard reconnect background-resume stream-ui)
+    scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio private-udp-loss3 private-usb private-usb-takeover pairing keyboard reconnect background-resume stream-ui)
     if [ "$MODE" = --ci ]; then
         # The full local gate also compares both socket paths and USB audio.
-        scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio pairing keyboard reconnect background-resume stream-ui)
+        scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio private-udp-loss3 private-usb-takeover pairing keyboard reconnect background-resume stream-ui)
     fi
     for scenario in "${scenarios[@]}"; do
         runner=""
@@ -70,7 +70,7 @@ else
             continue
         fi
         codec=h264; size=640x360; drop=0; reorder=0; bitrate=15; idr=0; duration=5; repairs=0; backend=nw; transport=udp; abr=1
-        audio=0
+        audio=0; private=0
         case "$scenario" in
             hevc-udp) codec=hevc ;;
             h264-udp-loss3) drop=0.03; reorder=0.01; duration=20; repairs=1 ;;
@@ -79,6 +79,9 @@ else
             usb-takeover) transport=takeover ;;
             h264-udp-audio) audio=1 ;;
             h264-usb-audio) transport=usb; audio=1 ;;
+            private-udp-loss3) private=1; drop=0.03; reorder=0.01; duration=20; repairs=1 ;;
+            private-usb) private=1; transport=usb; audio=1 ;;
+            private-usb-takeover) private=1; transport=takeover ;;
         esac
         [ "$scenario" != h264-udp-burst-bsd ] || backend=bsd
         rows+=("$OUT/$scenario/result.json")
@@ -86,7 +89,7 @@ else
         if ! EM_CODEC="$codec" EM_SCENARIO="$scenario" EM_SKIP_BUILD="$skip" \
              EM_OUTPUT_DIR="$OUT/$scenario" EM_SIZE="$size" EM_BITRATE_MBPS="$bitrate" \
              EM_UDP_BACKEND="$backend" EM_DURATION="$duration" EM_REQUIRE_REPAIRS="$repairs" \
-             EM_TRANSPORT="$transport" EM_AUDIO="$audio" \
+             EM_TRANSPORT="$transport" EM_AUDIO="$audio" EM_PRIVATE="$private" \
              ETERNAL_ABR="$abr" ETERNAL_DROP="$drop" ETERNAL_REORDER="$reorder" ETERNAL_FORCE_IDR_PERIOD="$idr" \
              "$ROOT/scripts/e2e_ios.sh" > "$OUT/$scenario-run.log" 2>&1; then
             failed=1
