@@ -19,6 +19,13 @@ final class UITestProbe: ObservableObject {
 
     func signalLost() { signalLosses += 1 }
 
+    /// How often a stream started, and how often a lost one was given up.
+    @Published private(set) var connects = 0
+    @Published private(set) var reconnects = 0
+
+    func connected() { connects += 1 }
+    func reconnecting() { reconnects += 1 }
+
     struct Element: View {
         @ObservedObject private var probe = UITestProbe.shared
 
@@ -28,7 +35,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs)")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs)")
                     .allowsHitTesting(false)
             }
         }

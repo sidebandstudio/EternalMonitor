@@ -5,8 +5,14 @@ import UIKit
 /// TestFlight app is missing (it then offers to install TestFlight).
 @MainActor
 enum TestFlightLink {
+    /// What to open for `app`. The invite is the public app's, so a test app
+    /// gets TestFlight itself, where its own builds are.
+    nonisolated static func page(for app: InstalledApp, invite: URL) -> URL {
+        app.receivesPublicUpdates ? invite : URL(string: "https://testflight.apple.com")!
+    }
+
     static func open() {
-        let join = UpdateChecker.shared.joinURL
+        let join = page(for: .current, invite: UpdateChecker.shared.joinURL)
         var components = URLComponents(url: join, resolvingAgainstBaseURL: false)
         components?.scheme = "itms-beta"
         guard let app = components?.url else {

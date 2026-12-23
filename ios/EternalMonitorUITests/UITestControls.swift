@@ -55,9 +55,24 @@ extension XCUIApplication {
     /// it lasts.
     var signalLosses: Int { probe("signalLosses") ?? 0 }
 
+    /// How often a stream started, and how often a lost one was given up,
+    /// from the same probe.
+    var connects: Int? { probe("connects") }
+    var reconnects: Int? { probe("reconnects") }
+
     /// How often something was typed or touched for the PC, from the same
     /// probe.
     var inputs: Int? { probe("inputs") }
+
+    /// Types on the hardware keyboard. The iPhone Duo's simulator passes on
+    /// none of its keys, so there the text goes in as from the screen.
+    func typeKeys(_ keys: String, into field: XCUIElement) {
+        if EMHingeAvailable() { return field.typeText(keys) }
+        for key in keys { typeKey(String(key), modifierFlags: []) }
+    }
+
+    /// How often the graphics tablet was pressed, from the same probe.
+    var tabletPresses: Int? { probe("tabletPresses") }
 
     private func probe(_ name: String) -> Int? {
         let value = (try? descendants(matching: .any)["debug.probe"].firstMatch.snapshot())?.value as? String ?? ""

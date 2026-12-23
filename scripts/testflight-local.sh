@@ -62,7 +62,9 @@ fi
 ARCHIVE_ARGS=(-project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor
     -configuration Release -destination 'generic/platform=iOS'
     -archivePath "$OUT/EternalMonitor.xcarchive" -derivedDataPath "$OUT/DerivedData"
-    "CURRENT_PROJECT_VERSION=$BUILD" "ETERNAL_DISTRIBUTION=$DISTRIBUTION")
+    "CURRENT_PROJECT_VERSION=$BUILD" "ETERNAL_DISTRIBUTION=$DISTRIBUTION"
+    # The public app is for iPad only; the project also builds for iPhone.
+    "TARGETED_DEVICE_FAMILY=2")
 if [ "$MODE" = dry ]; then
     ARCHIVE_ARGS+=(CODE_SIGNING_ALLOWED=NO)
 else

@@ -109,6 +109,9 @@ struct DisplayView: View {
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
     }
 
+    /// Keeps a long notice off an iPhone's screen edges.
+    private static let pillMargin: CGFloat = DeviceNoun.isPhone ? 16 : 0
+
     /// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
     private var pcLockedPill: some View {
@@ -124,6 +127,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC is locked. Unlock it to continue."))
         .accessibilityIdentifier("display.pcLocked")
@@ -144,6 +148,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue."))
         .accessibilityIdentifier("display.pcNoDisplay")
@@ -165,6 +170,7 @@ struct DisplayView: View {
         .padding(.vertical, 10)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
         .accessibilityIdentifier("display.needsWindows11")
@@ -207,6 +213,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC is restarting the stream…"))
         .accessibilityIdentifier("display.pcRestarting")
@@ -225,6 +232,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Restoring the picture"))
         .accessibilityIdentifier("display.restoringPicture")

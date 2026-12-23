@@ -80,7 +80,13 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
-    @Published var state: ConnectionState = .disconnected
+    @Published var state: ConnectionState = .disconnected {
+        didSet {
+            #if DEBUG
+            if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
+            #endif
+        }
+    }
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
     @Published var connectionError: String?
@@ -2158,6 +2164,9 @@ final class ConnectionManager: ObservableObject {
     /// the link: the PC said goodbye) and reconnects if that is on.
     private func beginReconnect(_ reason: ConnectionProblem.LostReason, failure: ConnectionProblem? = nil,
                                 end: AttemptEnd? = nil) {
+        #if DEBUG
+        UITestProbe.shared.reconnecting()
+        #endif
         let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
         // Support logs keep the original wording so reports stay comparable.

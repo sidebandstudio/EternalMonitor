@@ -138,9 +138,9 @@ final class ConnectScreenTests: UITestCase {
         app.buttons["help.details"].tap()
         let report = app.textViews["help.report"]
         XCTAssertTrue(report.waitForExistence(timeout: 5))
-        let text = report.value as? String ?? ""
-        XCTAssertTrue(text.contains("Trying to: Mirror my PC"), text)
-        XCTAssertTrue(text.contains("support report"), text)
+        let whole = expectation(for: NSPredicate(format: "value CONTAINS 'support report'"), evaluatedWith: report)
+        XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 15), .completed, report.value as? String ?? "")
+        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my PC"))
         capture("help", app)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))
@@ -214,7 +214,7 @@ final class ConnectScreenTests: UITestCase {
         app.launchArguments = noUpdates + ["-feedbackLongSessions", "1", "-starCardClosed", "NO"]
         launchCleanly(app)
         XCTAssertTrue(star.waitForExistence(timeout: 10))
-        XCTAssertEqual(star.label, "Enjoying EternalMonitor? A GitHub star helps others put a spare iPad to work")
+        XCTAssertEqual(star.label, "Enjoying EternalMonitor? A GitHub star helps others put a spare \(device) to work")
         XCTAssertTrue(app.swipeUp(toReveal: star))
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "star-card"; shot.lifetime = .keepAlways; add(shot)
@@ -312,16 +312,18 @@ final class ConnectScreenTests: UITestCase {
             XCTAssertTrue(app.openAdvanced(), gesture)
             XCTAssertEqual(rate.value as? String, "Automatic", gesture)
             let top = rate.frame.minY
-            // Start over the value, down: opening Advanced moved it to the top.
+            // Start over the value, towards the side with more room: opening
+            // Advanced moved it to the top, but not on an iPhone.
+            let way: CGFloat = top < app.frame.height / 2 ? 300 : -300
             let start = rate.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
             if gesture == "drag" {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: way)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
             } else {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: way)),
                             withVelocity: .fast, thenHoldForDuration: 0)
             }
-            XCTAssertTrue(!rate.exists || rate.frame.minY > top + 100, "the \(gesture) did not scroll Settings")
+            XCTAssertTrue(!rate.exists || abs(rate.frame.minY - top) > 100, "the \(gesture) did not scroll Settings")
             XCTAssertFalse(app.buttons["30 fps"].exists, "the \(gesture) opened the menu")
             app.buttons["settings.done"].tap()
             XCTAssertTrue(settings.waitForExistence(timeout: 5))
@@ -413,7 +415,7 @@ final class ConnectScreenTests: UITestCase {
         // shows the title over "Text Document"; while it hasn't, and on a
         // loaded simulator it can stay that way, it shows the file name,
         // whose extension names the type.
-        let title = "EternalMonitor-iPad-diagnostics"
+        let title = "EternalMonitor-\(device)-diagnostics"
         let header = share.otherElements.matching(NSPredicate(
             format: "label == %@ OR label == %@", title, "\(title).txt")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 30), app.debugDescription)

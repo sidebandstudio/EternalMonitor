@@ -190,7 +190,8 @@ final class ControlPanelTests: UITestCase {
         let app = launch("second", handle: nil)
         let start = app.controlsHandle.frame
         // An earlier run may have left it on the other side.
-        let by: CGFloat = start.midX < app.frame.midX - 2 ? 200 : -200
+        let far = min(200, app.frame.width / 4)
+        let by: CGFloat = start.midX < app.frame.midX - 2 ? far : -far
         XCTAssertGreaterThan(start.minY, 0, "the very edge is iPadOS' own")
         let handle = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: by, dy: 0)))
@@ -263,12 +264,15 @@ final class ControlPanelTests: UITestCase {
     }
 
     /// A hardware keyboard goes through the panel.
-    func testTheKeyboardWorksThePanel() {
+    func testTheKeyboardWorksThePanel() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second")
         app.openControls()
-        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow
-        // First Second screen, then Sound, then Upright.
-        for key in [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
+        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow, left = XCUIKeyboardKey.leftArrow
+        // First Second screen, then Sound, then Upright. On a narrow screen
+        // the modes are one under the other and the tiles in twos, both
+        // as near to the last mode.
+        for key in app.frame.width < 520 ? [down, down, down, down, left, down] : [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
         // XCTest's Return and Escape never arrive in the simulator.
         app.typeKey(.space, modifierFlags: [])
         wait(app.buttons["display.turn"], "label == %@", "Sideways")

@@ -6,7 +6,7 @@ struct Phrase: Equatable {
     init(_ key: String.LocalizationValue) { self.key = key }
     var text: String { L(key) }
     var english: String {
-        String(localized: key, bundle: LanguageStore.english, locale: Locale(identifier: "en"))
+        DeviceNoun.worded(String(localized: key, bundle: LanguageStore.english, locale: Locale(identifier: "en")))
     }
 }
 

@@ -62,6 +62,19 @@ compatible iPads. **Apple Pencil USB-C does not have a pressure sensor.** A USB
 connection from iPad to PC cannot add pressure sensing to that Pencil. Hover
 availability depends on the Pencil and iPad hardware.
 
+A Pencil without a pressure sensor draws at a steady 500 of 1000, from the first
+point of the first stroke. UIKit doesn't name the Pencil, so the app goes by the
+readings. A Pencil with a sensor marks the first force of a stroke as an estimate
+that will be updated, and its forces vary. One without was seen to report a
+constant 1, about a quarter of the maximum. Any other force above 0 counts as a
+sensor until the app restarts, and from then on the app sends what is measured.
+iPhone Duo takes only the USB-C Pencil, so there the app starts out knowing that
+the sensor is missing.
+`PencilPressure` in `ios/EternalMonitor/Input/PencilRelay.swift` holds the rule
+for the picture, Drawing mode, the graphics tablet and Pencil as a mouse. On the
+iPad, **Diagnostics** shows what the Pencil reported for the last stroke, and the
+log has the first eight strokes after each start.
+
 Older hosts continue to receive the existing mouse-style Pencil events outside
 drawing mode. A current host that cannot create the Windows pen device turns
 those Pencil events into mouse input at the same position. Drawing mode shows

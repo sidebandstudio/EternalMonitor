@@ -7,6 +7,7 @@ import SwiftUI
 /// a small window needs the room.
 struct ConnectPage<Content: View>: View {
     var glows = false
+    var margin: CGFloat = 54
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -15,7 +16,7 @@ struct ConnectPage<Content: View>: View {
                 VStack(spacing: 0) { content }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
-                    .padding(.vertical, 54)
+                    .padding(.vertical, margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -45,8 +46,11 @@ struct ConnectTitle: View {
     var body: some View {
         Text(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
+            // Larger, the app's name doesn't fit across an iPhone. It needs some of the page's margin too.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, DeviceNoun.isPhone ? -8 : 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("connect.title")
     }

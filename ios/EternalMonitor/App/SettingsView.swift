@@ -37,7 +37,7 @@ struct SettingsView: View {
                     everyday
                     SettingsCard {
                         NavigationLink { PencilSettings(done: { dismiss() }) } label: {
-                            SettingsAction(title: "Apple Pencil", detail: L("Draw with pressure and tilt"))
+                            SettingsAction(title: "Apple Pencil", detail: DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
                         }
                         .buttonStyle(RowButtonStyle())
                         .accessibilityIdentifier("settings.pencil")
@@ -241,7 +241,10 @@ struct PencilSettings: View {
     var body: some View {
         SettingsPage(title: "Apple Pencil", done: done) {
             SettingsCard {
-                SettingsSwitch(title: L("Drawing mode"), detail: L("Draw in Windows apps, with pressure and tilt"),
+                SettingsSwitch(title: L("Drawing mode"),
+                               // An iPhone takes only the USB-C Pencil, which has no pressure.
+                               detail: DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
+                                   : L("Draw in Windows apps, with pressure and tilt"),
                                isOn: $settings.drawingMode, id: "settings.drawingMode")
                     .onChange(of: settings.drawingMode) { _, enabled in
                         if enabled { settings.allowUSB = true }
@@ -290,6 +293,8 @@ struct AboutPage: View {
             VStack(spacing: 10) {
                 LogoMark(size: 64)
                 Text(verbatim: "EternalMonitor").font(.app(22, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+                    .lineLimit(DeviceNoun.isPhone ? 1 : nil)
+                    .minimumScaleFactor(DeviceNoun.isPhone ? 0.5 : 1)
                 Text(L("Version \(Self.version)"))
                     .font(.app(15, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)

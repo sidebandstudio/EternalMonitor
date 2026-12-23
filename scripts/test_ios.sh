@@ -37,6 +37,7 @@ for argument in "$@"; do
         -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
+        -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/USBStreamTests*) SELECTED=1; NEED_STREAM=1; NEED_USB=1 ;;
         -only-testing:EternalMonitorUITests) SELECTED=0; break ;;
         -only-testing:*) SELECTED=1; NEED_STREAM=1 ;;
@@ -50,6 +51,9 @@ fi
 "$ROOT/scripts/pixels.sh" --prepare
 (cd "$ROOT/ios" && xcodegen generate)
 xcrun simctl bootstatus "$UDID" -b
+# A new iPhone simulator covers its first keyboard with an introduction to
+# slide-to-type, which takes the taps meant for the keyboard bar.
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 # Compiling while a software encoder and a newly booting simulator compete
 # for the runner's three CPUs can starve both the host and UI automation.
 if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
