@@ -455,6 +455,10 @@ impl AnalyzerApp {
         {
             return;
         }
+        if known.is_none_or(|known| known.id != info.device_id) {
+            // Nothing begun for the one before is meant for this one.
+            self.device = Default::default();
+        }
         // The same one keeps the rest under a new name.
         let known = self
             .last_ipad

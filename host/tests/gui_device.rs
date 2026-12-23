@@ -147,6 +147,10 @@ fn wifi() -> PeerId {
 
 /// An iPad with its second screen up, and the session it has.
 fn connect(shared: &SharedControl, features: u16) -> u32 {
+    connect_as(shared, features, 7, IPAD)
+}
+
+fn connect_as(shared: &SharedControl, features: u16, device_id: u64, name: &str) -> u32 {
     let mut session = shared.session.lock();
     let hello = ControlMessage::Hello2(Hello2 {
         proto_min: 2,
@@ -160,8 +164,8 @@ fn connect(shared: &SharedControl, features: u16) -> u32 {
         screen_pt_w: 1210,
         screen_pt_h: 834,
         refresh_hz: 120,
-        device_name: IPAD.into(),
-        device_id: 7,
+        device_name: name.into(),
+        device_id,
         preferred_fps: 120,
         auth_token: TOKEN,
         pairing_code: 0,
@@ -190,12 +194,17 @@ fn connect(shared: &SharedControl, features: u16) -> u32 {
 /// An iPad's side of its settings: it answers what it is asked.
 struct Ipad {
     shared: SharedControl,
+    id: u64,
     session: u32,
     said: DeviceState,
 }
 
 impl Ipad {
     fn new(shared: &SharedControl) -> Self {
+        Self::named(shared, 7, IPAD)
+    }
+
+    fn named(shared: &SharedControl, id: u64, name: &str) -> Self {
         let settings = [
             (DEVICE_TOUCH, DEVICE_OFF),
             (DEVICE_SCREEN_ON, DEVICE_ON),
@@ -207,10 +216,12 @@ impl Ipad {
             (DEVICE_DRAWING_MODE, DEVICE_OFF),
         ]
         .map(|(kind, value)| (kind, vec![value]));
-        let name = (DEVICE_NAME, IPAD.as_bytes().to_vec());
+        let session = connect_as(shared, FEATURES, id, name);
+        let name = (DEVICE_NAME, name.as_bytes().to_vec());
         let ipad = Self {
             shared: shared.clone(),
-            session: connect(shared, FEATURES),
+            id,
+            session,
             said: DeviceState {
                 version: DEVICE_SETTINGS_VERSION,
                 flags: DEVICE_ALLOWS,
@@ -235,7 +246,7 @@ impl Ipad {
     fn asker(&self) -> Asker {
         Asker {
             session: self.session,
-            device: 7,
+            device: self.id,
             after: None,
         }
     }
@@ -342,6 +353,7 @@ fn the_ipads_settings_from_the_home_page() {
     what_changed_meanwhile_is_marked(&pc, &mut results);
     an_ipad_that_leaves_halfway_is_shown_as_it_last_was(&pc);
     an_answer_that_got_lost_is_no_failure(&pc);
+    another_ipad_starts_afresh(&pc);
     an_empty_name_is_the_first_one(&pc);
     a_name_is_never_cut_without_a_word(&pc);
     the_way_to_the_page_is_always_there(&pc);
@@ -575,6 +587,51 @@ fn an_answer_that_got_lost_is_no_failure(pc: &Pc) {
         assert!(!shows(&app, CHANGED), "it was chosen here");
         assert!(ipad.answer().is_empty(), "nothing waits for the iPad");
     }
+}
+
+/// What was begun for one iPad is not done to the next.
+fn another_ipad_starts_afresh(pc: &Pc) {
+    const REFUSED: &str = "Touch was not turned on";
+    const OTHER: &str = "Kitchen iPad";
+    pc.afresh();
+    let shared = shared();
+    let mut first = Ipad::new(&shared);
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    click(&mut app, Role::CheckBox, TOUCH);
+    let ask = shared.device_settings.ask(Some(first.asker())).unwrap();
+    first.said.handled = ask.wishes[0].number;
+    first.say();
+    app.run_steps(2);
+    assert!(shows(&app, REFUSED));
+    press(&mut app, "Rename");
+    app.event(egui::Event::Text("Living room".into()));
+    app.run_steps(2);
+    let field = |app: &Harness<'_, AnalyzerApp>| {
+        let field = app.query_by_role_and_label(Role::TextInput, "Name of this iPad");
+        field.and_then(|field| field.accesskit_node().value())
+    };
+    assert_eq!(field(&app).as_deref(), Some("Living room"));
+
+    // The same one is back in a moment: it all waits.
+    first.leave();
+    app.run_steps(2);
+    first.is_back();
+    app.run_steps(4);
+    assert_eq!(field(&app).as_deref(), Some("Living room"));
+    assert!(shows(&app, REFUSED));
+
+    first.leave();
+    app.run_steps(2);
+    let mut second = Ipad::named(&shared, 8, OTHER);
+    app.run_steps(4);
+    assert!(shows(&app, OTHER));
+    assert_eq!(field(&app), None);
+    assert!(!shows(&app, REFUSED));
+    assert!(!shows(&app, CHANGED), "it was never here");
+    app.key_press(Key::Enter);
+    app.run_steps(4);
+    assert!(second.answer().is_empty());
 }
 
 fn an_empty_name_is_the_first_one(pc: &Pc) {

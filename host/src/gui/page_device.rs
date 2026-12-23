@@ -140,13 +140,13 @@ fn now_unix() -> u64 {
 impl AnalyzerApp {
     /// Keeps what the connected iPad says, whichever page is open.
     pub(super) fn follow_device(&mut self, client: &ClientSnapshot) {
-        if let Some(info) = &client.info {
-            self.remember_ipad(info);
-        }
         let shared = self.control.shared.clone();
         if let Some(failure) = shared.device_settings.take_failures().pop() {
             // Of several the last is the one that was just clicked.
             self.device.failure = (self.page == super::Page::Device).then_some(failure);
+        }
+        if let Some(info) = &client.info {
+            self.remember_ipad(info);
         }
         let said = client
             .session_id
