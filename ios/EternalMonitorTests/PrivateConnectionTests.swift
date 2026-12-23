@@ -255,9 +255,12 @@ final class PrivateConnectionTests: XCTestCase {
         keys.failure = .keychain(-1)
         open(to: nil, isUSB: true)
         queue.sync { connection.sendFromApp(hello()) }
-        _ = sent()
         queue.sync { connection.receive(offer(withToken: false)) }
-        XCTAssertEqual(sent(), [[UInt8](hello())])
+        let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(), key: clientKey(1, 2), hostName: "PC", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        let out = sent()
+        XCTAssertEqual(try pc.opener.open(XCTUnwrap(out.first)).innerType, PairMessage.innerAbort, "its key can't be kept")
+        XCTAssertEqual(out.dropFirst(), [[UInt8](hello())])
         queue.sync { connection.receive(offer(withToken: false)) }
         XCTAssertEqual(sent(), [])
         // The app asks again as it would without any of this.
