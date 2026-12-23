@@ -13,26 +13,22 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mdns_sd::ServiceDaemon;
 use objc2_core_graphics::CGPreflightScreenCaptureAccess;
 use parking_lot::Mutex;
 use tracing::{info, warn};
 
+use crate::bonjour::Announcement;
 use crate::control::SharedControl;
 
 /// The running announcement, for the goodbye at quit.
-pub type Announced = Arc<Mutex<Option<ServiceDaemon>>>;
+pub type Announced = Arc<Mutex<Option<Announcement>>>;
 
 /// How often it looks while something is missing: a permission or a network.
 const LOOKS: Duration = Duration::from_secs(2);
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 
 /// Announces the host on a thread of its own, as soon as it makes sense.
-pub fn announce(
-    shared: SharedControl,
-    port: u16,
-    on_browse: impl FnMut() + Send + 'static,
-) -> Announced {
+pub fn announce(shared: SharedControl, port: u16) -> Announced {
     let announced = Announced::default();
     let slot = announced.clone();
     let started = std::thread::Builder::new()
@@ -42,7 +38,7 @@ pub fn announce(
                 shared.this_mac,
                 || CGPreflightScreenCaptureAccess(),
                 || std::thread::sleep(LOOKS),
-                || *slot.lock() = crate::discovery::advertise_service(port, on_browse),
+                || *slot.lock() = Announcement::start(port),
             );
             if !shared.this_mac {
                 return;
@@ -88,10 +84,14 @@ fn look(
     if refused != before {
         info!(refused, "Local Network permission");
     }
-    if before && !refused {
-        if let Some(mdns) = &*announced.lock() {
-            crate::discovery::advertise_again(mdns, port);
-        }
+    let mut announced = announced.lock();
+    if announced
+        .as_ref()
+        .is_some_and(|service| !refused && (before || service.has_ended()))
+    {
+        // The old one first, or macOS numbers the new one.
+        *announced = None;
+        *announced = Announcement::start(port);
     }
     refused
 }

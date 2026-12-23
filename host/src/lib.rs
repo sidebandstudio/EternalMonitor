@@ -4,6 +4,8 @@
 pub mod arrangement;
 pub mod audio;
 pub mod autostart;
+#[cfg(target_os = "macos")]
+pub mod bonjour;
 #[cfg(feature = "browser-viewer")]
 pub mod browser;
 pub mod capture;

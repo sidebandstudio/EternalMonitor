@@ -30,9 +30,6 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls", "jso
 # SHA-256 of downloaded updates (already used by rustls)
 ring = "0.17"
 
-# mDNS service advertisement
-mdns-sd = "0.23.0"
-
 # Shared state
 parking_lot = "0.12"
 once_cell = "1"
@@ -75,6 +72,9 @@ test-hooks = []
 # built for a newer macOS than the host's. ffmpeg-next itself needs
 # "format" to build.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+# mDNS service advertisement. Never on a Mac: macOS answers for the Mac's name
+# and renames it when another program does too (bonjour.rs).
+mdns-sd = "0.23.0"
 ffmpeg-next = { version = "7", features = ["codec", "format", "software-scaling", "software-resampling"] }
 
 [target.'cfg(target_os = "macos")'.dependencies.ffmpeg-next]

@@ -479,11 +479,21 @@ impl Names {
     fn current() -> Self {
         let var = |name| std::env::var(name).ok();
         #[cfg(target_os = "macos")]
-        return Self::new(
-            var("HOME").as_deref(),
-            var("USER").as_deref(),
-            crate::discovery::full_hostname().as_deref(),
-        );
+        {
+            let mut names = Self::new(
+                var("HOME").as_deref(),
+                var("USER").as_deref(),
+                crate::discovery::full_hostname().as_deref(),
+            );
+            // Its host name is another one, made from the first.
+            let host = crate::discovery::system_hostname();
+            let host = Self::new(None, None, host.as_deref()).words;
+            names.words.extend(host);
+            names
+                .words
+                .sort_by_key(|word| std::cmp::Reverse(word.name.len()));
+            names
+        }
         #[cfg(not(target_os = "macos"))]
         Self::new(
             var("USERPROFILE").as_deref(),

@@ -6,8 +6,10 @@
 use std::sync::mpsc;
 
 use eternal_host::control::{GuiControl, SharedControl};
+#[cfg(not(target_os = "macos"))]
+use eternal_host::discovery;
 use eternal_host::pipeline::DEFAULT_BITRATE_BPS;
-use eternal_host::{capture, clock, discovery, gpu, gui, logging, stats, vdd};
+use eternal_host::{capture, clock, gpu, gui, logging, stats, vdd};
 use tracing::{error, info};
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::prelude::*;
@@ -321,8 +323,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // An iPad looking for PCs starts waking the encoder's graphics card, which
     // a laptop powers off when idle (see `gpu_wake`).
+    #[cfg(not(target_os = "macos"))]
     let wake_shared = shared.clone();
+    #[cfg(not(target_os = "macos"))]
     let mut wake_gate = eternal_host::gpu_wake::WakeGate::default();
+    #[cfg(not(target_os = "macos"))]
     let on_browse = move || {
         // The card of the encoder that streams, as its last open published.
         let Some(adapter_index) = *wake_shared.wake_adapter.lock() else {
@@ -358,8 +363,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(target_os = "macos"))]
     let mdns = discovery::advertise_service(listen_port, on_browse);
     #[cfg(target_os = "macos")]
-    let mdns =
-        eternal_host::local_network::announce(gui_control.shared.clone(), listen_port, on_browse);
+    let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 
     #[cfg(feature = "browser-viewer")]
     let browser_viewer =
@@ -407,7 +411,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // host from their scan list promptly (process::exit skips destructors —
             // without this no goodbye is ever sent).
             #[cfg(target_os = "macos")]
-            let mdns = mdns.lock().take();
+            drop(mdns.lock().take());
+            #[cfg(not(target_os = "macos"))]
             if let Some(mdns) = mdns {
                 discovery::say_goodbye(mdns);
             }

@@ -104,6 +104,9 @@ sustained clean reports step up, and the GUI slider caps the ladder.
 The host advertises `_eternaldisplay._udp` (TXT: `version`, `proto=2`,
 `platform`), re-upserting every 60 s. The v0.1.x refresh unregistered
 first, which created a periodic discovery hole. Exit sends goodbye packets.
+On a Mac, macOS announces the service (`dns_sd.h`) and the app has no
+responder: a second one that answers for the Mac's own name makes macOS rename
+the Mac. Devices read the name from System Settings, not the host name.
 Multicast-filtering networks still exist, so manual IP and the QR code stay
 first-class.
 

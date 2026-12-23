@@ -2893,8 +2893,7 @@ mod tests {
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
             assert_eq!(config.host_name(), says);
-            let (_, address, instance) = announced_names();
-            assert_eq!(address, format!("{says}.local."));
+            let (_, instance) = announced_names();
             assert_eq!(instance, format!("EternalMonitor ({says})"));
             // What a name in DNS holds, with a second computer's " (2)".
             assert!(instance.len() + " (2)".len() <= 63);
