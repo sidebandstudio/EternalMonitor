@@ -1264,10 +1264,12 @@ const OTHERS_WAITING: usize = 16;
 
 /// Packets read but not handled yet. The connected device's have a queue of
 /// their own and go first; when the other is full, new ones are dropped.
+/// Failed reads wait with the others: Windows reports each packet larger
+/// than the buffer as one.
 #[derive(Default)]
 struct WaitingControl {
     client: VecDeque<LinkEvent>,
-    others: VecDeque<LinkEvent>,
+    others: VecDeque<std::io::Result<LinkEvent>>,
 }
 
 /// The next packet or link event to handle. The connected device's packets
@@ -1286,21 +1288,22 @@ async fn receive_control(
             biased;
             event = links.receive(), if reads < READS_PER_RECEIVE => {
                 reads += 1;
-                match event? {
-                    LinkEvent::Datagram(peer, bytes)
-                        if peer.link == LinkId::Udp
-                            && !shared.session.lock().is_from_client(peer, &bytes) =>
-                    {
-                        if waiting.others.len() < OTHERS_WAITING {
-                            waiting.others.push_back(LinkEvent::Datagram(peer, bytes));
-                        }
+                let first = match &event {
+                    Ok(LinkEvent::Datagram(peer, bytes)) if peer.link == LinkId::Udp => {
+                        shared.session.lock().is_from_client(*peer, bytes)
                     }
-                    event => return Ok(event),
+                    event => event.is_ok(),
+                };
+                if first {
+                    return event;
+                }
+                if waiting.others.len() < OTHERS_WAITING {
+                    waiting.others.push_back(event);
                 }
             }
             _ = std::future::ready(()), if !waiting.others.is_empty() => {
                 if let Some(event) = waiting.others.pop_front() {
-                    return Ok(event);
+                    return event;
                 }
             }
         }
@@ -1361,14 +1364,11 @@ async fn repair_while_pacing(
             biased;
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
-                let Ok((len, peer)) = received else { break; };
-                let (queue, limit) = if shared.session.lock().is_from_client(peer, &bytes[..len]) {
-                    (&mut waiting.client, CLIENT_WAITING)
-                } else if waiting.others.len() < OTHERS_WAITING {
-                    (&mut waiting.others, OTHERS_WAITING)
-                } else {
+                let Ok((len, peer)) = received else { continue; };
+                let from_client = shared.session.lock().is_from_client(peer, &bytes[..len]);
+                if !from_client && waiting.others.len() >= OTHERS_WAITING {
                     continue;
-                };
+                }
                 if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
@@ -1379,7 +1379,12 @@ async fn repair_while_pacing(
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }
-                if queue.len() < limit { queue.push_back(LinkEvent::Datagram(peer, bytes[..len].to_vec())); }
+                let event = LinkEvent::Datagram(peer, bytes[..len].to_vec());
+                if !from_client {
+                    waiting.others.push_back(Ok(event));
+                } else if waiting.client.len() < CLIENT_WAITING {
+                    waiting.client.push_back(event);
+                }
             }
         }
     }

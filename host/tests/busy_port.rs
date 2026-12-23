@@ -3,7 +3,7 @@
 //!
 //! The real transport loop on a runtime with one thread. The test sends all
 //! packets before it lets the loop run, so they wait together, and counts
-//! what the loop handled instead of measuring time.
+//! the rounds of the loop instead of measuring time.
 
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
@@ -23,11 +23,12 @@ use tokio::sync::mpsc;
 #[path = "support/free_port.rs"]
 mod free_port;
 
-/// More than the loop reads before the last of what the test waits for.
 const OTHERS: usize = 6_000;
-/// The most of them the loop may handle until then. There are three frames
-/// to send, one a turn; the rest is room for what a turn is made of.
-const HANDLED: u64 = 100;
+const OVERSIZED: usize = 800;
+/// The most rounds the loop may take until what the test waits for has gone
+/// out. One round for each packet would be far more. Three frames need three
+/// turns of 16 packets, and the oversized packets 25 rounds.
+const ROUNDS: u64 = 120;
 
 struct Ipad {
     socket: UdpSocket,
@@ -143,11 +144,36 @@ async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive(
     .await;
 
     let other = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let address = other.local_addr().unwrap();
-    let handled = |before: u64| probe::taken_from(address) - before;
+
+    // A repair request and a sign of life, sent after packets larger than
+    // the loop reads. Windows reports each of those as an error.
+    let before = probe::turns(port);
+    for _ in 0..OVERSIZED {
+        other.send_to(&[0xFF; 3_000], ipad.host).unwrap();
+    }
+    ipad.send(&ControlMessage::Nack(Nack {
+        stream_epoch,
+        frame_seq: 1,
+        frag_count: 1,
+        missing: vec![0],
+    }));
+    ipad.send(&ControlMessage::Ping(Ping { t1_us: 42 }));
+    let (mut repaired, mut answered) = (false, false);
+    ipad.hears("repair and answer", |bytes| {
+        repaired |= media(bytes).is_some_and(|header| header.is_retransmit);
+        answered |=
+            matches!(parse_control(bytes), Ok((_, ControlMessage::Pong(pong))) if pong.t1_us == 42);
+        repaired && answered
+    })
+    .await;
+    let rounds = probe::turns(port) - before;
+    assert!(
+        rounds <= ROUNDS,
+        "{rounds} rounds before the device's packets"
+    );
 
     // Picture and sound, while packets wait.
-    let before = probe::taken_from(address);
+    let before = probe::turns(port);
     for _ in 0..OTHERS {
         other.send_to(&[0xFF], ipad.host).unwrap();
     }
@@ -176,36 +202,10 @@ async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive(
         frames == 3 && sounds == 1
     })
     .await;
+    let rounds = probe::turns(port) - before;
     assert!(
-        handled(before) <= HANDLED,
-        "{} other packets went before the picture and the sound",
-        handled(before)
-    );
-
-    // A repair request and a sign of life sent after more packets.
-    let before = probe::taken_from(address);
-    for _ in 0..OTHERS / 6 {
-        other.send_to(&[0xFF], ipad.host).unwrap();
-    }
-    ipad.send(&ControlMessage::Nack(Nack {
-        stream_epoch,
-        frame_seq: 2,
-        frag_count: 1,
-        missing: vec![0],
-    }));
-    ipad.send(&ControlMessage::Ping(Ping { t1_us: 42 }));
-    let (mut repaired, mut answered) = (false, false);
-    ipad.hears("repair and answer", |bytes| {
-        repaired |= media(bytes).is_some_and(|header| header.is_retransmit);
-        answered |=
-            matches!(parse_control(bytes), Ok((_, ControlMessage::Pong(pong))) if pong.t1_us == 42);
-        repaired && answered
-    })
-    .await;
-    assert!(
-        handled(before) <= 4 * HANDLED,
-        "{} other packets went before the device's",
-        handled(before)
+        rounds <= ROUNDS,
+        "{rounds} rounds before the picture and the sound"
     );
 
     shared.stop();
