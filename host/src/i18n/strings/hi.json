@@ -1267,5 +1267,7 @@
   "Older iPad apps can't connect any more": "पुराने iPad ऐप अब कनेक्ट नहीं हो सकते",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "iPad पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा। सेटिंग्स में पुराने ऐप को 30 दिन और कनेक्ट होने दिया जा सकता है।",
   "They came from a device on your Wi-Fi. None of them let it in.": "वे आपके Wi-Fi के किसी डिवाइस से आए। किसी से भी उसे पहुँच नहीं मिली।",
-  "Show the code": "कोड दिखाएँ"
+  "Show the code": "कोड दिखाएँ",
+  "EternalMonitor is still closing": "EternalMonitor अभी बंद हो रहा है",
+  "It opens again in a moment.": "यह थोड़ी देर में फिर खुलेगा।"
 }

@@ -1267,5 +1267,7 @@
   "Older iPad apps can't connect any more": "Las apps anteriores del iPad ya no pueden conectarse",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en el iPad y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
   "They came from a device on your Wi-Fi. None of them let it in.": "Llegaron de un dispositivo de tu Wi-Fi. Ninguno le dio acceso.",
-  "Show the code": "Mostrar el código"
+  "Show the code": "Mostrar el código",
+  "EternalMonitor is still closing": "EternalMonitor todavía se está cerrando",
+  "It opens again in a moment.": "Se vuelve a abrir en un momento."
 }
