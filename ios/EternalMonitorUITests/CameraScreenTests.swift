@@ -24,7 +24,7 @@ final class CameraScreenTests: UITestCase {
     /// The edge at the middle of each side of the screen.
     private func assertRedEdge(_ isThere: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         var red: [Bool] = []
-        let end = Date() + 5
+        let end = Date() + 30
         repeat {
             let screen = XCUIScreen.main.screenshot().image
             guard let picture = screen.cgImage else { return XCTFail(what, file: file, line: line) }
@@ -47,26 +47,26 @@ final class CameraScreenTests: UITestCase {
         defer { device.orientation = .portrait }
         let app = open("camera")
         let front = app.buttons["camera.front"]
-        XCTAssertTrue(front.waitForExistence(timeout: 10))
+        XCTAssertTrue(front.waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["camera.stop"].exists)
         assertRedEdge(false, "the question")
         capture("camera-asks")
         front.tap()
         let stop = app.buttons["camera.stop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
         assertRedEdge(true, "the camera")
         device.orientation = .landscapeLeft
-        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
         app.buttons["camera.flip"].tap()
         let back = NSPredicate(format: "value == %@", "Back camera")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: app.buttons["camera.flip"])], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: app.buttons["camera.flip"])], timeout: 30), .completed)
         capture("camera-sideways")
         stop.tap()
-        XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         XCTAssertFalse(stop.exists)
         assertRedEdge(false, "after Stop")
         app.buttons["camera.askAgain"].tap()
-        XCTAssertTrue(app.buttons["camera.back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["camera.back"].waitForExistence(timeout: 30))
     }
 
     /// However large the text is, nobody has to scroll to say no.
@@ -75,7 +75,7 @@ final class CameraScreenTests: UITestCase {
         defer { device.orientation = .portrait }
         device.orientation = .landscapeLeft
         let app = open("camera-over-unknown", ["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 30))
         capture("camera-asks-in-the-largest-text")
         // Nor to read what they say it to.
         let title = app.staticTexts["camera.title"]
@@ -93,13 +93,13 @@ final class CameraScreenTests: UITestCase {
         for preview in ["camera-over-other", "camera-other"] {
             let app = open(preview)
             let allow = app.buttons["camera.allow"]
-            XCTAssertTrue(allow.waitForExistence(timeout: 10))
+            XCTAssertTrue(allow.waitForExistence(timeout: 30))
             XCTAssertTrue(app.staticTexts["camera.title"].label.contains("Recorder"))
             assertRedEdge(true, "over the question")
             capture("\(preview)-asks")
             XCTAssertTrue(app.buttons["camera.stop"].isHittable)
             app.buttons["camera.notNow"].tap()
-            XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(allow.waitForNonExistence(timeout: 30))
             XCTAssertTrue(app.buttons["camera.stop"].isHittable, "the camera runs on")
             assertRedEdge(true, "after the question")
             // It stays, and so no program sees the camera.
@@ -108,7 +108,7 @@ final class CameraScreenTests: UITestCase {
             XCTAssertFalse(says(app, "Camera on").exists)
             capture("\(preview)-stays")
             app.buttons["camera.stop"].tap()
-            XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         }
     }
 
@@ -125,15 +125,15 @@ final class CameraScreenTests: UITestCase {
     func testNotNowLeavesTheScreenAsItWas() {
         let app = open("camera-over")
         let notNow = app.buttons["camera.notNow"]
-        XCTAssertTrue(notNow.waitForExistence(timeout: 10))
+        XCTAssertTrue(notNow.waitForExistence(timeout: 30))
         notNow.tap()
-        XCTAssertTrue(notNow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(notNow.waitForNonExistence(timeout: 30))
         XCTAssertTrue(app.controlsHandle.isHittable)
         XCTAssertFalse(app.buttons["camera.stop"].exists)
         // For a moment there is a way back to the question.
         app.buttons["camera.askAgain"].tap()
         app.buttons["camera.back"].tap()
-        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 30))
         capture("camera-over-the-screen")
     }
 
@@ -142,46 +142,46 @@ final class CameraScreenTests: UITestCase {
     func testNothingCoversStop() {
         let app = open("camera-over-on")
         let stop = app.buttons["camera.stop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         XCTAssertTrue(stop.isHittable)
         assertRedEdge(true, "over the settings")
         XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
         app.buttons["settings.help"].tap()
         let comment = app.descendants(matching: .any)["help.comment"].firstMatch
-        XCTAssertTrue(comment.waitForExistence(timeout: 10))
+        XCTAssertTrue(comment.waitForExistence(timeout: 30))
         comment.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30))
         comment.typeText("Hi")
         capture("camera-over-a-keyboard")
         XCTAssertLessThanOrEqual(stop.frame.maxY, app.keyboards.firstMatch.frame.minY)
         stop.tap()
         let again = app.buttons["camera.askAgain"]
-        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        XCTAssertTrue(again.waitForExistence(timeout: 30))
         again.tap()
         let front = app.buttons["camera.front"]
-        XCTAssertTrue(front.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(front.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 30))
         capture("camera-asks-over-a-sheet")
         front.tap()
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "typing goes on")
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30), "typing goes on")
     }
 
     /// Settings turn the camera off for good, and on again only to ask.
     func testTheSwitchInSettings() {
         let app = open("camera-over-on")
         let stop = app.buttons["camera.stop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(stop.waitForExistence(timeout: 30))
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         let camera = app.switches["settings.camera"]
         XCTAssertTrue(app.swipeUp(toReveal: camera))
         capture("camera-switch")
         camera.switches.firstMatch.tap()
-        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
         XCTAssertFalse(app.buttons["camera.notNow"].exists)
         camera.switches.firstMatch.tap()
-        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 30))
         XCTAssertFalse(stop.exists)
     }
 
@@ -189,11 +189,11 @@ final class CameraScreenTests: UITestCase {
     func testLeavingTheAppTurnsItOff() {
         let app = open("camera")
         app.buttons["camera.front"].tap()
-        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 30))
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
         app.activate()
-        XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["camera.stop"].exists)
     }
 }

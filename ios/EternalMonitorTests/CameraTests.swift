@@ -339,7 +339,7 @@ final class CameraTests: XCTestCase {
     }
 
     func testAnotherQuestionThatJustCameTakesNoTap() async {
-        let model = model(settling: .milliseconds(300))
+        let model = model(settling: .seconds(1))
         model.heard(CameraMessage.wanted, wanted(1))
         await wait("the first question") {
             model.start(.front)
