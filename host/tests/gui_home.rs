@@ -87,6 +87,9 @@ impl Pc {
         // This test never touches the user's real settings.
         std::env::set_var("APPDATA", &dir);
         std::env::set_var("HOME", &dir);
+        for moved in ["CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME"] {
+            std::env::remove_var(moved);
+        }
         std::env::set_var("COMPUTERNAME", "DESK-PC");
         let pc = Self { dir };
         pc.afresh();
