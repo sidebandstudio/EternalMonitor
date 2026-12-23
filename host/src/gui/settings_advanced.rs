@@ -22,7 +22,7 @@ use crate::gpu_preference::{Change, GpuFacts, Preference};
 use crate::i18n::{join, tr, trf};
 use crate::network::ListenOn;
 use crate::picture::Picture;
-use crate::transport::cable::way::Say;
+use crate::transport::cable::{self, way::Say};
 use crate::transport::usb::{LINK_QUIET, LINK_USED, LINK_WAITS};
 use crate::troubleshooting::{WindowDrawing, FULL_PACKET, SMALL_PACKET};
 use crate::vdd_settings::Orientation;
@@ -704,8 +704,8 @@ impl AnalyzerApp {
             snap.usb_service_reachable,
             snap.usb_devices,
             &snap.usb_link_state,
-            snap.usb_cabled_devices,
-            snap.cable.say == Say::Failed,
+            snap.usb_cabled_devices > 0,
+            &snap.cable,
         );
         let color = if usb.available { ACCENT } else { TEXT_MUTED };
         let mut fix = false;
@@ -1133,15 +1133,16 @@ pub(super) struct UsbSummary {
     pub available: bool,
 }
 
-/// What the USB row says. `cabled` iPads are plugged in and not reached yet,
-/// or the cable has `failed`.
+/// What the USB row says. Something is `cabled`: plugged in, and not reached.
+/// That may be an iPad that connects, or that `failed` to, but also one
+/// nobody takes, or an iPhone that charges.
 pub(super) fn usb_summary(
     platform: Platform,
     reachable: bool,
     devices: usize,
     link_state: &str,
-    cabled: usize,
-    failed: bool,
+    cabled: bool,
+    cable: &cable::View,
 ) -> UsbSummary {
     if !reachable && platform == Platform::Mac {
         return UsbSummary {
@@ -1150,7 +1151,8 @@ pub(super) fn usb_summary(
             available: false,
         };
     }
-    if failed || devices == 0 && cabled > 0 {
+    let failed = cable.say.failed();
+    if failed || devices == 0 && cabled && cable.trying {
         let (text, badge) = if failed {
             (
                 tr("Your iPad is plugged in, but the cable didn't connect."),

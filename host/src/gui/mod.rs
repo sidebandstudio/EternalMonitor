@@ -1375,12 +1375,13 @@ impl AnalyzerApp {
         }
     }
 
-    /// Whether somebody has the page open where an iPad is connected. A window
-    /// that Windows opened at the sign-in is nobody's yet.
+    /// Whether somebody has our window open and no iPad shows a picture yet: a
+    /// device with only the buttons is none. A window that Windows opened at
+    /// the sign-in is nobody's yet.
     fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
-        match &client.info {
-            None if seen && self.page == Page::Home && self.sign_in.is_none() => Wish::Person,
-            Some(info) if !info.only_deck() && !client.on_usb() => Wish::Wifi,
+        match client.info.as_ref().filter(|info| !info.only_deck()) {
+            None if seen && self.sign_in.is_none() => Wish::Person,
+            Some(_) if !client.on_usb() => Wish::Wifi,
             _ => Wish::Nobody,
         }
     }

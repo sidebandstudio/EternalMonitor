@@ -25,7 +25,7 @@ use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::cable::way::{NotInstalled, Say};
-use eternal_host::transport::cable::{Progress, View};
+use eternal_host::transport::cable::{Cable, Progress, View, Wish};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::vdd_settings::Orientation;
@@ -316,6 +316,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     what_is_in_the_way_has_one_button(&pc, &mut results);
     the_window_of_a_cable_that_did_not_connect(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
+    the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
@@ -1705,6 +1706,12 @@ fn the_window_of_a_cable_that_did_not_connect(pc: &Pc, results: &mut SnapshotRes
             &["Use Apple Devices"],
         ),
         (
+            "unplug",
+            (Say::Unplug, Progress::Starting, true),
+            replug,
+            &[],
+        ),
+        (
             "install-starts",
             (Say::Installing, Progress::Starting, false),
             installing,
@@ -1798,6 +1805,39 @@ fn the_window_of_a_cable_that_did_not_connect(pc: &Pc, results: &mut SnapshotRes
         assert_eq!(offers.is_some(), button, "{name}");
         snapshot(&mut home, name);
         results.extend_harness(&mut home);
+    }
+    pc.afresh();
+}
+
+/// Whoever has our window open wants the iPad on the cable, on whatever page,
+/// until one is connected. And "Forget" is for the cable, too.
+fn the_open_window_asks_for_the_cable(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    let cable_of_the_pc = Cable::for_test();
+    let wish = || cable_of_the_pc.heard().0;
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert_eq!(wish(), Wish::Person);
+    cable_says(Say::Nothing);
+    press(&mut home, "Settings");
+    home.run_steps(4);
+    assert_eq!(wish(), Wish::Person, "on another page");
+    assert!(!cable_of_the_pc.heard().1);
+    press(&mut home, "Forget");
+    assert!(cable_of_the_pc.heard().1);
+
+    // A device that only shows the buttons is no iPad with a picture.
+    let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    for (peer, hello, wished) in [
+        (wifi(), buttons, Wish::Person),
+        (wifi(), hello(12, TOKEN), Wish::Wifi),
+        (cable(), hello(12, TOKEN), Wish::Nobody),
+    ] {
+        pc.afresh();
+        let shared = self::shared();
+        connect_with(&shared, peer, Duration::ZERO, hello);
+        let (_home, _commands) = window(&shared, OPENS, 1.0);
+        assert_eq!(wish(), wished);
     }
     pc.afresh();
 }

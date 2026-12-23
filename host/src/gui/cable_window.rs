@@ -37,7 +37,7 @@ pub(super) fn card(say: Say) -> Option<(&'static str, &'static str, bool)> {
             tr("Tap Trust if it asks. The cable connects by itself then."),
             false,
         ),
-        Say::Failed | Say::Sorry | Say::NotInstalled(_) => (
+        say if say.failed() => (
             tr("The cable didn't connect"),
             tr("Wi-Fi works meanwhile."),
             true,
@@ -87,6 +87,11 @@ fn words(view: &View) -> Words {
             words.title = tr("Connecting with Apple Devices");
             words.body = tr("This takes a few seconds. If your iPad asks, tap Trust.").into();
             words.works = Some(None);
+        }
+        // Nobody else gets the iPad from a driver that hangs.
+        Say::Unplug => {
+            words.title = tr("Unplug the cable and plug it in again");
+            words.body = tr("Wi-Fi works meanwhile.").into();
         }
         Say::Replug => {
             words.title = tr("Unplug the cable and plug it in again");
