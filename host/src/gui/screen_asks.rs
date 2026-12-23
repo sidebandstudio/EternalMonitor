@@ -1,4 +1,4 @@
-//! Carries out what the iPad asks of the screen, with the functions behind
+//! Carries out what the iPad (or an agent, `agent_asks`) asks of the screen, with the functions behind
 //! this window's own buttons, and says how the screen is
 //! ([`crate::screen_controls`]). A Mac offers no tablet, turning or text
 //! size: its second screen keeps the size and shape it was made in.
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::control::{
     ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
     FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN, SIDE_LEFT,
-    SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN,
+    SIDE_LEFT, SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use tracing::info;
 
@@ -81,28 +81,37 @@ impl AnalyzerApp {
         for wish in shared.screen_controls.waiting(asker) {
             // One restart at a time: of the taps made meanwhile only the
             // last is carried out after it. The rest needs the new stream.
-            if wish.kind != SCREEN_FIT && self.asks.restarting() {
+            if !matches!(wish.kind, SCREEN_FIT | SCREEN_TOUR) && self.asks.restarting() {
                 continue;
             }
-            self.carry_out(wish, info);
+            if wish.kind == SCREEN_TOUR {
+                self.tour_on_ipad(wish.value, asker.session);
+            } else {
+                self.carry_out(wish, info);
+            }
             applied.push(wish);
         }
-        let second = self.screen_mode() == ScreenMode::Second;
-        if second
+        self.read_desk();
+        let now = self.screen_state(info);
+        shared.screen_controls.tell(now, &applied);
+    }
+
+    /// The second screen's side, for who hears of it while the home page
+    /// isn't drawn.
+    pub(super) fn read_desk(&mut self) {
+        if self.screen_mode() == ScreenMode::Second
             && self
                 .asks
                 .desk_read
                 .is_none_or(|read| read.elapsed() >= READ_DESK_EVERY)
         {
             self.asks.desk_read = Some(Instant::now());
-            crate::arrangement::refresh(&shared);
+            crate::arrangement::refresh(&self.control.shared);
         }
-        let now = self.screen_state(info);
-        shared.screen_controls.tell(now, &applied);
     }
 
     /// What isn't possible now is left as it is: the state sent back says so.
-    fn carry_out(&mut self, wish: Wish, info: &ClientInfo) {
+    pub(super) fn carry_out(&mut self, wish: Wish, info: &ClientInfo) {
         let shared = self.control.shared.clone();
         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
         match (wish.kind, wish.value) {
@@ -159,7 +168,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn screen_state(&mut self, info: &ClientInfo) -> ScreenState {
+    pub(super) fn screen_state(&mut self, info: &ClientInfo) -> ScreenState {
         let shared = self.control.shared.clone();
         let chosen = self.screen_mode();
         let failed = chosen == ScreenMode::Second && self.second_screen_problem().is_some();
@@ -196,13 +205,7 @@ impl AnalyzerApp {
         if state.mode != MODE_SECOND_SCREEN {
             return state;
         }
-        state.side = match shared.desk.side(info.device_id) {
-            _ if shared.desk.between() => SIDE_BETWEEN,
-            Side::Left => SIDE_LEFT,
-            Side::Right => SIDE_RIGHT,
-            Side::Above => SIDE_ABOVE,
-            Side::Below => SIDE_BELOW,
-        };
+        state.side = side_shown(&shared, info.device_id);
         if on {
             state.can |= 1 << SCREEN_SIDE;
         }
@@ -318,6 +321,24 @@ impl AnalyzerApp {
         self.ipad_fit.retain(|fit| fit.ipad != ipad);
         self.ipad_fit.push(IpadFit { ipad, fill });
         self.settings_dirty_at = Some(Instant::now());
+    }
+}
+
+/// Where the desk has this iPad.
+pub(super) fn side_shown(shared: &crate::control::SharedControl, ipad: u64) -> u8 {
+    if shared.desk.between() {
+        SIDE_BETWEEN
+    } else {
+        side_number(shared.desk.side(ipad))
+    }
+}
+
+pub(super) fn side_number(side: Side) -> u8 {
+    match side {
+        Side::Left => SIDE_LEFT,
+        Side::Right => SIDE_RIGHT,
+        Side::Above => SIDE_ABOVE,
+        Side::Below => SIDE_BELOW,
     }
 }
 

@@ -16,12 +16,21 @@ parts.
 - Click the icon near the clock for a small window with the most important
   switches.
 
+### Every computer has a name
+
+- Give your PC a name of its own, like "Main PC": click the pencil under its
+  picture. Your iPad shows it wherever it is about that PC.
+- The iPad also shows whether it is a Windows PC or a Mac, and offers another
+  computer when one doesn't answer.
+
 ### Controls on the iPad
 
 - Tap the small handle at the top of the picture. Change the mode, the
   position, the text size, the sound and more without going to the PC.
 - Turn the second screen upright or sideways. It takes about a second.
 - Settings are short now. What you rarely need is under **Advanced**.
+- A short tour shows the most useful controls after a new install. If you
+  update, start it in **Settings**, or under **Help** on the PC.
 
 ### Fix it
 

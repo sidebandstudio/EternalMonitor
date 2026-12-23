@@ -22,6 +22,34 @@ pub fn needs_system_font(lang: Lang) -> bool {
     )
 }
 
+/// The languages whose fonts draw the letters of `names` that Geist lacks:
+/// an iPad's or this PC's own name can be in any script. Han goes with the
+/// language of the window, or is drawn as Chinese.
+pub fn scripts(names: &[&str], window: Lang) -> Vec<Lang> {
+    let mut found: Vec<Lang> = names
+        .iter()
+        .flat_map(|name| name.chars())
+        .filter_map(|c| match c {
+            '\u{3040}'..='\u{30FF}' => Some(Lang::Ja),
+            '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}' => {
+                Some(Lang::Ko)
+            }
+            '\u{0900}'..='\u{097F}' => Some(Lang::Hi),
+            '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' => match window {
+                Lang::Ja | Lang::ZhHans => Some(window),
+                _ => Some(Lang::ZhHans),
+            },
+            '\u{200C}' | '\u{200D}' => None,
+            c if crate::i18n::bidi::is_arabic(c) => Some(Lang::Ar),
+            _ => None,
+        })
+        .filter(|lang| *lang != window)
+        .collect();
+    found.sort_by_key(|lang| lang.code());
+    found.dedup();
+    found
+}
+
 /// The font files for `lang` in [`fonts_dir`], best first, each with the
 /// family of the face to use (a `.ttc` holds several).
 pub fn candidates(lang: Lang) -> &'static [(&'static str, &'static str)] {

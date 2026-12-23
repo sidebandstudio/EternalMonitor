@@ -22,6 +22,7 @@ use egui_kittest::{
 };
 use eternal_credstore::keyring::Durability;
 use eternal_credstore::Keyring;
+use eternal_host::agents::{channel::Request, Agent};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::capture::{SECOND_SCREEN_SWITCHED_OFF, SECOND_SCREEN_TRIED_AGAIN};
@@ -40,7 +41,8 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
     FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
     MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TURN_UPRIGHT,
+    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON,
+    TURN_UPRIGHT,
 };
 use eternal_wire::v3::Zeroizing;
 
@@ -327,16 +329,19 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     let mac = Mac::new();
     let mut results = SnapshotResults::new();
     a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
+    the_mac_gets_the_name_its_user_gives_it(&mac, &mut results);
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
     a_mac_without_its_list_says_why(&mac);
+    the_short_tour_speaks_of_a_mac(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     a_picture_that_stops_offers_no_repair(&mac);
     what_is_in_the_way_has_one_button(&mac, &mut results);
     a_known_device_is_waited_for_by_name(&mac, &mut results);
     the_other_pages_speak_of_a_mac(&mac, &mut results);
+    the_page_for_ai_agents_speaks_of_a_mac(&mac, &mut results);
     home_fits_in_every_language(&mac, &mut results);
     every_quit_saves_and_cleans_up(&mac);
     updates_are_off(&shared(), &mac.dir, &mut results);
@@ -405,6 +410,27 @@ fn a_new_device_goes_from_the_code_to_the_second_screen(mac: &Mac, results: &mut
     snapshot(&mut home, "mac-starting-late");
     press(&mut home, "Cancel");
     assert!(!shared.client_connected());
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+fn the_mac_gets_the_name_its_user_gives_it(mac: &Mac, results: &mut SnapshotResults) {
+    let tap = |home: &Harness<'_, AnalyzerApp>| -> String {
+        let card = home.get_by_label("Tap this Mac");
+        card.accesskit_node().data().description().unwrap().into()
+    };
+    let shared = shared();
+    let mut home = window(&shared, OPENS);
+    assert_eq!(tap(&home), "Tap Test Mac on your iPhone or iPad.");
+    press(&mut home, "Rename this Mac");
+    no_windows_wording(&mut home, "the name");
+    snapshot(&mut home, "mac-name-box");
+    home.get_by_role_and_label(Role::TextInput, "Name of this Mac")
+        .type_text("Studio");
+    home.run_steps(4);
+    press(&mut home, "Save");
+    assert_eq!(shared.computer.shown(), "Studio");
+    assert_eq!(tap(&home), "Tap Studio on your iPhone or iPad.");
     results.extend_harness(&mut home);
     mac.afresh();
 }
@@ -736,6 +762,100 @@ fn a_mac_without_its_list_says_why(mac: &Mac) {
     mac.afresh();
 }
 
+const TOUR_SIDE: &str = "Drag your device to the side it sits on";
+const TOUR_OFFER: &str = "Two things to try on this Mac?";
+
+/// It comes with the Mac's own picture, not with the sentence that stands for
+/// it, and explains only what this window has.
+fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let seconds = |home: &mut Harness<'_, AnalyzerApp>, seconds: usize| home.run_steps(seconds * 4);
+    let device = || {
+        let shared = shared();
+        let mut device = screen(1512, 1210, 834);
+        device.ipad = true;
+        let screens = vec![screen(0, 1512, 982), device];
+        shared.desk.seen(0, screens, Some(DEVICE_ID));
+        live(&shared, wifi());
+        shared
+    };
+    SettingsFile {
+        tour_due: true,
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let shared = device();
+    *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+    let mut home = window(&shared, OPENS);
+    seconds(&mut home, 8);
+    assert!(shows(&home, ASK_PICTURE) && !shows(&home, TOUR_SIDE));
+    assert!(SettingsFile::load().tour_due, "it is still to come");
+    // Then one card at a time.
+    *shared.capture_block.lock() = None;
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    seconds(&mut home, 8);
+    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_SIDE));
+    *shared.input_blocked.lock() = None;
+    seconds(&mut home, 5);
+    assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
+    snapshot(&mut home, "mac-tour-side");
+    press(&mut home, "Already correct");
+    let stands_at = |home: &mut Harness<'_, AnalyzerApp>, left: f32| {
+        let windows = &mut home.input_mut().viewports;
+        let window = windows.entry(egui::ViewportId::ROOT).or_default();
+        window.outer_rect = Some(egui::Rect::from_min_size(egui::pos2(left, 80.0), OPENS));
+        home.run_steps(4);
+    };
+    stands_at(&mut home, 300.0);
+    assert!(shows(&home, "Now drag this window onto your device"));
+    stands_at(&mut home, 1400.0);
+    press(&mut home, "Next");
+    press(&mut home, "Help");
+    assert!(shows(
+        &home,
+        "With \"Send feedback\" you can tell us what went wrong"
+    ));
+    assert_eq!(buttons(&home, "Send feedback"), 1);
+    assert_eq!(buttons(&home, "Fix a problem"), 0);
+    snapshot(&mut home, "mac-tour-help");
+    press(&mut home, "Done");
+    results.extend_harness(&mut home);
+
+    // After the device's own it is offered, once nothing else is asked.
+    let shared = device();
+    let mut home = window(&shared, OPENS);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    let mut tapper = Tapper::new(&shared, DEVICE_ID);
+    tapper.tap(SCREEN_TOUR, TOUR_ON);
+    home.run_steps(1);
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, "It comes after the tour on your device"));
+    tapper.tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 1);
+    assert!(shows(&home, TOUR_SIDE), "asked for, it comes");
+    results.extend_harness(&mut home);
+
+    SettingsFile {
+        tour_due: true,
+        ..settings()
+    }
+    .save()
+    .unwrap();
+    let shared = device();
+    let mut home = window(&shared, OPENS);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    Tapper::new(&shared, DEVICE_ID).tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 4);
+    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_OFFER));
+    *shared.input_blocked.lock() = None;
+    seconds(&mut home, 3);
+    assert!(shows(&home, TOUR_OFFER));
+    snapshot(&mut home, "mac-tour-offer");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
 fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut SnapshotResults) {
     let shared = shared();
     live(&shared, wifi());
@@ -1042,6 +1162,37 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         assert!(bottom <= SMALLEST.y, "{code}: Disconnect ends at {bottom}");
         results.extend_harness(&mut home);
     }
+    mac.afresh();
+}
+
+fn the_page_for_ai_agents_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = shared();
+    live(&shared, wifi());
+    shared.agents.open(&mac.dir, "gui-mac".into());
+    shared.agents.attach(|| {});
+    let mut home = window(&shared, OPENS);
+    press(&mut home, "Settings");
+    press(&mut home, "Open");
+    assert!(shows(&home, "“Put my device on the left”"));
+    no_windows_wording(&mut home, "agents, off");
+
+    // Both are connected: whether they are on this Mac changes nothing.
+    assert!(shared.agents.set_on(true));
+    for (agent, key) in [(Agent::Claude, "key"), (Agent::ClaudeCode, "another key")] {
+        shared.agents.connected(agent, key);
+    }
+    let request = Request {
+        key: "key".into(),
+        tool: Some("change_screen".into()),
+        arguments: serde_json::json!({"side": "left"}),
+    };
+    let answer = shared.agents.request(&request).unwrap().unwrap();
+    home.run_steps(4);
+    drop(answer);
+    home.get_by_label("Your device: Right of your Mac, now Left of your Mac");
+    snapshot(&mut home, "mac-agents");
+    shared.agents.set_on(false);
+    results.extend_harness(&mut home);
     mac.afresh();
 }
 

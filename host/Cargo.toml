@@ -24,7 +24,7 @@ qrcode = { version = "0.14", default-features = false }
 
 # Settings persistence (%APPDATA%/EternalMonitor/settings.json)
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 plist = "1"
 quick-xml = "0.41"
 semver = "1"
@@ -167,6 +167,11 @@ eternal-host = { path = ".", features = ["test-hooks"] }
 # Its in-memory keyring and crashing disk, for the v3 session tests.
 eternal-credstore = { path = "../credstore", features = ["test-hooks"] }
 
+# It starts itself as the helper, which an agent's settings name.
+[[test]]
+name = "agent_helper"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
 
@@ -177,6 +182,8 @@ features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Security",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Authorization",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Console",
@@ -188,6 +195,7 @@ features = [
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
@@ -209,6 +217,7 @@ features = [
     "Win32_System_IO",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_NetManagement",
     "Win32_NetworkManagement_WindowsFirewall",
     "Win32_Networking_WinSock",
     "Win32_UI_Input_KeyboardAndMouse",

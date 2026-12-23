@@ -97,6 +97,21 @@ impl AnalyzerApp {
         widgets::setting_row(ui, tr("Language"), "", 210.0, |ui| {
             self.language_picker(ui, 200.0);
         });
+        widgets::rule(ui);
+        let open = tr("Open");
+        let mut clicked = false;
+        widgets::setting_row(
+            ui,
+            tr(super::page_agents::AGENTS_TITLE),
+            tr("Tell Claude what to change, instead of clicking."),
+            widgets::button_width(ui, None, open),
+            |ui| {
+                clicked = widgets::button(ui, Tone::Secondary, None, open).clicked();
+            },
+        );
+        if clicked {
+            self.open_agents(ui);
+        }
     }
 
     /// "System language" and the eleven languages, each by its own name.

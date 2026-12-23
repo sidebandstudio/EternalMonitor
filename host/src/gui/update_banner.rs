@@ -177,6 +177,7 @@ impl AnalyzerApp {
             // Setup is waiting for this process to exit. Close the normal way
             // so the stream, virtual display and mDNS shut down cleanly.
             update_toast::hide();
+            self.agents_hear_of_the_update();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }

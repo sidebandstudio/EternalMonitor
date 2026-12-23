@@ -183,7 +183,7 @@ final class PairingScreenTests: XCTestCase {
     override func setUp() async throws {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         // Submits as ConnectionManager.submitPairing does.
-        window.rootViewController = UIHostingController(rootView: PairingScreen(model: model, pc: "Studio", submit: { [unowned self] in
+        window.rootViewController = UIHostingController(rootView: PairingScreen(model: model, pc: Computer(name: "Studio"), submit: { [unowned self] in
             calls += 1
             if let code = model.submit() { sent.append(code) }
         }, cancel: {}))

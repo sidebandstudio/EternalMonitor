@@ -199,7 +199,7 @@ jobs:
           - part: connecting
             tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
           - part: controls
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests
+            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
           - part: iOS 17
             runtime: 17.5

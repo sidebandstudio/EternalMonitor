@@ -40,6 +40,9 @@ final class ControlChannel {
     /// How the screen is, from a PC with `HelloAck.hostCapScreenControls`,
     /// and the message's number.
     var onScreenState: ((ScreenState, UInt32) -> Void)?
+    /// What the computer is called, when the session starts and with every
+    /// heartbeat.
+    var onComputer: ((WireComputer) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -264,6 +267,9 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
             onScreenState?(state, header.msgSeq)
+        case .computer(let computer):
+            guard header.sessionId == sessionId, sessionId != 0 else { return }
+            onComputer?(computer)
         default:
             break
         }

@@ -34,6 +34,7 @@
 //! (`Updater::off`): no checks, banners or popup, and a version mismatch
 //! only says which side is older.
 
+mod agent_asks;
 mod connection_check;
 mod desk;
 mod driver_wait;
@@ -42,7 +43,9 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+mod name_box;
 mod notices;
+mod page_agents;
 mod page_fix;
 mod page_performance;
 mod page_settings;
@@ -53,6 +56,7 @@ mod settings_advanced;
 mod sign_in;
 mod streaming;
 mod theme;
+mod tour;
 #[cfg(any(windows, test))]
 mod tray;
 mod update_banner;
@@ -126,6 +130,7 @@ enum Page {
     Home,
     Performance,
     Settings,
+    Agents,
     Fix,
 }
 
@@ -411,6 +416,7 @@ enum Copied {
     Address,
     Logs,
     Email,
+    AgentLine,
 }
 
 pub struct AnalyzerApp {
@@ -457,6 +463,9 @@ pub struct AnalyzerApp {
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
     ask_start_on_boot: bool,
+    /// The short tour is still to come with a picture.
+    tour_due: bool,
+    tour: tour::Tour,
     settings_keep_running_in_tray: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
@@ -484,6 +493,8 @@ pub struct AnalyzerApp {
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
+    agents: agent_asks::AgentAsks,
+    agents_page: page_agents::AgentsPage,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
@@ -674,6 +685,8 @@ impl AnalyzerApp {
             .shared
             .screen_controls
             .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control.shared.agents.attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
@@ -704,6 +717,8 @@ impl AnalyzerApp {
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
+            tour_due: persisted.tour_due,
+            tour: Default::default(),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
@@ -726,6 +741,8 @@ impl AnalyzerApp {
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
+            agents: Default::default(),
+            agents_page: Default::default(),
             address_hint: Default::default(),
             copied: None,
             feedback: None,
@@ -862,6 +879,7 @@ impl AnalyzerApp {
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
+            tour_due: self.tour_due,
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
@@ -877,6 +895,7 @@ impl AnalyzerApp {
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
             transport_v3: self.settings_transport_v3,
+            computer_name: self.control.shared.computer.chosen(),
             mac_second_screen: on_disk.mac_second_screen,
             mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
@@ -1243,6 +1262,7 @@ impl AnalyzerApp {
             language = language.code(),
             "Window language changed"
         );
+        self.control.shared.computer.suggest(language);
         self.pending_language = Some(language);
         ctx.request_repaint();
     }
@@ -1711,6 +1731,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
+                                Page::Agents => self.agents_page(ui, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
                             }
                             ui.add_space(12.0);
@@ -1721,6 +1742,7 @@ impl eframe::App for AnalyzerApp {
         self.draw_connection_check(&ctx, &snap, &client);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
+        self.tour(&ctx, &client);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1756,7 +1778,9 @@ impl eframe::App for AnalyzerApp {
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
         }
+        self.ipads_tour_ends(&client);
         self.screen_asks(&client);
+        self.agent_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
@@ -1986,7 +2010,7 @@ impl AnalyzerApp {
                             ui.add_space(-12.0);
                             if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
                                 open = Some(match page {
-                                    Page::Performance => Page::Settings,
+                                    Page::Performance | Page::Agents => Page::Settings,
                                     _ => Page::Home,
                                 });
                             }
@@ -2003,7 +2027,10 @@ impl AnalyzerApp {
 
     fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
-        egui::Popup::menu(&button).gap(4.0).show(|ui| {
+        self.tour.help = Some(button.rect);
+        let mut stands = false;
+        let menu = egui::Popup::menu(&button).gap(4.0).show(|ui| {
+            stands = !ui.is_sizing_pass();
             ui.set_min_width(190.0);
             let mut item = |label| {
                 let item =
@@ -2023,7 +2050,12 @@ impl AnalyzerApp {
             if item(tr("Send feedback")) {
                 self.open_feedback();
             }
+            if item(tr("Show the short tour")) {
+                self.tour.asked = true;
+            }
         });
+        let menu = menu.filter(|_| stands);
+        self.tour.menu = menu.map(|menu| menu.response.rect);
     }
 
     fn draw_brand(&mut self, ui: &mut egui::Ui) {

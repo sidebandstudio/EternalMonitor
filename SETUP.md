@@ -100,7 +100,7 @@ on your iPad. Tap **Accept**, then **Install**.
    The app uses your iPad's language; to change it, open **Language** in the
    app's settings.
 3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
-   **My PC isn't here** for the other ways to connect:
+   **It isn't here** for the other ways to connect:
    - **Scan the code.** On the iPad, tap **Scan the code**, allow the
      camera, and point it at the code in the PC window.
    - **Use a cable.** See Step 4.
@@ -117,6 +117,10 @@ starts.
 
 The next time you open EternalMonitor, it connects to the same PC by itself.
 Turn off **Connect by itself** in the app's settings to choose each time.
+
+To give your PC a name of its own, such as "Main PC", click the pencil under its
+picture in the PC window. Your iPad shows that name, and other devices on your
+network can see it. Windows keeps its own.
 
 If Windows shows a **Windows Security Alert** about EternalMonitor, tick
 **Private networks** and click **Allow access**. On Windows 11 the prompt is
@@ -159,7 +163,7 @@ for this whenever an iPad is plugged in:
 The iPad then connects on its own. If it doesn't after a few seconds, unplug
 the cable and plug it in again.
 
-If the cable was turned off in the iPad app, tap **My PC isn't here**, then
+If the cable was turned off in the iPad app, tap **It isn't here**, then
 **Use a cable**. That switches **Connect by cable** back on in the app's
 settings on the iPad.
 
@@ -248,6 +252,9 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
 - **Open the controls:** tap the small bar at the top of the picture, or pull
   it down. A tap with **three fingers** works too. Slide the bar sideways if it
   covers something. Tap beside the controls to close them.
+- **A short tour** comes once with the first picture after a new install. To see
+  it again, choose **Show the short tour** under **Help** on the PC, or in
+  **Settings** on the iPad.
 - **Change the screen from the iPad:** the controls switch between **Second
   screen**, **Mirror** and **Graphics tablet**. In Second screen they also have
   **Text size**, **Upright** and **Position**. In Mirror, **Fit** shows the whole

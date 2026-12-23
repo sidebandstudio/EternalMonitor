@@ -20,6 +20,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
+    // The helper an AI agent starts, with no window, settings or log either.
+    eternal_host::agents::bridge::run_if_requested();
     #[cfg(target_os = "macos")]
     eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
@@ -203,6 +205,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pairing.log_code();
         pairing.log_if_off();
     }
+    shared.computer.restore(persisted.computer_name.as_deref());
+    shared
+        .computer
+        .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
     if persisted.transport_v3 {
         if let Some(dir) = eternal_host::settings::app_data_dir() {
             shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
@@ -264,6 +270,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         shared.desk.open(&dir);
         shared.refresh_rates.open(&dir);
+        if let Some(place) = eternal_host::agents::channel::place() {
+            shared.agents.open(&dir, place);
+        }
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
@@ -365,6 +374,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    #[cfg(not(target_os = "macos"))]
+    let computer = shared.computer.clone();
     let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     if !headless {
         shared.screen_controls.expect_window();
@@ -374,7 +385,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     #[cfg(not(target_os = "macos"))]
-    let mdns = discovery::advertise_service(listen_port, on_browse);
+    let mdns = discovery::advertise_service(listen_port, computer, on_browse);
     #[cfg(target_os = "macos")]
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 

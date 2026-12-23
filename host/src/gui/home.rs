@@ -17,6 +17,7 @@ use super::connection_check::{Action, InTheWay};
 use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
 use super::mac_permission::Permission;
+use super::name_box::Naming;
 use super::notices::{apple_devices_action, INSTALLER_URL};
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
@@ -27,7 +28,7 @@ use super::{
 use crate::arrangement::Failed;
 use crate::control::{SharedControl, VddStatus};
 use crate::fix::Problem;
-use crate::i18n::{tr, trf};
+use crate::i18n::{self, tr, trf};
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
@@ -43,6 +44,10 @@ const SAME_VISIT: f64 = 5.0;
 const CABLE_SETTLES: f64 = 4.0;
 /// Windows' arrangement is read again this often.
 const READ_DESK_EVERY: f64 = 1.0;
+/// The room of an answered card closes by then, also under a still pointer.
+const ROOM_KEPT: f64 = 1.5;
+/// The pointer has moved on purpose.
+const MOVED: f32 = 4.0;
 /// An iPad's width over its height, before one says.
 const IPAD_SHAPE: f32 = 4.0 / 3.0;
 
@@ -69,10 +74,76 @@ pub(super) struct Home {
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
+    /// The box that changes this PC's name, while it is open.
+    pub(super) naming: Option<Naming>,
+    /// When the name was last changed there.
+    pub(super) renamed: Option<f64>,
     qr: Option<(String, QrCode)>,
+    room: Option<Room>,
+}
+
+/// Where a card was that a click just answered. "Disconnect" is below it, and
+/// would move up under the pointer: a double-click could hit it.
+struct Room {
+    height: f32,
+    /// None once a finger is lifted.
+    pointer: Option<Pos2>,
+    since: f64,
+    /// It has been closing since.
+    closes: Option<f64>,
 }
 
 impl Home {
+    /// Keeps the height of an answered card free until the pointer has moved
+    /// on. `card`: what the cards took in this pass.
+    fn keep_room(&mut self, ui: &mut Ui, card: f32, answered: bool, now: f64) {
+        let (pointer, clicked) =
+            ui.input(|input| (input.pointer.latest_pos(), input.pointer.any_click()));
+        if answered {
+            // With the keyboard nothing is under the pointer.
+            self.room = clicked.then_some(Room {
+                height: card,
+                pointer,
+                since: now,
+                closes: None,
+            });
+            ui.ctx().request_repaint();
+            return;
+        }
+        let Some(room) = &mut self.room else {
+            return;
+        };
+        let until = room.since + ROOM_KEPT;
+        if room.closes.is_none() {
+            let moved = pointer
+                .zip(room.pointer)
+                .is_some_and(|(at, clicked)| at.distance(clicked) > MOVED);
+            room.closes = if now >= until {
+                Some(until)
+            } else {
+                moved.then_some(now)
+            };
+        }
+        let seconds = widgets::moving(ui.ctx(), 0.18);
+        let left = match room.closes {
+            None => {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(until - now));
+                1.0
+            }
+            Some(since) if ((now - since) as f32) < seconds => {
+                ui.ctx().request_repaint();
+                let gone = (now - since) as f32 / seconds;
+                1.0 - egui::emath::easing::cubic_out(gone)
+            }
+            Some(_) => {
+                self.room = None;
+                return;
+            }
+        };
+        ui.add_space((room.height * left - card).max(0.0));
+    }
+
     fn no_tablet(&mut self, info: &ClientInfo) -> bool {
         self.no_tablet = self.no_tablet.and_then(|(ipad, since)| {
             let since = since.unwrap_or(info.connected_at);
@@ -181,8 +252,17 @@ impl Home {
         Stage::Live
     }
 
+    /// This iPad shows what it should, and nothing is on its way.
+    pub(super) fn is_live(&self, info: &ClientInfo) -> bool {
+        self.starting_since.is_none()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.connected_at == info.connected_at)
+    }
+
     /// How long the iPad has shown a picture.
-    fn live_for(&self, now: f64) -> f64 {
+    pub(super) fn live_for(&self, now: f64) -> f64 {
         self.live.as_ref().map_or(0.0, |live| now - live.since)
     }
 }
@@ -496,13 +576,22 @@ impl AnalyzerApp {
             },
         };
         let screens = shared.desk.screens();
-        let pc = this_computer(platform);
-        let put = desk::show(
+        let pc = shared.computer.shown();
+        let mut names = vec![pc.as_str(), &ipad];
+        names.extend(
+            self.home
+                .naming
+                .as_ref()
+                .map(|naming| naming.typed.as_str()),
+        );
+        draw_names(ui.ctx(), &names);
+        let shown = desk::show(
             ui,
             &Desk {
                 platform,
                 screens: &screens,
                 pc: &pc,
+                renamed: self.just_renamed(now),
                 ipad: &ipad,
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
@@ -520,9 +609,15 @@ impl AnalyzerApp {
             },
             scale,
         );
-        if let Some(side) = put {
+        self.tour.ipad = (*stage == Stage::Live && extended && !small).then_some(shown.ipad);
+        if let Some(side) = shown.put {
             self.put_ipad(side);
+            self.tour.put(now);
         }
+        if let Some(pencil) = shown.rename {
+            self.open_name_box(pencil);
+        }
+        self.name_box(ui, shown.outer);
     }
 
     /// A cable went in moments ago, and the iPad still uses Wi-Fi.
@@ -679,7 +774,7 @@ impl AnalyzerApp {
                 headline(ui, &title, &body);
             }
             if expected.is_none() {
-                ways_to_connect(ui, platform);
+                ways_to_connect(ui, platform, &self.control.shared.computer.shown());
             }
         }
         self.foot(ui, |app, ui| {
@@ -913,16 +1008,22 @@ impl AnalyzerApp {
             // Already on: nothing to ask.
             self.answer_start_on_boot(false);
         }
+        let top = ui.cursor().top();
+        let mut answered = self.tour_offer(ui, client, now);
         // The Mac host can't open by itself yet.
         let ask = self.ask_start_on_boot && self.platform == Platform::Windows;
         let wait = ASK_AFTER - self.home.live_for(now);
-        if ask && wait <= 0.0 {
-            self.start_on_boot_question(ui);
+        if self.tour_comes_first() {
+            // One thing at a time.
+        } else if ask && wait <= 0.0 {
+            answered |= self.start_on_boot_question(ui);
             ui.add_space(12.0);
         } else if ask {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
         }
+        let card = ui.cursor().top() - top;
+        self.home.keep_room(ui, card, answered, now);
         let silent = silence(snap, self.stream_audio(mode)).is_some();
         self.everyday_controls(ui, mode, info, silent);
         self.live_foot(ui, snap, client, mode, now);
@@ -1168,7 +1269,8 @@ impl AnalyzerApp {
         }
     }
 
-    fn start_on_boot_question(&mut self, ui: &mut Ui) {
+    /// Whether it was answered in this pass.
+    fn start_on_boot_question(&mut self, ui: &mut Ui) -> bool {
         let mut answer = None;
         let refused = self.home.start_refused;
         raised_card(ui, "start-on-boot", |ui| {
@@ -1206,6 +1308,7 @@ impl AnalyzerApp {
         if let Some(yes) = answer {
             self.answer_start_on_boot(yes);
         }
+        answer.is_some()
     }
 
     /// The question stays while Windows refuses.
@@ -1392,14 +1495,8 @@ fn headline(ui: &mut Ui, text: &str, body: &str) {
     ui.add_space(13.0);
 }
 
-/// This computer's name, as iPads list it.
-fn this_computer(platform: Platform) -> String {
-    crate::discovery::hostname()
-        .unwrap_or_else(|| platform.says(tr("This PC"), tr("This Mac")).to_string())
-}
-
-fn ways_to_connect(ui: &mut Ui, platform: Platform) {
-    let name = this_computer(platform);
+fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str) {
+    let name = i18n::name_in_text(name);
     let open = match platform {
         Platform::Windows => trf("Tap {pc} on your iPad.", &[("pc", &name)]),
         Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &name)]),
@@ -1516,7 +1613,7 @@ pub(super) fn split(
     });
 }
 
-fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     let shown = widgets::appear(ui, ui.id().with(id), 0.24);
     ui.add_space((1.0 - shown) * 8.0);
     ui.scope(|ui| {

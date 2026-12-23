@@ -13,10 +13,10 @@ use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, Hello2, HelloAck, HelloStatus,
     InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig,
-    FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
-    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS,
-    HOSTCAP_TABLET, HOSTCAP_V3, MIN_MEDIA_DGRAM,
+    FEATURE_COMPUTER, FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE,
+    FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET,
+    FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
+    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3, MIN_MEDIA_DGRAM,
 };
 use eternal_wire::v3::wire::{Declined, HelloPayload};
 use tracing::{info, warn};
@@ -938,6 +938,7 @@ impl Session {
                             | FEATURE_POWER_BYE
                             | FEATURE_STANDBY_STATUS
                             | FEATURE_SCREEN_CONTROLS
+                            | FEATURE_COMPUTER
                             | eternal_wire::v2::control::FEATURE_CHECKS_UPDATES)
                 } else {
                     hello.feature_caps
@@ -1644,6 +1645,13 @@ impl Session {
                 device: session.info.device_id,
                 after: session.after,
             })
+    }
+
+    /// Whether the connected client shows the computer's name and kind.
+    pub(crate) fn shows_computer(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|session| session.info.feature_caps & FEATURE_COMPUTER != 0)
     }
 
     fn handle_nack(&mut self, nack: Nack, now: Instant) -> Actions {
