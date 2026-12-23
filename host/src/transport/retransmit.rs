@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::media::MEDIA_FLAG_RETRANSMIT;
+use eternal_wire::v2::media::{MEDIA_FLAG_KEYFRAME, MEDIA_FLAG_RETRANSMIT};
 
 const FRAME_LIMIT: usize = 96;
 const BYTE_LIMIT: usize = 12 * 1024 * 1024;
@@ -24,6 +24,10 @@ const LOSES_FOR: Duration = Duration::from_secs(1);
 // The iPad's second request comes a round trip and 5 ms after the first. From
 // this round trip on the answer to it is too late for the picture.
 const SECOND_IN_TIME: Duration = Duration::from_millis(8);
+
+// Pictures that wait this long on their way: what is sent again waits behind
+// them, and the iPad gives a frame up after 25 ms.
+const TOO_LATE: Duration = Duration::from_millis(100);
 
 /// The end of a frame the iPad asked for last, in one or more requests.
 #[derive(Clone, Copy)]
@@ -81,6 +85,12 @@ impl StoredFrame {
         still_arriving.then_some(from)
     }
 
+    fn is_keyframe(&self) -> bool {
+        self.datagrams[0]
+            .get(4)
+            .is_some_and(|flags| flags & MEDIA_FLAG_KEYFRAME != 0)
+    }
+
     /// Whether `missing` has a hole: fragments after it have arrived.
     fn has_hole(&self, missing: &[u16]) -> bool {
         missing.windows(2).any(|pair| pair[0] + 1 != pair[1])
@@ -99,6 +109,8 @@ pub struct RetransmitRing {
     lost_at: Option<Instant>,
     /// The round trip the iPad measured.
     rtt: Duration,
+    /// How long pictures wait on their way (see [`super::on_the_way`]).
+    waiting: Duration,
     bytes: usize,
     frame_limit: usize,
     byte_limit: usize,
@@ -111,6 +123,7 @@ impl Default for RetransmitRing {
             sending: None,
             lost_at: None,
             rtt: Duration::ZERO,
+            waiting: Duration::ZERO,
             bytes: 0,
             frame_limit: FRAME_LIMIT,
             byte_limit: BYTE_LIMIT,
@@ -122,6 +135,7 @@ impl RetransmitRing {
     pub fn clear(&mut self) {
         self.frames.clear();
         self.bytes = 0;
+        self.waiting = Duration::ZERO;
     }
 
     /// Takes fragments in their original index order, before fault injection.
@@ -155,9 +169,11 @@ impl RetransmitRing {
         });
     }
 
-    /// The round trip in the iPad's last report.
-    pub fn round_trip(&mut self, rtt: Duration) {
+    /// The round trip in the iPad's last report, and how long pictures
+    /// waited by it.
+    pub fn on_its_way(&mut self, rtt: Duration, waiting: Duration) {
         self.rtt = rtt;
+        self.waiting = waiting;
     }
 
     /// Fragment `next` of this frame is the next to go out. A request for it
@@ -176,7 +192,10 @@ impl RetransmitRing {
     /// [still arriving](StoredFrame::still_arriving). On a network that loses
     /// fragments, or with a long round trip, the first request counts: the
     /// iPad may ask only twice, and a request or its answer can be lost as
-    /// well. Only byte 4 changes; the saved originals are never modified.
+    /// well. While pictures wait long on their way, only a keyframe's lost
+    /// fragments are sent again: the iPad waits for those, and any other would
+    /// come too late and make the rest wait longer. Only byte 4 changes; the
+    /// saved originals are never modified.
     pub fn resend(
         &mut self,
         epoch: u32,
@@ -193,6 +212,10 @@ impl RetransmitRing {
             return Vec::new();
         };
         if frame.datagrams.len() != usize::from(frag_count) {
+            return Vec::new();
+        }
+        let keeps_waiting = frame.is_keyframe() && frame.has_hole(missing);
+        if self.waiting >= TOO_LATE && !keeps_waiting {
             return Vec::new();
         }
         let sent = match self.sending {
@@ -411,10 +434,41 @@ mod tests {
         let end: Vec<u16> = (60..80).collect();
         let now = Instant::now();
         for (seq, rtt_ms, answered) in [(1, 8, 0), (2, 9, end.len())] {
-            ring.round_trip(Duration::from_millis(rtt_ms));
+            ring.on_its_way(Duration::from_millis(rtt_ms), Duration::ZERO);
             ring.insert(1, seq, frame(1, seq, 80));
             assert_eq!(ring.resend(1, seq, 80, &end, now).len(), answered);
         }
+    }
+
+    #[test]
+    fn while_pictures_wait_only_a_keyframes_lost_fragments_are_sent_again() {
+        let mut ring = RetransmitRing::default();
+        let now = Instant::now();
+        let picture = |seq| {
+            let mut datagrams = frame(1, seq, 80);
+            for datagram in &mut datagrams {
+                datagram[4] &= !MEDIA_FLAG_KEYFRAME;
+            }
+            datagrams
+        };
+        ring.insert(1, 1, frame(1, 1, 80));
+        ring.insert(1, 2, picture(2));
+        let end: Vec<u16> = (60..80).collect();
+        let rtt = Duration::from_millis(3);
+        ring.on_its_way(rtt, TOO_LATE);
+        assert_eq!(ring.resend(1, 1, 80, &[20], now).len(), 1);
+        // The end is on its way, however often the iPad asks for it.
+        assert!(ring.resend(1, 1, 80, &end, now).is_empty());
+        assert!(ring.resend(1, 1, 80, &end, now + TOO_LATE).is_empty());
+        assert!(ring.resend(1, 2, 80, &[20], now).is_empty());
+        // They no longer wait.
+        ring.on_its_way(rtt, TOO_LATE / 2);
+        assert_eq!(ring.resend(1, 2, 80, &[20], now).len(), 1);
+        // Nor do they for the next iPad.
+        ring.on_its_way(rtt, TOO_LATE);
+        ring.clear();
+        ring.insert(1, 3, picture(3));
+        assert_eq!(ring.resend(1, 3, 80, &[20], now).len(), 1);
     }
 
     #[test]
