@@ -438,14 +438,10 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.status, .unauthorized)
         XCTAssertEqual(try XCTUnwrap(keys.load(hostId: host)).keys.count, 0)
 
-        // The code goes as it always has, and so does all that follows.
+        // With the code typed, it asks the PC first, and the code stays here.
         _ = sent()
-        let withCode = hello(nonce: 8, code: 123_456)
-        queue.sync { connection.sendFromApp(withCode) }
-        XCTAssertEqual(sent(), [[UInt8](withCode)])
-        let answer = App.encodeControl(sessionId: 0, msgSeq: 1, message: .bye(.userDisconnect))
-        queue.sync { connection.receive(answer) }
-        XCTAssertEqual(toApp, [answer])
+        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 123_456)) }
+        XCTAssertEqual(sent().map { $0[3] }, [CodeWire.askType])
         XCTAssertFalse(queue.sync { connection.hasSession })
     }
 
