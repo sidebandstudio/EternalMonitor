@@ -35,6 +35,8 @@ const FRESH: Duration = Duration::from_secs(60);
 const NAMES: Duration = Duration::from_secs(5);
 /// How long a press waits to hear whether Windows opened something.
 const OPENS: Duration = Duration::from_secs(4);
+/// What an entry of the Start menu ends in that is only something to read.
+const PAPERS: [&str; 6] = [".url", ".htm", ".html", ".chm", ".txt", ".pdf"];
 
 #[derive(Default)]
 struct List {
@@ -142,8 +144,11 @@ fn items() -> Result<Vec<(String, String, IShellItem)>> {
             ) else {
                 continue;
             };
-            // Links to websites and removers lie among the programs.
-            let noise = app.contains("://") || name.to_lowercase().contains("uninstall");
+            // Links to websites, manuals and removers lie among the programs.
+            let file = app.to_lowercase();
+            let noise = app.contains("://")
+                || PAPERS.iter().any(|end| file.ends_with(end))
+                || name.to_lowercase().contains("uninstall");
             if !noise {
                 found.push((app, name, item));
             }

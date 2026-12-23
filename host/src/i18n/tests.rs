@@ -91,7 +91,8 @@ fn the_source_and_the_english_file_agree() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut literals = BTreeSet::new();
     let mut translated = BTreeSet::new();
-    let pattern = regex::Regex::new(r#"\b(?:trf?|say(?:_with)?)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let pattern = regex::Regex::new(r#"\btrf?\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let said = regex::Regex::new(r#"\bsay(?:_with)?\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
     // A quote that starts or ends no ordinary text.
     let other = regex::Regex::new(r#"\br"[^"]*"|'"'"#).unwrap();
@@ -112,6 +113,9 @@ fn the_source_and_the_english_file_agree() {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let unescape = |s: &str| s.replace("\\\"", "\"").replace("\\'", "'");
                 translated.extend(pattern.captures_iter(&text).map(|c| unescape(&c[1])));
+                if path.components().any(|part| part.as_os_str() == "deck") {
+                    translated.extend(said.captures_iter(&text).map(|c| unescape(&c[1])));
+                }
                 names.extend(named.captures_iter(&text).map(|c| c[1].to_string()));
                 constants.extend(
                     constant

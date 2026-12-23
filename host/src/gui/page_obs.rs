@@ -99,7 +99,8 @@ impl AnalyzerApp {
             }
             let ready = !password.trim().is_empty() && !seen.trying;
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            let connect = widgets::button_ex(ui, Tone::Primary, None, tr("Connect OBS"), ready, 0.0);
+            let connect =
+                widgets::button_ex(ui, Tone::Primary, None, tr("Connect OBS"), ready, 0.0);
             if connect.clicked() || entered && ready {
                 link.try_password(password);
             }
