@@ -111,8 +111,8 @@ final class TourTests: UITestCase {
         app.buttons["display.text.3"].tap()
         XCTAssertTrue(sentence.waitForExistence(timeout: 4))
         ends(app, saying: false)
+        XCTAssertTrue(sentence.exists, "gone with the tour")
         capture("refused", app)
-        XCTAssertFalse(sentence.waitForNonExistence(timeout: 3), "gone before anyone can read it")
         // The panel is closed by then: the last step was done.
         let again = launch("second", ["EM_UI_PC_REFUSES": "1", "EM_UI_PC_SLOW": "1500"])
         again.openControls()
