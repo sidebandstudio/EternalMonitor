@@ -53,6 +53,8 @@ pub(super) enum Shows<'a> {
     Mirror,
     /// A pen line, on both screens.
     Drawing,
+    /// A page of buttons.
+    Buttons,
 }
 
 pub(super) struct Desk<'a> {
@@ -863,6 +865,17 @@ fn paint_pen(painter: &Painter, rect: Rect, scale: f32) {
     painter.add(Shape::line(points, Stroke::new(2.4 * scale, ACCENT)));
 }
 
+/// Four rows of three, one of them in the accent colour.
+fn paint_buttons(painter: &Painter, inside: Rect) {
+    let step = vec2(inside.width() / 3.0, inside.height() / 4.0);
+    for n in 0..12 {
+        let at = inside.min + vec2((n % 3) as f32 * step.x, (n / 3) as f32 * step.y);
+        let button = Rect::from_min_size(at, step).shrink(step.x * 0.07);
+        let color = if n == 4 { ACCENT } else { SURFACE_HOVER };
+        painter.rect_filled(button, step.x * 0.18, color);
+    }
+}
+
 fn paint_dots(painter: &Painter, rect: Rect, scale: f32) {
     let step = 11.0 * scale;
     let columns = (rect.width() / step) as i32;
@@ -974,6 +987,7 @@ fn paint_ipad(
                     paint_dots(painter, inner, scale);
                     paint_pen(painter, rect.shrink(5.0 * scale), scale);
                 }
+                Shows::Buttons => paint_buttons(painter, rect.shrink(12.0 * scale)),
                 Shows::Code(_) | Shows::Outline | Shows::Dark => {}
             }
         }

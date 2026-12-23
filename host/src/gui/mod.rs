@@ -32,7 +32,9 @@ mod fonts;
 mod home;
 mod icons;
 mod notices;
+mod page_buttons;
 mod page_fix;
+mod page_obs;
 mod page_performance;
 mod page_settings;
 mod port_notice;
@@ -86,6 +88,8 @@ enum Page {
     Performance,
     Settings,
     Fix,
+    Buttons,
+    Obs,
 }
 
 struct StatsSnapshot {
@@ -414,6 +418,8 @@ pub struct AnalyzerApp {
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
     home: home::Home,
+    buttons: page_buttons::Buttons,
+    obs: page_obs::ObsPage,
     /// The iPad that showed a picture last.
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
@@ -589,6 +595,8 @@ impl AnalyzerApp {
             .shared
             .screen_controls
             .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control.shared.deck.attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
@@ -634,6 +642,8 @@ impl AnalyzerApp {
             available_outputs,
             restart_pending: false,
             home: Default::default(),
+            buttons: Default::default(),
+            obs: Default::default(),
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
@@ -1476,6 +1486,8 @@ impl eframe::App for AnalyzerApp {
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
+                                Page::Buttons => self.buttons_page(ui),
+                                Page::Obs => self.obs_page(ui),
                             }
                             ui.add_space(12.0);
                         });
@@ -1520,6 +1532,10 @@ impl eframe::App for AnalyzerApp {
             self.tray_controls(&client);
         }
         self.screen_asks(&client);
+        let seen = ctx.input(|input| input.viewport().visible() != Some(false));
+        let buttons = matches!(self.page, Page::Buttons | Page::Obs);
+        self.control.shared.deck.shown_in_window(seen && buttons);
+        self.control.shared.deck.obs.set_up(self.page == Page::Obs);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
@@ -1750,6 +1766,7 @@ impl AnalyzerApp {
                             if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
                                 open = Some(match page {
                                     Page::Performance => Page::Settings,
+                                    Page::Obs => Page::Buttons,
                                     _ => Page::Home,
                                 });
                             }

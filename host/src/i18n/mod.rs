@@ -309,25 +309,8 @@ pub fn begin_pass() {
 /// isolated, so a device name or a number keeps its own order.
 pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let lang = active();
-    let mut text = match lang {
-        Lang::En => key.to_string(),
-        lang => table(lang)
-            .logical
-            .get(key)
-            .copied()
-            .unwrap_or(key)
-            .to_string(),
-    };
-    let mut english = key.to_string();
-    for (name, value) in args {
-        english = english.replace(&format!("{{{name}}}"), value);
-        let value = if lang.is_rtl() {
-            format!("{}{value}{}", bidi::FSI, bidi::PDI)
-        } else {
-            (*value).to_string()
-        };
-        text = text.replace(&format!("{{{name}}}"), &value);
-    }
+    let text = spoken(lang, key, args);
+    let english = spoken(Lang::En, key, args);
     let shown = if lang.is_rtl() {
         bidi::visual(&text)
     } else {
@@ -335,6 +318,26 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     };
     remember(&shown, &english, &text);
     shown
+}
+
+/// `key` in `lang` with its placeholders filled in, in reading order: for a
+/// device, which can speak another language than the window and lays out
+/// Arabic itself.
+pub fn spoken(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let logical = match lang {
+        Lang::En => None,
+        lang => table(lang).logical.get(key).copied(),
+    };
+    let mut text = logical.unwrap_or(key).to_string();
+    for (name, value) in args {
+        let value = if lang.is_rtl() {
+            format!("{}{value}{}", bidi::FSI, bidi::PDI)
+        } else {
+            (*value).to_string()
+        };
+        text = text.replace(&format!("{{{name}}}"), &value);
+    }
+    text
 }
 
 /// Sentences that [`tr`] and [`trf`] gave, one after the other. In Arabic they

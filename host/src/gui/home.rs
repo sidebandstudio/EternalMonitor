@@ -9,7 +9,7 @@ use eframe::egui::{
     self, vec2, Align, Color32, Frame, Layout, Margin, Painter, Pos2, Rect, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui,
 };
-use eternal_wire::v2::control::FEATURE_SCREEN_CONTROLS;
+use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_SCREEN_CONTROLS};
 use qrcode::QrCode;
 use tracing::warn;
 
@@ -20,7 +20,8 @@ use super::notices::{apple_devices_action, INSTALLER_URL};
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
-    open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
+    open_windows_page, AnalyzerApp, ClientSnapshot, Copied, Page, ScreenMode, StatsSnapshot,
+    StreamState,
 };
 use crate::arrangement::Failed;
 use crate::control::VddStatus;
@@ -270,7 +271,9 @@ impl AnalyzerApp {
             self.home.desk_read = Some(now);
             crate::arrangement::refresh(&self.control.shared);
         }
-        let picture = self.tablet_mode()
+        let only_deck = client.info.as_ref().is_some_and(ClientInfo::only_deck);
+        let picture = only_deck
+            || self.tablet_mode()
             || client
                 .report
                 .as_ref()
@@ -282,7 +285,8 @@ impl AnalyzerApp {
             .lock()
             .asking_for_code(Instant::now())
             .map(str::to_string);
-        let ready = self.screen_mode() != ScreenMode::Second
+        let ready = only_deck
+            || self.screen_mode() != ScreenMode::Second
             || *self.control.shared.vdd_status.lock() == VddStatus::Active
             || self.second_screen_problem().is_some();
         let stage = self.home.stage(
@@ -320,7 +324,7 @@ impl AnalyzerApp {
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
         self.in_the_way(snap, client)
             .is_some_and(|way| !matches!(way.action, Action::Start | Action::Network))
-            || client.info.is_some()
+            || client.info.as_ref().is_some_and(|info| !info.only_deck())
                 && self.screen_mode() == ScreenMode::Second
                 && self.second_screen_problem().is_some()
     }
@@ -368,11 +372,13 @@ impl AnalyzerApp {
 
         let now = ui.input(|input| input.time);
         let arriving = *stage == Stage::Live && self.cable_arriving(snap, client, now);
+        let only_deck = client.info.as_ref().is_some_and(ClientInfo::only_deck);
         let shows = match stage {
             Stage::Waiting if outline => Shows::Outline,
             Stage::Waiting if blocked.is_some() => Shows::Dark,
             Stage::Waiting => Shows::Code(self.home.qr.as_ref().map(|(_, code)| code)),
             Stage::Pairing(_) | Stage::Starting(..) => Shows::Dark,
+            Stage::Live if only_deck => Shows::Buttons,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
@@ -395,9 +401,10 @@ impl AnalyzerApp {
             .map(|info| info.device_id)
             .or(expected.as_ref().map(|known| known.id))
             .unwrap_or(0);
-        let upright = mode == ScreenMode::Second
-            && self.settings_vdd_match
-            && crate::capture::stands_upright(&shared);
+        let upright = only_deck
+            || mode == ScreenMode::Second
+                && self.settings_vdd_match
+                && crate::capture::stands_upright(&shared);
         let shape = connected.map_or(IPAD_SHAPE, |info| {
             let (w, h) = (f32::from(info.screen_px.0), f32::from(info.screen_px.1));
             if w.min(h) > 0.0 {
@@ -410,6 +417,10 @@ impl AnalyzerApp {
         let state = StreamState::of(snap, client);
         let freezing = self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
+            Stage::Live if only_deck && client.on_usb() => {
+                (tr("Connected by cable"), ACCENT, Dot::Live)
+            }
+            Stage::Live if only_deck => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
             Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
@@ -436,14 +447,14 @@ impl AnalyzerApp {
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
                 side: (!shared.desk.between()).then(|| shared.desk.side(id)),
-                movable: *stage == Stage::Live && extended && !small,
+                movable: *stage == Stage::Live && extended && !small && !only_deck,
                 live: *stage == Stage::Live,
                 status,
                 status_color,
                 status_dot,
                 mark: match stage {
                     Stage::Waiting if blocked.is_some() => Some(Mark::Between),
-                    Stage::Live if failed || freezing => Some(Mark::OnIpad),
+                    Stage::Live if (failed || freezing) && !only_deck => Some(Mark::OnIpad),
                     _ => None,
                 },
             },
@@ -724,6 +735,10 @@ impl AnalyzerApp {
         info: &ClientInfo,
         now: f64,
     ) {
+        if info.only_deck() {
+            self.live_deck(ui, info);
+            return;
+        }
         let mode = self.screen_mode();
         if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
@@ -792,6 +807,26 @@ impl AnalyzerApp {
         let silent = silence(snap, self.stream_audio(mode)).is_some();
         self.everyday_controls(ui, mode, info, silent);
         self.live_foot(ui, snap, client, mode, now);
+    }
+
+    /// The device shows its buttons and no picture.
+    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo) {
+        let device = [("device", info.device_name.as_str())];
+        headline(
+            ui,
+            &trf("{device} has your buttons", &device),
+            tr("Press them there. Here you choose what each one does."),
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let change = tr("Change the buttons");
+            if widgets::button(ui, Tone::Primary, Some(Icon::Grid), change).clicked() {
+                self.page = Page::Buttons;
+            }
+            if widgets::button(ui, Tone::Danger, None, tr("Disconnect")).clicked() {
+                self.control.shared.disconnect_ipad();
+            }
+        });
     }
 
     fn mode_cards(&mut self, ui: &mut Ui, mode: ScreenMode, running: bool) {
@@ -883,6 +918,11 @@ impl AnalyzerApp {
             let hears = mode != ScreenMode::Tablet;
             if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
                 self.set_stream_audio(!sound);
+            }
+            if info.feature_caps & FEATURE_DECK != 0
+                && widgets::button(ui, Tone::Secondary, Some(Icon::Grid), tr("Buttons")).clicked()
+            {
+                self.page = Page::Buttons;
             }
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
