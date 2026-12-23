@@ -56,6 +56,12 @@ final class TroubleTests: XCTestCase {
         XCTAssertNil(Trouble(.lost(.cableUnplugged), pc: studio).pc, "and this one about the cable")
     }
 
+    /// Try again could only answer the cable, which the person turned off.
+    func testACableThatIsTurnedOffIsTurnedOnAgainAndNotTriedAgain() {
+        XCTAssertEqual(Trouble(.lost(.usbTurnedOff)).action, .useCable)
+        XCTAssertEqual(Trouble(.lost(.cableUnplugged)).action, .retry, "this one is only out")
+    }
+
     /// Only an iPad that is still watching for the PC says it will connect
     /// by itself, and then nobody has to tap Try again.
     func testOnlyAWatchingIPadSaysItIsWaiting() {

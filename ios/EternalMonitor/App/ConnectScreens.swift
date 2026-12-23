@@ -614,9 +614,11 @@ struct TroubleScreen: View {
                         .buttonStyle(ConnectButtonStyle(kind: .primary))
                         .accessibilityIdentifier(id(action))
                 }
-                Button(action: useCable) { Label(L("Use a cable"), systemImage: "cable.connector") }
-                    .buttonStyle(ConnectButtonStyle(kind: .secondary))
-                    .accessibilityIdentifier("connect.useCable")
+                if trouble.action != .useCable {
+                    Button(action: useCable) { Label(title(.useCable), systemImage: "cable.connector") }
+                        .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                        .accessibilityIdentifier(id(.useCable))
+                }
                 Button(action: help) { Text(L("Get help")) }
                     .buttonStyle(ConnectButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("connect.help")
@@ -671,6 +673,7 @@ struct TroubleScreen: View {
     private func title(_ action: Trouble.Action) -> String {
         switch action {
         case .retry: return L("Try again")
+        case .useCable: return L("Use a cable")
         case .openSettings: return L("Open Settings")
         case .editAddress: return L("Type the address")
         case .updateThisApp: return IPadUpdate.title
@@ -680,6 +683,7 @@ struct TroubleScreen: View {
     private func id(_ action: Trouble.Action) -> String {
         switch action {
         case .retry: return "connect.retry"
+        case .useCable: return "connect.useCable"
         case .openSettings: return "connect.openSettings"
         case .editAddress: return "connect.type"
         case .updateThisApp: return "connect.updateApp"

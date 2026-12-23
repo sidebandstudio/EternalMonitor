@@ -291,6 +291,7 @@ struct ConnectView: View {
     private func act(_ action: Trouble.Action) {
         switch action {
         case .retry: connectionManager.retry()
+        case .useCable: useCable()
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .editAddress:

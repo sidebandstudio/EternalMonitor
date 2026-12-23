@@ -718,6 +718,7 @@ impl AnalyzerApp {
         if disconnected && !blocked {
             let device = expected
                 .as_deref()
+                .filter(|name| has_own_name(name))
                 .unwrap_or(platform.says(tr("Your iPad"), tr("Your device")));
             headline(
                 ui,
@@ -734,6 +735,8 @@ impl AnalyzerApp {
                     Some(name) => (
                         tr("Ready when you are").to_string(),
                         match platform {
+                            Platform::Windows if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.").to_string(),
+                            Platform::Mac if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this Mac there if it doesn't connect by itself.").to_string(),
                             Platform::Windows => trf(
                                 "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
                                 &[("device", name)],
@@ -785,7 +788,11 @@ impl AnalyzerApp {
             }
             if app.home.another {
                 let back = match &app.last_ipad {
-                    Some(known) => Some(trf("Back to {device}", &[("device", &known.name)])),
+                    Some(known) => Some(about(
+                        &known.name,
+                        |device| trf("Back to {device}", device),
+                        tr("Back to your iPad"),
+                    )),
                     // Forgotten since, but its cable needs no pairing.
                     None => app.can_connect_again(snap).then(|| tr("Back").to_string()),
                 };
@@ -838,7 +845,11 @@ impl AnalyzerApp {
             } else {
                 widgets::wrapped(
                     ui,
-                    &trf("Type this code on {device}", &[("device", device)]),
+                    &about(
+                        device,
+                        |device| trf("Type this code on {device}", device),
+                        tr("Type this code on your iPad"),
+                    ),
                     title,
                 );
                 ui.add_space(10.0);
@@ -956,10 +967,14 @@ impl AnalyzerApp {
                 self.fix_a_problem(Some(Problem::Picture));
             }
         } else {
-            let device = [("device", info.device_name.as_str())];
+            let name = info.device_name.as_str();
             let (title, body) = match mode {
                 ScreenMode::Second => (
-                    trf("{device} is your second screen", &device),
+                    about(
+                        name,
+                        |device| trf("{device} is your second screen", device),
+                        tr("Your iPad is your second screen"),
+                    ),
                     if self.control.shared.desk.between() {
                         tr("It's between your monitors. Drag it if it sits somewhere else on your desk.")
                     } else {
@@ -967,7 +982,11 @@ impl AnalyzerApp {
                     },
                 ),
                 ScreenMode::Mirror => (
-                    trf("{device} shows this screen", &device),
+                    about(
+                        name,
+                        |device| trf("{device} shows this screen", device),
+                        tr("Your iPad shows this screen"),
+                    ),
                     mirror_text(
                         self.platform,
                         snap.capture_resolution,
@@ -976,7 +995,11 @@ impl AnalyzerApp {
                     ),
                 ),
                 ScreenMode::Tablet => (
-                    trf("{device} is your drawing tablet", &device),
+                    about(
+                        name,
+                        |device| trf("{device} is your drawing tablet", device),
+                        tr("Your iPad is your drawing tablet"),
+                    ),
                     tr("Draw on the iPad and watch this screen."),
                 ),
             };
@@ -1024,10 +1047,13 @@ impl AnalyzerApp {
 
     /// The device shows its buttons and no picture.
     fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo) {
-        let device = [("device", info.device_name.as_str())];
         headline(
             ui,
-            &trf("{device} has your buttons", &device),
+            &about(
+                &info.device_name,
+                |device| trf("{device} has your buttons", device),
+                tr("Your iPad has your buttons"),
+            ),
             tr("Press them there. Here you choose what each one does."),
         );
         ui.horizontal(|ui| {
@@ -1446,6 +1472,24 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
     }
 }
 
+/// iPadOS tells apps every iPad's name is "iPad", unless Apple allows more.
+fn has_own_name(device: &str) -> bool {
+    device.trim() != "iPad"
+}
+
+/// A sentence with the device's own name in it, or `unnamed` without one.
+fn about(
+    device: &str,
+    named: impl FnOnce(&[(&str, &str)]) -> String,
+    unnamed: &'static str,
+) -> String {
+    if has_own_name(device) {
+        named(&[("device", device)])
+    } else {
+        unnamed.to_string()
+    }
+}
+
 /// The sound's button names the device: a Mac's is an iPhone as often. A name
 /// the user gave it may say neither.
 fn sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
@@ -1704,6 +1748,19 @@ mod tests {
 
     /// The code in the window carries a key that runs out, never the one
     /// that lasts, and none while pairing is off.
+    #[test]
+    fn an_ipad_without_a_name_of_its_own_is_yours() {
+        let shows = |device| {
+            about(
+                device,
+                |device| trf("{device} shows this screen", device),
+                tr("Your iPad shows this screen"),
+            )
+        };
+        assert_eq!(shows("iPad"), "Your iPad shows this screen");
+        assert_eq!(shows("Kitchen iPad"), "Kitchen iPad shows this screen");
+    }
+
     #[test]
     fn the_qr_code_never_carries_the_lasting_key() {
         let lasting = [0x22; 16];

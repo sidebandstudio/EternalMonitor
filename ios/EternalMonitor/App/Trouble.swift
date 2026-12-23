@@ -14,7 +14,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, openSettings, editAddress, updateThisApp
+        case retry, useCable, openSettings, editAddress, updateThisApp
     }
 
     let symbol: String
@@ -100,8 +100,9 @@ struct Trouble: Equatable {
             self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",
                       waiting: comesBack ? "Waiting for the cable" : nil, action: comesBack ? nil : .retry)
         case .lost(.usbTurnedOff):
+            // Try again would only answer the cable, which is off.
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: .useCable)
         case .noPicture where again:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
                       "Close EternalMonitor on your PC and open it again. Then try again.",
