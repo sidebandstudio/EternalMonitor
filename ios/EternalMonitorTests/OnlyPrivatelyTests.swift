@@ -214,13 +214,13 @@ final class OnlyPrivatelyTests: XCTestCase {
     private func hellos(_ pc: OtherPC) -> [Hello2] { pc.all.compactMap(Self.hello) }
 
     /// A PC that answers like one without v3, with `status`.
-    private func olderPC(_ status: HelloStatus) -> OtherPC {
+    private func olderPC(_ status: HelloStatus, name: String = "Test PC") -> OtherPC {
         let pc = OtherPC(), port = pc.port
         pc.answer = { data in
             if let answer = Self.cannotShow(data, port: port) { return [answer] }
             guard let hello = Self.hello(data) else { return [] }
             let accepted = status == .unauthorized && hello.pairingCode == 123_456 ? .ok : status
-            return [FakeUDPHost.ack(nonce: hello.clientNonce, status: accepted, hostName: "Test PC", authToken: Data(count: 16))]
+            return [FakeUDPHost.ack(nonce: hello.clientNonce, status: accepted, hostName: name, authToken: Data(count: 16))]
         }
         pc.start()
         return pc
@@ -444,6 +444,8 @@ final class OnlyPrivatelyTests: XCTestCase {
             let hasKey = PairingStore.valid(token)
             storage.values = hasKey ? ["Test PC|127.0.0.1:\(pc.port)": token] : [:]
             UserDefaults.standard.removeObject(forKey: "allowedPCs")
+            // The last one's Cancel switched it off.
+            UserDefaults.standard.set(true, forKey: "returnToLastPC")
             let manager = try app(for: pc, paired: false); defer { manager.cancel() }
             if taps { manager.connect(host: "127.0.0.1", port: pc.port) } else { manager.returnToLastPC() }
             try await until("the session, key: \(hasKey)") { manager.hostInfo != nil }
@@ -470,7 +472,7 @@ final class OnlyPrivatelyTests: XCTestCase {
     /// Another PC at the private one's address is that other PC, and changes
     /// nothing about the private one.
     func testAnotherPCAtItsAddressIsAnotherPC() async throws {
-        let pc = olderPC(.unauthorized); defer { pc.stop() }
+        let pc = olderPC(.unauthorized, name: "Another PC"); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
         let saved = storage.values
         manager.connect(host: "127.0.0.1", port: pc.port, name: "Another PC")

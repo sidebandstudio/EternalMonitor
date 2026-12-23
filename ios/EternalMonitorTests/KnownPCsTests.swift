@@ -95,9 +95,14 @@ final class KnownPCsTests: XCTestCase {
         let known = KnownPCs(oldKeys: [key, otherKey])
         XCTAssertTrue(known.isOldKey(key))
         XCTAssertTrue(known.isOldKey(otherKey))
-        var near = key
-        near[15] ^= 1
-        for wrong in [near, key.prefix(15), key + [0], Data(), Data(count: 16)] { XCTAssertFalse(known.isOldKey(Data(wrong))) }
+        for wrong in [key.prefix(15), key + [0], Data(), Data(count: 16)] { XCTAssertFalse(known.isOldKey(Data(wrong))) }
+        for place in 0..<16 {
+            for bits: UInt8 in 1...255 {
+                var near = key
+                near[place] ^= bits
+                XCTAssertFalse(known.isOldKey(near), "\(place) \(bits)")
+            }
+        }
         XCTAssertFalse(KnownPCs().isOldKey(Data()))
     }
 

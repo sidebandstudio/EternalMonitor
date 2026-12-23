@@ -284,7 +284,7 @@ final class ComingBackTests: XCTestCase {
         try await stream(manager, host)
         host.sendBye(.error)
         let refused = await Task.detached {
-            host.answerIdentify(token: Self.token) && host.acceptSession(status: .versionUnsupported, acceptedVersion: 3)
+            host.answerIdentify(token: Self.token) && host.acceptSession(status: .versionUnsupported, acceptedVersion: 3) && host.answerWho()
         }.value
         XCTAssertTrue(refused, "the iPad never asked the PC for a session")
         try await until("the code screen", seconds: 3) { ConnectFacts(manager).screen == .pairing }

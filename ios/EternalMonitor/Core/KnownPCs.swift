@@ -91,10 +91,8 @@ struct KnownPCs {
 
     /// Takes as long for any key.
     func isOldKey(_ key: Data) -> Bool {
-        oldKeys.reduce(false) { found, old in
-            let differs = zip(old, key).reduce(UInt8(old.count == key.count ? 0 : 1)) { $0 | $1.0 ^ $1.1 }
-            return differs == 0 || found
-        }
+        let key = SecretBytes(copying: [UInt8](key))
+        return oldKeys.reduce(false) { found, old in key.constantTimeEquals(SecretBytes(copying: [UInt8](old))) || found }
     }
 
     // MARK: - What is kept
