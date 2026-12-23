@@ -1698,6 +1698,7 @@ impl eframe::App for AnalyzerApp {
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
         }
+        self.ipads_tour_ends(&client);
         self.screen_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);

@@ -896,7 +896,7 @@ impl AnalyzerApp {
             // Already on: nothing to ask.
             self.answer_start_on_boot(false);
         }
-        self.tour_offer(ui, now);
+        self.tour_offer(ui, client, now);
         // The Mac host can't open by itself yet.
         let ask = self.ask_start_on_boot && self.platform == Platform::Windows;
         let wait = ASK_AFTER - self.home.live_for(now);

@@ -15,10 +15,11 @@ use eframe::egui::{
 };
 use eternal_wire::v2::control::{TOUR_DONE, TOUR_ON};
 
+use super::mac_permission::Permission;
 use super::page_fix::read_out;
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{home, AnalyzerApp, ClientSnapshot, Page, ScreenMode};
+use super::{home, AnalyzerApp, ClientSnapshot, Page, Platform, ScreenMode};
 use crate::arrangement::{Screen, Side};
 use crate::i18n::{tr, trf};
 
@@ -45,10 +46,19 @@ enum Now {
     #[default]
     Off,
     /// The iPad's own tour is on.
-    OnIpad,
+    OnIpad(IpadsTour),
     /// That one is over. Asked since, once the window was drawn.
     Offered(Option<f64>),
     On(Run),
+}
+
+struct IpadsTour {
+    /// The connection that said so. The iPad's tour ends with it.
+    session: u32,
+    /// This one is still to come, and is offered afterwards.
+    offer: bool,
+    /// Help asked for it meanwhile, and it begins afterwards.
+    asked: bool,
 }
 
 struct Run {
@@ -58,7 +68,7 @@ struct Run {
     /// This step is done, and the next one comes at this time.
     next: Option<f64>,
     /// Where the window was when it was to be moved.
-    from: Option<Pos2>,
+    from: Option<Place>,
     /// The window was on the iPad, or Help's menu was open.
     tried: bool,
 }
@@ -74,6 +84,7 @@ enum Said {
     Done,
     NotNow,
     Later,
+    AfterIpads,
 }
 
 #[derive(Default)]
@@ -82,6 +93,9 @@ pub(super) struct Tour {
     /// Asked for in the Help menu.
     pub(super) asked: bool,
     said: Option<(Said, f64)>,
+    /// Something was held or typed in when the last pass ended. Escape is
+    /// about that, and egui has let go of it before anyone can ask.
+    busy: bool,
     /// Where things were drawn in this pass.
     pub(super) ipad: Option<Rect>,
     pub(super) help: Option<Rect>,
@@ -109,36 +123,88 @@ fn desktop_scale(ctx: &egui::Context) -> f32 {
     }
 }
 
-/// The window's corner and middle, as the screens are arranged.
-fn window(ctx: &egui::Context) -> Option<(Pos2, Pos2)> {
-    let rect = ctx.input(|input| input.viewport().outer_rect)?;
-    let scale = desktop_scale(ctx);
-    let pixels = |at: Pos2| (at.to_vec2() * scale).to_pos2();
-    Some((pixels(rect.min), pixels(rect.center())))
+/// Where a window is, as the screens are arranged.
+#[derive(Clone, Copy)]
+struct Place {
+    corner: Pos2,
+    middle: Pos2,
+    /// The middle of its title bar, by which it can be moved.
+    bar: Pos2,
 }
 
-fn on_ipad(screens: &[Screen], at: Pos2) -> bool {
+impl Place {
+    fn new(rect: Rect, scale: f32) -> Self {
+        let pixels = |at: Pos2| (at.to_vec2() * scale).to_pos2();
+        Self {
+            corner: pixels(rect.min),
+            middle: pixels(rect.center()),
+            bar: pixels(rect.center_top() + vec2(0.0, 15.0)),
+        }
+    }
+
+    fn on_ipad(&self, screens: &[Screen]) -> bool {
+        on(screens, true, self.middle)
+    }
+
+    /// A window put there can be seen and moved. Its screen may be off by
+    /// now, or stand elsewhere.
+    fn is_on_a_screen(&self, screens: &[Screen]) -> bool {
+        on(screens, false, self.bar) && !self.on_ipad(screens)
+    }
+}
+
+fn window(ctx: &egui::Context) -> Option<Place> {
+    let rect = ctx.input(|input| input.viewport().outer_rect)?;
+    Some(Place::new(rect, desktop_scale(ctx)))
+}
+
+/// Whether the iPad's screen, or one of the computer's own, is there.
+fn on(screens: &[Screen], ipad: bool, at: Pos2) -> bool {
     screens.iter().any(|screen| {
-        screen.ipad
+        screen.ipad == ipad
             && (screen.left as f32..screen.right() as f32).contains(&at.x)
             && (screen.top as f32..screen.bottom() as f32).contains(&at.y)
     })
 }
 
 impl AnalyzerApp {
-    /// What the iPad says about its own tour.
-    pub(super) fn tour_on_ipad(&mut self, value: u8) {
+    /// What the iPad says about its own tour, in this session.
+    pub(super) fn tour_on_ipad(&mut self, value: u8, session: u32) {
         let first = std::mem::take(&mut self.tour_due);
         if first {
             self.persist_settings();
         }
-        let waits = first || matches!(self.tour.now, Now::OnIpad | Now::Offered(_));
+        let (offer, asked) = match &self.tour.now {
+            // One tour at a time, and that one was asked for just now.
+            Now::On(_) if value == TOUR_ON => (false, false),
+            // It began after the iPad's was over.
+            Now::On(_) => return,
+            Now::OnIpad(ipads) => (ipads.offer, ipads.asked),
+            Now::Offered(_) => (true, false),
+            Now::Off => (first, false),
+        };
+        self.tour.asked |= asked && value != TOUR_ON;
         self.tour.now = match value {
-            TOUR_ON if waits => Now::OnIpad,
-            TOUR_DONE if waits => Now::Offered(None),
-            // One tour at a time, and it was asked for on the iPad.
+            TOUR_ON => Now::OnIpad(IpadsTour {
+                session,
+                offer,
+                asked,
+            }),
+            TOUR_DONE if offer && !asked => Now::Offered(None),
             _ => Now::Off,
         };
+    }
+
+    /// At every pass, also while the window is minimised or in the tray: the
+    /// iPad's tour is over with its connection, even if the same iPad is
+    /// back in a new one already.
+    pub(super) fn ipads_tour_ends(&mut self, client: &ClientSnapshot) {
+        if let Now::OnIpad(ipads) = &self.tour.now {
+            if client.session_id != Some(ipads.session) {
+                self.tour.asked |= ipads.asked;
+                self.tour.now = Now::Off;
+            }
+        }
     }
 
     /// Everything the tour is about is there, and nothing needs the user.
@@ -147,6 +213,8 @@ impl AnalyzerApp {
             .info
             .as_ref()
             .is_some_and(|info| self.home.is_live(info))
+            // A Mac's screen isn't shown before that.
+            && client.permission != Some(Permission::ScreenRecording)
             && (self.screen_mode() != ScreenMode::Second || self.second_screen_problem().is_none())
             && self.fix.freezes().is_none()
             && self.page != Page::Fix
@@ -192,7 +260,10 @@ impl AnalyzerApp {
         let clear = self.tour_can_be_on(client);
         let home = self.page == Page::Home;
         if std::mem::take(&mut self.tour.asked) {
-            if clear {
+            if let Now::OnIpad(ipads) = &mut self.tour.now {
+                ipads.asked = true;
+                self.tour.said = Some((Said::AfterIpads, now));
+            } else if clear {
                 self.start_tour(false);
             } else {
                 self.tour_due = true;
@@ -202,28 +273,36 @@ impl AnalyzerApp {
         }
         let mode = self.screen_mode();
         match &self.tour.now {
-            Now::Off if self.tour_due && clear && home => {
+            Now::Off if self.tour_due && clear && home && client.permission.is_none() => {
                 let wait = IPAD_STARTS_BY - self.home.live_for(now);
                 if wait <= 0.0 {
                     self.start_tour(false);
                 }
                 ctx.request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
             }
-            Now::OnIpad if client.info.is_none() => self.tour.now = Now::Off,
             // In another mode one thing is left, and that isn't worth asking.
             Now::Offered(_) if !clear || mode != ScreenMode::Second => self.tour.now = Now::Off,
             Now::On(run) if !clear || run.mode != mode => self.tour.now = Now::Off,
             _ => {}
         }
+        let busy = ctx.input(|input| input.pointer.any_down()) || ctx.text_edit_focused();
+        let was_busy = std::mem::replace(&mut self.tour.busy, busy);
         if home {
-            self.draw_tour(ctx, client, now);
+            self.draw_tour(ctx, client, now, was_busy || busy);
         }
         self.tour.said = self.tour.said.filter(|(_, since)| now - since < SAID_FOR);
         if let (true, Some((said, since))) = (home, self.tour.said) {
             let words = match said {
                 Said::Done => tr("That's all. Help can show you this again"),
                 Said::NotNow => tr("OK. It stays in Help if you want it later"),
-                Said::Later => tr("It comes once your iPad shows a picture"),
+                Said::Later => self.platform.says(
+                    tr("It comes once your iPad shows a picture"),
+                    tr("It comes once your device shows a picture"),
+                ),
+                Said::AfterIpads => self.platform.says(
+                    tr("It comes after the tour on your iPad"),
+                    tr("It comes after the tour on your device"),
+                ),
             };
             if let Some(help) = self.tour.help {
                 say(ctx, help, words);
@@ -232,7 +311,9 @@ impl AnalyzerApp {
         }
     }
 
-    fn draw_tour(&mut self, ctx: &egui::Context, client: &ClientSnapshot, now: f64) {
+    /// `busy`: Escape is about something else.
+    fn draw_tour(&mut self, ctx: &egui::Context, client: &ClientSnapshot, now: f64, busy: bool) {
+        let platform = self.platform;
         let desk = &self.control.shared.desk;
         let screens = desk.screens();
         let ipad = client.info.as_ref().map(|info| info.device_id);
@@ -245,10 +326,10 @@ impl AnalyzerApp {
         match step {
             Step::Side => {}
             Step::Window => {
-                if let Some((corner, middle)) = window(ctx) {
-                    let there = on_ipad(&screens, middle);
+                if let Some(place) = window(ctx) {
+                    let there = place.on_ipad(&screens);
                     if !there && !run.tried {
-                        run.from.get_or_insert(corner);
+                        run.from.get_or_insert(place);
                     }
                     run.tried |= there;
                 }
@@ -256,13 +337,23 @@ impl AnalyzerApp {
             Step::Help => run.tried |= menu.is_some(),
         }
         let words = match (step, run.tried) {
-            (Step::Side, _) => tr("Drag the iPad to the side it sits on"),
-            (Step::Window, false) => tr("Now drag this window onto your iPad"),
+            (Step::Side, _) => platform.says(
+                tr("Drag the iPad to the side it sits on"),
+                tr("Drag your device to the side it sits on"),
+            ),
+            (Step::Window, false) => platform.says(
+                tr("Now drag this window onto your iPad"),
+                tr("Now drag this window onto your device"),
+            ),
             (Step::Window, true) => tr("There it is. Any window can do that"),
             (Step::Help, false) => tr("Something wrong one day? Click Help"),
-            (Step::Help, true) => {
-                tr("\"Fix a problem\" looks for the cause and repairs what it can")
-            }
+            // What Help has here.
+            (Step::Help, true) => match platform {
+                Platform::Windows => {
+                    tr("\"Fix a problem\" looks for the cause and repairs what it can")
+                }
+                Platform::Mac => tr("With \"Send feedback\" you can tell us what went wrong"),
+            },
         };
         let last = run.at + 1 == run.steps.len();
         let next = match (step, run.tried) {
@@ -311,7 +402,7 @@ impl AnalyzerApp {
             _ => Look::Points,
         };
         let mut press = bubble(ctx, point, words, &count, next, !(last && run.tried), look);
-        let escape = !held && menu.is_none() && ctx.input(|input| input.key_pressed(Key::Escape));
+        let escape = !busy && menu.is_none() && ctx.input(|input| input.key_pressed(Key::Escape));
         if escape && !run.tried {
             press = Some(Press::Skip);
         }
@@ -326,9 +417,10 @@ impl AnalyzerApp {
             _ => {
                 // The window goes back to where Help is seen.
                 if step == Step::Window {
-                    let away = self::window(ctx).is_some_and(|(_, at)| on_ipad(&screens, at));
-                    if let Some(from) = run.from.filter(|_| away) {
-                        let to = (from.to_vec2() / desktop_scale(ctx)).to_pos2();
+                    let away = self::window(ctx).is_some_and(|place| place.on_ipad(&screens));
+                    let from = run.from.filter(|from| from.is_on_a_screen(&screens));
+                    if let Some(from) = from.filter(|_| away) {
+                        let to = (from.corner.to_vec2() / desktop_scale(ctx)).to_pos2();
                         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(to));
                     }
                 }
@@ -344,18 +436,27 @@ impl AnalyzerApp {
         }
     }
 
-    /// Asks on the home page, once the iPad's own tour is over.
-    pub(super) fn tour_offer(&mut self, ui: &mut Ui, now: f64) {
+    /// Asks on the home page, once the iPad's own tour is over. Whether that
+    /// was answered in this pass.
+    pub(super) fn tour_offer(&mut self, ui: &mut Ui, client: &ClientSnapshot, now: f64) -> bool {
         let Now::Offered(since) = &mut self.tour.now else {
-            return;
+            return false;
         };
+        if client.permission.is_some() {
+            // One card at a time.
+            return false;
+        }
         let wait = OFFER_AFTER - (now - *since.get_or_insert(now));
         if wait > 0.0 {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs_f64(wait));
-            return;
+            return false;
         }
         let mut answer = None;
+        let ask = self.platform.says(
+            tr("Two things to try on this PC?"),
+            tr("Two things to try on this Mac?"),
+        );
         home::raised_card(ui, "tour", |ui| {
             let (yes, no) = (tr("Show me"), tr("No thanks"));
             let buttons =
@@ -364,7 +465,7 @@ impl AnalyzerApp {
                 ui,
                 buttons,
                 |ui| {
-                    let title = widgets::wrapped(ui, tr("Two things to try on this PC?"), strong);
+                    let title = widgets::wrapped(ui, ask, strong);
                     read_out(ui, &title);
                     widgets::wrapped(ui, tr("It takes less than a minute."), muted);
                 },
@@ -384,6 +485,7 @@ impl AnalyzerApp {
             Some(false) => self.end_tour(Said::NotNow, now),
             None => {}
         }
+        answer.is_some()
     }
 }
 
@@ -609,8 +711,7 @@ fn edge(ctx: &egui::Context, window: Rect, side: Side) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_window_is_on_the_ipad_once_its_middle_is() {
+    fn screens() -> [Screen; 2] {
         let screen = |ipad, left, width| Screen {
             id: (1, left as u32),
             ipad,
@@ -619,9 +720,41 @@ mod tests {
             width,
             height: 1000,
         };
-        let screens = [screen(false, 0, 1920), screen(true, -1210, 1210)];
-        assert!(!on_ipad(&screens, pos2(10.0, 400.0)));
-        assert!(on_ipad(&screens, pos2(-10.0, 400.0)));
-        assert!(!on_ipad(&screens, pos2(-10.0, 1400.0)));
+        [screen(false, 0, 1920), screen(true, -1210, 1210)]
+    }
+
+    /// A window of 800 by 600 points.
+    fn at(left: f32, top: f32, scale: f32) -> Place {
+        Place::new(
+            Rect::from_min_size(pos2(left, top), vec2(800.0, 600.0)),
+            scale,
+        )
+    }
+
+    #[test]
+    fn the_window_is_on_the_ipad_once_its_middle_is() {
+        assert!(!at(-390.0, 100.0, 1.0).on_ipad(&screens()));
+        assert!(at(-410.0, 100.0, 1.0).on_ipad(&screens()));
+        assert!(!at(-410.0, 1100.0, 1.0).on_ipad(&screens()));
+        // The screens are in pixels.
+        assert!(at(-410.0, 100.0, 2.0).on_ipad(&screens()));
+        assert!(!at(-410.0, 300.0, 2.0).on_ipad(&screens()));
+    }
+
+    #[test]
+    fn a_window_goes_back_where_it_can_be_seen_and_moved() {
+        let there = |place: Place| place.is_on_a_screen(&screens());
+        assert!(there(at(100.0, 100.0, 1.0)));
+        // Its lower part may hang out, and so may the edge of a large one.
+        assert!(there(at(100.0, 900.0, 1.0)));
+        assert!(there(at(-8.0, -8.0, 1.0)));
+        for (gone, place) in [
+            ("on the iPad", at(-1000.0, 100.0, 1.0)),
+            ("right of every screen", at(2500.0, 100.0, 1.0)),
+            ("its title bar is above them", at(100.0, -400.0, 1.0)),
+            ("the same at another scale", at(1000.0, 100.0, 2.0)),
+        ] {
+            assert!(!there(place), "{gone}");
+        }
     }
 }

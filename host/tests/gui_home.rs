@@ -299,6 +299,10 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_tour_waits_for_the_ipads_own(&pc, &mut results);
     with_less_motion_the_tour_is_in_place_at_once(&pc);
     what_comes_in_between_ends_the_tour(&pc);
+    escape_lets_go_before_it_skips_the_tour(&pc);
+    help_brings_the_tour_after_the_ipads(&pc);
+    the_ipads_tour_ends_with_its_connection(&pc);
+    the_window_stays_when_its_place_is_gone(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -1303,6 +1307,21 @@ fn seconds(home: &mut Harness<'_, AnalyzerApp>, seconds: usize) {
     home.run_steps(seconds * 4);
 }
 
+/// Where "Next" sends the window.
+fn sent_by_next(home: &mut Harness<'_, AnalyzerApp>) -> Option<egui::Pos2> {
+    home.get_by_role_and_label(Role::Button, "Next").click();
+    let mut to = None;
+    for _ in 0..4 {
+        home.run_steps(1);
+        let output = &home.output().viewport_output[&egui::ViewportId::ROOT];
+        to = to.or(output.commands.iter().find_map(|command| match command {
+            egui::ViewportCommand::OuterPosition(at) => Some(*at),
+            _ => None,
+        }));
+    }
+    to
+}
+
 fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) {
     let shared = new_install(pc);
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
@@ -1332,20 +1351,7 @@ fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) 
     stands_at(&mut home, 1700.0);
     assert!(shows(&home, TOUR_THERE));
     snapshot(&mut home, "home-tour-there");
-    home.get_by_role_and_label(Role::Button, "Next").click();
-    home.run_steps(1);
-    let back = |home: &Harness<'_, AnalyzerApp>| {
-        let output = &home.output().viewport_output[&egui::ViewportId::ROOT];
-        output.commands.iter().find_map(|command| match command {
-            egui::ViewportCommand::OuterPosition(at) => Some(*at),
-            _ => None,
-        })
-    };
-    let mut to = back(&home);
-    for _ in 0..3 {
-        home.run_steps(1);
-        to = to.or(back(&home));
-    }
+    let to = sent_by_next(&mut home);
     assert_eq!(to, Some(egui::pos2(300.0, 80.0)), "back to its place");
 
     assert!(shows(&home, TOUR_HELP) && shows(&home, "3 of 3"));
@@ -1467,7 +1473,7 @@ fn with_less_motion_the_tour_is_in_place_at_once(pc: &Pc) {
 /// It goes away without a word, and doesn't come back by itself.
 fn what_comes_in_between_ends_the_tour(pc: &Pc) {
     type Comes = fn(&SharedControl, &mut Harness<'_, AnalyzerApp>);
-    let between: [(&str, Comes); 5] = [
+    let between: [(&str, Comes); 4] = [
         ("the connection goes", |shared, home| {
             shared.disconnect_ipad();
             seconds(home, 1);
@@ -1488,9 +1494,6 @@ fn what_comes_in_between_ends_the_tour(pc: &Pc) {
             press(home, "Send feedback");
             home.key_press(Key::Escape);
         }),
-        ("the iPad's own is broken off", |shared, _| {
-            Tapper::new(shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_BROKEN_OFF)
-        }),
     ];
     for (what, comes) in between {
         let shared = new_install(pc);
@@ -1510,6 +1513,135 @@ fn what_comes_in_between_ends_the_tour(pc: &Pc) {
         }
         restarted();
     }
+    pc.afresh();
+}
+
+/// The iPad goes back to its side, and the tour goes on.
+fn escape_lets_go_before_it_skips_the_tour(pc: &Pc) {
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 5);
+    let from = home
+        .get_by_role_and_label(Role::Slider, SIDE)
+        .rect()
+        .center();
+    let left = egui::pos2(OPENS.x - from.x, from.y);
+    home.drag_at(from);
+    home.run_steps(1);
+    for at in [from - vec2(40.0, 0.0), left] {
+        home.hover_at(at);
+        home.run_steps(1);
+    }
+    home.key_press(Key::Escape);
+    home.run_steps(2);
+    home.drop_at(left);
+    home.run_steps(4);
+    assert_eq!(shared.desk.side(IPAD_ID), Side::Right);
+    assert!(shows(&home, TOUR_SIDE), "the drag ends, not the tour");
+    // Whoever types a name on this page leaves the field with it.
+    let field = egui::Id::new("a text field");
+    let ctx = home.ctx.clone();
+    egui::text_edit::TextEditState::default().store(&ctx, field);
+    ctx.memory_mut(|memory| memory.request_focus(field));
+    home.run_steps(1);
+    home.key_press(Key::Escape);
+    home.run_steps(2);
+    assert!(shows(&home, TOUR_SIDE), "the field is left, not the tour");
+    home.key_press(Key::Escape);
+    home.run_steps(2);
+    assert!(!shows(&home, TOUR_SIDE));
+    pc.afresh();
+}
+
+/// Never both, also when Help asks for this one.
+fn help_brings_the_tour_after_the_ipads(pc: &Pc) {
+    let after = "It comes after the tour on your iPad";
+    for end in [TOUR_DONE, TOUR_BROKEN_OFF] {
+        let shared = new_install(pc);
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        ipad.tap(SCREEN_TOUR, TOUR_ON);
+        seconds(&mut home, 2);
+        press(&mut home, "Help");
+        press(&mut home, "Show the short tour");
+        assert!(shows(&home, after));
+        seconds(&mut home, 8);
+        assert!(!shows(&home, after) && !shows(&home, TOUR_SIDE));
+        ipad.tap(SCREEN_TOUR, end);
+        seconds(&mut home, 1);
+        assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
+        // Said late or twice, it is about the one that is over.
+        ipad.tap(SCREEN_TOUR, end);
+        seconds(&mut home, 1);
+        assert!(shows(&home, TOUR_SIDE));
+    }
+    // The iPad has shown its own before, and shows it again.
+    pc.save(SettingsFile {
+        tour_due: false,
+        ..pc.saved()
+    });
+    let shared = shared();
+    live(&shared, wifi());
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    ipad.tap(SCREEN_TOUR, TOUR_ON);
+    seconds(&mut home, 1);
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    assert!(shows(&home, after) && !shows(&home, TOUR_SIDE));
+    pc.afresh();
+}
+
+/// Its last word can be lost with the connection. The same iPad is back in a
+/// new one at once, and no pass sees it gone.
+fn the_ipads_tour_ends_with_its_connection(pc: &Pc) {
+    for asked in [false, true] {
+        let shared = new_install(pc);
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        ipad.tap(SCREEN_TOUR, TOUR_ON);
+        seconds(&mut home, 2);
+        if asked {
+            press(&mut home, "Help");
+            press(&mut home, "Show the short tour");
+        }
+        let again = shared.session.lock().handle_control(
+            wifi(),
+            0,
+            hello(77, TOKEN),
+            &Fixture(&shared),
+            Instant::now(),
+        );
+        assert!(again.new_target.is_some());
+        picture(&shared, wifi());
+        seconds(&mut home, 8);
+        assert_eq!(shows(&home, START_QUESTION), !asked);
+        assert_eq!(shows(&home, TOUR_SIDE), asked);
+    }
+    pc.afresh();
+}
+
+/// The monitor it came from was switched off, and the iPad moved up.
+fn the_window_stays_when_its_place_is_gone(pc: &Pc) {
+    let shared = new_install(pc);
+    let ipad = |left| {
+        let mut screen = pc_screen(left, 1210, 834);
+        screen.ipad = true;
+        screen
+    };
+    let main = pc_screen(0, 1920, 1080);
+    let two = vec![main, pc_screen(1920, 1920, 1080), ipad(3840)];
+    shared.desk.seen(0, two, Some(IPAD_ID));
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 5);
+    press(&mut home, "Already correct");
+    stands_at(&mut home, 2500.0);
+    stands_at(&mut home, 4000.0);
+    shared.desk.seen(0, vec![main, ipad(1920)], Some(IPAD_ID));
+    stands_at(&mut home, 2100.0);
+    assert!(shows(&home, TOUR_THERE));
+    assert_eq!(sent_by_next(&mut home), None);
+    assert!(shows(&home, TOUR_HELP), "and the tour goes on there");
     pc.afresh();
 }
 

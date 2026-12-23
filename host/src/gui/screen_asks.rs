@@ -84,7 +84,7 @@ impl AnalyzerApp {
             if !matches!(wish.kind, SCREEN_FIT | SCREEN_TOUR) && self.asks.restarting() {
                 continue;
             }
-            self.carry_out(wish, info);
+            self.carry_out(wish, info, asker.session);
             applied.push(wish);
         }
         let second = self.screen_mode() == ScreenMode::Second;
@@ -102,7 +102,7 @@ impl AnalyzerApp {
     }
 
     /// What isn't possible now is left as it is: the state sent back says so.
-    fn carry_out(&mut self, wish: Wish, info: &ClientInfo) {
+    fn carry_out(&mut self, wish: Wish, info: &ClientInfo, session: u32) {
         let shared = self.control.shared.clone();
         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
         match (wish.kind, wish.value) {
@@ -155,7 +155,7 @@ impl AnalyzerApp {
                 }
             }
             (SCREEN_FIT, value) => self.set_fills(info.device_id, value == FIT_FILL),
-            (SCREEN_TOUR, value) => self.tour_on_ipad(value),
+            (SCREEN_TOUR, value) => self.tour_on_ipad(value, session),
             _ => {}
         }
     }
