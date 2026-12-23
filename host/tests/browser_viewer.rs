@@ -210,6 +210,8 @@ struct Browser {
     keyframes: u32,
     /// Loses one in this many video packets on the way in.
     lose_one_in: Option<u32>,
+    /// Loses the next RTP packet, whatever it is.
+    lose_next: bool,
     video_packets: u32,
     /// What arrived, by payload type, and which are the video's: first sent
     /// and sent again.
@@ -279,6 +281,9 @@ impl Browser {
     fn connect_with(page: SocketAddr, pass: &Value, config: RtcConfig) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024);
+        // Not a read timeout: on Windows a read that times out can lose the
+        // packet that arrives at that moment.
+        socket.set_nonblocking(true).unwrap();
         let (mut rtc, offer, pending, [session, input]) = offer(&socket, config);
         let (status, _, answer) = post_offer(page, &offer.to_sdp_string(), pass);
         assert_eq!(status, 200, "{answer}");
@@ -306,6 +311,7 @@ impl Browser {
             last_asked: now,
             keyframes: 0,
             lose_one_in: None,
+            lose_next: false,
             video_packets: 0,
             streams: HashMap::new(),
             video_types: None,
@@ -387,13 +393,12 @@ impl Browser {
 
     /// One turn: what the peer has to say, then one packet or a short wait.
     fn step(&mut self) {
-        let timeout = self.drain();
-        let wait = timeout
-            .saturating_duration_since(Instant::now())
-            .clamp(Duration::from_millis(1), Duration::from_millis(5));
-        self.socket.set_read_timeout(Some(wait)).unwrap();
+        self.drain();
         let mut bytes = [0; 2000];
         let received = self.socket.recv_from(&mut bytes);
+        if received.is_err() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let now = Instant::now();
         let input = match &received {
             Ok((len, source)) => {
@@ -467,7 +472,10 @@ impl Browser {
     /// packets, before it would ask again. scripts/browser_viewer_check.js
     /// loses those too.
     fn loses(&mut self, packet: &[u8]) -> bool {
-        let rtp = packet.len() > 1 && packet[0] >> 6 == 2;
+        let rtp = packet.len() > 1 && packet[0] >> 6 == 2 && !(192..224).contains(&packet[1]);
+        if rtp && std::mem::take(&mut self.lose_next) {
+            return true;
+        }
         let video = rtp
             && self
                 .video_types
@@ -479,16 +487,16 @@ impl Browser {
         self.video_packets.is_multiple_of(one_in)
     }
 
-    fn drain(&mut self) -> Instant {
+    fn drain(&mut self) {
         loop {
             // An error when the PC closes before the channels are up.
             let Ok(output) = self.rtc.poll_output() else {
                 self.closed = true;
                 self.rtc.disconnect();
-                return Instant::now();
+                return;
             };
             match output {
-                Output::Timeout(at) => return at,
+                Output::Timeout(_) => return,
                 Output::Transmit(datagram) => {
                     let _ = self
                         .socket
@@ -517,7 +525,12 @@ impl Browser {
                     .ext_vals
                     .play_delay_min
                     .zip(media.ext_vals.play_delay_max);
-                let keyframe = eternal_wire::h264::contains_nal_type(&media.data, 5);
+                // A whole one starts with its parameter sets. Without its
+                // first packet it still counts as contiguous when it is the
+                // first picture, and no decoder can start from it.
+                let keyframe = [7, 5]
+                    .iter()
+                    .all(|&kind| eternal_wire::h264::contains_nal_type(&media.data, kind));
                 self.keyframes += u32::from(keyframe);
                 if !media.contiguous && !keyframe {
                     self.broken = true;
@@ -1168,6 +1181,18 @@ fn quitting_tells_the_browser() {
     let took = quit.join().unwrap();
     assert!(took < Duration::from_secs(8), "{took:?}");
     assert!(TcpStream::connect(host.page).is_err(), "the port is closed");
+}
+
+/// Its first packet holds what the decoder needs to start, and a browser can't
+/// know that it is missing: the picture starts with the next keyframe.
+#[test]
+fn a_browser_that_misses_the_first_packet_gets_another_keyframe() {
+    let host = Host::start();
+    let mut browser = host.paired(json!({}));
+    browser.lose_next = true;
+    browser.ready();
+    browser.pictures(5);
+    assert!(!browser.lose_next);
 }
 
 /// Ten in a hundred packets lost: repairs keep the picture going, and the
