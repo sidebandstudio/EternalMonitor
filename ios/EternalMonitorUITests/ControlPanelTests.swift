@@ -117,7 +117,7 @@ final class ControlPanelTests: UITestCase {
 
     /// Where the panel fades out, a button is dark and can't be pressed.
     func testNothingIsPressedInTheDarkEdge() throws {
-        let app = launch("mirror")
+        let app = launch("mirror", ["EM_UI_PC_DRAWING": "1"])
         app.openControls()
         let panel = app.controlPanel, disconnect = app.buttons["display.disconnect"]
         let edge = panel.frame.maxY
