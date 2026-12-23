@@ -102,10 +102,22 @@ sustained clean reports step up, and the GUI slider caps the ladder.
 ### mDNS/DNS-SD, best effort, manual IP as the guaranteed path
 
 The host advertises `_eternaldisplay._udp` (TXT: `version`, `proto=2`,
-`platform`), re-upserting every 60 s. The v0.1.x refresh unregistered
+`platform`, `name`), re-upserting every 60 s. The v0.1.x refresh unregistered
 first, which created a periodic discovery hole. Exit sends goodbye packets.
 Multicast-filtering networks still exist, so manual IP and the QR code stay
 first-class.
+
+### A computer has two names
+
+The network name finds it: it is in the Bonjour service name and in the
+HELLO_ACK, and iPads keep pairings and saved addresses under it. The other
+name is the one its owner gave it, only for showing. It is the TXT entry
+`name`, and a COMPUTER message at the start of a session and with each
+heartbeat to a device with `FEATURE_COMPUTER`, for a cable and for a rename
+in between. So a rename breaks nothing, and older apps go on with the network
+name. Both sides cut the shown name to 40 characters and take out line
+breaks and direction marks. The device remembers it with the kind of
+computer, also from `platform`. One that says neither is shown as before.
 
 ## Virtual display
 
