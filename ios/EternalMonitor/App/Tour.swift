@@ -187,8 +187,9 @@ private struct TourBubble: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if open, tour.step != .handle {
-            button(tour.step == .side ? L("Already correct") : tour.isLast ? L("Done") : L("Next"), .tourNext, "tour.next")
+        // Where nothing follows, Skip does the same.
+        if open, tour.step == .side || !tour.isLast {
+            button(tour.step == .side ? L("Already correct") : L("Next"), .tourNext, "tour.next")
         }
         button(L("Skip"), .tourSkip, "tour.skip")
     }
