@@ -2,11 +2,11 @@
 //! semantics exactly — epoch precedence, duplicate/stale rejection, the
 //! seq-backward-jump restart heuristic, negotiated ordered repair windows, and bounded partial-frame storage.
 //!
-//! The host never reassembles in production; this exists so the fake receiver
-//! in the end-to-end tests (and any future host-side receiver) exercises the
-//! same rules the real client applies, and so those rules are unit-testable
-//! on every platform. If behavior here diverges from the Swift assembler,
-//! the Swift side is the specification.
+//! The host uses it for the pictures of a device's camera. It also lets the
+//! fake receiver in the end-to-end tests exercise the same rules the real
+//! client applies, and makes those rules unit-testable on every platform. If
+//! behavior here diverges from the Swift assembler, the Swift side is the
+//! specification.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Bound;
@@ -124,6 +124,7 @@ pub struct Reassembler {
     repair_enabled: bool,
     frame_period: Duration,
     rtt: Duration,
+    patience: Option<Duration>,
     ready: VecDeque<AssembledFrame>,
     nacks: VecDeque<Nack>,
     keyframe_needed: bool,
@@ -147,6 +148,7 @@ impl Default for Reassembler {
             repair_enabled: false,
             frame_period: Duration::from_micros(16_667),
             rtt: Duration::from_millis(10),
+            patience: None,
             ready: VecDeque::new(),
             nacks: VecDeque::new(),
             keyframe_needed: false,
@@ -184,6 +186,13 @@ impl Reassembler {
         self.repair_enabled = enabled;
         self.frame_period = frame_period;
         self.rtt = rtt.min(Duration::from_secs(1));
+    }
+
+    /// Lets a frame wait this long for its repair, or for the one before it,
+    /// and asks for the missing pieces again and again meanwhile. For pictures
+    /// that may come later than a screen's, such as a camera's.
+    pub fn wait_for_repair(&mut self, patience: Duration) {
+        self.patience = Some(patience);
     }
 
     /// Repair-mode callers drain deliveries and requests after each add/tick,
@@ -481,7 +490,7 @@ impl Reassembler {
                     let through = frame.header.frag_count - 1;
                     self.begin_gap(seq, through, now);
                 } else if !frame.header.is_keyframe
-                    && !frame.retried
+                    && (!frame.retried || self.patience.is_some())
                     && frame.retry_at.is_some_and(|retry| now >= retry)
                 {
                     self.retry(seq, now);
@@ -550,6 +559,9 @@ impl Reassembler {
     }
 
     fn repair_window(&self) -> Duration {
+        if let Some(patience) = self.patience {
+            return patience;
+        }
         let window_us =
             (2 * self.rtt.as_micros() + self.frame_period.as_micros() * 3 / 2).clamp(8_000, 25_000);
         Duration::from_micros(window_us as u64)
@@ -678,7 +690,8 @@ impl Reassembler {
     /// sequence number waits up to half a frame period for it (see
     /// `FrameAssembler.drainReady(at:)`).
     fn drain_ready(&mut self, now: Instant) {
-        let hold = Duration::from_micros(self.frame_period.as_micros() as u64 / 2);
+        let half_a_period = Duration::from_micros(self.frame_period.as_micros() as u64 / 2);
+        let hold = self.patience.unwrap_or(half_a_period);
         while let Some((&seq, frame)) = self.pending.first_key_value() {
             if !frame.complete() {
                 break;
