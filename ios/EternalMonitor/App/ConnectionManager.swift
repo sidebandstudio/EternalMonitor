@@ -1930,12 +1930,6 @@ final class ConnectionManager: ObservableObject {
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, heartbeat.streamConfig.fps))
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
-                if self.sessionTabletMode {
-                    // Wi-Fi can deliver an older mapping after a newer one.
-                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
-                    return
-                }
-                self.hostStreamConfig = heartbeat.streamConfig
                 if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
                     self.hostInfo?.hostCaps = caps
                     self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
@@ -1944,6 +1938,12 @@ final class ConnectionManager: ObservableObject {
                     // This device was forgotten on the PC.
                     if !self.sessionHasDeck { self.deck.stop() }
                 }
+                if self.sessionTabletMode {
+                    // Wi-Fi can deliver an older mapping after a newer one.
+                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
+                    return
+                }
+                self.hostStreamConfig = heartbeat.streamConfig
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }
