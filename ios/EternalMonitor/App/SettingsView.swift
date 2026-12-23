@@ -38,7 +38,7 @@ struct SettingsView: View {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
                     if connectionManager.pcHasSettings {
-                        SettingsMoved(pc: connectionManager.hostInfo?.hostName)
+                        SettingsMoved(pc: connectionManager.hostInfo?.hostName, isMac: connectionManager.sessionHostIsMac)
                         connecting
                         help
                         SettingsCard { rest }
@@ -96,7 +96,9 @@ struct SettingsView: View {
             // off here.
             if offersDrawingMode {
                 SettingsSwitch(title: L("Drawing mode"),
-                               detail: L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                               detail: connectionManager.sessionHostIsMac
+                                   ? L("While it's on, your fingers do nothing on the picture and the Mac's sound is off.")
+                                   : L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
                                isOn: .init { settings.drawingMode } set: {
                                    settings.drawingMode = $0
                                    connectionManager.applyDrawingMode()
@@ -296,6 +298,14 @@ struct SettingsView: View {
 /// Where the settings went that used to be here.
 private struct SettingsMoved: View {
     let pc: String?
+    /// It has nothing for drawing.
+    let isMac: Bool
+
+    private var words: String {
+        guard let pc else { return L("Touch, picture and drawing are on your PC while you're connected.") }
+        return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click Device settings.")
+            : L("Touch, picture and drawing are now on \(pc): open EternalMonitor there and click iPad settings.")
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -304,8 +314,7 @@ private struct SettingsMoved: View {
                 .font(.system(size: 20))
                 .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
-            Text(pc.map { L("Touch, picture and drawing are now on \($0): open EternalMonitor there and click iPad settings.") }
-                 ?? L("Touch, picture and drawing are on your PC while you're connected."))
+            Text(words)
                 .font(.app(16, relativeTo: .callout))
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)

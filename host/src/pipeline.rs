@@ -76,11 +76,11 @@ pub async fn run_pipeline_supervised(
         let capture_thread = std::thread::Builder::new()
             .name(format!("capture-g{generation}"))
             .spawn(move || {
-                let outcome =
-                    match capture::run_capture_stage(frame_producer, capture_shared, generation) {
-                        Ok(()) => StageOutcome::Completed,
-                        Err(e) => StageOutcome::Failed(e.to_string()),
-                    };
+                let outcome = capture_outcome(capture::run_capture_stage(
+                    frame_producer,
+                    capture_shared,
+                    generation,
+                ));
                 capture_reporter.stage_exited(Stage::Capture, outcome);
             });
         if let Err(e) = capture_thread {
@@ -153,9 +153,35 @@ fn transport_failure(error: &(dyn std::error::Error + 'static)) -> StageOutcome 
     StageOutcome::Failed(error.to_string())
 }
 
+/// Stop Sharing in macOS' own menu is the user's wish, no failure.
+fn capture_outcome(result: Result<(), Box<dyn std::error::Error + Send + Sync>>) -> StageOutcome {
+    match result {
+        Ok(()) => StageOutcome::Completed,
+        #[cfg(target_os = "macos")]
+        Err(e) if e.is::<capture::sck::StoppedByUser>() => StageOutcome::StoppedByUser,
+        Err(e) => StageOutcome::Failed(e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn stop_sharing_in_the_macos_menu_is_no_failure() {
+        use capture::sck::CaptureFailure;
+        let ends = |failure: CaptureFailure| capture_outcome(Err(failure.into_error(None)));
+        assert_eq!(
+            ends(CaptureFailure::StoppedByUser),
+            StageOutcome::StoppedByUser
+        );
+        assert_eq!(
+            ends(CaptureFailure::Failed("it broke".into())),
+            StageOutcome::Failed("it broke".into())
+        );
+        assert_eq!(capture_outcome(Ok(())), StageOutcome::Completed);
+    }
 
     #[test]
     fn only_the_current_generation_can_mark_the_pipeline_stopped() {

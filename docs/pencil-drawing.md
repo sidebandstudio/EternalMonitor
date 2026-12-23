@@ -36,6 +36,14 @@ or USB transport. The host skips capture, audio and encoding. It sends no
 independent pointer stream. The iPad enters the tablet surface without
 waiting for a first frame and keeps its media receiver closed.
 
+## On a Mac
+
+On a Mac the Pencil is a tablet pen: pointer events that carry pressure and
+tilt, with the pen entering and leaving range around them. Apps that read
+tablet pressure use it; the rest see a mouse. The rules below about Windows'
+pen device don't apply, and there is no graphics tablet mode. Control needs
+Accessibility, as [keyboard and pointer](keyboard-input.md#on-a-mac) does.
+
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
@@ -55,7 +63,9 @@ waiting for a first frame and keeps its media receiver closed.
 Drawing mode enables remote input, ignores fingers on the canvas, and mutes
 stream audio. Keyboard and trackpad controls remain available. The bar at the
 top edge opens the controls, and leaves while you draw.
-The mode applies at the next connection. Outside drawing mode, a Pencil stroke
+The mode applies at the next connection. Changed under **iPad settings**, or on
+the iPad while it is connected, it makes that connection by itself. **Connect by
+cable** stays as it is on the iPad. Outside drawing mode, a Pencil stroke
 also suppresses concurrent finger gestures until those fingers lift.
 
 Apple Pencil 1st generation, 2nd generation and Pro support pressure on their

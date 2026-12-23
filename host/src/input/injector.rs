@@ -125,6 +125,14 @@ enum Command {
     /// The app quits: release what the PC holds, whichever stream it is
     /// from, and take no more input.
     ReleaseAll,
+    /// A Mac was locked or unlocked, or its permission changed: look again,
+    /// also while no stream runs.
+    #[cfg(any(target_os = "macos", test))]
+    Recheck,
+    /// A Mac goes to sleep: release what it holds, whichever stream it is
+    /// from.
+    #[cfg(any(target_os = "macos", test))]
+    Sleep,
 }
 
 impl Command {
@@ -169,6 +177,8 @@ impl Command {
         match self {
             Command::Relay { event, .. } => event.phase != PHASE_MOVED,
             Command::Begin { .. } | Command::Reset | Command::End | Command::ReleaseAll => true,
+            #[cfg(any(target_os = "macos", test))]
+            Command::Recheck | Command::Sleep => true,
         }
     }
 
@@ -178,6 +188,8 @@ impl Command {
             Command::Reset | Command::End | Command::ReleaseAll => true,
             Command::Begin { .. } => false,
             Command::Relay { event, .. } => event.phase > PHASE_MOVED,
+            #[cfg(any(target_os = "macos", test))]
+            Command::Recheck | Command::Sleep => false,
         }
     }
 }
@@ -378,13 +390,69 @@ impl InputThread {
         (Self::with_sink(Limits::default(), move || recording), given)
     }
 
+    /// A thread that takes nothing and counts how often it looks again.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn counting_looks() -> (Self, Arc<AtomicU64>) {
+        struct Looks(Arc<AtomicU64>);
+        impl Sink for Looks {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+            fn reset(&mut self) {}
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn pen_available(&self) -> bool {
+                false
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                None
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+        let looks = Arc::new(AtomicU64::new(0));
+        let sink = Looks(Arc::clone(&looks));
+        (Self::with_fake(move || sink), looks)
+    }
+
     /// A thread driving a test's fake instead of Windows.
     #[cfg(test)]
     pub(crate) fn with_fake<S: Sink>(sink: impl FnOnce() -> S + Send + 'static) -> Self {
         Self::with_sink(Limits::default(), sink)
     }
 
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// The app's own thread on a Mac: it controls the Mac through
+    /// Accessibility, on the display `display` names. Only `main` makes one,
+    /// so nothing built on this library posts events by itself.
+    #[cfg(target_os = "macos")]
+    pub fn controlling_this_mac(display: super::mac::sink::InputDisplay) -> Self {
+        use super::mac::{cg, current_layout::CurrentLayout, sink::MacSink};
+        let layout = CurrentLayout::follow();
+        Self::with_sink(Limits::default(), move || {
+            MacSink::new(cg::CgPoster::new(layout), display, cg::live_bounds)
+        })
+    }
+
+    /// The Mac was locked or unlocked, or its permission changed: what is
+    /// held or still to be released is looked at now.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn recheck(&self) {
+        if let Some(shared) = self.shared.get() {
+            shared.push(0, Command::Recheck, Instant::now());
+        }
+    }
+
+    /// The Mac goes to sleep: releases what is held and waits for that, at
+    /// most `limit`. A Mac that woke with a key down would keep typing it.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn release_for_sleep(&self, limit: Duration) {
+        if let Some(shared) = self.shared.get() {
+            shared.push(0, Command::Sleep, Instant::now());
+            self.idle(limit);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-hooks", target_os = "macos"))]
     fn with_sink<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> Self {
         let thread = Self::default();
         let _ = thread.shared.set(spawn(limits, sink));
@@ -712,6 +780,10 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     current = None;
                     sink.reset();
                 }
+                #[cfg(any(target_os = "macos", test))]
+                Command::Recheck => sink.keep_alive(None),
+                #[cfg(any(target_os = "macos", test))]
+                Command::Sleep => sink.reset(),
                 // An ended generation's: its end released what it held.
                 Command::End | Command::Reset | Command::Relay { .. } => {}
             }

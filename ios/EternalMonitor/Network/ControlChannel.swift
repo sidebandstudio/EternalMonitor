@@ -16,7 +16,8 @@ final class ControlChannel {
         let reportIntervalMs: UInt16
         let livenessTimeoutMs: UInt16
         let streamConfig: StreamConfig
-        let hostCaps: UInt16
+        /// Followed through the session with `Heartbeat.hostCaps`.
+        var hostCaps: UInt16
         let authToken: Data
     }
 
@@ -234,6 +235,7 @@ final class ControlChannel {
         case .heartbeat(let heartbeat):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
             lastHeartbeatAtUs.withLock { $0 = Self.clientNowUs() }
+            if let caps = heartbeat.hostCaps { hostCaps = caps }
             onHeartbeat?(heartbeat)
         case .bye(let reason):
             guard header.sessionId == sessionId, sessionId != 0 else { return }

@@ -61,6 +61,66 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
     }
 
+    /// A Mac: what it can't do isn't there, and everything that is works.
+    func testAMac() {
+        let app = launch("mac")
+        app.openControls()
+        for hidden in ["display.mode.3", "display.sound", "display.turn", "display.text.1"] {
+            XCTAssertFalse(app.buttons[hidden].exists, hidden)
+        }
+        XCTAssertTrue(app.buttons["display.keyboard"].exists)
+        capture("mac-second", app: app)
+        app.buttons["display.position"].tap()
+        capture("mac-position", app: app)
+        app.buttons["display.side.1"].tap()
+        app.buttons["display.done"].tap()
+        wait(app.buttons["display.position"], "value == %@", "Left of Mac")
+        app.buttons["display.mode.2"].tap()
+        // None of the others shows while Mirror is on its way.
+        XCTAssertFalse(app.buttons["display.turn"].exists)
+        let fit = app.buttons["display.pictureFit"]
+        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        wait(app.buttons["display.mode.2"], "isSelected == true AND label == %@", "Mirror")
+        fit.tap()
+        wait(fit, "value == %@", "Fill the screen")
+        capture("mac-mirror", app: app)
+        // Back again: turning and text size don't come with it.
+        app.buttons["display.mode.1"].tap()
+        XCTAssertTrue(app.buttons["display.position"].waitForExistence(timeout: 5))
+        for hidden in ["display.turn", "display.text.1"] { XCTAssertFalse(app.buttons[hidden].exists, hidden) }
+    }
+
+    /// A Mac that has this device's settings names itself, and says what it has.
+    func testAMacThatHasTheSettings() {
+        let app = launch("mac", ["EM_UI_PC_DRAWING": "1"])
+        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 20))
+        app.openControls()
+        XCTAssertTrue(app.swipeUp(toReveal: app.switches["display.touch"]))
+        XCTAssertTrue(app.switches["display.touch"].label.contains("Touch controls your Mac"), app.switches["display.touch"].label)
+        let drawing = app.switches["display.drawingMode"]
+        XCTAssertTrue(app.swipeUp(toReveal: drawing))
+        XCTAssertTrue(app.staticTexts["While it's on, your fingers do nothing on the picture and the Mac's sound is off."].exists
+            || drawing.label.contains("Mac's sound"), app.debugDescription)
+        capture("mac-has-settings", app: app)
+        app.buttons["display.settings"].tap()
+        let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 10))
+        XCTAssertEqual(moved.label, "Touch and picture are now on Studio Mac: open EternalMonitor there and click Device settings.")
+        capture("mac-settings-moved", app: app)
+    }
+
+    /// A Mac that can't be controlled: no keyboard, and the rest stays.
+    func testAMacThatCannotBeControlled() {
+        let app = launch("mac-no-control", ["EM_UI_PC_REFUSES": "1"])
+        app.openControls()
+        XCTAssertFalse(app.buttons["display.keyboard"].exists)
+        XCTAssertTrue(app.buttons["display.position"].exists && app.buttons["display.stayAwake"].exists)
+        app.buttons["display.mode.2"].tap()
+        let sentence = app.descendants(matching: .any)["display.screenFailure"].firstMatch
+        XCTAssertTrue(sentence.waitForExistence(timeout: 5))
+        XCTAssertEqual(sentence.label, "Your Mac couldn't change to Mirror.")
+    }
+
     /// A screen reader hears that a choice is on its way from the choice.
     func testAChoiceOnItsWaySaysSo() {
         let app = launch("second", ["EM_UI_PC_SLOW": "4000"])

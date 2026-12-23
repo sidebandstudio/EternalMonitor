@@ -17,15 +17,17 @@ import SwiftUI
 /// `EM_UI_PC_DRAWING=1` one that turned Drawing mode on.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
+/// `mac|mac-mirror` show a Mac in that mode which answers the panel,
+/// `mac-locked` a locked one, and `mac-no-control` one without Accessibility.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode.hasPrefix("mac") }
     /// The PC does what the panel asks.
-    static var answers: Bool { ["second", "mirror", "draw"].contains(mode) }
+    static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
     static var panel: ControlPanel.Page? {
         switch ProcessInfo.processInfo.environment["EM_UI_PANEL"] {
         case "tiles": .tiles
@@ -78,6 +80,11 @@ enum UIPreview {
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
         case "draw": manager.previewScreen(.tablet)
+        case "mac", "mac-no-control": manager.previewScreen(.secondScreen, mac: true, control: mode == "mac")
+        case "mac-mirror": manager.previewScreen(.mirror, mac: true)
+        case "mac-locked":
+            manager.previewScreen(.secondScreen, mac: true)
+            manager.pcLocked = true
         case "display", "quality":
             manager.fps = 60
             manager.transportMode = "USB"

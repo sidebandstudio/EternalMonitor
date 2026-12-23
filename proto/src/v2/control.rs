@@ -59,10 +59,13 @@ pub const FEATURE_MEDIA_SIZE: u16 = 1 << 6;
 pub const FEATURE_POWER_BYE: u16 = 1 << 7;
 /// Understands an input-only graphics tablet session. This does not grant input.
 pub const FEATURE_TABLET: u16 = 1 << 8;
+/// The iPad follows [`Heartbeat::host_caps`] during the session (0.4 and
+/// later): it shows and hides its keyboard, touch and sound controls as they
+/// start and stop working. An older iPad only reads the HELLO_ACK's.
+pub const FEATURE_LIVE_HOST_CAPS: u16 = 1 << 9;
 /// The device can ask for the mode, the side, the rotation, the text size and
 /// Fill with a [`ScreenAsk`], and shows the [`ScreenState`] it gets back. It
-/// also answers a call over its cable with a [`CallWish`]. Bit 9 is taken by
-/// another change in review.
+/// also answers a call over its cable with a [`CallWish`].
 pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
 /// The device says how its own settings are with a [`DeviceState`], and
 /// changes them when the computer asks with a [`DeviceAsk`].
@@ -97,9 +100,12 @@ pub const HOSTCAP_KEYFRAME_PER_LOSS: u16 = 1 << 8;
 /// This session carries input and control only. Width and height describe
 /// the mapped monitor (zero when missing), not a video stream.
 pub const HOSTCAP_TABLET: u16 = 1 << 9;
+/// The host is a Mac: Command is Command, and keys are named as on a Mac.
+/// Touch, like the keyboard, works only while [`HOSTCAP_KEYBOARD`] is set.
+/// Older iPads ignore the bit.
+pub const HOSTCAP_MAC: u16 = 1 << 10;
 /// The host takes a [`ScreenAsk`] and sends a [`ScreenState`]. Set only for a
-/// device with [`FEATURE_SCREEN_CONTROLS`]. Bit 10 is taken by another change
-/// in review.
+/// device with [`FEATURE_SCREEN_CONTROLS`].
 pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
 /// The host shows the device's settings and can ask to change them. Set only
 /// for a device with [`FEATURE_DEVICE_SETTINGS`].
@@ -335,6 +341,9 @@ pub const NOTICE_RESTARTING: u8 = 5;
 /// instead. Sent for a few seconds after the session starts mirroring for
 /// it, over a picture that works.
 pub const NOTICE_SECOND_SCREEN_NEEDS_WINDOWS_11: u8 = 6;
+/// A Mac doesn't let EternalMonitor see its screen yet. The video shows a
+/// sentence saying what to do there; this is for a screen reader.
+pub const NOTICE_SCREEN_RECORDING_OFF: u8 = 7;
 
 /// Host → client, every heartbeat interval while a session is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,9 +353,13 @@ pub struct Heartbeat {
     /// What the iPad should say over the picture, for as long as it lasts.
     pub notice: u8,
     /// Video frames sent to this session so far, for an iPad that set
-    /// [`FEATURE_MEDIA_SIZE`]; `None` for others. Appended after `notice`,
-    /// which is then always written.
+    /// [`FEATURE_MEDIA_SIZE`] or [`FEATURE_LIVE_HOST_CAPS`]; `None` for
+    /// others. Appended after `notice`, which is then always written.
     pub frames_sent: Option<u32>,
+    /// What works right now, as [`HelloAck::host_caps`] says it at the start,
+    /// for an iPad that set [`FEATURE_LIVE_HOST_CAPS`]; `None` for others.
+    /// Appended after `frames_sent`, and written only with it.
+    pub host_caps: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -484,6 +497,12 @@ pub struct Pong {
     pub t2_us: u64,
     pub t3_us: u64,
 }
+
+/// In a key event's `modifiers`, beside the held Shift, Control, Option and
+/// Command (bits 0 to 3): the key comes from the on-screen keyboard and stands
+/// for the character it types on a US keyboard, not for its position. The iPad
+/// says it to a Mac only ([`HOSTCAP_MAC`]).
+pub const KEY_TYPED: u8 = 1 << 4;
 
 /// Touch/pencil/mouse/key event, client → host. See the input module for the
 /// coordinate contract (normalized across the displayed video content rect).
@@ -999,6 +1018,9 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             }
             if let Some(frames) = hb.frames_sent {
                 body.extend_from_slice(&frames.to_le_bytes());
+                if let Some(caps) = hb.host_caps {
+                    body.extend_from_slice(&caps.to_le_bytes());
+                }
             }
         }
         ControlMessage::Bye(reason) => body.push(*reason as u8),
@@ -1287,6 +1309,11 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             },
             frames_sent: if r.remaining() >= 4 {
                 Some(r.u32()?)
+            } else {
+                None
+            },
+            host_caps: if r.remaining() >= 2 {
+                Some(r.u16()?)
             } else {
                 None
             },
@@ -1786,12 +1813,14 @@ mod tests {
                 stream_config: sample_config(),
                 notice: NOTICE_NONE,
                 frames_sent: None,
+                host_caps: None,
             }),
             ControlMessage::Heartbeat(Heartbeat {
                 host_time_us: 987_654_321,
                 stream_config: sample_config(),
                 notice: NOTICE_NONE,
                 frames_sent: Some(0),
+                host_caps: None,
             }),
             ControlMessage::Bye(ByeReason::AppBackground),
             ControlMessage::Bye(ByeReason::HostSleeping),
@@ -2232,6 +2261,7 @@ mod tests {
                 stream_config: sample_config(),
                 notice,
                 frames_sent: None,
+                host_caps: None,
             })
         };
         // No notice: the bytes every earlier iPad already reads.
@@ -2287,6 +2317,7 @@ mod tests {
                 stream_config: sample_config(),
                 notice,
                 frames_sent,
+                host_caps: None,
             })
         };
         let plain = encode_control(7, 1, &heartbeat(NOTICE_NONE, None));
@@ -2303,6 +2334,34 @@ mod tests {
         assert_eq!(
             parse_control(&locked).unwrap().1,
             heartbeat(NOTICE_PC_LOCKED, Some(9))
+        );
+    }
+
+    /// Appended too: an iPad that didn't ask gets the same bytes as before.
+    #[test]
+    fn live_host_caps_follow_the_frame_count() {
+        let heartbeat = |frames_sent, host_caps| {
+            ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 1,
+                stream_config: sample_config(),
+                notice: NOTICE_NONE,
+                frames_sent,
+                host_caps,
+            })
+        };
+        let counted = encode_control(7, 1, &heartbeat(Some(9), None));
+        let live = encode_control(7, 1, &heartbeat(Some(9), Some(HOSTCAP_MAC | 1)));
+        assert_eq!(live.len(), counted.len() + 2);
+        assert_eq!(live[8..counted.len()], counted[8..]);
+        assert_eq!(&live[counted.len()..], &[1, 4]);
+        assert_eq!(
+            parse_control(&live).unwrap().1,
+            heartbeat(Some(9), Some(HOSTCAP_MAC | 1))
+        );
+        // Never without the count it follows.
+        assert_eq!(
+            encode_control(7, 1, &heartbeat(None, Some(1))),
+            encode_control(7, 1, &heartbeat(None, None))
         );
     }
 

@@ -25,9 +25,11 @@ struct StreamNumbers: View {
                 Text(transportName)
                     .font(.app(13, .medium, relativeTo: .footnote))
                     .foregroundStyle(Theme.text)
-                Image(systemName: audioPlaying ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(audioPlaying ? Theme.text : Theme.textFaint)
+                if connectionManager.sessionHasAudio {
+                    Image(systemName: audioPlaying ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(audioPlaying ? Theme.text : Theme.textFaint)
+                }
                 qualityBars
             }
             .padding(.horizontal, 14)

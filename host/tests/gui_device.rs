@@ -13,7 +13,7 @@ use eternal_host::arrangement::Screen;
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, VddStatus, CAPTURE_VIRTUAL_SENTINEL,
 };
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::picture::Picture;
 use eternal_host::screen_controls::Asker;
@@ -136,7 +136,7 @@ fn window(shared: &SharedControl, size: Vec2, scale: f32) -> Harness<'static, An
         .with_step_dt(1.0 / 4.0)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     harness
 }

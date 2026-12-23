@@ -8,7 +8,7 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::{kittest, kittest::Queryable, Harness, SnapshotResults};
 use eternal_host::capture::recovery::CaptureBlock;
 use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, VddStatus};
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
@@ -201,18 +201,29 @@ fn home(harness: &mut Harness<'_, AnalyzerApp>) {
     press(harness, "Back");
 }
 
+/// What a new install on a PC starts with. On a Mac, where this runs too,
+/// HEVC is on.
+fn a_pcs_settings() -> SettingsFile {
+    SettingsFile {
+        hevc_enabled: false,
+        ..Default::default()
+    }
+}
+
 /// Isolated settings, a cached update notice and one connected USB iPad.
 fn fixture() -> (std::path::PathBuf, SharedControl) {
     let dir = std::env::temp_dir().join(format!("eternal-gui-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
     // This integration test never touches the user's real settings.
     std::env::set_var("APPDATA", &dir);
+    // No name of its own: the pictures say "This PC".
+    std::env::set_var("COMPUTERNAME", "");
     // The popup's quiet period after an iPad leaves, shortened from 20 s.
     std::env::set_var("ETERNAL_UPDATE_POPUP_QUIET_MS", POPUP_QUIET_MS.to_string());
     start_popup_clock();
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -432,7 +443,7 @@ fn harness_with(
         .with_pixels_per_point(pixels_per_point)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     harness
 }
@@ -815,7 +826,7 @@ fn window(
         .with_theme(egui::Theme::Dark)
         .wgpu()
         .build_eframe(move |cc| {
-            let app = AnalyzerApp::new(cc, control);
+            let app = AnalyzerApp::for_platform(cc, control, Platform::Windows);
             Window {
                 app: match sign_in {
                     Some(show_requests) => app.started_at_sign_in(show_requests),
@@ -973,7 +984,7 @@ fn feedback_ask_due(due: bool) {
     SettingsFile {
         check_for_updates: false,
         feedback_sessions: if due { 3 } else { 0 },
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -1117,7 +1128,7 @@ fn minimised_work_goes_on(shared: &SharedControl, dir: &std::path::Path) {
     // The fixture's settings, for the tests after this one.
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -1705,7 +1716,7 @@ fn popup_waits_while_the_ipad_has_a_session(
         check_for_updates: true,
         feedback_ask_done: true,
         star_clicked: true,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -1848,7 +1859,7 @@ fn update_arrives_while_feedback_is_open(
         check_for_updates: true,
         feedback_ask_done: true,
         star_clicked: true,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2115,7 +2126,7 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     SettingsFile {
         check_for_updates: false,
         feedback_sessions: 3,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2164,7 +2175,7 @@ fn review_screens() {
     SettingsFile {
         check_for_updates: false,
         capture_display: Some(eternal_host::control::CAPTURE_VIRTUAL_SENTINEL.into()),
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2209,7 +2220,7 @@ fn review_screens() {
     *shared.vdd_status.lock() = VddStatus::Inactive;
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2253,7 +2264,7 @@ fn review_screens() {
     std::fs::write(&state, cached.to_string()).unwrap();
     SettingsFile {
         check_for_updates: true,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();

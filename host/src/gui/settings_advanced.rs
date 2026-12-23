@@ -14,8 +14,8 @@ use super::streaming::header_button;
 use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{
-    friendly_codec, AnalyzerApp, ClientSnapshot, Copied, Page, StatsSnapshot, StreamState,
-    CAPTURE_VIRTUAL_SENTINEL, ENCODER_CHOICES,
+    friendly_codec, AnalyzerApp, ClientSnapshot, Copied, Page, Platform, StatsSnapshot,
+    StreamState, CAPTURE_VIRTUAL_SENTINEL, ENCODER_CHOICES,
 };
 use crate::encoder::input::EncoderInput;
 use crate::gpu_preference::{Change, GpuFacts, Preference};
@@ -35,7 +35,10 @@ const LIMITS_MBPS: [f32; 11] = [
 ];
 
 impl AnalyzerApp {
+    /// The Mac host has no display driver, one encoder and one way to draw its
+    /// window, so it leaves those rows out.
     pub(super) fn advanced(&mut self, ui: &mut Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
+        let windows = self.platform == Platform::Windows;
         widgets::list_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -59,16 +62,22 @@ impl AnalyzerApp {
                 self.frame_rate_row(ui);
                 widgets::rule(ui);
                 self.limit_row(ui);
-                widgets::rule(ui);
-                self.second_screen_size_row(ui);
-                widgets::rule(ui);
-                self.orientation_row(ui);
-                widgets::rule(ui);
-                self.monitor_row(ui);
+                if windows {
+                    widgets::rule(ui);
+                    self.second_screen_size_row(ui);
+                    widgets::rule(ui);
+                    self.orientation_row(ui);
+                    widgets::rule(ui);
+                    self.monitor_row(ui);
+                }
                 section(ui, tr("Video"));
-                self.video_rows(ui, snap);
-                widgets::rule(ui);
-                self.graphics_card_row(ui);
+                self.video_format_row(ui);
+                if windows {
+                    widgets::rule(ui);
+                    self.encoder_rows(ui, snap);
+                    widgets::rule(ui);
+                    self.graphics_card_row(ui);
+                }
                 section(ui, tr("Network"));
                 self.packet_row(ui);
                 widgets::rule(ui);
@@ -78,8 +87,10 @@ impl AnalyzerApp {
                 section(ui, tr("Stream"));
                 self.stream_rows(ui, snap, client);
                 section(ui, tr("This app"));
-                self.window_drawing_row(ui);
-                widgets::rule(ui);
+                if windows {
+                    self.window_drawing_row(ui);
+                    widgets::rule(ui);
+                }
                 self.update_rows(ui);
                 widgets::rule(ui);
                 self.reset_row(ui);
@@ -154,7 +165,14 @@ impl AnalyzerApp {
         let picked = choice_row(
             ui,
             tr("Frame rate limit"),
-            &env_or(fixed, tr("Pictures per second. The iPad can ask for less.")),
+            &env_or(
+                self.platform,
+                fixed,
+                self.platform.says(
+                    tr("Pictures per second. The iPad can ask for less."),
+                    tr("Pictures per second. Your device can ask for less."),
+                ),
+            ),
             fixed.is_none(),
             current,
             &with_current([30, 60, 90, 120], current),
@@ -338,7 +356,9 @@ impl AnalyzerApp {
 
     // ── Video ───────────────────────────────────────────────────────────────
 
-    fn video_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+    fn video_format_row(&mut self, ui: &mut Ui) {
+        // The Mac's own encoder reaches its full rate only with HEVC.
+        let mac = self.platform == Platform::Mac;
         let fixed = self.overrides.hevc.env();
         let hevc = match fixed {
             Some(_) => self.overrides.hevc.value,
@@ -347,17 +367,21 @@ impl AnalyzerApp {
         let picked = choice_row(
             ui,
             tr("Video format"),
-            &env_or(fixed, tr("HEVC is sharper on iPads and graphics cards that can use it. Go back to Automatic if the picture stutters or stays away.")),
+            &env_or(self.platform, fixed, self.platform.says(
+                tr("HEVC is sharper on iPads and graphics cards that can use it. Go back to Automatic if the picture stutters or stays away."),
+                tr("HEVC is sharper. Choose H.264 if the picture stutters or stays away."),
+            )),
             fixed.is_none(),
             hevc,
-            &[false, true],
-            |hevc| if hevc { "HEVC".to_string() } else { automatic_or(true, "H.264".into()) },
+            if mac { &[true, false] } else { &[false, true] },
+            |hevc| automatic_or(hevc == mac, if hevc { "HEVC" } else { "H.264" }.into()),
         );
         if let Some(hevc) = picked {
             self.set_hevc(hevc);
         }
-        widgets::rule(ui);
+    }
 
+    fn encoder_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
         let fixed = self.overrides.encoder.env();
         let mut text =
             tr("Choose another only if the picture stays away or looks broken.").to_string();
@@ -368,7 +392,7 @@ impl AnalyzerApp {
             );
             text = join(&[&text, &now]);
         }
-        let text = env_or(fixed, &text);
+        let text = env_or(self.platform, fixed, &text);
         let title = tr("Video encoder");
         let mut picked = None;
         widgets::setting_row(ui, title, &text, CHOICE, |ui| {
@@ -422,6 +446,7 @@ impl AnalyzerApp {
             ui,
             tr("Encoder input"),
             &env_or(
+                self.platform,
                 fixed,
                 tr("Choose another only if the colors are wrong or the picture stays away."),
             ),
@@ -515,6 +540,7 @@ impl AnalyzerApp {
             ui,
             tr("Packet size"),
             &env_or(
+                self.platform,
                 fixed,
                 tr("Choose Smaller if the picture breaks up over a VPN or a phone's hotspot."),
             ),
@@ -552,7 +578,10 @@ impl AnalyzerApp {
         let picked = combo_row(
             ui,
             tr("Listen on"),
-            tr("The network iPads connect over. A cable always works."),
+            self.platform.says(
+                tr("The network iPads connect over. A cable always works."),
+                tr("The network your devices connect over. A cable always works."),
+            ),
             true,
             |choice| *choice == current,
             &choices,
@@ -573,6 +602,7 @@ impl AnalyzerApp {
 
     /// This PC's address and code, and the cable.
     fn connection_rows(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        let platform = self.platform;
         let online = snap.online();
         let copied = self.recently_copied(Copied::Address);
         let address = if online {
@@ -581,10 +611,20 @@ impl AnalyzerApp {
                     "If it doesn't connect and both are on the same network, use {address}.",
                     &[("address", &home.to_string())],
                 ),
-                None => tr("For typing into the iPad by hand.").to_string(),
+                None => platform
+                    .says(
+                        tr("For typing into the iPad by hand."),
+                        tr("For typing into your device by hand."),
+                    )
+                    .to_string(),
             }
         } else {
-            tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable.").to_string()
+            platform
+                .says(
+                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable."),
+                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPhone or iPad in with a cable."),
+                )
+                .to_string()
         };
         let mut copy = false;
         widgets::setting_row(ui, tr("Address"), &address, CHOICE, |ui| {
@@ -612,9 +652,19 @@ impl AnalyzerApp {
             )
         };
         let text = match (required, paused) {
-            (false, _) => tr("Not needed. Ask new iPads for a code is off.").to_string(),
+            (false, _) => platform
+                .says(
+                    tr("Not needed. Ask new iPads for a code is off."),
+                    tr("Not needed. Ask new devices for a code is off."),
+                )
+                .to_string(),
             (true, Some(left)) => code_pairing_paused_text(left, snap.usb_service_reachable),
-            (true, None) => tr("A new iPad on Wi-Fi types it once.").to_string(),
+            (true, None) => platform
+                .says(
+                    tr("A new iPad on Wi-Fi types it once."),
+                    tr("A new iPhone or iPad on Wi-Fi types it once."),
+                )
+                .to_string(),
         };
         let (mut rotate, mut resume) = (false, false);
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
@@ -635,6 +685,7 @@ impl AnalyzerApp {
         widgets::rule(ui);
 
         let usb = usb_summary(
+            platform,
             snap.usb_service_reachable,
             snap.usb_devices,
             &snap.usb_link_state,
@@ -643,7 +694,8 @@ impl AnalyzerApp {
         );
         let color = if usb.available { ACCENT } else { TEXT_MUTED };
         widgets::setting_row(ui, tr("USB connection"), &usb.text, 170.0, |ui| {
-            if usb.available {
+            // Apple Devices is a Windows app; a Mac shows only the badge.
+            if usb.available || platform == Platform::Mac {
                 widgets::badge(ui, tr(usb.badge), color);
             } else {
                 apple_devices_action(ui, snap.apple_devices_installed);
@@ -664,15 +716,21 @@ impl AnalyzerApp {
             })
             .sum();
         let mut command = None;
-        widgets::setting_row(ui, tr("Streaming"), streaming_text(state), width, |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for &button in buttons {
-                let (icon, label, tone) = header_button(button);
-                if widgets::button(ui, tone, Some(icon), label).clicked() {
-                    command = Some(button);
+        widgets::setting_row(
+            ui,
+            tr("Streaming"),
+            streaming_text(self.platform, state),
+            width,
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for &button in buttons {
+                    let (icon, label, tone) = header_button(button);
+                    if widgets::button(ui, tone, Some(icon), label).clicked() {
+                        command = Some(button);
+                    }
                 }
-            }
-        });
+            },
+        );
         if let Some(command) = command {
             self.run_header_command(command, snap.stream_start_attempt);
         }
@@ -684,14 +742,18 @@ impl AnalyzerApp {
             .audio_enabled
             .load(std::sync::atomic::Ordering::SeqCst);
         let mut audio = enabled;
-        let (text, color) = audio_summary(&snap.audio, enabled);
+        let (text, color) = audio_summary(self.platform, &snap.audio, enabled);
         let (text, note) = if color == WARNING {
             (String::new(), Some(text))
         } else {
             (text, None)
         };
-        widgets::setting_row(ui, tr("PC audio"), &text, 64.0, |ui| {
-            widgets::toggle(ui, &mut audio, "Stream PC audio");
+        let title = self.platform.says(tr("PC audio"), tr("Mac audio"));
+        let name = self
+            .platform
+            .says("Stream PC audio", tr("Stream Mac audio"));
+        widgets::setting_row(ui, title, &text, 64.0, |ui| {
+            widgets::toggle(ui, &mut audio, name);
         });
         if let Some(note) = note {
             widgets::row_note(ui, &note, WARNING);
@@ -710,6 +772,7 @@ impl AnalyzerApp {
             ui,
             tr("Window drawing"),
             &env_or(
+                self.platform,
                 fixed,
                 tr("Choose another only if this window stays blank or closes as it opens."),
             ),
@@ -801,6 +864,10 @@ impl AnalyzerApp {
         if !self.restart_pending {
             return;
         }
+        let body = self.platform.says(
+            tr("Your iPad reconnects by itself."),
+            tr("Your device reconnects by itself."),
+        );
         let mut restart = false;
         egui::Panel::bottom("restart")
             .show_separator_line(false)
@@ -817,7 +884,7 @@ impl AnalyzerApp {
                 widgets::setting_row(
                     ui,
                     tr("Restart the stream to use your changes"),
-                    tr("Your iPad reconnects by itself."),
+                    body,
                     widgets::button_width(ui, None, label),
                     |ui| {
                         restart = widgets::button(ui, Tone::Primary, None, label).clicked();
@@ -958,15 +1025,22 @@ enum SecondScreenSize {
     Windows,
 }
 
-fn streaming_text(state: StreamState) -> &'static str {
+fn streaming_text(platform: Platform, state: StreamState) -> &'static str {
     match state {
-        StreamState::Off | StreamState::ShuttingDown => {
-            tr("Off. Your iPad can't connect until you start it.")
-        }
+        StreamState::Off | StreamState::ShuttingDown => platform.says(
+            tr("Off. Your iPad can't connect until you start it."),
+            tr("Off. Your device can't connect until you start it."),
+        ),
         StreamState::Starting | StreamState::Recovering => tr("Starting"),
         StreamState::WaitingForPort => tr("Starts by itself once nothing is in the way."),
-        StreamState::Ready => tr("Ready for your iPad"),
-        StreamState::Streaming => tr("Your iPad is connected."),
+        StreamState::Ready => platform.says(
+            tr("Ready for your iPad"),
+            tr("Ready for your iPhone or iPad"),
+        ),
+        StreamState::Streaming => platform.says(
+            tr("Your iPad is connected."),
+            tr("Your device is connected."),
+        ),
         StreamState::Paused => tr("Paused"),
     }
 }
@@ -986,9 +1060,12 @@ pub(super) fn choice_label(label: &str) -> String {
 }
 
 /// A row's description, or which environment variable fixes its value.
-fn env_or(env: Option<&str>, description: &str) -> String {
+fn env_or(platform: Platform, env: Option<&str>, description: &str) -> String {
+    let computer = platform.says("PC", "Mac");
     match env {
-        Some(name) => format!("Set by {name} on this PC, which wins over this setting."),
+        Some(name) => {
+            format!("Set by {name} on this {computer}, which wins over this setting.")
+        }
         None => description.to_string(),
     }
 }
@@ -1041,12 +1118,20 @@ pub(super) struct UsbSummary {
 /// What the USB row says. The Apple Devices hint appears only when Apple's
 /// device service cannot be reached.
 pub(super) fn usb_summary(
+    platform: Platform,
     reachable: bool,
     devices: usize,
     link_state: &str,
     cabled: usize,
     installed: bool,
 ) -> UsbSummary {
+    if !reachable && platform == Platform::Mac {
+        return UsbSummary {
+            text: tr("A cable doesn't work right now. Wi-Fi still does.").into(),
+            badge: "Unavailable",
+            available: false,
+        };
+    }
     if !reachable {
         let text = match (cabled > 0, installed) {
             (true, true) => tr("Your iPad is plugged in. Open Apple Devices and leave it open to use the cable."),
@@ -1062,32 +1147,54 @@ pub(super) fn usb_summary(
     }
     let (text, badge) = match link_state {
         LINK_QUIET => (
-            tr("Your iPad is plugged in. Tap Use the cable on it.").to_string(),
+            platform.says(
+                tr("Your iPad is plugged in. Tap Use the cable on it."),
+                tr("Your device is plugged in. Tap Use the cable on it."),
+            ),
             "Ready",
         ),
         LINK_USED => (
-            tr("Your iPad is connected by cable.").to_string(),
+            platform.says(
+                tr("Your iPad is connected by cable."),
+                tr("Your device is connected by cable."),
+            ),
             "Connected",
         ),
         LINK_WAITS => (
-            tr("Your iPad is plugged in. Open EternalMonitor on it.").to_string(),
+            platform.says(
+                tr("Your iPad is plugged in. Open EternalMonitor on it."),
+                tr("Your device is plugged in. Open EternalMonitor on it."),
+            ),
             "Ready",
         ),
-        "Waiting for an iPad" => (tr("Plug in your iPad to use a cable.").to_string(), "Ready"),
-        "Checking Apple device service" => {
-            (tr("Looking for Apple Devices.").to_string(), "Checking")
-        }
+        "Waiting for an iPad" => (
+            platform.says(
+                tr("Plug in your iPad to use a cable."),
+                tr("Plug in your iPhone or iPad to use a cable."),
+            ),
+            "Ready",
+        ),
+        "Checking Apple device service" => (
+            platform.says(tr("Looking for Apple Devices."), tr("Looking for a cable.")),
+            "Checking",
+        ),
         other => {
             let plugged = match devices {
-                0 => "no iPad plugged in".to_string(),
+                0 => platform
+                    .says("no iPad plugged in", "no device plugged in")
+                    .to_string(),
                 1 => "1 device plugged in".to_string(),
                 n => format!("{n} devices plugged in"),
             };
-            (format!("{other} · {plugged}"), "Ready")
+            return UsbSummary {
+                text: format!("{other} · {plugged}"),
+                badge: "Ready",
+                available: true,
+            };
         }
     };
     UsbSummary {
-        text,
+        text: text.into(),
         badge,
         available: true,
     }
@@ -1096,20 +1203,30 @@ pub(super) fn usb_summary(
 /// What the audio row says, and its tint. An audio failure never claims the
 /// video stopped.
 pub(super) fn audio_summary(
+    platform: Platform,
     audio: &crate::audio::AudioStats,
     enabled: bool,
 ) -> (String, egui::Color32) {
     if audio.error.is_some() {
         return (
-            tr("The sound stopped working. Turn PC audio off and on to try again.").into(),
+            platform
+                .says(
+                    tr("The sound stopped working. Turn PC audio off and on to try again."),
+                    tr("The sound stopped working. Turn Mac audio off and on to try again."),
+                )
+                .into(),
             WARNING,
         );
     }
     if !enabled {
-        return (tr("Off. Sound plays on this PC.").to_string(), TEXT_MUTED);
+        let off = platform.says(
+            tr("Off. Sound plays on this PC."),
+            tr("Off. Sound plays on this Mac."),
+        );
+        return (off.to_string(), TEXT_MUTED);
     }
     if audio.status == "Streaming" {
-        let playing = tr("Playing on your iPad");
+        let playing = platform.says(tr("Playing on your iPad"), tr("Playing on your device"));
         let text = if audio.device.is_empty() {
             playing.to_owned()
         } else {
@@ -1125,7 +1242,11 @@ pub(super) fn audio_summary(
     }
     // The audio stage's idle status names the protocol, not the device.
     if audio.status == "Waiting for client" {
-        return (tr("Starts when your iPad connects.").into(), TEXT_MUTED);
+        let starts = platform.says(
+            tr("Starts when your iPad connects."),
+            tr("Starts when your device connects."),
+        );
+        return (starts.into(), TEXT_MUTED);
     }
     if audio.status == "Stopped" {
         return (tr("Stopped").into(), TEXT_MUTED);

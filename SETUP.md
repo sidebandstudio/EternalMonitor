@@ -196,14 +196,17 @@ You can also choose on the iPad, in the controls over the picture.
 Apple Pencil works as a pen in Windows drawing apps, with pressure and tilt.
 
 1. In the PC window, with the iPad connected, click **iPad settings** and turn on
-   **Drawing mode**. This also turns on **Connect by cable**.
-2. The iPad connects again by itself. A USB cable gives the smoothest strokes.
+   **Drawing mode**.
+2. The iPad connects again by itself and says that Drawing mode is on. A USB cable
+   gives the smoothest strokes.
 3. In your drawing app, pick the Windows pen setting. In Clip Studio Paint,
    choose **Preferences**, then **Tablet**, then **Tablet PC**, and set up pen
    pressure there.
 
-In Drawing mode, fingers on the canvas are ignored and PC audio is muted. Tap
-the bar at the top to open the controls. Apple
+In Drawing mode, fingers on the canvas are ignored and PC audio is muted. To turn
+it off, tap the bar at the top of the iPad's screen to open the controls and
+switch **Drawing mode** off, or do it on the PC. While it is on, the switch is in
+the iPad's **Settings** too, connected or not. Apple
 Pencil (USB-C) has no pressure sensor, so its strokes don't change width with
 pressure. If the iPad says **Apple Pencil can't draw on this PC**, the PC has
 an older EternalMonitor or a Windows 10 version before 1809. Update both.
@@ -243,15 +246,19 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
 
 Click **iPad settings** in the PC window. There you decide whether touch controls
 the PC, whether the iPad's screen stays on, how the picture looks and how you
-draw. You can also give the iPad a name.
+draw. You can also give the iPad a name. Clear the name to get back the one it had
+at first. On a Mac it is **Device settings**, without drawing and the ⌘ key.
 
-- Changes apply at once. If one didn't arrive, it goes back and the window says so.
+- Changes apply at once. If the iPad says that one didn't work, it goes back and the
+  window says so. If the iPad was gone before it could answer, the window shows what
+  it says when it is back.
 - The iPad keeps these settings, so they are the same on every PC you use it with.
-- When you turn touch on, the iPad says so and offers **Turn off**. The controls
-  over the picture have the same switch.
+- When you turn touch or Drawing mode on, the iPad says so and offers **Turn off**.
+  The controls over the picture have the same switches.
 - Only a paired PC, or one on the cable, can change anything, and only while the
   app is open on the iPad.
 - While the iPad isn't connected, the page shows how its settings were last time.
+  **Picture** belongs to the PC and can be changed then, too.
 
 The iPad's own **Settings** keep how it connects, the language, help and
 diagnostics. If one of the two apps is older and doesn't have this yet, everything
@@ -270,7 +277,7 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
   **Text size**, **Upright** and **Position**. In Mirror, **Fit** shows the whole
   picture or fills the iPad and trims the edges. Below them are **Settings** and
   **Disconnect**. With an older app on the PC, change the screen there.
-- **Picture:** in the PC window's **Settings**, **Automatic** picks the best for
+- **Picture:** in the PC window under **iPad settings**, **Automatic** picks the best for
   your Wi-Fi or cable. **Sharper** makes text crisper, best on a cable or strong
   Wi-Fi. **Smoother** makes video and games move more steadily, on an iPad whose
   screen can show it. With **Mirror**, your PC's monitor has to show more than
