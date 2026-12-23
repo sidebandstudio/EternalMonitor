@@ -654,6 +654,8 @@ fn an_offer_is_for_one_ipad_wherever_it_answers_from() {
         assert_ne!(second.secret, first.secret);
         // One that says the same number elsewhere has its own.
         assert_ne!(ask(wifi(7), 77).secret, first.secret);
+        // So has another iPad behind the same address.
+        assert_ne!(ask(wifi(5), 79).secret, first.secret);
         let pairs = |from, offer, slot| {
             let invitation = Invitation::from_offer(offer, &TOKEN);
             pc.pair(from, &invitation, slot).is_some()
@@ -695,6 +697,28 @@ fn offers_side_by_side_move_each_ipad_once() {
         .iter()
         .filter(|(n, offer)| pairs(&pc, wifi(*n), offer, *n));
     assert_eq!(moved.count(), 1);
+}
+
+/// A new offer takes the place of the oldest one.
+#[test]
+fn the_newer_offers_stay() {
+    let mut pc = Pc::new("newer-offers");
+    let mut offers = Vec::new();
+    for n in 1..=6u8 {
+        let offered = offer(&pc.hello(wifi(n), n.into(), TOKEN, 0));
+        offers.push((n, offered.expect("an offer")));
+        pc.now += if n < 4 {
+            Duration::from_millis(100)
+        } else {
+            OFFER_FIRST
+        };
+    }
+    offers.retain(|(n, offer)| {
+        let invitation = Invitation::from_offer(offer, &TOKEN);
+        pc.pair(wifi(*n), &invitation, *n).is_some()
+    });
+    let left: Vec<_> = offers.iter().map(|(n, _)| *n).collect();
+    assert_eq!(left, [3, 4, 5, 6]);
 }
 
 /// However many ask to move and never finish, an iPad that this PC knows
