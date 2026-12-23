@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
 use crate::gpu_preference::{Preference, SwitchRecord};
+use crate::transport::cable::way::Say;
 use crate::updates::OlderSide;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::{DeviceState, VddProblem};
@@ -66,8 +67,6 @@ pub enum Step {
     Network,
     Firewall,
     Plugged,
-    Store,
-    AppleDevices,
     OnCable,
     Driver,
     StartAgain,
@@ -177,8 +176,6 @@ pub struct Advice {
 pub enum Ask {
     /// Windows shows its permission window next.
     Permission,
-    /// The Microsoft Store opens next.
-    Store,
     /// The connection is weak: whether to try the rest all the same.
     Connection(Advice),
     /// The app restarts on the other graphics card.
@@ -426,13 +423,11 @@ pub struct Facts {
     pub mismatch: Option<OlderSide>,
     pub ipad: Option<Ipad>,
     pub mode: Mode,
-    /// Apple's service answers.
-    pub apple_service: bool,
-    pub apple_devices: bool,
-    /// iPads on a cable, whether or not the service sees them, and those the
-    /// service sees.
+    /// iPads on a cable, and those the PC reaches over it.
     pub cabled: usize,
     pub reachable: usize,
+    /// What the PC says about the cable.
+    pub cable: Say,
     /// How often the cables were looked at for these.
     pub cable_looks: u64,
     pub second: Second,
@@ -475,8 +470,8 @@ pub enum Act {
     RestartStream,
     /// The same, and the second screen if it failed.
     StartSecondScreen,
-    OpenStore,
-    OpenAppleDevices,
+    /// The cable once more. Its own window comes up when that doesn't work.
+    TryCable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

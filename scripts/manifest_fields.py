@@ -157,7 +157,10 @@ def check(windows, ipad):
         check_note(where, entry.get("note"))
         check_rollout(where, entry.get("rollout"))
     check_config("windows", windows.get("config"),
-                 {"attach_timeout_s": (30, 60), "second_screen_rules": None, "renderer_rules": None})
+                 {"attach_timeout_s": (30, 60), "second_screen_rules": None, "renderer_rules": None,
+                  "cable_uses_apple_devices": None})
+    if not isinstance((windows.get("config") or {}).get("cable_uses_apple_devices", False), bool):
+        raise ValueError("windows.config.cable_uses_apple_devices must be true or false")
     check_rules((windows.get("config") or {}).get("second_screen_rules"))
     check_renderer_rules((windows.get("config") or {}).get("renderer_rules"))
     check_config("ipad", ipad.get("config"), {"first_frame_timeout_s": (10, 20)})

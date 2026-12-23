@@ -225,6 +225,7 @@ impl AnalyzerApp {
             && self.connection_check.is_none()
             && self.feedback.is_none()
             && !self.update_popup_open
+            && !self.cable_window_open
     }
 
     /// The one question after the first picture waits for it.

@@ -17,6 +17,12 @@
 //! crashed, and still owns the mutex for a moment: the launch then waits up
 //! to [`EXIT_WAIT`] for the window, or for the mutex.
 //!
+//! Quitting can take much longer, as Windows removes the virtual display. A
+//! host that says so ([`note_closing`]) is waited for up to [`CLOSING_WAIT`],
+//! and the launch then starts. If the user started it, a small sign says why
+//! nothing opens yet. One launch shows it; any other the user starts
+//! meanwhile leaves the opening to that one.
+//!
 //! The mutex's default security admits the creator's logon, so a normal
 //! launch opens one a "Run as administrator" copy of the same user created.
 //! A copy elevated with another account's password, as a standard user's
@@ -32,6 +38,12 @@ const DENIED_RETRY: Duration = Duration::from_millis(250);
 /// often it looks for one meanwhile.
 const EXIT_WAIT: Duration = Duration::from_secs(3);
 const EXIT_STEP: Duration = Duration::from_millis(100);
+
+/// How long it waits for a host that is closing. The virtual display's
+/// Disable task may run 35 s, then its worker 5 s.
+const CLOSING_WAIT: Duration = Duration::from_secs(45);
+/// How long of that passes without a word.
+const SIGN_AFTER: Duration = Duration::from_secs(2);
 
 /// `Local\EternalMonitor-<hash>` for this executable and settings folder.
 pub fn mutex_name(exe: &Path, app_data: &Path) -> String {
@@ -60,28 +72,101 @@ pub struct Guard {
 /// `None` when another host from this installation is already running. With
 /// `show` its window has then been brought to the front.
 pub fn acquire(show: bool) -> Option<Guard> {
-    launch(claim_install, |answers| running_window(show, answers))
+    launch(
+        claim_install,
+        |answers| running_window(show, answers),
+        is_closing,
+        || closing_sign(show),
+    )
+}
+
+/// This host closes from here on: a launch waits for it to be gone. Windows
+/// takes the word back with the process.
+pub fn note_closing() {
+    #[cfg(windows)]
+    if let Some(name) = install_name("closing") {
+        use windows::Win32::System::Threading::CreateEventW;
+        let _ = unsafe { CreateEventW(None, true, false, &name) };
+    }
+}
+
+#[cfg(windows)]
+fn is_closing() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+    use windows::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
+    let Some(name) = install_name("closing") else {
+        return false;
+    };
+    match unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) } {
+        Ok(event) => {
+            let _ = unsafe { CloseHandle(event) };
+            true
+        }
+        // A host elevated as another user made it.
+        Err(error) => error.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+#[cfg(not(windows))]
+fn is_closing() -> bool {
+    false
+}
+
+/// The sign that says the old host is still closing, for a launch the user
+/// started. `None` when another launch shows it.
+#[cfg(windows)]
+fn closing_sign(show: bool) -> Option<impl Sized> {
+    if !show || !crate::startup::dialogs_wanted() {
+        return Some(None);
+    }
+    let only = claim_named(
+        &install_name("closing-sign")?.to_string_lossy(),
+        Duration::ZERO,
+    )?;
+    Some(Some((crate::gui::ClosingSign::show(), only)))
+}
+
+#[cfg(not(windows))]
+fn closing_sign(_show: bool) -> Option<()> {
+    Some(())
 }
 
 /// An ordinary launch: `claim` waits so long for the mutex, and `window`
 /// says whether the running host has a window. A crashed one's window can
 /// stay while Windows reports the crash, but doesn't answer: only the last
-/// look takes one that doesn't.
-fn launch<G>(
+/// look takes one that doesn't. While the host is `closing`, the launch
+/// waits for the mutex alone and holds what `sign` gives; it ends when
+/// another launch has the sign.
+fn launch<G, S>(
     mut claim: impl FnMut(Duration) -> Option<G>,
     mut window: impl FnMut(bool) -> bool,
+    mut closing: impl FnMut() -> bool,
+    mut sign: impl FnMut() -> Option<S>,
 ) -> Option<G> {
-    let mut left = EXIT_WAIT;
+    let (mut without_window, mut while_closing) = (EXIT_WAIT, CLOSING_WAIT);
+    let mut shown = None;
     let mut step = Duration::ZERO;
     loop {
         if let Some(guard) = claim(step) {
             return Some(guard);
         }
-        if window(!left.is_zero()) || left.is_zero() {
-            return None;
-        }
-        step = EXIT_STEP.min(left);
-        left -= step;
+        let left = if closing() {
+            if while_closing.is_zero() {
+                return None;
+            }
+            if shown.is_none() && CLOSING_WAIT - while_closing >= SIGN_AFTER {
+                shown = Some(sign()?);
+            }
+            &mut while_closing
+        } else {
+            shown = None;
+            if window(!without_window.is_zero()) || without_window.is_zero() {
+                return None;
+            }
+            &mut without_window
+        };
+        step = EXIT_STEP.min(*left);
+        *left -= step;
     }
 }
 
@@ -102,18 +187,21 @@ fn claim_install(wait: Duration) -> Option<Guard> {
     claim_named(&mutex_name(&canonical(&exe), &canonical(&app_data)), wait)
 }
 
-/// The event a later launch sets to ask this installation's running host to
-/// show its window: the mutex's name with `-show`.
-pub fn show_event_name(mutex_name: &str) -> String {
-    format!("{mutex_name}-show")
+/// What this installation keeps beside its mutex: `show`, the event a later
+/// launch sets to ask the running host for its window; `closing`, the event
+/// there while that host closes; `closing-sign`, held by the launch that
+/// says so.
+#[cfg(any(windows, test))]
+fn beside(mutex_name: &str, what: &str) -> String {
+    format!("{mutex_name}-{what}")
 }
 
 #[cfg(windows)]
-fn install_show_event() -> Option<windows::core::HSTRING> {
+fn install_name(what: &str) -> Option<windows::core::HSTRING> {
     let exe = std::env::current_exe().ok()?;
     let app_data = crate::settings::app_data_dir()?;
     let mutex = mutex_name(&canonical(&exe), &canonical(&app_data));
-    Some(show_event_name(&mutex).as_str().into())
+    Some(beside(&mutex, what).into())
 }
 
 /// Show requests from later launches ([`acquire`]), for a host that
@@ -132,7 +220,7 @@ pub fn show_requests() -> Box<dyn FnMut() -> bool> {
         }
     }
     // Auto-reset: each wait that sees it set clears it.
-    let event = install_show_event()
+    let event = install_name("show")
         .and_then(|name| unsafe { CreateEventW(None, false, false, &name) }.ok())
         .map(Event);
     Box::new(move || {
@@ -422,7 +510,7 @@ fn running_window(show: bool, answers: bool) -> bool {
 
     // A host Windows started at sign-in listens for this, so it keeps its
     // window up instead of sending it to the taskbar.
-    if let Some(name) = install_show_event().filter(|_| show) {
+    if let Some(name) = install_name("show").filter(|_| show) {
         use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
         if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) } {
             unsafe {
@@ -491,10 +579,10 @@ mod tests {
             data,
         );
         let other = mutex_name(Path::new(r"D:\other\EternalMonitor-host.exe"), data);
-        let event = show_event_name(&installed);
+        let event = beside(&installed, "show");
         assert_eq!(event, format!("{installed}-show"));
         assert_ne!(event, installed);
-        assert_ne!(event, show_event_name(&other));
+        assert_ne!(event, beside(&other, "show"));
     }
 
     /// Aliases of one install and settings folder reach one key.
@@ -650,8 +738,45 @@ mod tests {
                 since(released).then_some(())
             },
             |must_answer| since(window) && (!must_answer || since(answers)),
+            || false,
+            || -> Option<()> { panic!("a sign for a host that isn't closing") },
         );
         (guard.is_some(), now.get())
+    }
+
+    /// What a launch does while a host closes until `closed`; another launch
+    /// takes its place with `next`, which has a window 1 s later. Whether it
+    /// becomes the host, how long it waited, and when its sign came and went.
+    fn launched_while_closing(
+        closed: Duration,
+        next: bool,
+        free: bool,
+    ) -> (bool, Duration, Vec<Duration>) {
+        struct Sign<'a>(&'a dyn Fn());
+        impl Drop for Sign<'_> {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+        let now = std::cell::Cell::new(Duration::ZERO);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let note = || seen.borrow_mut().push(now.get());
+        let guard = launch(
+            |wait| {
+                now.set(now.get() + wait);
+                (now.get() >= closed && !next).then_some(())
+            },
+            |_| now.get() >= closed + Duration::from_secs(1),
+            || now.get() < closed,
+            || {
+                free.then(|| {
+                    note();
+                    Sign(&note)
+                })
+            },
+        );
+        let waited = now.get();
+        (guard.is_some(), waited, seen.take())
     }
 
     /// The second start of a running EternalMonitor shows its window at once.
@@ -686,6 +811,42 @@ mod tests {
         );
         assert_eq!(launched(None, None, None), (false, EXIT_WAIT));
         assert_eq!(launched(None, soon, None), (false, EXIT_WAIT));
+    }
+
+    /// A host that is closing holds the mutex for as long as Windows takes
+    /// with the virtual display. The launch starts once it is gone.
+    #[test]
+    fn a_launch_waits_for_a_host_that_is_closing() {
+        for (closed, sign) in [(1.5, false), (14.0, true), (40.0, true)] {
+            let closed = Duration::from_secs_f64(closed);
+            let shown = if sign {
+                vec![SIGN_AFTER, closed]
+            } else {
+                vec![]
+            };
+            let seen = launched_while_closing(closed, false, true);
+            assert_eq!(seen, (true, closed, shown));
+        }
+        let never = launched_while_closing(Duration::MAX, false, true);
+        assert_eq!(never, (false, CLOSING_WAIT, vec![SIGN_AFTER, CLOSING_WAIT]));
+    }
+
+    /// Clicked again and again: one launch has the sign, and the others end.
+    #[test]
+    fn a_launch_leaves_the_opening_to_the_one_with_the_sign() {
+        let closed = Duration::from_secs(14);
+        let seen = launched_while_closing(closed, false, false);
+        assert_eq!(seen, (false, SIGN_AFTER, vec![]));
+    }
+
+    /// One that Windows started at sign-in can be first. Its window is shown
+    /// then, however long the old host took.
+    #[test]
+    fn a_launch_shows_the_window_of_the_one_that_was_faster() {
+        let closed = Duration::from_secs(14);
+        let seen = launched_while_closing(closed, true, true);
+        let shown = closed + Duration::from_secs(1);
+        assert_eq!(seen, (false, shown, vec![SIGN_AFTER, closed]));
     }
 
     /// #117's outcomes for a mutex this launch may open.
