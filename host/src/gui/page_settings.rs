@@ -230,6 +230,10 @@ impl AnalyzerApp {
         if clicked {
             self.open_feedback();
         }
+        // A switch that is on would say that something is sent.
+        if platform == Platform::Mac && !crate::telemetry::available() {
+            return;
+        }
         widgets::rule(ui);
         let shared = crate::telemetry::enabled();
         let mut share = shared;
