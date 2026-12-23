@@ -49,6 +49,7 @@ pub mod relaunch;
 pub mod remote_config;
 pub mod screen_controls;
 pub mod settings;
+pub mod sharp_text;
 pub mod single_instance;
 pub mod stall;
 pub mod startup;

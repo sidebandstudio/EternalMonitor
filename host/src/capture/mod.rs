@@ -20,6 +20,7 @@ use crate::control::{CaptureTarget, VddStatus};
 use crate::supervisor::Publisher;
 #[cfg(windows)]
 use crate::vdd_device::DeviceState;
+use crate::vdd_settings::TextSize;
 
 #[cfg(windows)]
 pub mod dxgi;
@@ -795,8 +796,7 @@ fn write_modes(
             turned_modes(shared, crate::vdd_settings::default_modes()),
         )
     });
-    let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
-    let settled = crate::vdd_settings::requested_mode(&modes, choice);
+    let settled = wanted_among(shared, device, &modes).map(|wanted| wanted.mode);
     let modes = crate::vdd_settings::both_ways(modes);
     let written =
         crate::vdd_settings::write_with_pin_logged(path, record, owned, &modes, gpu, driver_log)?;
@@ -864,20 +864,73 @@ fn turned_modes(
     crate::vdd_settings::turned(modes, *shared.vdd_orientation.lock())
 }
 
+/// The scale the second screen should have in Windows, with its mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scale {
+    /// Whatever Windows has.
+    Leave,
+    /// A text size at the iPad's own pixels.
+    Text(TextSize),
+    /// In percent, as chosen in Windows' display settings.
+    Percent(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    pub mode: crate::vdd_settings::VddMode,
+    pub scale: Scale,
+}
+
 /// The mode the second screen should have now: the connected iPad's latest
 /// choice, or the size it starts at, among the modes written for the driver,
 /// or the first of them, the way up picked. None when this host left the
 /// modes to the driver.
 pub(crate) fn wanted_vdd(shared: &SharedControl) -> Option<crate::vdd_settings::VddMode> {
+    wanted_with_scale(shared).map(|wanted| wanted.mode)
+}
+
+/// [`wanted_vdd`] and Windows' scale there.
+pub(crate) fn wanted_with_scale(shared: &SharedControl) -> Option<Wanted> {
     // The connected iPad's modes; the written ones when none is connected.
-    let prepared = shared.vdd_prepared.lock().as_ref().map(|p| p.modes.clone());
-    let connected = connected_vdd_modes(shared);
-    let chosen = connected.as_ref().and_then(|(device, modes)| {
-        let memory = shared.vdd_resolutions.lock();
-        memory.size_for(*device, modes)
-    });
-    let modes = prepared.map(|written| connected.map_or(written, |(_, modes)| modes));
-    modes.and_then(|modes| crate::vdd_settings::requested_mode(&modes, chosen))
+    let prepared = shared
+        .vdd_prepared
+        .lock()
+        .as_ref()
+        .map(|p| p.modes.clone())?;
+    match connected_vdd_modes(shared) {
+        Some((device, modes)) => wanted_among(shared, device, &modes),
+        None => wanted_among(shared, 0, &prepared),
+    }
+}
+
+/// What the iPad `device` gets among its `modes`. A text size is the iPad's
+/// own pixels with a scale in Windows, where this PC can do that
+/// (`crate::sharp_text`), otherwise a smaller size the iPad enlarges.
+pub(crate) fn wanted_among(
+    shared: &SharedControl,
+    device: u64,
+    modes: &[crate::vdd_settings::VddMode],
+) -> Option<Wanted> {
+    use crate::vdd_settings::{requested_mode, sizes, text_sizes, Pick};
+    let with = |chosen, scale| requested_mode(modes, chosen).map(|mode| Wanted { mode, scale });
+    if !shared.sharp_text.is_on() {
+        let chosen = shared.vdd_resolutions.lock().size_for(device, modes);
+        return with(chosen, Scale::Leave);
+    }
+    let own = sizes(modes).first().copied()?;
+    let pick = shared.vdd_resolutions.lock().pick(device, modes);
+    match pick {
+        None => with(None, Scale::Leave),
+        Some(Pick::Exact(size)) => with(Some(size), Scale::Leave),
+        Some(Pick::Scale(percent)) => with(None, Scale::Percent(percent)),
+        Some(Pick::Text(text)) if crate::sharp_text::fits(shared, own) => {
+            with(None, Scale::Text(text))
+        }
+        Some(Pick::Text(text)) => {
+            let smaller = text_sizes(&sizes(modes)).map(|sizes| sizes[text as usize]);
+            with(smaller, Scale::Leave)
+        }
+    }
 }
 
 /// Whether the second screen stands upright: as it is while it is on, else
@@ -908,6 +961,12 @@ pub struct ResolutionMenu {
     /// (set in Windows' display settings, or a choice the driver refused):
     /// listed last, shown, not offered.
     pub odd: Option<(u32, u32)>,
+    /// The text size it looks like now, if one of the three.
+    pub text: Option<TextSize>,
+    /// The text size saved for the iPad, if one of the three.
+    pub saved_text: Option<TextSize>,
+    /// Windows' scale of the second screen in percent, where the app sets it.
+    pub scale: Option<u32>,
 }
 
 /// What a click on an entry of [`ResolutionMenu`] does.
@@ -935,6 +994,13 @@ impl ResolutionMenu {
         let offered = self.sizes.len() - usize::from(self.odd.is_some());
         crate::vdd_settings::text_sizes(&self.sizes[..offered])
     }
+
+    /// How much larger everything on it is than at the iPad's own pixels.
+    pub fn zoom(&self) -> f32 {
+        let own = self.sizes.first().map_or(1, |size| size.0);
+        let scale = self.scale.unwrap_or(100) as f32 / 100.0;
+        own as f32 / self.current.0.max(1) as f32 * scale
+    }
 }
 
 /// [`ResolutionMenu`] while an iPad is connected. It shows the size the
@@ -944,17 +1010,36 @@ impl ResolutionMenu {
 pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
     let (device, modes) = connected_vdd_modes(shared)?;
     let mut sizes = crate::vdd_settings::sizes(&modes);
-    let chosen = shared.vdd_resolutions.lock().size_for(device, &modes);
-    let requested = crate::vdd_settings::requested_mode(&modes, chosen)?;
-    let saved = (requested.width, requested.height);
-    let current = live_size(shared).unwrap_or(saved);
+    let texts = crate::vdd_settings::text_sizes(&sizes);
+    let wanted = wanted_among(shared, device, &modes)?;
+    let saved = (wanted.mode.width, wanted.mode.height);
+    let live = live_size(shared);
+    let current = live.unwrap_or(saved);
     let odd = (!sizes.contains(&current)).then_some(current);
+    let by_size = |size| {
+        let at = texts?.iter().position(|text| *text == size)?;
+        Some(TextSize::ALL[at])
+    };
+    let saved_text = match wanted.scale {
+        Scale::Leave => by_size(saved),
+        Scale::Text(text) => texts.map(|_| text),
+        Scale::Percent(_) => None,
+    };
+    let scaled = live.and_then(|size| shared.vdd_live.lock().scale.filter(|s| s.size == size));
+    let text = match scaled {
+        Some(scaled) if sizes.first() == Some(&current) => scaled.text(),
+        _ if live.is_none() => saved_text,
+        _ => by_size(current),
+    };
     sizes.extend(odd);
     Some(ResolutionMenu {
         sizes,
         current,
         saved,
         odd,
+        text,
+        saved_text,
+        scale: scaled.map(|scaled| scaled.now),
     })
 }
 
@@ -976,6 +1061,32 @@ pub fn click_vdd_resolution(shared: &SharedControl, clicked: (u32, u32)) {
         Click::Nothing => {}
         Click::Choose(size) => choose_vdd_resolution(shared, size),
     }
+}
+
+/// A text size picked for the connected iPad: in the window, on the iPad or
+/// by an agent.
+pub fn pick_text_size(shared: &SharedControl, text: TextSize) {
+    if !shared.sharp_text.is_on() {
+        let sizes = vdd_resolution_menu(shared).and_then(|menu| menu.text_sizes());
+        if let Some(sizes) = sizes {
+            click_vdd_resolution(shared, sizes[text as usize]);
+        }
+        return;
+    }
+    let Some((device, modes)) = connected_vdd_modes(shared) else {
+        return;
+    };
+    {
+        let mut memory = shared.vdd_resolutions.lock();
+        if memory.choose_text(device, &modes, text) {
+            memory.save();
+            info!(?text, "Second screen text size for this iPad");
+        }
+    }
+    if let Some(own) = modes.first() {
+        shared.sharp_text.picked((own.width, own.height));
+    }
+    second_screen::settle_again(shared);
 }
 
 /// What a start does with a second screen still on from before.
@@ -1030,7 +1141,10 @@ pub(crate) fn reuse_vdd(shared: &SharedControl) -> Reuse {
     if needed.map(size).any(|size| !loaded.contains(&size)) {
         return Reuse::Restart;
     }
-    if device == prepared.device && wanted.as_ref().map(size) == prepared.settled.as_ref().map(size)
+    let same_scale = second_screen::scale::stands(shared);
+    if device == prepared.device
+        && wanted.as_ref().map(size) == prepared.settled.as_ref().map(size)
+        && same_scale
     {
         Reuse::Keep
     } else {
@@ -1047,7 +1161,12 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
     };
     {
         let mut memory = shared.vdd_resolutions.lock();
-        if memory.choose(device, &modes, size) {
+        let changed = if shared.sharp_text.is_on() {
+            memory.choose_exact(device, &modes, size)
+        } else {
+            memory.choose(device, &modes, size)
+        };
+        if changed {
             memory.save();
             info!(
                 size = %format!("{}x{}", size.0, size.1),
@@ -1068,6 +1187,10 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
 pub struct VddLive {
     /// The second screen's size as last seen.
     pub size: Option<(u32, u32)>,
+    /// Windows' scale of it as last seen.
+    pub(crate) scale: Option<second_screen::scale::Live>,
+    /// How the app set that scale.
+    pub(crate) held: second_screen::scale::Held,
     /// The mode Windows doesn't run at its refresh rate. It isn't asked for
     /// that rate again until the app starts anew.
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -2398,10 +2521,10 @@ pub(crate) mod tests {
     /// What `prepare_vdd_settings` writes for the connected iPad.
     pub(super) fn prepare_for_connected(shared: &SharedControl) {
         let (device, modes) = super::connected_vdd_modes(shared).expect("an iPad");
-        let choice = shared.vdd_resolutions.lock().size_for(device, &modes);
+        let wanted = super::wanted_among(shared, device, &modes);
         *shared.vdd_prepared.lock() = Some(super::PreparedModes {
             device,
-            settled: crate::vdd_settings::requested_mode(&modes, choice),
+            settled: wanted.map(|wanted| wanted.mode),
             modes: crate::vdd_settings::both_ways(modes),
         });
     }

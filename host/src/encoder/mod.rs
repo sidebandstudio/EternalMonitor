@@ -964,6 +964,7 @@ fn run_encode_loop(
 
                     let live = publisher.publish(|stats| {
                         stats.record_encode(encode_us, nal_data.len(), current_bitrate);
+                        shared.sharp_text.encoded();
                         crate::capture::heartbeat(&shared.hb_encode_frame_ms);
                     });
                     if live.is_none() {
@@ -3061,6 +3062,9 @@ pub(crate) fn note_encoder_opened(
         }
         *wake_adapter = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
         shared.active_codec.store(codec, Ordering::SeqCst);
+        shared
+            .sharp_text
+            .encoder_opened(encoder_name, software_fallback, Instant::now());
         stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));
         true

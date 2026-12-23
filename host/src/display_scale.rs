@@ -1,9 +1,10 @@
-//! Prototype, not wired in: Windows' scale of one display ("Scale" in its
-//! display settings), read and set the way that page does it. Microsoft
-//! documents neither: `DisplayConfigGetDeviceInfo` with type -3 and
-//! `DisplayConfigSetDeviceInfo` with type -4. Anything unexpected in an
-//! answer reads as "can't", and the caller changes the display's mode
-//! instead, as before.
+//! Windows' scale of one display ("Scale" in its display settings), read and
+//! set the way that page does it: for the second screen's text sizes at the
+//! iPad's own pixels. Microsoft documents neither:
+//! `DisplayConfigGetDeviceInfo` with type -3 and `DisplayConfigSetDeviceInfo`
+//! with type -4. Anything unexpected in an answer reads as "can't", and the
+//! second screen gets smaller sizes instead, as in earlier versions. Only the
+//! virtual display's scale is ever set.
 
 /// The scales Windows' display settings list, in percent. The two calls count
 /// in steps along it from the one Windows recommends for the display.
@@ -41,28 +42,41 @@ impl Scales {
         Some(at(percent)? as i32 - at(self.recommended)? as i32)
     }
 
+    /// The step Windows is at.
+    pub fn step_now(&self) -> Option<i32> {
+        self.step(self.now)
+    }
+
+    /// The largest scale offered up to `limit`.
+    pub fn most(&self, limit: u32) -> Option<u32> {
+        let up_to = |percent: &u32| *percent <= limit;
+        self.offered.iter().rev().copied().find(up_to)
+    }
+
     /// More room, Normal and Bigger text on a display with the iPad's own
-    /// pixels: 100, 150 and 200 %. Where Windows offers less, the largest it
-    /// has for Bigger, and Normal below it. None if they aren't three.
-    pub fn text_sizes(&self) -> Option<[u32; 3]> {
-        let most = |limit: u32| self.offered.iter().rev().copied().find(|s| *s <= limit);
-        let bigger = most(200)?;
-        let normal = most(150.min(bigger - 1))?;
+    /// pixels, `size`: 100, 150 and 200 %. The Duo's outer screen is too
+    /// small for that and has 100, 125 and 150 %. Where Windows offers less,
+    /// the largest it has for Bigger, and Normal below it. None if they
+    /// aren't three.
+    pub fn text_sizes(&self, (width, height): (u32, u32)) -> Option<[u32; 3]> {
+        let outer = crate::vdd_settings::DUO_OUTER;
+        let small = [(width, height), (height, width)].contains(&outer);
+        let (normal, bigger) = if small { (125, 150) } else { (150, 200) };
+        let bigger = self.most(bigger)?;
+        let normal = self.most(normal.min(bigger - 1))?;
         (normal > 100).then_some([100, normal, bigger])
     }
 }
 
 #[cfg(windows)]
-pub use native::{read, set};
+pub use native::{read, set, set_step};
 
 #[cfg(windows)]
 mod native {
     use super::Scales;
     use windows::Win32::Devices::Display::{
-        DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
-        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
-        QDC_ONLY_ACTIVE_PATHS,
+        DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_PATH_INFO, QDC_ONLY_ACTIVE_PATHS,
     };
 
     #[repr(C)]
@@ -100,18 +114,8 @@ mod native {
     fn path_of(device: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
         let (paths, _) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
         paths.into_iter().find(|path| {
-            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
-                header: header(
-                    path,
-                    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME.0,
-                    size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
-                ),
-                ..Default::default()
-            };
-            let found = unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0;
-            let wide = &name.viewGdiDeviceName;
-            let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-            found && String::from_utf16_lossy(&wide[..end]).eq_ignore_ascii_case(device)
+            let name = crate::gpu_preference::source_name(path);
+            name.is_some_and(|name| name.eq_ignore_ascii_case(device))
         })
     }
 
@@ -132,11 +136,20 @@ mod native {
         read_path(&path_of(device).ok_or(-2)?)
     }
 
-    /// Asks for `percent` on the display `device`. Windows can accept and not
-    /// do it, so the caller reads it back. -3: not offered at this size.
+    /// Asks for `percent` on the virtual display `device`. -3: not offered at
+    /// this size.
     pub fn set(device: &str, percent: u32) -> Result<(), i32> {
+        set_step(device, read(device)?.step(percent).ok_or(-3)?)
+    }
+
+    /// Asks for the scale `step` on the virtual display `device`. Windows can
+    /// accept and not do it, so the caller reads it back. -4: another display
+    /// has that name now.
+    pub fn set_step(device: &str, step: i32) -> Result<(), i32> {
         let path = path_of(device).ok_or(-2)?;
-        let step = read_path(&path)?.step(percent).ok_or(-3)?;
+        if !crate::vdd_snapshot::is_vdd_monitor(&crate::vdd_snapshot::monitor_path(&path)) {
+            return Err(-4);
+        }
         let set = Set {
             header: header(&path, -4, size_of::<Set>()),
             step,
@@ -182,12 +195,17 @@ mod tests {
 
     #[test]
     fn the_three_text_sizes_fit_what_windows_offers() {
-        let up_to = |steps| Scales::from_steps(0, 0, steps).unwrap().text_sizes();
+        let sized = |steps, size| Scales::from_steps(0, 0, steps).unwrap().text_sizes(size);
+        let up_to = |steps| sized(steps, (2732, 2048));
         assert_eq!(up_to(6), Some([100, 150, 200]));
         assert_eq!(up_to(4), Some([100, 150, 200]));
         assert_eq!(up_to(3), Some([100, 150, 175]));
         assert_eq!(up_to(2), Some([100, 125, 150]));
         assert_eq!(up_to(1), None);
         assert_eq!(up_to(0), None);
+        for outer in [(2034, 1398), (1398, 2034)] {
+            assert_eq!(sized(4, outer), Some([100, 125, 150]));
+            assert_eq!(sized(1, outer), None);
+        }
     }
 }
