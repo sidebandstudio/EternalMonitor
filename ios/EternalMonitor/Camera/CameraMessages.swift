@@ -39,6 +39,8 @@ enum CameraSide: UInt8, CaseIterable {
 struct CameraState: Equatable {
     enum Doing: UInt8 {
         case off = 0, asking = 1, notNow = 2, on = 3, notAllowed = 4
+        /// It was on and gave no picture.
+        case noPicture = 5
     }
 
     var wish: UInt32
@@ -85,21 +87,22 @@ struct CameraMissing: Equatable {
 struct CameraReport: Equatable {
     var epoch: UInt32
     var newest: UInt32
+    /// Pieces that came at the first try, and those that didn't.
     var received: UInt32
-    var lost: UInt32
+    var missed: UInt32
     /// Nothing can be shown until a picture that stands alone comes.
     var needsWholePicture: Bool
 
-    init(epoch: UInt32, newest: UInt32 = 0, received: UInt32, lost: UInt32, needsWholePicture: Bool = false) {
-        (self.epoch, self.newest, self.received, self.lost) = (epoch, newest, received, lost)
+    init(epoch: UInt32, newest: UInt32 = 0, received: UInt32, missed: UInt32, needsWholePicture: Bool = false) {
+        (self.epoch, self.newest, self.received, self.missed) = (epoch, newest, received, missed)
         self.needsWholePicture = needsWholePicture
     }
 
     init?(_ body: Data) {
         var reader = CameraReader(body)
         guard let epoch = reader.u32(), let newest = reader.u32(), let received = reader.u32(),
-              let lost = reader.u32(), let flags = reader.u8() else { return nil }
-        self.init(epoch: epoch, newest: newest, received: received, lost: lost, needsWholePicture: flags & 1 != 0)
+              let missed = reader.u32(), let flags = reader.u8() else { return nil }
+        self.init(epoch: epoch, newest: newest, received: received, missed: missed, needsWholePicture: flags & 1 != 0)
     }
 }
 

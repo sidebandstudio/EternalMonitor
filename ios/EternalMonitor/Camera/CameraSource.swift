@@ -4,8 +4,8 @@ import AVFoundation
 protocol CameraSource: AnyObject {
     /// One picture, upright as the device is held. On the queue of `start`.
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)? { get set }
-    /// It ended by itself: another app took the camera, or it broke.
-    var onEnd: (() -> Void)? { get set }
+    /// It ended by itself.
+    var onEnd: ((CameraFeed.End) -> Void)? { get set }
     /// For the view of oneself.
     var session: AVCaptureSession? { get }
 
@@ -19,7 +19,7 @@ protocol CameraSource: AnyObject {
 /// The device's own camera. Every call comes from one queue.
 final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((CameraFeed.End) -> Void)?
     var session: AVCaptureSession? { capture }
 
     private let capture = AVCaptureSession()
@@ -102,9 +102,20 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
 
     private func watch(on queue: DispatchQueue) {
         for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: capture, queue: nil) { [weak self] _ in
-                queue.async { self?.onEnd?() }
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: capture, queue: nil) { [weak self] note in
+                if let end = Self.end(note) { queue.async { self?.onEnd?(end) } }
             })
+        }
+    }
+
+    /// Nil when the app only left the screen: that is known already.
+    private static func end(_ note: Notification) -> CameraFeed.End? {
+        let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
+        return switch reason {
+        case .videoDeviceNotAvailableInBackground: nil
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: .notAlone
+        case .videoDeviceNotAvailableDueToSystemPressure: .tooWarm
+        default: .noCamera
         }
     }
 
@@ -120,10 +131,12 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
 /// that goes from left to right.
 final class TestCamera: CameraSource {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((CameraFeed.End) -> Void)?
     let session: AVCaptureSession? = nil
 
     var isUpright = false
+    /// Starts, and never gives a picture.
+    var isDark = false
     private var timer: DispatchSourceTimer?
     private var count = 0
 
@@ -132,7 +145,7 @@ final class TestCamera: CameraSource {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 1 / Double(CameraFeed.framesPerSecond))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDark else { return }
             self.count += 1
             let (width, height) = self.isUpright ? (lines, long) : (long, lines)
             guard let picture = Self.picture(width: width, height: height, count: self.count) else { return }

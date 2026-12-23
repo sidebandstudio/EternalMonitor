@@ -24,16 +24,19 @@ final class CameraTests: XCTestCase {
     private var status = AVAuthorizationStatus.authorized
     private var asked = 0
 
-    private func model(silence: Duration = .seconds(60)) -> CameraModel {
+    private func model(silence: Duration = .seconds(60), settling: Duration = .zero, darkness: Duration = .seconds(60),
+                       source: CameraSource? = nil) -> CameraModel {
         let access = CameraModel.Access(status: { self.status }, request: {
             self.asked += 1
             self.status = .authorized
             return true
         })
-        let model = CameraModel(access: access, silence: silence) { self.source }
+        let model = CameraModel(access: access, silence: silence, settling: settling, darkness: darkness) { source ?? self.source }
         model.connected(to: "STUDIO-PC", send: pc.gets)
         return model
     }
+
+    override func tearDown() { StaysAwake.forCamera = false }
 
     private func wanted(_ wish: UInt32, _ height: UInt16 = 720) -> Data {
         var body = Data()
@@ -90,6 +93,92 @@ final class CameraTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(200))
             XCTAssertEqual(pc.pieces.count, sent, what)
         }
+    }
+
+    /// iPadOS may take its time with the camera. Stop doesn't wait for it.
+    func testStopIsNotBehindTheCamera() async {
+        let slow = SlowCamera()
+        let model = model(source: slow)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        XCTAssertTrue(model.phase.isFilming, "Stop is there before the camera is")
+        await wait("the camera to begin") { slow.did == ["begins"] }
+        model.stop()
+        XCTAssertEqual(pc.states.last, CameraState(wish: 1, doing: .off, side: .front, epoch: 0).body)
+        XCTAssertEqual(slow.did, ["begins"])
+        slow.mayGoOn.signal()
+        await wait("the end") { slow.did == ["begins", "ends"] }
+        XCTAssertTrue(pc.pieces.isEmpty)
+    }
+
+    func testACameraWithoutAPictureEnds() async {
+        source.isDark = true
+        let model = model(darkness: .milliseconds(200))
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the end") { !model.phase.isFilming }
+        XCTAssertEqual(model.phase, .off(.ended(.noPicture)))
+        XCTAssertTrue(pc.states.contains(CameraState(wish: 1, doing: .noPicture, side: .front, epoch: 0).body))
+    }
+
+    func testTheSideCanChangeBeforeThereIsAPicture() async {
+        source.isDark = true
+        let model = model()
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        model.flip()
+        XCTAssertEqual(model.phase, .starting(.back))
+        source.isDark = false
+        await wait("the back camera") { model.phase == .on(.back, limit: nil) }
+    }
+
+    func testAQuestionThatJustCameTakesNoTap() {
+        let model = model(settling: .seconds(60))
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        model.notNow()
+        XCTAssertEqual(model.phase, .asking)
+    }
+
+    func testANewConnectionDoesNotAskTwice() async {
+        let model = model()
+        func connectAgain() {
+            model.disconnected()
+            XCTAssertEqual(model.phase, .idle)
+            model.connected(to: "STUDIO-PC", send: pc.gets)
+            model.heard(CameraMessage.wanted, wanted(1))
+        }
+        model.heard(CameraMessage.wanted, wanted(1))
+        connectAgain()
+        XCTAssertEqual(model.phase, .asking, "nobody answered")
+        model.start(.front)
+        connectAgain()
+        XCTAssertEqual(model.phase, .asking, "nobody stopped it")
+        model.start(.front)
+        model.stop()
+        connectAgain()
+        XCTAssertEqual(model.phase, .off(.stopped))
+        model.ask()
+        model.notNow()
+        connectAgain()
+        XCTAssertEqual(model.phase, .off(.notNow))
+        XCTAssertEqual(pc.states.last, CameraState(wish: 1, doing: .notNow, side: .front, epoch: 0).body)
+        model.heard(CameraMessage.wanted, wanted(2))
+        XCTAssertEqual(model.phase, .asking)
+    }
+
+    func testTheDeviceStaysAwakeWhileTheCameraIsOn() {
+        StaysAwake.forPicture = false
+        let model = model()
+        model.heard(CameraMessage.wanted, wanted(1))
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+        model.start(.front)
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        StaysAwake.forPicture = true
+        model.stop()
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "for the PC's picture")
+        StaysAwake.forPicture = false
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
     func testAPCThatFallsSilentWantsNothing() async {
@@ -221,20 +310,25 @@ final class CameraTests: XCTestCase {
     func testTheNetworkDecidesHowSharp() {
         var quality = CameraQuality()
         var now = Date(timeIntervalSince1970: 0)
-        var (received, lost) = (UInt32(0), UInt32(0))
-        func report(_ share: Double) {
+        var (received, missed) = (UInt32(0), UInt32(0))
+        func report(_ share: Double, isBroken: Bool = false) {
             now += 0.5
             received += UInt32(100 * (1 - share))
-            lost += UInt32(100 * share)
-            quality.heard(CameraReport(epoch: 1, received: received, lost: lost), at: now)
+            missed += UInt32(100 * share)
+            quality.heard(CameraReport(epoch: 1, received: received, missed: missed, needsWholePicture: isBroken), at: now)
         }
         report(0)
         XCTAssertEqual(quality.lines, 1080)
-        let first = quality.bitRate
+        var before = quality.bitRate
+        report(0.05)
+        XCTAssertEqual(quality.bitRate, before, "sent again in time")
+        report(0.05, isBroken: true)
+        XCTAssertLessThan(quality.bitRate, before, "not in time")
+        before = quality.bitRate
         report(0.2)
-        XCTAssertLessThan(quality.bitRate, first)
+        XCTAssertLessThan(quality.bitRate, before)
         XCTAssertEqual(quality.lines, 1080)
-        for _ in 0..<4 { report(0.2) }
+        for _ in 0..<6 { report(0.2) }
         XCTAssertEqual(quality.lines, 720)
         XCTAssertEqual(quality.limit, .network)
         for _ in 0..<20 { report(0.2) }
@@ -275,7 +369,7 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720))
         XCTAssertEqual(CameraState(wish: 258, doing: .on, side: .back, epoch: 3).body, bodies["62"])
         XCTAssertEqual(CameraMissing(bodies["63"]!), CameraMissing(epoch: 3, picture: 515, pieces: 9, missing: [0, 4, 8]))
-        XCTAssertEqual(CameraReport(bodies["64"]!), CameraReport(epoch: 3, newest: 515, received: 0x11170, lost: 300, needsWholePicture: true))
+        XCTAssertEqual(CameraReport(bodies["64"]!), CameraReport(epoch: 3, newest: 515, received: 0x11170, missed: 300, needsWholePicture: true))
         for body in bodies.values {
             for length in 0..<5 {
                 XCTAssertNil(CameraWanted(body.prefix(length)))
@@ -284,6 +378,25 @@ final class CameraTests: XCTestCase {
             }
         }
     }
+}
+
+/// Takes until it is told to start.
+private final class SlowCamera: CameraSource, @unchecked Sendable {
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
+    var onEnd: ((CameraFeed.End) -> Void)?
+    let session: AVCaptureSession? = nil
+    let mayGoOn = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var log: [String] = []
+    var did: [String] { lock.withLock { log } }
+
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        lock.withLock { log.append("begins") }
+        mayGoOn.wait()
+        return true
+    }
+
+    func stop() { lock.withLock { log.append("ends") } }
 }
 
 /// Decodes H.264 with start codes, as the PC does.

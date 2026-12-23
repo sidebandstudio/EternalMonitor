@@ -8,8 +8,12 @@ struct CameraQuality: Equatable {
 
     /// Bits a second for each size, from the least that still looks right.
     private static let rates: [Int: ClosedRange<Int>] = [1080: 2_500_000...6_000_000, 720: 700_000...3_000_000]
-    /// Losing more than this share of the pieces is too much.
-    private static let tooMuchLost = 0.03
+    /// With less than this share of the pieces missing at the first try, the
+    /// picture may need more. Wi-Fi always misses some, and they are sent
+    /// again.
+    private static let fewMissed = 0.02
+    /// With more than this it needs less.
+    private static let tooManyMissed = 0.1
     /// How long the network has to be good before the picture may need more.
     private static let goodFor: TimeInterval = 3
     /// 1080 lines come back only after this long, so that the picture doesn't
@@ -40,16 +44,20 @@ struct CameraQuality: Equatable {
     /// The PC says what arrived. The numbers grow within an epoch.
     mutating func heard(_ report: CameraReport, at now: Date) {
         defer { last = report }
-        guard let last, last.epoch == report.epoch, report.received >= last.received, report.lost >= last.lost else {
+        guard let last, last.epoch == report.epoch, report.received >= last.received, report.missed >= last.missed else {
             good = nil
             return
         }
-        let (arrived, lost) = (Double(report.received - last.received), Double(report.lost - last.lost))
-        guard arrived + lost > 0 else { return }
-        guard lost / (arrived + lost) <= Self.tooMuchLost else {
+        let (arrived, missed) = (Double(report.received - last.received), Double(report.missed - last.missed))
+        guard arrived + missed > 0 else { return }
+        let share = missed / (arrived + missed)
+        guard share <= Self.fewMissed else {
             good = nil
+            // Sending again wasn't enough, either.
+            let isBroken = report.needsWholePicture && !last.needsWholePicture
+            guard share > Self.tooManyMissed || isBroken else { return }
             // Less than 720 lines need is less than anybody can use.
-            rate = max(bitRate * 7 / 10, Self.rates[720]!.lowerBound)
+            rate = max(Int(Double(bitRate) * (1 - max(share, 0.2) / 2)), Self.rates[720]!.lowerBound)
             if rate < Self.rates[1080]!.lowerBound { networkIsWeak = true }
             return
         }

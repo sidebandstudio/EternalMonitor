@@ -3,6 +3,7 @@
 // host/assets/winget): only what store/windows.rs uses.
 
 use windows_latest as windows;
+use windows_latest::core as windows_core;
 
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]

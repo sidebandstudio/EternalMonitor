@@ -7,6 +7,8 @@ pub enum Problem {
     /// Windows 10, a Windows without its media features, or a copy of the app
     /// that Setup didn't install. Nothing is said about a camera then.
     NotHere,
+    /// Windows' camera service can load the DLL only on an Intel or AMD PC.
+    Arm,
     /// Windows' own switches for the camera are off.
     AccessOff,
     /// Windows' error code.
@@ -20,31 +22,39 @@ pub use windows_impl::{remove, remove_if_requested, PcCamera};
 mod windows_impl {
     use std::ffi::c_void;
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use eternal_wire::camera::feed::{
         feed_bytes, section_names, Pictures, Wish, CAMERA_NAME, CLASS_ID, SLOTS, USER_ATTRIBUTE,
         WISH_BYTES,
     };
-    use windows::core::{s, w, Error, Interface, Result, GUID, HRESULT, HSTRING, PCSTR, PWSTR};
+    use windows::core::{
+        implement, s, w, Error, Interface, Result, GUID, HRESULT, HSTRING, PCSTR, PCWSTR, PWSTR,
+    };
     use windows::Win32::Foundation::{
-        CloseHandle, LocalFree, ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL,
-        INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, ERROR_NOT_SUPPORTED,
+        E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
     };
     use windows::Win32::Media::MediaFoundation::{
-        IMFVirtualCamera, MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser,
-        MFVirtualCameraLifetime, MFVirtualCameraLifetime_System, MFVirtualCameraType,
-        MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_LITE, MF_E_INVALIDREQUEST, MF_VERSION,
+        IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback,
+        IMFSensorActivitiesReportCallback_Impl, IMFSensorActivityMonitor, IMFVirtualCamera,
+        MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime,
+        MFVirtualCameraLifetime_System, MFVirtualCameraType,
+        MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_LITE,
+        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_INVALIDREQUEST, MF_VERSION,
     };
     use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SDDL_REVISION_1,
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
     };
     use windows::Win32::Security::{
-        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-        TOKEN_USER,
+        GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     };
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
@@ -53,32 +63,73 @@ mod windows_impl {
         MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
     };
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    use windows::Win32::System::SystemInformation::GetTickCount64;
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows::Win32::System::SystemInformation::{
+        GetTickCount64, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     use super::Problem;
     use crate::camera::Programs;
 
     /// The camera in every program's list, and the memory behind it.
     pub struct PcCamera {
+        user: String,
         pictures: Pictures,
         wish: Wish,
         last_picture: u64,
+        /// Somebody else's program has the camera open, too.
+        stranger: Arc<AtomicBool>,
+        watch: Option<IMFSensorActivityMonitor>,
         // After their users: dropped last.
-        _sections: [Section; 2],
+        sections: [Section; 2],
     }
 
     impl PcCamera {
         /// Makes the camera if this user has none yet. Takes a moment, so not
         /// for the window's thread.
         pub fn open() -> std::result::Result<Self, Problem> {
+            if is_arm() {
+                return Err(Problem::Arm);
+            }
             if !is_registered() {
                 return Err(Problem::NotHere);
             }
-            let camera = Self::without_windows_camera().map_err(problem)?;
+            let mut camera = Self::without_windows_camera().map_err(problem)?;
+            let made = find_or_make()?;
             // SAFETY: an object of our own.
-            unsafe { find_or_make()?.Start(None) }.map_err(problem)?;
+            unsafe { made.Start(None) }.map_err(problem)?;
+            camera.watch(&made)?;
             Ok(camera)
+        }
+
+        /// Windows tells the DLL which program opened the camera. This hears of
+        /// every other one that uses it along with that.
+        fn watch(&mut self, camera: &IMFVirtualCamera) -> std::result::Result<(), Problem> {
+            // SAFETY: the types are those of Windows' headers. The pictures
+            // stay mapped until `drop` ended the watch.
+            unsafe {
+                let create: CreateActivityMonitor =
+                    from_windows(w!("mfsensorgroup.dll"), s!("MFCreateSensorActivityMonitor"))
+                        .ok_or(Problem::NotHere)?;
+                let joined: IMFSensorActivitiesReportCallback = Joined {
+                    camera: link(camera).map_err(problem)?,
+                    user: self.user.clone(),
+                    pictures: Pictures::new(self.sections[0].start),
+                    stranger: self.stranger.clone(),
+                }
+                .into();
+                let mut watch = std::ptr::null_mut();
+                create(joined.as_raw(), &mut watch).ok().map_err(problem)?;
+                let watch = NonNull::new(watch).ok_or(Problem::Failed(0))?;
+                let watch = IMFSensorActivityMonitor::from_raw(watch.as_ptr());
+                watch.Start().map_err(problem)?;
+                self.watch = Some(watch);
+            }
+            Ok(())
         }
 
         /// The memory alone, as the DLL's tests need it.
@@ -98,10 +149,13 @@ mod windows_impl {
             };
             pictures.begin();
             Ok(Self {
+                user,
                 pictures,
                 wish,
                 last_picture: 0,
-                _sections: sections,
+                stranger: Arc::default(),
+                watch: None,
+                sections,
             })
         }
 
@@ -111,9 +165,28 @@ mod windows_impl {
         }
     }
 
+    impl Drop for PcCamera {
+        fn drop(&mut self) {
+            if let Some(watch) = self.watch.take() {
+                // SAFETY: our own object. Nothing is reported after this.
+                let _ = unsafe { watch.Stop() };
+            }
+        }
+    }
+
     impl Programs for PcCamera {
-        fn wanted(&self) -> Option<usize> {
-            self.wish.asked(now_ms())
+        fn wanted(&mut self) -> Option<usize> {
+            let asked = self
+                .wish
+                .asked(now_ms())
+                .filter(|asked| belongs_to(asked.program, &self.user));
+            self.pictures.let_see(asked.map(|asked| asked.program));
+            // Only now, or one that joins this moment would be let in again.
+            if self.stranger.load(Ordering::SeqCst) {
+                self.pictures.let_see(None);
+                return None;
+            }
+            asked.map(|asked| asked.size)
         }
 
         fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8])) {
@@ -124,6 +197,82 @@ mod windows_impl {
         fn clear(&mut self) {
             self.pictures.clear();
             self.last_picture += SLOTS;
+        }
+    }
+
+    /// Hears which programs have a camera open, each time that changes.
+    #[implement(IMFSensorActivitiesReportCallback)]
+    struct Joined {
+        camera: HSTRING,
+        user: String,
+        pictures: Pictures,
+        stranger: Arc<AtomicBool>,
+    }
+
+    impl IMFSensorActivitiesReportCallback_Impl for Joined_Impl {
+        fn OnActivitiesReport(&self, report: Option<&IMFSensorActivitiesReport>) -> Result<()> {
+            let mut stranger = false;
+            // SAFETY: live objects.
+            unsafe {
+                // No report when nobody has this camera.
+                let camera =
+                    report.map(|report| report.GetActivityReportByDeviceName(&self.camera));
+                if let Some(Ok(camera)) = camera {
+                    for index in 0..camera.GetProcessCount()? {
+                        let program = camera.GetProcessActivity(index)?.GetProcessId()?;
+                        stranger |= !belongs_to(program, &self.user);
+                    }
+                }
+            }
+            if !self.stranger.swap(stranger, Ordering::SeqCst) && stranger {
+                self.pictures.let_see(None);
+                tracing::warn!("Another user's program opened the camera, so it shows nothing");
+            }
+            Ok(())
+        }
+    }
+
+    /// Whether this program is the user's own. Windows doesn't let every
+    /// program ask that about one that runs as administrator: on this user's
+    /// desktop it is theirs. Without a desktop, in session 0, it is not known.
+    fn belongs_to(program: u32, user: &str) -> bool {
+        // SAFETY: a handle of our own, closed after its use.
+        let owner = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, program).and_then(|process| {
+                let owner = user_of(process);
+                let _ = CloseHandle(process);
+                owner
+            })
+        };
+        match owner {
+            Ok(owner) => owner == user,
+            Err(_) => session_of(program).is_some_and(|session| {
+                // SAFETY: always allowed.
+                session != 0 && Some(session) == session_of(unsafe { GetCurrentProcessId() })
+            }),
+        }
+    }
+
+    fn session_of(program: u32) -> Option<u32> {
+        let mut session = 0;
+        // SAFETY: a live place for the answer.
+        unsafe { ProcessIdToSessionId(program, &mut session) }.ok()?;
+        Some(session)
+    }
+
+    /// The link by which Windows knows the camera, once it is started.
+    fn link(camera: &IMFVirtualCamera) -> Result<HSTRING> {
+        let mut text = PWSTR::null();
+        // SAFETY: Windows allocates the text, freed after it is copied.
+        unsafe {
+            camera.GetAllocatedString(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &mut text,
+                &mut 0,
+            )?;
+            let link = text.to_hstring();
+            CoTaskMemFree(Some(text.0.cast_const().cast()));
+            link
         }
     }
 
@@ -189,7 +338,24 @@ mod windows_impl {
         }
     }
 
+    /// Whether the processor is an ARM one, which runs this app as if it were
+    /// another.
+    fn is_arm() -> bool {
+        // SAFETY: the type is that of Windows' headers, with live places for
+        // the answers.
+        unsafe {
+            let (mut ours, mut native) = Default::default();
+            from_windows::<AskMachine>(w!("kernel32.dll"), s!("IsWow64Process2"))
+                .is_some_and(|ask| ask(GetCurrentProcess(), &mut ours, &mut native).as_bool())
+                && native == IMAGE_FILE_MACHINE_ARM64
+        }
+    }
+
+    type AskMachine =
+        unsafe extern "system" fn(HANDLE, *mut IMAGE_FILE_MACHINE, *mut IMAGE_FILE_MACHINE) -> BOOL;
     type StartMedia = unsafe extern "system" fn(u32, u32) -> HRESULT;
+    type CreateActivityMonitor =
+        unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT;
     type CreateVirtualCamera = unsafe extern "system" fn(
         MFVirtualCameraType,
         MFVirtualCameraLifetime,
@@ -206,7 +372,7 @@ mod windows_impl {
     ///
     /// # Safety
     /// `F` must be the function's type.
-    unsafe fn from_windows<F: Copy>(library: windows::core::PCWSTR, name: PCSTR) -> Option<F> {
+    unsafe fn from_windows<F: Copy>(library: PCWSTR, name: PCSTR) -> Option<F> {
         let library = LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let function = GetProcAddress(library, name)?;
         Some(std::mem::transmute_copy(&function))
@@ -252,6 +418,15 @@ mod windows_impl {
 
     /// The SID of the user the app runs as.
     fn user_sid() -> Result<String> {
+        // SAFETY: this process, which needs no closing.
+        unsafe { user_of(GetCurrentProcess()) }
+    }
+
+    /// The SID of the user a process runs as.
+    ///
+    /// # Safety
+    /// `process` must be a live handle.
+    unsafe fn user_of(process: HANDLE) -> Result<String> {
         // Room for a TOKEN_USER and the longest SID behind it, aligned.
         let mut buffer = [0u64; 16];
         let mut length = 0;
@@ -260,7 +435,7 @@ mod windows_impl {
         // SAFETY: the SID lies in `buffer`, and Windows' text is freed after
         // it is copied.
         unsafe {
-            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+            OpenProcessToken(process, TOKEN_QUERY, &mut token)?;
             let asked = GetTokenInformation(
                 token,
                 TokenUser,
@@ -309,18 +484,34 @@ mod windows_impl {
                     lpSecurityDescriptor: descriptor.0,
                     bInheritHandle: false.into(),
                 };
-                // One that is still there, held by the service since the app
-                // last ran, is the same and is used on.
-                let section = CreateFileMappingW(
-                    INVALID_HANDLE_VALUE,
-                    Some(&attributes),
-                    PAGE_READWRITE,
-                    0,
-                    bytes as u32,
-                    &name,
-                );
+                let make = |name| {
+                    CreateFileMappingW(
+                        INVALID_HANDLE_VALUE,
+                        Some(&attributes),
+                        PAGE_READWRITE,
+                        0,
+                        bytes as u32,
+                        name,
+                    )
+                };
+                let section = make(PCWSTR(name.as_ptr()));
+                let was_there = GetLastError() == ERROR_ALREADY_EXISTS;
+                // The service may still hold the one of the app's last run. Any
+                // other is not used.
+                let same = !was_there
+                    || make(PCWSTR::null()).is_ok_and(|ours| {
+                        let same = section.as_ref().is_ok_and(|theirs| {
+                            rights_of(*theirs).is_some_and(|rights| Some(rights) == rights_of(ours))
+                        });
+                        let _ = CloseHandle(ours);
+                        same
+                    });
                 LocalFree(HLOCAL(descriptor.0));
                 let section = section?;
+                if !same {
+                    let _ = CloseHandle(section);
+                    return Err(ERROR_ALREADY_EXISTS.into());
+                }
                 let view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, bytes);
                 match NonNull::new(view.Value.cast()) {
                     Some(start) => Ok(Self { section, start }),
@@ -331,6 +522,40 @@ mod windows_impl {
                     }
                 }
             }
+        }
+    }
+
+    /// Who made a section and who may open it, as Windows writes that.
+    fn rights_of(section: HANDLE) -> Option<String> {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let mut text = PWSTR::null();
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        // SAFETY: live places for the answers, freed after they are copied.
+        unsafe {
+            GetSecurityInfo(
+                section,
+                SE_KERNEL_OBJECT,
+                what,
+                None,
+                None,
+                None,
+                None,
+                Some(&mut descriptor),
+            )
+            .ok()
+            .ok()?;
+            let written = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                what,
+                &mut text,
+                None,
+            );
+            LocalFree(HLOCAL(descriptor.0));
+            written.ok()?;
+            let rights = text.to_string().ok();
+            LocalFree(HLOCAL(text.0.cast()));
+            rights
         }
     }
 

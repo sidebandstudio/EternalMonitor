@@ -29,6 +29,10 @@ pub(super) mod imp {
     use parking_lot::Mutex;
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush,
+        SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+    };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
         Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME,
@@ -37,11 +41,14 @@ pub(super) mod imp {
         NOTIFYICONIDENTIFIER, NOTIFYICON_VERSION_4, NOTIFY_ICON_DATA_FLAGS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadIconW,
-        PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, IDI_APPLICATION, MSG,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WNDCLASSW,
+        CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
+        DispatchMessageW, DrawIconEx, GetMessageW, GetSystemMetrics, LoadIconW, PostMessageW,
+        PostQuitMessage, RegisterClassW, TranslateMessage, DI_NORMAL, HICON, ICONINFO,
+        IDI_APPLICATION, MSG, SM_CXSMICON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE,
+        WM_DESTROY, WM_LBUTTONUP, WNDCLASSW,
     };
 
+    use crate::gui::theme::DANGER;
     use crate::gui::tray::IconStatus;
 
     const CALLBACK: u32 = WM_APP + 1;
@@ -58,6 +65,7 @@ pub(super) mod imp {
         update: None,
         last_tray_attempt: None,
         update_balloon: false,
+        camera_on: false,
     });
 
     struct Icons {
@@ -67,6 +75,8 @@ pub(super) mod imp {
         update: Option<isize>,
         last_tray_attempt: Option<Instant>,
         update_balloon: bool,
+        /// The tray icon has the camera's red dot.
+        camera_on: bool,
     }
 
     // Called on the UI thread so a tray balloon can use the main window's icon.
@@ -229,6 +239,7 @@ pub(super) mod imp {
             return IconStatus::Disabled;
         }
         icons.tray = Some(hwnd.0 as isize);
+        icons.camera_on = false;
         let update = icons.update.take();
         drop(icons);
         close_update_window(update);
@@ -273,6 +284,94 @@ pub(super) mod imp {
         }
     }
 
+    /// A red dot on the tray icon while a device's camera is on.
+    pub(in crate::gui) fn show_camera(on: bool) {
+        let Some(hwnd) = tray_icon() else { return };
+        if std::mem::replace(&mut ICONS.lock().camera_on, on) == on {
+            return;
+        }
+        let mut data = icon_data(hwnd);
+        data.uFlags = NIF_ICON;
+        // The shell copies the icon.
+        let shown = unsafe {
+            app_icon().and_then(|icon| {
+                if !on {
+                    data.hIcon = icon;
+                    return Shell_NotifyIconW(NIM_MODIFY, &data).ok();
+                }
+                data.hIcon = with_red_dot(icon)?;
+                let shown = Shell_NotifyIconW(NIM_MODIFY, &data).ok();
+                let _ = DestroyIcon(data.hIcon);
+                shown
+            })
+        };
+        if let Err(error) = shown {
+            tracing::warn!(%error, on, "Could not show the camera on the system tray icon");
+        }
+    }
+
+    /// The icon as the taskbar shows it, with a dot in the lower right corner.
+    unsafe fn with_red_dot(icon: HICON) -> windows::core::Result<HICON> {
+        let side = GetSystemMetrics(SM_CXSMICON).max(16);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: side,
+                biHeight: -side,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let picture = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        // The picture's own transparency counts, not the mask's.
+        let mask = CreateBitmap(side, side, 1, 1, None);
+        let dc = CreateCompatibleDC(None);
+        let before = SelectObject(dc, picture);
+        let drawn = DrawIconEx(dc, 0, 0, icon, side, side, 0, None, DI_NORMAL);
+        let _ = GdiFlush();
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (side * side) as usize);
+        for (at, pixel) in (0..).zip(pixels) {
+            add_dot(pixel, at % side, at / side, side);
+        }
+        SelectObject(dc, before);
+        let made = drawn.and_then(|()| {
+            CreateIconIndirect(&ICONINFO {
+                fIcon: true.into(),
+                hbmMask: mask,
+                hbmColor: picture,
+                ..Default::default()
+            })
+        });
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(mask);
+        let _ = DeleteObject(picture);
+        made
+    }
+
+    /// One pixel, in blue, green, red and how solid it is, with the dot over
+    /// it. A clear ring keeps the dot apart from the picture.
+    fn add_dot(pixel: &mut [u8; 4], x: i32, y: i32, side: i32) {
+        let radius = side as f32 * 0.27;
+        let far = |at: i32| at as f32 + 0.5 - (side as f32 - radius);
+        let from_middle = far(x).hypot(far(y));
+        // How much of the pixel is inside a circle around it.
+        let inside = |radius: f32| (radius - from_middle + 0.5).clamp(0.0, 1.0);
+        let (dot, kept) = (inside(radius), 1.0 - inside(radius + side as f32 / 16.0));
+        let colour = [DANGER.b(), DANGER.g(), DANGER.r(), 255];
+        for (value, dots) in pixel.iter_mut().zip(colour) {
+            *value = (f32::from(*value) * kept + f32::from(dots) * dot).round() as u8;
+        }
+        // An icon has its full colour in a half clear pixel. A drawn one has
+        // half of it.
+        let solid = u16::from(pixel[3]).max(1);
+        for value in &mut pixel[..3] {
+            *value = (u16::from(*value) * 255 / solid).min(255) as u8;
+        }
+    }
+
     pub(in crate::gui) fn show_tray_hint(title: &str, body: &str) {
         let Some(hwnd) = tray_icon() else { return };
         match unsafe { balloon(hwnd, title, body, NIF_INFO | NIF_REALTIME) } {
@@ -283,8 +382,7 @@ pub(super) mod imp {
         }
     }
 
-    pub(in crate::gui) unsafe fn app_icon(
-    ) -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    pub(in crate::gui) unsafe fn app_icon() -> windows::core::Result<HICON> {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         // winresource embeds the app icon as resource 1.
         LoadIconW(instance, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))
@@ -430,6 +528,35 @@ pub(super) mod imp {
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_dot_is_in_a_corner_and_leaves_the_rest() {
+            for side in [16, 20, 24, 32, 48] {
+                let after = |x, y| {
+                    let mut pixel = [10, 200, 30, 255];
+                    add_dot(&mut pixel, x, y, side);
+                    pixel
+                };
+                let middle = side - (side as f32 * 0.27) as i32 - 1;
+                let red = [DANGER.b(), DANGER.g(), DANGER.r(), 255];
+                assert_eq!(after(middle, middle), red, "{side}");
+                assert_eq!(after(side / 4, side / 4), [10, 200, 30, 255]);
+                assert_eq!(after(side - 1, 0), [10, 200, 30, 255]);
+            }
+        }
+
+        #[test]
+        fn the_app_icon_takes_the_dot() {
+            unsafe {
+                let icon = with_red_dot(app_icon().unwrap()).unwrap();
+                DestroyIcon(icon).unwrap();
+            }
         }
     }
 }

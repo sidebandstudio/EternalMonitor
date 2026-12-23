@@ -7,6 +7,7 @@
 //! pictures (host writes, DLL reads)
 //! [0..4]    magic    u32
 //! [4..8]    version  u32
+//! [8..12]   seen_by  u32      the program that may see the pictures, 0 = none
 //! [64 + 64 * size]            for each of SIZES:
 //!   [+0]    newest   u64      number of the newest whole picture, 0 = none
 //!   [+8]    times    u64 * 3  when each slot's picture was written, in ms
@@ -16,7 +17,13 @@
 //! wish (DLL writes, host reads)
 //! [0..8]    asked_at u64      when a program last took a picture, in ms
 //! [8..12]   size     u32      which of SIZES it takes
+//! [12..16]  program  u32      that program's process id
 //! ```
+//!
+//! Windows' camera service serves everybody on the PC, and tells the DLL which
+//! program opened the camera. The DLL passes that on, the host looks up whose
+//! program it is, and the DLL shows pictures only to the one the host lets see
+//! them.
 //!
 //! Picture `n` is in slot `n % SLOTS`. The host writes the slot first and
 //! `newest` last. A reader copies the slot of `newest` and looks again: while
@@ -49,7 +56,7 @@ pub const SLOTS: u64 = 3;
 pub const MAGIC: u32 = 0x4D43_4D45;
 /// Counts up when the layout changes. A DLL that is still in use while the app
 /// is updated then shows the still picture.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A picture older than this is not shown: the still picture is.
 pub const STALE_AFTER_MS: u64 = 1000;
@@ -57,6 +64,7 @@ pub const STALE_AFTER_MS: u64 = 1000;
 const SIZE_HEADERS_AT: usize = 64;
 const SIZE_HEADER: usize = 64;
 const PICTURES_AT: usize = 4096;
+const SEEN_BY_AT: usize = 8;
 /// How large the wish section is.
 pub const WISH_BYTES: usize = 4096;
 
@@ -143,9 +151,10 @@ impl Pictures {
         self.long(SIZE_HEADERS_AT + SIZE_HEADER * size + 8 + 8 * (number % SLOTS) as usize)
     }
 
-    /// Host: begins with no picture.
+    /// Host: begins with no picture, for nobody.
     pub fn begin(&self) {
         self.clear();
+        self.let_see(None);
         self.word(4).store(VERSION, Ordering::Relaxed);
         self.word(0).store(MAGIC, Ordering::Release);
     }
@@ -176,6 +185,17 @@ impl Pictures {
         draw(slot);
         self.time_of(size, number).store(now_ms, Ordering::Relaxed);
         self.newest_of(size).store(number, Ordering::SeqCst);
+    }
+
+    /// Host: the one program that may see the pictures.
+    pub fn let_see(&self, program: Option<u32>) {
+        self.word(SEEN_BY_AT)
+            .store(program.unwrap_or(0), Ordering::SeqCst);
+    }
+
+    /// DLL: whether the host lets this program see them.
+    pub fn may_be_seen_by(&self, program: u32) -> bool {
+        program != 0 && self.word(SEEN_BY_AT).load(Ordering::SeqCst) == program
     }
 
     /// DLL: whether the host speaks this layout.
@@ -214,6 +234,15 @@ impl Pictures {
     }
 }
 
+/// What a program takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    /// Which of [`SIZES`].
+    pub size: usize,
+    /// Its process id.
+    pub program: u32,
+}
+
 /// The wish section, seen from either side.
 pub struct Wish(NonNull<u8>);
 
@@ -238,18 +267,26 @@ impl Wish {
         unsafe { AtomicU32::from_ptr(self.0.as_ptr().add(8).cast()) }
     }
 
-    /// DLL: a program takes a picture of this size.
-    pub fn ask(&self, size: usize, now_ms: u64) {
-        self.size().store(size as u32, Ordering::Relaxed);
+    fn program(&self) -> &AtomicU32 {
+        // SAFETY: inside the section and aligned.
+        unsafe { AtomicU32::from_ptr(self.0.as_ptr().add(12).cast()) }
+    }
+
+    /// DLL: a program takes a picture. Windows gives a camera to one program
+    /// at a time.
+    pub fn ask(&self, asked: Asked, now_ms: u64) {
+        self.size().store(asked.size as u32, Ordering::Relaxed);
+        self.program().store(asked.program, Ordering::Relaxed);
         self.asked_at().store(now_ms, Ordering::Release);
     }
 
-    /// Host: the size a program takes now, if one does.
-    pub fn asked(&self, now_ms: u64) -> Option<usize> {
+    /// Host: what a program takes now, if one does.
+    pub fn asked(&self, now_ms: u64) -> Option<Asked> {
         let asked_at = self.asked_at().load(Ordering::Acquire);
         let recent = asked_at > 0 && now_ms.saturating_sub(asked_at) <= STALE_AFTER_MS;
         let size = self.size().load(Ordering::Relaxed) as usize;
-        (recent && size < SIZES.len()).then_some(size)
+        let program = self.program().load(Ordering::Relaxed);
+        (recent && size < SIZES.len()).then_some(Asked { size, program })
     }
 }
 
@@ -321,6 +358,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_program_let_in_may_see() {
+        let memory = Memory::new(feed_bytes());
+        let pictures = unsafe { Pictures::new(memory.start()) };
+        pictures.begin();
+        assert!(!pictures.may_be_seen_by(0), "nobody is not a program");
+        assert!(!pictures.may_be_seen_by(42));
+        pictures.let_see(Some(42));
+        assert!(pictures.may_be_seen_by(42));
+        assert!(!pictures.may_be_seen_by(43));
+        pictures.let_see(None);
+        assert!(!pictures.may_be_seen_by(42));
+    }
+
+    #[test]
     fn rows_land_at_the_programs_pitch() {
         let memory = Memory::new(feed_bytes());
         let pictures = unsafe { Pictures::new(memory.start()) };
@@ -367,10 +418,11 @@ mod tests {
         let memory = Memory::new(WISH_BYTES);
         let wish = unsafe { Wish::new(memory.start()) };
         assert_eq!(wish.asked(NOW), None);
-        wish.ask(1, NOW);
-        assert_eq!(wish.asked(NOW + STALE_AFTER_MS), Some(1));
+        let asked = |size| Asked { size, program: 42 };
+        wish.ask(asked(1), NOW);
+        assert_eq!(wish.asked(NOW + STALE_AFTER_MS), Some(asked(1)));
         assert_eq!(wish.asked(NOW + STALE_AFTER_MS + 1), None);
-        wish.ask(SIZES.len(), NOW);
+        wish.ask(asked(SIZES.len()), NOW);
         assert_eq!(wish.asked(NOW), None, "a size there isn't");
     }
 }

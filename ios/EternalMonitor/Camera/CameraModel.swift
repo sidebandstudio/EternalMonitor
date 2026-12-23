@@ -16,6 +16,14 @@ final class CameraModel: ObservableObject {
         case on(CameraSide, limit: CameraQuality.Limit?)
         /// A program wants it, and it is off.
         case off(Why)
+
+        /// From the yes on, also before there is a picture.
+        var isFilming: Bool {
+            switch self {
+            case .starting, .on: true
+            default: false
+            }
+        }
     }
 
     enum Why: Equatable {
@@ -34,7 +42,9 @@ final class CameraModel: ObservableObject {
                                    request: { await AVCaptureDevice.requestAccess(for: .video) })
     }
 
-    @Published private(set) var phase = Phase.idle
+    @Published private(set) var phase = Phase.idle {
+        didSet { StaysAwake.forCamera = phase.isFilming }
+    }
     /// The PC that asks.
     private(set) var pc = ""
 
@@ -45,6 +55,11 @@ final class CameraModel: ObservableObject {
     private let makeSource: () -> CameraSource
     /// A PC that says nothing for this long wants nothing.
     private let silence: Duration
+    /// A question that just came takes no tap for this long: it was meant for
+    /// what was there before.
+    private let settling: Duration
+    /// A camera that shows nothing for this long is turned off.
+    private let darkness: Duration
 
     private var send: CameraFeed.Send?
     private var feed: CameraFeed?
@@ -55,9 +70,16 @@ final class CameraModel: ObservableObject {
     private var side = CameraSide.front
     private var epoch: UInt32 = 0
     private var ends: Task<Void, Never>?
+    private var staysDark: Task<Void, Never>?
+    private var askedAt = ContinuousClock.now
+    /// The last wish the person said no to, or stopped. After a new connection
+    /// the PC still has it, and nobody is asked twice.
+    private var answered: (wish: UInt32, why: Why)?
 
-    init(access: Access = .device, silence: Duration = .seconds(3), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
+    init(access: Access = .device, silence: Duration = .seconds(3), settling: Duration = .milliseconds(500),
+         darkness: Duration = .seconds(5), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
         (self.access, self.silence, self.makeSource) = (access, silence, makeSource)
+        (self.settling, self.darkness) = (settling, darkness)
     }
 
     // MARK: The connection
@@ -88,9 +110,9 @@ final class CameraModel: ObservableObject {
         }
         lines = Int(wanted.height)
         if wanted.wish != wish {
-            turnOff()
+            close()
             wish = wanted.wish
-            ask()
+            if let answered, answered.wish == wish { phase = .off(answered.why) } else { ask() }
         }
         feed?.want(lines)
         tell()
@@ -98,7 +120,7 @@ final class CameraModel: ObservableObject {
 
     private func nothingWanted() {
         ends?.cancel()
-        turnOff()
+        close()
         wish = 0
         phase = .idle
     }
@@ -111,6 +133,7 @@ final class CameraModel: ObservableObject {
         case .on: .on
         case .off(.notNow): .notNow
         case .off(.notAllowed): .notAllowed
+        case .off(.ended(.noPicture)): .noPicture
         case .off: .off
         }
         send?(CameraMessage.state, CameraState(wish: wish, doing: doing, side: side, epoch: isOn ? epoch : 0).body)
@@ -121,18 +144,22 @@ final class CameraModel: ObservableObject {
     /// Shows the question, also after Not now and after Stop.
     func ask() {
         guard wish != 0, feed == nil else { return }
+        askedAt = .now
+        answered = nil
         phase = isRefused ? .off(.notAllowed) : .asking
         tell()
     }
 
     private var isRefused: Bool { [.denied, .restricted].contains(access.status()) }
 
-    func notNow() { turnOff(.notNow) }
+    private var isSettling: Bool { ContinuousClock.now - askedAt < settling }
+
+    func notNow() { if !isSettling { turnOff(.notNow) } }
     func stop() { turnOff(.stopped) }
 
     /// Starts the camera: the only way it ever does.
     func start(_ side: CameraSide) {
-        guard wish != 0, feed == nil else { return }
+        guard wish != 0, feed == nil, !phase.isFilming, !isSettling else { return }
         self.side = side
         phase = .starting(side)
         guard access.status() == .notDetermined else { return open() }
@@ -145,15 +172,15 @@ final class CameraModel: ObservableObject {
     }
 
     func flip() {
-        guard let feed, isOn else { return }
+        guard let feed else { return }
         side = side.other
+        if case .starting = phase { phase = .starting(side) }
         feed.start(side, wanted: lines)
     }
 
     /// The app is no longer in front, or the device locks.
     func leftTheScreen() {
-        if case .starting = phase { return turnOff(.stopped) }
-        if isOn { turnOff(.stopped) }
+        if phase.isFilming { turnOff(.stopped) }
     }
 
     private func open() {
@@ -167,6 +194,14 @@ final class CameraModel: ObservableObject {
         }
         self.feed = feed
         feed.start(side, wanted: lines)
+        // Not on the camera's own queue: iPadOS may keep that waiting.
+        staysDark = Task { [weak self, darkness] in
+            while feed.darkFor < darkness {
+                try? await Task.sleep(for: darkness - feed.darkFor)
+                if Task.isCancelled { return }
+            }
+            self?.turnOff(.ended(.noPicture))
+        }
     }
 
     private func on(_ event: CameraFeed.Event) {
@@ -179,13 +214,38 @@ final class CameraModel: ObservableObject {
         }
     }
 
-    private func turnOff(_ why: Why = .stopped) {
+    private func close() {
+        staysDark?.cancel()
         feed?.stop()
         feed = nil
+    }
+
+    private func turnOff(_ why: Why) {
+        let wasOn = feed != nil
+        close()
         guard wish != 0 else { return }
+        if why == .notNow || why == .stopped { answered = (wish, why) }
         phase = .off(why)
         tell()
+        guard wasOn else { return }
+        // The first one may get lost, and the PC would show the last picture on.
+        Task {
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .milliseconds(30))
+                if feed == nil { tell() }
+            }
+        }
     }
+}
+
+/// The screen stays on for the PC's picture, as Settings says, and always
+/// while the camera is on.
+@MainActor
+enum StaysAwake {
+    static var forPicture = false { didSet { update() } }
+    static var forCamera = false { didSet { update() } }
+
+    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera }
 }
 
 #if DEBUG
@@ -194,7 +254,7 @@ extension CameraModel {
     static func make() -> CameraModel {
         guard UIPreview.mode.hasPrefix("camera") else { return CameraModel() }
         let access = Access(status: { UIPreview.mode.hasSuffix("refused") ? .denied : .authorized }, request: { true })
-        return CameraModel(access: access, silence: .seconds(3600)) { TestCamera() }
+        return CameraModel(access: access, silence: .seconds(3600), settling: .zero) { TestCamera() }
     }
 
     /// A program wants the camera. "-on" says yes, and "-off" stops it again.
