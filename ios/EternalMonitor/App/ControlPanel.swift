@@ -110,6 +110,8 @@ struct ControlPanel: View, Equatable {
                 Button { act(.tab(tab)) } label: {
                     Label(tab == .deck ? L("Deck") : L("Screen"), systemImage: tab == .deck ? "square.grid.2x2" : "display")
                         .font(.app(15, .medium, relativeTo: .subheadline))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                         .foregroundStyle(page == tab ? Theme.text : Theme.textMuted)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }

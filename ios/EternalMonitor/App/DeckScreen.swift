@@ -115,6 +115,7 @@ struct DeckScreen: View {
         }
         .padding(.horizontal, 18)
         .frame(minHeight: 52)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func symbol(_ name: String) -> some View {
@@ -181,6 +182,7 @@ struct DeckPanel: View {
     let frames: PanelFrames
     let act: (ControlPanel.Action) -> Void
     @AppStorage(Self.pageKey) private var shown = 0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     static let pageKey = "controls.deckPage"
 
@@ -216,9 +218,9 @@ struct DeckPanel: View {
         .onDisappear { model.look(false) }
     }
 
-    private var columns: Int { width < 484 ? Deck.columns : 2 * Deck.columns }
+    private var columns: Int { width < 484 || textSize.isAccessibilitySize ? Deck.columns : 2 * Deck.columns }
     private var cell: CGSize {
-        CGSize(width: (width - CGFloat(columns - 1) * 10) / CGFloat(columns), height: 96)
+        CGSize(width: (width - CGFloat(columns - 1) * 10) / CGFloat(columns), height: textSize.isAccessibilitySize ? 116 : 96)
     }
 
     private func tabs(_ count: Int, _ chosen: Int) -> some View {
@@ -246,10 +248,11 @@ struct RoleChoice: View {
     let choose: (_ onlyDeck: Bool) -> Void
 
     var body: some View {
-        ScrollView {
+        GeometryReader { room in ScrollView {
             VStack(spacing: 12) {
                 Text(L("What should this iPhone be?"))
                     .font(.app(28, .semibold, relativeTo: .title))
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(L("Connected to \(pc)."))
                     .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
@@ -263,9 +266,8 @@ struct RoleChoice: View {
             .multilineTextAlignment(.center)
             .padding(24)
             .frame(maxWidth: 480)
-            .containerRelativeFrame(.vertical) { height, _ in height }
-            .frame(maxWidth: .infinity)
-        }
+            .frame(maxWidth: .infinity, minHeight: room.size.height)
+        } }
         .scrollBounceBehavior(.basedOnSize)
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())

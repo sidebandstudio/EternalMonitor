@@ -61,4 +61,16 @@ final class DeckScreenTests: UITestCase {
         app.buttons["display.tab.deck"].tap()
         XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 5))
     }
+
+    /// The panel was last on the buttons, and this PC is from before them.
+    func testAnOlderPCShowsItsOwnControls() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
+                               "-controlsShowDeck", "YES"]
+        app.launchEnvironment = ["EM_UI_PREVIEW": "display"]
+        launchCleanly(app)
+        app.openControls()
+        XCTAssertTrue(app.buttons["display.sound"].exists)
+        XCTAssertFalse(app.buttons["deck.only"].exists)
+    }
 }

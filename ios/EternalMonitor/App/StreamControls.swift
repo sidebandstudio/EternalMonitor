@@ -16,6 +16,8 @@ final class StreamControlsModel: ObservableObject {
     @Published var feedback: FeedbackRequest?
     /// What is being changed on the buttons.
     @Published var deckEdit: DeckEdit?
+    /// The PC of this session has buttons. One from before them has none.
+    var hasDeck = false
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
     /// Someone draws or drags: the handle is out of the way.
@@ -29,7 +31,7 @@ final class StreamControlsModel: ObservableObject {
 
     func open() {
         guard !isOpen else { return }
-        page = UserDefaults.standard.bool(forKey: Self.deckKey) ? .deck : .tiles
+        page = hasDeck && UserDefaults.standard.bool(forKey: Self.deckKey) ? .deck : .tiles
         focus = nil
         withAnimation(Motion.screen) { isOpen = true }
         UserDefaults.standard.set(true, forKey: Self.foundKey)
@@ -171,6 +173,7 @@ struct StreamControls: View {
             if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
         }
         .onChange(of: connection.sessionHasDeck, initial: true) { _, has in
+            model.hasDeck = has
             // Between two sessions the buttons stay in place.
             if !has, connection.state == .connected, model.page == .deck { model.page = .tiles }
         }

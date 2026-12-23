@@ -15,6 +15,8 @@ struct DeckGrid: View {
     var frames: PanelFrames?
 
     private var large: Bool { cell.width > 105 && cell.height > 105 }
+    /// A cell doesn't grow with the text, so the text stops where it is full.
+    private var largestText: DynamicTypeSize { !large ? .xLarge : cell.height < 150 ? .xxxLarge : .accessibility3 }
 
     var body: some View {
         DeckFlow(columns: columns, cell: cell, spacing: spacing) {
@@ -38,6 +40,7 @@ struct DeckGrid: View {
                 }
             }
         }
+        .dynamicTypeSize(...largestText)
     }
 }
 
