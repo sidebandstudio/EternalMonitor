@@ -109,6 +109,8 @@ struct TourLayer: View {
                         // there the frame around the right one shows it.
                         TourArrow().opacity(page == nil ? 1 : 0)
                     }
+                    // The two fade as one.
+                    .compositingGroup()
                     // It goes along with what it points at. With less motion
                     // the next one fades in where it belongs.
                     .id(reduceMotion ? words : "")
@@ -119,7 +121,8 @@ struct TourLayer: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .padding(.top, page == nil ? StreamControls.belowHandle : y)
                         .environment(\.layoutDirection, language.layoutDirection)
-                        .transition(.opacity)
+                        // Once the bubble and the panel are gone from there.
+                        .transition(.asymmetric(insertion: .opacity.animation(Motion.fade.delay(0.25)), removal: .opacity))
                 }
             }
             .animation(reduceMotion ? Motion.fade : Motion.screen, value: [x, y])

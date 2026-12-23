@@ -34,10 +34,12 @@ final class StreamControlsModel: ObservableObject {
         guard !isOpen else { return }
         page = .tiles
         focus = nil
-        withAnimation(Motion.screen) { isOpen = true }
+        withAnimation(Motion.screen) {
+            isOpen = true
+            // Nothing more to say where the handle is all there is.
+            if tour?.step == .handle { if tour?.isLast == true { endTour() } else { tour?.goOn() } }
+        }
         UserDefaults.standard.set(true, forKey: Self.foundKey)
-        // Nothing more to say where the handle is all there is.
-        if tour?.step == .handle { if tour?.isLast == true { endTour() } else { tour?.goOn() } }
     }
 
     func close() {
@@ -81,8 +83,11 @@ final class StreamControlsModel: ObservableObject {
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled, self.tour == tour else { return }
             if !tour.isLast { self.tour?.goOn(); return }
-            self.close()
-            self.endTour(.done)
+            // In one go, so the leaving bubble keeps its words.
+            withAnimation(Motion.leave) {
+                self.isOpen = false
+                self.endTour(.done)
+            }
         }
     }
 
