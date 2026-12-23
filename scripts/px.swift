@@ -6,6 +6,8 @@ import Foundation
 // PNG [x y width height [scale]] measures a rect in points, at the given scale.
 // PNG --video WxH measures the centered aspect-fit video rect in a screenshot.
 // --assert-pattern fails for black video or a missing amber test-pattern stripe.
+// --dimmed measures the video as it was before the reconnecting card dimmed it
+// (66 % of a near black, DisplayView).
 // --assert-ui fails for a blank UI or one without its accent: the lime of the
 // logo, the yellow of the warning icons, or amber (builds before the redesign).
 func fail(_ message: String) -> Never {
@@ -16,7 +18,8 @@ var args = Array(CommandLine.arguments.dropFirst())
 let assertPattern = args.contains("--assert-pattern")
 let assertUI = args.contains("--assert-ui")
 let quadrants = args.contains("--quadrants")
-args.removeAll { $0 == "--assert-pattern" || $0 == "--assert-ui" || $0 == "--quadrants" }
+let dimmed = args.contains("--dimmed")
+args.removeAll { $0 == "--assert-pattern" || $0 == "--assert-ui" || $0 == "--quadrants" || $0 == "--dimmed" }
 guard let path = args.first,
       let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -50,6 +53,9 @@ pixels.withUnsafeMutableBytes { bytes in
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                                     | CGBitmapInfo.byteOrder32Big.rawValue) else { fail("Cannot read PNG") }
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+}
+if dimmed {
+    for i in pixels.indices { pixels[i] = UInt8(min(255, max(0, (Double(pixels[i]) - 0.66 * 10) / 0.34))) }
 }
 var luminance = 0.0, black = 0, amber = 0, lime = 0, yellow = 0, count = 0
 for y in Int(rect.minY)..<Int(rect.maxY) {

@@ -95,7 +95,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(),
                        ["Sam's PC. Windows PC, new here", "Sam's PC. Windows PC, used today"])
         capture("names-alike", app)
-        for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
+        for (mode, title) in [("returning", nil), ("connecting-found", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
                               ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
                               ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
             app = launch(mode, given: "Main Mac")
