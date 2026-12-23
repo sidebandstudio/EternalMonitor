@@ -69,8 +69,9 @@ pub struct Announcement {
 unsafe impl Send for Announcement {}
 
 impl Announcement {
-    /// `shown` is the name iPads show.
-    pub fn start(port: u16, shown: &str) -> Option<Self> {
+    /// `shown` is the name iPads show, `proto` the newest protocol this Mac
+    /// speaks.
+    pub fn start(port: u16, shown: &str, proto: &str) -> Option<Self> {
         let (_, instance) = announced_names();
         let (kind, domain) = SERVICE_TYPE
             .trim_end_matches('.')
@@ -81,7 +82,7 @@ impl Announcement {
             error!("This Mac's name can't be announced");
             return None;
         };
-        let txt = txt_record(shown);
+        let txt = txt_record(shown, proto);
         let ended = Arc::new(AtomicBool::new(false));
         let queue = DispatchQueue::new("com.sidebandstudio.eternalmonitor.bonjour", None);
         let mut service: ServiceRef = std::ptr::null_mut();
@@ -127,8 +128,8 @@ impl Announcement {
     }
 
     /// iPads show `shown` from now on. The service keeps its name.
-    pub fn rename(&self, shown: &str) {
-        let txt = txt_record(shown);
+    pub fn rename(&self, shown: &str, proto: &str) {
+        let txt = txt_record(shown, proto);
         let service = Service(self.service);
         let mut status = 0;
         self.queue.exec_sync(|| {
@@ -195,9 +196,9 @@ extern "C-unwind" fn registered(
 }
 
 /// The TXT record: each entry behind its length.
-fn txt_record(shown: &str) -> Vec<u8> {
+fn txt_record(shown: &str, proto: &str) -> Vec<u8> {
     let mut record = Vec::new();
-    for (key, value) in txt_entries(shown) {
+    for (key, value) in txt_entries(shown, proto) {
         let entry = format!("{key}={value}");
         record.push(entry.len() as u8);
         record.extend_from_slice(entry.as_bytes());
@@ -217,6 +218,6 @@ mod tests {
         expected.extend_from_slice(version.as_bytes());
         expected
             .extend_from_slice(b"\x07proto=2\x0eplatform=macos\x13name=Studio\xe2\x80\x99s Mac");
-        assert_eq!(txt_record("Studio’s Mac"), expected);
+        assert_eq!(txt_record("Studio’s Mac", "2"), expected);
     }
 }

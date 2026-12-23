@@ -47,6 +47,13 @@ final class PairingModel: ObservableObject, Identifiable {
         submitting = false
     }
 
+    /// The PC has no code on its screen, so it didn't look at this one.
+    func showsNoCode() {
+        submitting = false
+        error = L("This PC doesn't show a code right now. Open EternalMonitor on it, then type the code.")
+        clear()
+    }
+
     private func clear() {
         refused = code
         code = ""

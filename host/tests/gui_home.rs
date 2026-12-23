@@ -13,7 +13,8 @@ use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::agents::{channel::Request, Agent, Answer};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::camera::pc_camera::Problem;
-use eternal_host::camera::{Camera, Programs};
+use eternal_host::camera::wishes::Status;
+use eternal_host::camera::{Camera, Program, Programs, Taken};
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
@@ -1923,10 +1924,18 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
 struct Taking;
 
 impl Programs for Taking {
-    fn wanted(&mut self) -> Option<usize> {
-        Some(1)
+    fn wanted(&mut self) -> Option<Taken> {
+        Some(Taken {
+            size: 1,
+            at: Instant::now(),
+            program: Program {
+                id: "video call".into(),
+                name: Some("Video Call".into()),
+            },
+        })
     }
     fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
+    fn say(&mut self, _: usize, _: &'static str) {}
     fn clear(&mut self) {}
 }
 
@@ -1941,14 +1950,14 @@ fn comes(harness: &mut Harness<'_, AnalyzerApp>, text: &str) {
 }
 
 fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
-    const WANTS: &str = "A program wants the camera";
+    const WANTS: &str = "Video Call wants the camera";
     pc.afresh();
     let shared = shared();
     live(&shared, wifi());
     let (mut harness, _commands) = window(&shared, OPENS, 1.0);
     assert!(!shows(&harness, WANTS), "nobody runs the camera");
 
-    let camera = Camera::start(|| Ok(Taking)).unwrap();
+    let camera = Camera::start(true, |on| Ok(on.then_some(Taking))).unwrap();
     assert!(shared.camera.set(camera.clone()).is_ok());
     comes(
         &mut harness,
@@ -1992,11 +2001,28 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
     comes(&mut harness, WANTS);
     answer(Doing::NoPicture);
     comes(&mut harness, "No picture from Test iPad");
+    press(&mut harness, "Ask again");
+    comes(&mut harness, WANTS);
+    answer(Doing::SwitchedOff);
+    comes(&mut harness, "The camera of Test iPad is switched off");
+
+    // Switched off in Settings, no program sees it any more.
+    press(&mut harness, "Settings");
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Camera for video calls")
+        .click();
+    harness.run_steps(4);
+    assert!(!pc.saved().camera_for_calls);
+    let until = Instant::now() + Duration::from_secs(20);
+    while camera.shown().status != Status::Idle {
+        assert!(Instant::now() < until, "a program still has the camera");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     results.extend_harness(&mut harness);
 
     // Another start, with camera access off in Windows.
     let shared = self::shared();
-    let camera = Camera::start(|| Err::<Taking, _>(Problem::AccessOff)).unwrap();
+    let camera = Camera::start(true, |_| Err::<Option<Taking>, _>(Problem::AccessOff)).unwrap();
     assert!(shared.camera.set(camera).is_ok());
     let (mut harness, _commands) = window(&shared, OPENS, 1.0);
     comes(&mut harness, "Camera access is turned off in Windows.");

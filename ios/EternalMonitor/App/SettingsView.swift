@@ -39,6 +39,12 @@ struct SettingsView: View {
         NavigationStack {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
+                    if let why = connectionManager.notPrivate {
+                        SettingsCard {
+                            SettingsRow(title: L("This connection isn't private yet"), detail: why.text) {}
+                                .accessibilityIdentifier("settings.notPrivate")
+                        }
+                    }
                     if connectionManager.pcHasSettings {
                         SettingsMoved(pc: connectionManager.sessionComputer?.fullInText, isMac: connectionManager.sessionHostIsMac)
                         connecting
@@ -88,6 +94,7 @@ struct SettingsView: View {
             SettingsLine()
             resumes
             SettingsLine()
+            camera
             // While there is no PC to ask: the graphics tablet doesn't start
             // without it, and a PC may have turned it on.
             if offersTouch {
@@ -122,7 +129,16 @@ struct SettingsView: View {
             SettingsLine()
             touch
             SettingsLine()
+            camera
             languages
+        }
+    }
+
+    @ViewBuilder
+    private var camera: some View {
+        if CameraModel.isOffered {
+            CameraSwitch(model: connectionManager.camera)
+            SettingsLine()
         }
     }
 

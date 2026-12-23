@@ -15,6 +15,7 @@ final class CameraTests: XCTestCase {
         func gets(_ kind: UInt8, _ body: Data) { lock.withLock { heard.append((kind, body)) } }
         var messages: [(UInt8, Data)] { lock.withLock { heard } }
         var pieces: [Data] { messages.filter { $0.0 == CameraMessage.piece }.map(\.1) }
+        var spares: [Data] { messages.filter { $0.0 == CameraMessage.spare }.map(\.1) }
         var states: [Data] { messages.filter { $0.0 == CameraMessage.state }.map(\.1) }
         func forget() { lock.withLock { heard = [] } }
     }
@@ -36,13 +37,16 @@ final class CameraTests: XCTestCase {
         return model
     }
 
-    override func tearDown() { StaysAwake.forCamera = false }
+    override func tearDown() {
+        StaysAwake.forCamera = false
+        UserDefaults.standard.removeObject(forKey: "cameraForCalls")
+    }
 
-    private func wanted(_ wish: UInt32, _ height: UInt16 = 720) -> Data {
+    private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer") -> Data {
         var body = Data()
         withUnsafeBytes(of: wish.littleEndian) { body.append(contentsOf: $0) }
         withUnsafeBytes(of: height.littleEndian) { body.append(contentsOf: $0) }
-        return body
+        return body + [UInt8(program.utf8.count)] + program.utf8
     }
 
     private func wait(_ what: String, _ done: () -> Bool) async {
@@ -60,7 +64,7 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle)
         // Every kind of message the PC has, and a tap before a program asks.
         model.start(.front)
-        for kind in UInt8(0x60)...0x6F { model.heard(kind, Data([3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])) }
+        for kind in UInt8(0x60)...0x6F { model.heard(kind, Data([3, 0, 0, 0, 1, 0, 0] + [UInt8](repeating: 0, count: 9) + [1])) }
         XCTAssertEqual(model.phase, .asking)
         model.heard(CameraMessage.wanted, wanted(7))
         XCTAssertEqual(model.phase, .asking)
@@ -71,13 +75,14 @@ final class CameraTests: XCTestCase {
         await wait("the camera") { model.isOn }
         XCTAssertEqual(model.phase, .on(.back, limit: nil))
         await wait("pictures") { pc.pieces.count > 20 }
+        XCTAssertFalse(pc.spares.isEmpty)
         XCTAssertEqual(asked, 0)
     }
 
     func testNothingIsSentAfterTheEnd() async {
         let ends: [(String, (CameraModel) -> Void)] = [
             ("Stop", { $0.stop() }),
-            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 6)) }),
+            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 7)) }),
             ("the connection dropped", { $0.disconnected() }),
             ("the app left the screen", { $0.leftTheScreen() }),
         ]
@@ -93,6 +98,120 @@ final class CameraTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(200))
             XCTAssertEqual(pc.pieces.count, sent, what)
         }
+    }
+
+    /// The PC says anything, in any order, and the person taps in between.
+    /// The camera only runs after a yes to this very wish.
+    func testNothingElseStartsIt() async {
+        for _ in 0..<40 {
+            let model = model()
+            var (wish, yes) = (UInt32(0), UInt32(0))
+            for _ in 0..<60 {
+                switch Int.random(in: 0..<11) {
+                case 0...3:
+                    let new = UInt32.random(in: 0...3)
+                    model.heard(CameraMessage.wanted, wanted(new, [0, 480, 1080, .max].randomElement()!))
+                    if new != wish { (wish, yes) = (new, 0) }
+                case 4:
+                    let body = Data((0..<Int.random(in: 0...40)).map { _ in .random(in: 0...3) })
+                    model.heard([0x5F, 0x60, 0x62, 0x63, 0x64, 0x65, 0x70].randomElement()!, body)
+                case 5:
+                    model.stop()
+                    yes = 0
+                case 6:
+                    model.disconnected()
+                    model.connected(to: "STUDIO-PC", send: pc.gets)
+                    (wish, yes) = (0, 0)
+                case 7: model.ask()
+                case 8:
+                    model.isSwitchedOn.toggle()
+                    yes = 0
+                default:
+                    if model.phase == .asking { yes = wish }
+                    model.start(.front)
+                }
+                if model.phase.isFilming { XCTAssert(yes == wish && wish != 0) }
+                if Bool.random() { await Task.yield() }
+            }
+            model.disconnected()
+        }
+    }
+
+    func testSwitchedOffNobodyIsAsked() async {
+        let model = model()
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        await wait("the camera") { model.isOn }
+        model.isSwitchedOn = false
+        XCTAssertEqual(model.phase, .idle)
+        let off = { CameraState(wish: $0, doing: .switchedOff, side: .front, epoch: 0).body }
+        XCTAssertEqual(pc.states.last, off(1))
+        for wish in UInt32(1)...2 { model.heard(CameraMessage.wanted, wanted(wish)) }
+        model.ask()
+        model.start(.front)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(pc.states.last, off(2))
+        XCTAssertFalse(self.model().isSwitchedOn, "the next time too")
+        model.isSwitchedOn = true
+        XCTAssertEqual(model.phase, .asking)
+    }
+
+    /// iPadOS asks, and before the answer the connection drops and comes back.
+    func testALatePermissionStartsNothing() async {
+        status = .notDetermined
+        let (answers, answer) = AsyncStream<Void>.makeStream()
+        var isAnswered = false
+        let access = CameraModel.Access(status: { self.status }, request: {
+            for await _ in answers { break }
+            self.status = .authorized
+            isAnswered = true
+            return true
+        })
+        let model = CameraModel(access: access, silence: .seconds(60), settling: .zero) { self.source }
+        model.connected(to: "STUDIO-PC", send: pc.gets)
+        model.heard(CameraMessage.wanted, wanted(1))
+        model.start(.front)
+        model.disconnected()
+        model.connected(to: "STUDIO-PC", send: pc.gets)
+        model.heard(CameraMessage.wanted, wanted(1))
+        answer.yield()
+        await wait("the answer") { isAnswered }
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.phase, .asking)
+        XCTAssertTrue(pc.pieces.isEmpty)
+    }
+
+    /// Of a large picture most pieces still wait when Stop is tapped.
+    func testStopHoldsBackWhatWaits() async throws {
+        let (camera, pc) = (SlowCamera(), pc)
+        camera.mayGoOn.signal()
+        let mayGoOn = DispatchSemaphore(value: 0)
+        let feed = CameraFeed(source: camera, send: { kind, body in
+            pc.gets(kind, body)
+            // After the first group everything else waits.
+            if pc.messages.count == 1 { camera.queue?.async { mayGoOn.wait() } }
+        }, onEvent: { _ in })
+        feed.start(.front, wanted: 1080)
+        await wait("the camera") { camera.did == ["begins"] }
+        // Noise makes many pieces.
+        let noise = try XCTUnwrap(TestCamera.picture(width: 1920, height: 1080, count: 1))
+        CVPixelBufferLockBaseAddress(noise, [])
+        arc4random_buf(CVPixelBufferGetBaseAddressOfPlane(noise, 0)!, CVPixelBufferGetBytesPerRowOfPlane(noise, 0) * 200)
+        CVPixelBufferUnlockBaseAddress(noise, [])
+        var count: Int64 = 0
+        await wait("the first pieces") {
+            count += 1
+            let time = CMTime(value: count, timescale: 30)
+            camera.queue?.async { camera.onPicture?(noise, time) }
+            return !pc.messages.isEmpty
+        }
+        // The next group is due.
+        try await Task.sleep(for: .milliseconds(50))
+        let sent = pc.messages.count
+        feed.stop()
+        mayGoOn.signal()
+        await wait("the end") { camera.did == ["begins", "ends"] }
+        XCTAssertEqual(pc.messages.count, sent)
     }
 
     /// iPadOS may take its time with the camera. Stop doesn't wait for it.
@@ -305,6 +424,25 @@ final class CameraTests: XCTestCase {
         XCTAssertTrue(sender.again(ask(4, 3)).isEmpty, "too old")
     }
 
+    /// With a group's spare piece and all but one of its pieces the last is there.
+    func testASparePieceStandsInForAnyOfItsGroup() {
+        var sender = CameraSender(epoch: 1)
+        let pieces = sender.pieces(of: Data((0..<19_000).map { UInt8(truncatingIfNeeded: $0 * 7) }), isWhole: false, time: 5)
+        let spares = CameraSender.spares(of: pieces)
+        XCTAssertEqual([pieces.count, spares.count], [18, 3])
+        for lost in pieces.indices {
+            var sum = [UInt8](spares[lost % 3].dropFirst(CameraPiece.headerSize))
+            for other in stride(from: lost % 3, to: 18, by: 3) where other != lost {
+                let payload = pieces[other].dropFirst(CameraPiece.headerSize)
+                let length = [UInt8(payload.count & 0xFF), UInt8(payload.count >> 8)]
+                for (index, byte) in (length + payload).enumerated() { sum[index] ^= byte }
+            }
+            let length = Int(sum[0]) | Int(sum[1]) << 8
+            XCTAssertEqual(Data(sum[2...].prefix(length)), pieces[lost].dropFirst(CameraPiece.headerSize))
+        }
+        XCTAssertTrue(CameraSender.spares(of: []).isEmpty)
+    }
+
     // MARK: How sharp
 
     func testTheNetworkDecidesHowSharp() {
@@ -360,16 +498,20 @@ final class CameraTests: XCTestCase {
         let url = try XCTUnwrap(Bundle(for: CameraTests.self).url(forResource: "camera_vectors", withExtension: "txt", subdirectory: "testdata"))
         let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
         let bodies = Dictionary(uniqueKeysWithValues: lines.map { ($0[0], Data(hex: $0[1])) })
-        XCTAssertEqual(bodies.count, 5)
+        XCTAssertEqual(bodies.count, 6)
 
         let piece = CameraPiece(epoch: 3, picture: 0x0102_0304, piece: 2, pieces: 9, isWhole: true, time: 0x1122_3344_5566)
         var body = piece.body(Data([7, 8, 9]))
         body[0] |= CameraPiece.again
         XCTAssertEqual(body, bodies["60"])
-        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720))
+        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720, program: "Größer"))
         XCTAssertEqual(CameraState(wish: 258, doing: .on, side: .back, epoch: 3).body, bodies["62"])
         XCTAssertEqual(CameraMissing(bodies["63"]!), CameraMissing(epoch: 3, picture: 515, pieces: 9, missing: [0, 4, 8]))
         XCTAssertEqual(CameraReport(bodies["64"]!), CameraReport(epoch: 3, newest: 515, received: 0x11170, missed: 300, needsWholePicture: true))
+        let pieces = [Data([1, 2, 3, 4]), Data([5, 6, 7, 8]), Data([9])].enumerated().map { index, payload in
+            CameraPiece(epoch: 3, picture: 0x0102_0304, piece: UInt16(index), pieces: 3, isWhole: true, time: 0x1122_3344_5566).body(payload)
+        }
+        XCTAssertEqual(CameraSender.spares(of: pieces), [bodies["65"]])
         for body in bodies.values {
             for length in 0..<5 {
                 XCTAssertNil(CameraWanted(body.prefix(length)))
@@ -388,9 +530,11 @@ private final class SlowCamera: CameraSource, @unchecked Sendable {
     let mayGoOn = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var log: [String] = []
+    private(set) var queue: DispatchQueue?
     var did: [String] { lock.withLock { log } }
 
     func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        self.queue = queue
         lock.withLock { log.append("begins") }
         mayGoOn.wait()
         return true

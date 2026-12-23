@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   The host runs with the hardened runtime and needs no exceptions or
-  entitlements. Each one it might seem to need, and why it doesn't:
+  entitlements, except the Keychain for private connections, which only a copy
+  with a provisioning profile may have (Keychain.entitlements). Each other one
+  it might seem to need, and why it doesn't:
   - Network (com.apple.security.network.*): sandbox-only; the app is not
     sandboxed, and the private CGVirtualDisplay API rules the sandbox out.
     Local Network access is a privacy prompt (NSLocalNetworkUsageDescription).

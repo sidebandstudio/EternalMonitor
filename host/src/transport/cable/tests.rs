@@ -1815,6 +1815,33 @@ async fn an_ipad_that_falls_asleep_keeps_its_connection() {
     assert_eq!(pc.0.lock().opened, ["a"]);
 }
 
+/// A link over our own way to a stand-in that sends back whatever it gets.
+/// What it returns puts the iPad to sleep and waits until that is noticed.
+pub(crate) async fn a_link_over_our_own_way(
+) -> (FramedLink, PeerId, impl AsyncFnOnce(&FramedLink, &[u8])) {
+    let pipe = Arc::new(StandIn::new(Manners::default()));
+    let mux = Mux::start(Arc::clone(&pipe) as Arc<dyn Pipe>, PATIENCE).unwrap();
+    let peer = PeerId::usb(FIRST_NUMBER);
+    let stream = mux.connect(APP_PORT).await.unwrap();
+    let link = FramedLink::connect(stream, peer, Arc::default());
+    let link = link.await.unwrap();
+    (
+        link,
+        peer,
+        async move |link: &FramedLink, datagram: &[u8]| {
+            pipe.sleep();
+            link.send(peer, datagram).await.unwrap();
+            let mut now = Instant::now();
+            reaches("an answer is due", || {
+                now += Duration::from_secs(1);
+                mux.check(now);
+                mux.is_silent()
+            })
+            .await;
+        },
+    )
+}
+
 /// A cable with one iPad that a person asked for, for the tests of others.
 /// Closing its stand-in ends the connection; the iPad stays plugged in.
 pub(crate) fn cable_with_an_ipad() -> (Arc<Cable>, impl Fn()) {

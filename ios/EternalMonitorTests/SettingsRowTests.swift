@@ -98,7 +98,7 @@ final class SettingsRowTests: XCTestCase {
         let storage = Storage()
         let store = PairingStore(storage: storage)
         try store.save(token: Data(1...16), hostName: "PC", address: "192.0.2.1:9876")
-        let manager = ConnectionManager(pairingStore: store)
+        let manager = ConnectionManager(pairingStore: store, privateKeys: InMemoryKeyStore())
         storage.refuses = true
         XCTAssertFalse(manager.forgetPairedHosts())
         XCTAssertTrue(store.hasPairings)

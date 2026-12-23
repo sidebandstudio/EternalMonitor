@@ -695,7 +695,8 @@ which few people knew. Now the PC reaches the iPad by itself
   those become with a secret of this PC. "Forget all iPads" deletes that file.
 - **What it changes for others.** Windows has one event for all Apple devices.
   While we hold it, an iPhone or a second iPad that is plugged in shows its second
-  interface too, and its photos are gone from Windows for 5 to 15 seconds.
+  interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
+  go once our iPad is open doesn't help: its interface goes away within two seconds.
 - **Only one side at a time.** Apple's service can't see an iPad we hold, and we
   can't reach one it holds. Someone who opens Apple Devices gets a line with a
   button that hands the iPad over. We never end another program. After the sign-in

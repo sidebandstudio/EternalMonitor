@@ -16,26 +16,27 @@ pub enum Problem {
 }
 
 #[cfg(windows)]
-pub use windows_impl::{remove, remove_if_requested, PcCamera};
+pub use windows_impl::{make, remove, remove_if_requested, PcCamera};
 
 #[cfg(windows)]
 mod windows_impl {
+    use std::collections::BTreeMap;
     use std::ffi::c_void;
+    use std::path::Path;
     use std::ptr::NonNull;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
 
     use eternal_wire::camera::feed::{
-        feed_bytes, section_names, Pictures, Wish, CAMERA_NAME, CLASS_ID, SLOTS, USER_ATTRIBUTE,
-        WISH_BYTES,
+        feed_bytes, section_names, Pictures, Wish, CAMERA_NAME, CLASS_ID, SIZES, SLOTS,
+        STALE_AFTER_MS, USER_ATTRIBUTE, WISH_BYTES,
     };
     use windows::core::{
         implement, s, w, Error, Interface, Result, GUID, HRESULT, HSTRING, PCSTR, PCWSTR, PWSTR,
     };
     use windows::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, ERROR_NOT_SUPPORTED,
-        E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER,
+        ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
     };
     use windows::Win32::Media::MediaFoundation::{
         IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback,
@@ -43,7 +44,8 @@ mod windows_impl {
         MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime,
         MFVirtualCameraLifetime_System, MFVirtualCameraType,
         MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_LITE,
-        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_INVALIDREQUEST, MF_VERSION,
+        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_INVALIDREQUEST,
+        MF_E_NOT_FOUND, MF_VERSION,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
@@ -73,7 +75,9 @@ mod windows_impl {
     };
 
     use super::Problem;
-    use crate::camera::Programs;
+    use crate::camera::{lock, words, Program, Programs, Taken};
+    use crate::i18n::{self, Lang};
+    use crate::startup::port;
 
     /// The camera in every program's list, and the memory behind it.
     pub struct PcCamera {
@@ -81,23 +85,60 @@ mod windows_impl {
         pictures: Pictures,
         wish: Wish,
         last_picture: u64,
-        /// Somebody else's program has the camera open, too.
-        stranger: Arc<AtomicBool>,
+        /// The program that opened the camera, as Windows told the DLL, and
+        /// whether it is the user's own. It may end while others go on.
+        opener: Option<(u32, bool)>,
+        users: Arc<Mutex<Users>>,
+        /// The program of the last answer.
+        program: u32,
+        /// What programs call themselves, by their file.
+        names: BTreeMap<String, Arc<OnceLock<Option<String>>>>,
+        /// The still picture with these words, and when it was last shown.
+        said: Option<(Words, Vec<u8>, u64)>,
         watch: Option<IMFSensorActivityMonitor>,
         // After their users: dropped last.
         sections: [Section; 2],
+    }
+
+    /// For which size, which words, and their language.
+    type Words = (usize, &'static str, Lang);
+
+    /// Who has the camera open, as Windows reports it.
+    #[derive(Default)]
+    struct Users {
+        /// One that is not the user's own, or that can't be told.
+        stranger: bool,
+        /// The user's own programs that take pictures.
+        programs: Vec<u32>,
+    }
+
+    /// The camera for this user's programs, or with `false` none: it is out of
+    /// their lists. For [`crate::camera::Camera::start`].
+    pub fn make(on: bool) -> std::result::Result<Option<PcCamera>, Problem> {
+        check()?;
+        if on {
+            PcCamera::open().map(Some)
+        } else {
+            remove().map(|()| None)
+        }
+    }
+
+    /// Whether this PC can have the camera at all.
+    fn check() -> std::result::Result<(), Problem> {
+        if is_arm() {
+            return Err(Problem::Arm);
+        }
+        if !is_registered() {
+            return Err(Problem::NotHere);
+        }
+        Ok(())
     }
 
     impl PcCamera {
         /// Makes the camera if this user has none yet. Takes a moment, so not
         /// for the window's thread.
         pub fn open() -> std::result::Result<Self, Problem> {
-            if is_arm() {
-                return Err(Problem::Arm);
-            }
-            if !is_registered() {
-                return Err(Problem::NotHere);
-            }
+            check()?;
             let mut camera = Self::without_windows_camera().map_err(problem)?;
             let made = find_or_make()?;
             // SAFETY: an object of our own.
@@ -119,7 +160,7 @@ mod windows_impl {
                     camera: link(camera).map_err(problem)?,
                     user: self.user.clone(),
                     pictures: Pictures::new(self.sections[0].start),
-                    stranger: self.stranger.clone(),
+                    users: self.users.clone(),
                 }
                 .into();
                 let mut watch = std::ptr::null_mut();
@@ -153,7 +194,11 @@ mod windows_impl {
                 pictures,
                 wish,
                 last_picture: 0,
-                stranger: Arc::default(),
+                opener: None,
+                users: Arc::default(),
+                program: 0,
+                names: BTreeMap::new(),
+                said: None,
                 watch: None,
                 sections,
             })
@@ -162,6 +207,34 @@ mod windows_impl {
         /// The user whose camera this is, as the DLL knows them.
         pub fn user() -> String {
             user_sid().unwrap_or_default()
+        }
+
+        /// Who this program is, as far as Windows says. What it calls itself
+        /// comes a moment later: its file may be on a network that is slow.
+        fn who(&mut self, program: u32) -> Program {
+            let file = port::image_path(program).map(|(file, _)| file.to_lowercase());
+            // Many programs show their window with this one.
+            let Some(file) = file.filter(|file| !file.ends_with("\\msedgewebview2.exe")) else {
+                return Program {
+                    id: program.to_string(),
+                    name: None,
+                };
+            };
+            let name = self.names.entry(file.clone()).or_insert_with(|| {
+                let name = Arc::new(OnceLock::new());
+                let (found, file) = (name.clone(), file.clone());
+                std::thread::spawn(move || {
+                    let stem = || Some(Path::new(&file).file_stem()?.to_str()?.to_owned());
+                    let name = port::description(&file).or_else(stem);
+                    let name = name.map(|name| eternal_wire::name::clean(&name, None));
+                    let _ = found.set(name.filter(|name| !name.is_empty()));
+                });
+                name
+            });
+            Program {
+                name: name.get().cloned().flatten(),
+                id: file,
+            }
         }
     }
 
@@ -175,18 +248,46 @@ mod windows_impl {
     }
 
     impl Programs for PcCamera {
-        fn wanted(&mut self) -> Option<usize> {
-            let asked = self
-                .wish
-                .asked(now_ms())
-                .filter(|asked| belongs_to(asked.program, &self.user));
-            self.pictures.let_see(asked.map(|asked| asked.program));
-            // Only now, or one that joins this moment would be let in again.
-            if self.stranger.load(Ordering::SeqCst) {
+        fn wanted(&mut self) -> Option<Taken> {
+            let now = now_ms();
+            let Some(asked) = self.wish.asked(now) else {
                 self.pictures.let_see(None);
+                self.opener = None;
                 return None;
+            };
+            let before = self
+                .opener
+                .filter(|(program, _)| *program == asked.program)
+                .map(|(_, is_ours)| is_ours);
+            if before.is_none() {
+                self.clear();
             }
-            asked.map(|asked| asked.size)
+            // Once it ended, others may go on with what it opened.
+            let is_ours = belongs_to(asked.program, &self.user).or(before) == Some(true);
+            self.opener = Some((asked.program, is_ours));
+            let program = {
+                // Nobody joins while this lets the program in.
+                let users = lock(&self.users);
+                let may_see = is_ours && !users.stranger;
+                self.pictures.let_see(may_see.then_some(asked.program));
+                if !may_see {
+                    return None;
+                }
+                // Windows gives all who take pictures the same ones.
+                let first = users.programs.first().copied();
+                [self.program, asked.program]
+                    .into_iter()
+                    .find(|program| users.programs.contains(program))
+                    .or(first)
+                    .unwrap_or(asked.program)
+            };
+            self.program = program;
+            let ago = Duration::from_millis(now.saturating_sub(asked.at_ms));
+            Some(Taken {
+                size: asked.size,
+                at: Instant::now().checked_sub(ago)?,
+                program: self.who(program),
+            })
         }
 
         fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8])) {
@@ -194,7 +295,24 @@ mod windows_impl {
             self.pictures.write(size, self.last_picture, now_ms(), draw);
         }
 
+        fn say(&mut self, size: usize, words: &'static str) {
+            let (now, wanted) = (now_ms(), (size, words, i18n::window()));
+            let mut said = self.said.take().filter(|(words, ..)| *words == wanted);
+            let (_, picture, at) = said.get_or_insert_with(|| {
+                let (_, _, lang) = wanted;
+                let words = i18n::text_in(lang, words, &[]);
+                (wanted, words::picture(SIZES[size], &words, lang), 0)
+            });
+            // The DLL shows no picture that is old.
+            if now.saturating_sub(*at) >= STALE_AFTER_MS / 2 {
+                *at = now;
+                self.show(size, &mut |to| to.copy_from_slice(picture));
+            }
+            self.said = said;
+        }
+
         fn clear(&mut self) {
+            self.said = None;
             self.pictures.clear();
             self.last_picture += SLOTS;
         }
@@ -206,36 +324,61 @@ mod windows_impl {
         camera: HSTRING,
         user: String,
         pictures: Pictures,
-        stranger: Arc<AtomicBool>,
+        users: Arc<Mutex<Users>>,
+    }
+
+    impl Joined {
+        fn users(&self, report: Option<&IMFSensorActivitiesReport>) -> Result<Users> {
+            let mut users = Users::default();
+            // SAFETY: live objects.
+            unsafe {
+                let report = report.ok_or_else(Error::empty)?;
+                let camera = match report.GetActivityReportByDeviceName(&self.camera) {
+                    // Nobody has it.
+                    Err(error) if error.code() == MF_E_NOT_FOUND => return Ok(users),
+                    camera => camera?,
+                };
+                for index in 0..camera.GetProcessCount()? {
+                    let activity = camera.GetProcessActivity(index)?;
+                    let program = activity.GetProcessId()?;
+                    if belongs_to(program, &self.user) != Some(true) {
+                        users.stranger = true;
+                    } else if activity.GetStreamingState()?.as_bool() {
+                        users.programs.push(program);
+                    }
+                }
+            }
+            Ok(users)
+        }
     }
 
     impl IMFSensorActivitiesReportCallback_Impl for Joined_Impl {
         fn OnActivitiesReport(&self, report: Option<&IMFSensorActivitiesReport>) -> Result<()> {
-            let mut stranger = false;
-            // SAFETY: live objects.
-            unsafe {
-                // No report when nobody has this camera.
-                let camera =
-                    report.map(|report| report.GetActivityReportByDeviceName(&self.camera));
-                if let Some(Ok(camera)) = camera {
-                    for index in 0..camera.GetProcessCount()? {
-                        let program = camera.GetProcessActivity(index)?.GetProcessId()?;
-                        stranger |= !belongs_to(program, &self.user);
-                    }
+            // Who can't be told is a stranger.
+            let users = self.users(report).unwrap_or_else(|error| {
+                tracing::warn!(%error, "Windows doesn't say who has the camera open");
+                Users {
+                    stranger: true,
+                    ..Users::default()
+                }
+            });
+            let mut known = lock(&self.users);
+            if users.stranger {
+                self.pictures.let_see(None);
+                if !known.stranger {
+                    tracing::warn!("Another user's program opened the camera, so it shows nothing");
                 }
             }
-            if !self.stranger.swap(stranger, Ordering::SeqCst) && stranger {
-                self.pictures.let_see(None);
-                tracing::warn!("Another user's program opened the camera, so it shows nothing");
-            }
+            *known = users;
             Ok(())
         }
     }
 
-    /// Whether this program is the user's own. Windows doesn't let every
-    /// program ask that about one that runs as administrator: on this user's
-    /// desktop it is theirs. Without a desktop, in session 0, it is not known.
-    fn belongs_to(program: u32, user: &str) -> bool {
+    /// Whether this program is the user's own, or `None` when it has ended.
+    /// Windows doesn't let every program ask that about one that runs as
+    /// administrator: on this user's desktop it is theirs. Without a desktop,
+    /// in session 0, it is not known, and so not theirs.
+    fn belongs_to(program: u32, user: &str) -> Option<bool> {
         // SAFETY: a handle of our own, closed after its use.
         let owner = unsafe {
             OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, program).and_then(|process| {
@@ -245,11 +388,12 @@ mod windows_impl {
             })
         };
         match owner {
-            Ok(owner) => owner == user,
-            Err(_) => session_of(program).is_some_and(|session| {
+            Ok(owner) => Some(owner == user),
+            Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => None,
+            Err(_) => Some(session_of(program).is_some_and(|session| {
                 // SAFETY: always allowed.
                 session != 0 && Some(session) == session_of(unsafe { GetCurrentProcessId() })
-            }),
+            })),
         }
     }
 

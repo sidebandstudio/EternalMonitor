@@ -464,14 +464,17 @@ mod tests {
         let before = card.levels();
         println!("sound: {before:?}");
         if let Some((volume, muted)) = before.sound {
-            let other = if volume > 50 { 20 } else { 60 };
-            let changed = card.set_volume(other) && card.mute(!muted);
+            // Never louder than it was: only quieter and off, for a moment.
+            let quieter = volume.saturating_sub(10);
+            let changed = card.set_volume(quieter) && card.mute(true);
             let now = card.levels().sound;
             assert!(card.set_volume(volume) && card.mute(muted));
             assert!(changed);
-            assert_eq!(now, Some((other, !muted)));
+            assert_eq!(now, Some((quieter, true)));
         }
-        if let Some(muted) = before.mic_muted {
+        // The microphone and the player only when asked for.
+        let all = std::env::var_os("EM_DECK_ALL").is_some();
+        if let Some(muted) = before.mic_muted.filter(|_| all) {
             let changed = card.mute_mic(!muted);
             let now = card.levels().mic_muted;
             assert!(card.mute_mic(muted));
@@ -479,7 +482,9 @@ mod tests {
             assert_eq!(now, Some(!muted));
         }
         assert_eq!(card.levels(), before);
-        println!("music: {:?}", media::Session::new().playing());
+        if all {
+            println!("music: {:?}", media::Session::new().playing());
+        }
 
         let mut shell = Explorer::<programs::Windows>::new();
         println!("browser: {:?}", shell.browser());

@@ -52,6 +52,20 @@ enum ConnectionProblem: Equatable {
     /// The PC answered, but Windows won't let it capture its screen from the
     /// graphics card EternalMonitor runs on, as on some laptops with two.
     case pcGraphicsCard(PCGraphicsCard)
+    /// The PC takes none of this iPad's keys, as after Remove there.
+    case notRecognized
+    /// Nobody answered the typed code the private way, and nothing says that
+    /// the PC knows it.
+    case mayBeOlder
+    /// The PC paired and then didn't know the key it had just made.
+    case notPaired
+    /// Something answers for a PC this iPad connected to privately as a
+    /// version from before that does.
+    case pcWentBack
+    /// A PC on the cable, by its name, that this iPad isn't paired with.
+    case newPC(String)
+    /// This iPad can't read its pairings or keys.
+    case pairingsUnreadable
 
     enum StreamWait: Equatable {
         /// Someone clicked Stop on the PC.
@@ -84,6 +98,7 @@ enum ConnectionProblem: Equatable {
             case "too_many_capture_apps": return "Another app is recording or sharing the screen."
             case "session_disconnected": return "Nobody is signed in to Windows right now."
             case "driver_not_responding": return "The graphics driver isn't responding."
+            case "locked": return "It is locked."
             default: return nil
             }
         }
@@ -124,7 +139,8 @@ enum ConnectionProblem: Equatable {
     /// The PC said so, or showed it: no guess of this iPad replaces it.
     var isAnswer: Bool {
         switch self {
-        case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard:
+        case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard,
+             .notRecognized, .notPaired, .mayBeOlder, .pcWentBack, .newPC, .pairingsUnreadable:
             return true
         default: return false
         }

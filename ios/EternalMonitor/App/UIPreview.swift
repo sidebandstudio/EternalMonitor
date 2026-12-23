@@ -8,7 +8,8 @@ import SwiftUI
 /// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
-/// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring|reconnecting
+/// |error-wifi-off|not-streaming|mismatch|private-not-recognized|private-older|private-went-back|private-new-cable
+/// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|reconnecting
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
@@ -211,6 +212,11 @@ enum UIPreview {
             manager.preview(problem: .pcUpdating(.reconnecting), watching: true)
         case "error-wifi-off":
             manager.problem = .wifiOff
+        case "private-not-recognized": manager.preview(problem: .notRecognized)
+        case "private-older": manager.preview(problem: .mayBeOlder)
+        case "private-went-back": manager.preview(problem: .pcWentBack)
+        case "private-new-cable": manager.preview(problem: .newPC("STUDIO-PC"))
+        case "private-unreadable": manager.preview(problem: .pairingsUnreadable)
         case "mismatch":
             manager.versionMismatch = .iPadOlder
             manager.connectionError = VersionMismatch.iPadOlder.message

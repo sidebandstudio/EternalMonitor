@@ -614,9 +614,16 @@ struct TroubleScreen: View {
                         .buttonStyle(ConnectButtonStyle(kind: .primary))
                         .accessibilityIdentifier(id(action))
                 }
-                Button(action: useCable) { Label(L("Use a cable"), systemImage: "cable.connector") }
-                    .buttonStyle(ConnectButtonStyle(kind: .secondary))
-                    .accessibilityIdentifier("connect.useCable")
+                if let otherwise = trouble.otherwise {
+                    Button { act(otherwise) } label: { Text(title(otherwise)) }
+                        .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                        .accessibilityIdentifier(id(otherwise))
+                }
+                if trouble.offersCable {
+                    Button(action: useCable) { Label(L("Use a cable"), systemImage: "cable.connector") }
+                        .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                        .accessibilityIdentifier("connect.useCable")
+                }
                 Button(action: help) { Text(L("Get help")) }
                     .buttonStyle(ConnectButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("connect.help")
@@ -674,6 +681,11 @@ struct TroubleScreen: View {
         case .openSettings: return L("Open Settings")
         case .editAddress: return L("Type the address")
         case .updateThisApp: return IPadUpdate.title
+        case .pairAgain: return L("Pair again")
+        case .pair: return L("Pair")
+        case .connectOpenly: return L("Connect anyway")
+        case .forgetPC: return L("Forget this PC")
+        case .forgetAll: return L("Forget paired PCs")
         }
     }
 
@@ -683,6 +695,11 @@ struct TroubleScreen: View {
         case .openSettings: return "connect.openSettings"
         case .editAddress: return "connect.type"
         case .updateThisApp: return "connect.updateApp"
+        case .pairAgain: return "connect.pairAgain"
+        case .pair: return "connect.pair"
+        case .connectOpenly: return "connect.openly"
+        case .forgetPC: return "connect.forgetPC"
+        case .forgetAll: return "connect.forgetAll"
         }
     }
 }

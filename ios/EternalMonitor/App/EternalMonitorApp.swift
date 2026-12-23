@@ -44,7 +44,7 @@ struct EternalMonitorApp: App {
                     // connects immediately, bypassing the connect screen.
                     if let target = E2E.autoconnectTarget {
                         connectionManager.connect(host: target.host, port: target.port, token: target.token,
-                                                  found: target.found)
+                                                  scan: target.scan, found: target.found)
                     } else if returnsAtLaunch {
                         connectionManager.returnToLastPC()
                     }

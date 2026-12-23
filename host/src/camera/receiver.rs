@@ -1,13 +1,16 @@
 //! Puts a device's pictures together and decodes them.
 //!
-//! On the way a piece can get lost. It is asked for once more, as on the way
-//! to the device. A picture that stays incomplete breaks all that build on it:
-//! the last good one stays until the device has sent one that stands alone.
+//! On the way a piece can get lost. Mostly the spare ones stand in for it
+//! ([`eternal_wire::camera::spare`]). Else it is asked for once more, as on
+//! the way to the device. A picture that stays incomplete breaks all that
+//! build on it: the last good one stays until the device has sent one that
+//! stands alone.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use eternal_wire::camera::wire::{read_piece, Missing, Report, MISSING, REPORT};
+use eternal_wire::camera::spare::Rebuilder;
+use eternal_wire::camera::wire::{read_piece, Missing, Report, MISSING, REPORT, SPARE};
 use eternal_wire::reassembly::Reassembler;
 use eternal_wire::v2::media::MediaHeader;
 use ffmpeg_next::codec::{decoder, threading, Context, Flags, Id};
@@ -42,6 +45,7 @@ const LONGEST_SIDE: u32 = 4096;
 pub type Message = (u8, Vec<u8>);
 
 pub struct Receiver {
+    rebuilder: Rebuilder,
     assembler: Reassembler,
     decoder: decoder::Video,
     next: Video,
@@ -66,8 +70,8 @@ pub struct Receiver {
     outbox: Vec<Message>,
 }
 
-/// Which pieces came at the first try. Those that had to be sent again say how
-/// good the network is, not those that never came.
+/// Which pieces came at the first try. Those that had to be sent again or made
+/// from others say how good the network is, not those that never came.
 #[derive(Default)]
 struct Arrivals {
     /// For each of the newest pictures, how many came, and how many it has.
@@ -79,14 +83,14 @@ struct Arrivals {
 }
 
 impl Arrivals {
-    fn piece(&mut self, header: &MediaHeader) {
+    fn piece(&mut self, header: &MediaHeader, is_spare: bool) {
         let picture = header.frame_seq;
         if picture <= self.counted {
             return;
         }
         let entry = self.pictures.entry(picture);
         let (came, _) = entry.or_insert((0, header.frag_count.into()));
-        *came += u32::from(!header.is_retransmit);
+        *came += u32::from(!header.is_retransmit && !is_spare);
         while let Some((&oldest, &(came, pieces))) = self.pictures.first_key_value() {
             if picture < oldest.saturating_add(SETTLED) {
                 break;
@@ -114,6 +118,7 @@ impl Receiver {
     /// Takes the pictures from this epoch on.
     pub fn new(epoch: u32, now: Instant) -> Result<Self, ffmpeg_next::Error> {
         Ok(Self {
+            rebuilder: Rebuilder::default(),
             assembler: assembler(USUAL_ROUND_TRIP),
             decoder: open_decoder()?,
             next: Video::empty(),
@@ -135,6 +140,7 @@ impl Receiver {
     /// Waits for a picture that stands alone. This PC threw pieces away,
     /// because it is too slow for them: to the device that is like losing them.
     pub fn start_over(&mut self, thrown_away: u32) {
+        self.rebuilder = Rebuilder::default();
         self.assembler = assembler(self.round_trip);
         self.decoded = 0;
         self.broken = true;
@@ -144,9 +150,9 @@ impl Receiver {
         self.arrivals.miss(thrown_away);
     }
 
-    /// A piece came. Decodes what it completes into `picture`; true when there
-    /// is a new one to show.
-    pub fn piece(&mut self, body: &[u8], now: Instant, picture: &mut Video) -> bool {
+    /// A piece came, or a spare one. Decodes what it completes into `picture`;
+    /// true when there is a new one to show.
+    pub fn piece(&mut self, kind: u8, body: &[u8], now: Instant, picture: &mut Video) -> bool {
         let Ok((header, payload)) = read_piece(body) else {
             return false;
         };
@@ -158,12 +164,19 @@ impl Receiver {
             self.arrivals = Arrivals::default();
             self.start_over(0);
         }
-        self.arrivals.piece(&header);
+        let is_spare = kind == SPARE;
+        self.arrivals.piece(&header, is_spare);
         self.look_for_gone(header.frame_seq, now);
         if header.is_retransmit {
             self.learn_round_trip(header.frame_seq, now);
         }
-        self.assembler.add_media(header, payload, now);
+        let rebuilt = self.rebuilder.add(&header, payload, is_spare);
+        if !is_spare {
+            self.assembler.add_media(header, payload, now);
+        }
+        if let Some((header, payload)) = rebuilt {
+            self.assembler.add_media(header, &payload, now);
+        }
         self.take(now, picture)
     }
 

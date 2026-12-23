@@ -45,8 +45,17 @@ final class CameraModel: ObservableObject {
     @Published private(set) var phase = Phase.idle {
         didSet { StaysAwake.forCamera = phase.isFilming }
     }
-    /// The PC that asks.
+    /// The PC that asks, and what the program there calls itself.
     private(set) var pc = ""
+    private(set) var program: String?
+    /// Camera for video calls, in Settings. The PC has no say in it.
+    @Published var isSwitchedOn = UserDefaults.standard.flag(forKey: "cameraForCalls") {
+        didSet {
+            guard isSwitchedOn != oldValue else { return }
+            UserDefaults.standard.set(isSwitchedOn, forKey: "cameraForCalls")
+            if isSwitchedOn { ask() } else { turnOff(.idle) }
+        }
+    }
 
     var isOn: Bool { if case .on = phase { true } else { false } }
     var session: AVCaptureSession? { feed?.source.session }
@@ -111,8 +120,8 @@ final class CameraModel: ObservableObject {
         lines = Int(wanted.height)
         if wanted.wish != wish {
             close()
-            wish = wanted.wish
-            if let answered, answered.wish == wish { phase = .off(answered.why) } else { ask() }
+            (wish, program) = (wanted.wish, wanted.program)
+            if isSwitchedOn, let answered, answered.wish == wish { phase = .off(answered.why) } else { ask() }
         }
         feed?.want(lines)
         tell()
@@ -128,7 +137,7 @@ final class CameraModel: ObservableObject {
     private func tell() {
         guard wish != 0 else { return }
         let doing: CameraState.Doing = switch phase {
-        case .idle: .off
+        case .idle: isSwitchedOn ? .off : .switchedOff
         case .asking, .starting: .asking
         case .on: .on
         case .off(.notNow): .notNow
@@ -143,7 +152,7 @@ final class CameraModel: ObservableObject {
 
     /// Shows the question, also after Not now and after Stop.
     func ask() {
-        guard wish != 0, feed == nil else { return }
+        guard isSwitchedOn, wish != 0, feed == nil else { return }
         askedAt = .now
         answered = nil
         phase = isRefused ? .off(.notAllowed) : .asking
@@ -159,7 +168,7 @@ final class CameraModel: ObservableObject {
 
     /// Starts the camera: the only way it ever does.
     func start(_ side: CameraSide) {
-        guard wish != 0, feed == nil, !phase.isFilming, !isSettling else { return }
+        guard phase == .asking, !isSettling else { return }
         self.side = side
         phase = .starting(side)
         guard access.status() == .notDetermined else { return open() }
@@ -167,7 +176,7 @@ final class CameraModel: ObservableObject {
         Task {
             _ = await access.request()
             // The program may have let go while iPadOS asked.
-            if wish == asked, case .starting = phase { open() }
+            if wish == asked, feed == nil, case .starting = phase { open() }
         }
     }
 
@@ -221,11 +230,15 @@ final class CameraModel: ObservableObject {
     }
 
     private func turnOff(_ why: Why) {
+        if wish != 0, why == .notNow || why == .stopped { answered = (wish, why) }
+        turnOff(.off(why))
+    }
+
+    private func turnOff(_ phase: Phase) {
         let wasOn = feed != nil
         close()
         guard wish != 0 else { return }
-        if why == .notNow || why == .stopped { answered = (wish, why) }
-        phase = .off(why)
+        self.phase = phase
         tell()
         guard wasOn else { return }
         // The first one may get lost, and the PC would show the last picture on.
@@ -250,6 +263,10 @@ enum StaysAwake {
 
 #if DEBUG
 extension CameraModel {
+    /// Whether Settings show the switch: with the first PC that can have the
+    /// camera. Until then only for screenshots.
+    static var isOffered: Bool { UIPreview.mode.hasPrefix("camera") }
+
     /// The real camera, or for screenshots a picture made here.
     static func make() -> CameraModel {
         guard UIPreview.mode.hasPrefix("camera") else { return CameraModel() }
@@ -260,13 +277,17 @@ extension CameraModel {
     /// A program wants the camera. "-on" says yes, and "-off" stops it again.
     func preview() {
         connected(to: "STUDIO-PC") { _, _ in }
-        heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0x38, 4]))
+        isSwitchedOn = true
+        let program = UIPreview.mode.contains("unknown") ? "" : "Video Call"
+        heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0x38, 4, UInt8(program.utf8.count)] + program.utf8))
         if UIPreview.mode.hasSuffix("on") { start(.front) }
         if UIPreview.mode.hasSuffix("off") { notNow() }
     }
 }
 #else
 extension CameraModel {
+    static let isOffered = false
+
     static func make() -> CameraModel { CameraModel() }
 }
 #endif
