@@ -178,6 +178,7 @@ dependencies = [
 name = "eternal-wire"
 version = "0.4.0"
 dependencies = [
+ "curve25519-dalek",
  "ring",
  "snow",
  "subtle",
