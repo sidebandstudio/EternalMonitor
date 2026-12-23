@@ -12519,73 +12519,73 @@
         }
       }
     },
-    "Keep Apple Devices open on the PC." : {
+    "Plug in the cable and open EternalMonitor on your PC." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أبقِ Apple Devices مفتوحًا على الكمبيوتر."
+            "value" : "وصّل الكابل وافتح EternalMonitor على الكمبيوتر."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lass Apple Devices auf dem PC geöffnet."
+            "value" : "Steck das Kabel an und öffne EternalMonitor auf deinem PC."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep Apple Devices open on the PC."
+            "value" : "Plug in the cable and open EternalMonitor on your PC."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantén Apple Devices abierto en el PC."
+            "value" : "Conecta el cable y abre EternalMonitor en tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Laissez Apple Devices ouvert sur le PC."
+            "value" : "Branchez le câble et ouvrez EternalMonitor sur votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC पर Apple Devices खुला रखें।"
+            "value" : "केबल लगाएँ और अपने PC पर EternalMonitor खोलें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で Apple Devices を開いたままにしてください。"
+            "value" : "ケーブルを差し込み、PC で EternalMonitor を開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 Apple Devices를 열어 두세요."
+            "value" : "케이블을 꽂고 PC에서 EternalMonitor를 여세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantenha o Apple Devices aberto no PC."
+            "value" : "Conecte o cabo e abra o EternalMonitor no seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не закрывайте Apple Devices на ПК."
+            "value" : "Подключите кабель и откройте EternalMonitor на ПК."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在电脑上保持 Apple Devices 打开。"
+            "value" : "插上线缆，并在电脑上打开 EternalMonitor。"
           }
         }
       }
@@ -13939,73 +13939,73 @@
         }
       }
     },
-    "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again." : {
+    "Open EternalMonitor on your PC. Then unplug the cable and plug it in again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "افتح EternalMonitor وApple Devices على الكمبيوتر. ثم افصل الكابل وأعد توصيله."
+            "value" : "افتح EternalMonitor على الكمبيوتر. ثم افصل الكابل وأعد توصيله."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne EternalMonitor und Apple Devices auf deinem PC. Zieh dann das Kabel ab und steck es wieder ein."
+            "value" : "Öffne EternalMonitor auf deinem PC. Zieh dann das Kabel ab und steck es wieder ein."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again."
+            "value" : "Open EternalMonitor on your PC. Then unplug the cable and plug it in again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre EternalMonitor y Apple Devices en tu PC. Luego desconecta el cable y vuelve a conectarlo."
+            "value" : "Abre EternalMonitor en tu PC. Luego desconecta el cable y vuelve a conectarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez EternalMonitor et Apple Devices sur votre PC. Puis débranchez le câble et rebranchez-le."
+            "value" : "Ouvrez EternalMonitor sur votre PC. Puis débranchez le câble et rebranchez-le."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC पर EternalMonitor और Apple Devices खोलें। फिर केबल निकालकर दोबारा लगाएँ।"
+            "value" : "अपने PC पर EternalMonitor खोलें। फिर केबल निकालकर दोबारा लगाएँ।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で EternalMonitor と Apple Devices を開いてから、ケーブルを抜いて差し直してください。"
+            "value" : "PC で EternalMonitor を開いてから、ケーブルを抜いて差し直してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 EternalMonitor와 Apple Devices를 여세요. 그런 다음 케이블을 뺐다가 다시 꽂으세요."
+            "value" : "PC에서 EternalMonitor를 여세요. 그런 다음 케이블을 뺐다가 다시 꽂으세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abra o EternalMonitor e o Apple Devices no seu PC. Depois tire o cabo e conecte de novo."
+            "value" : "Abra o EternalMonitor no seu PC. Depois tire o cabo e conecte de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте EternalMonitor и Apple Devices на ПК. Затем отсоедините кабель и подключите его снова."
+            "value" : "Откройте EternalMonitor на ПК. Затем отсоедините кабель и подключите его снова."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上打开 EternalMonitor 和 Apple Devices，然后拔下线缆再重新插上。"
+            "value" : "在电脑上打开 EternalMonitor，然后拔下线缆再重新插上。"
           }
         }
       }

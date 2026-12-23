@@ -374,7 +374,7 @@ final class ConnectScreenTests: UITestCase {
         let useCable = app.buttons["connect.useCable"]
         XCTAssertTrue(useCable.waitForExistence(timeout: 20))
         useCable.tap()
-        let listening = NSPredicate(format: "label CONTAINS %@", "Apple Devices")
+        let listening = NSPredicate(format: "label CONTAINS %@", "Plug in the cable")
         expectation(for: listening, evaluatedWith: app.staticTexts["connect.usbStatus"])
         waitForExpectations(timeout: 5)
         app.buttons["connect.cableBack"].tap()
