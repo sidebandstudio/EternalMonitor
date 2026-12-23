@@ -382,7 +382,8 @@ final class DuoFoldTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-allowUSB", mode == "cable" ? "YES" : "NO",
                                "-checkForUpdates", "<false/>", "-feedbackLongSessions", "0", "-playPCaudio", "NO",
-                               "-controlPC", "YES", "-controlsFound", "YES", "-controls.handle", "0.5"] + arguments
+                               "-controlPC", "YES", "-controlsFound", "YES", "-controls.handle", "0.5",
+                               "-settingsOnPC", "NO"] + arguments
         app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         // An earlier test's PC would change what is found.

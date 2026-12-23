@@ -37,6 +37,8 @@ final class ControlPanelTests: UITestCase {
         XCTAssertEqual(turn.label, "Upright")
         turn.tap()
         wait(turn, "label == %@", "Sideways")
+        // Below the edge on a small iPhone.
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["display.text.3"]))
         app.buttons["display.text.3"].tap()
         wait(app.buttons["display.text.3"], "isSelected == true AND value == %@", "Bigger and easier to tap")
         app.buttons["display.position"].tap()
@@ -153,6 +155,7 @@ final class ControlPanelTests: UITestCase {
         let app = launch("second", ["EM_UI_PC_SLOW": "4000"])
         app.openControls()
         let bigger = app.buttons["display.text.3"]
+        XCTAssertTrue(app.swipeUp(toReveal: bigger))
         bigger.tap()
         wait(bigger, "isSelected == true AND value == %@", "Changing…", timeout: 3)
         XCTAssertEqual(app.buttons["display.text.1"].value as? String, "More room for windows")
@@ -330,6 +333,12 @@ final class ControlPanelTests: UITestCase {
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
                 rotate(orientation)
                 let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
+                if EMHingeAvailable(), (app.frame.width > app.frame.height) != orientation.isLandscape {
+                    // The Duo's simulator can miss a turn while an app starts,
+                    // and takes no second one the same way.
+                    rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
+                    rotate(orientation)
+                }
                 app.openControls()
                 app.buttons["display.mode.1"].tap()
                 let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
