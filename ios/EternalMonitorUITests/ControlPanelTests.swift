@@ -90,18 +90,24 @@ final class ControlPanelTests: UITestCase {
         for hidden in ["display.turn", "display.text.1"] { XCTAssertFalse(app.buttons[hidden].exists, hidden) }
     }
 
-    /// A Mac that has this device's settings names itself, and says what it has.
+    /// A Mac that has this device's settings is called a Mac, and only what it
+    /// has is said to be there.
     func testAMacThatHasTheSettings() {
-        let app = launch("mac", ["EM_UI_PC_DRAWING": "1"])
-        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 20))
+        var app = launch("mac", ["EM_UI_PC_SETTINGS": "1"])
         app.openControls()
-        XCTAssertTrue(app.swipeUp(toReveal: app.switches["display.touch"]))
-        XCTAssertTrue(app.switches["display.touch"].label.contains("Touch controls your Mac"), app.switches["display.touch"].label)
+        let touch = app.switches["display.touch"]
+        XCTAssertTrue(app.swipeUp(toReveal: touch))
+        XCTAssertTrue(touch.label.contains("Touch controls your Mac"), touch.label)
+        capture("mac-has-settings", app: app)
+        app.terminate()
+
+        app = launch("mac", ["EM_UI_PC_DRAWING": "1"])
+        XCTAssertTrue(app.buttons["display.note.off"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts["display.note"].label, "Drawing mode is on. Apple Pencil and keyboard control Studio Mac")
+        app.openControls()
         let drawing = app.switches["display.drawingMode"]
         XCTAssertTrue(app.swipeUp(toReveal: drawing))
-        XCTAssertTrue(app.staticTexts["While it's on, your fingers do nothing on the picture and the Mac's sound is off."].exists
-            || drawing.label.contains("Mac's sound"), app.debugDescription)
-        capture("mac-has-settings", app: app)
+        capture("mac-drawing-in-panel", app: app)
         app.buttons["display.settings"].tap()
         let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 10))
