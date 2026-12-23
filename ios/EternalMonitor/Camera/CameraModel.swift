@@ -304,8 +304,16 @@ extension CameraModel {
         connected(to: "STUDIO-PC") { _, _ in }
         isSwitchedOn = true
         func wants(_ other: UInt8) {
-            let names = (UIPreview.mode.contains("unknown") ? ["", ""] : ["Video Call", "Recorder"]).map { [UInt8($0.utf8.count)] + $0.utf8 }
-            heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0x38, 4] + names[0] + [other, 0, 0, 0] + names[1]))
+            var body = Data([1, 0, 0, 0, 0x38, 4])
+            func add(_ program: String) {
+                let name = UIPreview.mode.contains("unknown") ? "" : program
+                body.append(UInt8(name.utf8.count))
+                body.append(contentsOf: name.utf8)
+            }
+            add("Video Call")
+            body.append(contentsOf: [other, 0, 0, 0])
+            add("Recorder")
+            heard(CameraMessage.wanted, body)
         }
         wants(0)
         if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") { start(.front) }

@@ -45,8 +45,14 @@ final class CameraTests: XCTestCase {
     private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer", other question: UInt32 = 0) -> Data {
         func bytes(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         let other = question == 0 ? "" : "Another"
-        return bytes(wish) + bytes(height) + [UInt8(program.utf8.count)] + program.utf8
-            + bytes(question) + [UInt8(other.utf8.count)] + other.utf8
+        var body = bytes(wish)
+        body.append(bytes(height))
+        body.append(UInt8(program.utf8.count))
+        body.append(contentsOf: program.utf8)
+        body.append(bytes(question))
+        body.append(UInt8(other.utf8.count))
+        body.append(contentsOf: other.utf8)
+        return body
     }
 
     /// What the PC heard last about another program.
