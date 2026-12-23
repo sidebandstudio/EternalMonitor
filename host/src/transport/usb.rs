@@ -522,6 +522,16 @@ impl TransportLinks {
         self.adopt(0, link);
     }
 
+    /// Tests: no cable events, as long as the result is held. The hub gives
+    /// them to the newest links of all tests that run, and reading fails for
+    /// the others.
+    #[cfg(test)]
+    pub(crate) fn without_cables(&mut self) -> impl Sized {
+        let (held, events) = mpsc::channel::<HubEvent>(1);
+        self.events = events;
+        held
+    }
+
     fn adopt(&mut self, generation: u64, link: Arc<FramedLink>) {
         // Drops already counted by an earlier generation are not new.
         let reported_drops = link.stats().frames_dropped.load(Ordering::Relaxed);

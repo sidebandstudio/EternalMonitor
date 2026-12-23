@@ -177,6 +177,11 @@ async fn picture_sound_and_the_device_keep_their_turns_when_many_packets_arrive(
     for _ in 0..OTHERS {
         other.send_to(&[0xFF], ipad.host).unwrap();
     }
+    let other = other.local_addr().unwrap();
+    while probe::taken_from(other) == 0 {
+        assert!(probe::turns(port) - before <= ROUNDS, "no packet handled");
+        tokio::task::yield_now().await;
+    }
     for n in 1..=3 {
         nal_tx.try_send(frame(n)).unwrap();
     }
