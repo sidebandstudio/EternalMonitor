@@ -72,7 +72,7 @@ pub struct SettingsFile {
     pub stream_audio: bool,
     /// The same on a Mac, whose sound stays on the Mac until the user
     /// chooses the device.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stream_mac_audio: bool,
     #[serde(default = "default_true")]
     pub require_pairing: bool,
