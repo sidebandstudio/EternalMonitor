@@ -2238,8 +2238,11 @@ fn review_agents() {
         }
         home.get_by_label("Cursor").scroll_to_me();
         picture(&mut home, "6-entry-gone");
-        home.get_by_role_and_label(Role::Button, tr("Show more"))
-            .click();
+        let show_more = tr("Show more");
+        home.get_by_role_and_label(Role::Button, show_more)
+            .scroll_to_me();
+        home.run_steps(6);
+        home.get_by_role_and_label(Role::Button, show_more).click();
         home.run_steps(20);
         home.get_by_label(tr("Older changes")).scroll_to_me();
         picture(&mut home, "7-older");
