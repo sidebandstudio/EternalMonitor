@@ -459,6 +459,102 @@ fn closing_to_older_ipads_ends_their_token() {
     assert_eq!(status(&answer), Some(HelloStatus::Unauthorized));
 }
 
+/// The PC stops taking older iPads as soon as the last one has moved.
+#[test]
+fn the_last_ipad_that_moves_closes_to_older_ones() {
+    let pc = Pc::new("last");
+    pc.pairing.lock().ipads.take_older(true, 1);
+    for ipad in [77, 78] {
+        pc.pairing.lock().ipads.seen(ipad, false, now_s());
+    }
+    pc.tick();
+    let connections = || pc.shared.session.lock().connections();
+    let first = pc.move_over(wifi(5), 77, 2);
+    assert!(pc.connect(5, 50_000, 77, &first).is_some());
+    assert_eq!(connections(), Connections::Both);
+    pc.shared.disconnect_ipad();
+    pc.tick();
+    let last = pc.move_over(wifi(6), 78, 3);
+    assert!(pc.connect(6, 50_000, 78, &last).is_some());
+    assert_eq!(connections(), Connections::V3);
+}
+
+/// Each iPad moves once: the token gives nobody another key under its id.
+#[test]
+fn an_ipad_moves_once() {
+    let pc = Pc::new("once");
+    pc.pairing.lock().ipads.seen(999, false, now_s());
+    let key = pc.move_over(wifi(5), 77, 2);
+    assert!(
+        offer(&pc.hello(wifi(5), 77, TOKEN, 0)).is_some(),
+        "it hasn't connected yet"
+    );
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    assert_eq!(offer(&pc.hello(wifi(6), 77, TOKEN, 0)), None);
+    assert!(offer(&pc.hello(wifi(6), 999, TOKEN, 0)).is_some());
+}
+
+/// An iPad on the cable and one on the network each pair with their own offer.
+#[test]
+fn an_offer_on_the_cable_leaves_the_others_alone() {
+    let pc = Pc::new("both-ways");
+    let over_wifi = offer(&pc.hello(wifi(5), 77, TOKEN, 0)).unwrap();
+    let by_cable = offer(&pc.hello(cable(), 78, NONE, 0)).unwrap();
+    let invitation = Invitation::from_offer(&over_wifi, &TOKEN);
+    assert!(pc.pair(wifi(5), &invitation, 2).is_some());
+    let invitation = Invitation::from_offer(&by_cable, &NONE);
+    assert!(pc.pair(cable(), &invitation, 3).is_some());
+}
+
+/// An offer says which HELLO2 it answers, also when it's the same one again.
+#[test]
+fn an_offer_carries_the_number_of_its_question() {
+    let pc = Pc::new("number");
+    let ControlMessage::Hello2(base) = parsed(&hello(3, TOKEN)) else {
+        unreachable!()
+    };
+    for client_nonce in [5, 6] {
+        let hello = Hello2 {
+            client_nonce,
+            ..base.clone()
+        };
+        let answer = pc.say(
+            wifi(5),
+            &encode_control(0, 1, &ControlMessage::Hello2(hello)),
+        );
+        assert_eq!(
+            offer(&[parsed(&answer[0])]).unwrap().client_nonce,
+            client_nonce
+        );
+    }
+}
+
+/// An iPad asks for the key it holds. The PC says that it is there and has no
+/// such key; with the key, or without its list, it says nothing.
+#[test]
+fn an_ipad_hears_that_its_key_is_gone() {
+    let pc = Pc::new("key-gone");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let known = |dev_id| {
+        let nonce = [4; 16];
+        let ask = Ask::Known { nonce, dev_id }.encode();
+        let answer = pc.say(wifi(5), &ask).pop()?;
+        assert!(answer.len() <= ask.len());
+        Answer::parse(&answer).ok()
+    };
+    assert_eq!(known(key.dev_id), None);
+    pc.remove(Some(id(2)));
+    for connections in [Connections::Both, Connections::V3] {
+        pc.shared.session.lock().set_connections(connections);
+        let answer = known(key.dev_id);
+        assert!(matches!(answer, Some(Answer::Here { nonce, .. }) if nonce == [4; 16]));
+    }
+    let asks = |pc: &Pc| pc.shared.session.lock().asking_for_code(pc.now).is_some();
+    assert!(!asks(&pc), "nobody types a code yet");
+    pc.shared.v3.lock().as_mut().unwrap().host.pairings = Pairings::Unavailable("a test".into());
+    assert_eq!(known(key.dev_id), None);
+}
+
 /// A PC that takes only sealed connections: a code that came unsealed is
 /// used up, and pairs nobody after that.
 #[test]
@@ -522,6 +618,83 @@ fn an_ipad_that_asks_privately_brings_up_the_code() {
     assert_eq!(asks(), Some(String::new()), "it has yet to say its name");
 }
 
+/// Who isn't paired hears the same whether an iPad is connected or not, and
+/// brings up the question on the PC only so many times a minute.
+#[test]
+fn a_stranger_asks_only_so_often_and_learns_nothing() {
+    let mut pc = Pc::new("stranger");
+    let key = pc.move_over(wifi(5), 77, 2);
+    take_older(&pc.shared, false);
+    let asks = |pc: &Pc| {
+        let mut session = pc.shared.session.lock();
+        let asks = session.asking_for_code(pc.now).is_some();
+        session.dismiss_asking();
+        asks
+    };
+    let without = pc.hello(wifi(6), 666, NONE, 0);
+    assert!(asks(&pc));
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    let with = pc.hello(wifi(6), 666, NONE, 0);
+    assert_eq!(status(&without), Some(HelloStatus::VersionUnsupported));
+    assert_eq!(status(&with), status(&without));
+    assert!(!asks(&pc), "no code does any good now");
+    pc.shared.disconnect_ipad();
+    pc.tick();
+
+    let privately = |pc: &Pc, from, seed| {
+        pc.say(
+            from,
+            &CodeClient::new(1, "0.4.0", &mut SeededRandom::new(seed)).ask(),
+        );
+    };
+    let mut shown = 0;
+    for seed in 0..20 {
+        pc.hello(wifi(7), 666, NONE, 0);
+        shown += u32::from(asks(&pc));
+        privately(&pc, wifi(7), seed);
+        shown += u32::from(asks(&pc));
+    }
+    assert_eq!(shown, 5);
+    privately(&pc, wifi(8), 1);
+    assert!(asks(&pc), "another address");
+    pc.now += Duration::from_secs(61);
+    privately(&pc, wifi(7), 100);
+    assert!(asks(&pc));
+}
+
+/// An iPad on the cable says that it stays disconnected, whatever the PC
+/// takes.
+#[test]
+fn a_disconnected_ipad_on_the_cable_is_heard() {
+    use eternal_wire::v2::control::CallWish;
+    let pc = Pc::new("quiet");
+    let quiet = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
+    for connections in [Connections::Both, Connections::V3] {
+        pc.shared.session.lock().set_connections(connections);
+        let config = Config(&pc);
+        assert!(on_datagram(&pc.shared, cable(), &quiet, &config, pc.now).is_none());
+    }
+    assert!(on_datagram(&pc.shared, wifi(5), &quiet, &Config(&pc), pc.now).is_some());
+}
+
+/// The iPads know the PC by its id. Without it their keys are no use, so the
+/// PC says that the list can't be read instead of taking another id.
+#[test]
+fn a_pc_without_its_id_says_so() {
+    let pc = Pc::new("no-id");
+    pc.move_over(wifi(5), 77, 2);
+    let file = pc.dir.join("host-id");
+    std::fs::remove_file(&file).unwrap();
+    let mut keys = MemKeyring::flushing();
+    eternal_credstore::Keyring::store(&mut keys, b"keys").unwrap();
+    enable_in(&pc.shared, &pc.dir, keys);
+    assert_eq!(paired(&pc.shared), Some(Err(NoList::Unreadable)));
+    assert!(!file.exists());
+    // With no keys it is a new PC, or one that starts over.
+    enable_in(&pc.shared, &pc.dir, MemKeyring::flushing());
+    assert!(file.exists());
+}
+
 /// Pauses for typed codes grow until a device pairs or the person asks for
 /// another code, up to some hours.
 #[test]
@@ -556,12 +729,14 @@ fn each_pause_for_typed_codes_is_twice_as_long() {
 #[test]
 fn every_wrong_code_counts() {
     let mut pc = Pc::new("counts");
+    let shown = pc.pairing.lock().code();
     let wrong = pc.pairing.lock().code() % 999_999 + 1;
     for n in 0..CODE_BUDGET as u8 {
         pc.now += Duration::from_secs(1);
         assert_eq!(pc.type_code(wifi(10 + n), wrong, 1), Err(Refusal::Wrong));
     }
     assert!(pc.pairing.lock().code_pairing_paused(pc.now).is_some());
+    assert_ne!(pc.pairing.lock().code(), shown, "with another code");
 }
 
 /// The cable pairs without a code, but not while the PC is locked. An iPad
