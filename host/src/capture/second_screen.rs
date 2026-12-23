@@ -1066,6 +1066,7 @@ pub fn load_memory(shared: &SharedControl) {
     #[cfg(not(test))]
     if !super::synthetic_requested() {
         shared.sharp_text.turn_on();
+        scale::open(shared, &dir);
     }
     let rule = fingerprint.matches_rule(crate::remote_config::current());
     crate::remote_config::note_second_screen_rule(rule);
@@ -6687,6 +6688,64 @@ mod tests {
         look(&shared, &driver);
         assert_eq!(saved(&shared), None);
         assert_eq!(driver.size.get(), Some((1920, 1080)));
+    }
+
+    /// The app is ended by force while the display has its scale. The next run
+    /// puts back what Windows had, unless someone set another meanwhile.
+    #[test]
+    fn a_scale_left_by_an_app_that_was_ended_is_put_back_unless_someone_set_another() {
+        let dir = std::env::temp_dir().join(format!("eternal-scale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let noted = || dir.join(scale::RECORD).exists();
+        let on_sleep = |_| {};
+        // Windows had step 1, the app set step 2, and this is there after.
+        for (left, sizes, put_back) in [
+            (2, 4, Some(1)),
+            // Fewer scales at a smaller size: 2 is the app's own still.
+            (2, 1, Some(1)),
+            (3, 4, None),
+            (0, 4, None),
+        ] {
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            scale::open(&shared, &dir);
+            start(&shared, &driver);
+            assert_eq!(*driver.scaled.borrow(), [2]);
+            assert!(noted());
+
+            // The next run. This iPad has pixels, not a text size.
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            shared.vdd_resolutions.lock().normal_text = false;
+            scale::open(&shared, &dir);
+            driver.step.set(left);
+            driver.steps.set(Some(sizes));
+            assert!(noted(), "until the display is on");
+            start(&shared, &driver);
+            assert_eq!(*driver.scaled.borrow(), Vec::from_iter(put_back), "{left}");
+            assert!(!noted());
+        }
+
+        // The next run sets a text size too: what Windows had is still known.
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        scale::open(&shared, &dir);
+        start(&shared, &driver);
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        scale::open(&shared, &dir);
+        driver.step.set(2);
+        start(&shared, &driver);
+        pick(&shared, &driver, TextSize::Bigger);
+        disable(&shared, &driver);
+        assert_eq!(*driver.scaled.borrow(), [4, 1]);
+        assert!(!noted());
+
+        // Set in Windows just before the display is turned off.
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        scale::open(&shared, &dir);
+        start(&shared, &driver);
+        driver.step.set(3);
+        disable(&shared, &driver);
+        assert_eq!(driver.step.get(), 3);
+        assert!(!noted());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

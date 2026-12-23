@@ -6,6 +6,15 @@
 //!
 //! A scale someone sets in Windows' display settings meanwhile stays, and is
 //! that iPad's from then on.
+//!
+//! Windows doesn't say who set a scale. So the app notes its own on disk
+//! before it sets it, and puts back only a display that still has exactly
+//! that one. The note outlives an app that is ended by force: the next run
+//! finds it as soon as it has the display on.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::capture::{Scale, Wanted};
@@ -43,15 +52,94 @@ impl Live {
     }
 }
 
+/// In the app data folder: [`Own`], while the display has the app's scale.
+#[cfg(any(windows, test))]
+pub(super) const RECORD: &str = "vdd-scale.json";
+
+/// The app's own scale, in steps along Windows' scales.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Own {
+    /// What the display had before the app's first change.
+    before: i32,
+    /// What the app set last.
+    set: i32,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Held {
-    /// The display and the step along Windows' scales it had before the
-    /// app's first change.
-    found: Option<(String, i32)>,
+    /// With the display it was set on. None: in an earlier run, or that
+    /// display went away.
+    own: Option<(Option<String>, Own)>,
+    record: Option<PathBuf>,
     /// What the display was last brought to, and its scale then.
     settled: Option<(Wanted, u32)>,
     /// Another scale, seen once.
     seen: Option<u32>,
+}
+
+/// From now on, with what an earlier run left in `dir`.
+#[cfg(any(windows, test))]
+pub(super) fn open(shared: &SharedControl, dir: &std::path::Path) {
+    let path = dir.join(RECORD);
+    let left = std::fs::read_to_string(&path).ok();
+    let left = left.and_then(|text| serde_json::from_str(&text).ok());
+    let mut live = shared.vdd_live.lock();
+    live.held.own = left.map(|own| (None, own));
+    live.held.record = Some(path);
+}
+
+/// Notes the app's own scale, or that it has none, before Windows is asked
+/// for it: ended in between, the app finds another scale than its own, and
+/// leaves it.
+#[cfg(any(windows, test, debug_assertions))]
+fn note(shared: &SharedControl, own: Option<(String, Own)>) {
+    let mut live = shared.vdd_live.lock();
+    live.held.own = own.clone().map(|(display, own)| (Some(display), own));
+    let record = live.held.record.clone();
+    drop(live);
+    let Some(path) = record else {
+        return;
+    };
+    let written = match own {
+        Some((_, own)) => serde_json::to_string(&own)
+            .map_err(std::io::Error::other)
+            .and_then(|text| crate::vdd_settings::write_record(&path, &text)),
+        None => match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+    };
+    if let Err(error) = written {
+        warn!(%error, "Could not note the second screen's scale");
+    }
+}
+
+/// Whether the display still has the scale the app set.
+#[cfg(any(windows, test, debug_assertions))]
+fn is_ours(scales: &Scales, own: Own) -> bool {
+    scales.step_now() == Some(scales.nearest(own.set))
+}
+
+/// The display is on again, or for the first time in this run: a scale left
+/// on it is the app's own or someone's.
+#[cfg(any(windows, test, debug_assertions))]
+fn recognise(shared: &SharedControl, name: &str, scales: &Scales) {
+    let own = shared.vdd_live.lock().held.own.clone();
+    let Some((_, own)) = own.filter(|(on, _)| on.as_deref() != Some(name)) else {
+        return;
+    };
+    let ours = is_ours(scales, own);
+    info!(
+        ?own,
+        scale = scales.now,
+        ours,
+        "Second screen scale from before"
+    );
+    if ours {
+        shared.vdd_live.lock().held.own = Some((Some(name.to_string()), own));
+    } else {
+        note(shared, None);
+    }
 }
 
 /// Whether the display was last brought to the scale wanted now, or can't
@@ -83,13 +171,18 @@ pub(super) fn apply(
     // A mode Windows refused, or changed back.
     let there = wanted.filter(|wanted| (wanted.mode.width, wanted.mode.height) == size);
     let scale = there.map_or(Scale::Leave, |wanted| wanted.scale);
+    let read = || {
+        let scales = driver.scales(name).filter(|(at, _)| *at == size);
+        scales.map(|(_, scales)| scales)
+    };
+    let mut scales = read();
+    if let Some(scales) = &scales {
+        recognise(shared, name, scales);
+    }
     if scale == Scale::Leave {
         put_back(shared, driver);
+        scales = read();
     }
-    let scales = driver
-        .scales(name)
-        .filter(|(at, _)| *at == size)
-        .map(|(_, scales)| scales);
     let percent = match scale {
         Scale::Leave => None,
         Scale::Text(text) => {
@@ -116,6 +209,12 @@ pub(super) fn apply(
             "Second screen scale"
         );
         if !set && matches!(scale, Scale::Text(_)) {
+            // It may still come: nobody else set one in this moment.
+            let own = shared.vdd_live.lock().held.own.clone();
+            if let Some((_, own)) = own {
+                driver.set_scale(name, own.before);
+                note(shared, None);
+            }
             shared.sharp_text.refused(size);
             return false;
         }
@@ -145,11 +244,10 @@ fn set(
         let read = driver.scales(name).filter(|(at, _)| *at == size);
         read.map(|(_, scales)| scales)
     };
-    let mut live = shared.vdd_live.lock();
-    if live.held.found.as_ref().is_none_or(|(on, _)| on != name) {
-        live.held.found = Some((name.to_string(), found));
-    }
-    drop(live);
+    let own = shared.vdd_live.lock().held.own.clone();
+    let before = own.map_or(found, |(_, own)| own.before);
+    let own = Own { before, set: step };
+    note(shared, Some((name.to_string(), own)));
     if !driver.set_scale(name, step) {
         return now();
     }
@@ -163,17 +261,30 @@ fn set(
     }
 }
 
-/// The scale Windows had before the app's first change.
+/// The scale Windows had before the app's first change, unless someone set
+/// another since. Kept for the next time when the display can't take it.
 #[cfg(any(windows, test, debug_assertions))]
 pub(super) fn put_back(shared: &SharedControl, driver: &impl Driver) {
-    let found = {
+    let own = {
         let mut live = shared.vdd_live.lock();
         live.held.settled = None;
-        live.held.found.take()
+        live.held.own.clone()
     };
-    if let Some((name, step)) = found {
-        let done = driver.set_scale(&name, step);
-        info!(step, done, "Put the second screen's scale back");
+    let Some((Some(name), own)) = own else {
+        return;
+    };
+    let ours = driver.scales(&name).map(|(_, now)| is_ours(&now, own));
+    let done = ours == Some(true) && driver.set_scale(&name, own.before);
+    info!(
+        step = own.before,
+        ?ours,
+        done,
+        "Put the second screen's scale back"
+    );
+    if done || ours == Some(false) {
+        note(shared, None);
+    } else {
+        shared.vdd_live.lock().held.own = Some((None, own));
     }
 }
 
@@ -208,11 +319,9 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
             by_hand = settled.scale != Scale::Leave && seen == Some(scales.now);
             live.held.seen = (!by_hand).then_some(scales.now);
         }
-        if by_hand {
-            live.held.found = None;
-        }
     }
     if by_hand {
+        note(shared, None);
         keep(shared, size, &scales);
     }
     let Some(wanted) = crate::capture::wanted_with_scale(shared) else {

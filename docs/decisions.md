@@ -709,6 +709,10 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   a PC that just woke up holds a fast one back for a while. The first five seconds after
   a change of the resolution, the encoder or the capture don't count. The iPad's own
   pixels are tried again at the next connection, or when someone picks a text size.
+- Windows doesn't say who set a scale. The app notes the one it had and its own in
+  `vdd-scale.json` before it sets it, and puts the first back only while the display
+  still has exactly its own. After an app that was ended by force, the next run does that
+  once it has the display on. A scale someone sets while the app doesn't run stays.
 
 ## Deferred
 

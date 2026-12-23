@@ -47,6 +47,15 @@ impl Scales {
         self.step(self.now)
     }
 
+    /// Where Windows is when `step` is asked for or kept: the nearest it
+    /// offers at this size.
+    pub fn nearest(&self, step: i32) -> i32 {
+        let recommended = self.offered.iter().position(|p| *p == self.recommended);
+        let recommended = recommended.unwrap_or_default() as i32;
+        let last = self.offered.len() as i32 - 1;
+        recommended.saturating_add(step).clamp(0, last) - recommended
+    }
+
     /// The largest scale offered up to `limit`.
     pub fn most(&self, limit: u32) -> Option<u32> {
         let up_to = |percent: &u32| *percent <= limit;
@@ -174,6 +183,10 @@ mod tests {
         assert_eq!(scales.step(100), Some(-2));
         assert_eq!(scales.step(200), Some(2));
         assert_eq!(scales.step(300), None);
+        assert_eq!(
+            [-9, -2, 0, 4, 9].map(|step| scales.nearest(step)),
+            [-2, -2, 0, 4, 4]
+        );
         // Kept from a size that went higher.
         assert_eq!(Scales::from_steps(0, 4, 2).unwrap().now, 150);
         assert_eq!(Scales::from_steps(0, -1, 2).unwrap().now, 100);
