@@ -122,6 +122,9 @@ class CheckTest(unittest.TestCase):
         self.assertReports("stray < or >")
 
     def test_email_numbers_and_placeholders_are_kept(self):
+        english = self.strings("en")
+        english["download.form.send"] = "Send to hello@sideband.studio"
+        self.save("en", english)
         data = self.strings("ja")
         data["download.form.send"] = "送信"
         data["common.req.windows"] = "Windows 10 または 11"

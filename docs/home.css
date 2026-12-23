@@ -20,7 +20,7 @@
   gap: 18px 32px;
   margin-top: clamp(14px, 2svh, 24px);
 }
-.hero .lead { max-width: 36em; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; }
+.hero .lead { max-width: 42em; text-wrap: balance; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
 .desk {
@@ -181,17 +181,18 @@
 .win.is-focus::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; pointer-events: none; }
 .win-pdf { width: calc(280 * var(--k) * var(--u)); transform: translate(calc(690 * var(--u)), calc(406 * var(--u))); }
 .win-pdf .win-body { width: 100%; height: auto; }
-.win-code { width: calc(322 * var(--k) * var(--u)); transform: translate(calc(1040 * var(--u)), calc(394 * var(--u))); }
-.win-code pre {
-  padding: calc(14 * var(--k) * var(--u)) calc(16 * var(--k) * var(--u)) calc(16 * var(--k) * var(--u));
-  overflow: hidden;
-  font-size: calc(11.6 * var(--k) * var(--u));
-  line-height: 1.52;
-  color: #d4d4d8;
-}
-.win-code code { font-size: inherit; letter-spacing: 0; }
-.win-code i { font-style: normal; color: var(--accent); }
-.win-code b { font-weight: 400; color: #8fc9e0; }
+.win-list { width: calc(250 * var(--k) * var(--u)); transform: translate(calc(1078 * var(--u)), calc(398 * var(--u))); }
+.todo { padding: calc(9 * var(--k) * var(--u)) calc(14 * var(--k) * var(--u)) calc(12 * var(--k) * var(--u)); list-style: none; }
+.tick { display: flex; align-items: center; gap: calc(11 * var(--k) * var(--u)); width: 100%; padding: calc(7 * var(--k) * var(--u)) 0; border: 0; background: none; color: inherit; font: 500 calc(16 * var(--k) * var(--u)) / 1.2 var(--font); text-align: start; cursor: pointer; }
+.tick svg { flex: none; width: calc(20 * var(--k) * var(--u)); height: calc(20 * var(--k) * var(--u)); overflow: visible; }
+.tick rect { fill: transparent; stroke: #71717a; stroke-width: 2; transition: fill 0.15s ease-out, stroke 0.15s ease-out; }
+.tick path { fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 14; stroke-dashoffset: 14; transition: stroke-dashoffset 0.2s ease-out; }
+.tick:hover rect { stroke: var(--accent); }
+.tick span { transition: color 0.2s; }
+.tick[aria-checked="true"] rect { fill: var(--accent); stroke: var(--accent); }
+.tick[aria-checked="true"] path { stroke-dashoffset: 0; }
+.tick[aria-checked="true"] span { color: #8b8b95; text-decoration: line-through; }
+.tick:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-radius: 6px; }
 .win-song { width: calc(262 * var(--k) * var(--u)); transform: translate(calc(1112 * var(--u)), calc(642 * var(--u))); }
 .win-song .win-body { display: flex; align-items: center; gap: calc(12 * var(--k) * var(--u)); padding: calc(10 * var(--k) * var(--u)); }
 .win-song img { width: calc(50 * var(--k) * var(--u)); height: calc(50 * var(--k) * var(--u)); border-radius: calc(5 * var(--k) * var(--u)); object-fit: cover; pointer-events: none; }
@@ -359,7 +360,7 @@
   .win-bar { height: calc(46 * var(--k) * var(--u)); font-size: calc(15 * var(--k) * var(--u)); touch-action: none; }
   .song-play { width: calc(46 * var(--k) * var(--u)); height: calc(46 * var(--k) * var(--u)); }
   [data-side="left"] .pad-hint { right: auto; left: calc(100% + 12px); }
-  .win-code { display: none; }
+  .win-list { display: none; }
   .win-pdf { width: calc(330 * var(--u)); }
   .win-pdf { transform: translate(calc(676 * var(--u)), calc(398 * var(--u))); }
   .win-song { transform: translate(calc(984 * var(--u)), calc(614 * var(--u))); }
@@ -756,6 +757,11 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 /* Upright: the iPad lies on its side, and what it shows stands up again. */
 #wire .dv-pad > span > * { transform-origin: 0 0; }
 #wire .dv-pad > span > img { left: 0; top: 0; transform: translateX(calc(307.2 * var(--q))) rotate(90deg) translate(calc((var(--x) - var(--sx)) * var(--q)), calc((var(--y) - var(--sy)) * var(--q))); }
+.play-hint { position: absolute; left: 0; top: 0; padding: 8px 14px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; transition: opacity 0.25s ease-out, scale 0.25s ease-out; }
+.play .play-hint { margin: 0; font-size: 0.9375rem; line-height: 1.2; text-wrap: nowrap; }
+#wire .play-hint { left: calc(26 * var(--q)); top: calc(612 * var(--q)); }
+.play #scan .play-hint { left: calc(26 * var(--q)); top: calc(740 * var(--q)); max-width: calc(460 * var(--q)); padding-block: 9px; border-radius: 18px; text-wrap: balance; }
+.was-tried .play-hint, .is-plugged .play-hint, .no-js .play-hint { opacity: 0; scale: 0.9; }
 .wire-lines { position: absolute; left: 0; top: 0; width: 100%; height: calc(714 * var(--q)); overflow: visible; }
 .wire-cable { stroke: #d9d9de; stroke-width: 11; stroke-linecap: round; }
 .wire-plug { position: absolute; left: calc(-30 * var(--q)); top: calc(-24 * var(--q)); width: calc(60 * var(--q)); height: calc(112 * var(--q)); transform: translate(calc(793 * var(--q)), calc(462 * var(--q))); transform-origin: 50% calc(24 * var(--q)); border-radius: 12px; }
@@ -802,7 +808,7 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
 .plus p { margin-top: 6px; color: var(--muted); font-size: 1rem; line-height: 1.45; }
 .tongues span { display: inline-block; margin-inline-end: 0.5em; }
 @media (max-width: 1100px) { .plus { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 900px) and (min-width: 761px) {
+@media (max-width: 1100px) and (min-width: 761px) {
   .plays-row { grid-template-columns: 1fr 1fr; }
   .play-wide { grid-column: 1 / -1; }
 }
@@ -813,6 +819,7 @@ button.tile:active, .tile.tapped { transform: scale(0.95); background: var(--hov
   .play { scroll-snap-align: start; }
   .play-wide .play-pic { height: calc(1000 * var(--q)); }
   .play-wide .play-pic > * { translate: 0 calc(130 * var(--q)); }
+  #wire .play-hint { left: 50%; top: calc(712 * var(--q)); translate: -50% calc(130 * var(--q)); }
   #wire:not(.is-plugged)::after { translate: 0 calc(130 * var(--q)); }
   .plus { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 20px; }
 }

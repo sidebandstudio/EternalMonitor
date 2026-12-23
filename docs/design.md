@@ -53,13 +53,21 @@ under the SIL Open Font License 1.1.
   them as empty frames (`docs/assets/hardware`), so any picture fits any device.
   `.pair` and `.gd-*` in `style.css` place them.
 - Show the feature by letting people use it: move the windows and the iPad,
-  draw, open the controls, run Fix it, fold the phone. A picture of the app
-  is the real app (`docs/assets/windows-home.webp`).
+  draw, open the controls, run Fix it, fold the phone, plug in the cable. A
+  picture of the app is the real app (`docs/assets/windows-home.webp`).
 - Lime fills a whole section only where someone draws. The ink there is
   `docs/assets/world/harbour.json`, drawn stroke by stroke.
 - Headings are Geist SemiBold, two lines or fewer, sentence case. No small
   labels above headings and no numbers on sections.
 - What isn't released yet says so in words next to its picture.
+- Written for people who have never heard of a driver or a refresh rate. The
+  windows on the painted desktops hold everyday things. Anything technical sits
+  in "More ways to install" and "Build from source".
+- What can be dragged says so once, in a lime hint that goes away after the
+  first try. Where Windows or Edge shows a warning, the download page shows that
+  window with the button to press circled (`.ask` in `style.css`).
+- On an iPad the iPad app comes first; on an iPad or a phone the Windows card
+  says to open the site on the PC (`html.ipad`, `html.handheld`).
 
 ## Motion
 

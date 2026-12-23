@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <script>document.documentElement.className = 'js' + (/[?&]channel=(beta|nightly)(&|$)/.test(location.search) ? ' night-ready channel-beta' : '');</script>
-  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
+  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');
+    // An iPad or a phone can’t install the Windows app, and Edge asks before it keeps the installer.
+    if (/iPad|iPhone|Android/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1) document.documentElement.classList.add('handheld', /iPhone|Android/.test(navigator.userAgent) ? 'phone' : 'ipad');
+    if (/Edg\//.test(navigator.userAgent)) document.documentElement.classList.add('edge');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script data-translated>
     /* The language, before anything shows. English needs nothing more; another
@@ -178,9 +181,9 @@
     <section class="page-head">
       <div class="container">
         <h1 data-i18n="download.heading">Download EternalMonitor</h1>
-        <p class="lead" data-i18n="download.lead">Install EternalMonitor on your PC and iPad, then follow the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">setup guide</a> to connect.</p>
+        <p class="lead" data-i18n="download.lead">You’ll need both apps. Our <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">setup guide</a> walks you through connecting them.</p>
         <div class="channel-row">
-          <nav class="sw channel-switch" aria-label="Channel" data-i18n-aria-label="download.channel.label">
+          <nav class="sw channel-switch" aria-label="Choose a Windows version" data-i18n-aria-label="download.channel.label">
             <a href="download.html" data-channel="stable" aria-current="page" data-i18n="download.channel.stable">Stable</a>
             <a href="download.html?channel=beta" data-channel="beta" data-i18n="download.channel.beta">Beta</a>
           </nav>
@@ -208,21 +211,27 @@
           <span class="badge badge-accent" id="release-version" data-win-version>v0.3.8</span>
         </div>
         <div class="dl-actions">
+          <p class="on-pc" data-i18n="download.onPc">Open <strong>eternalmonitor.dev</strong> on your Windows PC to download this app.</p>
           <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.8/EternalMonitor-Setup.exe" id="download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="common.downloadWindows">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>
             Download for Windows
           </a>
-          <p class="dl-meta"><span id="release-meta">EternalMonitor-Setup.exe · 60.8 MB</span> · <a id="release-notes-link" href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.8" target="_blank" rel="noopener" data-i18n="download.releaseNotes">Release notes</a> · <a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></p>
+          <p class="dl-meta"><span id="release-meta">EternalMonitor-Setup.exe · 60.8 MB</span> · <a id="release-notes-link" href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.8" target="_blank" rel="noopener" data-i18n="download.releaseNotes">What’s new</a> · <a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></p>
         </div>
-        <div class="notice">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-          <span data-i18n="download.unsigned">We haven’t signed the installer yet. If you see <strong>Windows protected your PC</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>. You can check the file against its SHA-256.</span>
+        <!-- What Windows shows next, with where to click. -->
+        <div class="ask">
+          <p data-i18n="download.unsigned">Windows may show a warning because we haven’t signed the installer yet.</p>
+          <ol class="ask-pics" data-ui>
+            <li class="ask-edge"><span class="visually-hidden" data-i18n="download.ask.keep">In Microsoft Edge, choose Keep.</span><div class="ask-pic edge-pic" aria-hidden="true" lang="en" dir="ltr"><div class="edge-row"><i></i><span>EternalMonitor-Setup.exe isn’t commonly downloaded</span><b>···</b></div><div class="edge-menu"><span>Delete</span><span class="hit">Keep<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.info">In Windows protected your PC, click More info.</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><u class="hit">More info<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></u><div><span>Don’t run</span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.run">Click Run anyway.</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>App: EternalMonitor-Setup.exe<br>Publisher: Unknown publisher</p><div><span class="hit">Run anyway<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span><span>Don’t run</span></div></div></li>
+          </ol>
         </div>
         <ul class="specs" aria-label="Requirements">
-          <li data-i18n="common.req.windows">Windows 10 (1809 or later) or 11, 64‑bit</li>
-          <li data-i18n="common.req.secondScreen">Second screen works on Windows 11 and some Windows 10 PCs</li>
+          <li data-i18n="common.req.windows">Windows 11 or Windows 10 version 1809 or later (64‑bit)</li>
+          <li data-i18n="common.req.secondScreen">You can extend your screen on Windows 11 and some Windows 10 PCs.</li>
           <li data-i18n="common.req.gpu">NVIDIA, AMD or Intel graphics</li>
-          <li data-i18n="download.usb">Keep <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> open for USB (Windows 10 22H2 or Windows 11)</li>
+          <li data-i18n="download.usb">Using a cable? Keep <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> open on your PC. Requires Windows 11 or Windows 10 version 22H2.</li>
         </ul>
         <div class="folds">
           <details class="fold">
@@ -235,6 +244,7 @@
               </div>
               <div class="sha">
                 <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="sha256-value" data-i18n="common.copy">Copy</button></div>
+                <p class="term-what" data-i18n="download.sha">To check your download, compare the file’s SHA‑256 with this one.</p>
                 <code id="sha256-value">2bbbfede96a2ab6bf83ce5b6a35d39b386089daa30e2e22094e3f63e4e13d10a</code>
               </div>
             </div>
@@ -242,7 +252,7 @@
           <details class="fold">
             <summary data-i18n="download.win10.title">On Windows 10</summary>
             <div class="fold-in">
-              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 starts in Mirror. Try Second screen while your iPad is connected. If it can’t start, the iPad mirrors your PC again. We can help by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>.</p>
+              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 starts in Mirror, so both screens show the same thing. Once connected, try Second screen. If it doesn’t work, Mirror comes back. We can help by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>.</p>
             </div>
           </details>
         </div>
@@ -255,8 +265,9 @@
           <h2>Windows <span class="visually-hidden" data-i18n="download.beta.badge">Beta</span></h2>
           <span class="badge badge-accent" aria-hidden="true" data-i18n="download.beta.badge">Beta</span>
         </div>
-        <p class="channel-note" data-i18n="download.beta.note">Beta gets the latest fixes every night. You can switch back to Stable anytime.</p>
+        <p class="channel-note" data-i18n="download.beta.note">Beta gets fixes every night. You can switch back to Stable anytime.</p>
         <div class="dl-actions">
+          <p class="on-pc" data-i18n="download.onPc">Open <strong>eternalmonitor.dev</strong> on your Windows PC to download this app.</p>
           <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/beta/EternalMonitor-Setup-beta.exe" id="beta-download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="download.beta.download">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>
             Download Beta for Windows
@@ -265,18 +276,23 @@
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>
             Download Stable for Windows
           </a>
-          <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">Release notes</a> · <a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></p>
-          <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
+          <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">What’s new</a> · <a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></p>
+          <p class="dl-meta" id="beta-build">Each night’s update includes that day’s fixes.</p>
         </div>
-        <div class="notice">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-          <span data-i18n="download.beta.unsigned">We haven’t signed the installer yet. If you see <strong>Windows protected your PC</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>.</span>
+        <!-- What Windows shows next, with where to click. -->
+        <div class="ask">
+          <p data-i18n="download.beta.unsigned">Windows may show a warning because we haven’t signed the installer yet.</p>
+          <ol class="ask-pics" data-ui>
+            <li class="ask-edge"><span class="visually-hidden" data-i18n="download.ask.keep">In Microsoft Edge, choose Keep.</span><div class="ask-pic edge-pic" aria-hidden="true" lang="en" dir="ltr"><div class="edge-row"><i></i><span>EternalMonitor-Setup.exe isn’t commonly downloaded</span><b>···</b></div><div class="edge-menu"><span>Delete</span><span class="hit">Keep<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.info">In Windows protected your PC, click More info.</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><u class="hit">More info<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></u><div><span>Don’t run</span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.run">Click Run anyway.</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>App: EternalMonitor-Setup.exe<br>Publisher: Unknown publisher</p><div><span class="hit">Run anyway<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span><span>Don’t run</span></div></div></li>
+          </ol>
         </div>
         <ul class="specs" aria-label="Requirements">
-          <li data-i18n="common.req.windows">Windows 10 (1809 or later) or 11, 64‑bit</li>
-          <li data-i18n="common.req.secondScreen">Second screen works on Windows 11 and some Windows 10 PCs</li>
+          <li data-i18n="common.req.windows">Windows 11 or Windows 10 version 1809 or later (64‑bit)</li>
+          <li data-i18n="common.req.secondScreen">You can extend your screen on Windows 11 and some Windows 10 PCs.</li>
           <li data-i18n="common.req.gpu">NVIDIA, AMD or Intel graphics</li>
-          <li data-i18n="download.usb">Keep <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> open for USB (Windows 10 22H2 or Windows 11)</li>
+          <li data-i18n="download.usb">Using a cable? Keep <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> open on your PC. Requires Windows 11 or Windows 10 version 22H2.</li>
         </ul>
         <div class="folds">
           <details class="fold">
@@ -289,6 +305,7 @@
               </div>
               <div class="sha" id="beta-sha" hidden>
                 <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="beta-sha256-value" data-i18n="common.copy">Copy</button></div>
+                <p class="term-what" data-i18n="download.sha">To check your download, compare the file’s SHA‑256 with this one.</p>
                 <code id="beta-sha256-value"></code>
               </div>
             </div>
@@ -296,7 +313,7 @@
           <details class="fold">
             <summary data-i18n="download.win10.title">On Windows 10</summary>
             <div class="fold-in">
-              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 starts in Mirror. Try Second screen while your iPad is connected. If it can’t start, the iPad mirrors your PC again. We can help by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>.</p>
+              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 starts in Mirror, so both screens show the same thing. Once connected, try Second screen. If it doesn’t work, Mirror comes back. We can help by <a href="mailto:hello@sideband.studio">email</a> or on <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>.</p>
             </div>
           </details>
         </div>
@@ -315,17 +332,21 @@
         </div>
         <div class="dl-actions">
           <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">Download on the App Store</a>
-          <p class="dl-meta" data-i18n="download.ipad.step3">Open EternalMonitor on your iPad, tap <strong>Find my PC</strong> and choose your PC.</p>
         </div>
-        <ul class="specs" aria-label="Requirements">
-          <li data-i18n="download.ipad.req">An iPad with iPadOS 17 or later</li>
-          <li data-i18n="download.ipad.pc">EternalMonitor on your Windows PC</li>
-        </ul>
         <!-- The App Store address of the button above. Shown on computers only. -->
         <div class="qr">
           <svg viewBox="0 0 29 29" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h7v1h-7zM8 0h4v1h-4zM13 0h1v1h-1zM16 0h1v1h-1zM18 0h1v1h-1zM20 0h1v1h-1zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM8 1h1v1h-1zM12 1h3v1h-3zM17 1h1v1h-1zM19 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM13 2h1v1h-1zM15 2h2v1h-2zM19 2h2v1h-2zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM11 3h5v1h-5zM17 3h1v1h-1zM19 3h2v1h-2zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h4v1h-4zM13 4h1v1h-1zM17 4h3v1h-3zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM17 5h2v1h-2zM20 5h1v1h-1zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM9 7h2v1h-2zM12 7h2v1h-2zM15 7h1v1h-1zM0 8h1v1h-1zM3 8h10v1h-10zM15 8h1v1h-1zM17 8h1v1h-1zM21 8h1v1h-1zM24 8h1v1h-1zM26 8h3v1h-3zM0 9h2v1h-2zM3 9h1v1h-1zM5 9h1v1h-1zM7 9h2v1h-2zM10 9h4v1h-4zM15 9h2v1h-2zM19 9h1v1h-1zM24 9h1v1h-1zM26 9h2v1h-2zM1 10h1v1h-1zM4 10h1v1h-1zM6 10h2v1h-2zM14 10h2v1h-2zM17 10h2v1h-2zM22 10h1v1h-1zM26 10h1v1h-1zM1 11h1v1h-1zM5 11h1v1h-1zM7 11h3v1h-3zM16 11h4v1h-4zM23 11h3v1h-3zM28 11h1v1h-1zM0 12h1v1h-1zM2 12h2v1h-2zM6 12h5v1h-5zM13 12h2v1h-2zM19 12h2v1h-2zM22 12h1v1h-1zM28 12h1v1h-1zM0 13h3v1h-3zM4 13h2v1h-2zM7 13h3v1h-3zM11 13h5v1h-5zM22 13h7v1h-7zM1 14h3v1h-3zM5 14h3v1h-3zM9 14h2v1h-2zM13 14h1v1h-1zM15 14h2v1h-2zM18 14h2v1h-2zM21 14h2v1h-2zM24 14h1v1h-1zM26 14h1v1h-1zM28 14h1v1h-1zM3 15h2v1h-2zM11 15h1v1h-1zM14 15h1v1h-1zM18 15h2v1h-2zM21 15h2v1h-2zM24 15h1v1h-1zM26 15h1v1h-1zM28 15h1v1h-1zM0 16h3v1h-3zM6 16h2v1h-2zM10 16h2v1h-2zM14 16h3v1h-3zM18 16h3v1h-3zM25 16h1v1h-1zM0 17h3v1h-3zM5 17h1v1h-1zM7 17h1v1h-1zM9 17h2v1h-2zM12 17h2v1h-2zM15 17h2v1h-2zM18 17h2v1h-2zM21 17h1v1h-1zM24 17h1v1h-1zM26 17h2v1h-2zM0 18h2v1h-2zM4 18h6v1h-6zM11 18h1v1h-1zM15 18h1v1h-1zM19 18h1v1h-1zM21 18h5v1h-5zM28 18h1v1h-1zM0 19h3v1h-3zM7 19h1v1h-1zM9 19h3v1h-3zM14 19h3v1h-3zM19 19h1v1h-1zM24 19h3v1h-3zM0 20h2v1h-2zM3 20h2v1h-2zM6 20h1v1h-1zM11 20h1v1h-1zM13 20h3v1h-3zM17 20h1v1h-1zM19 20h9v1h-9zM8 21h1v1h-1zM10 21h2v1h-2zM14 21h5v1h-5zM20 21h1v1h-1zM24 21h2v1h-2zM0 22h7v1h-7zM8 22h1v1h-1zM11 22h2v1h-2zM14 22h7v1h-7zM22 22h1v1h-1zM24 22h2v1h-2zM0 23h1v1h-1zM6 23h1v1h-1zM8 23h3v1h-3zM14 23h2v1h-2zM17 23h1v1h-1zM19 23h2v1h-2zM24 23h1v1h-1zM27 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM8 24h1v1h-1zM10 24h2v1h-2zM13 24h3v1h-3zM19 24h7v1h-7zM28 24h1v1h-1zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM13 25h1v1h-1zM15 25h1v1h-1zM18 25h4v1h-4zM23 25h1v1h-1zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM11 26h1v1h-1zM13 26h1v1h-1zM15 26h2v1h-2zM20 26h1v1h-1zM23 26h2v1h-2zM26 26h3v1h-3zM0 27h1v1h-1zM6 27h1v1h-1zM9 27h7v1h-7zM18 27h1v1h-1zM22 27h5v1h-5zM28 27h1v1h-1zM0 28h7v1h-7zM8 28h1v1h-1zM10 28h2v1h-2zM14 28h3v1h-3zM18 28h4v1h-4zM23 28h2v1h-2z"/></svg>
-          <p data-i18n="download.ipad.qr">Scan with your iPad to get the app.</p>
+          <p data-i18n="download.ipad.qr">Scan with your iPad’s Camera app to open the App Store.</p>
         </div>
+        <ol class="card-steps">
+          <li data-i18n="index.get.step1">Install and open EternalMonitor on your PC and iPad.</li>
+          <li data-i18n="index.get.step2">On your iPad, tap <strong>Find my PC</strong>, then <strong>Scan the code</strong>.</li>
+          <li data-i18n="index.get.step3">Point your iPad at the QR code in the PC app.</li>
+        </ol>
+        <p class="card-or" data-i18n="download.ipad.or">You can also choose your PC on the same Wi‑Fi and enter the code it shows, or connect with a USB cable.</p>
+        <ul class="specs" aria-label="Requirements">
+          <li data-i18n="download.ipad.req">An iPad with iPadOS 17 or later</li>
+        </ul>
         <div class="folds">
           <details class="fold ipad-beta">
             <summary data-i18n="download.ipad.badge">TestFlight beta</summary>
@@ -335,13 +356,13 @@
               <li data-i18n="download.ipad.step2">Open the invite link on the iPad, then tap <strong>Accept</strong> and <strong>Install</strong>.</li>
             </ol>
             <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">Join the TestFlight beta</a>
-            <p class="dl-meta" data-i18n="download.ipad.build">Current TestFlight build: <span data-ipad-version>v0.3.7, build 1129</span>. Open to everyone.</p>
+            <p class="dl-meta" data-i18n="download.ipad.build">Current TestFlight version: <span data-ipad-version>v0.3.7, build 1129</span>. Anyone can join.</p>
             </div>
           </details>
         </div>
       </article>
     </section>
-    <p class="container caption dl-all" data-i18n="download.allBuilds">Every build, Stable and Beta, is on the <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub releases page</a>.</p>
+    <p class="container caption dl-all" data-i18n="download.allBuilds">Find all Stable and Beta versions on the <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub releases page</a>.</p>
     <div class="container dl-star">
       <p data-i18n="download.star.text">EternalMonitor is free. A star on GitHub helps other people find it.</p>
       <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="index.studio.star">
@@ -402,7 +423,7 @@
             </ul>
             <div class="notice">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-              <span data-i18n="download.feedback.private">Leave out pairing codes and QR codes. If you paste the host log, click <strong>New code</strong> in the PC window afterwards.</span>
+              <span data-i18n="download.feedback.private">Leave out pairing codes and QR codes. If you include the PC app’s log, click <strong>New code</strong> on your PC afterwards.</span>
             </div>
           </div>
 
@@ -417,19 +438,19 @@
             </fieldset>
             <div class="field">
               <label for="fb-message" data-i18n="download.form.message">Your message</label>
-              <textarea id="fb-message" name="message" rows="5" required data-i18n-placeholder="download.form.placeholder.bug" placeholder="What you expected, what happened instead, and any message word for word."></textarea>
+              <textarea id="fb-message" name="message" rows="5" required data-i18n-placeholder="download.form.placeholder.bug" placeholder="What did you expect? What happened? Include the exact wording of any error message."></textarea>
             </div>
             <div class="field" id="fb-steps-field">
-              <label for="fb-steps" data-i18n="download.form.steps">Steps to reproduce <span class="opt">optional</span></label>
-              <textarea id="fb-steps" name="steps" rows="3" data-i18n-placeholder="download.form.stepsPlaceholder" placeholder="1. Connect over USB&#10;2. Click Second screen on the Stream page&#10;3. ..."></textarea>
+              <label for="fb-steps" data-i18n="download.form.steps">What did you do before it happened? <span class="opt">optional</span></label>
+              <textarea id="fb-steps" name="steps" rows="3" data-i18n-placeholder="download.form.stepsPlaceholder" placeholder="1. I plugged in my iPad.&#10;2. I chose Second screen.&#10;3. The picture froze."></textarea>
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="fb-ipad" data-i18n="download.form.ipad">iPad and iPadOS <span class="opt">optional</span></label>
+                <label for="fb-ipad" data-i18n="download.form.ipad">iPad model and software version <span class="opt">optional</span></label>
                 <input id="fb-ipad" name="ipad" type="text" dir="auto" placeholder="iPad Air 11-inch (M2), iPadOS 26.2" autocomplete="off">
               </div>
               <div class="field">
-                <label for="fb-pc" data-i18n="download.form.pc">Windows and graphics card <span class="opt">optional</span></label>
+                <label for="fb-pc" data-i18n="download.form.pc">Windows version and graphics card <span class="opt">optional</span></label>
                 <input id="fb-pc" name="pc" type="text" dir="auto" placeholder="Windows 11 24H2, GeForce RTX 4070" autocomplete="off">
               </div>
             </div>
@@ -445,9 +466,8 @@
             <div class="form-actions">
               <button type="submit" class="btn btn-primary btn-lg" id="feedback-send" data-i18n="download.form.send">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3 3 8.5l6.5 2 2 6.5z"/><path d="M17 3 9.5 10.5"/></svg>
-                Send to hello@sideband.studio
-              </button>
-              <p class="caption" data-i18n="download.form.caption">The app versions are added for you.</p>
+                Open email draft</button>
+              <p class="caption" data-i18n="download.form.caption">We’ll fill in the app versions. You can review your email before sending.</p>
             </div>
             <div class="fallback" id="feedback-fallback" hidden>
               <p data-i18n="download.form.fallback"><strong>If your mail app didn’t open</strong>, copy your message and email it to <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>.</p>
@@ -465,7 +485,7 @@
       <div class="container">
         <div class="notice">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.5v.2"/></svg>
-          <span id="diag-title" data-i18n="download.diagnostics">Both apps send diagnostics while they run, including network addresses. Never your screen, audio or pairing codes. From version 0.3.4, your PC’s name, your Windows user name and the names you gave your iPad and audio devices are removed. Kept up to 30 days, sometimes less, and up to 7 more days in backups. Turn it off in Settings. <a href="privacy.html">Details</a>.</span>
+          <span id="diag-title" data-i18n="download.diagnostics">Both apps send us device details, errors and connection information, including network addresses. We never receive your screen, sound or pairing codes. Since version 0.3.4, we remove your Windows username and device names. We keep reports for up to 30 days, plus up to 7 more in backups. Turn this off in Settings. <a href="privacy.html">Details</a>.</span>
         </div>
       </div>
     </section>

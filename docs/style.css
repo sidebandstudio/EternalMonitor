@@ -574,12 +574,58 @@ small { font-size: 0.875rem; }
 .dl-meta { margin-top: 10px; font-size: 0.875rem; color: var(--faint); }
 .dl-meta a { color: var(--muted); }
 .dl-card .notice { margin-top: 18px; }
+/* What Windows shows when the installer starts, and where to click. Edge adds
+   a question of its own first. */
+.ask { margin-top: 26px; container-type: inline-size; }
+.ask > p { font-size: 1.0625rem; text-wrap: balance; }
+.ask > p strong { font-weight: 600; }
+.ask-pics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; list-style: none; }
+.ask-pics li { container-type: inline-size; }
+.ask-pic { position: relative; height: 0; padding-bottom: 74%; border-radius: 12px; overflow: hidden; font-family: 'Segoe UI', var(--font); -webkit-user-select: none; user-select: none; }
+.smart { background: #0a5aa8; color: rgba(255, 255, 255, 0.72); }
+.smart > * { position: absolute; left: 7cqw; right: 7cqw; }
+.smart strong { top: 8cqw; color: #fff; font-size: 6.6cqw; font-weight: 400; line-height: 1.1; white-space: nowrap; }
+.smart p { top: 20cqw; font-size: 4.1cqw; line-height: 1.38; }
+.smart u { top: 41.5cqw; right: auto; color: #fff; font-size: 4.6cqw; line-height: 1.3; text-underline-offset: 0.15em; }
+.smart div { bottom: 8cqw; display: flex; justify-content: flex-end; gap: 6cqw; }
+.smart div span { display: grid; place-items: center; min-width: 28cqw; height: 10cqw; border: 1px solid rgba(255, 255, 255, 0.55); font-size: 4.1cqw; }
+.smart div .hit { color: #fff; border-color: #fff; }
+.ask-edge { display: none; }
+.edge-pic { background: #2b2b2b; color: #e6e6e6; }
+.edge .ask-edge { display: block; }
+.edge-row { position: absolute; left: 6cqw; right: 6cqw; top: 9cqw; display: flex; align-items: flex-start; gap: 4cqw; font-size: 5.4cqw; line-height: 1.3; }
+.edge-row i { flex: none; width: 8cqw; height: 10cqw; border-radius: 1.2cqw; background: #f2f2f2; }
+.edge-row b { margin-left: auto; letter-spacing: 0.05em; }
+.edge-menu { position: absolute; right: 6cqw; top: 33cqw; width: 54cqw; padding: 2cqw 0; border-radius: 2.4cqw; background: #3a3a3a; font-size: 6.4cqw; }
+.edge-menu span { display: block; width: fit-content; padding: 2.4cqw 0; margin-left: 6cqw; line-height: 1.2; }
+.hit { position: relative; }
+.ring { position: absolute; max-width: none; left: 50%; top: 50%; width: calc(100% + 15cqw); height: calc(100% + 11cqw); transform: translate(-50%, -50%) rotate(-2deg); overflow: visible; }
+.ring path { stroke: var(--accent); stroke-width: clamp(2px, 1.25cqw, 3.5px); stroke-linecap: round; vector-effect: non-scaling-stroke; stroke-dasharray: 1; }
+.js .reveal .ring path { stroke-dashoffset: 1; }
+.js .reveal.visible .ring path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.7s ease-in-out 0.7s; }
+.js .reveal.visible li + li .ring path { transition-delay: 1.5s; }
+@container (max-width: 400px) { .ask-pics { grid-auto-flow: row; } }
+/* On an iPad or a phone the Windows card says where to go instead. */
+.on-pc { display: none; font-size: clamp(1.375rem, 1.1rem + 1vw, 1.75rem); font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+.on-pc strong { color: var(--accent); font-weight: 600; }
+.handheld .on-pc { display: block; }
+.handheld :is(#windows, #windows-beta) :is(.dl-actions .btn, .dl-meta, .ask, .folds, .install-steps) { display: none; }
+.ipad .dl-grid #ipad { order: -1; }
+.ipad :is(.hero-actions, .get-go) .btn-secondary { order: -1; background: var(--accent); color: var(--on-accent); }
+.ipad :is(.hero-actions, .get-go) .btn-primary { background: #26262b; color: var(--text); }
+
 /* What few people need, folded away. */
 .folds { display: grid; gap: 6px; margin-top: 24px; }
 .qr { display: none; align-items: center; gap: 20px; margin-top: 24px; }
 .qr svg { flex: none; width: 128px; height: 128px; padding: 12px; border-radius: 20px; background: var(--accent); color: var(--on-accent); }
 .qr p { max-width: 13em; font-size: 1.125rem; line-height: 1.4; }
 @media (min-width: 761px) and (hover: hover) { .qr { display: flex; } }
+.card-steps { display: grid; gap: 12px; margin-top: 26px; padding-inline-start: 1.5em; font-size: 1.125rem; line-height: 1.4; }
+.card-steps li { padding-inline-start: 0.3em; }
+.card-steps li::marker { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.card-steps strong { font-weight: 600; }
+.card-or { margin-top: 14px; color: var(--muted); }
+.channel-beta .card-steps li::marker { color: #c3cbff; }
 .fold { border-radius: var(--r-md); background: var(--bg); }
 .fold summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 18px; font-weight: 500; cursor: pointer; list-style: none; }
 .fold summary::-webkit-details-marker { display: none; }

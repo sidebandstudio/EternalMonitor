@@ -162,8 +162,8 @@
     };
     var home = function () {
       var at = narrow.matches
-        ? { pdf: [676, 398], code: [1010, 390], song: [984, 614] }
-        : { pdf: [690, 406], code: [1040, 394], song: [1112, 642] };
+        ? { pdf: [676, 398], list: [1010, 390], song: [984, 614] }
+        : { pdf: [690, 406], list: [1078, 398], song: [1112, 642] };
       Object.keys(wins).forEach(function (id) { var w = wins[id]; w.x = at[id][0]; w.y = at[id][1]; w.on = 'mon'; put(w); });
     };
 
@@ -273,7 +273,7 @@
       w.els.forEach(function (el, i) {
         var from = null;
         el.addEventListener('pointerdown', function (e) {
-          if (e.button || e.target.closest('.song-play')) return;
+          if (e.button || e.target.closest('.song-play, .tick')) return;
           // On a phone a window moves by its bar; the rest of it scrolls the page.
           if (e.pointerType === 'touch' && narrow.matches && !e.target.closest('.win-bar')) return;
           mine(); w.move = (w.move || 0) + 1;
@@ -318,6 +318,18 @@
       });
     };
     $$('.song-play', desk).forEach(function (b) { b.addEventListener('click', function () { mine(); play(!playing); }); });
+
+    /* The list ticks, in both copies. */
+    var lists = [monWorld, padWorld].map(function (w) { return $$('.tick', w); });
+    lists.forEach(function (own) {
+      own.forEach(function (b, i) {
+        b.addEventListener('click', function () {
+          mine();
+          var on = b.getAttribute('aria-checked') !== 'true';
+          lists.forEach(function (l) { l[i].setAttribute('aria-checked', on ? 'true' : 'false'); });
+        });
+      });
+    });
 
     /* Graphics tablet: what is drawn on the iPad appears on the monitor. */
     var inkMon = $('.mon .ink', desk), inkPad = $('.pad .ink', desk), pens = null, sketching = 0;
@@ -808,7 +820,7 @@
       }, function () { return mine !== id; }).then(function (ok) { if (ok && to === PORT) set(true); return ok; });
     };
     pull(plug, me.q, {
-      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y, on: on }; wire.classList.add('is-held'); },
+      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y, on: on }; wire.classList.add('is-held', 'was-tried'); },
       move: function (x, y) {
         var at = { x: clamp(base.x + x, 60, 940), y: clamp(base.y + y, 90, 610) };
         // The iPad is solid.
@@ -849,7 +861,7 @@
     view.appendChild($('.dv-mon', scan).cloneNode(true));
     var me = toy(scan, demo, 1);
     pull(pad, me.q, {
-      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y }; scan.classList.add('is-held', 'was-moved'); },
+      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y }; scan.classList.add('is-held', 'was-tried'); },
       move: function (x, y) {
         if (base.x === REST.x && base.y === REST.y && !base.fresh) { base.fresh = true; scan.classList.remove('is-paired'); }
         P.x = clamp(base.x + x, -40, 610); P.y = clamp(base.y + y, 20, 690); draw();

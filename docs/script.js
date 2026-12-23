@@ -238,7 +238,7 @@
       var msg = document.getElementById('fb-message');
       if (msg) {
         msg.placeholder = kind() === 'Bug'
-          ? t('download.form.placeholder.bug', 'What you expected, what happened instead, and any message word for word.')
+          ? t('download.form.placeholder.bug', 'What did you expect? What happened? Include the exact wording of any error message.')
           : kind() === 'Idea'
             ? t('download.form.placeholder.idea', 'What would make EternalMonitor more useful for you?')
             : t('download.form.placeholder.hello', 'Anything at all. How you use it, what you study, what you draw.');
@@ -380,7 +380,7 @@
       } else if (betaShown) {
         betaShown();
       } else {
-        betaBuild.textContent = t('download.beta.build', 'A new build comes out each night with the fixes that landed that day.');
+        betaBuild.textContent = t('download.beta.build', 'Each night’s update includes that day’s fixes.');
       }
     };
     drawBuild();
