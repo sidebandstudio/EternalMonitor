@@ -231,6 +231,111 @@ jobs:
             build/screenshots/ui-*
           retention-days: 7
 
+  ios-iphone:
+    name: iOS (small iPhone, oldest iOS)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Create an iPhone SE simulator with iOS 17
+        id: sim
+        run: |
+          # The oldest iOS the app runs on, on the smallest screen. The runner has only newer ones.
+          xcodebuild -downloadPlatform iOS -buildVersion 17.5 | tail -1
+          DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
+          UDID=$(python3 scripts/ci_simulator.py ciphone "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-17-5)
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Run iOS unit tests and the UI tests that need no PC
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/WelcomeTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/PairingLandscapeTests -only-testing:EternalMonitorUITests/LowScreenTests -only-testing:EternalMonitorUITests/ControlPanelTests -only-testing:EternalMonitorUITests/SettingsTests
+      - name: Check the iphone-test-evidence artifact for secret values
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/ios-tests-*.log build/ios-tests-*.xcresult build/screenshots/ui-*
+      - name: Retain iPhone test evidence
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-test-evidence
+          path: |
+            build/ios-tests-*.log
+            build/ios-tests-*.xcresult
+            build/screenshots/ui-*
+          retention-days: 7
+
+  ios-duo:
+    name: iOS (iPhone Duo)
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      # The first with an iPhone Duo.
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen, the streaming SDK and Rust
+        run: |
+          brew install xcodegen ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+          if ! command -v cargo; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: Create an iPhone Duo simulator, folded closed
+        # The tests expect its outer screen. The fold tests open and close it
+        # themselves. Nothing public folds a simulator.
+        id: sim
+        run: |
+          DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
+          UDID=$(python3 scripts/ci_simulator.py ciduo "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-27-1)
+          mkdir -p build
+          xcrun -sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=17.0 -fobjc-arc \
+            -DEM_HINGE_TOOL -framework Foundation -o build/duo-hinge ios/EternalMonitorUITests/DuoHinge.m
+          codesign -f -s - build/duo-hinge
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" "$PWD/build/duo-hinge" 0
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Fold and unfold it while it connects, pairs and streams
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          EM_TEST_STAMP: fold
+        run: scripts/test_ios.sh -only-testing:EternalMonitorUITests/DuoFoldTests
+      - name: Run its unit tests and the UI tests that need no PC
+        if: ${{ !cancelled() }}
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          EM_TEST_STAMP: closed
+        run: |
+          scripts/test_ios.sh -only-testing:EternalMonitorTests/DuoGeometryTests -only-testing:EternalMonitorTests/DuoPencilTests -only-testing:EternalMonitorTests/DuoWordingTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/PairingLandscapeTests -only-testing:EternalMonitorUITests/ControlPanelTests -only-testing:EternalMonitorUITests/SettingsTests
+      - name: Check the duo-test-evidence artifact for secret values
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/ios-tests-*.log build/ios-tests-*.xcresult build/ios-ui-host-*.log build/ios-ui-pairing-host-*.log build/screenshots/ui-*
+      - name: Retain iPhone Duo test evidence
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: duo-test-evidence
+          path: |
+            build/ios-tests-*.log
+            build/ios-tests-*.xcresult
+            build/ios-ui-host-*.log
+            build/ios-ui-pairing-host-*.log
+            build/screenshots/ui-*
+          retention-days: 7
+
   system-e2e:
     name: System E2E (simulator streaming)
     # Measure the real encoder and client together on a fresh runner.
