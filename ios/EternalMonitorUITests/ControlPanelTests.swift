@@ -42,6 +42,7 @@ final class ControlPanelTests: UITestCase {
         app.buttons["display.text.3"].tap()
         wait(app.buttons["display.text.3"], "isSelected == true AND value == %@", "Bigger and easier to tap")
         app.buttons["display.position"].tap()
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["display.side.1"]))
         app.buttons["display.side.1"].tap()
         XCTAssertTrue(app.buttons["display.side.1"].isSelected)
         app.buttons["display.done"].tap()
@@ -162,6 +163,7 @@ final class ControlPanelTests: UITestCase {
         wait(bigger, "value == %@", "Bigger and easier to tap", timeout: 10)
         app.buttons["display.position"].tap()
         let left = app.buttons["display.side.1"]
+        XCTAssertTrue(app.swipeUp(toReveal: left))
         left.tap()
         wait(left, "isSelected == true AND value == %@", "Changing…", timeout: 3)
         wait(left, "isSelected == true AND value == %@", "", timeout: 10)
