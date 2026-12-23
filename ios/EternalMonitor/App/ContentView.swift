@@ -15,9 +15,16 @@ struct ContentView: View {
 
     private var pc: String { connectionManager.hostInfo?.hostName ?? L("Your PC") }
 
+    private var isPhone: Bool {
+        #if DEBUG
+        if UIPreview.mode == "role" { return true }
+        #endif
+        return UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     /// A phone is asked once what it is to be.
     private var asksForRole: Bool {
-        onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && UIDevice.current.userInterfaceIdiom == .phone
+        onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && isPhone
             && connectionManager.state == .connected && connectionManager.sessionHasDeck
     }
 
@@ -50,7 +57,7 @@ struct ContentView: View {
         }
         // The panel and a change of mode are all there is to hear.
         .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
-        .overlay { if showsControls { StreamControls() } }
+        .overlay { if showsControls { StreamControls(asksForRole: asksForRole) } }
         .overlay {
             if asksForRole {
                 RoleChoice(pc: pc, mac: connectionManager.sessionHostIsMac) { only in

@@ -455,8 +455,9 @@ impl Motion {
 // ── The widget ──────────────────────────────────────────────────────────────
 
 /// Draws the desk `scale` times its canvas, across the width there is.
-/// The side the user just put the iPad on, if they did.
-pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
+/// The side the user just put the iPad on, if they did, and where the iPad
+/// is drawn.
+pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> (Option<Side>, Rect) {
     let size = vec2(ui.available_width(), (CANVAS.y + 2.0) * scale);
     let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.id().with("desk");
@@ -591,7 +592,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Option<Side> {
         widgets::automation_id(&response, tr("QR code"));
     }
     ui.data_mut(|data| data.insert_temp(id, motion));
-    put
+    (put, rect)
 }
 
 /// Where the user holds the iPad now, and the side they put it on. Escape

@@ -809,7 +809,7 @@ final class ConnectionManager: ObservableObject {
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
                 case .fit: now.fit = wish.value
-                case nil: break
+                case .tour, nil: break
                 }
             }
             now.handled = ask.wishes.last?.number ?? 0
@@ -882,13 +882,23 @@ final class ConnectionManager: ObservableObject {
     /// The user wants the PC to change something. It shows as on its way
     /// until the PC says that it is so.
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
-        clearScreenFailure()
+        // The tour ends because of a failure, and says so to the PC. The person
+        // still has to read what went wrong.
+        if kind != .tour { clearScreenFailure() }
         screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
         record(.info, "screen", "Asked the PC for \(kind)=\(value)")
         askForScreen()
         #if DEBUG
         previewAnswer()
         #endif
+    }
+
+    /// The PC says how its screen is, that stays so, and nothing is in the
+    /// picture's way.
+    var screenIsSettled: Bool {
+        (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && !macNeedsScreenRecording && pcGraphicsCard == nil
+            && !secondScreenNeedsWindows11
     }
 
     /// The PC on the other end can change its screen from here.
@@ -1930,12 +1940,6 @@ final class ConnectionManager: ObservableObject {
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, heartbeat.streamConfig.fps))
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
-                if self.sessionTabletMode {
-                    // Wi-Fi can deliver an older mapping after a newer one.
-                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
-                    return
-                }
-                self.hostStreamConfig = heartbeat.streamConfig
                 if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
                     self.hostInfo?.hostCaps = caps
                     self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
@@ -1944,6 +1948,12 @@ final class ConnectionManager: ObservableObject {
                     // This device was forgotten on the PC.
                     if !self.sessionHasDeck { self.deck.stop() }
                 }
+                if self.sessionTabletMode {
+                    // Wi-Fi can deliver an older mapping after a newer one.
+                    self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
+                    return
+                }
+                self.hostStreamConfig = heartbeat.streamConfig
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }

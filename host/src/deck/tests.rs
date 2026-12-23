@@ -19,6 +19,8 @@ struct Room {
     busy: Mutex<()>,
     /// How long the list of offers is.
     more: AtomicU32,
+    /// It may get longer.
+    searching: AtomicBool,
 }
 
 struct Lamp(Arc<Room>);
@@ -41,7 +43,7 @@ impl Source for Lamp {
             id: "lamps",
             name: say("Sound"),
             offers: std::iter::once(first).chain(more).collect(),
-            searching: false,
+            searching: self.0.searching.load(Ordering::SeqCst),
             note: None,
         }]
     }
@@ -131,6 +133,7 @@ impl Device {
     }
 
     /// Talks until something `wanted` was heard, and returns it.
+    #[track_caller]
     fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
         let started = Instant::now();
         loop {
@@ -466,6 +469,37 @@ fn a_list_too_long_for_a_message_is_shortened_and_says_so() {
     assert_eq!(device.done(2)["ok"], true);
 }
 
+/// With thousands of programs a list takes longer than a frame.
+#[test]
+fn a_list_is_put_together_only_when_it_changed() {
+    let (deck, room) = deck();
+    room.searching.store(true, Ordering::SeqCst);
+    let mut device = Device::new(&deck, 1);
+    greeted(&mut device);
+    device.say(json!({"find": {"n": 1}}));
+    let count = |offers: &Value| {
+        let offers = &offers["offers"]["groups"][0]["offers"];
+        offers.as_array().unwrap().len()
+    };
+    let offers = device.until(|said| said["offers"]["n"] == 1);
+    assert_eq!(count(&offers), 1);
+    let looked = |deck: &Deck| deck.state.lock().helper("lamp").unwrap().offered;
+    for _ in 0..3 {
+        let before = looked(&deck);
+        until(|| looked(&deck) != before);
+        assert!(deck.state.lock().tell().is_empty());
+    }
+    assert!(deck.state.lock().talks[&1].finds());
+
+    room.more.store(1, Ordering::SeqCst);
+    let offers = device.until(|said| said["offers"]["n"] == 1);
+    assert_eq!(count(&offers), 2);
+    room.searching.store(false, Ordering::SeqCst);
+    let offers = device.until(|said| said["offers"]["n"] == 1);
+    assert_eq!(offers["offers"]["groups"][0]["searching"], false);
+    until(|| !deck.state.lock().talks[&1].finds());
+}
+
 #[test]
 fn a_long_title_is_cut_for_the_device() {
     let (deck, _) = deck();
@@ -509,11 +543,11 @@ fn a_slow_disk_holds_up_nobody() {
         }
         tell.send(()).unwrap();
     });
-    let went_on = told.recv_timeout(Duration::from_secs(10)).is_ok();
+    // The press would wait for ever where this fails.
+    assert!(told.recv_timeout(Duration::from_secs(10)).is_ok());
     device.say(json!({"press": {"n": 1, "button": button, "at": 1}}));
     assert_eq!(device.done(1)["ok"], true);
     let read = std::fs::read_to_string(&pipe).unwrap();
-    assert!(went_on);
     assert!(read.contains("pages"));
     until(|| folder.join("deck.json").exists());
     drop((device, deck));

@@ -55,6 +55,7 @@ mod settings_advanced;
 mod sign_in;
 mod streaming;
 mod theme;
+mod tour;
 #[cfg(any(windows, test))]
 mod tray;
 mod update_banner;
@@ -458,6 +459,9 @@ pub struct AnalyzerApp {
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
     ask_start_on_boot: bool,
+    /// The short tour is still to come with a picture.
+    tour_due: bool,
+    tour: tour::Tour,
     settings_keep_running_in_tray: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
@@ -705,6 +709,8 @@ impl AnalyzerApp {
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
+            tour_due: persisted.tour_due,
+            tour: Default::default(),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
@@ -864,6 +870,7 @@ impl AnalyzerApp {
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
+            tour_due: self.tour_due,
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
@@ -1668,6 +1675,7 @@ impl eframe::App for AnalyzerApp {
         self.draw_connection_check(&ctx, &snap, &client);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
+        self.tour(&ctx, &client);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1702,6 +1710,7 @@ impl eframe::App for AnalyzerApp {
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
         }
+        self.ipads_tour_ends(&client);
         self.screen_asks(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
@@ -1954,7 +1963,10 @@ impl AnalyzerApp {
 
     fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
-        egui::Popup::menu(&button).gap(4.0).show(|ui| {
+        self.tour.help = Some(button.rect);
+        let mut stands = false;
+        let menu = egui::Popup::menu(&button).gap(4.0).show(|ui| {
+            stands = !ui.is_sizing_pass();
             ui.set_min_width(190.0);
             let mut item = |label| {
                 let item =
@@ -1974,7 +1986,12 @@ impl AnalyzerApp {
             if item(tr("Send feedback")) {
                 self.open_feedback();
             }
+            if item(tr("Show the short tour")) {
+                self.tour.asked = true;
+            }
         });
+        let menu = menu.filter(|_| stands);
+        self.tour.menu = menu.map(|menu| menu.response.rect);
     }
 
     fn draw_brand(&mut self, ui: &mut egui::Ui) {

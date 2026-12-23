@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use parking_lot::MutexGuard;
 use tracing::{debug, info};
 
 use super::book::{Book, Shelf};
@@ -59,8 +60,8 @@ impl Computer {
 pub(super) struct Helper {
     pub by: &'static str,
     ask: Sender<Ask>,
-    /// What it offered last, and when.
-    pub groups: Vec<Group>,
+    /// What it offered last, and when. Another list only when it changed.
+    pub groups: Arc<Vec<Group>>,
     pub offered: Option<Instant>,
     /// Since when it has been at one thing.
     busy: Option<Instant>,
@@ -124,7 +125,7 @@ fn set_up(deck: &Arc<Deck>) -> (Shelf, IsReady) {
         deck.state.lock().helpers.push(Helper {
             by,
             ask,
-            groups: Vec::new(),
+            groups: Arc::default(),
             offered: None,
             busy: Some(Instant::now()),
         });
@@ -265,11 +266,13 @@ impl Deck {
             .any(|(id, face)| state.faces.get(id) != Some(face));
         state.faces.extend(faces);
         if let (Some(helper), Some(groups)) = (state.helper(by), groups) {
-            changed |= helper.groups != groups;
-            helper.groups = groups;
+            if *helper.groups != groups {
+                changed = true;
+                helper.groups = Arc::new(groups);
+            }
             helper.offered = Some(started);
         }
-        self.tell(&mut state, changed)
+        self.tell(state, changed)
     }
 
     /// What no source does. Returns whether anyone still wants to know.
@@ -281,16 +284,24 @@ impl Deck {
         let mut changed = state.ready != ready;
         state.ready = ready;
         changed |= state.fill_in();
-        self.tell(&mut state, changed)
+        self.tell(state, changed)
     }
 
-    fn tell(&self, state: &mut State, changed: bool) -> bool {
-        state.tell();
+    fn tell(&self, mut state: MutexGuard<'_, State>, changed: bool) -> bool {
+        let lists = state.tell();
         if let Some(wake) = state.wake.as_ref().filter(|_| changed && state.window) {
             wake();
         }
+        let watched = state.watched();
+        drop(state);
+        // Of thousands of programs one takes a while, and whoever sends the
+        // picture waits for the lock.
+        for list in lists {
+            let said = list.said();
+            self.state.lock().tell_list(&list, said);
+        }
         self.changed.notify_one();
-        state.watched()
+        watched
     }
 
     /// Writes the pages, if they changed. Never under the lock: whoever
@@ -305,7 +316,7 @@ impl Deck {
         if !saved {
             state.tell_unsaved();
         }
-        self.tell(&mut state, !saved || before);
+        self.tell(state, !saved || before);
     }
 }
 

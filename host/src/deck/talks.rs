@@ -2,6 +2,7 @@
 //! session has a talk of its own, and it ends with the session.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::talk::{TalkEnd, TALK_MESSAGE_MAX};
@@ -11,7 +12,7 @@ use super::book::{Book, Refused};
 use super::messages::{
     self, ButtonSaid, GroupSaid, Heard, New, NowSaid, OfferSaid, PageSaid, Said,
 };
-use super::source::{say, Do, Face, Form, Now, Offer, Press, Words};
+use super::source::{say, Do, Face, Form, Group, Now, Offer, Press, Words};
 use super::work::Helper;
 use super::{does, keys, name_of, open, picture_of, symbol_of, Ready, State};
 use crate::i18n::Lang;
@@ -48,8 +49,33 @@ pub(super) struct Conversation {
 struct Find {
     n: u32,
     since: Instant,
+    /// What the last answer was made of, or the one being made.
+    of: Vec<Arc<Vec<Group>>>,
+    /// The device has that answer.
+    told: bool,
     /// The last answer.
     said: Vec<u8>,
+}
+
+/// An answer about offers that is still to be put together, without the lock.
+pub(super) struct List {
+    session: u32,
+    n: u32,
+    lang: Lang,
+    of: Vec<Arc<Vec<Group>>>,
+    /// Nothing follows it.
+    last: bool,
+}
+
+impl List {
+    pub fn said(&self) -> Vec<u8> {
+        offers_said(self.n, &self.of, self.lang)
+    }
+}
+
+/// The very same lists, so nothing in them changed.
+fn same(a: &[Arc<Vec<Group>>], b: &[Arc<Vec<Group>>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
 }
 
 /// What there is to say about the buttons.
@@ -158,28 +184,54 @@ impl Conversation {
     }
 
     /// Answers its question about offers: once every source has said what it
-    /// offers now, and again for each longer list.
-    fn tell_offers(&mut self, helpers: &[Helper]) {
-        let (Some(find), Some(lang)) = (&self.find, self.lang) else {
-            return;
-        };
-        let (n, since) = (find.n, find.since);
+    /// offers now, and again for each longer list. Returns what to answer
+    /// with, if there is anything new.
+    fn offers(&mut self, session: u32, helpers: &[Helper]) -> Option<List> {
+        let (find, lang) = (self.find.as_mut()?, self.lang?);
+        let since = find.since;
         let fresh = helpers
             .iter()
             .all(|helper| helper.offered.is_some_and(|at| at >= since));
         if !fresh && since.elapsed() < PATIENCE {
-            return;
+            return None;
         }
-        let searching = helpers
-            .iter()
-            .flat_map(|helper| &helper.groups)
-            .any(|group| group.searching);
-        let said = offers_said(n, helpers, lang);
+        let of: Vec<_> = helpers.iter().map(|h| Arc::clone(&h.groups)).collect();
+        let searching = of.iter().any(|groups| groups.iter().any(|g| g.searching));
+        let last = fresh && !searching;
+        if same(&find.of, &of) {
+            if last && find.told {
+                self.find = None;
+            }
+            return None;
+        }
+        find.of.clone_from(&of);
+        find.told = false;
+        Some(List {
+            session,
+            n: find.n,
+            lang,
+            of,
+            last,
+        })
+    }
+
+    /// Sends `said`, which is `list`, unless a newer one is on its way.
+    fn tell_list(&mut self, list: &List, said: Vec<u8>) {
+        let find = self.find.as_mut();
+        let Some(find) = find.filter(|find| find.n == list.n && same(&find.of, &list.of)) else {
+            return;
+        };
+        find.told = true;
         let new = find.said != said;
+        if new {
+            find.said.clone_from(&said);
+        }
+        if list.last {
+            self.find = None;
+        }
         if new {
             self.say(&said);
         }
-        self.find = (searching || !fresh).then_some(Find { n, since, said });
     }
 
     fn want(&mut self, pictures: Vec<String>, state: &Known<'_>) {
@@ -201,7 +253,7 @@ struct Known<'a>(&'a HashMap<u32, Face>, &'a [Helper]);
 
 impl Known<'_> {
     fn picture(&self, id: &str) -> Option<Vec<u8>> {
-        let groups = self.1.iter().flat_map(|helper| &helper.groups);
+        let groups = self.1.iter().flat_map(|helper| helper.groups.iter());
         let offers = groups.flat_map(|group| &group.offers);
         let mut pictures = self
             .0
@@ -238,7 +290,7 @@ fn pages_said(board: &Board<'_>, lang: Lang) -> Said {
     }
 }
 
-fn offers_said(n: u32, helpers: &[Helper], lang: Lang) -> Vec<u8> {
+fn offers_said(n: u32, of: &[Arc<Vec<Group>>], lang: Lang) -> Vec<u8> {
     let offer = |offer: &Offer| OfferSaid {
         id: offer.what.id(),
         form: Form::of(&offer.what),
@@ -250,7 +302,7 @@ fn offers_said(n: u32, helpers: &[Helper], lang: Lang) -> Vec<u8> {
         symbol: offer.face.symbol,
         picture: offer.face.picture.as_ref().map(|p| p.id.clone()),
     };
-    let groups = helpers.iter().flat_map(|helper| &helper.groups);
+    let groups = of.iter().flat_map(|groups| groups.iter());
     let mut groups: Vec<_> = groups
         .map(|group| GroupSaid {
             id: group.id,
@@ -285,8 +337,12 @@ impl State {
         self.window || self.talks.values().any(Conversation::looks)
     }
 
-    pub(super) fn tell(&mut self) {
-        let Some(book) = &self.book else { return };
+    /// Tells every device what changed. The lists of offers that come back
+    /// are for [`Self::tell_list`].
+    pub(super) fn tell(&mut self) -> Vec<List> {
+        let Some(book) = &self.book else {
+            return Vec::new();
+        };
         let board = Board {
             computer: &self.computer,
             book,
@@ -295,9 +351,17 @@ impl State {
             ready: self.ready,
             undo: !self.before.is_empty(),
         };
-        for talk in self.talks.values_mut() {
+        let mut lists = Vec::new();
+        for (session, talk) in &mut self.talks {
             talk.tell(&board);
-            talk.tell_offers(board.helpers);
+            lists.extend(talk.offers(*session, board.helpers));
+        }
+        lists
+    }
+
+    pub(super) fn tell_list(&mut self, list: &List, said: Vec<u8>) {
+        if let Some(talk) = self.talks.get_mut(&list.session) {
+            talk.tell_list(list, said);
         }
     }
 
@@ -360,6 +424,8 @@ impl State {
                 talk.find = Some(Find {
                     n,
                     since: Instant::now(),
+                    of: Vec::new(),
+                    told: false,
                     said: Vec::new(),
                 });
                 self.look_again();
