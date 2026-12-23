@@ -18,6 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
+    // The helper an AI agent starts, with no window, settings or log either.
+    eternal_host::agents::bridge::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
     // own defaults. Upgrades keep what they have.
@@ -236,6 +238,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         shared.desk.open(&dir);
         shared.refresh_rates.open(&dir);
+        if let Some(place) = eternal_host::agents::channel::place() {
+            shared.agents.open(&dir, place);
+        }
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());

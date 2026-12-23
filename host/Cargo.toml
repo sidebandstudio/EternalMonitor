@@ -79,6 +79,11 @@ pkg-config = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 eternal-host = { path = ".", features = ["test-hooks"] }
 
+# It starts itself as the helper, which an agent's settings name.
+[[test]]
+name = "agent_helper"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
 
@@ -89,6 +94,7 @@ features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Console",
@@ -100,6 +106,7 @@ features = [
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
