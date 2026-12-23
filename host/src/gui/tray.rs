@@ -84,6 +84,11 @@ impl super::AnalyzerApp {
                     TrayAction::Open => self.tray.open(),
                     TrayAction::Quit => self.tray.quit(),
                     TrayAction::Disconnect => self.control.shared.disconnect_ipad(),
+                    TrayAction::StopCamera => {
+                        if let Some(camera) = self.control.shared.camera.get() {
+                            camera.stop();
+                        }
+                    }
                     TrayAction::Mode(mode) => {
                         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
                         self.set_screen_mode(mode, running);
@@ -91,6 +96,7 @@ impl super::AnalyzerApp {
                 },
             }
         }
+        crate::gui::update_toast::imp::show_camera(self.camera_on().is_some());
         if show_at.is_none() && !popup::is_open() {
             return;
         }
@@ -141,6 +147,7 @@ impl super::AnalyzerApp {
                 .map(|info| info.device_name.clone())
                 .unwrap_or_default(),
             mode,
+            camera: self.camera_on(),
         }
     }
 }

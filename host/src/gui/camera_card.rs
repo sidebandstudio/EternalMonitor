@@ -129,6 +129,15 @@ impl AnalyzerApp {
         }
     }
 
+    /// The device whose camera is on.
+    #[cfg(windows)]
+    pub(super) fn camera_on(&self) -> Option<String> {
+        match self.control.shared.camera.get()?.shown().status {
+            Status::On { device, .. } => Some(device),
+            _ => None,
+        }
+    }
+
     /// Says next to the clock that a program wants the camera, once for each
     /// time: the window may be hidden, and the question is on the iPad.
     #[cfg(windows)]

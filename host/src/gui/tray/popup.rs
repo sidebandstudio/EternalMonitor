@@ -93,7 +93,7 @@ pub(super) fn update(view: TraySnapshot) {
         if old.window_name() != view.window_name() {
             let _ = SetWindowTextW(panel.hwnd, &HSTRING::from(view.window_name()));
         }
-        if old.live() != view.live() {
+        if old.live() != view.live() || old.camera.is_some() != view.camera.is_some() {
             panel.arrange();
         }
         for button in Button::ALL {
@@ -112,6 +112,8 @@ pub(super) fn update(view: TraySnapshot) {
 const CLASS: windows::core::PCWSTR = w!("EternalMonitor.QuickControls");
 const MARGIN: f32 = 12.0;
 const PAD: f32 = 15.0;
+/// The camera's line and its button, over the last row.
+const CAMERA: f32 = 68.0;
 const RISE: Duration = Duration::from_millis(160);
 const RISE_TIMER: usize = 1;
 /// Runs while Windows doesn't give the window the focus.
@@ -159,11 +161,14 @@ impl Panel {
     }
 
     fn height(&self) -> f32 {
-        if self.view.borrow().live() {
-            204.0
-        } else {
-            138.0
-        }
+        let view = self.view.borrow();
+        let camera = if view.camera.is_some() { CAMERA } else { 0.0 };
+        camera + if view.live() { 204.0 } else { 138.0 }
+    }
+
+    /// Where the camera's line begins.
+    fn camera_top(&self) -> f32 {
+        self.height() - PAD - 34.0 - CAMERA
     }
 
     /// None for a button that isn't there now.
@@ -172,18 +177,24 @@ impl Panel {
         let inner = self.width - 2.0 * PAD;
         self.view.borrow().action(button)?;
         let place = match button {
-            Button::Second | Button::Open => 0.0,
+            Button::Second | Button::StopCamera | Button::Open => 0.0,
             Button::Quit if !live => 1.0,
             Button::Mirror | Button::Disconnect => 1.0,
             Button::Tablet | Button::Quit => 2.0,
         };
-        let count = if live { 3.0 } else { 2.0 };
+        let count = match button {
+            Button::StopCamera => 1.0,
+            _ if live => 3.0,
+            _ => 2.0,
+        };
         let gap = if button.mode().is_some() { 7.0 } else { 8.0 };
         let width = (inner - gap * (count - 1.0)) / count;
         let x = PAD + (width + gap) * place;
         let x = if self.rtl { self.width - x - width } else { x };
         let (y, height) = if button.mode().is_some() {
             (51.0, 90.0)
+        } else if button == Button::StopCamera {
+            (self.camera_top() + 26.0, 34.0)
         } else {
             (self.height() - PAD - 34.0, 34.0)
         };
@@ -352,7 +363,7 @@ pub(super) unsafe fn system_menu(hwnd: HWND, location: WPARAM, view: &TraySnapsh
             if view.action(button).is_none() {
                 continue;
             }
-            if matches!(button, Button::Second | Button::Open) {
+            if matches!(button, Button::Second | Button::StopCamera | Button::Open) {
                 AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             }
             let mut style = MF_STRING;
@@ -769,7 +780,13 @@ mod tests {
             now,
             device: "Sam's iPad".into(),
             mode,
+            camera: None,
         }
+    }
+
+    fn filming(mut view: TraySnapshot) -> TraySnapshot {
+        view.camera = Some("Sam's iPhone".into());
+        view
     }
 
     #[test]
@@ -789,13 +806,16 @@ mod tests {
     #[test]
     fn buttons_stay_inside_and_apart_in_every_state() {
         for dpi in [96, 120, 144, 192, 288] {
-            for now in [Now::Connected(false), Now::Ready] {
-                let (panel, painted) = paint(&view(now, ScreenMode::Mirror), dpi);
+            let states =
+                [Now::Connected(false), Now::Ready].map(|now| view(now, ScreenMode::Mirror));
+            for view in states.iter().cloned().chain(states.clone().map(filming)) {
+                let (panel, painted) = paint(&view, dpi);
                 let shown: Vec<_> = Button::ALL
                     .into_iter()
                     .filter_map(|button| panel.bounds(button))
                     .collect();
-                assert_eq!(shown.len(), if panel.view.borrow().live() { 6 } else { 2 });
+                let camera = usize::from(view.camera.is_some());
+                assert_eq!(shown.len(), camera + if view.live() { 6 } else { 2 });
                 for (n, a) in shown.iter().enumerate() {
                     assert!(a.left > 0 && a.right < painted.width && a.bottom < painted.height);
                     for b in &shown[n + 1..] {
@@ -884,6 +904,26 @@ mod tests {
     }
 
     #[test]
+    fn stop_comes_and_goes_with_the_camera() {
+        let connected = view(Now::Connected(true), ScreenMode::Second);
+        let panel = open(ScreenMode::Second);
+        let height = || {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(panel.hwnd, &mut r) }.unwrap();
+            r.bottom - r.top
+        };
+        let before = height();
+        update(filming(connected.clone()));
+        assert_eq!(height(), before + panel.px(CAMERA));
+        let stop = unsafe { GetDlgItem(panel.hwnd, Button::StopCamera.id()) }.unwrap();
+        unsafe { SendMessageW(stop, BM_CLICK, WPARAM(0), LPARAM(0)) };
+        assert!(matches!(next(), Some(Event::Act(TrayAction::StopCamera))));
+        update(connected);
+        assert_eq!(height(), before);
+        close();
+    }
+
+    #[test]
     fn it_opens_from_the_icon_or_from_where_the_click_was() {
         let at = |x, y| POINT { x, y };
         let icon = RECT {
@@ -958,9 +998,11 @@ mod tests {
                     ScreenMode::Second,
                 ),
             ] {
-                let (_, painted) = paint(&view(now, mode), 192);
-                let file = folder.join(format!("{}-{name}.bmp", lang.code()));
-                std::fs::write(file, painted.bmp()).expect("the picture is saved");
+                for (with, view) in [("", view(now, mode)), ("-camera", filming(view(now, mode)))] {
+                    let (_, painted) = paint(&view, 192);
+                    let file = folder.join(format!("{}-{name}{with}.bmp", lang.code()));
+                    std::fs::write(file, painted.bmp()).expect("the picture is saved");
+                }
             }
         }
         i18n::activate(i18n::Lang::En);
