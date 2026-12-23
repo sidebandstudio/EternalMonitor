@@ -152,6 +152,10 @@ enum Sharing {
 fn set_sharing(sharing: Sharing) {
     *lock(&SHARING_STATE) = sharing;
 }
+/// Whether this build has anywhere to send to.
+pub fn available() -> bool {
+    !matches!(*lock(&SHARING_STATE), Sharing::Unavailable)
+}
 /// What Settings shows about uploads, without field names or ids.
 pub fn summary() -> String {
     let last_sent = lock(&LAST_SENT).map(|at| at.elapsed());

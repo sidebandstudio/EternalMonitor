@@ -1,27 +1,39 @@
+#[cfg(not(target_os = "macos"))]
 use std::net::IpAddr;
+#[cfg(not(target_os = "macos"))]
 use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(any(not(target_os = "macos"), test))]
+use std::time::Duration;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
+#[cfg(not(target_os = "macos"))]
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+#[cfg(not(target_os = "macos"))]
 use tracing::{error, info, warn};
 
+#[cfg(not(target_os = "macos"))]
 use crate::stats::PIPELINE_STATS;
 
-const SERVICE_TYPE: &str = "_eternaldisplay._udp.local.";
+pub(crate) const SERVICE_TYPE: &str = "_eternaldisplay._udp.local.";
 const INSTANCE_NAME: &str = "EternalMonitor";
+#[cfg(not(target_os = "macos"))]
 const RE_ADVERT_INTERVAL: Duration = Duration::from_secs(60);
 /// A re-advertisement with the addresses of the last logged one is logged
 /// once in this long, with how many there were. Every minute, it was one of
 /// the most common lines in the uploads.
+#[cfg(not(target_os = "macos"))]
 const RE_ADVERT_LOG_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// Which re-advertisements get a log line.
+#[cfg(not(target_os = "macos"))]
 #[derive(Default)]
 struct ReAdvertLog {
     last: Option<(Vec<IpAddr>, Instant)>,
     unchanged: u32,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl ReAdvertLog {
     /// For a re-advertisement of `addrs` at `now`: `Some(n)` to log it, where
     /// `n` is how many unchanged ones went unlogged before it.
@@ -51,6 +63,9 @@ impl ReAdvertLog {
 /// [`watch_browsers`] and [`crate::gpu_wake`]).
 ///
 /// Returns the `ServiceDaemon` handle — call [`say_goodbye`] on it at exit.
+///
+/// Not on a Mac, where macOS announces the service (`bonjour`).
+#[cfg(not(target_os = "macos"))]
 pub fn advertise_service(
     port: u16,
     on_browse: impl FnMut() + Send + 'static,
@@ -63,9 +78,8 @@ pub fn advertise_service(
         }
     };
 
-    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
-    let host_fqdn = format!("{}.local.", host);
-    let instance_name = format!("{} ({})", INSTANCE_NAME, host);
+    let (host, instance_name) = announced_names();
+    let host_fqdn = format!("{host}.local.");
 
     let service_info = build_service_info(port, &host_fqdn, &instance_name)?;
 
@@ -198,7 +212,7 @@ fn after_receive_error(error: &std::io::Error, in_a_row: u32) -> Duration {
     (Duration::from_millis(100) * 2u32.pow(in_a_row.min(10))).min(Duration::from_secs(60))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn watch_browsers(_on_browse: impl FnMut() + Send + 'static) {}
 
 /// This PC's IPv4 addresses.
@@ -286,6 +300,7 @@ fn dns_name(packet: &[u8], mut at: usize) -> Option<(String, usize)> {
 /// iPads drop the host from their scan list promptly instead of waiting for
 /// the TTL to lapse. The short grace period lets the goodbyes hit the wire —
 /// `std::process::exit` would otherwise cut them off.
+#[cfg(not(target_os = "macos"))]
 pub fn say_goodbye(mdns: ServiceDaemon) {
     if mdns.shutdown().is_ok() {
         thread::sleep(Duration::from_millis(300));
@@ -293,20 +308,32 @@ pub fn say_goodbye(mdns: ServiceDaemon) {
     }
 }
 
-fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option<ServiceInfo> {
+/// This computer's name, and what the service is called in Bonjour.
+pub(crate) fn announced_names() -> (String, String) {
+    let host = hostname().unwrap_or_else(|| "eternal-host".to_string());
+    let instance_name = format!("{INSTANCE_NAME} ({host})");
+    (host, instance_name)
+}
+
+/// What the service says about itself in its TXT record.
+pub(crate) fn txt_entries() -> [(&'static str, &'static str); 3] {
     let platform = if cfg!(windows) { "windows" } else { "other" };
-    let properties = [
+    [
         ("version", env!("CARGO_PKG_VERSION")),
         ("proto", "2"),
         ("platform", platform),
-    ];
+    ]
+}
+
+#[cfg(not(target_os = "macos"))]
+fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option<ServiceInfo> {
     match ServiceInfo::new(
         SERVICE_TYPE,
         instance_name,
         host_fqdn,
         "",
         port,
-        &properties[..],
+        &txt_entries()[..],
     )
     .map(|info| info.enable_addr_auto())
     {
@@ -318,11 +345,86 @@ fn build_service_info(port: u16, host_fqdn: &str, instance_name: &str) -> Option
     }
 }
 
-/// This PC's name in Windows, as iPads list it.
+/// The longest computer name that is announced, in bytes. The service is
+/// called "EternalMonitor (name)", and a name in DNS holds 63 bytes; this
+/// leaves room for the " (2)" of a second one with the same name.
+const MAX_HOSTNAME: usize = 63 - "EternalMonitor ()".len() - " (2)".len();
+
+/// This computer's name, as iPads list it: cut where a longer one couldn't
+/// be announced. Windows' names have 15 characters at most.
 pub fn hostname() -> Option<String> {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
+    full_hostname().map(announceable)
+}
+
+fn announceable(mut name: String) -> String {
+    name.truncate(name.floor_char_boundary(MAX_HOSTNAME));
+    name
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The computer's name in this test.
+    pub(crate) static TEST_HOSTNAME: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// This computer's whole name.
+pub(crate) fn full_hostname() -> Option<String> {
+    #[cfg(test)]
+    if let Some(name) = TEST_HOSTNAME.with_borrow(Clone::clone) {
+        return Some(name);
+    }
+    let name = std::env::var("COMPUTERNAME").ok();
+    #[cfg(target_os = "macos")]
+    let name = name.or_else(mac_name);
+    name.or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(system_hostname)
+        .filter(|name| !name.is_empty())
+}
+
+/// This Mac's name in System Settings, such as "Studio MacBook Pro". Its host
+/// name is another one, which macOS changes by itself. Read once: a device
+/// must hear the same name in Bonjour and when it connects.
+#[cfg(target_os = "macos")]
+fn mac_name() -> Option<String> {
+    use objc2_core_foundation::{CFRetained, CFString};
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    extern "C-unwind" {
+        fn SCDynamicStoreCopyComputerName(
+            store: *const std::ffi::c_void,
+            encoding: *mut u32,
+        ) -> *mut CFString;
+    }
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        // SAFETY: both arguments may be null; the caller owns the string.
+        let name = unsafe {
+            let name = SCDynamicStoreCopyComputerName(std::ptr::null(), std::ptr::null_mut());
+            CFRetained::from_raw(std::ptr::NonNull::new(name)?)
+        };
+        Some(name.to_string()).filter(|name| !name.is_empty())
+    })
+    .clone()
+}
+
+/// The system's host name, without `.local`.
+#[cfg(unix)]
+pub(crate) fn system_hostname() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is valid for its length; gethostname writes a
+    // NUL-terminated name into it, truncated if needed.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    let name = std::str::from_utf8(&buffer[..end]).ok()?;
+    let name = name.strip_suffix(".local").unwrap_or(name);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(not(unix))]
+fn system_hostname() -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -330,6 +432,7 @@ mod tests {
     use super::*;
 
     /// A DNS packet with one question per `(name, type)`.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn bonjour_keeps_the_service_and_version_the_ipad_looks_for() {
         // NetworkScanner browses this type and reads the version from TXT.
@@ -440,6 +543,7 @@ mod tests {
 
     /// The service pins no address: mdns-sd advertises every interface's,
     /// Wi-Fi and Tailscale alike. The Address row's ranking never reaches it.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn every_address_is_advertised() {
         let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)").unwrap();
@@ -449,6 +553,7 @@ mod tests {
 
     /// The minute's re-advertisement is logged when its addresses change and
     /// otherwise once an hour, with the count since the last line.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn unchanged_re_advertisements_are_logged_hourly() {
         let start = Instant::now();
