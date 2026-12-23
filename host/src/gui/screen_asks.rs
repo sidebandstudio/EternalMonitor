@@ -1,4 +1,4 @@
-//! Carries out what the iPad asks of the screen, with the functions behind
+//! Carries out what the iPad (or an agent, `agent_asks`) asks of the screen, with the functions behind
 //! this window's own buttons, and says how the screen is
 //! ([`crate::screen_controls`]).
 
@@ -84,22 +84,27 @@ impl AnalyzerApp {
             self.carry_out(wish, info);
             applied.push(wish);
         }
-        let second = self.screen_mode() == ScreenMode::Second;
-        if second
+        self.read_desk();
+        let now = self.screen_state(info);
+        shared.screen_controls.tell(now, &applied);
+    }
+
+    /// The second screen's side, for who hears of it while the home page
+    /// isn't drawn.
+    pub(super) fn read_desk(&mut self) {
+        if self.screen_mode() == ScreenMode::Second
             && self
                 .asks
                 .desk_read
                 .is_none_or(|read| read.elapsed() >= READ_DESK_EVERY)
         {
             self.asks.desk_read = Some(Instant::now());
-            crate::arrangement::refresh(&shared);
+            crate::arrangement::refresh(&self.control.shared);
         }
-        let now = self.screen_state(info);
-        shared.screen_controls.tell(now, &applied);
     }
 
     /// What isn't possible now is left as it is: the state sent back says so.
-    fn carry_out(&mut self, wish: Wish, info: &ClientInfo) {
+    pub(super) fn carry_out(&mut self, wish: Wish, info: &ClientInfo) {
         let shared = self.control.shared.clone();
         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
         match (wish.kind, wish.value) {
@@ -145,7 +150,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn screen_state(&mut self, info: &ClientInfo) -> ScreenState {
+    pub(super) fn screen_state(&mut self, info: &ClientInfo) -> ScreenState {
         let shared = self.control.shared.clone();
         let chosen = self.screen_mode();
         let failed = chosen == ScreenMode::Second && self.second_screen_problem().is_some();
