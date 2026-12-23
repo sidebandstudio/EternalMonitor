@@ -3079,8 +3079,7 @@ fn videotoolbox_advertises_the_rate_it_encodes() {
     std::env::set_var("ETERNAL_CAPTURE", "synthetic");
     std::env::remove_var("ETERNAL_DROP");
 
-    let listen_port = free_udp_port();
-    let shared = SharedControl::new(listen_port, pipeline::DEFAULT_BITRATE_BPS);
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     shared.target_fps.store(120, Ordering::SeqCst);
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
