@@ -116,12 +116,12 @@ struct DisplayView: View {
                 .buttonStyle(ConnectButtonStyle(kind: .quiet))
                 .accessibilityIdentifier("display.useAnother")
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 36)
         .padding(.top, 24)
         .padding(.bottom, 12)
-        .frame(maxWidth: 400)
-        .padding(.horizontal, 20)
+        .frame(maxWidth: 440)
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
+        .padding(.horizontal, 16)
     }
 
     /// Over the held picture while the PC is locked or shows a permission
