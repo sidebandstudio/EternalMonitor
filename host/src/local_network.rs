@@ -44,7 +44,9 @@ pub fn announce(shared: SharedControl, port: u16) -> Announced {
                 return;
             }
             loop {
-                let missing = shared.client_connected() || look(&shared, &slot, port, send_nothing);
+                let missing = shared.client_connected() || {
+                    look(&shared, &slot, send_nothing, || Announcement::start(port))
+                };
                 std::thread::sleep(if missing { LOOKS } else { LOOKS_AGAIN });
             }
         });
@@ -69,12 +71,13 @@ fn once_allowed(
 }
 
 /// Notes whether macOS lets the app onto the network, and announces it again
-/// once it does. Whether to look again soon.
+/// once it does, and after an announcement ended or never began. Whether to
+/// look again soon.
 fn look(
     shared: &SharedControl,
     announced: &Announced,
-    port: u16,
     send: impl FnMut(Ipv4Addr) -> io::Result<()>,
+    start: impl FnOnce() -> Option<Announcement>,
 ) -> bool {
     // A look that can't tell leaves the last answer standing.
     let Some(refused) = refused(&crate::network::home_addresses_now(), send) else {
@@ -85,13 +88,13 @@ fn look(
         info!(refused, "Local Network permission");
     }
     let mut announced = announced.lock();
-    if announced
+    let runs = announced
         .as_ref()
-        .is_some_and(|service| !refused && (before || service.has_ended()))
-    {
+        .is_some_and(|service| !service.has_ended());
+    if !refused && (before || !runs) {
         // The old one first, or macOS numbers the new one.
         *announced = None;
-        *announced = Announcement::start(port);
+        *announced = start();
     }
     refused
 }
@@ -167,11 +170,17 @@ mod tests {
         let shared = SharedControl::new(0, 15_000_000);
         let says = || shared.local_network_refused.load(Ordering::SeqCst);
         let look = |answer: fn() -> io::Result<()>| {
-            let mut tried = Vec::new();
-            let soon = look(&shared, &Announced::default(), 0, |from| {
+            let (mut tried, mut announced) = (Vec::new(), false);
+            let send = |from| {
                 tried.push(from);
                 answer()
+            };
+            let soon = look(&shared, &Announced::default(), send, || {
+                announced = true;
+                None
             });
+            // None runs yet: every look that may announces one.
+            assert_eq!(announced, !soon);
             (soon, tried)
         };
         let on = |ipv4: Vec<Ipv4Addr>| {
@@ -198,6 +207,7 @@ mod tests {
         on(vec![wifi]);
         assert_eq!(look(|| Ok(())), (false, vec![wifi]));
         assert!(!says());
+        assert_eq!(look(|| Ok(())), (false, vec![wifi]), "macOS said no once");
         assert_eq!(look(down), (true, vec![wifi]));
         assert!(!says());
         set_test_adapters(None);
