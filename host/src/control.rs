@@ -727,7 +727,7 @@ mod tests {
                 picture.picture_came(now, 120);
             }
         };
-        for (per_second, told) in [(120, 120), (60, 60), (24, 60), (120, 120)] {
+        for (per_second, told) in [(120, 120), (60, 60), (24, 60), (85, 90), (120, 120)] {
             come(per_second);
             assert_eq!(shared.advertised_fps(), told, "{per_second} come");
             assert_eq!(shared.effective_fps(), 120);

@@ -413,18 +413,14 @@ fn run_encode_loop(
             .as_ref()
             .filter(|state| state.opened_encoder == desired_encoder)
             .map_or_else(|| shared.most_fps(), |state| state.opened_fps);
-        let real_bitrate = desired_bitrate;
-        let (desired_bitrate, target_fps) = if carries(
+        let ask = Ask::of(
             &desired_encoder,
             session_fps,
-            planned_fps,
+            desired_bitrate,
+            (offered_fps, planned_fps),
             refused_this_launch,
-        ) {
-            let bitrate = scaled(desired_bitrate, session_fps, planned_fps);
-            (bitrate, session_fps)
-        } else {
-            (desired_bitrate, offered_fps)
-        };
+        );
+        let (desired_bitrate, target_fps) = (ask.bitrate, ask.fps);
         forget_failed_reopen(
             &mut failed_reopen,
             &mut negotiated,
@@ -439,12 +435,7 @@ fn run_encode_loop(
         undecodable_retry.frame(undecodable, &mut failed_reopen, Instant::now());
 
         if let Some(state) = encoder_state.as_mut() {
-            if state.update_bitrate_without_reopening(
-                &desired_encoder,
-                desired_bitrate,
-                target_fps,
-                real_bitrate,
-            ) {
+            if state.update_bitrate_without_reopening(&desired_encoder, ask) {
                 failed_reopen = None;
             }
         }
@@ -846,6 +837,7 @@ fn run_encode_loop(
         let encoder = encoder_state
             .as_mut()
             .expect("Encoder state must be initialized");
+        encoder.size_buffer(ask.real);
         // What the pictures that come share, however the session counts it.
         let current_bitrate = if encoder.opened_fps == target_fps {
             scaled(encoder.opened_bitrate, planned_fps, target_fps)
@@ -1187,6 +1179,34 @@ fn carries(
         && follows_fewer_pictures(encoder_name, refused)
 }
 
+/// What to ask of a session so that `real` bits go out in a second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ask {
+    bitrate: u32,
+    fps: u32,
+    real: u32,
+}
+
+impl Ask {
+    /// For a session of `encoder_name` opened for `opened_fps`, or that opens
+    /// for it, while the pictures of `planned_fps` a second of those offered
+    /// share `real`.
+    fn of(
+        encoder_name: &str,
+        opened_fps: u32,
+        real: u32,
+        (offered_fps, planned_fps): (u32, u32),
+        refused: impl Fn(LiveBitrate) -> bool,
+    ) -> Self {
+        let (bitrate, fps) = if carries(encoder_name, opened_fps, planned_fps, refused) {
+            (scaled(real, opened_fps, planned_fps), opened_fps)
+        } else {
+            (real, offered_fps)
+        };
+        Self { bitrate, fps, real }
+    }
+}
+
 /// `bitrate_bps` times `by / of`.
 fn scaled(bitrate_bps: u32, by: u32, of: u32) -> u32 {
     (u64::from(bitrate_bps) * u64::from(by) / u64::from(of.max(1))) as u32
@@ -1222,17 +1242,21 @@ fn nvenc_reconfigured(lines: &[String]) -> bool {
 }
 
 impl EncoderState {
-    /// `real_bps` is what goes out in a second: less than `bitrate_bps`
-    /// while fewer pictures come than the session counts on. The buffer is
-    /// sized by it: NVENC empties one twice as big at once, and a film came
-    /// at one and a half times the bitrate for seconds.
-    fn update_bitrate_without_reopening(
-        &mut self,
-        desired_encoder: &str,
-        bitrate_bps: u32,
-        target_fps: u32,
-        real_bps: u32,
-    ) -> bool {
+    /// libx264's buffer: half a second of what goes out. FFmpeg takes a new
+    /// size with the next picture. The context belongs to this encode thread.
+    fn size_buffer(&mut self, real_bps: u32) {
+        if self.opened_encoder == "libx264" {
+            unsafe {
+                (*self.encoder.as_mut_ptr()).rc_buffer_size = (real_bps.max(500_000) / 2) as i32
+            };
+        }
+    }
+
+    /// The buffer is sized by what goes out, not by what is asked for: NVENC
+    /// empties one twice as big at once, and a film came at one and a half
+    /// times the bitrate for seconds.
+    fn update_bitrate_without_reopening(&mut self, desired_encoder: &str, ask: Ask) -> bool {
+        let (bitrate_bps, target_fps) = (ask.bitrate, ask.fps);
         if !takes_bitrate_in_place(&self.opened_encoder, refused_this_launch)
             || desired_encoder != self.opened_encoder
             || target_fps != self.opened_fps
@@ -1248,13 +1272,12 @@ impl EncoderState {
             self.encoder
                 .set_max_bit_rate(bitrate_bps.max(500_000) as usize);
             // A half-second VBV is enabled at open, as required for x264's live
-            // bitrate reconfiguration. The context belongs to this encode thread.
-            unsafe {
-                (*self.encoder.as_mut_ptr()).rc_buffer_size = (real_bps.max(500_000) / 2) as i32
-            };
+            // bitrate reconfiguration.
+            self.size_buffer(ask.real);
             info!(
                 from = self.opened_bitrate,
                 to = bitrate_bps,
+                goes_out = ask.real,
                 "Updated software encoder bitrate"
             );
         } else {
@@ -1265,7 +1288,7 @@ impl EncoderState {
                 // opened at it would have.
                 unsafe {
                     (*self.encoder.as_mut_ptr()).rc_buffer_size =
-                        (real_bps.max(500_000) as i32).saturating_mul(2)
+                        (ask.real.max(500_000) as i32).saturating_mul(2)
                 };
             }
             // Quick Sync opened in VBR with no maximum rate or buffer size,
@@ -1274,6 +1297,7 @@ impl EncoderState {
             info!(
                 from = self.opened_bitrate,
                 to = bitrate_bps,
+                goes_out = ask.real,
                 encoder = %self.opened_encoder,
                 "Updated hardware encoder bitrate without reopening"
             );
@@ -7049,7 +7073,7 @@ mod tests {
                 _ => None,
             };
             if let Some(bitrate) = change {
-                assert!(state.update_bitrate_without_reopening("h264_nvenc", bitrate, 60, bitrate));
+                assert!(state.update_bitrate_without_reopening("h264_nvenc", plain(bitrate, 60)));
                 assert_eq!(
                     state.bitrate_change.take(),
                     Some(Unconfirmed {
@@ -7114,6 +7138,15 @@ mod tests {
         );
     }
 
+    /// Every picture the session counts on comes.
+    fn plain(bitrate: u32, fps: u32) -> Ask {
+        Ask {
+            bitrate,
+            fps,
+            real: bitrate,
+        }
+    }
+
     #[test]
     fn a_session_opened_for_120_carries_60_only_where_it_follows() {
         let fine = |_| false;
@@ -7132,6 +7165,140 @@ mod tests {
         }
         assert_eq!(scaled(15_000_000, 120, 60), 30_000_000);
         assert_eq!(scaled(30_000_000, 60, 120), 15_000_000);
+        // Whatever comes, no more than the limit goes out, and the buffer is
+        // that of what goes out.
+        for (planned, bitrate) in [
+            (60, 30_000_000),
+            (75, 24_000_000),
+            (90, 20_000_000),
+            (105, 17_142_857),
+            (120, 15_000_000),
+        ] {
+            let ask = Ask::of("h264_nvenc", 120, 15_000_000, (120, planned), fine);
+            let expected = Ask {
+                bitrate,
+                fps: 120,
+                real: 15_000_000,
+            };
+            assert_eq!(ask, expected, "{planned}");
+        }
+        // The others, and a card that refused, open again at what is offered.
+        for (name, refused) in [("h264_amf", false), ("h264_nvenc", true)] {
+            let ask = Ask::of(name, 120, 15_000_000, (60, 60), |_| refused);
+            assert_eq!(ask, plain(15_000_000, 60), "{name}");
+        }
+    }
+
+    /// The encode loop with Smoother: a screen with 120 pictures a second,
+    /// then a film, then a game that reaches 85, then the screen again. The
+    /// pictures carry their times, so this takes no longer than encoding.
+    #[test]
+    fn smoother_shares_the_bitrate_among_the_pictures_that_come() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        #[derive(Clone)]
+        struct Lines(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        const BPS: u32 = 8_000_000;
+        ffmpeg_next::init().unwrap();
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
+        let shared = SharedControl::new(0, BPS);
+        shared.running.store(true, Ordering::SeqCst);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared
+            .picture
+            .lock()
+            .choose(Some(crate::picture::Picture::Smoother));
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        let previous = PIPELINE_STATS.lock().clone();
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let lines = Lines(Arc::default());
+        let (written, stage_shared) = (lines.clone(), shared.clone());
+        let stage = std::thread::spawn(move || {
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || written.clone())
+                .finish();
+            let mut opened = Vec::new();
+            tracing::subscriber::with_default(subscriber, || {
+                run_encode_loop(
+                    consumer,
+                    tx,
+                    stage_shared,
+                    GpuInfo::software_fallback(),
+                    generation,
+                    |name, width, height, bitrate, fps, input, how, progress| {
+                        opened.push((name.to_string(), bitrate, fps));
+                        EncoderState::new(
+                            a_publisher(),
+                            name,
+                            width,
+                            height,
+                            bitrate,
+                            fps,
+                            input,
+                            how,
+                            progress,
+                        )
+                    },
+                )
+                .unwrap();
+            });
+            opened
+        });
+        let (mut at, mut number) = (Instant::now(), 0);
+        let mut shown = Vec::new();
+        for (per_second, planned) in [(120, 120), (60, 60), (85, 90), (120, 120)] {
+            for _ in 0..per_second * 8 {
+                at += Duration::from_secs(1) / per_second;
+                number += 1;
+                producer.publish(RawFrame {
+                    frame_number: number,
+                    timestamp: at,
+                    data: Arc::new(crate::capture::frame_buffer(64 * 64 * 4)),
+                    width: 64,
+                    height: 64,
+                    cached: false,
+                    #[cfg(target_os = "macos")]
+                    surface: None,
+                });
+                rx.blocking_recv().expect("every picture is encoded");
+            }
+            assert_eq!(shared.advertised_fps(), planned, "{per_second} come");
+            shown.push(PIPELINE_STATS.lock().bitrate_bps);
+        }
+        producer.close();
+        let opened = stage.join().unwrap();
+        *PIPELINE_STATS.lock() = previous;
+        assert_eq!(opened, [("libx264".to_string(), BPS, 120)]);
+        assert!(shown.iter().all(|bps| bps.abs_diff(BPS) <= 1), "{shown:?}");
+        let lines = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        let asked: Vec<_> = lines
+            .lines()
+            .filter_map(|line| line.split_once("Updated software encoder bitrate "))
+            .map(|(_, change)| change)
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                "from=8000000 to=16000000 goes_out=8000000",
+                "from=16000000 to=10666666 goes_out=8000000",
+                // Half a second has some of the game and some of the screen.
+                "from=10666666 to=9142857 goes_out=8000000",
+                "from=9142857 to=8000000 goes_out=8000000",
+            ]
+        );
     }
 
     /// Native, for measurements: what a session of each encoder in
@@ -7174,7 +7341,14 @@ mod tests {
                 for &(fps, bitrate) in parts {
                     let real = scaled(bitrate, fps, opened);
                     let live = bitrate == state.opened_bitrate
-                        || state.update_bitrate_without_reopening(name, bitrate, opened, real);
+                        || state.update_bitrate_without_reopening(
+                            name,
+                            Ask {
+                                bitrate,
+                                fps: opened,
+                                real,
+                            },
+                        );
                     let (mut bytes, mut keys, mut slowest) = (0, 0, 0u128);
                     for number in 0..6 * fps {
                         for value in state.frame.data_mut(0).chunks_mut(4) {
@@ -7234,7 +7408,7 @@ mod tests {
         for number in 0..360 {
             if number == 120 || number == 240 {
                 let bitrate = if number == 120 { 1_000_000 } else { 8_000_000 };
-                assert!(state.update_bitrate_without_reopening("libx264", bitrate, 60, bitrate));
+                assert!(state.update_bitrate_without_reopening("libx264", plain(bitrate, 60)));
             }
             // Changing noise forces rate control to work at both targets.
             for value in state.frame.data_mut(0) {
@@ -7282,24 +7456,35 @@ mod tests {
             sizes[2] > sizes[1] * 2,
             "higher bitrate was not applied: {sizes:?}"
         );
+        // The buffer is half a second of what goes out, also from the open on.
+        state.size_buffer(4_000_000);
+        let buffer = unsafe { (*state.encoder.as_ptr()).rc_buffer_size };
+        assert_eq!(buffer, 2_000_000);
         // FPS and codec changes must still use the existing reopen path.
-        assert!(!state.update_bitrate_without_reopening("libx264", 4_000_000, 120, 4_000_000));
-        assert!(!state.update_bitrate_without_reopening("libx265", 4_000_000, 60, 4_000_000));
+        assert!(!state.update_bitrate_without_reopening("libx264", plain(4_000_000, 120)));
+        assert!(!state.update_bitrate_without_reopening("libx265", plain(4_000_000, 60)));
         for name in ["h264_amf", "hevc_amf", "libx265"] {
             state.opened_encoder = name.to_string();
-            assert!(!state.update_bitrate_without_reopening(name, 4_000_000, 60, 4_000_000));
+            assert!(!state.update_bitrate_without_reopening(name, plain(4_000_000, 60)));
         }
         // NVENC takes it in place, with the two-second VBV a session opened
         // at it gets, to be confirmed by the IDR its reconfigure forces.
         state.opened_encoder = "h264_nvenc".to_string();
-        assert!(state.update_bitrate_without_reopening("h264_nvenc", 5_000_000, 60, 5_000_000));
+        assert!(state.update_bitrate_without_reopening("h264_nvenc", plain(5_000_000, 60)));
         assert_eq!(state.opened_bitrate, 5_000_000);
         assert_eq!(
             unsafe { (*state.encoder.as_ptr()).rc_buffer_size },
             10_000_000
         );
         // Half as many pictures at twice the bitrate keep that buffer.
-        assert!(state.update_bitrate_without_reopening("h264_nvenc", 10_000_000, 60, 5_000_000));
+        assert!(state.update_bitrate_without_reopening(
+            "h264_nvenc",
+            Ask {
+                bitrate: 10_000_000,
+                fps: 60,
+                real: 5_000_000
+            }
+        ));
         assert_eq!(state.opened_bitrate, 10_000_000);
         assert_eq!(
             unsafe { (*state.encoder.as_ptr()).rc_buffer_size },
@@ -7315,7 +7500,7 @@ mod tests {
         // Quick Sync takes it in place, to be confirmed by its next frame.
         state.opened_encoder = "h264_qsv".to_string();
         assert!(state.bitrate_change.is_none());
-        assert!(state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60, 4_000_000));
+        assert!(state.update_bitrate_without_reopening("h264_qsv", plain(4_000_000, 60)));
         assert_eq!(state.opened_bitrate, 4_000_000);
         assert_eq!(
             state.bitrate_change,
@@ -7323,7 +7508,7 @@ mod tests {
                 live: LiveBitrate::QsvReset
             })
         );
-        assert!(!state.update_bitrate_without_reopening("h264_qsv", 4_000_000, 60, 4_000_000));
+        assert!(!state.update_bitrate_without_reopening("h264_qsv", plain(4_000_000, 60)));
     }
 
     #[test]
@@ -8413,7 +8598,8 @@ mod tests {
 
     /// Native, for measurements: the real encode stage on
     /// `ETERNAL_MEASURE_ENCODER` (h264_nvenc unless set) with Smoother, while
-    /// the screen shows 120 pictures a second, then a film with 60, twice.
+    /// the screen shows 120 pictures a second, then a film with 60, a game
+    /// with 85, the screen again and a film again.
     /// Prints a MEASURE line for each part: pictures a second and Mbit/s as
     /// they come out, and the longest gap between two pictures.
     /// `cargo test -p eternal-host --lib smoother_while_a_film_plays -- --ignored --nocapture`
@@ -8424,6 +8610,7 @@ mod tests {
         use std::time::Duration;
         const BPS: u32 = 15_000_000;
         const PART: Duration = Duration::from_secs(10);
+        const PARTS: [u32; 5] = [120, 60, 85, 120, 60];
         let encoder = std::env::var("ETERNAL_MEASURE_ENCODER").unwrap_or("h264_nvenc".into());
         let mut random = 1u32;
         let screens: Vec<_> = (0..50)
@@ -8487,7 +8674,7 @@ mod tests {
         }
         let mut due = Instant::now();
         let mut ends = vec![stage.started.elapsed()];
-        for shown in [120, 60, 120, 60] {
+        for shown in PARTS {
             let end = due + PART;
             while due < end {
                 stage.producer.publish(crate::capture::RawFrame {
@@ -8510,7 +8697,7 @@ mod tests {
         let (packets, bytes) = (stage.packets.lock().clone(), stage.bytes.lock().clone());
         let keyframes = stage.keyframes.lock().clone();
         let text = stage.finish();
-        for (part, shown) in ends.windows(2).zip([120, 60, 120, 60]) {
+        for (part, shown) in ends.windows(2).zip(PARTS) {
             let within = |at: &Duration| *at >= part[0] && *at < part[1];
             let first = packets.iter().position(within).unwrap_or(0);
             let count = packets.iter().filter(|at| within(at)).count();
