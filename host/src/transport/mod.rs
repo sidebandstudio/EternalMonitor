@@ -1798,6 +1798,7 @@ async fn execute_actions(
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
         shared.picture.lock().ipad_connected(Instant::now());
+        shared.sharp_text.connected();
         *shared.target_addr.lock() = target;
         shared.desk.connected();
         if let Some(info) = info {

@@ -187,6 +187,9 @@ fn run_encode_loop(
         overridden,
         detection_stalled,
     );
+    if !detection_stalled {
+        publisher.publish(|_| shared.sharp_text.encoder_chosen(&encoder_name));
+    }
     // The processor stands in for a graphics card, unless it was the choice.
     let software_chosen = is_software_encoder(&encoder_name) && !detection_stalled;
     let is_fallback = |opened: &str| is_software_encoder(opened) && !software_chosen;
@@ -369,7 +372,10 @@ fn run_encode_loop(
         let planned_fps = {
             let mut picture = shared.picture.lock();
             if !given_again && !raw_frame.cached {
-                picture.picture_came(raw_frame.timestamp, offered_fps);
+                let (at, sharp) = (raw_frame.timestamp, &shared.sharp_text);
+                picture.picture_came_or(at, offered_fps, sharp.shown_so_far(), |few| {
+                    sharp.gives_way(few, offered_fps, shared.planned_fps(), at)
+                });
             }
             picture.planned_fps(offered_fps)
         };
@@ -500,6 +506,7 @@ fn run_encode_loop(
                     if !note_encoder_opened(
                         publisher,
                         &desired_encoder,
+                        target_fps,
                         &gpu,
                         is_fallback(&desired_encoder),
                     ) {
@@ -530,7 +537,13 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, "libx264", &gpu, is_fallback("libx264")) {
+                    if !note_encoder_opened(
+                        publisher,
+                        "libx264",
+                        target_fps,
+                        &gpu,
+                        is_fallback("libx264"),
+                    ) {
                         return Ok(());
                     }
                 }
@@ -601,7 +614,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, name, &gpu, is_fallback(name)) {
+                    if !note_encoder_opened(publisher, name, target_fps, &gpu, is_fallback(name)) {
                         return Ok(());
                     }
                 }
@@ -748,6 +761,7 @@ fn run_encode_loop(
                         in_background = reopen.in_background,
                         "Reopened encoder session"
                     );
+                    let opened_fps = state.opened_fps;
                     encoder_state = Some(state);
                     bitrate_pacer.opened(Instant::now());
                     failed_reopen = None;
@@ -756,6 +770,7 @@ fn run_encode_loop(
                     if !note_encoder_opened(
                         publisher,
                         &reopen.encoder,
+                        opened_fps,
                         &gpu,
                         is_fallback(&reopen.encoder),
                     ) {
@@ -1014,6 +1029,9 @@ fn run_encode_loop(
                         is_keyframe,
                     };
 
+                    if tx.capacity() == 0 {
+                        shared.sharp_text.sending_waits(Instant::now());
+                    }
                     if tx.blocking_send(nal).is_err() {
                         info!("NAL channel closed, stopping encoder");
                         return Ok(());
@@ -1724,6 +1742,21 @@ fn open_encoder(
     )
 }
 
+/// [`encoder_options`] with what depends on the size and the frame rate.
+fn open_options<'a>(
+    name: &'a str,
+    encoder: &ffmpeg_next::codec::encoder::video::Video,
+) -> ffmpeg_next::Dictionary<'a> {
+    let mut options = encoder_options(name);
+    if name == "h264_amf" {
+        let fps = encoder.frame_rate();
+        let fps = (fps.numerator().max(1) as u32).div_ceil(fps.denominator().max(1) as u32);
+        let level = h264_level(encoder.width(), encoder.height(), fps);
+        options.set("level", level);
+    }
+    options
+}
+
 fn open_encoder_on(
     lanes: &'static crate::stall::Lanes,
     encoder: ffmpeg_next::codec::encoder::video::Video,
@@ -1736,13 +1769,7 @@ fn open_encoder_on(
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
         let open = || {
-            let mut options = encoder_options(&name);
-            if name == "h264_amf" {
-                let fps = encoder.frame_rate();
-                let fps = (fps.numerator().max(1) as u32).div_ceil(fps.denominator().max(1) as u32);
-                let level = h264_level(encoder.width(), encoder.height(), fps);
-                options.set("level", level);
-            }
+            let options = open_options(&name, &encoder);
             encoder.open_with(options)
         };
         if probing {
@@ -3136,6 +3163,7 @@ fn note_encoder_starting(
 pub(crate) fn note_encoder_opened(
     publisher: Publisher,
     encoder_name: &str,
+    fps: u32,
     gpu: &GpuInfo,
     software_fallback: bool,
 ) -> bool {
@@ -3154,7 +3182,7 @@ pub(crate) fn note_encoder_opened(
         shared.active_codec.store(codec, Ordering::SeqCst);
         shared
             .sharp_text
-            .encoder_opened(encoder_name, software_fallback, Instant::now());
+            .encoder_opened(encoder_name, fps, software_fallback, Instant::now());
         stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));
         true
@@ -7304,6 +7332,8 @@ mod tests {
         producer.close();
         let opened = stage.join().unwrap();
         *PIPELINE_STATS.lock() = previous;
+        let counted = shared.sharp_text.encoded_so_far();
+        assert_eq!(u64::from(counted), number, "to tell a slow PC");
         assert_eq!(opened, [("libx264".to_string(), BPS, 120)]);
         assert!(shown.iter().all(|bps| bps.abs_diff(BPS) <= 1), "{shown:?}");
         let lines = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
@@ -7562,14 +7592,14 @@ mod tests {
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
-        note_encoder_opened(publisher, "h264_nvenc", &gpu, false);
+        note_encoder_opened(publisher, "h264_nvenc", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        note_encoder_opened(publisher, "h264_qsv", &gpu, false);
+        note_encoder_opened(publisher, "h264_qsv", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), None, "a cross-vendor fallback");
-        note_encoder_opened(publisher, "libx264", &gpu, true);
+        note_encoder_opened(publisher, "libx264", 60, &gpu, true);
         assert_eq!(*shared.wake_adapter.lock(), None, "the CPU");
         assert!(publisher.stats.lock().using_software_fallback);
-        note_encoder_opened(publisher, "hevc_nvenc", &gpu, false);
+        note_encoder_opened(publisher, "hevc_nvenc", 60, &gpu, false);
         assert_eq!(*shared.wake_adapter.lock(), Some(1), "back on the card");
         assert!(!publisher.stats.lock().using_software_fallback);
     }
@@ -7586,8 +7616,8 @@ mod tests {
             ..GpuInfo::software_fallback()
         };
 
-        note_encoder_opened(live, "hevc_nvenc", &gpu, false);
-        note_encoder_opened(live.replaced(), "libx264", &gpu, true);
+        note_encoder_opened(live, "hevc_nvenc", 60, &gpu, false);
+        note_encoder_opened(live.replaced(), "libx264", 60, &gpu, true);
 
         assert_eq!(shared.active_codec.load(Ordering::SeqCst), CODEC_HEVC);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
@@ -8453,6 +8483,24 @@ mod tests {
     }
 
     /// H.264 table A-1: 5.1 takes 983,040 blocks of 16x16 a second.
+    #[test]
+    fn amf_opens_with_the_level_for_the_size_and_the_rate() {
+        ffmpeg_next::init().unwrap();
+        let level = |name, (width, height), fps| {
+            let context = ffmpeg_next::codec::context::Context::new();
+            let mut encoder = context.encoder().video().unwrap();
+            encoder.set_width(width);
+            encoder.set_height(height);
+            encoder.set_frame_rate(Some((fps, 1)));
+            let options = super::open_options(name, &encoder);
+            options.get("level").map(str::to_owned)
+        };
+        let own = (2752, 2064);
+        assert_eq!(level("h264_amf", own, 60).as_deref(), Some("5.2"));
+        assert_eq!(level("h264_amf", (1920, 1080), 60).as_deref(), Some("5.1"));
+        assert_eq!(level("hevc_amf", own, 60), None);
+    }
+
     #[test]
     fn the_declared_h264_level_is_the_best_amf_has_for_the_size_and_the_rate() {
         for (width, height, fps, level) in [

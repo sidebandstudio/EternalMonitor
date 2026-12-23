@@ -871,8 +871,18 @@ pub(crate) enum Scale {
     Leave,
     /// A text size at the iPad's own pixels.
     Text(TextSize),
+    /// Bigger text on the Duo's outer screen, as large as it was before the
+    /// text sizes were scales, where Windows offers that.
+    DuoBigger,
     /// In percent, as chosen in Windows' display settings.
     Percent(u32),
+}
+
+impl Scale {
+    /// For a text size: without it, the smaller size does.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Text(_) | Self::DuoBigger)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -926,7 +936,14 @@ pub(crate) fn wanted_among(
         Some(Pick::Text(text)) if crate::sharp_text::fits(shared, own) => {
             with(None, Scale::Text(text))
         }
-        Some(Pick::Text(text)) => {
+        Some(Pick::DuoBigger) if crate::sharp_text::fits(shared, own) => {
+            with(None, Scale::DuoBigger)
+        }
+        Some(pick) => {
+            let text = match pick {
+                Pick::Text(text) => text,
+                _ => TextSize::Bigger,
+            };
             let smaller = text_sizes(&sizes(modes)).map(|sizes| sizes[text as usize]);
             with(smaller, Scale::Leave)
         }
@@ -961,7 +978,8 @@ pub struct ResolutionMenu {
     /// (set in Windows' display settings, or a choice the driver refused):
     /// listed last, shown, not offered.
     pub odd: Option<(u32, u32)>,
-    /// The text size it looks like now, if one of the three.
+    /// The text size it looks like now, the nearest of the three. None when
+    /// there aren't three.
     pub text: Option<TextSize>,
     /// The text size saved for the iPad, if one of the three.
     pub saved_text: Option<TextSize>,
@@ -995,6 +1013,12 @@ impl ResolutionMenu {
         crate::vdd_settings::text_sizes(&self.sizes[..offered])
     }
 
+    /// Whether a click on `text` changes something: not on the one it has and
+    /// that is saved. The nearest one is lit too, and can be picked.
+    pub fn can_pick(&self, text: TextSize) -> bool {
+        (self.text, self.saved_text) != (Some(text), Some(text))
+    }
+
     /// How much larger everything on it is than at the iPad's own pixels.
     pub fn zoom(&self) -> f32 {
         let own = self.sizes.first().map_or(1, |size| size.0);
@@ -1020,16 +1044,27 @@ pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
         let at = texts?.iter().position(|text| *text == size)?;
         Some(TextSize::ALL[at])
     };
+    // The one of the three that shows about as much.
+    let nearest = |size: (u32, u32)| {
+        let off = |text: (u32, u32)| {
+            let wide = |(width, height): (u32, u32)| f64::from(width.max(height));
+            (wide(size) / wide(text)).ln().abs()
+        };
+        let texts = texts?.into_iter().zip(TextSize::ALL);
+        let nearest = texts.min_by(|a, b| off(a.0).total_cmp(&off(b.0)));
+        nearest.map(|(_, text)| text)
+    };
     let saved_text = match wanted.scale {
         Scale::Leave => by_size(saved),
         Scale::Text(text) => texts.map(|_| text),
+        Scale::DuoBigger => texts.map(|_| TextSize::Bigger),
         Scale::Percent(_) => None,
     };
     let scaled = live.and_then(|size| shared.vdd_live.lock().scale.filter(|s| s.size == size));
     let text = match scaled {
-        Some(scaled) if sizes.first() == Some(&current) => scaled.text(),
-        _ if live.is_none() => saved_text,
-        _ => by_size(current),
+        Some(scaled) if sizes.first() == Some(&current) => texts.map(|_| scaled.text()),
+        _ if live.is_none() => saved_text.or_else(|| nearest(saved)),
+        _ => nearest(current),
     };
     sizes.extend(odd);
     Some(ResolutionMenu {

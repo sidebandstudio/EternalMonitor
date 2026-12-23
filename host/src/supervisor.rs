@@ -1342,7 +1342,7 @@ mod tests {
             shared.wake_adapter.lock(),
             || {
                 let gpu = GpuInfo::software_fallback();
-                crate::encoder::note_encoder_opened(live, "libx264", &gpu, true)
+                crate::encoder::note_encoder_opened(live, "libx264", 60, &gpu, true)
             },
             free("the card to wake"),
         );
@@ -1390,6 +1390,7 @@ mod tests {
                 note_encoder_opened(
                     Publisher::new(&shared, generation),
                     "hevc_nvenc",
+                    60,
                     &gpu,
                     false,
                 );

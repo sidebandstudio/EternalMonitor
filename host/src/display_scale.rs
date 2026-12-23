@@ -67,9 +67,8 @@ impl Scales {
     /// small for that and has 100, 125 and 150 %. Where Windows offers less,
     /// the largest it has for Bigger, and Normal below it. None if they
     /// aren't three.
-    pub fn text_sizes(&self, (width, height): (u32, u32)) -> Option<[u32; 3]> {
-        let outer = crate::vdd_settings::DUO_OUTER;
-        let small = [(width, height), (height, width)].contains(&outer);
+    pub fn text_sizes(&self, size: (u32, u32)) -> Option<[u32; 3]> {
+        let small = crate::vdd_settings::is_duo_outer(size);
         let (normal, bigger) = if small { (125, 150) } else { (150, 200) };
         let bigger = self.most(bigger)?;
         let normal = self.most(normal.min(bigger - 1))?;
@@ -119,13 +118,41 @@ mod native {
         }
     }
 
-    /// The path of the display `device` (`\\.\DISPLAY3`).
+    /// The path of the display `device` (`\\.\DISPLAY3`). None while it shows
+    /// the same picture as another ("Duplicate these displays"): the scale
+    /// would be that one's too.
     fn path_of(device: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
         let (paths, _) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
-        paths.into_iter().find(|path| {
+        let path = paths.iter().find(|path| {
             let name = crate::gpu_preference::source_name(path);
             name.is_some_and(|name| name.eq_ignore_ascii_case(device))
-        })
+        })?;
+        alone(path, &paths).then_some(*path)
+    }
+
+    /// Whether no other of the active `paths` shows the picture of `path`.
+    fn alone(path: &DISPLAYCONFIG_PATH_INFO, paths: &[DISPLAYCONFIG_PATH_INFO]) -> bool {
+        let source = |path: &DISPLAYCONFIG_PATH_INFO| {
+            let (adapter, id) = (path.sourceInfo.adapterId, path.sourceInfo.id);
+            (adapter.HighPart, adapter.LowPart, id)
+        };
+        let same = paths.iter().filter(|other| source(other) == source(path));
+        same.count() == 1
+    }
+
+    #[test]
+    fn a_display_that_shows_the_same_as_another_is_not_alone() {
+        let on = |card: u32, id| {
+            let mut path = DISPLAYCONFIG_PATH_INFO::default();
+            path.sourceInfo.adapterId.LowPart = card;
+            path.sourceInfo.id = id;
+            path
+        };
+        let paths = [on(1, 0), on(1, 1), on(2, 0)];
+        assert!(paths.iter().all(|path| alone(path, &paths)));
+        let paths = [on(1, 0), on(1, 1), on(1, 1)];
+        assert!(alone(&paths[0], &paths));
+        assert!(!alone(&paths[1], &paths));
     }
 
     fn read_path(path: &DISPLAYCONFIG_PATH_INFO) -> Result<Scales, i32> {
@@ -140,7 +167,7 @@ mod native {
     }
 
     /// The scale of the display `device`, or Windows' error (-1 for an answer
-    /// that makes no sense, -2 for no such display).
+    /// that makes no sense, -2 for no such display on its own).
     pub fn read(device: &str) -> Result<Scales, i32> {
         read_path(&path_of(device).ok_or(-2)?)
     }

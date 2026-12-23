@@ -36,6 +36,11 @@ pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
         .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
 }
 
+/// [`DUO_OUTER`], in either orientation.
+pub fn is_duo_outer((w, h): (u32, u32)) -> bool {
+    [(w, h), (h, w)].contains(&DUO_OUTER)
+}
+
 /// A display mode for the virtual display's mode list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VddMode {
@@ -345,6 +350,10 @@ pub enum How {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
     Text(TextSize),
+    /// Bigger text, chosen for the Duo's outer screen in an earlier version.
+    /// It was twice as large as the screen's own pixels there, more than
+    /// Bigger text is now, and stays so.
+    DuoBigger,
     /// Windows' scale stays as it is.
     Exact((u32, u32)),
     Scale(u32),
@@ -478,6 +487,9 @@ impl ResolutionMemory {
             Some(How::Exact) => None,
             None => texts.and_then(earlier),
         };
+        if saved.how.is_none() && text == Some(TextSize::Bigger) && is_duo_outer(texts?[0]) {
+            return Some(Pick::DuoBigger);
+        }
         Some(text.map_or(Pick::Exact(size), Pick::Text))
     }
 
@@ -494,6 +506,9 @@ impl ResolutionMemory {
         };
         if self.normal_text && self.first_text(sizes[0]) == text {
             return self.choices.0.remove(&device).is_some();
+        }
+        if text == TextSize::Bigger && self.pick(device, modes) == Some(Pick::DuoBigger) {
+            return false;
         }
         self.put(device, sizes[text as usize], How::Text(text))
     }
@@ -2421,6 +2436,25 @@ mod tests {
             assert_eq!(again.choices.chosen(device), size, "an earlier version");
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn earlier_bigger_text_is_its_own_choice_on_the_duo_s_outer_screen_only() {
+        for (size, pick) in [
+            ((2034, 1398), Pick::DuoBigger),
+            ((2670, 1878), Pick::Text(TextSize::Bigger)),
+        ] {
+            let modes = modes_for_client(size.0, size.1, 60);
+            let [_, normal, bigger] = text_sizes(&sizes(&modes)).unwrap();
+            let mut memory = ResolutionMemory::default();
+            assert!(memory.choose(1, &modes, bigger));
+            assert_eq!(memory.pick(1, &modes), Some(pick));
+            memory.choose_text(1, &modes, TextSize::Bigger);
+            assert_eq!(memory.pick(1, &modes), Some(pick), "chosen already");
+            assert_eq!(memory.choices.chosen(1), Some(bigger));
+            assert!(memory.choose(1, &modes, normal));
+            assert_eq!(memory.pick(1, &modes), Some(Pick::Text(TextSize::Normal)));
+        }
     }
 
     #[test]

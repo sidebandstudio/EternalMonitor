@@ -1264,8 +1264,9 @@ impl AnalyzerApp {
                 widgets::automation_id(&response, label);
                 let chosen = menu.text.map(|text| text as usize);
                 let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
-                if let Some(picked) = widgets::letter_sizes(ui, chosen, names) {
-                    crate::capture::pick_text_size(&shared, TextSize::ALL[picked]);
+                let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
+                if let Some(picked) = picked.filter(|picked| menu.can_pick(*picked)) {
+                    crate::capture::pick_text_size(&shared, picked);
                 }
             }
         });

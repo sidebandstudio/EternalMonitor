@@ -4,9 +4,11 @@
 //! processor to encode, or that falls behind with them, keeps those.
 //!
 //! A game, a battery or a PC that just woke up can hold a fast one back for a
-//! while. So it takes [`TIMES`] slow stretches, [`APART`] from each other, and
-//! what it was too slow for is forgotten when the display is turned off or
-//! someone picks a text size.
+//! while. So it takes [`TIMES`] slow stretches, [`APART`] from each other and
+//! [`WITHIN`] of the first. What it was too slow for is tried again at the
+//! next connection, where one slow stretch is enough, and when someone picks a
+//! text size. Someone who chose Smoother wants it smooth: there one is enough
+//! at once, before Smoother rests ([`SharpText::gives_way`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -14,6 +16,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::control::SharedControl;
+use crate::picture::Few;
 
 /// A stream that was just rebuilt, for a new size, encoder or capture, is
 /// short of pictures for up to 3 s on a PC that is fast enough. This long
@@ -29,10 +32,13 @@ const KEEPS_UP: f64 = 0.9;
 /// Fewer pictures than this part of the frame rate are not judged: a film,
 /// or someone who types.
 const MOVES: f64 = 0.5;
-/// So many slow stretches while the display is on make a PC too slow.
-const TIMES: u32 = 3;
+/// So many slow stretches make a PC too slow.
+const TIMES: usize = 3;
 /// At least this long after each other, or they are the same one.
 const APART: Duration = Duration::from_secs(60);
+/// All of them this close together. A game that starts now and then is not
+/// a slow PC.
+const WITHIN: Duration = Duration::from_secs(10 * 60);
 /// The processor stands in for a graphics card that failed. It comes back
 /// within 40 s if it does (`encoder::STALL_RETRY_WAITS`).
 const STANDS_IN: Duration = Duration::from_secs(45);
@@ -49,11 +55,27 @@ struct Work {
 struct State {
     /// Since the display was turned on.
     too_slow: Vec<Work>,
-    /// What the PC was slow at, how many times, and when it last counted.
-    slow: Option<(Work, u32, Instant)>,
-    /// The sizes where Windows didn't take a scale in this app run.
+    /// The same when it was last turned off.
+    too_slow_before: Vec<Work>,
+    /// What the PC was slow at, and when.
+    slow: Option<(Work, Vec<Instant>)>,
+    /// The sizes where Windows has too few scales.
+    too_few: Vec<(u32, u32)>,
+    /// The sizes where it didn't say, or didn't take one.
     refused: Vec<(u32, u32)>,
+    /// The same while the desktop was away, as it can for any.
+    refused_away: Vec<(u32, u32)>,
+    /// Empty until the first one opened.
     encoder: String,
+    /// What the pipeline starts with, before one opened.
+    starts_with: String,
+    /// The frame rate the open encoder was opened for.
+    encoder_fps: u32,
+    /// The display has the iPad's own pixels, these, with a scale for a text
+    /// size.
+    at_own_pixels: Option<(u32, u32)>,
+    /// When the encoder last had to wait for the connection.
+    sending_waited: Option<Instant>,
     /// The processor encodes in place of a graphics card, since then.
     stands_in: Option<Instant>,
     judge: Judge,
@@ -82,6 +104,16 @@ struct Judge {
 }
 
 impl Judge {
+    /// Counts the movement anew.
+    fn again(&mut self) {
+        (self.moving, self.due, self.done) = Default::default();
+    }
+
+    /// Whether it is judged by `now`: not right after the stream was rebuilt.
+    fn settled(&self, now: Instant) -> bool {
+        self.since.is_some_and(|since| now >= since + SETTLES)
+    }
+
     /// The counts at `now`. True when the PC fell behind for
     /// [`JUDGED_OVER`].
     fn too_slow(&mut self, now: Instant, shown: u32, encoded: u32, fps: u32) -> bool {
@@ -89,18 +121,17 @@ impl Judge {
         let last = last.filter(|(at, ..)| now.saturating_duration_since(*at) < LOOKED_AWAY);
         let Some((at, shown_then, encoded_then)) = last else {
             self.since = Some(now);
-            (self.moving, self.due, self.done) = Default::default();
+            self.again();
             return false;
         };
-        let settled = self.since.is_some_and(|since| at >= since + SETTLES);
-        if !settled {
+        if !self.settled(at) {
             return false;
         }
         let passed = now.saturating_duration_since(at);
         let most = f64::from(fps) * passed.as_secs_f64();
         let due = f64::from(shown.wrapping_sub(shown_then)).min(most);
         if due < MOVES * most {
-            (self.moving, self.due, self.done) = Default::default();
+            self.again();
             return false;
         }
         self.moving += passed;
@@ -110,7 +141,7 @@ impl Judge {
             return false;
         }
         let behind = f64::from(self.done) < KEEPS_UP * self.due;
-        (self.moving, self.due, self.done) = Default::default();
+        self.again();
         behind
     }
 }
@@ -128,11 +159,43 @@ impl SharpText {
         self.on.load(Ordering::SeqCst)
     }
 
-    /// Windows didn't take a scale at these pixels. Not tried again until the
-    /// app starts anew.
+    /// Windows has too few scales at these pixels, and always will.
     #[cfg(any(windows, test, debug_assertions))]
-    pub(crate) fn refused(&self, size: (u32, u32)) {
-        self.state.lock().refused.push(long_side_first(size));
+    pub(crate) fn too_few(&self, size: (u32, u32)) {
+        self.state.lock().too_few.push(long_side_first(size));
+    }
+
+    /// Windows didn't say which scales it has at these pixels, or didn't take
+    /// one. Tried again at the next connection, when someone picks a text
+    /// size, and after an `away` desktop as soon as it is back.
+    #[cfg(any(windows, test, debug_assertions))]
+    pub(crate) fn refused(&self, size: (u32, u32), away: bool) {
+        let mut state = self.state.lock();
+        if away {
+            state.refused_away.push(long_side_first(size));
+        } else {
+            state.refused.push(long_side_first(size));
+        }
+    }
+
+    /// The desktop is there. Whether something Windows refused while it was
+    /// away can be tried again.
+    #[cfg(any(windows, test, debug_assertions))]
+    pub(crate) fn desktop_is_back(&self) -> bool {
+        !std::mem::take(&mut self.state.lock().refused_away).is_empty()
+    }
+
+    /// An iPad connected.
+    pub(crate) fn connected(&self) {
+        let mut state = self.state.lock();
+        state.refused.clear();
+        state.refused_away.clear();
+    }
+
+    /// The display was brought to its size and scale.
+    #[cfg(any(windows, test, debug_assertions))]
+    pub(crate) fn stands(&self, at_own_pixels: Option<(u32, u32)>) {
+        self.state.lock().at_own_pixels = at_own_pixels.map(long_side_first);
     }
 
     /// The second screen showed `pictures` more.
@@ -141,14 +204,36 @@ impl SharpText {
         self.shown.fetch_add(pictures, Ordering::Relaxed);
     }
 
+    /// How many pictures the second screen showed so far, wrapping around.
+    pub(crate) fn shown_so_far(&self) -> u32 {
+        self.shown.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn encoded(&self) {
         self.encoded.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The stream goes on with `encoder`. `stands_in`: in place of the
-    /// graphics card's, which failed.
-    pub(crate) fn encoder_opened(&self, encoder: &str, stands_in: bool, now: Instant) {
+    #[cfg(test)]
+    pub(crate) fn encoded_so_far(&self) -> u32 {
+        self.encoded.load(Ordering::Relaxed)
+    }
+
+    /// The encoder has to wait until the connection took more: the PC isn't
+    /// the slow part.
+    pub(crate) fn sending_waits(&self, now: Instant) {
+        self.state.lock().sending_waited = Some(now);
+    }
+
+    /// A pipeline starts with `encoder`, which opens with its first picture.
+    pub(crate) fn encoder_chosen(&self, encoder: &str) {
+        self.state.lock().starts_with = encoder.to_string();
+    }
+
+    /// The stream goes on with `encoder`, opened for `fps`. `stands_in`: in
+    /// place of the graphics card's, which failed.
+    pub(crate) fn encoder_opened(&self, encoder: &str, fps: u32, stands_in: bool, now: Instant) {
         let mut state = self.state.lock();
+        state.encoder_fps = fps;
         if stands_in {
             state.stands_in.get_or_insert(now);
         } else {
@@ -172,9 +257,15 @@ impl SharpText {
             .stands_in
             .is_some_and(|since| now.saturating_duration_since(since) >= STANDS_IN);
         let size = long_side_first(size);
+        let encoder = match &*state.encoder {
+            "" => &state.starts_with,
+            _ => &state.encoder,
+        };
         !without_card
-            && !state.refused.contains(&size)
-            && !state.encoder.starts_with("lib")
+            && ![&state.too_few, &state.refused, &state.refused_away]
+                .iter()
+                .any(|sizes| sizes.contains(&size))
+            && !encoder.starts_with("lib")
             && !state
                 .too_slow
                 .iter()
@@ -182,20 +273,24 @@ impl SharpText {
     }
 
     /// Someone picked a text size for an iPad with these pixels: try again
-    /// what the PC was too slow for.
+    /// what the PC was too slow for, and what Windows refused.
     pub(crate) fn picked(&self, size: (u32, u32)) {
         let mut state = self.state.lock();
         let size = long_side_first(size);
         state.too_slow.retain(|work| work.size != size);
+        state.too_slow_before.retain(|work| work.size != size);
         state.slow = None;
+        state.refused.retain(|refused| *refused != size);
+        state.refused_away.retain(|refused| *refused != size);
     }
 
-    /// The display was turned off: the next connection starts afresh.
+    /// The display was turned off: the next connection tries again.
     #[cfg(any(windows, test, debug_assertions))]
     pub(crate) fn forget(&self) {
         let mut state = self.state.lock();
-        state.too_slow.clear();
+        state.too_slow_before = std::mem::take(&mut state.too_slow);
         state.slow = None;
+        state.at_own_pixels = None;
     }
 
     /// The second screen was set anew, or its capture: judged anew.
@@ -212,11 +307,18 @@ impl SharpText {
         let shown = self.shown.load(Ordering::Relaxed);
         let encoded = self.encoded.load(Ordering::Relaxed);
         let mut state = self.state.lock();
-        if state.stands_in.is_some() || state.encoder.is_empty() {
+        // Not while the encoder still has the lower rate of a rest.
+        if state.stands_in.is_some() || state.encoder.is_empty() || state.encoder_fps < fps {
             state.judge = Judge::default();
             return false;
         }
-        if !state.judge.too_slow(now, shown, encoded, fps) {
+        let last = state.judge.last.map(|(at, ..)| at);
+        let behind = state.judge.too_slow(now, shown, encoded, fps);
+        if state.sending_waited.is_some() && state.sending_waited >= last {
+            state.judge.again();
+            return false;
+        }
+        if !behind {
             return false;
         }
         let work = Work {
@@ -224,20 +326,67 @@ impl SharpText {
             size: long_side_first(size),
             fps: planned,
         };
-        let times = match &state.slow {
-            Some((before, _, at)) if *before == work && now < *at + APART => return false,
-            Some((before, times, _)) if *before == work => times + 1,
-            _ => 1,
+        let mut stretches = match state.slow.take() {
+            Some((before, stretches)) if before == work => stretches,
+            _ => Vec::new(),
         };
-        tracing::info!(
-            ?work,
-            times,
-            "This PC falls behind with the second screen's text at the iPad's own pixels"
-        );
-        if times < TIMES {
-            state.slow = Some((work, times, now));
+        stretches.retain(|at| now < *at + WITHIN);
+        if stretches.last().is_some_and(|at| now < *at + APART) {
+            state.slow = Some((work, stretches));
             return false;
         }
+        stretches.push(now);
+        let again = state.too_slow_before.contains(&work);
+        tracing::info!(
+            ?work,
+            times = stretches.len(),
+            again,
+            "This PC falls behind with the second screen's text at the iPad's own pixels"
+        );
+        if stretches.len() < TIMES && !again {
+            state.slow = Some((work, stretches));
+            return false;
+        }
+        state.too_slow.push(work);
+        true
+    }
+
+    /// Too few pictures for Smoother came to an encoder that then rests at
+    /// Automatic's frame rate. True when it doesn't have to: the screen
+    /// showed more, and with less work the PC may keep up, so the second
+    /// screen gets the smaller size at the worker's next look. Also while the
+    /// stream was just rebuilt, which says nothing yet. A film, and a slow
+    /// connection, make Smoother rest. `fps`: offered, `planned`: without
+    /// the moments Smoother rests.
+    pub(crate) fn gives_way(&self, few: Few, fps: u32, planned: u32, now: Instant) -> bool {
+        let mut state = self.state.lock();
+        let Some(size) = state.at_own_pixels else {
+            return false;
+        };
+        if state.stands_in.is_some() || state.encoder.is_empty() {
+            return false;
+        }
+        if !state.judge.settled(now) || state.encoder_fps < fps {
+            return true;
+        }
+        let waited = |at: Instant| now.saturating_duration_since(at) <= few.moving;
+        let due = f64::from(few.shown).min(f64::from(fps) * few.moving.as_secs_f64());
+        if state.sending_waited.is_some_and(waited) || f64::from(few.pictures) >= KEEPS_UP * due {
+            return false;
+        }
+        let work = Work {
+            encoder: state.encoder.clone(),
+            size,
+            fps: planned,
+        };
+        if state.too_slow.contains(&work) {
+            return false;
+        }
+        tracing::info!(
+            ?work,
+            ?few,
+            "This PC is too slow for Smoother with the second screen's text at the iPad's own pixels"
+        );
         state.slow = None;
         state.too_slow.push(work);
         true
@@ -344,6 +493,11 @@ mod tests {
         assert!(!look(1, 660, 530));
     }
 
+    fn count_in(sharp: &SharpText, shown: u32, encoded: u32) {
+        sharp.shown.fetch_add(shown, Ordering::Relaxed);
+        sharp.encoded.fetch_add(encoded, Ordering::Relaxed);
+    }
+
     /// Nine seconds of movement at 120, so many of them encoded: whether the
     /// PC is too slow now.
     fn stretch(sharp: &SharpText, at: &mut Instant, encoded: u32) -> bool {
@@ -351,8 +505,7 @@ mod tests {
         for _ in 0..=8 {
             slow |= sharp.look(OWN, 120, 120, *at);
             *at += SECOND;
-            sharp.shown.fetch_add(120, Ordering::Relaxed);
-            sharp.encoded.fetch_add(encoded, Ordering::Relaxed);
+            count_in(sharp, 120, encoded);
         }
         sharp.begin();
         slow
@@ -363,7 +516,7 @@ mod tests {
         let sharp = SharpText::default();
         sharp.turn_on();
         let mut now = Instant::now();
-        sharp.encoder_opened("h264_amf", false, now);
+        sharp.encoder_opened("h264_amf", 120, false, now);
         // A game starts: one stretch, however often it is seen.
         for _ in 0..5 {
             assert!(!stretch(&sharp, &mut now, 70));
@@ -379,9 +532,9 @@ mod tests {
         assert!(!sharp.fits((2048, 2732), 120, now), "upright");
         assert!(sharp.fits(OWN, 60, now), "half the pictures");
         assert!(sharp.fits((2420, 1668), 120, now), "a smaller iPad");
-        sharp.encoder_opened("hevc_amf", false, now);
+        sharp.encoder_opened("hevc_amf", 120, false, now);
         assert!(sharp.fits(OWN, 120, now), "another encoder");
-        sharp.encoder_opened("h264_amf", false, now);
+        sharp.encoder_opened("h264_amf", 120, false, now);
         sharp.picked((2420, 1668));
         assert!(!sharp.fits(OWN, 120, now), "picked for another iPad");
         sharp.picked((2048, 2732));
@@ -398,31 +551,146 @@ mod tests {
             now += APART;
             assert_eq!(stretch(&sharp, &mut now, 70), third);
         }
+
+        // The next connection tries again, and one more is enough.
+        for _ in 0..2 {
+            sharp.forget();
+            assert!(sharp.fits(OWN, 120, now));
+            assert!(stretch(&sharp, &mut now, 70));
+        }
+        // Not after one that kept up, nor once someone picked a size.
         sharp.forget();
+        sharp.forget();
+        assert!(!stretch(&sharp, &mut now, 70));
+        for _ in 0..2 {
+            now += APART;
+            stretch(&sharp, &mut now, 70);
+        }
+        sharp.forget();
+        sharp.picked(OWN);
+        assert!(!stretch(&sharp, &mut now, 70));
+    }
+
+    #[test]
+    fn a_game_now_and_then_is_no_slow_pc() {
+        let sharp = SharpText::default();
+        let mut now = Instant::now();
+        sharp.encoder_opened("h264_nvenc", 120, false, now);
+        for _ in 0..20 {
+            assert!(!stretch(&sharp, &mut now, 70));
+            now += WITHIN / 2;
+        }
+    }
+
+    #[test]
+    fn a_slow_connection_and_an_encoder_on_its_way_are_no_slow_pc() {
+        let sharp = SharpText::default();
+        let mut now = Instant::now();
+        sharp.encoder_opened("h264_amf", 120, false, now);
+        let mut slow = 0;
+        // The connection takes no more, seen twice in each three seconds.
+        for second in 0..600 {
+            if second % 2 == 0 {
+                sharp.sending_waits(now);
+            }
+            now += SECOND;
+            count_in(&sharp, 120, 70);
+            slow += u32::from(sharp.look(OWN, 120, 120, now));
+        }
+        // Smoother is back from a rest, its encoder still at 60.
+        sharp.encoder_opened("h264_amf", 60, false, now);
+        for _ in 0..600 {
+            now += SECOND;
+            count_in(&sharp, 120, 60);
+            slow += u32::from(sharp.look(OWN, 120, 120, now));
+        }
+        assert_eq!(slow, 0);
+        assert!(sharp.state.lock().slow.is_none());
+    }
+
+    #[test]
+    fn smoother_rests_unless_the_ipad_s_own_pixels_are_the_reason() {
+        let sharp = SharpText::default();
+        sharp.turn_on();
+        let start = Instant::now();
+        let few = |pictures, shown| Few {
+            pictures,
+            shown,
+            moving: SECOND * 3,
+        };
+        let slow = few(210, 360);
+        sharp.encoder_opened("h264_amf", 120, false, start);
+        assert!(!sharp.gives_way(slow, 120, 120, start), "a smaller size");
+        sharp.stands(Some(OWN));
+        assert!(sharp.gives_way(slow, 120, 120, start), "just rebuilt");
+        assert!(sharp.fits(OWN, 120, start), "which says nothing");
+        let mut now = start;
+        for _ in 0..=SETTLES.as_secs() {
+            now += SECOND;
+            sharp.look(OWN, 120, 120, now);
+        }
+        assert!(!sharp.gives_way(few(72, 72), 120, 120, now), "a film");
+        assert!(!sharp.gives_way(few(240, 250), 120, 120, now), "a game");
+        sharp.sending_waits(now - SECOND);
+        assert!(!sharp.gives_way(slow, 120, 120, now), "the connection");
         assert!(sharp.fits(OWN, 120, now));
+        now += SECOND * 3;
+        assert!(sharp.gives_way(slow, 120, 120, now));
+        assert!(!sharp.fits(OWN, 120, now));
+        assert!(!sharp.gives_way(slow, 120, 120, now), "once");
+        sharp.stands(None);
+        sharp.encoder_opened("libx264", 120, true, now);
+        assert!(!sharp.gives_way(slow, 120, 120, now), "it stands in");
     }
 
     #[test]
     fn the_processor_alone_keeps_the_smaller_pictures() {
         let now = Instant::now();
         let sharp = SharpText::default();
-        sharp.encoder_opened("h264_nvenc", false, now);
+        sharp.encoder_opened("h264_nvenc", 60, false, now);
         assert!(!sharp.fits(OWN, 60, now), "off, as in every test");
         sharp.turn_on();
+        let first = SharpText::default();
+        first.turn_on();
+        for (chosen, fits) in [("libx264", false), ("h264_nvenc", true)] {
+            first.encoder_chosen(chosen);
+            assert_eq!(first.fits(OWN, 60, now), fits, "before it opened");
+        }
         assert!(sharp.fits(OWN, 60, now));
         // For a moment, while the graphics card comes back.
-        sharp.encoder_opened("libx264", true, now);
+        sharp.encoder_opened("libx264", 60, true, now);
         assert!(sharp.fits(OWN, 60, now + SECOND * 40));
-        sharp.encoder_opened("libx264", true, now + SECOND * 40);
+        sharp.encoder_opened("libx264", 60, true, now + SECOND * 40);
         assert!(!sharp.fits(OWN, 60, now + SECOND * 45));
-        sharp.encoder_opened("h264_nvenc", false, now + SECOND * 50);
+        sharp.encoder_opened("h264_nvenc", 60, false, now + SECOND * 50);
         assert!(sharp.fits(OWN, 60, now + SECOND * 50));
         // The PC has no other.
-        sharp.encoder_opened("libx264", false, now);
+        sharp.encoder_opened("libx264", 60, false, now);
         assert!(!sharp.fits(OWN, 60, now));
-        sharp.encoder_opened("h264_nvenc", false, now);
-        sharp.refused((2048, 2732));
-        assert!(!sharp.fits(OWN, 60, now));
-        assert!(sharp.fits((2420, 1668), 60, now), "another iPad");
+        sharp.encoder_opened("h264_nvenc", 60, false, now);
+        // What Windows refused: too few scales stay too few.
+        type Refuse = fn(&SharpText);
+        let refusals: [(Refuse, [bool; 3]); 3] = [
+            (|sharp| sharp.refused(OWN, true), [true, true, true]),
+            (|sharp| sharp.refused(OWN, false), [false, true, true]),
+            (|sharp| sharp.too_few(OWN), [false; 3]),
+        ];
+        let ends: [Refuse; 3] = [
+            |sharp| {
+                sharp.desktop_is_back();
+            },
+            |sharp| sharp.picked((2048, 2732)),
+            |sharp| sharp.connected(),
+        ];
+        for (refuse, fits_after) in refusals {
+            for (end, fits) in ends.into_iter().zip(fits_after) {
+                refuse(&sharp);
+                assert!(!sharp.fits((2048, 2732), 60, now));
+                assert!(sharp.fits((2420, 1668), 60, now), "another iPad");
+                end(&sharp);
+                assert_eq!(sharp.fits(OWN, 60, now), fits);
+                sharp.connected();
+            }
+        }
     }
 }

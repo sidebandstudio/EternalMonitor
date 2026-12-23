@@ -24,9 +24,14 @@ use crate::vdd_settings::TextSize;
 /// How often [`watch`] looks while the display is on.
 #[cfg(any(windows, test, debug_assertions))]
 pub(super) const LOOK_EVERY: Duration = Duration::from_secs(1);
-/// How long Windows may take for a scale.
+/// How long Windows may take for a scale, or to say which it has.
 #[cfg(any(windows, test, debug_assertions))]
 const TAKES: Duration = Duration::from_millis(500);
+
+/// What Bigger text was on the Duo's outer screen in earlier versions, which
+/// had half as many pixels each way for it.
+#[cfg(any(windows, test, debug_assertions))]
+const BIGGER_BEFORE: u32 = 200;
 
 /// The scale as last seen, at the display's `size` then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,9 +51,19 @@ impl Live {
         }
     }
 
-    pub fn text(&self) -> Option<TextSize> {
-        let at = self.three?.iter().position(|scale| *scale == self.now)?;
-        Some(TextSize::ALL[at])
+    /// The text size it looks like: anything below Normal has more room.
+    pub fn text(&self) -> TextSize {
+        match self.three {
+            Some([_, normal, bigger]) if self.now >= normal => {
+                let up = f64::from(self.now) / f64::from(normal);
+                if up * up < f64::from(bigger) / f64::from(normal) {
+                    TextSize::Normal
+                } else {
+                    TextSize::Bigger
+                }
+            }
+            _ => TextSize::MoreRoom,
+        }
     }
 }
 
@@ -161,13 +176,17 @@ pub(super) fn apply(
     driver: &impl Driver,
     output: &OutputInfo,
     wanted: Option<Wanted>,
+    was_away: bool,
 ) -> bool {
     if !shared.sharp_text.is_on() {
         return true;
     }
     shared.sharp_text.begin();
+    shared.sharp_text.stands(None);
     let name = &output.device_name;
     let size = (output.width, output.height);
+    // Windows can refuse anything while the PC is locked.
+    let away = || was_away || shared.second_screen.lock().desktop_away();
     // A mode Windows refused, or changed back.
     let there = wanted.filter(|wanted| (wanted.mode.width, wanted.mode.height) == size);
     let scale = there.map_or(Scale::Leave, |wanted| wanted.scale);
@@ -176,6 +195,11 @@ pub(super) fn apply(
         scales.map(|(_, scales)| scales)
     };
     let mut scales = read();
+    let until = driver.now() + TAKES;
+    while scales.is_none() && scale != Scale::Leave && driver.now() < until {
+        driver.sleep(Duration::from_millis(50));
+        scales = read();
+    }
     if let Some(scales) = &scales {
         recognise(shared, name, scales);
     }
@@ -185,16 +209,29 @@ pub(super) fn apply(
     }
     let percent = match scale {
         Scale::Leave => None,
-        Scale::Text(text) => {
-            let three = scales.as_ref().and_then(|scales| scales.text_sizes(size));
-            let Some(three) = three else {
-                warn!(?size, ?scales, "Windows has no scales for the text sizes");
-                shared.sharp_text.refused(size);
+        Scale::Text(_) | Scale::DuoBigger => {
+            let Some(scales) = &scales else {
+                let away = away();
+                warn!(?size, away, "Windows doesn't say which scales it has");
+                shared.sharp_text.refused(size, away);
                 return false;
             };
-            Some(three[text as usize])
+            let Some(three) = scales.text_sizes(size) else {
+                warn!(?size, ?scales, "Windows has no scales for the text sizes");
+                shared.sharp_text.too_few(size);
+                return false;
+            };
+            match scale {
+                Scale::Text(text) => Some(three[text as usize]),
+                _ => scales.most(BIGGER_BEFORE).max(Some(three[2])),
+            }
         }
-        Scale::Percent(percent) => scales.as_ref().and_then(|scales| scales.most(percent)),
+        Scale::Percent(percent) => {
+            if scales.is_none() && away() {
+                shared.sharp_text.refused(size, true);
+            }
+            scales.as_ref().and_then(|scales| scales.most(percent))
+        }
     };
     let mut now = scales;
     if let (Some(percent), Some(scales)) = (percent, now.clone()) {
@@ -208,17 +245,21 @@ pub(super) fn apply(
             set,
             "Second screen scale"
         );
-        if !set && matches!(scale, Scale::Text(_)) {
+        if !set && scale.is_text() {
             // It may still come: nobody else set one in this moment.
             let own = shared.vdd_live.lock().held.own.clone();
             if let Some((_, own)) = own {
                 driver.set_scale(name, own.before);
                 note(shared, None);
             }
-            shared.sharp_text.refused(size);
+            shared.sharp_text.refused(size, away());
             return false;
         }
+        if !set && away() {
+            shared.sharp_text.refused(size, true);
+        }
     }
+    shared.sharp_text.stands(scale.is_text().then_some(size));
     let mut live = shared.vdd_live.lock();
     live.scale = now.as_ref().map(|scales| Live::of(size, scales));
     live.held.settled = there.zip(now.map(|scales| scales.now));
@@ -299,6 +340,11 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
     {
         return;
     }
+    if shared.sharp_text.desktop_is_back() {
+        info!("The desktop is back — trying the second screen's scale again");
+        settle_again(shared);
+        return;
+    }
     let settled = shared.vdd_live.lock().held.settled;
     let name = shared.vdd_output.lock().clone();
     let (Some((settled, percent)), Some(name)) = (settled, name) else {
@@ -328,7 +374,7 @@ pub(super) fn watch(shared: &SharedControl, driver: &impl Driver) {
         return;
     };
     let mut again = by_hand || wanted != settled;
-    if !again && matches!(wanted.scale, Scale::Text(_)) {
+    if !again && wanted.scale.is_text() {
         let (fps, planned) = (shared.effective_fps(), shared.planned_fps());
         again = shared.sharp_text.look(size, fps, planned, driver.now());
     }
