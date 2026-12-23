@@ -216,7 +216,8 @@ an older EternalMonitor or a Windows 10 version before 1809. Update both.
 
 Use this mode to draw on the iPad while watching a monitor connected to your
 PC. The iPad sends input over Wi-Fi or USB. The PC sends no picture or sound.
-Both apps need a build with **Graphics tablet** support.
+You need EternalMonitor 0.3.9 or later on the PC and, for now, the iPad app from
+[TestFlight](https://testflight.apple.com/join/ppc9QfXc).
 
 1. On the iPad, open **Settings** and turn on **Control PC**. **Drawing mode**
    also allows input.
