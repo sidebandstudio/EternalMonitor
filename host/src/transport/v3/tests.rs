@@ -2002,6 +2002,7 @@ fn a_paired_ipad_on_wifi_is_offered_v3() {
 #[test]
 fn an_ipad_pairs_with_the_typed_code() {
     let pairing = parking_lot::Mutex::new(Pairing::new(true, [0x22; 16]).unwrap());
+    pairing.lock().turn_private();
     let config = WithPairing(&pairing);
     let mut rig = Rig::new(&world(&[]));
     let mut rng = SeededRandom::new(5);

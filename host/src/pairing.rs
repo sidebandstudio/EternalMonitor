@@ -13,12 +13,13 @@ use crate::transport::link::{LinkId, PeerId};
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_IPS: usize = 64;
 /// Wrong codes the host takes, from every address together, per
-/// [`BUDGET_WINDOW`]. The last of them pauses code pairing for the window, and
-/// for longer each time after that.
+/// [`BUDGET_WINDOW`]. The last of them pauses code pairing for the window.
+/// Sealed ones have a budget of their own: whoever sends one shows where it
+/// is, and each pause after the first is longer ([`LONGEST_PAUSE`]).
 pub const CODE_BUDGET: usize = 10;
 pub const BUDGET_WINDOW: Duration = Duration::from_secs(600);
-/// Each pause without a pairing since the last is twice as long, up to this
-/// many times [`BUDGET_WINDOW`].
+/// Each pause for sealed codes without a pairing since the last is twice as
+/// long, up to this many times [`BUDGET_WINDOW`].
 const LONGEST_PAUSE: u32 = 32;
 /// How long after the window last showed the code an iPad may send it.
 pub const CODE_SHOWN: Duration = Duration::from_secs(180);
@@ -119,6 +120,12 @@ pub struct Pairing {
     budget: CodeBudget,
     /// Browsers' own, so theirs never pauses the iPads' codes.
     browser_budget: CodeBudget,
+    /// The same for codes that came sealed. An unsealed one can carry
+    /// anybody's address, so it never counts here.
+    sealed_limiter: RateLimiter,
+    sealed_budget: CodeBudget,
+    /// Pauses for sealed codes since a device last paired.
+    sealed_pauses: u32,
     /// The iPads that connect without v3.
     pub ipads: crate::ipads::Ipads,
 }
@@ -167,6 +174,9 @@ impl Pairing {
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
             browser_budget: CodeBudget::default(),
+            sealed_limiter: RateLimiter::default(),
+            sealed_budget: CodeBudget::default(),
+            sealed_pauses: 0,
             ipads: Default::default(),
         })
     }
@@ -265,11 +275,10 @@ impl Pairing {
                 .is_some_and(|at| now.saturating_duration_since(at) < CODE_SHOWN)
     }
 
-    /// A device paired: the next pause for typed codes is a short one again,
+    /// A device paired: the next pause for sealed codes is a short one again,
     /// and the window says so.
     pub fn paired(&mut self, new: NewPairing) {
-        self.budget.pauses = 0;
-        self.browser_budget.pauses = 0;
+        self.sealed_pauses = 0;
         if self.private {
             self.news.retain(|old| *old != new);
             self.news.push(new);
@@ -326,9 +335,15 @@ impl Pairing {
     }
 
     /// How much longer code pairing stays paused after too many wrong
-    /// codes. QR codes, USB and paired iPads work meanwhile.
+    /// codes. QR codes, USB and paired iPads work meanwhile. With v3 on, a
+    /// pause for unsealed codes alone isn't one: sealed ones go on.
     pub fn code_pairing_paused(&self, now: Instant) -> Option<Duration> {
-        self.budget
+        let budget = if self.private {
+            &self.sealed_budget
+        } else {
+            &self.budget
+        };
+        budget
             .paused_until
             .and_then(|until| until.checked_duration_since(now))
             .filter(|left| !left.is_zero())
@@ -341,6 +356,9 @@ impl Pairing {
         self.budget = CodeBudget::default();
         self.browser_budget = CodeBudget::default();
         self.limiter = RateLimiter::default();
+        self.sealed_budget = CodeBudget::default();
+        self.sealed_limiter = RateLimiter::default();
+        self.sealed_pauses = 0;
         info!("Code pairing resumed from the PC");
         Ok(())
     }
@@ -406,16 +424,14 @@ impl Pairing {
         bool::from(hello.auth_token.ct_eq(&self.token))
     }
 
-    /// An iPad sent the code unsealed to a PC that takes only sealed
-    /// connections: whoever heard it could use it, so another one shows. A
-    /// wrong one counts as ever.
-    pub fn code_in_the_clear(&mut self, peer: PeerId, hello: &Hello2, now: Instant) {
-        if hello.pairing_code == 0 {
+    /// Somebody sent a code unsealed to a PC that takes only sealed
+    /// connections. If it is the right one, whoever heard it could use it, so
+    /// another one shows. A wrong one means nothing here.
+    pub fn code_in_the_clear(&mut self, hello: &Hello2) {
+        if hello.pairing_code == 0 || !bool::from(hello.pairing_code.ct_eq(&self.code)) {
             return;
         }
-        if !bool::from(hello.pairing_code.ct_eq(&self.code)) {
-            self.fail(Source::of(peer), false, hello.into(), now);
-        } else if let Err(error) = self.rotate_code() {
+        if let Err(error) = self.rotate_code() {
             warn!(%error, "Pairing code rotation failed");
         }
     }
@@ -502,38 +518,6 @@ impl Pairing {
                 paired: true,
             });
         }
-        if self.fail(source, browser, request, now) {
-            return Err(HelloStatus::RateLimited);
-        }
-        Err(HelloStatus::Unauthorized)
-    }
-
-    /// The code a v3 iPad at `peer` may have typed, or why none counts: they
-    /// are paused for it, or the window doesn't show one.
-    pub fn code_for(&mut self, peer: PeerId, now: Instant) -> Result<u32, Refusal> {
-        let blocked = Source::of(peer).is_some_and(|source| self.limiter.blocked(source, now));
-        if blocked || self.budget.paused(now) {
-            Err(Refusal::Paused)
-        } else if !self.code_counts(now) {
-            Err(Refusal::Wrong)
-        } else {
-            Ok(self.code)
-        }
-    }
-
-    /// A v3 iPad at `peer` typed a wrong code. `nonce` is its own for the try.
-    pub fn wrong_code(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
-        self.fail(Source::of(peer), false, nonce.into(), now);
-    }
-
-    /// Counts a failed request. True if it is one too many.
-    fn fail(
-        &mut self,
-        source: Option<Source>,
-        browser: bool,
-        request: FailedRequest,
-        now: Instant,
-    ) -> bool {
         let mut limited = false;
         if let Some(source) = source {
             if self.limiter.fail(source, request, now) {
@@ -547,26 +531,63 @@ impl Pairing {
             }
         }
         if browser {
-            if request.code != 0 && self.browser_budget.spend(request, now) {
+            if request.code != 0 && self.browser_budget.spend(request, BUDGET_WINDOW, now) {
                 warn!(
                     wrong_codes = CODE_BUDGET,
-                    minutes = self.browser_budget.pause().as_secs() / 60,
+                    minutes = BUDGET_WINDOW.as_secs() / 60,
                     "Too many wrong pairing codes from browsers: they can't pair with one for now"
                 );
                 limited = true;
             }
-        } else if request.code != 0 && self.budget.spend(request, now) {
-            warn!(
-                wrong_codes = CODE_BUDGET,
-                minutes = self.budget.pause().as_secs() / 60,
-                "Too many wrong pairing codes: code pairing paused, with a new code"
-            );
-            if let Err(error) = self.rotate_code() {
-                warn!(%error, "Pairing code rotation failed");
-            }
+        } else if request.code != 0 && self.budget.spend(request, BUDGET_WINDOW, now) {
+            self.code_pairing_pauses(BUDGET_WINDOW);
             limited = true;
         }
-        limited
+        if limited {
+            return Err(HelloStatus::RateLimited);
+        }
+        Err(HelloStatus::Unauthorized)
+    }
+
+    fn code_pairing_pauses(&mut self, pause: Duration) {
+        warn!(
+            wrong_codes = CODE_BUDGET,
+            minutes = pause.as_secs() / 60,
+            "Too many wrong pairing codes: code pairing paused, with a new code"
+        );
+        if let Err(error) = self.rotate_code() {
+            warn!(%error, "Pairing code rotation failed");
+        }
+    }
+
+    /// The code a v3 iPad at `peer` may have typed, or why none counts: they
+    /// are paused for it, or the window doesn't show one.
+    pub fn code_for(&mut self, peer: PeerId, now: Instant) -> Result<u32, Refusal> {
+        let limiter = &mut self.sealed_limiter;
+        let blocked = Source::of(peer).is_some_and(|source| limiter.blocked(source, now));
+        if blocked || self.sealed_budget.paused(now) {
+            Err(Refusal::Paused)
+        } else if !self.code_counts(now) {
+            Err(Refusal::Wrong)
+        } else {
+            Ok(self.code)
+        }
+    }
+
+    /// A v3 iPad at `peer` typed a wrong code. `nonce` is its own for the try.
+    pub fn wrong_code(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
+        let request = nonce.into();
+        if let Some(source) = Source::of(peer) {
+            if self.sealed_limiter.fail(source, request, now) {
+                warn!(%peer, "Pairing rate limited for 60 seconds");
+            }
+        }
+        let longer = 1u32.checked_shl(self.sealed_pauses);
+        let pause = BUDGET_WINDOW * longer.unwrap_or(LONGEST_PAUSE).min(LONGEST_PAUSE);
+        if self.sealed_budget.spend(request, pause, now) {
+            self.sealed_pauses = self.sealed_pauses.saturating_add(1);
+            self.code_pairing_pauses(pause);
+        }
     }
 }
 
@@ -576,30 +597,19 @@ struct CodeBudget {
     /// Wrong codes in the last [`BUDGET_WINDOW`], oldest first.
     spent: VecDeque<(Instant, FailedRequest)>,
     paused_until: Option<Instant>,
-    /// Pauses since a device last paired.
-    pauses: u32,
 }
 
 impl CodeBudget {
     fn paused(&mut self, now: Instant) -> bool {
         if self.paused_until.is_some_and(|until| now >= until) {
-            *self = Self {
-                pauses: self.pauses,
-                ..Self::default()
-            };
+            *self = Self::default();
         }
         self.paused_until.is_some()
     }
 
-    /// How long the pause is that began last.
-    fn pause(&self) -> Duration {
-        let doubled = 1u32.checked_shl(self.pauses.saturating_sub(1));
-        BUDGET_WINDOW * doubled.unwrap_or(LONGEST_PAUSE).min(LONGEST_PAUSE)
-    }
-
     /// Counts one wrong code. True when it spends the budget and pauses
-    /// code pairing.
-    fn spend(&mut self, request: FailedRequest, now: Instant) -> bool {
+    /// code pairing for `pause`.
+    fn spend(&mut self, request: FailedRequest, pause: Duration, now: Instant) -> bool {
         if self.paused(now) {
             return false;
         }
@@ -618,8 +628,7 @@ impl CodeBudget {
         if self.spent.len() < CODE_BUDGET {
             return false;
         }
-        self.pauses = self.pauses.saturating_add(1);
-        self.paused_until = Some(now + self.pause());
+        self.paused_until = Some(now + pause);
         true
     }
 }
@@ -989,6 +998,23 @@ mod tests {
 
     /// Browsers' links carry no address, so their wrong codes count as one
     /// source's. Paired browsers and other devices connect meanwhile.
+    /// Without v3 no pause is longer than the first, however many there were.
+    #[test]
+    fn every_pause_for_unsealed_codes_is_the_same() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        let mut now = Instant::now();
+        for round in 0..6 {
+            for n in 0..CODE_BUDGET as u32 {
+                let n = round * 100 + n;
+                let wrong = hello(n + 1, [0; 16], wrong_code(&pairing));
+                let _ = pairing.authorize(wifi(n), &wrong, now);
+            }
+            assert_eq!(pairing.code_pairing_paused(now), Some(BUDGET_WINDOW));
+            now += BUDGET_WINDOW;
+            assert_eq!(pairing.code_pairing_paused(now), None);
+        }
+    }
+
     #[test]
     fn wrong_codes_from_browsers_count_together() {
         let token = [7; 16];

@@ -1785,7 +1785,7 @@ impl Session {
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
             if let Some(pairing) = config.pairing().filter(|_| source.link == LinkId::Udp) {
-                pairing.lock().code_in_the_clear(source, &hello, now);
+                pairing.lock().code_in_the_clear(&hello);
             }
             // The same with an iPad connected or not: who asks is a stranger.
             let status = HelloStatus::VersionUnsupported;

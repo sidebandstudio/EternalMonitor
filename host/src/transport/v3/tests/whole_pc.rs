@@ -790,6 +790,26 @@ fn each_pause_for_typed_codes_is_twice_as_long() {
     assert_eq!(pause(&mut pc), 10, "the person asked for another code");
 }
 
+/// Codes that come unsealed can carry anybody's address. However many are
+/// wrong, a sealed one is judged as if there had been none.
+#[test]
+fn wrong_codes_that_come_unsealed_never_stop_a_sealed_one() {
+    for connections in [Connections::Both, Connections::V3] {
+        let pc = Pc::new(&format!("unsealed-{connections:?}"));
+        pc.shared.session.lock().set_connections(connections);
+        let first = pc.pairing.lock().code();
+        for n in 0..60 {
+            let wrong = pc.pairing.lock().code() % 999_999 + 1;
+            pc.hello_of(wifi(5 + n % 20), 2, 77, NONE, wrong);
+        }
+        assert_eq!(pc.pairing.lock().code_pairing_paused(pc.now), None);
+        let code = pc.pairing.lock().code();
+        // It means nothing at all where only sealed ones are taken.
+        assert_eq!(code == first, connections == Connections::V3);
+        assert!(pc.type_code(wifi(5), code, 2).is_ok());
+    }
+}
+
 /// Each wrong code counts by itself, also when the iPad's random part is the
 /// same every time.
 #[test]
