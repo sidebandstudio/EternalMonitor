@@ -55,11 +55,18 @@ final class PrivateConnectionTests: XCTestCase {
         answer(1, nonce: who[17..<33], (host ?? self.host).bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))
     }
 
+    /// The HELLO2 in the clear. The one that a sealed connection begins with
+    /// says no name.
+    private func unsealed(_ datagram: [UInt8]) -> Hello2? {
+        guard case .hello2(let hello)? = App.parseControl(Data(datagram))?.message, !hello.deviceName.isEmpty else { return nil }
+        return hello
+    }
+
     /// Waits for the HELLO2 to a PC that didn't answer the sealed question.
     private func hello2() throws -> Hello2 {
         let end = Date() + 20
         while Date() < end {
-            for datagram in sent() { if case .hello2(let hello)? = App.parseControl(Data(datagram))?.message { return hello } }
+            if let hello = sent().lazy.compactMap(self.unsealed).first { return hello }
             Thread.sleep(forTimeInterval: 0.01)
         }
         return try XCTUnwrap(nil, "no HELLO2")
@@ -624,7 +631,7 @@ final class PrivateConnectionTests: XCTestCase {
         let who = try who()
         queue.sync { connection.receive(here(who)) }
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertFalse(sent().contains { App.parseControl(Data($0)).map { if case .hello2 = $0.message { true } else { false } } ?? false })
+        XCTAssertEqual(sent().compactMap(unsealed), [])
         XCTAssertTrue(connection.isPrivate)
     }
 
@@ -1166,7 +1173,7 @@ final class PrivateConnectionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         XCTAssertNil(hears())
         XCTAssertEqual(try heard(), [])
-        XCTAssertFalse(sent().contains { (App.parseControl(Data($0))?.message).map { if case .hello2(let h) = $0 { !h.deviceName.isEmpty } else { false } } ?? false })
+        XCTAssertEqual(sent().compactMap(unsealed), [])
     }
 
     func testAPCThatIsNotStreamingIsAskedAgain() throws {
