@@ -21,6 +21,13 @@ use crate::vdd_settings::RecordSaver;
 /// In the app data folder: what this PC was too slow for.
 pub const RECORD: &str = "vdd-too-slow.json";
 
+/// A stream that was just rebuilt, for a new size, encoder or capture, is
+/// short of pictures for up to 3 s on a PC that is fast enough. This long
+/// after that it is judged.
+const SETTLES: Duration = Duration::from_secs(5);
+/// Looked at once a second. After a longer break, such as a game at a size of
+/// its own, it is judged anew.
+const LOOKED_AWAY: Duration = Duration::from_millis(2500);
 /// Movement this long without a break tells whether the PC keeps up.
 const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// The least of the pictures that has to leave the encoder meanwhile.
@@ -75,6 +82,8 @@ pub struct SharpText {
 /// Counts over the movement so far.
 #[derive(Debug, Default)]
 struct Judge {
+    /// The first look.
+    since: Option<Instant>,
     last: Option<(Instant, u32, u32)>,
     moving: Duration,
     due: f64,
@@ -85,9 +94,17 @@ impl Judge {
     /// The counts at `now`. True when the PC fell behind for
     /// [`JUDGED_OVER`].
     fn too_slow(&mut self, now: Instant, shown: u32, encoded: u32, fps: u32) -> bool {
-        let Some((at, shown_then, encoded_then)) = self.last.replace((now, shown, encoded)) else {
+        let last = self.last.replace((now, shown, encoded));
+        let last = last.filter(|(at, ..)| now.saturating_duration_since(*at) < LOOKED_AWAY);
+        let Some((at, shown_then, encoded_then)) = last else {
+            self.since = Some(now);
+            (self.moving, self.due, self.done) = Default::default();
             return false;
         };
+        let settled = self.since.is_some_and(|since| at >= since + SETTLES);
+        if !settled {
+            return false;
+        }
         let passed = now.saturating_duration_since(at);
         let most = f64::from(fps) * passed.as_secs_f64();
         let due = f64::from(shown.wrapping_sub(shown_then)).min(most);
@@ -203,7 +220,7 @@ impl SharpText {
         }
     }
 
-    /// The second screen was set anew: judged from here on.
+    /// The second screen was set anew, or its capture: judged anew.
     #[cfg(any(windows, test, debug_assertions))]
     pub(crate) fn begin(&self) {
         self.state.lock().judge = Judge::default();
@@ -283,8 +300,15 @@ mod tests {
     const OWN: (u32, u32) = (2732, 2048);
     const SECOND: Duration = Duration::from_secs(1);
 
-    /// Seconds of so many pictures shown and encoded, judged at `fps`.
+    /// Seconds of so many pictures shown and encoded, judged at `fps` once
+    /// the stream settled.
     fn judged(fps: u32, seconds: &[(u32, u32)]) -> Vec<bool> {
+        let settling = [(0, 0); SETTLES.as_secs() as usize];
+        let all = judged_from_the_start(fps, &[&settling, seconds].concat());
+        all[settling.len()..].to_vec()
+    }
+
+    fn judged_from_the_start(fps: u32, seconds: &[(u32, u32)]) -> Vec<bool> {
         let (mut judge, start) = (Judge::default(), Instant::now());
         // The counts wrap around.
         let (mut shown, mut encoded) = (u32::MAX - 100, u32::MAX - 100);
@@ -324,6 +348,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_stream_that_was_just_rebuilt_is_not_judged_yet() {
+        // Measured on a fast PC after a change of the resolution.
+        for dip in [[18, 41, 48], [24, 53, 60], [40, 46, 61]] {
+            let seconds: Vec<_> = dip.into_iter().chain([60; 6]).map(|n| (60, n)).collect();
+            assert!(!judged_from_the_start(60, &seconds).contains(&true));
+        }
+        let slow = judged_from_the_start(60, &[(60, 40); 8]);
+        assert_eq!(slow.iter().position(|slow| *slow), Some(7), "still found");
+
+        // Not looked at for 4 s, while the stream was rebuilt twice.
+        let (mut judge, mut at) = (Judge::default(), Instant::now());
+        let mut look = |after: u32, shown, encoded| {
+            at += SECOND * after;
+            judge.too_slow(at, shown, encoded, 60)
+        };
+        for second in 0..=6 {
+            assert!(!look(1, second * 60, second * 60));
+        }
+        assert!(!look(4, 600, 500));
+        assert!(!look(1, 660, 530));
+    }
+
     fn opened(dir: &Path, app: &str, driver: &str) -> SharpText {
         let sharp = SharpText::default();
         sharp.open(dir, app, &[driver.to_string()]);
@@ -337,10 +384,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let now = Instant::now();
         let sharp = opened(&dir, "0.4.0", "Radeon 1");
-        for second in 0..=3 {
+        for second in 0..=8 {
             assert!(sharp.fits(OWN, 120, now));
             let at = now + SECOND * second;
-            assert_eq!(sharp.look(OWN, 120, 120, at), second == 3);
+            assert_eq!(sharp.look(OWN, 120, 120, at), second == 8);
             sharp.shown.fetch_add(120, Ordering::Relaxed);
             sharp.encoded.fetch_add(70, Ordering::Relaxed);
         }

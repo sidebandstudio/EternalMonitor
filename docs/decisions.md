@@ -705,7 +705,8 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   size an earlier version sets for the same choice.
 - More pixels take more work. With only the processor to encode, the smaller sizes
   stay. A graphics card that sends less than 90 % of the pictures for three seconds of
-  movement gets them back too. That is kept in `vdd-too-slow.json` for the encoder,
+  movement gets them back too. The first five seconds after a change of the resolution,
+  the encoder or the capture don't count. That is kept in `vdd-too-slow.json` for the encoder,
   the size and the frame rate, until the app or a graphics driver is updated, or
   someone picks a text size.
 

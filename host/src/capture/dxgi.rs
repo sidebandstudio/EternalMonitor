@@ -616,6 +616,9 @@ fn run_active_capture_loop(
                     took_ms = took.as_millis() as u64,
                     "Desktop duplication recovered"
                 );
+                if second_screen {
+                    shared.sharp_text.begin();
+                }
                 resumed = false;
             }
             if !resumed {
