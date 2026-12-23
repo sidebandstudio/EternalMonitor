@@ -1105,6 +1105,25 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
     assert_eq!(camera.shown().other, None);
 }
 
+/// One that only looks at the cameras during a call interrupts nobody with a
+/// question.
+#[test]
+fn a_program_that_joins_for_a_moment_is_not_asked_about() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    share(&programs, &["Call", "Another"]);
+    device.films_for(ASK_AFTER / 2);
+    takes(&programs, Some(1));
+    device.films_for(LOOK_EVERY * 4);
+    assert_eq!(device.wanted.other, None);
+    device.is_seen(&programs, 150);
+}
+
 /// Short looks are no wish, however close they are.
 #[test]
 fn short_looks_do_not_add_up_to_a_question() {
@@ -1202,7 +1221,11 @@ fn started_while_switched_off_nobody_has_the_camera() {
     let programs = TestPrograms::default();
     let (theirs, made) = (programs.clone(), Arc::new(Mutex::new(Vec::new())));
     let log = made.clone();
-    let camera = Camera::start(false, move |on| {
+    let settings = SettingsFile {
+        camera_for_calls: false,
+        ..SettingsFile::default()
+    };
+    let camera = Camera::as_left(&settings, move |on| {
         lock(&log).push(on);
         Ok(on.then(|| theirs.clone()))
     })

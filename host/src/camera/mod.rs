@@ -27,6 +27,8 @@ use eternal_wire::camera::wire::{State, PIECE, SPARE, STATE, WANTED};
 use ffmpeg_next::frame::Video;
 use tracing::{info, warn};
 
+#[cfg(any(windows, test))]
+use crate::settings::SettingsFile;
 use fit::Fit;
 use pc_camera::Problem;
 use receiver::Receiver;
@@ -178,10 +180,19 @@ impl Camera {
         Ok(camera)
     }
 
-    /// The camera for the programs on this PC, with the switch as it was left.
+    /// The camera for the programs on this PC.
     #[cfg(windows)]
-    pub fn on_this_pc(settings: &crate::settings::SettingsFile) -> std::io::Result<Self> {
-        Self::start(settings.camera_for_calls, pc_camera::make)
+    pub fn on_this_pc(settings: &SettingsFile) -> std::io::Result<Self> {
+        Self::as_left(settings, pc_camera::make)
+    }
+
+    /// With the switch as it was left.
+    #[cfg(any(windows, test))]
+    fn as_left<P: Programs + 'static>(
+        settings: &SettingsFile,
+        make: impl FnMut(bool) -> Result<Option<P>, Problem> + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start(settings.camera_for_calls, make)
     }
 
     /// A device that can be a camera connected, over a private connection.
