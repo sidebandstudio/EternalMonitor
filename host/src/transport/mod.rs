@@ -1922,7 +1922,9 @@ mod tests {
             // Streaming the virtual display already, so the session's pass has
             // nothing to start.
             *shared.vdd_status.lock() = VddStatus::Active;
-            let links = TransportLinks::new(socket, &shared);
+            // The cable service on this computer knows none of the cables
+            // below and would take them out: it gets a host of its own.
+            let links = TransportLinks::new(socket, &SharedControl::new(0, 15_000_000));
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
