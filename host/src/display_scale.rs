@@ -1,0 +1,193 @@
+//! Prototype, not wired in: Windows' scale of one display ("Scale" in its
+//! display settings), read and set the way that page does it. Microsoft
+//! documents neither: `DisplayConfigGetDeviceInfo` with type -3 and
+//! `DisplayConfigSetDeviceInfo` with type -4. Anything unexpected in an
+//! answer reads as "can't", and the caller changes the display's mode
+//! instead, as before.
+
+/// The scales Windows' display settings list, in percent. The two calls count
+/// in steps along it from the one Windows recommends for the display.
+const LADDER: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scales {
+    pub now: u32,
+    pub recommended: u32,
+    /// What Windows takes for this display at its size now, from 100 up.
+    pub offered: Vec<u32>,
+}
+
+impl Scales {
+    /// From Windows' answer: the lowest, the current and the highest scale,
+    /// in steps from the recommended one.
+    pub fn from_steps(lowest: i32, now: i32, highest: i32) -> Option<Self> {
+        let recommended = usize::try_from(lowest.checked_neg()?).ok()?;
+        let highest = recommended.checked_add(usize::try_from(highest).ok()?)?;
+        let offered = LADDER.get(..=highest)?.to_vec();
+        // A scale kept from another size can lie outside: Windows uses the nearest.
+        let now = (recommended as i32)
+            .checked_add(now)?
+            .clamp(0, highest as i32);
+        Some(Self {
+            now: offered[now as usize],
+            recommended: offered[recommended],
+            offered,
+        })
+    }
+
+    /// `percent` as the step the set call takes, if Windows offers it.
+    pub fn step(&self, percent: u32) -> Option<i32> {
+        let at = |percent| self.offered.iter().position(|offered| *offered == percent);
+        Some(at(percent)? as i32 - at(self.recommended)? as i32)
+    }
+
+    /// More room, Normal and Bigger text on a display with the iPad's own
+    /// pixels: 100, 150 and 200 %. Where Windows offers less, the largest it
+    /// has for Bigger, and Normal below it. None if they aren't three.
+    pub fn text_sizes(&self) -> Option<[u32; 3]> {
+        let most = |limit: u32| self.offered.iter().rev().copied().find(|s| *s <= limit);
+        let bigger = most(200)?;
+        let normal = most(150.min(bigger - 1))?;
+        (normal > 100).then_some([100, normal, bigger])
+    }
+}
+
+#[cfg(windows)]
+pub use native::{read, set};
+
+#[cfg(windows)]
+mod native {
+    use super::Scales;
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+        QDC_ONLY_ACTIVE_PATHS,
+    };
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Get {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        lowest: i32,
+        now: i32,
+        highest: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Set {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        step: i32,
+    }
+
+    const _: () = assert!(size_of::<Get>() == 32 && size_of::<Set>() == 24);
+
+    fn header(
+        path: &DISPLAYCONFIG_PATH_INFO,
+        r#type: i32,
+        size: usize,
+    ) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(r#type),
+            size: size as u32,
+            adapterId: path.sourceInfo.adapterId,
+            id: path.sourceInfo.id,
+        }
+    }
+
+    /// The path of the display `device` (`\\.\DISPLAY3`).
+    fn path_of(device: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
+        let (paths, _) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
+        paths.into_iter().find(|path| {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: header(
+                    path,
+                    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME.0,
+                    size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                ),
+                ..Default::default()
+            };
+            let found = unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0;
+            let wide = &name.viewGdiDeviceName;
+            let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+            found && String::from_utf16_lossy(&wide[..end]).eq_ignore_ascii_case(device)
+        })
+    }
+
+    fn read_path(path: &DISPLAYCONFIG_PATH_INFO) -> Result<Scales, i32> {
+        let mut get = Get {
+            header: header(path, -3, size_of::<Get>()),
+            ..Default::default()
+        };
+        match unsafe { DisplayConfigGetDeviceInfo(&mut get.header) } {
+            0 => Scales::from_steps(get.lowest, get.now, get.highest).ok_or(-1),
+            code => Err(code),
+        }
+    }
+
+    /// The scale of the display `device`, or Windows' error (-1 for an answer
+    /// that makes no sense, -2 for no such display).
+    pub fn read(device: &str) -> Result<Scales, i32> {
+        read_path(&path_of(device).ok_or(-2)?)
+    }
+
+    /// Asks for `percent` on the display `device`. Windows can accept and not
+    /// do it, so the caller reads it back. -3: not offered at this size.
+    pub fn set(device: &str, percent: u32) -> Result<(), i32> {
+        let path = path_of(device).ok_or(-2)?;
+        let step = read_path(&path)?.step(percent).ok_or(-3)?;
+        let set = Set {
+            header: header(&path, -4, size_of::<Set>()),
+            step,
+        };
+        match unsafe { DisplayConfigSetDeviceInfo(&set.header) } {
+            0 => Ok(()),
+            code => Err(code),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_count_from_the_recommended_scale() {
+        // 150 % recommended, up to 250 %, as the largest iPad's size may read.
+        let scales = Scales::from_steps(-2, 0, 4).unwrap();
+        assert_eq!((scales.now, scales.recommended), (150, 150));
+        assert_eq!(scales.offered, [100, 125, 150, 175, 200, 225, 250]);
+        assert_eq!(scales.step(100), Some(-2));
+        assert_eq!(scales.step(200), Some(2));
+        assert_eq!(scales.step(300), None);
+        // Kept from a size that went higher.
+        assert_eq!(Scales::from_steps(0, 4, 2).unwrap().now, 150);
+        assert_eq!(Scales::from_steps(0, -1, 2).unwrap().now, 100);
+    }
+
+    #[test]
+    fn an_answer_that_makes_no_sense_reads_as_none() {
+        for (lowest, now, highest) in [
+            (1, 0, 2),
+            (0, 0, -1),
+            (-6, 0, 9),
+            (i32::MIN, 0, 0),
+            (0, 0, i32::MAX),
+            (-1, i32::MAX, 1),
+        ] {
+            assert_eq!(Scales::from_steps(lowest, now, highest), None);
+        }
+    }
+
+    #[test]
+    fn the_three_text_sizes_fit_what_windows_offers() {
+        let up_to = |steps| Scales::from_steps(0, 0, steps).unwrap().text_sizes();
+        assert_eq!(up_to(6), Some([100, 150, 200]));
+        assert_eq!(up_to(4), Some([100, 150, 200]));
+        assert_eq!(up_to(3), Some([100, 150, 175]));
+        assert_eq!(up_to(2), Some([100, 125, 150]));
+        assert_eq!(up_to(1), None);
+        assert_eq!(up_to(0), None);
+    }
+}

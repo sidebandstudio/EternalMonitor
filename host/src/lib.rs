@@ -22,6 +22,7 @@ pub mod discovery;
 pub mod display_guard;
 #[cfg(any(target_os = "macos", test))]
 pub mod display_profile;
+pub mod display_scale;
 pub mod encoder;
 pub mod feedback;
 pub mod firewall;
