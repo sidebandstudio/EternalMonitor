@@ -3,6 +3,7 @@
 //! pair and reconnect by its network name (`discovery::hostname`), which stays
 //! as it is.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use crate::i18n::{self, Lang};
 pub struct ComputerName {
     names: Mutex<Names>,
     changed: Condvar,
+    /// It takes sealed connections. Announced with the name.
+    seals: AtomicBool,
     /// Names of other computers near by, for tests, which browse no network.
     test_nearby: Mutex<Option<Vec<String>>>,
     /// Finds the other computers (`discovery::NearbyNames`).
@@ -47,6 +50,7 @@ impl Default for ComputerName {
                 changes: 0,
             }),
             changed: Condvar::new(),
+            seals: AtomicBool::new(false),
             test_nearby: Mutex::new(None),
             #[cfg(not(target_os = "macos"))]
             mdns: Mutex::new(None),
@@ -58,6 +62,21 @@ impl ComputerName {
     /// The name iPads show.
     pub fn shown(&self) -> String {
         self.names.lock().shown().to_string()
+    }
+
+    /// v3 is on, before anything is announced.
+    pub fn seals(&self) {
+        self.seals.store(true, Ordering::Relaxed);
+    }
+
+    /// The newest protocol it speaks now, for the announcement: which app
+    /// version it runs says nothing about that.
+    pub fn proto(&self) -> &'static str {
+        if self.seals.load(Ordering::Relaxed) {
+            "3"
+        } else {
+            "2"
+        }
     }
 
     /// The name the user gave it, to save.
