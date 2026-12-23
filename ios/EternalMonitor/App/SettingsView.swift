@@ -88,6 +88,7 @@ struct SettingsView: View {
             SettingsLine()
             resumes
             SettingsLine()
+            camera
             // While there is no PC to ask: the graphics tablet doesn't start
             // without it, and a PC may have turned it on.
             if offersTouch {
@@ -122,7 +123,16 @@ struct SettingsView: View {
             SettingsLine()
             touch
             SettingsLine()
+            camera
             languages
+        }
+    }
+
+    @ViewBuilder
+    private var camera: some View {
+        if CameraModel.isOffered {
+            CameraSwitch(model: connectionManager.camera)
+            SettingsLine()
         }
     }
 

@@ -176,7 +176,7 @@ impl AnalyzerApp {
         if let Some(error) = &self.pairing_error {
             widgets::row_note(ui, error, DANGER);
         }
-        self.no_camera_note(ui);
+        self.camera_row(ui);
     }
 
     fn help_rows(&mut self, ui: &mut Ui) {

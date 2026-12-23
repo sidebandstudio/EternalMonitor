@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eternal_wire::camera::feed::{self, Asked, FRAMES_PER_SECOND, SIZES, USER_ATTRIBUTE};
+use eternal_wire::camera::still;
 use windows::core::{implement, IUnknown, Interface, Result, GUID, HRESULT, PROPVARIANT, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SET_NOT_FOUND, HANDLE, S_OK};
 use windows::Win32::Media::KernelStreaming::{
@@ -25,7 +26,6 @@ use windows::Win32::System::Threading::{
 use crate::activate::attributes;
 use crate::memory::Memory;
 use crate::source::{event_methods, no_settings, tell};
-use crate::still;
 
 /// The id of the camera's only stream.
 pub const STREAM: u32 = 0;
@@ -408,8 +408,11 @@ impl Pictures {
                 continue;
             }
             if let Some(memory) = &self.memory {
-                let (size, program) = (self.size, self.program);
-                memory.wish.ask(Asked { size, program }, now_ms());
+                memory.wish.ask(Asked {
+                    size: self.size,
+                    program: self.program,
+                    at_ms: now_ms(),
+                });
             }
             // Without a free sample the request stays for the next round.
             if self.deliver(shared).is_err() {

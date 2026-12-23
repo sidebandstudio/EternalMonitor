@@ -129,6 +129,9 @@ pub struct SettingsFile {
     /// turned off, for settings saved before it existed too.
     #[serde(default = "default_true")]
     pub keep_running_in_tray: bool,
+    /// Programs on this PC see a camera, and can ask for an iPad's.
+    #[serde(default = "default_true")]
+    pub camera_for_calls: bool,
     /// The tray icon has been used, or the note about it was shown after a
     /// close to the tray: that note comes once.
     #[serde(default)]
@@ -416,6 +419,7 @@ impl Default for SettingsFile {
             last_ipad: None,
             ipad_fit: Vec::new(),
             keep_running_in_tray: true,
+            camera_for_calls: true,
             tray_icon_used: false,
             feedback_sessions: 0,
             feedback_ask_done: false,

@@ -19,6 +19,7 @@ pub mod bidi;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -279,6 +280,17 @@ pub fn active() -> Lang {
 /// Draws in `lang` from now on. Its fonts must already be installed.
 pub fn activate(lang: Lang) {
     ACTIVE.with(|active| active.set(lang));
+    WINDOW.store(lang as usize, Ordering::Relaxed);
+}
+
+/// The language the window was last told to draw in, on any thread.
+static WINDOW: AtomicUsize = AtomicUsize::new(Lang::En as usize);
+
+/// The window's language, for text that another thread shows.
+pub fn window() -> Lang {
+    let window = WINDOW.load(Ordering::Relaxed);
+    let is_it = |lang: &Lang| *lang as usize == window;
+    Lang::ALL.into_iter().find(is_it).unwrap_or(Lang::En)
 }
 
 pub fn is_rtl() -> bool {
