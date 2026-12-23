@@ -221,22 +221,26 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
 #[test]
 fn audio_row_names_the_speakers_and_says_when_the_sound_stopped() {
     let mut audio = crate::audio::AudioStats::started("USB Audio Device");
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("USB Audio Device"), "{text}");
     assert_eq!(color, ACCENT);
 
     audio.stopped("Unavailable");
     audio.error = Some("Output was removed".into());
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(!text.contains("USB Audio Device"), "{text}");
     assert!(!text.contains("Output was removed"), "for the log: {text}");
     assert_eq!(color, WARNING);
 
     audio.error = None;
-    let (text, _) = audio_summary(&audio, false);
+    let (text, _) = audio_summary(Platform::Windows, &audio, false);
     assert!(text.starts_with("Off."), "{text}");
 
-    let (text, color) = audio_summary(&crate::audio::AudioStats::default(), true);
+    let (text, color) = audio_summary(
+        Platform::Windows,
+        &crate::audio::AudioStats::default(),
+        true,
+    );
     assert_eq!(text, "Starts when your iPad connects.");
     assert_eq!(color, TEXT_MUTED);
 }
@@ -245,50 +249,71 @@ fn audio_row_names_the_speakers_and_says_when_the_sound_stopped() {
 fn audio_row_says_why_while_another_app_has_the_output() {
     let mut audio = crate::audio::AudioStats::started("Speakers");
     audio.stopped(crate::audio::DEVICE_IN_USE_STATUS);
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("Another app"), "{text}");
     assert_eq!(color, WARNING);
 
     // Gone once audio is back.
     let audio = crate::audio::AudioStats::started("Speakers");
-    let (text, color) = audio_summary(&audio, true);
+    let (text, color) = audio_summary(Platform::Windows, &audio, true);
     assert!(text.contains("Speakers"), "{text}");
     assert_eq!(color, ACCENT);
 }
 
 #[test]
 fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
-    let missing = usb_summary(false, 2, "Connected", 0, false);
+    let missing = usb_summary(Platform::Windows, false, 2, "Connected", 0, false);
     assert!(!missing.available);
     assert_eq!(missing.badge, "Unavailable");
     assert!(missing
         .text
         .contains("Get Apple Devices from the Microsoft Store"));
 
-    let connected = usb_summary(true, 1, "Connected", 0, false);
+    let connected = usb_summary(Platform::Windows, true, 1, "Connected", 0, false);
     assert!(connected.available);
     assert_eq!(connected.badge, "Connected");
     assert!(!connected.text.contains("Apple Devices"));
 
     // "Waiting for an iPad" must never become a whole label: UI Automation
     // reads that exact name as "no iPad connected".
-    let idle = usb_summary(true, 0, "Waiting for an iPad", 0, false);
+    let idle = usb_summary(Platform::Windows, true, 0, "Waiting for an iPad", 0, false);
     assert_eq!(idle.badge, "Ready");
     assert_ne!(idle.text, "Waiting for an iPad");
     assert!(idle.text.contains("Plug in your iPad"), "{}", idle.text);
 
-    let app_closed = usb_summary(true, 1, "Waiting for the iPad app", 0, false);
+    let app_closed = usb_summary(
+        Platform::Windows,
+        true,
+        1,
+        "Waiting for the iPad app",
+        0,
+        false,
+    );
     assert!(
         app_closed.text.contains("Open EternalMonitor"),
         "{}",
         app_closed.text
     );
 
-    let left = usb_summary(true, 1, crate::transport::usb::LINK_QUIET, 0, false);
+    let left = usb_summary(
+        Platform::Windows,
+        true,
+        1,
+        crate::transport::usb::LINK_QUIET,
+        0,
+        false,
+    );
     assert!(left.text.contains("Use the cable"), "{}", left.text);
     assert_eq!(left.badge, "Ready");
 
-    let unknown = usb_summary(true, 2, "Waiting for direct test listener", 0, false);
+    let unknown = usb_summary(
+        Platform::Windows,
+        true,
+        2,
+        "Waiting for direct test listener",
+        0,
+        false,
+    );
     assert_eq!(
         unknown.text,
         "Waiting for direct test listener · 2 devices plugged in"
@@ -297,7 +322,14 @@ fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
 
 #[test]
 fn usb_row_says_to_open_or_install_apple_devices() {
-    let closed = usb_summary(false, 0, "Apple device service unavailable", 0, true);
+    let closed = usb_summary(
+        Platform::Windows,
+        false,
+        0,
+        "Apple device service unavailable",
+        0,
+        true,
+    );
     assert!(!closed.available);
     assert!(
         closed.text.starts_with("Open Apple Devices"),
@@ -305,7 +337,14 @@ fn usb_row_says_to_open_or_install_apple_devices() {
         closed.text
     );
 
-    let plugged_closed = usb_summary(false, 0, "Apple device service unavailable", 1, true);
+    let plugged_closed = usb_summary(
+        Platform::Windows,
+        false,
+        0,
+        "Apple device service unavailable",
+        1,
+        true,
+    );
     assert!(
         plugged_closed
             .text
@@ -314,7 +353,14 @@ fn usb_row_says_to_open_or_install_apple_devices() {
         plugged_closed.text
     );
 
-    let plugged_missing = usb_summary(false, 0, "Apple device service unavailable", 1, false);
+    let plugged_missing = usb_summary(
+        Platform::Windows,
+        false,
+        0,
+        "Apple device service unavailable",
+        1,
+        false,
+    );
     assert!(
         plugged_missing
             .text
@@ -378,6 +424,7 @@ fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
         session_id: None,
         report: None,
         capture_block: Some(CaptureBlock::UnsupportedOnThisGpu),
+        permission: None,
     };
     // Capture retries this forever while heartbeats stay current.
     assert!(StreamState::of(&snap, &client) == StreamState::Paused);
@@ -693,6 +740,43 @@ fn a_driver_that_did_not_answer_at_startup_is_named_with_a_restart() {
     );
 }
 
+/// What macOS does to the picture is said in a Mac's words, and only while
+/// the stream runs.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_says_why_its_picture_waits() {
+    use super::connection_check::Action;
+    use super::notices::mac_capture_block_notice;
+    use crate::capture::recovery::CaptureBlock;
+    let mut titles = Vec::new();
+    for block in [
+        CaptureBlock::SecureDesktop,
+        CaptureBlock::NoDisplay,
+        CaptureBlock::DisplayChanging,
+    ] {
+        assert!(mac_capture_block_notice(Some(block), false, false).is_none());
+        let (_, title, body, action) = mac_capture_block_notice(Some(block), false, true).unwrap();
+        assert_eq!(action, Action::None);
+        // Only a change of the display is known to end soon.
+        let long = mac_capture_block_notice(Some(block), true, true).unwrap();
+        assert_eq!(
+            long.3 == Action::Reopen,
+            block == CaptureBlock::DisplayChanging
+        );
+        for windows in ["PC", "Windows", "iPad", "lid"] {
+            assert!(
+                !title.contains(windows) && !body.contains(windows),
+                "{body}"
+            );
+        }
+        assert!(body.contains("comes back by itself"), "{body}");
+        titles.push(title);
+    }
+    titles.dedup();
+    assert_eq!(titles.len(), 3);
+    assert!(mac_capture_block_notice(None, false, true).is_none());
+}
+
 #[test]
 fn a_blocked_screen_is_explained_only_while_the_stream_runs() {
     use crate::capture::recovery::CaptureBlock;
@@ -959,14 +1043,16 @@ fn feedback_details_leave_out_names_and_addresses() {
         session_id: Some(3),
         report: None,
         capture_block: None,
+        permission: None,
     };
-    let details = super::feedback_panel::details(super::ScreenMode::Second, &client);
+    let details =
+        super::feedback_panel::details(Platform::Windows, super::ScreenMode::Second, &client);
     let text = body(Kind::Problem, "It froze", Some(&details));
     assert!(
         text.contains("Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"),
         "{text}"
     );
-    let (url, _) = mailto(Kind::Problem, "It froze", Some(&details));
+    let (url, _) = mailto(Platform::Windows, Kind::Problem, "It froze", Some(&details));
     let mut private = vec![
         "Jane".to_string(),
         "iPad Pro".to_string(),
@@ -989,9 +1075,11 @@ fn feedback_details_leave_out_names_and_addresses() {
         assert!(!url.contains(secret.as_str()), "{secret} in {url}");
     }
     // Disconnected: no iPad line at all.
-    let tablet = super::feedback_panel::details(super::ScreenMode::Tablet, &client);
+    let tablet =
+        super::feedback_panel::details(Platform::Windows, super::ScreenMode::Tablet, &client);
     assert!(body(Kind::Idea, "", Some(&tablet)).contains("Setup: Graphics tablet, "));
     let idle = super::feedback_panel::details(
+        Platform::Windows,
         super::ScreenMode::Mirror,
         &ClientSnapshot {
             info: None,
@@ -999,6 +1087,7 @@ fn feedback_details_leave_out_names_and_addresses() {
             session_id: None,
             report: None,
             capture_block: None,
+            permission: None,
         },
     );
     assert!(body(Kind::Idea, "", Some(&idle)).contains("Setup: Mirror, no iPad connected"));
@@ -1808,6 +1897,14 @@ fn choosing_mirror_never_silently_switches_to_the_primary_monitor() {
         Some(output)
     );
     assert_eq!(mode_target(CAPTURE_VIRTUAL_SENTINEL, "", false), Some(""));
+}
+
+/// Each computer has its own switch in the file, and only a Mac's starts off.
+#[test]
+fn the_sound_starts_on_the_mac_but_on_the_ipad_of_a_pc() {
+    let settings = SettingsFile::default();
+    assert!(!settings.sound_on_device(true));
+    assert!(settings.sound_on_device(false));
 }
 
 /// Where the row under a [`widgets::fold`] of 300 points is, after each of

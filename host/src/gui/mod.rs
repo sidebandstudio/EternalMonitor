@@ -23,6 +23,16 @@
 //! and keep their English name as their UI Automation AutomationId (AccessKit
 //! `author_id`, see `widgets::automation_id`): scripts and tests find them by
 //! that id first, then by name, so the same name works in every language.
+//!
+//! The Mac host's window ([`Platform::Mac`]) names this Mac and the iPhone
+//! or iPad where the Windows window says PC and iPad ([`Platform::says`]).
+//! The home page is the same, without Graphics tablet and turning, and what
+//! is in the way there may be a permission ([`mac_permission`]). It leaves
+//! out what only works on Windows: which screen to show, the second screen's
+//! size and direction, the graphics card, encoder and window drawing rows,
+//! the connection check, starting with Windows and the tray. It has no updates
+//! (`Updater::off`): no checks, banners or popup, and a version mismatch
+//! only says which side is older.
 
 mod camera_card;
 mod connection_check;
@@ -32,6 +42,7 @@ mod feedback_panel;
 mod fonts;
 mod home;
 mod icons;
+mod mac_permission;
 mod notices;
 mod page_fix;
 mod page_performance;
@@ -79,7 +90,36 @@ use crate::troubleshooting::{Overrides, WindowDrawing};
 use eternal_wire::v2::control::ReceiverReport;
 
 use icons::Icon;
+use mac_permission::Permission;
 use theme::*;
+
+/// Which host the window is for. Chosen at run time rather than by `cfg`,
+/// because the snapshot tests render the Windows window on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Mac,
+}
+
+impl Platform {
+    /// The window's words on this host: `windows` exactly as the Windows
+    /// window has always said it, or the Mac window's, which names this Mac
+    /// and the iPhone or iPad.
+    pub(crate) fn says(self, windows: &'static str, mac: &'static str) -> &'static str {
+        match self {
+            Self::Windows => windows,
+            Self::Mac => mac,
+        }
+    }
+
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::Windows
+        }
+    }
+}
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
 enum Page {
@@ -196,17 +236,31 @@ struct ClientSnapshot {
     report: Option<ReceiverReport>,
     /// Why Windows is withholding the screen from it, if it is.
     capture_block: Option<CaptureBlock>,
+    /// What macOS still wants from the user first, if anything.
+    permission: Option<Permission>,
 }
 
 impl ClientSnapshot {
     fn take(control: &GuiControl) -> Self {
+        let capture_block = *control.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        let input_blocked = *control.shared.input_blocked.lock();
         let session = control.shared.session.lock();
+        #[cfg(target_os = "macos")]
+        let permission = {
+            let refused = control.shared.local_network_refused.load(Ordering::SeqCst);
+            let unreachable = refused && session.peer().is_none();
+            Permission::missing(capture_block, unreachable, input_blocked)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let permission = None;
         Self {
             info: session.client_info(),
             peer: session.peer(),
             session_id: session.session_id(),
             report: session.last_report(),
-            capture_block: *control.shared.capture_block.lock(),
+            capture_block,
+            permission,
         }
     }
 
@@ -361,6 +415,15 @@ enum Copied {
 
 pub struct AnalyzerApp {
     control: GuiControl,
+    platform: Platform,
+    /// `SettingsFile::mac_second_screen`, as the home page shows it.
+    #[cfg(target_os = "macos")]
+    settings_mac_second_screen: bool,
+    /// The user was sent to System Settings for Screen Recording.
+    sent_for_screen_recording: bool,
+    /// The app's quit path: see [`Self::quitting_with`].
+    #[cfg(target_os = "macos")]
+    quit: Option<Box<dyn FnOnce() + Send>>,
     page: Page,
     settings_bitrate_mbps: f32,
     settings_fps_target: u32,
@@ -478,8 +541,16 @@ pub struct AnalyzerApp {
 
 impl AnalyzerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, control: GuiControl) -> Self {
+        Self::for_platform(cc, control, Platform::current())
+    }
+
+    pub fn for_platform(
+        cc: &eframe::CreationContext<'_>,
+        control: GuiControl,
+        platform: Platform,
+    ) -> Self {
         renderer::remember_window(cc);
-        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion());
+        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
         let persisted = SettingsFile::load();
@@ -532,7 +603,10 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        control.shared.restore_tablet_mode(persisted.tablet_mode);
+        // The Mac host has no tablet mode yet.
+        control
+            .shared
+            .restore_tablet_mode(persisted.tablet_mode && platform == Platform::Windows);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -559,10 +633,11 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(overrides.hevc.value, Ordering::SeqCst);
+        let sound_on_device = persisted.sound_on_device(platform == Platform::Mac);
         control
             .shared
             .audio_enabled
-            .store(persisted.stream_audio, Ordering::SeqCst);
+            .store(sound_on_device, Ordering::SeqCst);
 
         // The registry is the ground truth; an entry that is on is written
         // again for the current exe, with the sign-in argument.
@@ -573,7 +648,11 @@ impl AnalyzerApp {
         #[cfg(windows)]
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
         let (send_update_notice, update_notices) = std::sync::mpsc::channel();
-        let updates = {
+        // The updater fetches and starts the Windows installer. The Mac host
+        // has no updates yet: it never checks or offers one.
+        let updates = if platform == Platform::Mac {
+            crate::updates::Updater::off()
+        } else {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
                 persisted.check_for_updates,
@@ -611,6 +690,9 @@ impl AnalyzerApp {
             ipad_notice_dismissed: false,
             settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
+            platform,
+            #[cfg(target_os = "macos")]
+            settings_mac_second_screen: persisted.mac_second_screen,
             page: Page::Home,
             settings_bitrate_mbps: bitrate_mbps,
             settings_fps_target: fps_target,
@@ -663,6 +745,9 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            sent_for_screen_recording: false,
+            #[cfg(target_os = "macos")]
+            quit: None,
             update_refused: false,
             history: History::new(),
             quality: QualityMeter::default(),
@@ -676,6 +761,21 @@ impl AnalyzerApp {
         app.share_picture();
         app.resume_fix();
         app
+    }
+
+    /// `quit` runs when the app exits, whatever ended it. macOS ends the
+    /// process itself after Cmd+Q, Quit in the Dock and a sign-out, and never
+    /// comes back to the caller of [`run_gui`].
+    #[cfg(target_os = "macos")]
+    pub fn quitting_with(mut self, quit: impl FnOnce() + Send + 'static) -> Self {
+        self.quit = Some(Box::new(quit));
+        self
+    }
+
+    /// The window after the user was sent to System Settings.
+    #[cfg(feature = "test-hooks")]
+    pub fn sent_for_screen_recording(&mut self) {
+        self.sent_for_screen_recording = true;
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the
@@ -713,7 +813,15 @@ impl AnalyzerApp {
                 }
             });
         let new_ipads_normal_text = self.control.shared.vdd_resolutions.lock().normal_text;
+        // Kept by the Mac host itself, not edited here: carried over from
+        // the file, or from its last good values while it cannot be read.
+        let on_disk = crate::settings::settings_path()
+            .filter(|_| cfg!(target_os = "macos"))
+            .map(|path| SettingsFile::current_or_last_good(&path))
+            .unwrap_or_default();
         let pairing = self.control.shared.pairing.lock();
+        let mac = self.platform == Platform::Mac;
+        let sound_on_device = self.control.shared.audio_enabled.load(Ordering::SeqCst);
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -739,7 +847,16 @@ impl AnalyzerApp {
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
             hevc_enabled: self.settings_hevc_enabled,
-            stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
+            stream_audio: if mac {
+                on_disk.stream_audio
+            } else {
+                sound_on_device
+            },
+            stream_mac_audio: if mac {
+                sound_on_device
+            } else {
+                on_disk.stream_mac_audio
+            },
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
@@ -758,6 +875,8 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            mac_second_screen: on_disk.mac_second_screen,
+            mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
     }
 }
@@ -916,6 +1035,14 @@ impl AnalyzerApp {
     }
 
     fn screen_mode(&self) -> ScreenMode {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            return if self.settings_mac_second_screen {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            };
+        }
         if self.tablet_mode() {
             ScreenMode::Tablet
         } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
@@ -926,6 +1053,11 @@ impl AnalyzerApp {
     }
 
     fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            self.set_mac_second_screen(mode == ScreenMode::Second, running);
+            return;
+        }
         if mode == self.screen_mode() {
             return;
         }
@@ -970,6 +1102,40 @@ impl AnalyzerApp {
             // Let the supervisor apply a change made in that window. It
             // ignores this command if the user actually stopped the stream.
             self.control.request_restart_if_on();
+        }
+    }
+
+    /// Second screen or Mirror on the Mac host. Every other save carries the
+    /// value on disk over; this is the one place the window changes it.
+    /// Off removes the display at once, running or not (a stopped stream
+    /// has no capture pass to do it), on its own thread so the window never
+    /// waits for macOS. Each change is numbered, so an off request still on
+    /// its way when the user switches on again is ignored. A running stream
+    /// restarts: capture picks the display for a new generation, and the
+    /// device reconnects by itself.
+    #[cfg(target_os = "macos")]
+    fn set_mac_second_screen(&mut self, on: bool, running: bool) {
+        if self.settings_mac_second_screen == on {
+            return;
+        }
+        self.settings_mac_second_screen = on;
+        let revision = crate::capture::second_screen_switched();
+        let mut file = self.settings_file();
+        file.mac_second_screen = on;
+        // Logged in `save`, as in `persist_settings`.
+        let _ = file.save();
+        info!(on, "Second screen switched from the window");
+        if !on {
+            if let Err(error) = std::thread::Builder::new()
+                .name("second-screen-off".into())
+                .spawn(move || crate::capture::second_screen_switched_off(revision))
+            {
+                warn!(%error, "Could not remove the second-screen display");
+            }
+        }
+        if running {
+            self.asks.restarts();
+            self.restart_stream();
         }
     }
 
@@ -1358,8 +1524,9 @@ impl AnalyzerApp {
         self.set_picture(Picture::Automatic);
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
-        if self.settings_hevc_enabled {
-            self.set_hevc(false);
+        let hevc = self.platform == Platform::Mac;
+        if self.settings_hevc_enabled != hevc {
+            self.set_hevc(hevc);
         }
         if self.settings_packet_size != u32::from(crate::troubleshooting::FULL_PACKET) {
             self.set_packet_size(u32::from(crate::troubleshooting::FULL_PACKET));
@@ -1402,6 +1569,10 @@ impl eframe::App for AnalyzerApp {
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }
+        #[cfg(target_os = "macos")]
+        if let Some(quit) = self.quit.take() {
+            quit();
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1436,7 +1607,7 @@ impl eframe::App for AnalyzerApp {
 
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             // Changed in Windows' settings meanwhile, perhaps.
-            widgets::set_reduced_motion(&ctx, reduced_motion());
+            widgets::set_reduced_motion(&ctx, reduced_motion(self.platform));
         }
 
         let time = ctx.input(|i| i.time);
@@ -1782,11 +1953,14 @@ impl AnalyzerApp {
                 widgets::automation_id(&item, label);
                 item.clicked()
             };
-            if item(tr("Fix a problem")) {
-                self.fix_a_problem(None);
-            }
-            if item(tr("Check connection")) {
-                self.check_connection(snap);
+            // Both are about Windows Firewall, Apple Devices and the driver.
+            if self.platform == Platform::Windows {
+                if item(tr("Fix a problem")) {
+                    self.fix_a_problem(None);
+                }
+                if item(tr("Check connection")) {
+                    self.check_connection(snap);
+                }
             }
             if item(tr("Send feedback")) {
                 self.open_feedback();
@@ -2019,10 +2193,28 @@ pub(crate) fn open_windows_page(page: &str) {
     let _ = page;
 }
 
-/// "Animation effects" is off in Windows' settings.
-fn reduced_motion() -> bool {
+/// Opens a page of macOS' System Settings, by its address.
+fn open_system_settings(pane: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        info!(pane, "Opening System Settings");
+        if let Err(error) = std::process::Command::new("/usr/bin/open")
+            .arg(format!("x-apple.systempreferences:{pane}"))
+            .spawn()
+        {
+            warn!(%error, "Could not open System Settings");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pane;
+}
+
+/// "Animation effects" is off in Windows' settings, or "Reduce motion" on in
+/// macOS'. A PC's window in a test on a Mac leaves that Mac's setting out.
+fn reduced_motion(platform: Platform) -> bool {
     #[cfg(windows)]
     {
+        let _ = platform;
         use windows::Win32::Foundation::BOOL;
         use windows::Win32::UI::WindowsAndMessaging::{
             SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -2038,8 +2230,27 @@ fn reduced_motion() -> bool {
         };
         read.is_ok() && !animates.as_bool()
     }
+    #[cfg(target_os = "macos")]
+    if platform == Platform::Mac && mac_reduces_motion() {
+        return true;
+    }
     #[cfg(not(windows))]
     std::env::var_os("ETERNAL_REDUCED_MOTION").is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn mac_reduces_motion() -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    let Some(class) = AnyClass::get(c"NSWorkspace") else {
+        return false;
+    };
+    // SAFETY: both have been there with these types since macOS 10.12, and
+    // the window asks on the main thread.
+    unsafe {
+        let workspace: Retained<AnyObject> = objc2::msg_send![class, sharedWorkspace];
+        objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
+    }
 }
 
 fn value_or_unknown(value: &str) -> &str {
@@ -2124,15 +2335,62 @@ fn remove_icons() {
     update_toast::imp::disable_tray();
 }
 
+/// Set from a termination signal handler (async-signal-safe: a store). The
+/// window then closes as if its close button was clicked, so the host's
+/// usual teardown runs.
+#[cfg(unix)]
+pub static CLOSE_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// How long a window may take to close before the app quits without it.
+#[cfg(unix)]
+const CLOSES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Closes the window once [`CLOSE_REQUESTED`] is set, and runs `quit` when
+/// its thread doesn't get to it.
+#[cfg(unix)]
+fn close_when_requested(ctx: egui::Context, quit: Quit) {
+    std::thread::spawn(move || {
+        while !CLOSE_REQUESTED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        info!("Termination signal received — closing the window");
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+        std::thread::sleep(CLOSES_WITHIN);
+        warn!("The window did not close; quitting without it");
+        quitting_from_outside();
+        quit();
+    });
+}
+
+/// Takes the windows off the screen, so none stands there while the app
+/// still quits. On the main thread.
+#[cfg(target_os = "macos")]
+fn hide_windows() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: plain AppKit calls, made on the main thread as it quits.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let none: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![windows, makeObjectsPerformSelector: objc2::sel!(orderOut:), withObject: none];
+    }
+}
+
+/// The app's quit path. It ends the process.
+pub type Quit = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Launch the GUI window. Blocks the calling thread.
 /// Runs the window until it closes; `sign_in` when Windows started this
-/// launch at sign-in, with its show requests. `quit_while_stuck` is the app's quit
-/// path, for a Cancel in the graphics driver notice while the window's
-/// thread is stuck before its first frame; it ends the process.
+/// launch at sign-in, with its show requests. `quit` is for whatever ends the
+/// app without this returning: a Cancel in the graphics driver notice while
+/// the window's thread is stuck before its first frame, a termination signal
+/// the window doesn't follow, and on a Mac every quit.
 pub fn run_gui(
     control: GuiControl,
     sign_in: Option<ShowRequests>,
-    quit_while_stuck: Box<dyn FnOnce() + Send>,
+    quit: Quit,
 ) -> eframe::Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
@@ -2182,23 +2440,28 @@ pub fn run_gui(
             move || {
                 remove_icons();
                 renderer::abandon();
-                quit_while_stuck();
+                quit();
             },
         );
         renderer::when_drawing(watch.finisher());
         watch
     };
     #[cfg(not(windows))]
-    {
-        renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
-        drop(quit_while_stuck);
-    }
+    renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
 
     let result = eframe::run_native(
         "EternalMonitor",
         options,
         Box::new(move |cc| {
+            #[cfg(unix)]
+            close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let app = AnalyzerApp::new(cc, control);
+            #[cfg(target_os = "macos")]
+            let app = app.quitting_with(move || {
+                hide_windows();
+                renderer::window_closed();
+                quit();
+            });
             Ok(Box::new(match sign_in {
                 Some(show_requests) => app.started_at_sign_in(show_requests),
                 None => app,

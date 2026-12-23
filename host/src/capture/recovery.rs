@@ -33,6 +33,10 @@ pub enum CaptureBlock {
     TooManyCaptureApps,
     /// The Windows session is disconnected or remote.
     SessionDisconnected,
+    /// macOS: Screen Recording is off for EternalMonitor. It stays off
+    /// until the user turns it on in System Settings.
+    #[cfg(target_os = "macos")]
+    ScreenRecordingDenied,
     /// A graphics driver call did not return in time (see `crate::stall`).
     /// Capture waits for it and resumes by itself when it does.
     DriverNotResponding,
@@ -50,6 +54,9 @@ impl CaptureBlock {
             Self::TooManyCaptureApps => FailedReason::TooManyCaptureApps,
             Self::SessionDisconnected => FailedReason::SessionDisconnected,
             Self::DriverNotResponding => FailedReason::DriverNotResponding,
+            // No reason of its own on the wire: the Mac's window explains it.
+            #[cfg(target_os = "macos")]
+            Self::ScreenRecordingDenied => FailedReason::Capture,
         }
     }
 
@@ -463,7 +470,8 @@ pub(crate) fn run_until_unblocked_on(
             warn!(
                 ?block,
                 detail = %unavailable.detail,
-                "Windows is not letting EternalMonitor capture the screen — retrying until it does"
+                "{} is not letting EternalMonitor capture the screen — retrying until it does",
+                if cfg!(target_os = "macos") { "macOS" } else { "Windows" }
             );
         }
         if !wait(delay) {
@@ -519,6 +527,10 @@ pub fn heartbeat_notice(
     match block {
         Some(CaptureBlock::SecureDesktop) => NOTICE_PC_LOCKED,
         Some(CaptureBlock::NoDisplay) => NOTICE_NO_DISPLAY,
+        #[cfg(target_os = "macos")]
+        Some(CaptureBlock::ScreenRecordingDenied) => {
+            eternal_wire::v2::control::NOTICE_SCREEN_RECORDING_OFF
+        }
         Some(CaptureBlock::UnsupportedOnThisGpu)
             if now.saturating_duration_since(*gpu_since.get_or_insert(now)) >= GPU_NOTICE_AFTER =>
         {
@@ -547,6 +559,10 @@ pub(crate) fn note_capture_blocked(
         let before = current.replace(block);
         if before != Some(block) {
             *gpu_refused_since = (block == CaptureBlock::UnsupportedOnThisGpu).then(Instant::now);
+            #[cfg(target_os = "macos")]
+            {
+                *publisher.shared.capture_blocked_since.lock() = Some(Instant::now());
+            }
         }
         before
     })
@@ -560,6 +576,10 @@ pub(crate) fn note_capture_resumed(publisher: Publisher) {
         let mut gpu_refused_since = shared.gpu_refused_since.lock();
         publisher.publish(|_| {
             *gpu_refused_since = None;
+            #[cfg(target_os = "macos")]
+            {
+                *shared.capture_blocked_since.lock() = None;
+            }
             current.take()
         })
     };

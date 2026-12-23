@@ -19,6 +19,18 @@
 //! Every move runs on the thread that turns the second screen on and off
 //! (`capture::second_screen`), so it never crosses the display guard's own
 //! changes.
+//!
+//! On a Mac the same rules hold for macOS' arrangement, which is in points
+//! instead of pixels. macOS can't say beforehand whether it would take an
+//! arrangement, and it may push screens together that don't touch, so there
+//! the read afterwards decides alone. The thread that makes the display
+//! (`virtual_display::owner`) moves it.
+//!
+//! What stays afterwards on a Mac: the side, in this app's own
+//! [`SIDE_RECORD`]. The arrangement itself is only set for the login session,
+//! so nothing of it is written to macOS' settings. macOS keeps one for each
+//! set of screens, so the one with only the Mac's own screens is never
+//! touched and is back as soon as the second screen is gone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,10 +71,11 @@ pub enum Side {
     Below,
 }
 
-/// One screen of the desktop, in Windows' desktop pixels.
+/// One screen of the desktop, in Windows' desktop pixels or macOS' points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screen {
-    /// Windows' numbers for the monitor: its adapter and target.
+    /// Windows' numbers for the monitor: its adapter and target. On a Mac
+    /// 0 and its display ID.
     pub id: (u64, u32),
     /// The second screen on the iPad, else one of the PC's own.
     pub ipad: bool,
@@ -81,7 +94,7 @@ impl Screen {
         self.top + self.height
     }
 
-    /// Windows puts the primary display's corner at the origin.
+    /// Windows and macOS put the primary display's corner at the origin.
     fn primary(&self) -> bool {
         (self.left, self.top) == (0, 0)
     }
@@ -335,7 +348,7 @@ fn resized(screens: &[Screen], (width, height): (i32, i32)) -> Option<Vec<Screen
     (together && !covered).then_some(after)
 }
 
-/// What a move needs from Windows.
+/// What a move needs from Windows or macOS.
 pub trait Displays {
     /// An arrangement as Windows gave it, with what it needs to apply it.
     type Layout;
@@ -645,17 +658,26 @@ impl Desk {
         self.0.lock().failed = (!done).then(|| (Failed::Size, Instant::now()));
     }
 
+    /// As after a move the system refused, for a test of the window.
+    pub fn fail_for_test(&self) {
+        self.0.lock().failed = Some((Failed::Move, Instant::now()));
+    }
+
     /// An iPad connected: what happened before it no longer matters.
     pub(crate) fn connected(&self) {
         self.0.lock().failed = None;
     }
 
+    /// The side the user moved `ipad` to, if they ever did.
+    pub(crate) fn chosen(&self, ipad: u64) -> Option<Side> {
+        self.0.lock().sides.chosen.get(&ipad).copied()
+    }
+
     /// The side to give `ipad` when its screen comes up: only one the user
     /// moved it to.
     pub(crate) fn remembered(&self, ipad: u64) -> Option<Side> {
-        let mut state = self.0.lock();
-        state.placed = Some(ipad);
-        state.sides.chosen.get(&ipad).copied()
+        self.0.lock().placed = Some(ipad);
+        self.chosen(ipad)
     }
 
     /// Whether the screen stands where `ipad`'s was put. Another iPad's may
@@ -737,12 +759,26 @@ impl Desk {
     }
 }
 
-/// Read the screens again, on a thread of their own: Windows can hold the
-/// answer up while a display comes or goes.
+/// Read the screens again, on a thread of their own: the answer can be held
+/// up while a display comes or goes.
 pub fn refresh(shared: &crate::control::SharedControl) {
-    #[cfg(windows)]
+    // A window under test shows the screens it was given, not this Mac's:
+    // only the app itself opens the desk.
+    #[cfg(target_os = "macos")]
+    if shared.desk.0.lock().sides.path.is_none() {
+        return;
+    }
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        use std::sync::atomic::AtomicBool;
+        #[cfg(target_os = "macos")]
+        use crate::capture::device_on_second_screen as ipad_on_it;
+        #[cfg(windows)]
+        use crate::capture::second_screen::ipad_on_it;
+        #[cfg(target_os = "macos")]
+        use mac_impl::Mac as Now;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[cfg(windows)]
+        use windows_impl::Windows as Now;
         static READING: AtomicBool = AtomicBool::new(false);
         if READING.swap(true, Ordering::SeqCst) {
             return;
@@ -752,8 +788,10 @@ pub fn refresh(shared: &crate::control::SharedControl) {
             .name("desk-read".into())
             .spawn(move || {
                 let moves = shared.desk.moves();
-                if let Some((screens, _)) = windows_impl::Windows.read() {
-                    let ipad = crate::capture::second_screen::ipad_on_it(&shared);
+                if let Some((screens, _)) = Now.read() {
+                    let ipad = ipad_on_it(&shared);
+                    #[cfg(target_os = "macos")]
+                    let ipad = settled(ipad, crate::capture::placing_second_screen());
                     shared.desk.seen(moves, screens, ipad);
                 }
                 READING.store(false, Ordering::SeqCst);
@@ -762,8 +800,202 @@ pub fn refresh(shared: &crate::control::SharedControl) {
             READING.store(false, Ordering::SeqCst);
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (shared, Desk::moves);
+}
+
+/// The device whose place on the desk is the user's choice: until its screen
+/// stands where they put it, macOS moves it.
+#[cfg(target_os = "macos")]
+fn settled(device: Option<u64>, placing: bool) -> Option<u64> {
+    device.filter(|_| !placing)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac_impl::Mac;
+
+#[cfg(target_os = "macos")]
+mod mac_impl {
+    use std::time::{Duration, Instant};
+
+    use objc2_core_graphics::{
+        CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
+        CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayConfigRef, CGDisplayModelNumber,
+        CGDisplayVendorNumber, CGError, CGGetActiveDisplayList,
+    };
+
+    use super::Screen;
+    use crate::input::mac::cg::live_bounds;
+    use crate::virtual_display::{PRODUCT_ID, VENDOR_ID};
+
+    /// More screens than a Mac has.
+    const MOST: usize = 32;
+    /// macOS may show a new arrangement a moment after it took it.
+    const SETTLES: Duration = Duration::from_secs(1);
+
+    pub(crate) struct Mac;
+
+    /// Where each display's corner is, by its ID.
+    type Corners = Vec<(u32, (i32, i32))>;
+
+    fn done(error: CGError) -> Result<(), i32> {
+        match error {
+            CGError::Success => Ok(()),
+            error => Err(error.0),
+        }
+    }
+
+    /// The screens with a desktop of their own: one that mirrors another
+    /// isn't listed.
+    fn screens() -> Option<Vec<Screen>> {
+        let (mut ids, mut count) = ([0; MOST], 0);
+        // SAFETY: `ids` has room for `MOST` displays, and both live through
+        // the call.
+        done(unsafe { CGGetActiveDisplayList(MOST as u32, ids.as_mut_ptr(), &mut count) }).ok()?;
+        ids.iter()
+            .take(count as usize)
+            .map(|&id| {
+                let bounds = live_bounds(id)?;
+                Some(Screen {
+                    id: (0, id),
+                    ipad: CGDisplayVendorNumber(id) == VENDOR_ID
+                        && CGDisplayModelNumber(id) == PRODUCT_ID,
+                    left: bounds.x.round() as i32,
+                    top: bounds.y.round() as i32,
+                    width: bounds.width.round() as i32,
+                    height: bounds.height.round() as i32,
+                })
+            })
+            .collect()
+    }
+
+    /// `CGConfigureDisplayOrigin`: the display, then how far right and how
+    /// far down.
+    type SetOrigin = unsafe extern "C-unwind" fn(CGDisplayConfigRef, u32, i32, i32) -> CGError;
+
+    /// Gives every screen its corner in `config`.
+    ///
+    /// # Safety
+    /// `config` must be one that `set` takes.
+    unsafe fn place(
+        config: CGDisplayConfigRef,
+        corners: &Corners,
+        set: SetOrigin,
+    ) -> Result<(), i32> {
+        corners
+            .iter()
+            .try_for_each(|&(id, (x, y))| done(unsafe { set(config, id, x, y) }))
+    }
+
+    /// How long a new arrangement stays: with `keep` until the user signs
+    /// out, and without it macOS goes back by itself when this process ends.
+    /// Never for good, which would write it to macOS' settings.
+    fn lasts(keep: bool) -> CGConfigureOption {
+        if keep {
+            CGConfigureOption::ForSession
+        } else {
+            CGConfigureOption::ForAppOnly
+        }
+    }
+
+    fn corners(screens: &[Screen]) -> Corners {
+        screens.iter().map(|s| (s.id.1, (s.left, s.top))).collect()
+    }
+
+    impl super::Displays for Mac {
+        type Layout = Corners;
+
+        fn read(&mut self) -> Option<(Vec<Screen>, Corners)> {
+            let screens = screens()?;
+            let layout = corners(&screens);
+            Some((screens, layout))
+        }
+
+        fn moved(&self, _: &Corners, screens: &[Screen]) -> Corners {
+            corners(screens)
+        }
+
+        /// macOS has no such question.
+        fn check(&mut self, _: &Corners) -> Result<(), i32> {
+            Ok(())
+        }
+
+        /// Every screen is named with its corner, so that none is pushed
+        /// along.
+        fn apply(&mut self, layout: &Corners, keep: bool) -> Result<(), i32> {
+            let mut config = std::ptr::null_mut();
+            // SAFETY: `config` is what the first call gives, used on this
+            // thread only, and not after the call that ends it.
+            unsafe {
+                done(CGBeginDisplayConfiguration(&mut config))?;
+                if let Err(code) = place(config, layout, CGConfigureDisplayOrigin) {
+                    CGCancelDisplayConfiguration(config);
+                    return Err(code);
+                }
+                done(CGCompleteDisplayConfiguration(config, lasts(keep)))?;
+            }
+            let until = Instant::now() + SETTLES;
+            while screens().is_none_or(|now| corners(&now) != *layout) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::cell::RefCell;
+
+        thread_local! {
+            static SET: RefCell<Corners> = const { RefCell::new(Vec::new()) };
+        }
+
+        /// Takes what `CGConfigureDisplayOrigin` takes, and moves nothing.
+        unsafe extern "C-unwind" fn note(
+            _: CGDisplayConfigRef,
+            id: u32,
+            right: i32,
+            down: i32,
+        ) -> CGError {
+            SET.with_borrow_mut(|set| set.push((id, (right, down))));
+            if id == 9 {
+                CGError::Failure
+            } else {
+                CGError::Success
+            }
+        }
+
+        #[test]
+        fn an_arrangement_is_never_saved_for_good() {
+            assert_eq!(lasts(true), CGConfigureOption::ForSession);
+            assert_eq!(lasts(false), CGConfigureOption::ForAppOnly);
+        }
+
+        #[test]
+        fn a_screen_goes_as_far_right_and_down_as_it_should() {
+            let screen = |id, left, top| Screen {
+                id: (0, id),
+                ipad: id == 2,
+                left,
+                top,
+                width: 1512,
+                height: 982,
+            };
+            let layout = corners(&[screen(1, 0, 0), screen(2, 1512, -300)]);
+            let screens = [screen(1, 0, 0), screen(2, -1335, 40)];
+            let moved = super::super::Displays::moved(&Mac, &layout, &screens);
+            // SAFETY: `note` takes any configuration.
+            let place = |corners| unsafe { place(std::ptr::null_mut(), corners, note) };
+            assert_eq!(place(&moved), Ok(()));
+            assert_eq!(SET.take(), [(1, (0, 0)), (2, (-1335, 40))]);
+            assert_eq!(
+                place(&vec![(9, (0, 0)), (1, (0, 0))]),
+                Err(CGError::Failure.0)
+            );
+            assert_eq!(SET.take(), [(9, (0, 0))], "the rest isn't tried");
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1493,6 +1725,25 @@ mod tests {
         assert_eq!(desk.side(7), Side::Below);
     }
 
+    /// While a new screen is still being put on its side, where macOS has it
+    /// meanwhile is not the user's choice.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_side_macos_chose_is_not_remembered() {
+        let main = screen(1, 0, 0, 1512, 982);
+        let left = vec![main, ipad(-2420, 0)];
+        let right = vec![main, ipad(1512, 0)];
+        for (placing, remembered) in [(true, Side::Left), (false, Side::Right)] {
+            let desk = Desk::default();
+            desk.ask(Side::Left);
+            desk.done(Some(7), Side::Left, &Ok(left.clone()));
+            for screens in [&left, &right] {
+                desk.seen(desk.moves(), screens.clone(), settled(Some(7), placing));
+            }
+            assert_eq!(desk.remembered(7), Some(remembered));
+        }
+    }
+
     /// Dragged between two monitors in Windows' own settings: the iPad isn't
     /// taken away from there when it connects again.
     #[test]
@@ -1631,6 +1882,16 @@ mod tests {
         println!("{screens:#?}");
         assert_eq!(screens.iter().filter(|s| s.primary()).count(), 1);
         assert_eq!(Windows.check(&layout), Ok(()));
+    }
+
+    /// Changes nothing: reads this Mac's screens.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "reads this Mac's screens; run explicitly"]
+    fn this_macs_screens_are_read() {
+        let (screens, _) = Mac.read().expect("the screens");
+        println!("{screens:#?}");
+        assert_eq!(screens.iter().filter(|s| s.primary()).count(), 1);
     }
 
     /// Moves the iPad's screen to each side and back, on this PC.

@@ -232,7 +232,7 @@ impl Panel {
     /// input from the first moment.
     unsafe fn rise(&self, size: Option<(i32, i32)>) {
         let gone = self.opened.elapsed().as_secs_f32() / RISE.as_secs_f32();
-        let done = gone >= 1.0 || crate::gui::reduced_motion();
+        let done = gone >= 1.0 || crate::gui::reduced_motion(crate::gui::Platform::Windows);
         let left = if done { 0.0 } else { (1.0 - gone).powi(3) };
         let (x, y) = self.place.get();
         let (width, height) = size.unwrap_or_default();

@@ -41,6 +41,10 @@ pub struct SharedControl {
     /// frame and forces an IDR, reopening AMF sessions because AMF ignores
     /// per-frame keyframe requests (see `encoder::ignores_forced_keyframes`).
     pub force_next_idr: Arc<AtomicBool>,
+    /// When the encoder made its last needed key picture (`clock`, ms). It
+    /// starts coarse, so capture sends a still desktop a few times after it.
+    #[cfg(target_os = "macos")]
+    pub key_picture_ms: Arc<AtomicU64>,
     /// Encoder name override from the Settings tab, applied on next pipeline restart.
     /// `None` means use auto-detected encoder from GpuInfo.
     pub encoder_override: Arc<Mutex<Option<String>>>,
@@ -75,6 +79,34 @@ pub struct SharedControl {
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
     /// it will not duplicate); the GUI explains it instead of a frozen picture.
     pub capture_block: Arc<Mutex<Option<crate::capture::recovery::CaptureBlock>>>,
+    /// macOS: what the second screen is doing, for the GUI and the logs.
+    #[cfg(target_os = "macos")]
+    pub mac_second_screen: Arc<Mutex<crate::virtual_display::SecondScreenStatus>>,
+    /// macOS: the user stopped sharing the screen in macOS' own menu, so
+    /// streaming is off until they start it again.
+    #[cfg(target_os = "macos")]
+    pub sharing_stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: the stream keeps failing, and the next try is up to a minute
+    /// away (`supervisor::Machine`).
+    #[cfg(target_os = "macos")]
+    pub waits_a_minute: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: since when `capture_block` is what it is.
+    #[cfg(target_os = "macos")]
+    pub capture_blocked_since: Arc<Mutex<Option<std::time::Instant>>>,
+    /// macOS: the user doesn't let the app onto the local network
+    /// (`crate::local_network`).
+    #[cfg(target_os = "macos")]
+    pub local_network_refused: Arc<std::sync::atomic::AtomicBool>,
+    /// macOS: stream and control this Mac, as the app does. Without it, as
+    /// in every test, there is only the test pattern and the input recorder.
+    #[cfg(target_os = "macos")]
+    pub(crate) this_mac: bool,
+    /// macOS: the display whose picture the client sees, for its input.
+    #[cfg(target_os = "macos")]
+    pub(crate) input_display: crate::input::mac::sink::InputDisplay,
+    /// macOS: why this Mac can't be controlled right now, if it can't.
+    #[cfg(target_os = "macos")]
+    pub input_blocked: Arc<Mutex<Option<crate::input::InputBlocked>>>,
     /// Since when the heartbeats have seen Windows refuse the screen from
     /// this graphics card, for their notice (`recovery::heartbeat_notice`).
     pub gpu_refused_since: Arc<Mutex<Option<std::time::Instant>>>,
@@ -166,6 +198,12 @@ pub struct SharedControl {
     /// What the encoder is actually emitting right now (wire `CODEC_*` value),
     /// written on every encoder open and reported in HELLO_ACK/heartbeats.
     pub active_codec: Arc<AtomicU8>,
+    /// The rate the encoder actually runs at, when it runs below
+    /// `effective_fps` (the direct VideoToolbox encoder thins frames when a
+    /// level or tier cannot carry the target). Written on every encoder open
+    /// and live rate change; 0 for an encoder that runs at `effective_fps`.
+    /// HELLO_ACK/heartbeats advertise it through [`Self::advertised_fps`].
+    pub active_fps: Arc<AtomicU32>,
     /// The client session. Lives here (not in the transport task) so a
     /// pipeline restart — crash recovery, virtual-display toggle, settings
     /// change — does NOT force the iPad through a fresh handshake: the new
@@ -258,6 +296,8 @@ impl SharedControl {
                 listen_port,
             ))))),
             force_next_idr: Arc::new(AtomicBool::new(false)),
+            #[cfg(target_os = "macos")]
+            key_picture_ms: Default::default(),
             encoder_override: Arc::new(Mutex::new(None)),
             wake_adapter: Arc::new(Mutex::new(None)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
@@ -270,6 +310,22 @@ impl SharedControl {
             vdd_problem: Arc::new(Mutex::new(None)),
             camera: Arc::default(),
             capture_block: Arc::new(Mutex::new(None)),
+            #[cfg(target_os = "macos")]
+            mac_second_screen: Arc::new(Mutex::new(Default::default())),
+            #[cfg(target_os = "macos")]
+            sharing_stopped: Default::default(),
+            #[cfg(target_os = "macos")]
+            waits_a_minute: Default::default(),
+            #[cfg(target_os = "macos")]
+            capture_blocked_since: Default::default(),
+            #[cfg(target_os = "macos")]
+            local_network_refused: Default::default(),
+            #[cfg(target_os = "macos")]
+            this_mac: false,
+            #[cfg(target_os = "macos")]
+            input_display: Default::default(),
+            #[cfg(target_os = "macos")]
+            input_blocked: Arc::new(Mutex::new(None)),
             gpu_refused_since: Arc::new(Mutex::new(None)),
             stream_socket: Arc::new(Mutex::new(None)),
             gpu_diagnosis: Arc::new(Mutex::new(None)),
@@ -299,9 +355,10 @@ impl SharedControl {
             browsers: Default::default(),
             capture_geometry: Arc::new(Mutex::new(None)),
             input: Arc::default(),
-            hevc_enabled: Arc::new(AtomicBool::new(false)),
+            hevc_enabled: Arc::new(AtomicBool::new(crate::settings::default_hevc_enabled())),
             audio_enabled: Arc::new(AtomicBool::new(true)),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
+            active_fps: Arc::new(AtomicU32::new(0)),
             session: Arc::new(Mutex::new(crate::transport::session::Session::new({
                 use std::hash::{BuildHasher, Hasher};
                 std::collections::hash_map::RandomState::new()
@@ -309,6 +366,20 @@ impl SharedControl {
                     .finish() as u32
             }))),
         }
+    }
+
+    /// The app on a Mac: its screens instead of the test pattern, and its
+    /// pointer and keyboard instead of the recorder. Asks for nothing: both
+    /// wait for the permissions the window asks for. Called once at start,
+    /// before anything streams.
+    #[cfg(target_os = "macos")]
+    pub fn use_this_mac(&mut self) {
+        self.this_mac = true;
+        self.input = Arc::new(crate::input::InputThread::controlling_this_mac(
+            self.input_display.clone(),
+        ));
+        crate::input::mac::watch::start(self, crate::input::mac::cg::blocked);
+        crate::power::watch_this_mac(self.clone());
     }
 
     pub fn stop(&self) {
@@ -326,6 +397,18 @@ impl SharedControl {
     pub fn host_fps(&self) -> u32 {
         let fps = self.target_fps.load(Ordering::SeqCst);
         self.picture.lock().fps(fps)
+    }
+
+    /// The host's frame rate as HELLO_ACK and heartbeats carry it (before the
+    /// client's own preference caps it): the encoder's planned rate when it
+    /// runs slower than the host's target, which the iPad uses for gap
+    /// detection and repair deadlines.
+    pub fn advertised_fps(&self) -> u32 {
+        let target = self.host_fps();
+        match self.active_fps.load(Ordering::SeqCst) {
+            0 => target,
+            active => active.min(target),
+        }
     }
 
     /// Back to the screen the PC shared before it was a tablet, from the next
@@ -595,6 +678,18 @@ mod tests {
             shared.note_pointer_report(current);
             assert_eq!(shared.client_draws_pointer(), draws, "caps {caps:#x}");
         }
+    }
+
+    #[test]
+    fn the_encoder_planned_rate_is_advertised_when_lower() {
+        let shared = SharedControl::new(9876, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        assert_eq!(shared.advertised_fps(), 120, "an FFmpeg encoder");
+        shared.active_fps.store(60, Ordering::SeqCst);
+        assert_eq!(shared.advertised_fps(), 60);
+        // A target lowered since the encoder last planned wins at once.
+        shared.target_fps.store(30, Ordering::SeqCst);
+        assert_eq!(shared.advertised_fps(), 30);
     }
 
     #[test]

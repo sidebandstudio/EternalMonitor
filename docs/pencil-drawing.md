@@ -36,6 +36,14 @@ or USB transport. The host skips capture, audio and encoding. It sends no
 independent pointer stream. The iPad enters the tablet surface without
 waiting for a first frame and keeps its media receiver closed.
 
+## On a Mac
+
+On a Mac the Pencil is a tablet pen: pointer events that carry pressure and
+tilt, with the pen entering and leaving range around them. Apps that read
+tablet pressure use it; the rest see a mouse. The rules below about Windows'
+pen device don't apply, and there is no graphics tablet mode. Control needs
+Accessibility, as [keyboard and pointer](keyboard-input.md#on-a-mac) does.
+
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.

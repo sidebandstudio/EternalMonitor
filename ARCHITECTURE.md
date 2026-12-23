@@ -223,6 +223,10 @@ FFmpeg resamples to 48 kHz stereo and encodes 20 ms Opus packets at 128 kbps. Au
 is sent only when the host setting and client WANTS_AUDIO capability both allow
 it. UDP audio is unpaced; USB uses the existing frame wrapper.
 
+On a Mac, ScreenCaptureKit gives everything the Mac plays except EternalMonitor's
+own sound, with the Screen Recording permission the picture needs anyway. The sound
+stays on the Mac until the user chooses the device.
+
 The iPad builds libopus from the pinned Swift package and uses one decoder path
 on simulator and device. A bounded jitter buffer starts at 60 ms, grows to 120 ms
 after repeated underruns and shrinks after sustained clean playback. Missing

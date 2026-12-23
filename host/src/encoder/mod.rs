@@ -22,6 +22,8 @@ use crate::supervisor::Publisher;
 pub mod input;
 use input::{select_input, EncoderInput};
 #[cfg(target_os = "macos")]
+pub mod videotoolbox;
+#[cfg(target_os = "macos")]
 mod vimage;
 
 const CHANNEL_CAPACITY: usize = 4;
@@ -61,6 +63,14 @@ pub fn run_encode_stage(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "macos")]
     crate::capture::timing::set_stream_qos();
+    #[cfg(target_os = "macos")]
+    if videotoolbox::is_selected(
+        shared.encoder_override.lock().clone().as_deref(),
+        &gpu.encoder_name,
+    ) {
+        return videotoolbox::run_encode_loop(frames, tx, shared, &gpu, generation)
+            .inspect_err(|e| error!(error = %e, "Encode loop exited with error"));
+    }
     let resets = LAUNCH_FAILURES.lock().resets;
     let opens_for = shared.clone();
     let result = run_encode_loop(
@@ -152,6 +162,9 @@ fn run_encode_loop(
         &mut dyn FnMut(),
     ) -> OpenSessionResult,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // FFmpeg's encoders run at the target rate, so none is published.
+    #[cfg(target_os = "macos")]
+    shared.active_fps.store(0, Ordering::SeqCst);
     // Apply GUI encoder override at pipeline start. The override is consulted only here;
     // mid-stream changes don't take effect until the user requests a Restart.
     let (mut encoder_name, codec_display_name, overridden) =
@@ -324,6 +337,24 @@ fn run_encode_loop(
                 return Err("injected encoder fault (ETERNAL_FAULT_ENCODER_AFTER)".into());
             }
         }
+
+        // ScreenCaptureKit frames carry only their pixel buffer, which the
+        // direct VideoToolbox encoder takes as is. This path takes BGRA.
+        #[cfg(target_os = "macos")]
+        let raw_frame = match raw_frame.surface.as_ref() {
+            Some(surface) if raw_frame.data.is_empty() => match surface.to_bgra() {
+                Ok(bgra) => crate::capture::RawFrame {
+                    data: std::sync::Arc::new(bgra),
+                    surface: None,
+                    ..raw_frame
+                },
+                Err(error) => {
+                    warn!(frame = raw_frame.frame_number, %error, "Skipping a capture frame the encoder cannot read");
+                    continue;
+                }
+            },
+            _ => raw_frame,
+        };
 
         if raw_frame.data.is_empty() {
             warn!(
@@ -1849,6 +1880,15 @@ fn open_remaining_encoders<T>(
     vendors_present: impl FnOnce() -> Option<Vec<GpuVendor>>,
     mut open: impl FnMut(&str) -> Result<T, Box<dyn std::error::Error + Send + Sync>>,
 ) -> Result<(&'static str, T), Box<dyn std::error::Error + Send + Sync>> {
+    // The Mac build links an LGPL FFmpeg without libx264, and a silent
+    // software encode at Duo size would be unusable anyway.
+    #[cfg(target_os = "macos")]
+    if failed.ends_with("_videotoolbox") {
+        return Err(format!(
+            "{why}: {failed} failed to open and the macOS host has no software encoder fallback"
+        )
+        .into());
+    }
     // Open errors already start with the encoder's name.
     let mut reasons = vec![why.to_string()];
     let note = |reasons: &mut Vec<String>, name: &str, reason: String| {
@@ -4098,14 +4138,24 @@ mod tests {
             fallback("h264_qsv", Some(vec![Intel, Amd]), "h264_amf"),
             (vec!["h264_amf".to_string()], "h264_amf")
         );
-        // A non-Windows backend never asks.
-        let (selected, ()) = open_remaining_encoders(
+        // VideoToolbox never asks, and falls back to software only off macOS.
+        let mut attempts = Vec::new();
+        let result = open_remaining_encoders(
             ("h264_videotoolbox", "test"),
             || panic!("asked"),
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(selected, "libx264");
+            |name| {
+                attempts.push(name.to_string());
+                Ok(())
+            },
+        );
+        if cfg!(target_os = "macos") {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("no software encoder fallback"), "{error}");
+            assert!(attempts.is_empty());
+        } else {
+            assert_eq!(result.unwrap().0, "libx264");
+            assert_eq!(attempts, ["libx264"]);
+        }
     }
 
     #[test]
@@ -6272,6 +6322,8 @@ mod tests {
             width: 64,
             height: 64,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         });
         producer.close();
         let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
@@ -6711,6 +6763,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn non_windows_backends_keep_their_software_fallback() {
         let mut attempts = Vec::new();
@@ -7371,6 +7424,8 @@ mod tests {
                     width: 64,
                     height: 64,
                     cached: false,
+                    #[cfg(target_os = "macos")]
+                    surface: None,
                 });
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -7724,6 +7779,8 @@ mod tests {
             width: 2,
             height: 2,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         }
     }
 
@@ -8137,6 +8194,8 @@ mod tests {
                 width: 1280,
                 height: 720,
                 cached: false,
+                #[cfg(target_os = "macos")]
+                surface: None,
             });
             self.number += 1;
             std::thread::sleep(std::time::Duration::from_millis(33));

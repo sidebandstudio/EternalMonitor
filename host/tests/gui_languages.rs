@@ -12,12 +12,16 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::control::{GuiControl, SharedControl};
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, FEATURE_CHECKS_UPDATES};
+
+#[path = "support/window.rs"]
+mod window;
+use window::{name_of, nothing_is_covered};
 
 const LANGUAGES: [&str; 8] = ["en", "ar", "zh-Hans", "hi", "ja", "ko", "ru", "de"];
 const SMALLEST: egui::Vec2 = egui::vec2(760.0, 560.0);
@@ -29,6 +33,8 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
     // This integration test never touches the user's real settings.
     std::env::set_var("APPDATA", &dir);
+    // No name of its own: the pictures say "This PC".
+    std::env::set_var("COMPUTERNAME", "");
     // Windows built on default settings check for updates; nothing answers.
     std::env::set_var("ETERNAL_UPDATE_BASE", "http://127.0.0.1:9");
     let shared = SharedControl::new(9876, 15_000_000);
@@ -46,6 +52,8 @@ fn save_language(language: Option<&str>) {
     SettingsFile {
         check_for_updates: false,
         language: language.map(str::to_string),
+        // As on a PC: a Mac starts with HEVC.
+        hevc_enabled: false,
         ..Default::default()
     }
     .save()
@@ -63,7 +71,7 @@ fn harness(shared: &SharedControl, size: egui::Vec2) -> Harness<'static, Analyze
         .with_pixels_per_point(1.0)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     harness
 }
@@ -77,15 +85,6 @@ fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedControl, name
         harness.mask(node.rect());
     }
     harness.snapshot(name);
-}
-
-/// A widget's name as UI Automation reads it: a label's text is its value.
-fn name_of(node: &AccessKitNode<'_>) -> Option<String> {
-    if node.role() == Role::Label {
-        node.value()
-    } else {
-        node.label()
-    }
 }
 
 /// The widget `name` names in English, as `scripts/win/Inspect-Host.ps1`
@@ -150,7 +149,7 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         save_language(Some(code));
         let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
         open_settings(&mut settings, true);
-        nothing_is_covered(&settings, &format!("{code}, Settings"));
+        nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
         // language menu has its row's title as its id.
         for label in ["Everyday", "Frame rate", "Address", "Quality limit"] {
@@ -267,7 +266,7 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         let mut state = |name: &str, h: &mut Harness<'_, AnalyzerApp>, landmark: &str| {
             h.run_steps(6);
             assert!(h.query(id(landmark)).is_some(), "{code}, {name}");
-            nothing_is_covered(h, &format!("{code}, {name}"));
+            nothing_is_covered(h, SMALLEST.x, &format!("{code}, {name}"));
             if LANGUAGES.contains(&code) {
                 snapshot(h, shared, &format!("lang-{code}-home-{name}"));
                 results.extend_harness(h);
@@ -299,7 +298,7 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         PIPELINE_STATS.lock().usb_service_reachable = true;
         h.run_steps(6);
         assert!(h.query(id("Connect again")).is_some(), "{code}");
-        nothing_is_covered(&h, &format!("{code}, disconnected"));
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, disconnected"));
         shared.cables.connect(None);
         {
             let mut stats = PIPELINE_STATS.lock();
@@ -322,40 +321,6 @@ fn ask_without_the_code(shared: &SharedControl, nonce: u8) {
         .lock()
         .handle_control(peer, 0, hello, &Pc(shared), now);
     assert_eq!(actions.new_target, None);
-}
-
-/// No text or control reaches past the window's sides or over another.
-fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, place: &str) {
-    let shown: Vec<_> = h
-        .root()
-        .children_recursive()
-        .filter(|node| {
-            matches!(
-                node.accesskit_node().role(),
-                Role::Label | Role::Button | Role::Link | Role::RadioButton
-            )
-        })
-        // Advanced's whole row is its button.
-        .filter(|node| {
-            let node = node.accesskit_node();
-            node.role() == Role::Label || node.author_id() != Some("Advanced")
-        })
-        .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
-        .filter(|(_, rect)| rect.is_positive())
-        .collect();
-    assert!(shown.len() > 5, "{place}: {shown:?}");
-    for (n, (name, rect)) in shown.iter().enumerate() {
-        assert!(
-            rect.left() >= 0.0 && rect.right() <= SMALLEST.x,
-            "{place}: {name:?} at {rect:?} is cut off"
-        );
-        for (other, under) in &shown[n + 1..] {
-            assert!(
-                !rect.intersects(*under) || rect.contains_rect(*under),
-                "{place}: {name:?} at {rect:?} and {other:?} at {under:?}"
-            );
-        }
-    }
 }
 
 /// A menu in a Settings row: named by the row's title as a screen reader

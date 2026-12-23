@@ -1,6 +1,7 @@
 //! What the home page says while another program holds the stream's port.
 
 use crate::fix::{say, Text};
+use crate::i18n::tr;
 use crate::startup::port::{Held, HeldBy};
 
 /// What the notice says, naming the program when Windows does. None while
@@ -38,6 +39,17 @@ pub(super) fn port_notice(held: &Held) -> Option<(Text, Text)> {
 /// [`port_notice`] in the window's language.
 pub(super) fn port_notice_text(held: &Held) -> Option<(String, String)> {
     port_notice(held).map(|(title, body)| (title.shown(), body.shown()))
+}
+
+/// The Mac window's: macOS doesn't say which program has the port.
+pub(super) fn mac_port_notice_text(held: &Held) -> Option<(String, String)> {
+    match &held.by {
+        HeldBy::ThisCopy | HeldBy::Refused => None,
+        _ => Some((
+            tr("Another program is in the way").into(),
+            tr("It uses the connection your device needs, and may be another copy of EternalMonitor. Quit it or restart the Mac, and this starts by itself.").into(),
+        )),
+    }
 }
 
 #[cfg(test)]

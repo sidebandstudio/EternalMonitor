@@ -123,7 +123,7 @@ impl super::AnalyzerApp {
             Now::Code
         } else if let Some(way) = self
             .in_the_way(&stats, client)
-            .filter(|way| !way.cable_only)
+            .filter(|way| !way.still_connects)
         {
             Now::InTheWay(way.status)
         } else if self.disconnected(&stats) {
