@@ -22,11 +22,18 @@ struct DeckScreen: View {
 
     private var pages: [Deck.Page] { model.deck.pages ?? [] }
 
+    /// The top 32 points of an iPad are iPadOS' own, even where it reports no
+    /// safe area: it takes the taps there. The header's buttons begin 4 lower.
+    private static func roomAbove(_ safeArea: CGFloat) -> CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? max(0, 28 - safeArea) : 0
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let two = pages.count > 1 && geometry.size.width > 700 && geometry.size.width > geometry.size.height * 0.95
             VStack(spacing: 0) {
                 header.frame(maxWidth: two ? .infinity : Self.widest)
+                    .padding(.top, Self.roomAbove(geometry.safeAreaInsets.top))
                 if let trouble { note(trouble) }
                 DeckEditing(model: model, isOn: editing) { editor in
                     GeometryReader { room in

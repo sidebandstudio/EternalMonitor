@@ -24,6 +24,8 @@ final class DeckScreenTests: UITestCase {
         // Notes: a tap presses it, until changing is on.
         XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons["deck.1"].value as? String, "60%")
+        // iPadOS takes the taps above.
+        XCTAssertGreaterThanOrEqual(app.buttons["deck.change"].frame.minY, 32)
         app.buttons["deck.change"].tap()
         let notes = app.buttons["deck.edit.5"]
         XCTAssertTrue(notes.waitForExistence(timeout: 5))
