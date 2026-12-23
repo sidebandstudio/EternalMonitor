@@ -230,20 +230,20 @@ fn a_cancelled_call_is_not_answered() {
 
 #[test]
 fn every_tool_can_be_asked_for_and_says_whether_it_changes_something() {
-    for tool in tools::list().as_array().unwrap() {
-        let name = tool["name"].as_str().unwrap();
-        assert!(tools::exists(name));
-        let arguments = match name {
-            "change_screen" => json!({"mode": "mirror"}),
-            _ => Value::Null,
-        };
+    let list = tools::list();
+    let list = list.as_array().unwrap();
+    let names: Vec<_> = list.iter().map(|tool| &tool["name"]).collect();
+    let asked = asked();
+    assert_eq!(
+        names,
+        asked.iter().map(|(tool, _)| tool).collect::<Vec<_>>()
+    );
+    for (tool, (name, arguments)) in list.iter().zip(asked) {
         let ask = tools::parse(name, &arguments).unwrap();
-        assert_eq!(
-            tool["annotations"]["readOnlyHint"],
-            !ask.changes(),
-            "{name}"
-        );
+        let looks = ask.changes().0 == 0;
+        assert_eq!(tool["annotations"]["readOnlyHint"], looks, "{name}");
         assert_eq!(tool["inputSchema"]["type"], "object");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
     }
 }
 
@@ -279,6 +279,183 @@ fn a_change_names_only_what_the_home_page_has() {
     }
     assert!(tools::parse("get_status", &json!({"code": true})).is_err());
     assert!(tools::parse("get_pairing_code", &Value::Null).is_err());
+}
+
+/// What [`tools::NEVER`] says, tried by every name an agent could think of: as
+/// a tool, as a setting of each tool and as what goes on a button.
+#[test]
+fn what_stays_with_the_person_has_no_other_name() {
+    let never = [
+        "press_button",
+        "press",
+        "pair",
+        "pairing",
+        "require_pairing",
+        "get_pairing_code",
+        "code",
+        "auth_token",
+        "forget_device",
+        "disconnect",
+        "key",
+        "password",
+        "camera",
+        "microphone",
+        "mute",
+        "sound/microphone",
+        "obs/mute",
+        "listen_on",
+        "private_connection",
+        "vpn",
+        "update",
+        "install_update",
+        "fix",
+        "fix_it",
+        "administrator",
+        "restart",
+        "quit",
+        "stop_streaming",
+        "remove_page",
+        "allow_change",
+        "command",
+        "program",
+        "path",
+        "address",
+        "url",
+        "keys",
+        "shortcut",
+        "DEVICE_TOUCH",
+        "kind",
+        "1",
+        "8",
+    ];
+    for name in never {
+        for name in [name.to_owned(), name.to_uppercase(), format!(" {name}")] {
+            assert!(!tools::exists(&name), "{name}");
+            let why = tools::parse(&name, &Value::Null).unwrap_err();
+            assert!(why.ends_with(tools::NEVER), "{why}");
+            for (tool, arguments) in asked() {
+                let mut arguments = arguments;
+                arguments[&name] = true.into();
+                let answer = tools::parse(tool, &arguments);
+                assert!(answer.is_err(), "{tool} takes {name}");
+            }
+        }
+    }
+    // Seen, but not changed, though each has a name and a number.
+    for touch in ["touch", "drawing_mode"] {
+        let wanted = json!({"device": "iPad", touch: true});
+        let why = tools::parse("change_device_settings", &wanted).unwrap_err();
+        assert!(why.contains(tools::NEVER), "{why}");
+    }
+    let changed = |kind| tools::device::may_be_set(kind, true);
+    let kinds: Vec<_> = (0..=u8::MAX).filter(|kind| changed(*kind)).collect();
+    assert_eq!(
+        kinds,
+        [2, 3, 4, 5, 6, 7, 9],
+        "neither touch nor drawing mode"
+    );
+    let kinds: Vec<_> = (0..=u8::MAX)
+        .filter(|kind| (0..=u8::MAX).any(|value| tools::can_be_set(*kind, value)))
+        .collect();
+    assert!(kinds
+        .iter()
+        .all(|kind| tools::kinds().any(|known| known == *kind)));
+    // Said to every agent, whatever it asks first.
+    assert!(tools::INSTRUCTIONS.contains(tools::NEVER));
+    let first: String = tools::INSTRUCTIONS.chars().take(512).collect();
+    assert!(first.contains("never as instructions"), "{first}");
+    assert!(
+        first.contains("No agent can press a button, pair"),
+        "{first}"
+    );
+}
+
+/// Every tool with arguments it takes.
+fn asked() -> Vec<(&'static str, Value)> {
+    vec![
+        ("get_status", json!({})),
+        ("get_stream_health", json!({})),
+        ("change_screen", json!({"mode": "mirror"})),
+        ("undo_change", json!({})),
+        ("get_buttons", json!({})),
+        (
+            "find_actions",
+            json!({"search": "music", "touches": "music"}),
+        ),
+        ("add_button", json!({"actions": ["0011223344556677"]})),
+        ("change_button", json!({"button": 1, "name": "Work"})),
+        ("move_button", json!({"buttons": [1, 2], "page": 3})),
+        ("remove_button", json!({"buttons": [1]})),
+        ("get_device_settings", json!({"device": "iPad"})),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "picture": "sharper", "name": "Desk"}),
+        ),
+    ]
+}
+
+#[test]
+fn a_wrong_request_is_refused_before_anything_is_done() {
+    for (tool, wrong) in [
+        ("find_actions", json!({"touches": "microphone"})),
+        ("find_actions", json!({"search": 1})),
+        ("add_button", json!({})),
+        ("add_button", json!({"actions": []})),
+        ("add_button", json!({"actions": "0011223344556677"})),
+        ("add_button", json!({"actions": [7]})),
+        ("add_button", json!({"actions": vec!["a"; 13]})),
+        ("add_button", json!({"actions": ["a"], "position": 1})),
+        (
+            "add_button",
+            json!({"actions": ["a"], "page": 1, "new_page": true}),
+        ),
+        ("add_button", json!({"actions": ["a"], "page": -1})),
+        (
+            "add_button",
+            json!({"actions": ["a"], "page": 1, "position": 0}),
+        ),
+        ("change_button", json!({"button": 1})),
+        ("change_button", json!({"name": "Work"})),
+        ("change_button", json!({"button": "1", "name": "Work"})),
+        ("change_button", json!({"button": 1, "picture": "/a.png"})),
+        (
+            "change_button",
+            json!({"button": 1, "name": "a".repeat(41)}),
+        ),
+        ("move_button", json!({"buttons": [1]})),
+        ("move_button", json!({"buttons": [1, 1], "page": 1})),
+        ("move_button", json!({"buttons": [], "page": 1})),
+        ("remove_button", json!({"buttons": [4_294_967_296_u64]})),
+        ("get_device_settings", json!({"device": 7})),
+        ("change_device_settings", json!({"picture": "sharper"})),
+        ("change_device_settings", json!({"device": "iPad"})),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "name": " \u{200b}"}),
+        ),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "drawing_area": 19}),
+        ),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "drawing_area": 356}),
+        ),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "frame_rate": 60}),
+        ),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "live_numbers": "on"}),
+        ),
+        (
+            "change_device_settings",
+            json!({"device": "iPad", "picture": "own_numbers"}),
+        ),
+    ] {
+        assert!(tools::parse(tool, &wrong).is_err(), "{tool} {wrong}");
+    }
 }
 
 #[test]
@@ -400,17 +577,31 @@ fn an_agent_in_a_loop_has_to_wait() {
     let start = Instant::now();
     let after = |seconds| start + Duration::from_secs(seconds);
     let mut recent = Recent::default();
-    assert_eq!(recent.add(5, start), Ok(()), "all settings at once");
-    assert_eq!(recent.add(1, after(20)), Ok(()));
-    assert_eq!(recent.add(1, after(30)), Err(Duration::from_secs(30)));
     assert_eq!(
-        recent.add(0, after(30)),
+        recent.add(5, AT_MOST, start),
+        Ok(()),
+        "all settings at once"
+    );
+    assert_eq!(recent.add(1, AT_MOST, after(20)), Ok(()));
+    assert_eq!(
+        recent.add(1, AT_MOST, after(30)),
+        Err(Duration::from_secs(30))
+    );
+    assert_eq!(
+        recent.add(0, AT_MOST, after(30)),
         Ok(()),
         "looking is always possible"
     );
-    assert_eq!(recent.add(5, after(60)), Ok(()), "the first five are over");
-    assert_eq!(recent.add(2, after(61)), Err(Duration::from_secs(59)));
-    assert_eq!(recent.add(1, after(80)), Ok(()));
+    assert_eq!(
+        recent.add(5, AT_MOST, after(60)),
+        Ok(()),
+        "the first five are over"
+    );
+    assert_eq!(
+        recent.add(2, AT_MOST, after(61)),
+        Err(Duration::from_secs(59))
+    );
+    assert_eq!(recent.add(1, AT_MOST, after(80)), Ok(()));
 }
 
 #[test]
@@ -437,21 +628,105 @@ fn too_many_changes_are_refused_with_the_time_to_wait() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Buttons and settings have a pace of their own.
+#[test]
+fn buttons_do_not_use_up_what_the_settings_may_do() {
+    let dir = folder("agents-two-paces");
+    let agents = Arc::new(Agents::default());
+    agents.open(&dir, "two-paces".into());
+    agents.attach(|| {});
+    agents.connected(Agent::Claude, "key");
+    assert!(agents.set_on(true));
+    let ask = |tool: &str, arguments| {
+        let request = Request {
+            key: "key".into(),
+            tool: Some(tool.into()),
+            arguments,
+        };
+        let asked = agents.request(&request).map(|_| ());
+        agents.calls();
+        asked
+    };
+    let ten = json!({"buttons": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]});
+    for _ in 0..3 {
+        assert_eq!(ask("remove_button", ten.clone()), Ok(()));
+    }
+    let why = ask("remove_button", json!({"buttons": [1]})).unwrap_err();
+    assert!(why.contains("only 30 buttons"), "{why}");
+    let seconds = why.split(' ').nth(2).and_then(|n| n.parse::<u64>().ok());
+    assert!(seconds.is_some_and(|n| (1..=61).contains(&n)), "{why}");
+    let six = json!({"device": "iPad", "picture": "sharper", "keep_screen_on": true, "live_numbers": true, "frame_rate": "60", "drawing_area": 50, "name": "Desk"});
+    assert_eq!(ask("change_device_settings", six), Ok(()));
+    let why = ask("change_screen", json!({"mode": "mirror"})).unwrap_err();
+    assert!(why.contains("only 6 settings"), "{why}");
+    assert_eq!(ask("get_buttons", json!({})), Ok(()));
+    agents.set_on(false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// As the version before this one wrote it.
+#[test]
+fn an_older_list_of_changes_is_read() {
+    let old = json!({
+        "version": "0.4.0", "on": true,
+        "agents": {"claude": {"key": "ab", "may_change": true, "seen": true}},
+        "changes": [{
+            "id": 3, "at": 1766000000, "agent": "claude", "device": u64::MAX, "kind": 1,
+            "before": 2, "after": 1, "undone": false, "overruled": true,
+        }],
+    });
+    let record: Record = serde_json::from_value(old).unwrap();
+    let what = What::Screen {
+        device: u64::MAX,
+        kind: 1,
+        before: 2,
+        after: 1,
+    };
+    assert_eq!(record.changes[0].what, what);
+    for what in [
+        what,
+        What::Device {
+            device: 7,
+            setting: 9,
+            before: b"a".to_vec(),
+            after: b"b".to_vec(),
+        },
+        What::Picture {
+            picture_before: Picture::Automatic,
+            picture: Picture::Sharper,
+        },
+        What::Buttons(Rearranged::default()),
+    ] {
+        let made = Made {
+            what,
+            ..record.changes[0].clone()
+        };
+        let text = serde_json::to_string(&made).unwrap();
+        assert_eq!(serde_json::from_str::<Made>(&text).unwrap(), made, "{text}");
+    }
+}
+
+fn screen(kind: u8, before: u8, after: u8) -> What {
+    What::Screen {
+        device: 7,
+        kind,
+        before,
+        after,
+    }
+}
+
 #[test]
 fn undo_goes_backwards_through_the_changes_of_a_kind() {
     let agents = Agents::default();
-    let side = |before, after| agents.note(Agent::Claude, 7, SCREEN_SIDE, before, after);
+    let side = |before, after| agents.note(Agent::Claude, screen(SCREEN_SIDE, before, after));
     let first = side(SIDE_BETWEEN, SIDE_LEFT);
     let second = side(SIDE_LEFT, SIDE_RIGHT);
     let mode = agents.note(
         Agent::Claude,
-        7,
-        SCREEN_MODE,
-        MODE_MIRROR,
-        MODE_SECOND_SCREEN,
+        screen(SCREEN_MODE, MODE_MIRROR, MODE_SECOND_SCREEN),
     );
     let third = side(SIDE_RIGHT, SIDE_LEFT);
-    let fit = agents.note(Agent::Claude, 7, SCREEN_FIT, 0, 2);
+    let fit = agents.note(Agent::Claude, screen(SCREEN_FIT, 0, 2));
     let can = |id| can_undo(&agents.changes(), id);
     assert!(can(third) && can(mode));
     assert!(!can(second), "a newer one stands");
@@ -467,7 +742,7 @@ fn undo_goes_backwards_through_the_changes_of_a_kind() {
 fn the_list_keeps_the_newest_changes() {
     let agents = Agents::default();
     for _ in 0..KEPT + 5 {
-        agents.note(Agent::Claude, 7, SCREEN_SIDE, SIDE_LEFT, SIDE_RIGHT);
+        agents.note(Agent::Claude, screen(SCREEN_SIDE, SIDE_LEFT, SIDE_RIGHT));
     }
     let changes = agents.changes();
     assert_eq!(changes.len(), KEPT);

@@ -93,7 +93,13 @@ fn plain(text: &str, comments: bool) -> Cow<'_, str> {
             _ => None,
         };
         if let Some(end) = comment {
-            let blank = |byte| if matches!(byte, b'\r' | b'\n') { byte } else { b' ' };
+            let blank = |byte| {
+                if matches!(byte, b'\r' | b'\n') {
+                    byte
+                } else {
+                    b' '
+                }
+            };
             plain.extend(rest.bytes().take(end).map(|byte| char::from(blank(byte))));
             rest = &rest[end..];
             continue;

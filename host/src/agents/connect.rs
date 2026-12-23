@@ -220,11 +220,7 @@ impl Helper {
     pub fn two_lines(&self) -> String {
         let program = self.program.to_string_lossy();
         let (arg, place) = (bridge::ARG, &self.place);
-        format!(
-            "\"{program}\" {arg} {place}\n{}={}",
-            bridge::KEY,
-            self.key
-        )
+        format!("\"{program}\" {arg} {place}\n{}={}", bridge::KEY, self.key)
     }
 }
 
@@ -444,7 +440,11 @@ mod tests {
         let store = dir.join("Local/Packages/Claude_test/LocalCache/Roaming/Claude");
         std::fs::create_dir_all(&plain).unwrap();
         std::fs::create_dir_all(&store).unwrap();
-        std::fs::write(store.join("claude_desktop_config.json"), r#"{"theme":"dark"}"#).unwrap();
+        std::fs::write(
+            store.join("claude_desktop_config.json"),
+            r#"{"theme":"dark"}"#,
+        )
+        .unwrap();
         assert!(folders.has(Agent::Claude));
 
         add(Agent::Claude, &folders, &helper()).unwrap();

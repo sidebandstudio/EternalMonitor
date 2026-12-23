@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
-use eternal_host::agents::{channel::Request, Agent, Answer};
+use eternal_host::agents::{channel::Request, Agent, Answer, What};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::camera::pc_camera::Problem;
 use eternal_host::camera::wishes::Status;
@@ -84,6 +84,7 @@ impl Pc {
         std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
         // This test never touches the user's real settings.
         std::env::set_var("APPDATA", &dir);
+        std::env::set_var("HOME", &dir);
         std::env::set_var("COMPUTERNAME", "DESK-PC");
         let pc = Self { dir };
         pc.afresh();
@@ -1315,11 +1316,14 @@ fn the_first_change_of_the_fit_can_be_undone(pc: &Pc) {
     home.run_steps(4);
     assert_eq!(asked.outcomes(), ["done"]);
     let changes = shared.agents.changes();
-    let fits: Vec<_> = changes
-        .iter()
-        .map(|made| (made.before, made.after))
-        .collect();
-    assert_eq!(fits, [(FIT_WHOLE_PICTURE, FIT_FILL)]);
+    let fit = What::Screen {
+        device: IPAD_ID,
+        kind: SCREEN_FIT,
+        before: FIT_WHOLE_PICTURE,
+        after: FIT_FILL,
+    };
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].what, fit);
     let mut asked = undo(&shared);
     home.run_steps(4);
     assert_eq!(asked.outcomes(), ["done"]);

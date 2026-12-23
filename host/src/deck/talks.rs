@@ -334,7 +334,12 @@ fn offers_said(n: u32, of: &[Arc<Vec<Group>>], lang: Lang) -> Vec<u8> {
 impl State {
     /// Someone sees the buttons.
     pub(super) fn watched(&self) -> bool {
-        self.window || self.talks.values().any(Conversation::looks)
+        self.window || self.asks_an_agent() || self.talks.values().any(Conversation::looks)
+    }
+
+    pub(super) fn asks_an_agent(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.elapsed() < super::ASKED)
     }
 
     /// Tells every device what changed. The lists of offers that come back

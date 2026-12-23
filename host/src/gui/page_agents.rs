@@ -6,7 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{Align, Layout, Ui};
 use eternal_wire::v2::control::{
-    FIT_FILL, MODE_MIRROR, MODE_SECOND_SCREEN, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
+    COMMAND_WINDOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA, DEVICE_DRAW_WITH, DEVICE_FRAME_RATE,
+    DEVICE_LIVE_NUMBERS, DEVICE_NAME, DEVICE_ON, DEVICE_SCREEN_ON, DRAW_FINGER, FIT_FILL,
+    MODE_MIRROR, MODE_SECOND_SCREEN, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
     SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_LEFT, SIDE_RIGHT, TEXT_BIGGER, TEXT_MORE_ROOM,
     TURN_UPRIGHT,
 };
@@ -17,8 +19,10 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Copied, Platform};
 use crate::agents::connect::{self, Failed, Folders, Helper};
-use crate::agents::{new_key, Agent, Made};
+use crate::agents::{new_key, Agent, Made, What};
+use crate::deck::Rearranged;
 use crate::i18n::{logical, tr, trf};
+use crate::picture::Picture;
 
 /// The page's name, and that of the row in Settings that opens it.
 pub(super) const AGENTS_TITLE: &str = "Use with your AI agent";
@@ -300,9 +304,9 @@ impl AnalyzerApp {
     }
 
     fn agents_changes(&mut self, ui: &mut Ui, changes: &[Made], client: &ClientSnapshot) {
-        let undos = self.agents_undos(changes, client);
+        let undos = self.agents_undos(changes, NEWEST, client);
         let mut undo = None;
-        for (at, (made, (possible, hidden))) in changes.iter().zip(undos).take(NEWEST).enumerate() {
+        for (at, (made, (possible, hidden))) in changes.iter().zip(undos).enumerate() {
             if at > 0 {
                 widgets::rule(ui);
             }
@@ -444,33 +448,117 @@ fn spoken(agent: Agent) -> &'static str {
     logical(shown(agent)).unwrap_or(shown(agent))
 }
 
-/// How it was and how it is now, in the home page's words.
+/// To put it into a sentence: as it is written and not as it is drawn.
+fn written(shown: &'static str) -> String {
+    logical(shown).unwrap_or(shown).to_owned()
+}
+
+/// How it was and how it is now, in the words of the page it is on.
 fn what(made: &Made, platform: Platform) -> String {
-    let what = match made.kind {
-        SCREEN_TEXT => tr("Text size"),
-        SCREEN_FIT => tr("Picture"),
-        _ => platform.says(tr("Your iPad"), tr("Your device")),
+    let (what, before, after) = match &made.what {
+        What::Screen {
+            kind,
+            before,
+            after,
+            ..
+        } => {
+            let what = match *kind {
+                SCREEN_TEXT => tr("Text size"),
+                SCREEN_FIT => tr("Picture"),
+                _ => platform.says(tr("Your iPad"), tr("Your device")),
+            };
+            let value = |of| value(*kind, of, platform).map(written);
+            (what, value(*before), value(*after))
+        }
+        What::Device {
+            setting,
+            before,
+            after,
+            ..
+        } => {
+            let value = |of| device_value(*setting, of);
+            (device_setting(*setting), value(before), value(after))
+        }
+        What::Picture {
+            picture_before,
+            picture,
+        } => {
+            let value = |of| match of {
+                Picture::Automatic => tr("Automatic"),
+                Picture::Sharper => tr("Sharper"),
+                Picture::Smoother => tr("Smoother"),
+            };
+            let value = |of| Some(written(value(of)));
+            (tr("Picture"), value(*picture_before), value(*picture))
+        }
+        What::Buttons(what) => return buttons_changed(what),
     };
-    // Put into a sentence, so as it is written and not as it is drawn.
-    let written = |shown| logical(shown).unwrap_or(shown);
-    let (what, after) = (written(what), value(made.kind, made.after, platform));
-    match value(made.kind, made.before, platform) {
+    let (what, after) = (written(what), after.unwrap_or_default());
+    match before {
         Some(before) => trf(
             "{what}: {before}, now {after}",
-            &[
-                ("what", what),
-                ("before", written(before)),
-                ("after", written(after.unwrap_or_default())),
-            ],
+            &[("what", &what), ("before", &before), ("after", &after)],
         ),
-        None => trf(
-            "{what}: now {after}",
-            &[
-                ("what", what),
-                ("after", written(after.unwrap_or_default())),
-            ],
-        ),
+        None => trf("{what}: now {after}", &[("what", &what), ("after", &after)]),
     }
+}
+
+/// One button by its name, several by their number.
+fn buttons_changed(what: &Rearranged) -> String {
+    let number = what.buttons.len().to_string();
+    let one = match &*what.buttons {
+        [one] => Some(one),
+        _ => None,
+    };
+    let name = one.and_then(|one| one.after.as_ref().or(one.before.as_ref()));
+    let name = [("name", name.map_or("", |placed| placed.name.as_str()))];
+    let number = [("number", number.as_str())];
+    let first = what.buttons.first();
+    let (before, after) = first.map_or((None, None), |b| (b.before.as_ref(), b.after.as_ref()));
+    match (before, after) {
+        (None, _) if one.is_some() => trf("Button added: {name}", &name),
+        (None, _) => trf("Buttons added: {number}", &number),
+        (_, None) if one.is_some() => trf("Button removed: {name}", &name),
+        (_, None) => trf("Buttons removed: {number}", &number),
+        (Some(before), Some(after)) if before.button.name != after.button.name => {
+            let names = [("before", &*before.name), ("after", &*after.name)];
+            trf("Button {before}: now called {after}", &names)
+        }
+        (Some(before), Some(after)) if before.button.picture != after.button.picture => {
+            trf("Button with another picture: {name}", &name)
+        }
+        _ if one.is_some() => trf("Button moved: {name}", &name),
+        _ => trf("Buttons moved: {number}", &number),
+    }
+}
+
+/// The setting's name on the iPad's page.
+fn device_setting(setting: u8) -> &'static str {
+    match setting {
+        DEVICE_SCREEN_ON => tr("Keep the screen on"),
+        DEVICE_DRAW_WITH => tr("Draw with"),
+        DEVICE_DRAWING_AREA => tr("Drawing area"),
+        DEVICE_FRAME_RATE => tr("Frame rate"),
+        DEVICE_LIVE_NUMBERS => tr("Show live numbers"),
+        DEVICE_COMMAND_KEY => tr("⌘ key acts as"),
+        _ => tr("Name"),
+    }
+}
+
+fn device_value(setting: u8, value: &[u8]) -> Option<String> {
+    let first = value.first().copied()?;
+    Some(match (setting, first) {
+        (DEVICE_NAME, _) => String::from_utf8_lossy(value).into_owned(),
+        (DEVICE_SCREEN_ON | DEVICE_LIVE_NUMBERS, DEVICE_ON) => written(tr("On")),
+        (DEVICE_SCREEN_ON | DEVICE_LIVE_NUMBERS, _) => written(tr("Off")),
+        (DEVICE_DRAW_WITH, DRAW_FINGER) => written(tr("Finger")),
+        (DEVICE_DRAW_WITH, _) => "Apple Pencil".into(),
+        (DEVICE_DRAWING_AREA, _) => format!("{first}%"),
+        (DEVICE_FRAME_RATE, 0) => written(tr("Automatic")),
+        (DEVICE_COMMAND_KEY, COMMAND_WINDOWS) => "Win".into(),
+        (DEVICE_COMMAND_KEY, _) => "Ctrl".into(),
+        _ => first.to_string(),
+    })
 }
 
 /// `None` when it wasn't known.

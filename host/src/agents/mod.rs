@@ -26,6 +26,8 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
+use crate::deck::Rearranged;
+use crate::picture::Picture;
 use tools::Ask;
 
 /// In the app data folder: the switch, the connected agents and their changes.
@@ -40,6 +42,8 @@ const WAITING: usize = 8;
 /// Settings all agents together may change in [`PACE`]. A change can make
 /// every screen go dark for a moment, and an agent can be stuck in a loop.
 const AT_MOST: usize = 6;
+/// The same for buttons, which disturb nobody.
+const BUTTONS_AT_MOST: usize = 30;
 const PACE: Duration = Duration::from_secs(60);
 /// Another program, a virus scanner say, can hold a file for a moment.
 const HELD_FOR: Duration = Duration::from_secs(1);
@@ -104,18 +108,15 @@ impl Connection {
     }
 }
 
-/// A change an agent made. The numbers are those of
-/// [`eternal_wire::v2::control::Wish`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A change an agent made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Made {
     pub id: u64,
     /// Seconds since 1970.
     pub at: u64,
     pub agent: Agent,
-    pub device: u64,
-    pub kind: u8,
-    pub before: u8,
-    pub after: u8,
+    #[serde(flatten)]
+    pub what: What,
     pub undone: bool,
     /// Something else was chosen since, here or on the device. That stays.
     #[serde(default)]
@@ -125,6 +126,65 @@ pub struct Made {
 impl Made {
     fn stands(&self) -> bool {
         !self.undone && !self.overruled
+    }
+}
+
+/// How something was and how it is now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum What {
+    /// The numbers are those of [`eternal_wire::v2::control::Wish`].
+    Screen {
+        device: u64,
+        kind: u8,
+        before: u8,
+        after: u8,
+    },
+    /// One of the device's own settings, as
+    /// [`eternal_wire::v2::control::DeviceSetting`] has it.
+    Device {
+        device: u64,
+        setting: u8,
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
+    Picture {
+        picture_before: Picture,
+        picture: Picture,
+    },
+    Buttons(Rearranged),
+}
+
+impl What {
+    /// Both are about the same thing, so the later one has to be taken back
+    /// first.
+    fn meets(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Screen { device, kind, .. },
+                Self::Screen {
+                    device: device2,
+                    kind: kind2,
+                    ..
+                },
+            ) => (device, kind) == (device2, kind2),
+            (
+                Self::Device {
+                    device, setting, ..
+                },
+                Self::Device {
+                    device: device2,
+                    setting: setting2,
+                    ..
+                },
+            ) => (device, setting) == (device2, setting2),
+            (Self::Picture { .. }, Self::Picture { .. }) => true,
+            (Self::Buttons(one), Self::Buttons(two)) => {
+                let theirs = |id| two.buttons.iter().any(|b| b.button == id && !b.settled);
+                one.buttons.iter().any(|b| !b.settled && theirs(b.button))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -165,6 +225,7 @@ struct State {
     wake: Option<Wake>,
     calls: VecDeque<Call>,
     recent: Recent,
+    recent_buttons: Recent,
     listening: Option<channel::Listening>,
     /// It was on, but the channel couldn't be opened at this start.
     kept_off: bool,
@@ -179,9 +240,9 @@ struct Recent(VecDeque<Instant>);
 
 impl Recent {
     /// Notes `count` more, or says how long to wait before they are possible.
-    fn add(&mut self, count: usize, now: Instant) -> Result<(), Duration> {
+    fn add(&mut self, count: usize, at_most: usize, now: Instant) -> Result<(), Duration> {
         self.0.retain(|at| now.duration_since(*at) < PACE);
-        let over = (self.0.len() + count).saturating_sub(AT_MOST);
+        let over = (self.0.len() + count).saturating_sub(at_most);
         if let Some(at) = over.checked_sub(1).and_then(|last| self.0.get(last)) {
             return Err(PACE - now.duration_since(*at));
         }
@@ -395,7 +456,7 @@ impl Agents {
             return Ok(None);
         };
         let ask = tools::parse(tool, &request.arguments)?;
-        if ask.changes() && !may_change {
+        if ask.changes().0 > 0 && !may_change {
             return Err("This agent may only look, not change anything. The person can allow it in EternalMonitor: Settings, Use with your AI agent.".into());
         }
         if state.wake.is_none() {
@@ -407,17 +468,31 @@ impl Agents {
                 "EternalMonitor is still busy with earlier requests. Try again in a moment.".into(),
             );
         }
-        let changes = match &ask {
-            Ask::Change(wishes) => wishes.len(),
-            Ask::Undo => 1,
-            Ask::Status | Ask::Health => 0,
+        let State {
+            record,
+            recent,
+            recent_buttons,
+            ..
+        } = &mut *state;
+        let mut changes = record.changes.iter().rev();
+        let last = changes.find(|made| made.agent == agent && !made.undone);
+        let last = last.map(|made| &made.what);
+        let (count, buttons) = match (&ask, last) {
+            (Ask::Undo, Some(What::Buttons(what))) => (what.buttons.len(), true),
+            _ => ask.changes(),
         };
-        if let Err(wait) = state.recent.add(changes, Instant::now()) {
+        let (recent, at_most) = match buttons {
+            true => (recent_buttons, BUTTONS_AT_MOST),
+            false => (recent, AT_MOST),
+        };
+        if let Err(wait) = recent.add(count, at_most, Instant::now()) {
             info!(agent = agent.name(), "An AI agent changes too much at once");
-            return Err(format!(
-                "Please wait {} seconds: a change can make the person's screens go dark for a moment, so only {AT_MOST} settings can be changed in a minute. Nothing was changed.",
-                wait.as_secs() + 1
-            ));
+            let wait = wait.as_secs() + 1;
+            return Err(if buttons {
+                format!("Please wait {wait} seconds: only {at_most} buttons can be changed in a minute. Nothing was changed.")
+            } else {
+                format!("Please wait {wait} seconds: a change can make the person's screens go dark for a moment, so only {at_most} settings can be changed in a minute. Nothing was changed.")
+            });
         }
         info!(
             agent = agent.name(),
@@ -446,7 +521,7 @@ impl Agents {
     }
 
     /// Notes a change, and gives its number.
-    pub(crate) fn note(&self, agent: Agent, device: u64, kind: u8, before: u8, after: u8) -> u64 {
+    pub(crate) fn note(&self, agent: Agent, what: What) -> u64 {
         let mut state = self.0.lock();
         let changes = &mut state.record.changes;
         let id = changes.last().map_or(1, |last| last.id + 1);
@@ -458,10 +533,7 @@ impl Agents {
             id,
             at: at.map_or(0, |at| at.as_secs()),
             agent,
-            device,
-            kind,
-            before,
-            after,
+            what,
             undone: false,
             overruled: false,
         });
@@ -476,38 +548,69 @@ impl Agents {
         state.save();
     }
 
-    /// What the changes that stand have set on `device`: the newest of each
-    /// kind.
-    pub(crate) fn standing(&self, device: u64) -> BTreeMap<u8, u8> {
+    /// The newest of the changes that stand of each thing: what they have set
+    /// is how it should be. Of buttons every one.
+    pub(crate) fn standing(&self) -> Vec<Made> {
         let state = self.0.lock();
-        let changes = state.record.changes.iter();
-        changes
-            .filter(|made| made.device == device && made.stands())
-            .map(|made| (made.kind, made.after))
-            .collect()
+        let changes = &state.record.changes;
+        let newest = |(at, made): &(usize, &Made)| {
+            let mut later = changes[at + 1..].iter().filter(|later| later.stands());
+            made.stands()
+                && (matches!(made.what, What::Buttons(_))
+                    || !later.any(|later| later.what.meets(&made.what)))
+        };
+        let changes = changes.iter().enumerate().filter(newest);
+        changes.map(|(_, made)| made.clone()).collect()
     }
 
-    /// The changes [`Self::standing`] speaks of, by their numbers.
-    pub(crate) fn standing_ids(&self) -> Vec<u64> {
-        let state = self.0.lock();
-        let changes = state.record.changes.iter();
-        let newest: BTreeMap<_, _> = changes
-            .filter(|made| made.stands())
-            .map(|made| ((made.device, made.kind), made.id))
-            .collect();
-        newest.into_values().collect()
-    }
-
-    /// Something else was chosen than the changes of `kind` on `device` have
-    /// set, so none of them is there to be undone.
-    pub(crate) fn overrule(&self, device: u64, kind: u8) {
+    /// Something else was chosen than the changes that are about the same as
+    /// `what` have set, so none of them is there to be undone.
+    pub(crate) fn overrule(&self, what: &What) {
         let mut state = self.0.lock();
         for made in &mut state.record.changes {
-            if (made.device, made.kind) == (device, kind) && made.stands() {
+            if made.stands() && made.what.meets(what) {
                 made.overruled = true;
             }
         }
         state.save();
+    }
+
+    /// Someone else has changed these buttons since. `stands` says whether
+    /// anything of a change is still as it was left.
+    pub(crate) fn settle_buttons(&self, touched: &[u32], stands: impl Fn(&Rearranged) -> bool) {
+        let mut state = self.0.lock();
+        let mut news = false;
+        for made in &mut state.record.changes {
+            let standing = made.stands();
+            let What::Buttons(what) = &mut made.what else {
+                continue;
+            };
+            if !standing {
+                continue;
+            }
+            for changed in &mut what.buttons {
+                if !changed.settled && touched.contains(&changed.button) {
+                    changed.settled = true;
+                    news = true;
+                }
+            }
+            if !stands(what) {
+                made.overruled = true;
+                news = true;
+            }
+        }
+        if news {
+            state.save();
+        }
+    }
+
+    /// What the change `id` has set turned out to be `what`.
+    pub(crate) fn correct(&self, id: u64, what: What) {
+        let mut state = self.0.lock();
+        if let Some(made) = state.record.changes.iter_mut().find(|made| made.id == id) {
+            made.what = what;
+            state.save();
+        }
     }
 
     pub(crate) fn undone(&self, id: u64) {
@@ -519,19 +622,18 @@ impl Agents {
     }
 }
 
-/// Whether the change `id` can be taken back: only the last one of its kind
-/// that still stands, so that undoing goes backwards.
+/// Whether the change `id` can be taken back: only the last one about its
+/// thing that still stands, so that undoing goes backwards.
 pub fn can_undo(changes: &[Made], id: u64) -> bool {
     let Some(made) = changes.iter().find(|made| made.id == id) else {
         return false;
     };
-    made.stands()
-        && tools::can_be_set(made.kind, made.before)
-        && !changes.iter().any(|other| {
-            other.id > id
-                && other.stands()
-                && (other.device, other.kind) == (made.device, made.kind)
-        })
+    let known = match made.what {
+        What::Screen { kind, before, .. } => tools::can_be_set(kind, before),
+        _ => true,
+    };
+    let mut later = changes.iter().filter(|other| other.id > id);
+    made.stands() && known && !later.any(|other| other.stands() && other.what.meets(&made.what))
 }
 
 impl State {
