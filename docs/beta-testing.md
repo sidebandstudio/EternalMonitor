@@ -309,14 +309,13 @@ Use `docs/hardware-verification.md` for the complete checklist and expected resu
 
 ## USB tester setup
 
-Install the Apple Devices app from the Microsoft Store and keep it open while
-streaming; its device service runs only while the app runs. Use a data cable,
-unlock the iPad and accept Trust This Computer. Keep the EternalMonitor app
-open. The host shows a notice when an iPad is plugged in and Apple Devices is
-closed or missing. On Windows the service listens at 127.0.0.1:27015; the app
-listens on iPad loopback port 9877. Do not open that iPad port to the LAN. If
-the iPad does not appear after Apple Devices opens, unplug and replug the
-cable, and record the host's USB card text.
+Use a data cable, unlock the iPad and accept Trust This Computer. Keep the
+EternalMonitor app open, and the first time the PC's window too. Try it with
+Apple Devices closed, open and not installed. With it closed, the host reaches
+the iPad by itself. With it open, the host uses Apple's service, which listens
+at 127.0.0.1:27015. The app listens on iPad loopback port 9877. Do not open
+that iPad port to the LAN. If the cable doesn't connect, record what the host's
+window says and which way the log names (`usb_way`, `usb_trouble`).
 
 ## GPU coverage
 

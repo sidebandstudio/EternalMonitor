@@ -7,12 +7,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Frame, Margin, Stroke};
 
+use super::cable_window;
 use super::icons::Icon;
 use super::mac_permission::Permission;
-use super::notices::{
-    apple_devices_action, firewall_fix_action, firewall_fix_offered, firewall_notice,
-    usb_cable_notice, INSTALLER_URL,
-};
+use super::notices::{firewall_fix_action, firewall_fix_offered, firewall_notice, INSTALLER_URL};
 use super::port_notice::{mac_port_notice_text, port_notice_text};
 use super::theme::*;
 use super::widgets::{self, Tone};
@@ -22,9 +20,11 @@ use super::{
 };
 use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
+use crate::fix::Problem;
 use crate::i18n::{tr, trf};
 use crate::network::ListenOn;
 use crate::relaunch::Reason;
+use crate::transport::cable::way::{Order, Say};
 use crate::transport::session::Connections;
 use crate::transport::v3::NoList;
 use crate::updates::{self, OlderSide};
@@ -242,8 +242,8 @@ pub(super) fn action_label(action: Action) -> Option<&'static str> {
         Action::None => return None,
         Action::Firewall(_) => "Fix it",
         Action::Security => "Open Windows Security",
-        Action::Apple(true) => "Open Apple Devices",
-        Action::Apple(false) => "Get Apple Devices",
+        Action::Cable { fix: true } => "Fix it",
+        Action::Cable { fix: false } => "Use Wi-Fi",
         Action::Installer => "Download installer",
         Action::Start => "Start streaming",
         Action::Retry => "Try again",
@@ -261,7 +261,10 @@ pub(super) enum Action {
     Firewall(u16),
     /// Windows Security, where the user turns off a block only they can.
     Security,
-    Apple(bool),
+    /// The repair of the cable, or going on over Wi-Fi.
+    Cable {
+        fix: bool,
+    },
     Installer,
     Start,
     /// Look at the port again now.
@@ -399,17 +402,10 @@ fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
         row(Good, tr("Your iPad is connected with the cable."))
     } else if cables.devices == 0 {
         row(Waiting, tr("No cable found. You don't need one on Wi-Fi."))
-    } else if !cables.reachable {
-        row(
-            Attention,
-            if on_wifi {
-                tr("The cable is in, but your iPad still uses Wi-Fi. Keep Apple Devices open on this PC.")
-            } else {
-                tr("Keep Apple Devices open on this PC, and unlock your iPad.")
-            },
-        )
-        .action(Action::Apple(cables.apple_devices_installed))
-        .issue("usb_service")
+    } else if let Some((title, _, fix)) = cable_window::card(cables.say) {
+        row(Attention, title)
+            .action(Action::Cable { fix })
+            .issue("usb_service")
     } else {
         row(
             Waiting,
@@ -548,7 +544,7 @@ struct Cables {
     /// iPhones and iPads, whether Windows can reach them or not.
     devices: usize,
     ipads: usize,
-    apple_devices_installed: bool,
+    say: Say,
 }
 
 impl Cables {
@@ -557,7 +553,7 @@ impl Cables {
             reachable: snap.usb_service_reachable,
             devices: snap.usb_devices + snap.usb_cabled_devices,
             ipads: snap.usb_ipads,
-            apple_devices_installed: snap.apple_devices_installed,
+            say: snap.cable.say,
         }
     }
 }
@@ -621,13 +617,13 @@ fn in_the_way(
             tr("Can't reach your iPad"),
             firewall_notice(report, cables.reachable)?,
         ),
-        Action::Apple(installed) => InTheWay {
-            still_connects: !wrong(&network) && !wrong(&firewall),
-            ..way(
-                tr("The cable isn't ready"),
-                usb_cable_notice(cables.reachable, cables.devices, installed, false)?,
-            )
-        },
+        Action::Cable { .. } => {
+            let (title, body, _) = cable_window::card(cables.say)?;
+            InTheWay {
+                still_connects: !wrong(&network) && !wrong(&firewall),
+                ..way(tr("The cable isn't ready"), (title, body))
+            }
+        }
         Action::None
         | Action::Installer
         | Action::Reopen
@@ -810,7 +806,17 @@ impl AnalyzerApp {
             Action::Firewall(port) => {
                 firewall_fix_action(ui, crate::firewall_fix::progress(), port)
             }
-            Action::Apple(installed) => apple_devices_action(ui, installed),
+            Action::Cable { fix: true } => {
+                if button(ui, tr("Fix it")) {
+                    self.connection_check = None;
+                    self.fix_a_problem(Some(Problem::Cable));
+                }
+            }
+            Action::Cable { fix: false } => {
+                if button(ui, tr("Use Wi-Fi")) {
+                    crate::transport::cable::order(Order::UseWifi);
+                }
+            }
             Action::Installer => {
                 widgets::link(ui, tr("Download installer"), INSTALLER_URL);
             }
@@ -1221,13 +1227,16 @@ mod tests {
 
     /// `devices` on the cable, of which `ipads` are certainly iPads.
     fn cables(reachable: bool, devices: usize, ipads: usize) -> Cables {
+        let failed = !reachable && devices > 0;
         Cables {
             reachable,
             devices,
             ipads,
-            apple_devices_installed: true,
+            say: if failed { Say::Failed } else { Say::Nothing },
         }
     }
+
+    const FIX: Action = Action::Cable { fix: true };
 
     #[test]
     fn home_names_only_what_certainly_keeps_an_ipad_out() {
@@ -1240,22 +1249,16 @@ mod tests {
         let off = in_the_way(StreamState::Off, true, None, None, fine).unwrap();
         assert_eq!((off.action, off.still_connects), (Action::Start, false));
         assert_eq!(ready(false, fine).unwrap().action, Action::Network);
-        // A phone or iPad on the cable without Apple Devices: Wi-Fi works.
+        // The cable didn't connect: Wi-Fi works.
         for ipads in [0, 1] {
             let cable = ready(true, cables(false, 1, ipads)).unwrap();
-            assert_eq!(
-                (cable.action, cable.still_connects),
-                (Action::Apple(true), true)
-            );
+            assert_eq!((cable.action, cable.still_connects), (FIX, true));
         }
         assert_eq!(ready(true, cables(false, 0, 0)), None, "nothing plugged in");
         // One thing at a time: the cable the user has plugged in first, and
         // then nothing says that Wi-Fi works meanwhile.
         let cable = ready(false, cables(false, 1, 1)).unwrap();
-        assert_eq!(
-            (cable.action, cable.still_connects),
-            (Action::Apple(true), false)
-        );
+        assert_eq!((cable.action, cable.still_connects), (FIX, false));
         let off = in_the_way(StreamState::Off, true, None, None, cables(false, 1, 1)).unwrap();
         assert_eq!(off.action, Action::Start);
         // It may be a phone that charges: that hides nothing.
@@ -1387,10 +1390,7 @@ mod tests {
             cable(false, false, cables(false, 0, 0)).action,
             Action::None
         );
-        assert_eq!(
-            cable(false, true, cables(false, 1, 1)).action,
-            Action::Apple(true)
-        );
+        assert_eq!(cable(false, true, cables(false, 1, 1)).action, FIX);
         assert_eq!(cable(true, false, cables(false, 1, 1)).state, State::Good);
     }
 

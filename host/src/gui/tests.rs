@@ -1,6 +1,6 @@
 use super::notices::{
     capture_block_notice, firewall_fix_failure, firewall_fix_offered, firewall_notice,
-    nvidia_driver_notice, second_screen_notice, software_fallback_notice, usb_cable_notice,
+    nvidia_driver_notice, second_screen_notice, software_fallback_notice,
 };
 use super::settings_advanced::{audio_summary, usb_summary};
 use super::*;
@@ -137,7 +137,7 @@ fn the_firewall_notice_shows_only_for_a_block_it_is_sure_of() {
     // This exe's own Block rule: "Fix it" removes it.
     assert!(firewall_fix_offered(Some(&blocked)));
     assert!(body.contains("A cable still works."), "{body}");
-    // Not while Apple Devices is closed or missing.
+    // Not while no cable works.
     let (_, body) = firewall_notice(Some(&blocked), false).unwrap();
     assert!(!body.contains("cable"), "{body}");
     // No reading, or the last read failed.
@@ -261,59 +261,35 @@ fn audio_row_says_why_while_another_app_has_the_output() {
 }
 
 #[test]
-fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
-    let missing = usb_summary(Platform::Windows, false, 2, "Connected", 0, false);
-    assert!(!missing.available);
-    assert_eq!(missing.badge, "Unavailable");
-    assert!(missing
-        .text
-        .contains("Get Apple Devices from the Microsoft Store"));
-
-    let connected = usb_summary(Platform::Windows, true, 1, "Connected", 0, false);
+fn usb_row_says_how_the_cable_is_used() {
+    let summary = |devices, state| {
+        let cable = cable::View::default();
+        usb_summary(Platform::Windows, true, devices, state, false, &cable)
+    };
+    let connected = summary(1, "Connected");
     assert!(connected.available);
     assert_eq!(connected.badge, "Connected");
     assert!(!connected.text.contains("Apple Devices"));
 
     // "Waiting for an iPad" must never become a whole label: UI Automation
     // reads that exact name as "no iPad connected".
-    let idle = usb_summary(Platform::Windows, true, 0, "Waiting for an iPad", 0, false);
+    let idle = summary(0, "Waiting for an iPad");
     assert_eq!(idle.badge, "Ready");
     assert_ne!(idle.text, "Waiting for an iPad");
     assert!(idle.text.contains("Plug in your iPad"), "{}", idle.text);
 
-    let app_closed = usb_summary(
-        Platform::Windows,
-        true,
-        1,
-        "Waiting for the iPad app",
-        0,
-        false,
-    );
+    let app_closed = summary(1, "Waiting for the iPad app");
     assert!(
         app_closed.text.contains("Open EternalMonitor"),
         "{}",
         app_closed.text
     );
 
-    let left = usb_summary(
-        Platform::Windows,
-        true,
-        1,
-        crate::transport::usb::LINK_QUIET,
-        0,
-        false,
-    );
+    let left = summary(1, crate::transport::usb::LINK_QUIET);
     assert!(left.text.contains("Use the cable"), "{}", left.text);
     assert_eq!(left.badge, "Ready");
 
-    let unknown = usb_summary(
-        Platform::Windows,
-        true,
-        2,
-        "Waiting for direct test listener",
-        0,
-        false,
-    );
+    let unknown = summary(2, "Waiting for direct test listener");
     assert_eq!(
         unknown.text,
         "Waiting for direct test listener · 2 devices plugged in"
@@ -321,75 +297,39 @@ fn usb_row_shows_install_hint_only_when_the_service_is_unavailable() {
 }
 
 #[test]
-fn usb_row_says_to_open_or_install_apple_devices() {
-    let closed = usb_summary(
-        Platform::Windows,
-        false,
-        0,
-        "Apple device service unavailable",
-        0,
-        true,
-    );
-    assert!(!closed.available);
-    assert!(
-        closed.text.starts_with("Open Apple Devices"),
-        "{}",
-        closed.text
-    );
-
-    let plugged_closed = usb_summary(
-        Platform::Windows,
-        false,
-        0,
-        "Apple device service unavailable",
-        1,
-        true,
-    );
-    assert!(
-        plugged_closed
-            .text
-            .contains("is plugged in. Open Apple Devices"),
-        "{}",
-        plugged_closed.text
-    );
-
-    let plugged_missing = usb_summary(
-        Platform::Windows,
-        false,
-        0,
-        "Apple device service unavailable",
-        1,
-        false,
-    );
-    assert!(
-        plugged_missing
-            .text
-            .contains("is plugged in. Get Apple Devices")
-            && plugged_missing.text.contains("Microsoft Store"),
-        "{}",
-        plugged_missing.text
-    );
-}
-
-#[test]
-fn cable_notice_appears_only_for_a_plugged_in_ipad_without_the_service() {
-    assert_eq!(usb_cable_notice(true, 1, true, false), None);
-    assert_eq!(usb_cable_notice(false, 0, false, false), None);
-
-    let (title, body) = usb_cable_notice(false, 1, true, false).unwrap();
-    assert!(title.contains("Open Apple Devices"), "{title}");
-    assert!(body.contains("minimized"), "{body}");
-
-    let (title, body) = usb_cable_notice(false, 2, false, false).unwrap();
-    assert!(title.contains("needs one free app"), "{title}");
-    assert!(body.contains("Apple Devices"), "{body}");
-}
-
-#[test]
-fn cable_notice_stays_hidden_while_an_ipad_streams_over_usb() {
-    // A missed service poll during a USB session is not a broken cable.
-    assert_eq!(usb_cable_notice(false, 1, true, true), None);
-    assert_eq!(usb_cable_notice(false, 1, false, true), None);
+fn usb_row_follows_an_ipad_that_is_not_reached_yet() {
+    use crate::transport::cable::way::{NotInstalled, Say};
+    let row = |reachable, cabled, say, trying| {
+        let state = "Apple device service unavailable";
+        let cable = cable::View {
+            say,
+            trying,
+            ..cable::View::default()
+        };
+        usb_summary(Platform::Windows, reachable, 0, state, cabled, &cable)
+    };
+    // Nothing has to be open or installed before an iPad is plugged in.
+    // Nor does an iPad connect that nobody takes, or an iPhone that charges.
+    for cabled in [false, true] {
+        let nothing = row(false, cabled, Say::Nothing, false);
+        assert!(nothing.available);
+        assert!(
+            nothing.text.contains("Plug in your iPad"),
+            "{}",
+            nothing.text
+        );
+    }
+    for reachable in [false, true] {
+        let trying = row(reachable, true, Say::Nothing, true);
+        assert_eq!((trying.badge, trying.available), ("Checking", false));
+        assert!(trying.text.contains("connecting"), "{}", trying.text);
+        let not = Say::NotInstalled(NotInstalled::Offline);
+        for say in [Say::Failed, Say::Sorry, Say::Unplug, not] {
+            let failed = row(reachable, true, say, false);
+            assert!(failed.text.contains("didn't connect"), "{}", failed.text);
+            assert!(!failed.available);
+        }
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@ pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
+pub mod cable;
 pub mod camera;
 pub mod congestion;
 pub mod fault;
@@ -408,7 +409,9 @@ impl ConfigSource for SharedConfigSource<'_> {
     fn host_caps(&self) -> u16 {
         // `start_sender` numbers sent frames contiguously per epoch.
         let numbering = eternal_wire::v2::control::HOSTCAP_CONTIGUOUS_FRAME_SEQ;
-        let usb = if PIPELINE_STATS.lock().usb_service_reachable {
+        // Without it an iPad says that Apple Devices is missing.
+        let reachable = PIPELINE_STATS.lock().usb_service_reachable;
+        let usb = if reachable || cable::without_apple_devices() {
             eternal_wire::v2::control::HOSTCAP_USB
         } else {
             0
@@ -2587,6 +2590,43 @@ mod tests {
         assert_eq!((source.addr, bytes), (other.local_addr().ok(), hello));
     }
 
+    /// Waits until that many packets wait in the socket: a Mac hands over a
+    /// loopback packet a moment after its send returned, and the loop only
+    /// puts those in order that it finds.
+    pub(super) async fn arrived(links: &TransportLinks, packets: usize) {
+        #[cfg(target_os = "macos")]
+        {
+            let limit = Instant::now() + Duration::from_secs(10);
+            while packets_in(&links.udp.socket) < packets {
+                assert!(Instant::now() < limit, "the packets never arrived");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (links, packets);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn packets_in(socket: &UdpSocket) -> usize {
+        use std::os::fd::AsRawFd;
+        /// From `sys/socket.h`: the number of datagrams that wait.
+        const SO_NUMRCVPKT: libc::c_int = 0x1112;
+        let mut count: libc::c_int = 0;
+        let mut size = std::mem::size_of_val(&count) as libc::socklen_t;
+        // SAFETY: the pointers are to locals of the sizes given.
+        let read = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                SO_NUMRCVPKT,
+                (&raw mut count).cast(),
+                &raw mut size,
+            )
+        };
+        assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+        count as usize
+    }
+
     pub(super) async fn next_datagram(
         links: &mut TransportLinks,
         waiting: &mut WaitingControl,
@@ -2649,6 +2689,7 @@ mod tests {
         other.send_to(&hello, host).await.unwrap();
         let ping = encode_control(session_id, 10, &ControlMessage::Ping(Ping { t1_us: 1 }));
         client.send_to(&ping, host).await.unwrap();
+        arrived(&links, OTHERS_WAITING + 6).await;
         for expected in [ping, hello] {
             let (_, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
             assert_eq!(bytes, expected);

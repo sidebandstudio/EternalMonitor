@@ -37,7 +37,7 @@
 
 1. **ثبّت تطبيق Windows.** شغّل [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) على Windows 10 (الإصدار 1809 أو أحدث) أو Windows 11 بمعمارية 64 بت وبطاقة رسومات NVIDIA أو AMD أو Intel. إذا سأل Windows SmartScreen، اختر **مزيد من المعلومات** ثم **التشغيل على أي حال**. تعرض [صفحة الإصدار](https://github.com/sidebandstudio/EternalMonitor/releases/latest) قيمة SHA-256 للملف. يعمل عرض الشاشة نفسها على Windows 10 و11. نوصي باستخدام Windows 11 للشاشة الثانية.
 2. **ثبّت تطبيق iPad.** على جهاز iPad يعمل بنظام iPadOS 17 أو أحدث، افتح [EternalMonitor في App Store](https://apps.apple.com/app/id6774838098) واضغط على **تنزيل**.
-3. **اتصل.** افتح التطبيقين على الشبكة نفسها، ثم اضغط على جهاز الكمبيوتر في iPad أو امسح رمز QR الذي يعرضه الكمبيوتر. لاستخدام USB على Windows 10 22H2 أو Windows 11، وصّل الكابل وأبقِ تطبيق [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) المجاني من Apple مفتوحًا على الكمبيوتر.
+3. **اتصل.** افتح التطبيقين على الشبكة نفسها، ثم اضغط على جهاز الكمبيوتر في iPad أو امسح رمز QR الذي يعرضه الكمبيوتر. أو وصّل الكابل، وهذا كل شيء.
 
 يشرح [دليل الإعداد](../SETUP.md) كل خطوة مع أسماء الأزرار الدقيقة. تعرض [صفحة التنزيل](https://eternalmonitor.dev/ar/download.html) إصدارات Windows وiPad التي تعمل معًا.
 

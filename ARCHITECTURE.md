@@ -96,7 +96,8 @@ both feed the same datagram classifier and assembler. Local burst measurements
 did not show a reason to change the default before physical iPad testing.
 
 For USB, the host's `transport/usbmuxd.rs` client connects to Apple's service at
-127.0.0.1:27015 on Windows (the development Mac uses its Unix socket). It discovers
+127.0.0.1:27015 on Windows (the development Mac uses its Unix socket). When no such
+service answers on Windows, `transport/cable/` reaches the iPad by itself. Either way the host discovers
 a device and requests a tunnel to iPad port 9877. The app listener binds only to
 loopback. EMLINK v1 starts with an eight-byte preamble, then a little-endian
 16-bit length and each existing datagram; invalid lengths over 1400 bytes fail

@@ -691,7 +691,7 @@ is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 
 ### No "Fix it" on a Mac
 
-Its repairs are for Windows: the firewall, Apple Devices, the display driver, the
+Its repairs are for Windows: the firewall, the cable, the display driver, the
 graphics card, and settings of the encoders there. A Mac's window therefore shows
 none of its buttons. What a Mac needs has a notice with its own button: a permission,
 "Try again" for the second screen, or "Reopen EternalMonitor".
@@ -748,11 +748,74 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   size instead. If Smoother has to rest there about as soon, it has the iPad's own pixels
   back and rests: less work didn't help. A film, and one with a resolution of its own, only makes
   it rest.
+- A rest of Smoother lasts a minute, and twice as long each further time, up to ten
+  minutes. After two minutes of movement at its frame rate the next rest is a short one
+  again: a moment now and then is no PC that is too slow. A rest for a slow connection
+  needs three such minutes. It ends only once the bitrate is back, so after two the
+  picture would change up to thirty times an hour on a connection that falls every four
+  minutes.
 - Windows doesn't say who set a scale. The app notes the one it had and its own in
   `vdd-scale.json` before it sets it, and puts the first back only while the display
   still has exactly its own. The note stays until the display is seen with the first
   again. After an app that was ended by force, the next run does that
   once it has the display on. A scale someone sets while the app doesn't run stays.
+
+### The cable without Apple Devices
+
+Before 0.4 Windows reached an iPad only while Apple's app Apple Devices was open,
+which few people knew. Now the PC reaches the iPad by itself
+(`host/src/transport/cable/`):
+
+- **The order.** Apple's service answers and lists the iPad: it is used, as before.
+  Otherwise our own way. An iPad has 15 seconds from the moment Windows has it
+  ready; the clock stands still while Windows sets it up and while the iPad is
+  locked or waits for Trust. After that one window offers Apple Devices.
+- **Which iPads.** One that has used our app over a cable on this PC, or any while
+  someone has our window open, on whatever page, and no iPad is connected. A device
+  that only shows the buttons doesn't count as one. When an iPad is connected over
+  Wi-Fi and only one is on a cable, that one is tried too, and let go without a word
+  if our app doesn't answer within 15 seconds, or if nobody unlocks it and taps Trust
+  within a minute. Every other iPad stays as Windows has it. The known ones are kept
+  in `cable.json` beside the settings, not by their serial numbers but by what those
+  become with a secret of this PC. "Forget all iPads" deletes that file, and lasts
+  until an iPad connects over a cable the next time.
+- **What it changes for others.** Windows has one event for all Apple devices.
+  While we hold it, an iPhone or a second iPad that is plugged in shows its second
+  interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
+  go once our iPad is open doesn't help: its interface goes away within two seconds.
+- **Only one side at a time.** Apple's service can't see an iPad we hold, and we
+  can't reach one it holds. Someone who opens Apple Devices gets a line with a
+  button that hands the iPad over. We never end another program. After the sign-in
+  Apple's service gets up to 30 seconds if Windows starts it by itself, and one
+  answer that fails is no reason to take an iPad from it.
+- **No driver of our own.** Everything goes through what Windows brings for an iPad
+  by itself. What isn't documented is in `undocumented.rs`, one sentence each, and
+  when one of them fails, the window comes up. Nothing waits for a driver that
+  doesn't answer: opening, closing, reading and writing have threads of their own.
+- **A way out of everything that stops.** An iPad that owes an answer for three
+  seconds gets one more call. The iPad answers it, not the app, so a quiet one is
+  left alone: no stream, the app in the background, a still picture. One that goes on
+  speaking for two seconds and answers nothing is awake and hears nothing any more:
+  its interface is opened again. One that says nothing at all may only be locked, so
+  its connection stays, the log says so, and our window says to unlock it. An iPad
+  that doesn't come back with its second interface is tried three times. When
+  Windows' driver itself hangs, the window says to unplug the cable, because Apple
+  Devices can't have the iPad then either. Unplugging the cable and plugging it in
+  again starts everything from the beginning. Only an iPad that is missing for a
+  moment after the PC slept, and is back in the same socket within ten seconds,
+  wasn't plugged in: one that somebody disconnected stays disconnected.
+- **One write at a time.** The driver takes several at once, but then the iPad soon
+  hears nothing more until its interface is opened again. The empty write that ends
+  a full packet counts too. The stand-in in the tests refuses a second one.
+- **Apple Devices from the Microsoft Store** goes through the interface of winget,
+  after a click on Install beside the Store's terms. Windows reads the description
+  of that interface from `Microsoft.Management.Deployment.winmd` next to the app
+  (from microsoft/winget-cli, MIT; its license ships beside it).
+- **A switch for everybody**: `cable_uses_apple_devices` in `docs/remote-config.md`
+  turns our own way off without an update, also in an app that runs. Turning it back
+  on needs a restart of the app.
+- Older iPad apps say that Apple Devices is missing when a PC doesn't offer
+  `HOSTCAP_USB`. A PC with its own way always offers it.
 
 ## Deferred
 

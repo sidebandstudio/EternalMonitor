@@ -26,6 +26,8 @@ use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::CURRENT_GENERATION;
+use eternal_host::transport::cable::way::{NotInstalled, Say};
+use eternal_host::transport::cable::{Cable, Progress, View, Wish};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::vdd_settings::Orientation;
@@ -315,7 +317,9 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_agent_hears_of_the_last_seconds_on_every_page(&pc);
     an_off_that_cannot_be_saved_is_said_on_the_page(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
+    the_window_of_a_cable_that_did_not_connect(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
+    the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
@@ -1648,28 +1652,198 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     pc.afresh();
 
     // The cable alone waits for something: Wi-Fi's code stays.
-    for (name, installed, says, button) in [
+    for (name, say, says, button) in [
         (
-            "home-apple-devices-missing",
-            false,
-            "Your cable needs one free app",
-            "Get Apple Devices",
+            "home-cable-getting-ready",
+            Say::GettingReady,
+            "Windows is still getting ready for your iPad",
+            "Use Wi-Fi",
         ),
         (
-            "home-apple-devices-closed",
-            true,
-            "Open Apple Devices to use the cable",
+            "home-cable-unlock",
+            Say::Unlock,
+            "Unlock your iPad",
+            "Use Wi-Fi",
+        ),
+        (
+            "home-cable-failed",
+            Say::Failed,
+            "The cable didn't connect",
             "Fix it",
         ),
     ] {
+        cable_says(say);
+        state(name, says, button, true);
+    }
+    pc.afresh();
+}
+
+/// An iPad on a cable that hasn't connected, and what the PC says about it.
+fn cable_says(say: Say) {
+    let mut stats = PIPELINE_STATS.lock();
+    stats.usb_service_reachable = false;
+    (stats.usb_cabled_devices, stats.usb_ipads) = (1, 1);
+    stats.cable = View {
+        say,
+        ..Default::default()
+    };
+}
+
+/// The small window goes from the question to Apple Devices without another
+/// one, and Wi-Fi is one click away the whole time.
+fn the_window_of_a_cable_that_did_not_connect(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let sorry = "Sorry, the cable didn't connect";
+    let not = |why| (Say::NotInstalled(why), Progress::Starting, false);
+    let could_not = "Apple Devices couldn't be installed";
+    let installing = "Installing Apple Devices";
+    let replug = "Unplug the cable and plug it in again";
+    for (name, (say, progress, installed), title, buttons) in [
+        (
+            "sorry",
+            (Say::Sorry, Progress::Starting, false),
+            sorry,
+            &["Install"][..],
+        ),
+        (
+            "sorry-installed",
+            (Say::Sorry, Progress::Starting, true),
+            sorry,
+            &["Use Apple Devices"],
+        ),
+        (
+            "unplug",
+            (Say::Unplug, Progress::Starting, true),
+            replug,
+            &[],
+        ),
+        (
+            "install-starts",
+            (Say::Installing, Progress::Starting, false),
+            installing,
+            &[],
+        ),
+        (
+            "install-downloads",
+            (Say::Installing, Progress::Getting(0.42), false),
+            installing,
+            &[],
+        ),
+        (
+            "install-ends",
+            (Say::Installing, Progress::Installing, false),
+            installing,
+            &[],
+        ),
+        (
+            "offline",
+            not(NotInstalled::Offline),
+            could_not,
+            &["Try again"],
+        ),
+        ("blocked", not(NotInstalled::Blocked), could_not, &[]),
+        ("old-windows", not(NotInstalled::OldWindows), could_not, &[]),
+        (
+            "no-space",
+            not(NotInstalled::NoSpace),
+            could_not,
+            &["Try again"],
+        ),
+        (
+            "store",
+            not(NotInstalled::Other),
+            could_not,
+            &["Open the Microsoft Store"],
+        ),
+        (
+            "connects",
+            (Say::Starting, Progress::Starting, true),
+            "Connecting with Apple Devices",
+            &[],
+        ),
+        (
+            "replug",
+            (Say::Replug, Progress::Starting, true),
+            replug,
+            &[],
+        ),
+    ] {
+        cable_says(say);
         {
             let mut stats = PIPELINE_STATS.lock();
-            stats.usb_service_reachable = false;
-            stats.usb_cabled_devices = 1;
-            stats.usb_ipads = 1;
-            stats.apple_devices_installed = installed;
+            stats.cable.progress = progress;
+            stats.cable.apple_devices = installed;
         }
-        state(name, says, button, true);
+        let (mut home, _commands) = window(&shared(), OPENS, 1.0);
+        // The dialog has the name of its title.
+        let open = |home: &Harness<'_, AnalyzerApp>| home.query_all_by_label(title).count();
+        assert!(open(&home) > 0, "{name}");
+        for button in [buttons, &["Use Wi-Fi"]].concat() {
+            home.get_by_role_and_label(Role::Button, button);
+        }
+        // What Install agrees to stands where it is clicked.
+        let terms = home.query_by_role_and_label(Role::Link, "Store License Terms");
+        assert_eq!(terms.is_some(), buttons == ["Install"], "{name}");
+        snapshot(&mut home, &format!("cable-window-{name}"));
+        // The cable works: it closes by itself.
+        pc.afresh();
+        home.run_steps(8);
+        assert_eq!(open(&home), 0, "{name}");
+        results.extend_harness(&mut home);
+    }
+
+    // Someone opened Apple Devices while the iPad is a screen here.
+    let shared = shared();
+    live(&shared, cable());
+    for (name, say, title, button) in [
+        (
+            "home-cable-held",
+            Say::CantSee,
+            "Apple Devices can't see your iPad",
+            true,
+        ),
+        ("home-cable-let-go", Say::LetGo, replug, false),
+    ] {
+        PIPELINE_STATS.lock().cable.say = say;
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        assert!(shows(&home, title), "{name}");
+        let offers = home.query_by_role_and_label(Role::Button, "Let Apple Devices use it");
+        assert_eq!(offers.is_some(), button, "{name}");
+        snapshot(&mut home, name);
+        results.extend_harness(&mut home);
+    }
+    pc.afresh();
+}
+
+/// Whoever has our window open wants the iPad on the cable, on whatever page,
+/// until one is connected. And "Forget" is for the cable, too.
+fn the_open_window_asks_for_the_cable(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    let cable_of_the_pc = Cable::for_test();
+    let wish = || cable_of_the_pc.heard().0;
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert_eq!(wish(), Wish::Person);
+    cable_says(Say::Nothing);
+    press(&mut home, "Settings");
+    home.run_steps(4);
+    assert_eq!(wish(), Wish::Person, "on another page");
+    assert!(!cable_of_the_pc.heard().1);
+    press(&mut home, "Forget");
+    assert!(cable_of_the_pc.heard().1);
+
+    // A device that only shows the buttons is no iPad with a picture.
+    let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    for (peer, hello, wished) in [
+        (wifi(), buttons, Wish::Person),
+        (wifi(), hello(12, TOKEN), Wish::Wifi),
+        (cable(), hello(12, TOKEN), Wish::Nobody),
+    ] {
+        pc.afresh();
+        let shared = self::shared();
+        connect_with(&shared, peer, Duration::ZERO, hello);
+        let (_home, _commands) = window(&shared, OPENS, 1.0);
+        assert_eq!(wish(), wished);
     }
     pc.afresh();
 }
