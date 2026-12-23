@@ -194,6 +194,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pairing.log_if_off();
     }
     if persisted.transport_v3 {
+        if let Some(dir) = eternal_host::settings::app_data_dir() {
+            shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
+                dir.join(eternal_host::ipads::RECORD),
+                eternal_host::settings::fresh_install(),
+                eternal_host::ipads::now_s(),
+            );
+        }
         eternal_host::transport::v3::enable(&shared);
     }
     // Each Troubleshooting knob: an environment variable (developers, CI)

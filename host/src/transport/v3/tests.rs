@@ -18,6 +18,8 @@ use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, Cli
 use eternal_wire::v3::wire::{media_datagram, HelloPayload, PairHello, RecordState};
 use eternal_wire::v3::SeededRandom;
 
+use crate::pairing::Pairing;
+
 const HOST_ID: Id16 = [0xB0; 16];
 const DAY_S: u64 = 24 * 60 * 60;
 /// The wall clock at the start of every test, in seconds.
@@ -1759,11 +1761,21 @@ fn the_pc_shows_one_qr_until_an_ipad_used_it() {
     rig.now += Duration::from_millis(1);
     let second = link(&mut rig, host_addr());
     assert_ne!(second.nonce_r, first.nonce_r, "its time is up");
+    let from = Pad::new(50_000).addr;
+    let (_, _, answer) = pair_with(&mut rig, &first, from, 8, None);
+    assert!(
+        matches!(answer, Some(PairResult::Done(_))),
+        "scanned just before: {answer:?}"
+    );
+    assert_eq!(
+        link(&mut rig, host_addr()),
+        second,
+        "still there for another"
+    );
     let elsewhere = SocketAddr::from(([10, 0, 0, 2], 47_700));
     let third = link(&mut rig, elsewhere);
     assert_eq!(third.addr, elsewhere);
     assert_ne!(third.nonce_r, second.nonce_r);
-    let from = Pad::new(50_000).addr;
     let (_, _, answer) = pair_with(&mut rig, &third, from, 7, None);
     assert!(matches!(answer, Some(PairResult::Done(_))), "{answer:?}");
     assert_ne!(link(&mut rig, elsewhere).nonce_r, third.nonce_r, "used");
@@ -1869,37 +1881,41 @@ async fn an_ipad_on_the_cable_pairs_with_the_offer_and_gets_a_sealed_picture() {
     }
 }
 
+struct WithPairing<'a>(&'a parking_lot::Mutex<Pairing>);
+
+impl ConfigSource for WithPairing<'_> {
+    fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+        Some(self.0)
+    }
+    fn stream_config(&self) -> StreamConfig {
+        TestConfig.stream_config()
+    }
+    fn host_name(&self) -> String {
+        TestConfig.host_name()
+    }
+}
+
 /// An iPad paired before v3 is offered it for its token, as long as the host
 /// takes v2. Everyone else gets the answer they always did.
 #[test]
 fn a_paired_ipad_on_wifi_is_offered_v3() {
-    use crate::pairing::Pairing;
     const TOKEN: Id16 = [0x22; 16];
-    struct Paired(parking_lot::Mutex<Pairing>);
-    impl ConfigSource for Paired {
-        fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
-            Some(&self.0)
-        }
-        fn stream_config(&self) -> StreamConfig {
-            TestConfig.stream_config()
-        }
-        fn host_name(&self) -> String {
-            TestConfig.host_name()
-        }
-    }
-    let config = |required| {
-        Paired(parking_lot::Mutex::new(
-            Pairing::new(required, TOKEN).unwrap(),
-        ))
-    };
+    let pairing = |required| parking_lot::Mutex::new(Pairing::new(required, TOKEN).unwrap());
     let mut rig = Rig::new(&world(&[]));
     let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 5], 50_000)));
     let at = rig.at();
     let mut ask = |connections, required, proto_max, token| {
         rig.session.set_connections(connections);
         let datagram = hello(proto_max, token);
+        let pairing = pairing(required);
         rig.host
-            .handle_datagram(&mut rig.session, from, &datagram, &config(required), at)
+            .handle_datagram(
+                &mut rig.session,
+                from,
+                &datagram,
+                &WithPairing(&pairing),
+                at,
+            )
             .map(|actions| offer_in(&actions.replies).with_token)
     };
     use Connections::{Both, V3};
@@ -1915,7 +1931,6 @@ fn a_paired_ipad_on_wifi_is_offered_v3() {
 /// host doesn't know, that of the pairing token.
 #[test]
 fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
-    use crate::pairing::Pairing;
     use eternal_wire::v2::control::{encode_control, identity_message, Identify, IDENTIFY_VERSION};
 
     struct AtHome(parking_lot::Mutex<Pairing>);
@@ -2231,6 +2246,15 @@ fn a_store_that_closes_ends_pairing() {
 
 /// Connects `pad` with record 0x21 and returns its session.
 fn connect_shared(shared: &crate::control::SharedControl, pad: &mut Pad, start: Instant) -> u32 {
+    connect_shared_as(shared, pad, start, &TestConfig)
+}
+
+fn connect_shared_as(
+    shared: &crate::control::SharedControl,
+    pad: &mut Pad,
+    start: Instant,
+    config: &impl ConfigSource,
+) -> u32 {
     let clock = WALL_S * 1_000_000;
     let key = ClientKey {
         dev_id: id(0x21),
@@ -2242,16 +2266,71 @@ fn connect_shared(shared: &crate::control::SharedControl, pad: &mut Pad, start: 
         let ClientOutput::Send(datagram) = output else {
             continue;
         };
-        let actions = on_datagram(shared, from, &datagram, &TestConfig, start).unwrap();
+        let actions = on_datagram(shared, from, &datagram, config, start).unwrap();
         for (_, reply) in actions.replies {
             to_host.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
         }
     }
     // Its ack waits for the store; a heartbeat makes it live as well.
-    for (_, reply) in tick(shared, &TestConfig, true, start).replies {
+    for (_, reply) in tick(shared, config, true, start).replies {
         pad.client.handle_datagram(Duration::ZERO, &reply, clock);
     }
     pad.live().expect("connected")
+}
+
+/// The host stops taking older iPads once the only one it knows has moved.
+/// The list shows it, and a removed one is off the list and has to pair again.
+#[test]
+fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
+    let world = world(&[(0x21, 2, None, true, 0)]);
+    let start = Instant::now();
+    // The list doesn't wait for the store.
+    let (writer, snapshot, _go, _thread) = panicking_writer(&world, 0);
+    let shared = runtime_with(writer, snapshot, start);
+    shared.session.lock().set_connections(Connections::Both);
+    let connections = || shared.session.lock().connections();
+    let pairing = shared.pairing.clone();
+    let token = pairing.lock().token();
+    let config = WithPairing(&pairing);
+    pairing.lock().ipads.seen(77, WALL_S);
+    let row = |connected| Paired {
+        slot: id(2),
+        name: "iPad 33".into(),
+        connected,
+    };
+    let list = || paired(&shared).unwrap().unwrap();
+    assert_eq!(list(), [row(false)]);
+    tick(&shared, &config, false, start);
+    assert_eq!(connections(), Connections::Both, "it has yet to move");
+    connect_shared_as(&shared, &mut Pad::new(50_000), start, &config);
+    assert_eq!(list(), [row(true)]);
+    tick(&shared, &config, false, start + EXPIRE_CHECK);
+    assert_eq!(connections(), Connections::V3);
+    assert!(!pairing.lock().ipads.takes_older());
+
+    assert!(remove(&shared, &id(2)), "no iPad needs the old token");
+    assert_ne!(pairing.lock().token(), token);
+    assert!(pairing.lock().ipads.is_removed(77));
+    tick(&shared, &config, false, start + EXPIRE_CHECK);
+    assert_eq!(list(), []);
+    let peer = PeerId::udp(Pad::new(50_000).addr);
+    let hello = |auth_token| {
+        let datagram = hello(3, auth_token);
+        match parse_control(&datagram) {
+            Ok((_, ControlMessage::Hello2(hello))) => hello,
+            _ => unreachable!(),
+        }
+    };
+    let mut pairing = pairing.lock();
+    let hello = hello(pairing.token());
+    assert_eq!(pairing.offers(peer, &hello), None);
+    assert!(pairing.authorize(peer, &hello, start).is_err());
+    let cable = PeerId::usb(3);
+    assert_eq!(
+        pairing.offers(cable, &hello),
+        Some(None),
+        "as any iPad on it"
+    );
 }
 
 /// Any other v2 message the host has for the iPad goes sealed, too, and

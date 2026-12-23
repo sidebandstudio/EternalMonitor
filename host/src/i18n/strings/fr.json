@@ -729,5 +729,12 @@
   "It may have been blocking your iPad": "Il bloquait peut-être votre iPad",
   "Windows Firewall lets your iPad in now": "Le pare-feu Windows laisse maintenant passer votre iPad",
   "Not possible on this PC": "Impossible sur ce PC",
-  "Putting it back": "Retour à l’état d’avant"
+  "Putting it back": "Retour à l’état d’avant",
+  "Remove": "Retirer",
+  "Start over": "Recommencer",
+  "This PC can't read its list of iPads": "Ce PC ne peut pas lire sa liste d’iPad",
+  "Start over, then each iPad scans the code once more.": "Recommencez, puis chaque iPad scannera le code une fois de plus.",
+  "Let older iPad apps connect": "Autoriser les anciennes apps iPad",
+  "Turns off by itself once all your iPads have a newer app.": "Se désactive tout seul quand tous vos iPad ont une app plus récente.",
+  "An older app has to be updated before it connects.": "Une ancienne app doit être mise à jour avant de se connecter."
 }

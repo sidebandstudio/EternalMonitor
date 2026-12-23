@@ -401,6 +401,8 @@ pub struct V3Host {
     outbox: VecDeque<StoreJob>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
+    /// The QR shown before this one, for a scan just before it changed.
+    pairing_before: PairingHost<PeerId>,
     /// The QR the PC shows, and until when.
     qr: Option<(QrPayload, Instant)>,
     /// Pairing with an [`Offer`], in the same way.
@@ -489,6 +491,7 @@ impl V3Host {
             companion: None,
             outbox: VecDeque::new(),
             pairing: pairing(PairMethod::Qr),
+            pairing_before: pairing(PairMethod::Qr),
             qr: None,
             offers: pairing(PairMethod::Offer),
             offered: None,
@@ -594,31 +597,33 @@ impl V3Host {
         let at = self.at(now);
         // Pairing only while the store can take its write; otherwise its
         // datagrams fall through and are dropped.
-        let method = match kind {
-            _ if self.pairings != Pairings::Ready => None,
-            V3Kind::Handshake1 => {
-                eternal_wire::v3::wire::extension_tag(datagram).and_then(PairMethod::of_tag)
+        let method = (kind == V3Kind::Handshake1)
+            .then(|| eternal_wire::v3::wire::extension_tag(datagram).and_then(PairMethod::of_tag))
+            .flatten();
+        let record = (kind == V3Kind::Sealed)
+            .then(|| eternal_wire::v3::record::RecordHeader::parse(datagram).ok())
+            .flatten()
+            .map(|header| header.session_id);
+        if self.pairings == Pairings::Ready {
+            let mut out = Vec::new();
+            let mut taken = false;
+            for pairing in [
+                &mut self.pairing,
+                &mut self.pairing_before,
+                &mut self.offers,
+            ] {
+                // A message 1 doesn't say which QR it is for.
+                if method == Some(pairing.method())
+                    || record.is_some() && record == pairing.session_id()
+                {
+                    out.extend(pairing.handle_datagram(at, &source, datagram, &self.creds));
+                    taken = true;
+                }
             }
-            V3Kind::Sealed => eternal_wire::v3::record::RecordHeader::parse(datagram)
-                .ok()
-                .and_then(|header| {
-                    let id = Some(header.session_id);
-                    if id == self.pairing.session_id() {
-                        Some(PairMethod::Qr)
-                    } else {
-                        (id == self.offers.session_id()).then_some(PairMethod::Offer)
-                    }
-                }),
-            _ => None,
-        };
-        if let Some(method) = method {
-            let pairing = match method {
-                PairMethod::Qr => &mut self.pairing,
-                PairMethod::Offer => &mut self.offers,
-            };
-            let out = pairing.handle_datagram(at, &source, datagram, &self.creds);
-            self.apply_pairing(out, now, &mut actions);
-            return Some(actions);
+            if taken {
+                self.apply_pairing(out, now, &mut actions);
+                return Some(actions);
+            }
         }
         if kind == V3Kind::Handshake1 {
             // Message 2 carries the host's HelloAck fields.
@@ -695,7 +700,10 @@ impl V3Host {
         });
         let (mut qr, until) = match shown {
             Some(shown) => shown,
-            None => (self.open_pairing(now, addr, host_name)?, now + QR_SHOWN),
+            None => {
+                std::mem::swap(&mut self.pairing, &mut self.pairing_before);
+                (self.open_pairing(now, addr, host_name)?, now + QR_SHOWN)
+            }
         };
         qr.v2_token = v2_token;
         let link = qr.encode();
@@ -746,6 +754,7 @@ impl V3Host {
     /// Closes the pairing window: its QR stops working.
     pub fn close_pairing(&mut self) {
         self.pairing.close();
+        self.pairing_before.close();
     }
 
     /// The live session moved: [`Session`] and the media follow.
@@ -827,6 +836,11 @@ impl V3Host {
                         retires,
                     });
                     if screen {
+                        if let (Some(pairing), Some(slot)) =
+                            (config.pairing(), self.creds.snapshot.slot_of(&dev_id))
+                        {
+                            pairing.lock().ipads.moved(hello.device_id, &slot);
+                        }
                         let hello = self.permitted(&dev_id, hello);
                         actions.merge(session.begin_v3(peer, session_id, &hello, config, now));
                         // The session it replaced in this pass is not a lost
@@ -1164,7 +1178,11 @@ impl V3Host {
             self.queued.clear();
             // No QR stays open, and a pairing in flight ends unanswered: it's
             // unknown whether its write landed.
-            for pairing in [&mut self.pairing, &mut self.offers] {
+            for pairing in [
+                &mut self.pairing,
+                &mut self.pairing_before,
+                &mut self.offers,
+            ] {
                 pairing.close();
                 pairing.abandon();
             }
@@ -1230,9 +1248,15 @@ impl V3Host {
                         StoreResult::Failed
                     }
                 };
-                let mut out = self.pairing.stored(at, &dev_id, result, &self.creds);
+                let mut out = Vec::new();
                 // Only one of them has a pairing of that id.
-                out.extend(self.offers.stored(at, &dev_id, result, &self.creds));
+                for pairing in [
+                    &mut self.pairing,
+                    &mut self.pairing_before,
+                    &mut self.offers,
+                ] {
+                    out.extend(pairing.stored(at, &dev_id, result, &self.creds));
+                }
                 self.apply_pairing(out, now, &mut actions);
             }
         }
@@ -1252,12 +1276,20 @@ impl V3Host {
         let at = self.at(now);
         let mut out = self.sessions.poll(at);
         self.pairing.poll(at);
+        self.pairing_before.poll(at);
         self.offers.poll(at);
         if now >= self.next_expire_check && !self.expiring {
             self.next_expire_check = now + EXPIRE_CHECK;
-            let now_s = (self.wall_origin_us
-                + u64::try_from(self.at(now).as_micros()).unwrap_or(0))
-                / 1_000_000;
+            let now_s = self.wall_s(now);
+            if session.connections() == Connections::Both {
+                let paired = !self.creds.snapshot.is_empty();
+                let closes = config
+                    .pairing()
+                    .is_some_and(|p| p.lock().ipads.close_if_all_moved(paired, now_s));
+                if closes {
+                    session.set_connections(Connections::V3);
+                }
+            }
             // A record whose Finalize is being written is active once it
             // lands (the writer runs jobs in order), so it doesn't expire.
             let expiring: Vec<Id16> = self
@@ -1730,6 +1762,86 @@ pub fn qr_link(
         .ok()
 }
 
+/// A device on the PC's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paired {
+    pub slot: Id16,
+    pub name: String,
+    pub connected: bool,
+}
+
+/// The devices paired with this PC, in v3 mode, or why they can't be read.
+pub fn paired(shared: &crate::control::SharedControl) -> Option<Result<Vec<Paired>, String>> {
+    let v3 = shared.v3.lock();
+    let host = &v3.as_ref()?.host;
+    if let Pairings::Unavailable(reason) = &host.pairings {
+        return Some(Err(reason.clone()));
+    }
+    let snapshot = &host.creds.snapshot;
+    let live = [host.streaming, host.companion].map(|live| snapshot.slot_of(&live?.dev_id));
+    let devices = snapshot.devices().into_iter();
+    // One being removed is off the list at once.
+    let devices = devices.filter(|d| !d.dev_ids.iter().all(|id| host.creds.key(id).is_none()));
+    Some(Ok(devices
+        .map(|device| Paired {
+            slot: device.slot_id,
+            connected: live.contains(&Some(device.slot_id)),
+            name: device.name,
+        })
+        .collect()))
+}
+
+/// Removes a device: its session ends, and it pairs again before the next.
+/// The token iPads had before v3 is replaced with it, unless an iPad that may
+/// have yet to move needs it. True if it was.
+pub fn remove(shared: &crate::control::SharedControl, slot: &Id16) -> bool {
+    if let Some(runtime) = shared.v3.lock().as_mut() {
+        let devices = runtime.host.creds.snapshot.devices();
+        let removed = devices.into_iter().find(|d| d.slot_id == *slot);
+        runtime.removes.extend(removed.map(|d| d.dev_ids));
+    }
+    let mut pairing = shared.pairing.lock();
+    pairing.ipads.remove(slot);
+    if !pairing.ipads.all_moved(crate::ipads::now_s()) {
+        return false;
+    }
+    let renewed = pairing.regenerate_token();
+    if let Err(error) = &renewed {
+        warn!(%error, "Could not renew the pairing token");
+    }
+    renewed.is_ok()
+}
+
+/// Removes every device.
+pub fn remove_all(shared: &crate::control::SharedControl) {
+    if let Some(runtime) = shared.v3.lock().as_mut() {
+        let devices = runtime.host.creds.snapshot.devices();
+        let all: Vec<Id16> = devices.into_iter().flat_map(|d| d.dev_ids).collect();
+        if !all.is_empty() {
+            runtime.request_remove(all);
+        }
+    }
+}
+
+/// Whether iPads without v3 connect too; `None` with v3 off, and on a Mac,
+/// which never took them.
+pub fn takes_older(shared: &crate::control::SharedControl) -> Option<bool> {
+    let on = shared.v3.lock().is_some() && !cfg!(target_os = "macos");
+    on.then(|| shared.session.lock().connections() == Connections::Both)
+}
+
+/// The switch for them in Settings. One that is connected stays so.
+pub fn take_older(shared: &crate::control::SharedControl, takes: bool) {
+    let connections = if takes {
+        Connections::Both
+    } else {
+        Connections::V3
+    };
+    shared.session.lock().set_connections(connections);
+    let mut pairing = shared.pairing.lock();
+    pairing.ipads.take_older(takes, crate::ipads::now_s());
+}
+
 /// How a datagram leaves ([`seal`]).
 pub enum Seal {
     /// As it is: it names no v3 session.
@@ -1893,10 +2005,11 @@ pub fn enable_with<D, K>(
         now,
         wall_us(),
     );
-    let connections = if cfg!(target_os = "macos") {
-        Connections::V3
-    } else {
+    let older = !cfg!(target_os = "macos") && shared.pairing.lock().ipads.takes_older();
+    let connections = if older {
         Connections::Both
+    } else {
+        Connections::V3
     };
     shared.session.lock().set_connections(connections);
     *shared.v3.lock() = Some(V3Runtime::new(host, writer));
@@ -1925,6 +2038,20 @@ pub fn enable(shared: &crate::control::SharedControl) {
         return;
     };
     enable_in(shared, &dir, KEYRING_SUBKEY);
+}
+
+/// Deletes pairings that can't be read any more, and starts with none. Every
+/// iPad pairs again.
+#[cfg(windows)]
+pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
+    eternal_credstore::keyring::DpapiRegistry::new(KEYRING_SUBKEY, KEYRING_VALUE).delete()?;
+    enable(shared);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn start_over(_: &crate::control::SharedControl) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// [`enable`] with the store in `dir` and the keyring under

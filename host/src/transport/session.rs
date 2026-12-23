@@ -1805,6 +1805,12 @@ impl Session {
         } else {
             actions.ended = self.end(EndReason::Superseded, now);
         }
+        if self.connections == Connections::Both && !matches!(source.link, LinkId::Browser { .. }) {
+            if let Some(pairing) = pairing.as_mut() {
+                let ipads = &mut pairing.ipads;
+                ipads.seen(hello.device_id, crate::ipads::now_s());
+            }
+        }
         let session_id = self.allocate_session_id();
         // An address whose last session ended before it answered (this
         // HELLO2 may have just superseded it) gets no media until it does.

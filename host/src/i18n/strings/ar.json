@@ -729,5 +729,12 @@
   "It may have been blocking your iPad": "ربما كان يحظر iPad",
   "Windows Firewall lets your iPad in now": "جدار حماية Windows يسمح الآن لجهاز iPad بالدخول",
   "Not possible on this PC": "غير ممكن على هذا الكمبيوتر",
-  "Putting it back": "جارٍ إرجاع ما كان"
+  "Putting it back": "جارٍ إرجاع ما كان",
+  "Remove": "إزالة",
+  "Start over": "البدء من جديد",
+  "This PC can't read its list of iPads": "تعذّر على هذا الكمبيوتر قراءة قائمة أجهزة iPad",
+  "Start over, then each iPad scans the code once more.": "ابدأ من جديد، ثم يمسح كل iPad الرمز مرة أخرى.",
+  "Let older iPad apps connect": "السماح لتطبيقات iPad الأقدم بالاتصال",
+  "Turns off by itself once all your iPads have a newer app.": "يتوقف من تلقاء نفسه عندما يصبح التطبيق أحدث على كل أجهزة iPad لديك.",
+  "An older app has to be updated before it connects.": "يجب تحديث التطبيق الأقدم قبل أن يتصل."
 }

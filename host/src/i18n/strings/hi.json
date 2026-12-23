@@ -729,5 +729,12 @@
   "It may have been blocking your iPad": "शायद यह आपके iPad को रोक रहा था",
   "Windows Firewall lets your iPad in now": "Windows फ़ायरवॉल अब आपके iPad को आने देता है",
   "Not possible on this PC": "इस PC पर संभव नहीं",
-  "Putting it back": "पहले जैसा किया जा रहा है"
+  "Putting it back": "पहले जैसा किया जा रहा है",
+  "Remove": "निकालें",
+  "Start over": "फिर से शुरू करें",
+  "This PC can't read its list of iPads": "यह PC अपनी iPad सूची नहीं पढ़ पा रहा",
+  "Start over, then each iPad scans the code once more.": "फिर से शुरू करें, फिर हर iPad एक बार और कोड स्कैन करेगा।",
+  "Let older iPad apps connect": "पुराने iPad ऐप को कनेक्ट होने दें",
+  "Turns off by itself once all your iPads have a newer app.": "आपके सभी iPad पर नया ऐप आते ही यह अपने-आप बंद हो जाएगा।",
+  "An older app has to be updated before it connects.": "पुराने ऐप को कनेक्ट होने से पहले अपडेट करना होगा।"
 }

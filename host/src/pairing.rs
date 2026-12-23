@@ -102,6 +102,8 @@ pub struct Pairing {
     budget: CodeBudget,
     /// Browsers' own, so theirs never pauses the iPads' codes.
     browser_budget: CodeBudget,
+    /// The iPads that connect without v3.
+    pub ipads: crate::ipads::Ipads,
 }
 
 pub struct Grant {
@@ -127,6 +129,7 @@ impl Pairing {
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
             browser_budget: CodeBudget::default(),
+            ipads: Default::default(),
         })
     }
 
@@ -242,7 +245,12 @@ impl Pairing {
         if peer.link.is_usb() || !self.required {
             return Some(None);
         }
-        bool::from(hello.auth_token.ct_eq(&self.token)).then_some(Some(self.token))
+        self.is_paired(hello).then_some(Some(self.token))
+    }
+
+    /// Whether `hello` comes from an iPad this PC is paired with.
+    fn is_paired(&self, hello: &Hello2) -> bool {
+        bool::from(hello.auth_token.ct_eq(&self.token)) && !self.ipads.is_removed(hello.device_id)
     }
 
     pub fn authorize(
@@ -264,7 +272,7 @@ impl Pairing {
                 new_pairing: false,
             });
         }
-        if bool::from(hello.auth_token.ct_eq(&self.token)) {
+        if self.is_paired(hello) {
             return Ok(Grant {
                 token: self.token,
                 used_code: false,

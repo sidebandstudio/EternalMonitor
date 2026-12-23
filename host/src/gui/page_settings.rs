@@ -143,6 +143,7 @@ impl AnalyzerApp {
     }
 
     fn ipad_rows(&mut self, ui: &mut Ui) {
+        self.paired_rows(ui);
         let required = self.control.shared.pairing.lock().required;
         let mut ask = required;
         widgets::setting_row(
@@ -161,6 +162,7 @@ impl AnalyzerApp {
             widgets::row_note(ui, tr(NO_CODE_WARNING), WARNING);
         }
         widgets::rule(ui);
+        self.older_ipads_row(ui);
         let forget = tr("Forget");
         let mut clicked = false;
         widgets::setting_row(
@@ -177,6 +179,74 @@ impl AnalyzerApp {
         }
         if let Some(error) = &self.pairing_error {
             widgets::row_note(ui, error, DANGER);
+        }
+    }
+
+    /// Each iPad with keys of its own. One that connects as before has none.
+    fn paired_rows(&mut self, ui: &mut Ui) {
+        let devices = match crate::transport::v3::paired(&self.control.shared) {
+            None => return,
+            Some(Err(_)) => return self.pairings_unreadable_row(ui),
+            Some(Ok(devices)) => devices,
+        };
+        let remove = tr("Remove");
+        for device in devices {
+            let state = if device.connected {
+                tr("Connected")
+            } else {
+                ""
+            };
+            let width = widgets::button_width(ui, None, remove);
+            let mut clicked = false;
+            ui.push_id(device.slot, |ui| {
+                widgets::setting_row(ui, &device.name, state, width, |ui| {
+                    let button = widgets::button(ui, Tone::Secondary, None, remove);
+                    let name = format!("{remove}, {}", device.name);
+                    widgets::automation_id_as(&button, "Remove", &name);
+                    clicked = button.clicked();
+                });
+            });
+            widgets::rule(ui);
+            if clicked {
+                self.remove_ipad(&device.slot);
+            }
+        }
+    }
+
+    fn pairings_unreadable_row(&mut self, ui: &mut Ui) {
+        let start_over = tr("Start over");
+        let mut clicked = false;
+        widgets::setting_row(
+            ui,
+            tr("This PC can't read its list of iPads"),
+            tr("Start over, then each iPad scans the code once more."),
+            widgets::button_width(ui, None, start_over),
+            |ui| {
+                clicked = widgets::button(ui, Tone::Secondary, None, start_over).clicked();
+            },
+        );
+        widgets::rule(ui);
+        if clicked {
+            self.start_pairing_over();
+        }
+    }
+
+    fn older_ipads_row(&mut self, ui: &mut Ui) {
+        let Some(takes) = crate::transport::v3::takes_older(&self.control.shared) else {
+            return;
+        };
+        let text = if takes {
+            tr("Turns off by itself once all your iPads have a newer app.")
+        } else {
+            tr("An older app has to be updated before it connects.")
+        };
+        let mut take = takes;
+        widgets::setting_row(ui, tr("Let older iPad apps connect"), text, 64.0, |ui| {
+            widgets::toggle(ui, &mut take, "Let older iPad apps connect");
+        });
+        widgets::rule(ui);
+        if take != takes {
+            crate::transport::v3::take_older(&self.control.shared, take);
         }
     }
 

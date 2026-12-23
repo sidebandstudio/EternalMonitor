@@ -16,6 +16,6 @@ pub mod testing;
 pub use disk::{Disk, StdDisk};
 pub use keyring::Keyring;
 pub use store::{
-    CredentialSnapshot, CredentialStore, Discarded, Finalize, NewRecord, OpenReport, RecordInfo,
-    Recovery, StoreCredentials, StoreError,
+    CredentialSnapshot, CredentialStore, Device, Discarded, Finalize, NewRecord, OpenReport,
+    RecordInfo, Recovery, StoreCredentials, StoreError,
 };

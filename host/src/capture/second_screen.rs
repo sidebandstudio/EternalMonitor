@@ -1988,6 +1988,10 @@ fn finish_saving_within(shared: &SharedControl, wait: Duration) -> bool {
     {
         warn!("Could not save the monitors' refresh rates — quitting without them");
     }
+    let ipads = shared.pairing.lock().ipads.saver();
+    if !ipads.flush(wait.min(crate::vdd_settings::RECORD_RETRY)) {
+        warn!("Could not save which iPads have moved to the new connection — quitting without it");
+    }
     let cursor = shared.vdd_cursor.lock().saver.clone();
     if !cursor.flush(wait.min(crate::vdd_settings::RECORD_RETRY)) {
         warn!("Could not keep the virtual display's pointer record — quitting without it");

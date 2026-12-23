@@ -1060,6 +1060,7 @@ impl<D: Disk, K: Keyring> CredentialStore<D, K> {
                     replaces: r.replaces,
                     rights: r.rights,
                     created_at_s: r.created_at_s,
+                    device_name: r.device_name.clone(),
                 },
             );
         }
@@ -1110,16 +1111,46 @@ pub struct CredentialSnapshot {
 }
 
 /// What the snapshot keeps of each record besides its key.
-#[derive(Clone, Copy)]
 struct RecordMeta {
     slot_id: Id16,
     state: RecordState,
     replaces: Option<Id16>,
     rights: u8,
     created_at_s: u64,
+    device_name: String,
+}
+
+/// One device on the host's list: a slot with a record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub slot_id: Id16,
+    /// The name it paired with last.
+    pub name: String,
+    pub dev_ids: Vec<Id16>,
 }
 
 impl CredentialSnapshot {
+    /// The devices with a record, in the order they first paired.
+    pub fn devices(&self) -> Vec<Device> {
+        let mut records: Vec<_> = self.meta.iter().collect();
+        records.sort_unstable_by_key(|(dev_id, m)| (m.created_at_s, **dev_id));
+        let mut devices: Vec<Device> = Vec::new();
+        for (dev_id, record) in records {
+            let i = devices.iter().position(|d| d.slot_id == record.slot_id);
+            let i = i.unwrap_or_else(|| {
+                devices.push(Device {
+                    slot_id: record.slot_id,
+                    name: String::new(),
+                    dev_ids: Vec::new(),
+                });
+                devices.len() - 1
+            });
+            devices[i].name.clone_from(&record.device_name);
+            devices[i].dev_ids.push(*dev_id);
+        }
+        devices
+    }
+
     pub fn key(&self, dev_id: &Id16) -> Option<Zeroizing<Key32>> {
         self.keys.get(dev_id).map(|k| Zeroizing::new(***k))
     }

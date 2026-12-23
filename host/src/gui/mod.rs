@@ -1132,13 +1132,28 @@ impl AnalyzerApp {
         match result {
             Ok(()) => {
                 self.last_ipad = None;
+                self.control.shared.pairing.lock().ipads.forget();
+                crate::transport::v3::remove_all(&self.control.shared);
                 self.persist_settings();
             }
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
         }
     }
 
-    fn pairing_failed(&mut self, what: &str, error: &getrandom::Error) {
+    fn remove_ipad(&mut self, slot: &[u8; 16]) {
+        if crate::transport::v3::remove(&self.control.shared, slot) {
+            // The token iPads had before is another one now.
+            self.persist_settings();
+        }
+    }
+
+    fn start_pairing_over(&mut self) {
+        if let Err(error) = crate::transport::v3::start_over(&self.control.shared) {
+            self.pairing_failed("Could not start the pairings over", &error);
+        }
+    }
+
+    fn pairing_failed(&mut self, what: &str, error: &dyn std::fmt::Display) {
         tracing::warn!(%error, "{what}");
         self.pairing_error = Some(tr("That didn't work. Try again.").to_owned());
     }

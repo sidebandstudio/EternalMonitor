@@ -450,7 +450,7 @@ impl DpapiRegistry {
         }
     }
 
-    /// Removes the value, for tests.
+    /// Removes the value, readable or not. The next open starts an empty store.
     pub fn delete(&self) -> io::Result<()> {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};

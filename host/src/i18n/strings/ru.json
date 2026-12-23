@@ -729,5 +729,12 @@
   "It may have been blocking your iPad": "Возможно, он блокировал ваш iPad",
   "Windows Firewall lets your iPad in now": "Брандмауэр Windows теперь пропускает ваш iPad",
   "Not possible on this PC": "На этом ПК невозможно",
-  "Putting it back": "Возвращаем как было"
+  "Putting it back": "Возвращаем как было",
+  "Remove": "Удалить",
+  "Start over": "Начать заново",
+  "This PC can't read its list of iPads": "Этот ПК не может прочитать свой список iPad",
+  "Start over, then each iPad scans the code once more.": "Начните заново, затем каждый iPad ещё раз отсканирует код.",
+  "Let older iPad apps connect": "Разрешить старые версии приложения на iPad",
+  "Turns off by itself once all your iPads have a newer app.": "Отключится само, когда на всех ваших iPad будет новая версия.",
+  "An older app has to be updated before it connects.": "Старую версию нужно обновить, чтобы она подключилась."
 }
