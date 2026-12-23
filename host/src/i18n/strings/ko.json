@@ -1231,5 +1231,6 @@
   "Older iPad apps can't connect any more": "이전 버전 iPad 앱은 더 이상 연결할 수 없습니다",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "iPad에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다.",
   "They came from a device on your Wi-Fi. None of them let it in.": "Wi-Fi에 있는 기기에서 입력한 코드입니다. 어떤 코드로도 연결되지 않았습니다.",
-  "Show the code": "코드 표시"
+  "Show the code": "코드 표시",
+  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "잘못된 코드가 너무 많습니다. 이전 버전 iPad 앱은 {minutes}분 후에 다시 시도할 수 있습니다."
 }

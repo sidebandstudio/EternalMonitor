@@ -2472,6 +2472,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     let pairing = shared.pairing.clone();
     let token = pairing.lock().token();
     let config = WithPairing(&pairing);
+    pairing.lock().ipads = crate::ipads::Ipads::kept_from_the_start();
     pairing.lock().ipads.seen(77, false, WALL_S);
     let row = |connected| Paired {
         slot: id(2),
@@ -3126,6 +3127,29 @@ fn a_device_beside_the_screen_has_a_session_of_its_own() {
     assert_eq!(other.delivered(PacketType::Pong as u8), 1);
 }
 
+/// One that goes on over another link says so, and leaves its place at once.
+#[test]
+fn a_device_beside_the_screen_that_says_goodbye_is_gone() {
+    let mut rig = both(&[(0xC1, 3, None, true, 0), (0xC2, 4, None, true, 0)]);
+    for reason in [ByeReason::Superseded, ByeReason::UserDisconnect] {
+        let mut phone = companion(50_010);
+        rig.now += Duration::from_millis(10);
+        connect(&mut rig, &mut phone, 0xC1);
+        assert!(phone.live().is_some());
+        let bye = encode_control(0, 0, &ControlMessage::Bye(reason));
+        let body = &bye[CONTROL_HEADER_SIZE..];
+        let record = phone
+            .client
+            .seal(rig.now, PacketType::Bye as u8, body)
+            .unwrap();
+        rig.receive(phone.addr, &record);
+        assert!(rig.host.companion.is_none(), "{reason:?}");
+    }
+    let mut other = companion(50_020);
+    connect(&mut rig, &mut other, 0xC2);
+    assert!(other.live().is_some());
+}
+
 #[test]
 fn a_device_beside_the_screen_connects_while_nothing_streams() {
     use super::super::session::NotStreaming;
@@ -3166,6 +3190,16 @@ fn a_device_gets_only_the_session_it_has_the_right_to() {
     assert!(pad
         .saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.rights == RIGHT_SCREEN)));
     assert!(send_input(&mut rig, &mut pad, 7).is_none());
+}
+
+/// Everything there was before the camera is everything still.
+#[test]
+fn a_device_from_before_the_camera_has_the_right_to_it() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0x21);
+    let all = RIGHT_SCREEN | RIGHT_CONTROLS | RIGHT_CAMERA;
+    assert!(pad.saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.rights == all)));
 }
 
 #[test]

@@ -217,6 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
                 dir.join(eternal_host::ipads::RECORD),
                 eternal_host::settings::fresh_install(),
+                eternal_host::ipads::BUILT,
                 eternal_host::ipads::now_s(),
             );
         }
