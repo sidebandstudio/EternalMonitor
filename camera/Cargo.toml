@@ -1,0 +1,34 @@
+[package]
+name = "eternal-camera"
+# Ships inside EternalMonitor-Setup.exe; it has no release version of its own.
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# The DLL Windows' camera service loads; the tests use the rlib.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+eternal-wire = { path = "../proto" }
+
+[target.'cfg(windows)'.dependencies]
+# `implement` needs it by name.
+windows-core = "0.58"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.58"
+features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]

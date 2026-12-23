@@ -32,6 +32,11 @@ function Get-Failures([string]$Text) {
         $failures += 'Setup reads the Windows version outside FailVddStep'
     }
 
+    # The camera for the programs on this PC is off: Setup neither has its DLL nor registers it.
+    if ($Text -match 'camera|InprocServer32') {
+        $failures += 'The camera is in Setup'
+    }
+
     # A fresh install installs the driver on every Windows; a registered one is kept.
     $needs = Get-Routine $Text 'function NeedsVddInstall: Boolean;'
     if ($needs -notmatch '(?s)\nbegin\s*Result := not ReadVddRegistration\(Directory, Version\);\s*if not Result then\s*Log\([^;]*\);\s*end;$') {
@@ -106,6 +111,9 @@ function Get-Failures([string]$Text) {
 
 $failures = @(Get-Failures $iss)
 if ($failures) { throw "Windows 10 checks failed:`n  " + ($failures -join "`n  ") }
+# Setup takes every DLL this script puts beside the app.
+$build = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\..\scripts\build-installer.ps1')
+if ($build -match 'camera') { throw 'The camera is in Setup: build-installer.ps1 adds it' }
 
 # Each broken copy must fail.
 function Add-AfterBegin([string]$Text, [string]$Header, [string]$Line) {
@@ -115,6 +123,9 @@ $broken = [ordered]@{
     'Windows 10 build' = $iss.Replace('FirstWindows11Build = 22000;', 'FirstWindows11Build = 19041;')
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
     'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
+    'camera file' = $iss.Replace('[Icons]', "Source: `"{#StagingDir}\EternalMonitor-camera.dll`"; DestDir: `"{app}`"`n[Icons]")
+    'camera registered' = $iss.Replace('[Icons]', "[Registry]`nRoot: HKLM64; Subkey: `"SOFTWARE\Classes\CLSID\{{2F1D86A4}\InprocServer32`"`n[Icons]")
+    'camera removed at uninstall' = $iss.Replace('[Icons]', "[UninstallRun]`nFilename: `"{app}\EternalMonitor-host.exe`"; Parameters: `"--remove-camera`"`n[Icons]")
     'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
     'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
     'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')

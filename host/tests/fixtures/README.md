@@ -11,3 +11,8 @@ file with a comment holding a folder path and a card name in non-ASCII text,
 saved in Windows code page 949 and 936 as Notepad's ANSI does: the
 `encoding='utf-8'` declaration stays. They were made with Python's `cp949` and
 `gbk` codecs, so they do not depend on the Windows conversion under test.
+
+`ipad_camera.txt` holds six pictures from the iPad app's `CameraEncoder`, cut by
+its `CameraSender` in the simulator, one piece a line in hexadecimal: 1280x720,
+red on the left and blue on the right, with a little more light in the red each
+time. `host/src/camera/tests.rs` tests that the host decodes them.

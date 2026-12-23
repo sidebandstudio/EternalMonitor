@@ -78,7 +78,8 @@ final class DeckScreenTests: UITestCase {
     }
 
     private func wasPressed(_ button: XCUIElement, within seconds: Double) -> Bool {
-        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "No answer"), object: button)
+        // Each is there for a moment only, and a busy Mac doesn't look often.
+        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", ["Waiting", "No answer"]), object: button)
         return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
     }
 
