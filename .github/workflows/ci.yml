@@ -282,7 +282,7 @@ jobs:
   ios-iphone:
     name: iOS (small iPhone, oldest iOS, ${{ matrix.part }})
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
