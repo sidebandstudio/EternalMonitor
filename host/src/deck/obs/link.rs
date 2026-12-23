@@ -480,6 +480,35 @@ fn text(of: &Value) -> Option<String> {
     of.as_str().map(String::from)
 }
 
+impl Output {
+    /// Takes in what OBS says happened to it. Asked right then, OBS can still
+    /// answer as if it ran, and nothing would ever correct that. Returns
+    /// whether to ask for how long it has been running.
+    fn hear(&mut self, about: &Value) -> bool {
+        let state = about["outputState"].as_str().unwrap_or_default();
+        let (now, ask) = match state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_") {
+            "STARTED" => (Self::Since(Instant::now()), false),
+            "STOPPED" => (Self::Off, false),
+            "PAUSED" => (Self::Paused, false),
+            "RECONNECTING" => (Self::Lost, false),
+            "RESUMED" | "RECONNECTED" => (Self::Since(Instant::now()), true),
+            "STARTING" | "STOPPING" => return false,
+            _ => return true,
+        };
+        *self = now;
+        ask
+    }
+
+    /// Takes in what OBS answered. Just after it went on, the answer can
+    /// still be the one from before.
+    fn learn(&mut self, now: Self) {
+        let before = matches!(self, Self::Since(_)) && matches!(now, Self::Paused | Self::Lost);
+        if !before {
+            *self = now;
+        }
+    }
+}
+
 impl Seen {
     /// Takes in an event. Returns what has to be asked now.
     fn hear(&mut self, event: &Value, about: &Value) -> Option<Ask> {
@@ -491,8 +520,8 @@ impl Seen {
             "SceneListChanged" | "SceneNameChanged" | "CurrentSceneCollectionChanged" => {
                 Some(SCENES)
             }
-            "RecordStateChanged" => Some(RECORDING),
-            "StreamStateChanged" => Some(LIVE),
+            "RecordStateChanged" => self.recording.hear(about).then_some(RECORDING),
+            "StreamStateChanged" => self.live.hear(about).then_some(LIVE),
             "InputMuteStateChanged" => {
                 let name = about["inputName"].as_str()?;
                 let mut inputs = self.inputs.iter_mut();
@@ -534,8 +563,8 @@ impl Seen {
                     .collect();
                 self.on_air = text(&about["currentProgramSceneName"]).unwrap_or_default();
             }
-            "recording" => self.recording = output(),
-            "live" => self.live = output(),
+            "recording" => self.recording.learn(output()),
+            "live" => self.live.learn(output()),
             "inputs" => {
                 let inputs: Vec<_> = list("inputs")
                     .filter_map(|input| text(&input["inputName"]))

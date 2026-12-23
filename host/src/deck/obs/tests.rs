@@ -312,8 +312,9 @@ fn a_press_on_what_is_no_longer_so_does_nothing() {
 
     // One tap ends it. The second of a double tap starts no other one.
     tap(&mut obs, &record, start, 0);
-    sample.recording.store(false, Ordering::SeqCst);
-    sample.tell("RecordStateChanged", json!({}));
+    // OBS says so before it answers that way.
+    let stopped = json!({"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED"});
+    sample.tell("RecordStateChanged", stopped);
     looks(&mut obs, &record, Look::Plain);
     tap(&mut obs, &record, start, 200);
     assert_eq!(orders(&sample), ["StopRecord"]);
@@ -336,10 +337,34 @@ fn a_lost_stream_is_not_live() {
     let now = looks(&mut obs, &live, Look::Warn);
     assert_eq!(now.says, Some(say("Reconnecting")));
     assert_eq!(now.tap, Some("ask_to_end"));
-    sample.lost.store(false, Ordering::SeqCst);
+    // It says so before it answers that way.
     let back = state("OBS_WEBSOCKET_OUTPUT_RECONNECTED");
     sample.tell("StreamStateChanged", back);
     looks(&mut obs, &live, Look::Hot);
+}
+
+/// What OBS says happened counts, whatever it answers right then.
+#[test]
+fn a_recording_is_paused_and_ended_when_obs_says_so() {
+    let sample = Sample::open();
+    let mut obs = connected(&sample);
+    let record = action("record");
+    looks(&mut obs, &record, Look::Hot);
+    for (state, says) in [
+        ("PAUSED", "Paused"),
+        ("RESUMED", "Recording"),
+        ("STOPPED", "Off"),
+        ("STARTED", "Recording"),
+    ] {
+        let state = format!("OBS_WEBSOCKET_OUTPUT_{state}");
+        sample.tell("RecordStateChanged", json!({"outputState": state}));
+        until(|| {
+            obs.refresh();
+            let now = obs.face(&record).now.says;
+            let now = now.map(|now| now.spoken(crate::i18n::Lang::En));
+            now.filter(|now| now.starts_with(says))
+        });
+    }
 }
 
 #[test]
