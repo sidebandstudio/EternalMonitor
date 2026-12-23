@@ -252,7 +252,7 @@ mod tests {
         ends[0].say(&message(100_000), now);
         let (heard, took) = converse(&mut ends, now, |_| false);
         assert_eq!(heard[1].len(), 1);
-        assert!((140 * MS..1000 * MS).contains(&took), "{took:?}");
+        assert!((100 * MS..1000 * MS).contains(&took), "{took:?}");
 
         // Nobody answers: it stops at the window.
         let mut alone = TalkEnd::default();

@@ -93,4 +93,5 @@ never logged. Going live takes a second press within three seconds.
 (`host/tests/gui_buttons.rs`). In a Debug build of the app, `EM_UI_PREVIEW=deck`,
 `deck-panel` and `role` show the buttons without a computer. The ignored test
 `a_real_computer_answers` reads and changes this computer's sound and puts it
-back.
+back. `a_signed_in_computer_opens_and_presses` opens the calculator and presses
+a shortcut only it hears.
