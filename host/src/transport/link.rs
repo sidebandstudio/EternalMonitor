@@ -6,7 +6,7 @@ use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -18,6 +18,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
+
+use super::v3::{self, Seal, V3Runtime};
 
 pub const PREAMBLE: &[u8; 8] = b"EMLINK\x01\x00";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -557,6 +559,9 @@ struct WriterState {
     ready: Notify,
     closed: watch::Sender<bool>,
     lifetime: Mutex<Lifetime>,
+    /// Seals what goes to a v3 session, when it is written: the queues read
+    /// the packets, and mark sound after a gap.
+    v3: OnceLock<Arc<Mutex<Option<V3Runtime>>>>,
     /// Control datagrams fully written to the stream, in queue order.
     controls_written: watch::Sender<u64>,
     force_idr: Arc<AtomicBool>,
@@ -584,6 +589,20 @@ impl WriterState {
             .closed
             .get_or_insert((cause, Instant::now()));
         let _ = self.closed.send(true);
+    }
+
+    /// Writes `packet`, sealed if it is for a v3 session, or not at all once
+    /// that is over.
+    async fn write(&self, writer: &mut (impl AsyncWrite + Unpin), packet: &[u8]) -> io::Result<()> {
+        let sealed = self
+            .v3
+            .get()
+            .map_or(Seal::Clear, |v3| v3::seal(v3, packet, super::now()));
+        match sealed {
+            Seal::Clear => write_datagram(writer, packet).await,
+            Seal::Sealed(record) => write_datagram(writer, &record).await,
+            Seal::Over => Ok(()),
+        }
     }
 
     fn wrote(&self, control: bool) {
@@ -621,7 +640,7 @@ pub enum Line {
     /// The iPad hasn't said a word.
     #[default]
     Open,
-    /// It said hello, so it connects or is connected.
+    /// It said hello, or something sealed, so it connects or is connected.
     Used,
     /// It said it is disconnected and waits for its user.
     Quiet,
@@ -674,6 +693,7 @@ impl FramedLink {
                 last_read: opened,
                 closed: None,
             }),
+            v3: OnceLock::new(),
             controls_written: watch::channel(0).0,
             force_idr,
             stats: Arc::new(FramedStats::default()),
@@ -716,6 +736,11 @@ impl FramedLink {
         }
     }
 
+    /// The link serves v3 sessions of `v3` too, from now on.
+    pub(super) fn serve_v3(&self, v3: &Arc<Mutex<Option<V3Runtime>>>) {
+        let _ = self.state.v3.set(Arc::clone(v3));
+    }
+
     pub fn take_inbound(&mut self) -> Option<mpsc::Receiver<Inbound>> {
         self.inbound.take()
     }
@@ -729,12 +754,14 @@ impl FramedLink {
     /// The iPad sent `datagram`.
     pub fn heard(&self, datagram: &[u8]) {
         use eternal_wire::v2::{classify, control, Classified, PacketType};
+        use eternal_wire::v3::wire::{classify as classify_v3, V3Kind};
         let line = match classify(datagram) {
             Classified::Control(PacketType::Hello2) => Line::Used,
             Classified::Control(PacketType::Call) => match control::parse_control(datagram) {
                 Ok((_, control::ControlMessage::Call(control::CallWish::Quiet))) => Line::Quiet,
                 _ => return,
             },
+            _ if classify_v3(datagram) != V3Kind::Other => Line::Used,
             _ => return,
         };
         *self.line.lock() = line;
@@ -884,7 +911,7 @@ async fn write_loop(mut writer: impl AsyncWrite + Unpin, state: &WriterState) ->
             tokio::select! {
                 biased;
                 _ = closed.changed() => return Ok(()),
-                sent = write_datagram(&mut writer, &packet) => sent?,
+                sent = state.write(&mut writer, &packet) => sent?,
             }
             state.wrote(control);
         } else if let Some(frame) = frame {
@@ -894,7 +921,7 @@ async fn write_loop(mut writer: impl AsyncWrite + Unpin, state: &WriterState) ->
                 tokio::select! {
                     biased;
                     _ = closed.changed() => return Ok(()),
-                    sent = write_datagram(&mut writer, &packet) => sent?,
+                    sent = state.write(&mut writer, &packet) => sent?,
                 }
                 // Audio and control can pass between video datagrams, without
                 // ever interrupting a partly written TCP frame prefix/body.
@@ -902,7 +929,7 @@ async fn write_loop(mut writer: impl AsyncWrite + Unpin, state: &WriterState) ->
                     tokio::select! {
                         biased;
                         _ = closed.changed() => return Ok(()),
-                        sent = write_datagram(&mut writer, &priority) => sent?,
+                        sent = state.write(&mut writer, &priority) => sent?,
                     }
                     state.wrote(control);
                 }
@@ -929,6 +956,27 @@ mod tests {
     use super::*;
     use eternal_wire::v2::control::{encode_control, ControlMessage, Ping};
     use eternal_wire::v2::media::MEDIA_HEADER_SIZE;
+
+    /// What an iPad says on the cable tells whether it uses the line.
+    #[tokio::test]
+    async fn a_line_with_a_sealed_connection_is_used() {
+        use eternal_wire::v2::control::CallWish;
+        let (ours, _theirs) = tokio::io::duplex(1024);
+        let force_idr = Arc::new(AtomicBool::new(false));
+        let link = FramedLink::connect(ours, PeerId::usb(3), force_idr)
+            .await
+            .unwrap();
+        let quiet = encode_control(0, 1, &ControlMessage::Call(CallWish::Quiet));
+        for sealed in [eternal_wire::v3::SEALED_TYPE, 0x41] {
+            let mut datagram = [0; 64];
+            datagram[..4].copy_from_slice(&[b'E', b'M', 2, sealed]);
+            assert_ne!(link.line(), Line::Used);
+            link.heard(&datagram);
+            assert_eq!(link.line(), Line::Used);
+            link.heard(&quiet);
+            assert_eq!(link.line(), Line::Quiet);
+        }
+    }
 
     #[tokio::test]
     async fn a_writable_socket_can_yield_without_counting_a_wait() {

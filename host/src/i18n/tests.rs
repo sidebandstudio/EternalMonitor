@@ -83,15 +83,15 @@ fn translations_are_unique_within_a_language() {
 }
 
 /// Every `tr("…")` in the source has a key, and every key is still used. The
-/// deck's `say("…")` counts as one: its texts are translated where they are
-/// read.
+/// tray's `label_with("…")` counts as one, and so does the deck's `say("…")`:
+/// its texts are translated where they are read.
 #[test]
 fn the_source_and_the_english_file_agree() {
     let english = strings(Lang::En);
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut literals = BTreeSet::new();
     let mut translated = BTreeSet::new();
-    let pattern = regex::Regex::new(r#"\btrf?\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
+    let pattern = regex::Regex::new(r#"\b(?:trf?|label_with)\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let said = regex::Regex::new(r#"\bsay(?:_with)?\(\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
     // A quote that starts or ends no ordinary text.
@@ -175,6 +175,9 @@ fn the_source_and_the_english_file_agree() {
         // The first name of a PC, which iPads show.
         "{name}'s PC",
         "{name}'s laptop",
+        // What a program's picture says before a device's camera is on.
+        "Open EternalMonitor on your iPad",
+        "Choose a camera on your iPad",
         // The kinds of feedback.
         "Problem",
         "Idea",

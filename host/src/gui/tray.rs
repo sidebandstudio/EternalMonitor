@@ -1,6 +1,6 @@
 //! Keep the root window's close paths distinct, and own its Windows tray icon.
 
-mod menu;
+pub(super) mod menu;
 #[cfg(windows)]
 mod popup;
 
@@ -84,6 +84,11 @@ impl super::AnalyzerApp {
                     TrayAction::Open => self.tray.open(),
                     TrayAction::Quit => self.tray.quit(),
                     TrayAction::Disconnect => self.control.shared.disconnect_ipad(),
+                    TrayAction::StopCamera => {
+                        if let Some(camera) = self.control.shared.camera.get() {
+                            camera.stop();
+                        }
+                    }
                     TrayAction::Mode(mode) => {
                         let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
                         self.set_screen_mode(mode, running);
@@ -91,6 +96,7 @@ impl super::AnalyzerApp {
                 },
             }
         }
+        crate::gui::update_toast::imp::show_camera(self.camera_on().is_some());
         if show_at.is_none() && !popup::is_open() {
             return;
         }
@@ -141,6 +147,7 @@ impl super::AnalyzerApp {
                 .map(|info| info.device_name.clone())
                 .unwrap_or_default(),
             mode,
+            camera: self.camera_on(),
         }
     }
 }
@@ -317,8 +324,8 @@ mod imp {
         }
 
         /// A note next to the clock.
-        pub(in crate::gui) fn note(&self, title: &'static str, body: &'static str) {
-            icons::show_tray_hint(super::menu::label(title), super::menu::label(body));
+        pub(in crate::gui) fn note(&self, title: &str, body: &str) {
+            icons::show_tray_hint(title, body);
         }
 
         /// Whether the icon was used, or the note about it shown, since the

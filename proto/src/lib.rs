@@ -3,6 +3,8 @@
 //! crate compiles and tests on every platform.
 //!
 //! - [`v2`] — the wire protocol (media fragments + control plane)
+//! - [`v3`] — the authenticated handshake and sealed records (not yet used by
+//!   the host or the iPad)
 //! - [`h264`] — H.264 bitstream normalization/inspection used by the encoder
 //! - [`hevc`] — H.265 NAL classification for the HEVC streaming path
 //! - [`camera`] — the device's camera for the PC's programs
@@ -15,3 +17,4 @@ pub mod hevc;
 pub mod name;
 pub mod reassembly;
 pub mod v2;
+pub mod v3;

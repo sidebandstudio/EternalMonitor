@@ -205,11 +205,23 @@ struct StarAsk {
 @MainActor
 enum PCVersions {
     private static var byKey: [String: String] = [:]
+    private static var sealing: [String: Bool] = [:]
 
     static func record(_ version: String, name: String, address: String?) {
         guard !version.isEmpty else { return }
         byKey[name] = version
         if let address { byKey[address] = version }
+    }
+
+    /// Whether the PC takes sealed connections, as it announces it.
+    static func record(seals: Bool, name: String, address: String?) {
+        sealing[name] = seals
+        if let address { sealing[address] = seals }
+    }
+
+    /// Nil for a PC that wasn't listed.
+    static func seals(address: String?, name: String?) -> Bool? {
+        address.flatMap { sealing[$0] } ?? name.flatMap { sealing[$0] }
     }
 
     static func version(address: String?, name: String?) -> String? {
@@ -218,8 +230,7 @@ enum PCVersions {
 
     #if DEBUG
     static func forget(name: String, address: String?) {
-        byKey[name] = nil
-        if let address { byKey[address] = nil }
+        for key in [name, address].compactMap({ $0 }) { (byKey[key], sealing[key]) = (nil, nil) }
     }
     #endif
 

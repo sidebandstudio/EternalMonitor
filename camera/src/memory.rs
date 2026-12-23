@@ -4,18 +4,22 @@ use std::ptr::NonNull;
 
 use eternal_wire::camera::feed::{feed_bytes, section_names, Pictures, Wish, WISH_BYTES};
 use windows::core::{HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_FILE_INVALID, ERROR_SUCCESS, HANDLE, HLOCAL,
+};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
 };
 use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
 use windows::Win32::System::Memory::{
     MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualQuery, FILE_MAP, FILE_MAP_READ,
-    FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS,
+    FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MEM_COMMIT,
 };
+use windows::Win32::System::ProcessStatus::GetMappedFileNameW;
 use windows::Win32::System::RemoteDesktop::{
     WTSEnumerateSessionsW, WTSFreeMemory, WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW,
 };
+use windows::Win32::System::Threading::GetCurrentProcess;
 
 /// The right to ask who made a section.
 const READ_CONTROL: u32 = 0x0002_0000;
@@ -64,18 +68,34 @@ impl View {
                 .and_then(|view| NonNull::new(view.Value.cast::<u8>()))
                 .map(Self);
             let _ = CloseHandle(section);
-            view.filter(|view| view.bytes() >= bytes)
+            view.filter(|view| view.holds(bytes))
         }
     }
 
-    fn bytes(&self) -> usize {
-        let mut info = MEMORY_BASIC_INFORMATION::default();
-        // SAFETY: asks about our own view.
-        unsafe {
+    /// Whether so much memory is there, and stays. A section can also be only
+    /// promised, or lie in a file that gets shorter.
+    fn holds(&self, bytes: usize) -> bool {
+        let start = self.0.as_ptr().cast_const();
+        let mut checked = 0;
+        while checked < bytes {
+            let mut info = MEMORY_BASIC_INFORMATION::default();
             let size = std::mem::size_of_val(&info);
-            VirtualQuery(Some(self.0.as_ptr().cast_const().cast()), &mut info, size);
+            // SAFETY: asks only, and only about our own view: past its end is
+            // memory of another base, or none.
+            let known = unsafe { VirtualQuery(Some(start.add(checked).cast()), &mut info, size) };
+            let ours = std::ptr::eq(info.AllocationBase.cast_const().cast(), start);
+            if known == 0 || !ours || info.State != MEM_COMMIT || info.RegionSize == 0 {
+                return false;
+            }
+            checked += info.RegionSize;
         }
-        info.RegionSize
+        // It fails for a file with a longer name, too, with another error.
+        let mut file = [0; 260];
+        // SAFETY: as above.
+        unsafe {
+            GetMappedFileNameW(GetCurrentProcess(), start.cast(), &mut file) == 0
+                && GetLastError() == ERROR_FILE_INVALID
+        }
     }
 }
 

@@ -252,6 +252,22 @@ final class MovedPCTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.integer(forKey: "lastPort"), Int(new.port))
     }
 
+    /// The same PC at its new address takes sealed connections only by now.
+    func testAMovedPCThatTakesOnlySealedConnectionsAsksForItsCode() async throws {
+        UserDefaults.standard.set(true, forKey: "privateConnection")
+        defer { UserDefaults.standard.removeObject(forKey: "privateConnection") }
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 60)
+        defer { setup.manager.cancel() }
+        setup.manager.connect(host: "127.0.0.1", port: old.port)
+        let refused = await Task.detached {
+            new.answerIdentify(token: Self.token) && new.acceptSession(status: .versionUnsupported, acceptedVersion: 3)
+        }.value
+        XCTAssertTrue(refused, "the iPad never checked and tried the new address")
+        try await until("the code screen", seconds: 10) { ConnectFacts(setup.manager).screen == .pairing }
+        XCTAssertEqual(try setup.pairings.token(address: address(old)), Self.token)
+    }
+
     /// A PC that gives a wrong answer, or none (a PC before 0.3.5), gets
     /// nothing more: no HELLO2, no token. The attempt ends as it always did.
     func testAPCThatDoesNotShowItIsTheSameIsLeftAlone() async throws {
@@ -272,6 +288,22 @@ final class MovedPCTests: XCTestCase {
             XCTAssertEqual(setup.manager.problem, .noReply(usb: false), answer)
             XCTAssertEqual(try setup.pairings.token(address: address(old)), Self.token, answer)
             XCTAssertNotNil(RecentConnectionStore.shared.entry(host: "127.0.0.1", port: old.port), answer)
+        }
+    }
+
+    /// An answer without the pairing ends the question at once, as it always
+    /// did. Only an iPad with private connections waits for a better one.
+    func testOnlyWithPrivateConnectionsDoesTheIPadWaitForABetterAnswer() async {
+        defer { UserDefaults.standard.removeObject(forKey: "privateConnection") }
+        for on in [false, true] {
+            UserDefaults.standard.set(on, forKey: "privateConnection")
+            let answer = await MovedPC.ask(host: "127.0.0.1", port: 9876, token: Self.token,
+                                           link: TwoAnswersLink(first: Data(2...17), second: Self.token))
+            switch answer {
+            case .other: XCTAssertFalse(on)
+            case .same: XCTAssertTrue(on)
+            default: XCTFail("\(answer)")
+            }
         }
     }
 
@@ -429,4 +461,28 @@ final class MovedPCTests: XCTestCase {
         XCTAssertEqual(setup.asked().count, 1, "looked once, not again from the new address")
         XCTAssertEqual(setup.manager.problem, .noReplyAtNewAddress("127.0.0.1"))
     }
+}
+
+/// Answers the first question twice in a row, with the proof of one pairing
+/// and then of another.
+private final class TwoAnswersLink: MediaLink {
+    let datagrams = MediaDatagrams()
+    let controlQueue = DispatchQueue(label: "two-answers")
+    var onConnectionEstablished: (() -> Void)?
+    var onError: ((LinkError) -> Void)?
+    var onListenerReady: ((UInt16) -> Void)?
+    var onClosed: (() -> Void)?
+    private let tokens: [Data]
+    init(first: Data, second: Data) { tokens = [first, second] }
+    func start(host: String) -> Bool { onListenerReady?(9876); return true }
+    func send(_ data: Data) {
+        guard case .identify(let request)? = Wire.parseControl(data)?.message else { return }
+        let addresses = [Data([127, 0, 0, 1])]
+        for token in tokens {
+            onControlDatagram?(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: request.nonce, port: 9876, addresses: addresses,
+                proof: MovedPC.proof(token: token, nonce: request.nonce, port: 9876, addresses: addresses)))))
+        }
+    }
+    func stop() {}
 }

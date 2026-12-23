@@ -11,16 +11,18 @@ use std::time::{Duration, Instant};
 
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
-    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, HelloAck,
-    HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState,
-    StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_CHECKS_UPDATES, FEATURE_COMPUTER,
-    FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE,
-    FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS,
-    FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_DECK,
-    HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
-    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MAX_NAME_LEN, MIN_MEDIA_DGRAM,
+    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Hello2,
+    HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
+    ScreenState, StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_CHECKS_UPDATES,
+    FEATURE_COMPUTER, FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
+    FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
+    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
+    HOSTCAP_DECK, HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
+    HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3, MAX_NAME_LEN,
+    MIN_MEDIA_DGRAM,
 };
 use eternal_wire::v2::talk::Talk;
+use eternal_wire::v3::wire::{Declined, HelloPayload};
 use tracing::{info, warn};
 
 use crate::control::TabletLeft;
@@ -214,6 +216,67 @@ pub struct Actions {
     /// A session, or a HELLO2 the host turned down, ended: its summary line
     /// is due (`crate::diagnostics::log_session_end`).
     pub ended: Option<SessionEnd>,
+}
+
+impl Actions {
+    /// Adds `other`'s decisions to these. One pass carries at most one
+    /// input event and one report.
+    pub fn merge(&mut self, other: Actions) {
+        // Each by its name, so that none is forgotten.
+        let Actions {
+            replies,
+            new_target,
+            updated_route,
+            force_idr,
+            client_lost,
+            release_input,
+            report,
+            frames_sent_since_report,
+            input,
+            input_late,
+            screen_ask,
+            device_state,
+            talk,
+            leave_tablet,
+            retransmit,
+            goodbye,
+            ended,
+        } = other;
+        self.replies.extend(replies);
+        self.new_target = new_target.or(self.new_target);
+        self.updated_route = updated_route.or(self.updated_route);
+        self.force_idr |= force_idr;
+        self.client_lost |= client_lost;
+        self.release_input |= release_input;
+        debug_assert!(self.report.is_none() || report.is_none());
+        if report.is_some() {
+            self.report = report;
+            self.frames_sent_since_report = frames_sent_since_report;
+        }
+        debug_assert!(self.input.is_none() || input.is_none());
+        if input.is_some() {
+            self.input = input;
+            self.input_late = input_late;
+        }
+        self.screen_ask = screen_ask.or(self.screen_ask.take());
+        self.device_state = device_state.or(self.device_state.take());
+        debug_assert!(self.talk.is_none() || talk.is_none());
+        self.talk = talk.or(self.talk.take());
+        self.leave_tablet = leave_tablet.or(self.leave_tablet.take());
+        self.retransmit = retransmit.or(self.retransmit.take());
+        self.goodbye = goodbye.or(self.goodbye.take());
+        match (&self.ended, ended) {
+            (None, ended) => self.ended = ended,
+            (Some(_), Some(later)) => {
+                // Two sessions ended in one pass: the earlier one's line goes
+                // out now.
+                if let Some(earlier) = self.ended.replace(later) {
+                    tracing::debug!(?earlier.reason, "Session ended in the same pass as another");
+                }
+            }
+            (Some(_), None) => {}
+        }
+    }
 }
 
 /// The stage whose failures made the PC give up, as far as the summary's
@@ -460,6 +523,9 @@ struct ActiveSession {
     restart_held_since: Option<Instant>,
     /// When the last frame was let through to it.
     last_frame_at: Option<Instant>,
+    /// Committed by the v3 session table, not by a HELLO2: its credential
+    /// is the v3 record, not the pairing token.
+    v3: bool,
 }
 
 /// What a client sent last, for the liveness log lines.
@@ -580,6 +646,25 @@ pub enum NotStreaming {
     Failed(FailedReason),
 }
 
+impl NotStreaming {
+    /// The status and reason for an iPad that knows them.
+    fn answer(self) -> (HelloStatus, &'static str) {
+        match self {
+            Self::Stopped => (HelloStatus::Stopped, ""),
+            Self::Restarting => (HelloStatus::Restarting, ""),
+            Self::Failed(reason) => (HelloStatus::Failed, reason.token()),
+        }
+    }
+}
+
+/// What a v3 iPad hears instead of a session.
+pub(super) fn declined(status: HelloStatus, reason: &str) -> Declined {
+    Declined {
+        status: status as u8,
+        reason: reason.to_string(),
+    }
+}
+
 /// Why a HELLO2 can't start a session ([`Session::closed_to_clients`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Closed {
@@ -609,6 +694,11 @@ pub trait ConfigSource {
     fn host_caps(&self) -> u16 {
         0
     }
+    /// Whether the PC is locked: nobody it belongs to is at it.
+    fn locked(&self) -> bool {
+        false
+    }
+
     /// The port this host receives the stream on and its home network
     /// addresses, which an identity proof signs. None answers no IDENTIFY.
     fn identity_endpoints(&self) -> Option<(u16, Vec<[u8; 4]>)> {
@@ -638,6 +728,11 @@ struct Asking {
     name: String,
     device: u64,
     at: Instant,
+}
+
+/// Whether the app that sent `hello` can connect the private way.
+fn speaks_v3(hello: &eternal_wire::v2::control::Hello2) -> bool {
+    hello.proto_max >= eternal_wire::v3::PROTOCOL_VERSION
 }
 
 /// The name a device that hasn't paired gave itself, on one short line.
@@ -682,6 +777,7 @@ pub struct Session {
     /// The last device turned away for want of the pairing code
     /// ([`Self::asking_for_code`]).
     asking: Option<Asking>,
+    asks: crate::pairing::Asks,
     /// Wi-Fi addresses whose session ended before they answered (see
     /// [`UNANSWERED_FOR`]).
     unanswered: std::collections::VecDeque<(std::net::IpAddr, Instant)>,
@@ -694,6 +790,20 @@ pub struct Session {
     next_session_id: u32,
     session_id_keys: std::collections::hash_map::RandomState,
     legacy_client_warned: bool,
+    connections: Connections,
+}
+
+/// The connections a host takes from its iPads. A browser's link is
+/// encrypted by the browser viewer, and works with any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connections {
+    V2,
+    /// Either. A v2 iPad hears of v3 in its HELLO_ACK ([`HOSTCAP_V3`]).
+    Both,
+    /// Every HELLO2 is answered `VersionUnsupported` with
+    /// `accepted_version` 3, and sessions start only through
+    /// [`Session::begin_v3`].
+    V3,
 }
 
 impl Session {
@@ -713,6 +823,7 @@ impl Session {
             refused: std::collections::VecDeque::new(),
             refusal_minute: None,
             asking: None,
+            asks: Default::default(),
             unanswered: std::collections::VecDeque::new(),
             unanswered_media: (0, Instant::now()),
             identify_limiter: IdentifyLimiter::default(),
@@ -720,7 +831,258 @@ impl Session {
             next_session_id: session_id_seed,
             session_id_keys: std::collections::hash_map::RandomState::new(),
             legacy_client_warned: false,
+            connections: Connections::V2,
         }
+    }
+
+    pub fn set_connections(&mut self, connections: Connections) {
+        self.connections = connections;
+    }
+
+    pub fn connections(&self) -> Connections {
+        self.connections
+    }
+
+    /// Whether the v3 session `hello` asks for may start now. If not, what
+    /// its iPad is told; nothing while the PC goes down, as in v2.
+    /// `supersedes`: the live session is the same iPad's.
+    pub(super) fn admit_v3(
+        &self,
+        hello: &HelloPayload,
+        supersedes: bool,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Result<(), Option<Declined>> {
+        const TABLET: u16 = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        self.open_to_v3(now)?;
+        if let Some(state) = self.not_streaming {
+            let (status, reason) = state.answer();
+            return Err(Some(declined(status, reason)));
+        }
+        let only_deck = hello.feature_caps & FEATURE_ONLY_DECK != 0;
+        if config.tablet_mode() && hello.feature_caps & TABLET != TABLET && !only_deck {
+            return Err(Some(declined(HelloStatus::TabletNeedsInput, "")));
+        }
+        let free = supersedes
+            || self.active.as_ref().is_none_or(|session| {
+                session.held_since.is_some()
+                    || session.moves_to_v3(hello) && session.peer.link == LinkId::Udp
+            });
+        if free {
+            Ok(())
+        } else {
+            Err(Some(declined(HelloStatus::Busy, "")))
+        }
+    }
+
+    /// Whether any v3 session may start now, whatever the stream does.
+    pub(super) fn open_to_v3(&self, now: Instant) -> Result<(), Option<Declined>> {
+        match self.closed_to_clients(now) {
+            Some(Closed::Silent(_)) => Err(None),
+            Some(Closed::Busy(_)) => Err(Some(declined(HelloStatus::Busy, ""))),
+            Some(Closed::NotStreaming(_)) | None => Ok(()),
+        }
+    }
+
+    /// Starts the session the v3 session table committed for `source`. The
+    /// HelloAck went in message 2, so nothing is sent here. A live session
+    /// of the same device is superseded, a silent v2 one of another device is
+    /// told; the caller has ended any other v3 session.
+    pub fn begin_v3(
+        &mut self,
+        source: PeerId,
+        session_id: u32,
+        hello: &HelloPayload,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Actions {
+        let mut actions = Actions::default();
+        let silent_taken_over = self
+            .active
+            .as_ref()
+            .is_some_and(|session| !session.v3 && !session.moves_to_v3(hello));
+        if silent_taken_over {
+            (actions.ended, actions.goodbye) = self.expire(now);
+        } else {
+            if self.active.is_some() {
+                info!(peer = %source, "Client reconnected — superseding session in place");
+            }
+            actions.ended = self.end(EndReason::Superseded, now);
+        }
+        self.asking
+            .take_if(|asking| asking.device == hello.device_id);
+        let accepted_hello = Hello2 {
+            proto_min: eternal_wire::v3::PROTOCOL_VERSION,
+            proto_max: eternal_wire::v3::PROTOCOL_VERSION,
+            client_nonce: 0,
+            listen_port: hello.listen_port,
+            decoder_caps: hello.decoder_caps,
+            feature_caps: hello.feature_caps,
+            screen_px_w: hello.screen_px_w,
+            screen_px_h: hello.screen_px_h,
+            screen_pt_w: hello.screen_pt_w,
+            screen_pt_h: hello.screen_pt_h,
+            refresh_hz: hello.refresh_hz,
+            device_name: hello.device_name.clone(),
+            device_id: hello.device_id,
+            preferred_fps: hello.preferred_fps,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        };
+        let tablet = config.tablet_mode();
+        let session = self.start(source, session_id, accepted_hello, tablet, true, now);
+        session.paired = true;
+        // Its sealed confirm came from this address.
+        session.answered = true;
+        actions.new_target = Some(session.media_target());
+        actions.force_idr = !tablet && !session.info.only_deck();
+        actions
+    }
+
+    /// The new live session, for `hello`.
+    fn start(
+        &mut self,
+        source: PeerId,
+        session_id: u32,
+        hello: Hello2,
+        tablet: bool,
+        v3: bool,
+        now: Instant,
+    ) -> &mut ActiveSession {
+        // A browser's is not its owner's to choose.
+        if !matches!(source.link, LinkId::Browser { .. }) {
+            crate::telemetry::note_client_device(&hello.device_name);
+        }
+        info!(
+            peer = %source,
+            session_id,
+            device = %hello.device_name,
+            screen = format!("{}x{}", hello.screen_px_w, hello.screen_px_h),
+            screen_points = format!("{}x{}", hello.screen_pt_w, hello.screen_pt_h),
+            refresh_hz = hello.refresh_hz,
+            preferred_fps = hello.preferred_fps,
+            decoder_caps = hello.decoder_caps,
+            feature_caps = hello.feature_caps,
+            tablet,
+            v3,
+            "Client session established"
+        );
+        let after = match self.last_end {
+            Some((session_id, EndReason::Shutdown)) => Some(session_id),
+            _ => None,
+        };
+        self.active.insert(ActiveSession {
+            session_id,
+            after,
+            tablet,
+            ack: Vec::new(),
+            auth_token: [0; 16],
+            paired: false,
+            paired_with: [0; 16],
+            peer: source,
+            offered_ip: None,
+            info: ClientInfo {
+                device_name: hello.device_name.clone(),
+                device_id: hello.device_id,
+                screen_px: (hello.screen_px_w, hello.screen_px_h),
+                refresh_hz: hello.refresh_hz,
+                preferred_fps: hello.preferred_fps,
+                decoder_caps: hello.decoder_caps,
+                // Keep the full HELLO above for duplicate ACKs. Media lanes
+                // (including the independent mouse pointer) stay closed.
+                feature_caps: if hello.feature_caps & FEATURE_ONLY_DECK != 0 {
+                    hello.feature_caps
+                        & (FEATURE_DECK
+                            | FEATURE_ONLY_DECK
+                            | FEATURE_COMPUTER
+                            | FEATURE_POWER_BYE
+                            | FEATURE_STANDBY_STATUS
+                            | FEATURE_CHECKS_UPDATES)
+                } else if tablet {
+                    hello.feature_caps
+                        & (FEATURE_TABLET
+                            | FEATURE_WANTS_INPUT
+                            | FEATURE_POWER_BYE
+                            | FEATURE_STANDBY_STATUS
+                            | FEATURE_SCREEN_CONTROLS
+                            | FEATURE_DEVICE_SETTINGS
+                            | FEATURE_COMPUTER
+                            | FEATURE_DECK
+                            | FEATURE_CHECKS_UPDATES)
+                } else {
+                    hello.feature_caps
+                },
+                connected_at: now,
+            },
+            accepted_hello: hello,
+            liveness_deadline: now + LIVENESS_TIMEOUT,
+            heard: (now, Heard::Hello),
+            held_since: None,
+            client_clock: None,
+            late_input: LateInput::default(),
+            awaiting_takeover: false,
+            last_keyframe_grant: None,
+            keyframe_since_grant: None,
+            last_report: None,
+            msg_seq_out: 0,
+            first_video_at: None,
+            frames_received: false,
+            frags_received: false,
+            frames_sent: 0,
+            frames_sent_at_report: 0,
+            max_media_dgram: None,
+            media_size_lowered: 0,
+            bye: None,
+            device_state_seq: None,
+            input_seqs: SeqWindow::default(),
+            answered: false,
+            unanswered_sent: 0,
+            withheld: false,
+            last_stream_config: None,
+            restart_held_since: None,
+            last_frame_at: None,
+            v3,
+        })
+    }
+
+    /// The v3 session table moved `session_id`'s destination to `source`
+    /// (a newer authenticated record came from there): control and media
+    /// follow it, to that exact address, where the iPad now receives.
+    pub fn move_v3_peer(&mut self, session_id: u32, source: PeerId) -> Actions {
+        let mut actions = Actions::default();
+        if let Some(session) = self
+            .active
+            .as_mut()
+            .filter(|s| s.v3 && s.session_id == session_id && s.peer != source)
+        {
+            info!(from = %session.peer, to = %source, session_id, "Client moved to a new address");
+            session.peer = source;
+            actions.updated_route = Some(source);
+        }
+        actions
+    }
+
+    /// The v3 session table ended `session_id` (the iPad's BYE, its age or
+    /// counter limit, a Remove): the stream stops for it.
+    pub fn end_v3(&mut self, session_id: u32, reason: EndReason, now: Instant) -> Actions {
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|s| !s.v3 || s.session_id != session_id)
+        {
+            return Actions::default();
+        }
+        let ended = self.end(reason, now);
+        Actions {
+            client_lost: true,
+            ended,
+            ..Actions::default()
+        }
+    }
+
+    /// The live session's id, if v3 committed it.
+    pub fn v3_session_id(&self) -> Option<u32> {
+        self.active.as_ref().filter(|s| s.v3).map(|s| s.session_id)
     }
 
     pub fn is_active(&self) -> bool {
@@ -853,12 +1215,35 @@ impl Session {
 
     /// The name of the device whose user has the pairing code to type now:
     /// it was turned away without it in the last [`ASKING_FOR`], and hasn't
-    /// connected since.
+    /// connected since. Empty for one that says none.
     pub fn asking_for_code(&self, now: Instant) -> Option<&str> {
         self.asking
             .as_ref()
             .filter(|asking| now.saturating_duration_since(asking.at) < ASKING_FOR)
             .map(|asking| asking.name.as_str())
+    }
+
+    /// A device at `peer` that says no name wants to pair with the code. None
+    /// does any good while another one is connected. `nonce` is its own for
+    /// the try.
+    pub(super) fn someone_asks(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
+        if self.active.as_ref().is_some_and(|s| s.held_since.is_none())
+            || !self.asks.allow(peer, nonce, now)
+        {
+            return;
+        }
+        match &mut self.asking {
+            Some(asking) if now.saturating_duration_since(asking.at) < ASKING_FOR => {
+                asking.at = now;
+            }
+            asking => {
+                *asking = Some(Asking {
+                    name: String::new(),
+                    device: 0,
+                    at: now,
+                });
+            }
+        }
     }
 
     /// The user doesn't know that device. It is shown again only if it asks
@@ -1032,6 +1417,13 @@ impl Session {
         self.active.as_ref().map(|s| s.session_id)
     }
 
+    /// Whether another device than `device_id` at `source` is connected.
+    fn taken(&self, source: PeerId, device_id: u64) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            !session.same_device(source, device_id) && session.held_since.is_none()
+        })
+    }
+
     /// Changes each time a session starts: a count, from a random start.
     pub fn sessions_started(&self) -> u32 {
         self.next_session_id
@@ -1140,7 +1532,8 @@ impl Session {
         ];
         loop {
             self.next_session_id = self.next_session_id.wrapping_add(1);
-            let id = self.session_id_keys.hash_one(self.next_session_id) as u32;
+            let id = self.session_id_keys.hash_one(self.next_session_id) as u32
+                & !eternal_wire::v3::SESSION_ID_FLAG;
             if id != 0 && !taken.contains(&Some(id)) {
                 return id;
             }
@@ -1217,7 +1610,7 @@ impl Session {
                 return self.handle_hello(source, hello, hello_len, config, now);
             }
             ControlMessage::Identify(request) => {
-                return self.answer_identify(source, request, config, now);
+                return self.answer_identify(source, request, None, config, now);
             }
             message @ (ControlMessage::Bye(_)
             | ControlMessage::KeyframeRequest(_)
@@ -1474,6 +1867,14 @@ impl Session {
                 now,
             );
         }
+        if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
+            if let Some(pairing) = config.pairing().filter(|_| source.link == LinkId::Udp) {
+                pairing.lock().code_in_the_clear(&hello);
+            }
+            // The same with an iPad connected or not: who asks is a stranger.
+            let status = HelloStatus::VersionUnsupported;
+            return self.refuse(source, status, &hello, hello_len, config, now);
+        }
 
         // Don't start a stream nothing will serve.
         let closed = self.closed_to_clients(now);
@@ -1519,10 +1920,7 @@ impl Session {
                 // No code lets it in while another iPad is connected, and the
                 // PC shows none then. A wrong code still counts.
                 let asks = status == HelloStatus::Unauthorized || hello.pairing_code == 0;
-                let taken = self.active.as_ref().is_some_and(|session| {
-                    !session.same_device(source, hello.device_id) && session.held_since.is_none()
-                });
-                let status = if asks && taken {
+                let status = if asks && self.taken(source, hello.device_id) {
                     HelloStatus::Busy
                 } else {
                     status
@@ -1605,14 +2003,13 @@ impl Session {
             self.asking = None;
         }
 
-        if grant.used_code || grant.used_qr {
+        if grant.new_pairing {
             let pairing = pairing.as_mut().expect("the grant has pairing state");
-            let renewed = if grant.used_code {
-                pairing.rotate_code()
-            } else {
-                pairing.renew_qr(now)
-            };
-            if let Err(error) = renewed {
+            pairing.paired(crate::pairing::NewPairing {
+                name: shown_name(&hello.device_name),
+                slot: None,
+            });
+            if let Err(error) = pairing.use_up(&grant, source, now) {
                 warn!(%error, "Pairing code rotation failed");
                 return self.refuse(source, HelloStatus::Error, &hello, hello_len, config, now);
             }
@@ -1635,10 +2032,12 @@ impl Session {
         } else {
             actions.ended = self.end(EndReason::Superseded, now);
         }
-        let after = match self.last_end {
-            Some((session_id, EndReason::Shutdown)) => Some(session_id),
-            _ => None,
-        };
+        if self.connections == Connections::Both && !matches!(source.link, LinkId::Browser { .. }) {
+            if let Some(pairing) = pairing.as_mut() {
+                let ipads = &mut pairing.ipads;
+                ipads.seen(hello.device_id, grant.new_pairing, crate::ipads::now_s());
+            }
+        }
         let session_id = self.allocate_session_id();
         // An address whose last session ended before it answered (this
         // HELLO2 may have just superseded it) gets no media until it does.
@@ -1651,94 +2050,13 @@ impl Session {
             }
             _ => inherited,
         };
-        // A browser's is not its owner's to choose.
-        if !matches!(source.link, LinkId::Browser { .. }) {
-            crate::telemetry::note_client_device(&hello.device_name);
-        }
-        info!(
-            peer = %source,
-            session_id,
-            device = %hello.device_name,
-            screen = format!("{}x{}", hello.screen_px_w, hello.screen_px_h),
-            screen_points = format!("{}x{}", hello.screen_pt_w, hello.screen_pt_h),
-            refresh_hz = hello.refresh_hz,
-            preferred_fps = hello.preferred_fps,
-            decoder_caps = hello.decoder_caps,
-            feature_caps = hello.feature_caps,
-            tablet,
-            "Client session established"
-        );
-        self.active = Some(ActiveSession {
-            session_id,
-            after,
-            tablet,
-            accepted_hello: hello.clone(),
-            ack: Vec::new(),
-            auth_token: token,
-            paired: grant.paired,
-            paired_with: pairing.as_ref().map_or([0; 16], |state| state.token()),
-            peer: source,
-            offered_ip: None,
-            info: ClientInfo {
-                device_name: hello.device_name.clone(),
-                device_id: hello.device_id,
-                screen_px: (hello.screen_px_w, hello.screen_px_h),
-                refresh_hz: hello.refresh_hz,
-                preferred_fps: hello.preferred_fps,
-                decoder_caps: hello.decoder_caps,
-                // Keep the full HELLO above for duplicate ACKs. Media lanes
-                // (including the independent mouse pointer) stay closed.
-                feature_caps: if only_deck {
-                    hello.feature_caps
-                        & (FEATURE_DECK
-                            | FEATURE_ONLY_DECK
-                            | FEATURE_COMPUTER
-                            | FEATURE_POWER_BYE
-                            | FEATURE_STANDBY_STATUS
-                            | FEATURE_CHECKS_UPDATES)
-                } else if tablet {
-                    hello.feature_caps
-                        & (FEATURE_TABLET
-                            | FEATURE_WANTS_INPUT
-                            | FEATURE_POWER_BYE
-                            | FEATURE_STANDBY_STATUS
-                            | FEATURE_SCREEN_CONTROLS
-                            | FEATURE_DEVICE_SETTINGS
-                            | FEATURE_COMPUTER
-                            | FEATURE_DECK
-                            | FEATURE_CHECKS_UPDATES)
-                } else {
-                    hello.feature_caps
-                },
-                connected_at: now,
-            },
-            liveness_deadline: now + LIVENESS_TIMEOUT,
-            heard: (now, Heard::Hello),
-            held_since: None,
-            client_clock: None,
-            late_input: LateInput::default(),
-            awaiting_takeover: false,
-            last_keyframe_grant: None,
-            keyframe_since_grant: None,
-            last_report: None,
-            msg_seq_out: 0,
-            first_video_at: None,
-            frames_received: false,
-            frags_received: false,
-            frames_sent: 0,
-            frames_sent_at_report: 0,
-            max_media_dgram: None,
-            media_size_lowered: 0,
-            bye: None,
-            device_state_seq: None,
-            input_seqs: SeqWindow::default(),
-            answered,
-            unanswered_sent,
-            withheld: false,
-            last_stream_config: None,
-            restart_held_since: None,
-            last_frame_at: None,
-        });
+        let paired_with = pairing.as_ref().map_or([0; 16], |state| state.token());
+        let session = self.start(source, session_id, hello.clone(), tablet, false, now);
+        session.auth_token = token;
+        session.paired = grant.paired;
+        session.paired_with = paired_with;
+        session.answered = answered;
+        session.unanswered_sent = unanswered_sent;
 
         // Only a new pairing carries the token. iPads keep the token they
         // have when an ACK carries none.
@@ -1861,18 +2179,23 @@ impl Session {
     /// An iPad checking that this is the PC it paired with, at the address
     /// it asked, before it reconnects there. It starts no session and works
     /// while another device streams, and through the standby responder while
-    /// nothing streams. Only Wi-Fi asks, within
-    /// [`IdentifyLimiter`]'s bounds.
-    fn answer_identify(
+    /// nothing streams. On Wi-Fi within [`IdentifyLimiter`]'s bounds. It
+    /// proves the pairing token, or `key`, the v3 key the iPad asked about;
+    /// only that also over the cable, which has no address.
+    pub(super) fn answer_identify(
         &mut self,
         source: PeerId,
         request: eternal_wire::v2::control::Identify,
+        key: Option<&eternal_wire::v3::Key32>,
         config: &impl ConfigSource,
         now: Instant,
     ) -> Actions {
         let mut actions = Actions::default();
-        let (LinkId::Udp, Some(asker)) = (source.link, source.addr) else {
-            return actions;
+        let over_cable = source.link.is_usb() && key.is_some();
+        let asker = match (source.link, source.addr) {
+            (LinkId::Udp, Some(asker)) => Some(asker.ip()),
+            _ if over_cable => None,
+            _ => return actions,
         };
         let Some(pairing) = config.pairing() else {
             return actions;
@@ -1880,10 +2203,15 @@ impl Session {
         if request.version != eternal_wire::v2::control::IDENTIFY_VERSION {
             return actions;
         }
-        let Some((port, addresses)) = config.identity_endpoints() else {
+        let endpoints = if over_cable {
+            Some((0, Vec::new()))
+        } else {
+            config.identity_endpoints()
+        };
+        let Some((port, addresses)) = endpoints else {
             return actions;
         };
-        if !self.identify_limiter.allow(asker.ip(), now) {
+        if asker.is_some_and(|ip| !self.identify_limiter.allow(ip, now)) {
             return actions;
         }
         let addresses: Vec<[u8; 4]> = addresses
@@ -1894,9 +2222,15 @@ impl Session {
             version: eternal_wire::v2::control::IDENTIFY_VERSION,
             nonce: request.nonce,
             port,
-            proof: pairing
-                .lock()
-                .identity_proof(&request.nonce, port, &addresses),
+            proof: match key {
+                Some(key) => eternal_wire::v3::pairing::identity_mac(
+                    key,
+                    &eternal_wire::v2::control::identity_message(&request.nonce, port, &addresses),
+                ),
+                None => pairing
+                    .lock()
+                    .identity_proof(&request.nonce, port, &addresses),
+            },
             addresses,
         });
         actions.replies.push((
@@ -1982,7 +2316,9 @@ impl Session {
             return actions;
         };
 
-        let (revoked, forgotten) = config.pairing().map_or((false, false), |state| {
+        // One with a key of its own ends with that key.
+        let pairing = config.pairing().filter(|_| !session.v3);
+        let (revoked, forgotten) = pairing.map_or((false, false), |state| {
             let state = state.lock();
             // A browser's view needs pairing to stay on, too.
             let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
@@ -2146,20 +2482,23 @@ impl Session {
             return (None, None);
         };
         session.log_expiry(now);
-        let (peer, session_id) = (session.peer, session.session_id);
+        let (peer, session_id, v3) = (session.peer, session.session_id, session.v3);
         let msg_seq = self.next_msg_seq();
         let bye = eternal_wire::v2::control::encode_control(
             session_id,
             msg_seq,
             &ControlMessage::Bye(ByeReason::Error),
         );
-        self.ended_for_liveness = Some(EndedSession {
-            session_id,
-            peer,
-            goodbye: bye.clone(),
-            ended_at: now,
-            last_sent: now,
-        });
+        // A v3 iPad's late packets don't come here.
+        if !v3 {
+            self.ended_for_liveness = Some(EndedSession {
+                session_id,
+                peer,
+                goodbye: bye.clone(),
+                ended_at: now,
+                last_sent: now,
+            });
+        }
         let goodbye = Goodbye {
             peer,
             state: None,
@@ -2232,7 +2571,7 @@ impl Session {
     /// understand these answers pad theirs so every answer fits whole. A
     /// stopping stream answers here too, until its transport ends, so the
     /// bound is here as well as in the standby responder.
-    fn answer_not_streaming(
+    pub(super) fn answer_not_streaming(
         &mut self,
         source: PeerId,
         state: NotStreaming,
@@ -2247,11 +2586,7 @@ impl Session {
                 NotStreaming::Stopped | NotStreaming::Failed(_) => (HelloStatus::Error, ""),
             }
         } else {
-            match state {
-                NotStreaming::Stopped => (HelloStatus::Stopped, ""),
-                NotStreaming::Restarting => (HelloStatus::Restarting, ""),
-                NotStreaming::Failed(reason) => (HelloStatus::Failed, reason.token()),
-            }
+            state.answer()
         };
         let actions =
             self.refuse_with_reason(source, status, reason, hello, hello_len, config, now);
@@ -2323,7 +2658,18 @@ impl Session {
                 self.refused.pop_front();
             }
             self.refused.push_back((hello.client_nonce, now));
-            if status == HelloStatus::Unauthorized {
+            let asks = match status {
+                HelloStatus::Unauthorized => true,
+                HelloStatus::VersionUnsupported => {
+                    self.connections == Connections::V3
+                        && source.link == LinkId::Udp
+                        && speaks_v3(hello)
+                        && !self.taken(source, hello.device_id)
+                        && self.asks.allow(source, hello, now)
+                }
+                _ => false,
+            };
+            if asks {
                 self.asking = Some(Asking {
                     name: shown_name(&hello.device_name),
                     device: hello.device_id,
@@ -2428,7 +2774,11 @@ impl Session {
             .map_or(0, |session| session.info.feature_caps);
         HelloAck {
             status,
-            accepted_version: 2,
+            accepted_version: if self.connections == Connections::V3 {
+                eternal_wire::v3::PROTOCOL_VERSION
+            } else {
+                2
+            },
             client_nonce,
             session_id,
             heartbeat_interval_ms: HEARTBEAT_INTERVAL.as_millis() as u16,
@@ -2457,6 +2807,14 @@ impl Session {
             if features & feature == 0 {
                 host_caps &= !cap;
             }
+        }
+        // Only a v2 iPad doesn't know yet.
+        let v2 = self
+            .active
+            .as_ref()
+            .is_some_and(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
+        if v2 && self.connections == Connections::Both {
+            host_caps |= HOSTCAP_V3;
         }
         if features & FEATURE_DECK != 0 && self.deck_session().is_some() {
             host_caps |= HOSTCAP_DECK;
@@ -2652,8 +3010,17 @@ impl ActiveSession {
         }
     }
 
+    /// Whether `hello`'s iPad has this v2 session and moves to v3.
+    fn moves_to_v3(&self, hello: &HelloPayload) -> bool {
+        !self.v3 && self.info.device_id != 0 && self.info.device_id == hello.device_id
+    }
+
+    /// Whether a HELLO2 comes from this session's device. A v3 session's
+    /// device sends none.
     fn same_device(&self, source: PeerId, device_id: u64) -> bool {
-        if self.info.device_id != 0 && device_id != 0 {
+        if self.v3 {
+            false
+        } else if self.info.device_id != 0 && device_id != 0 {
             self.info.device_id == device_id
         } else {
             // Older clients report no device ID and may reconnect from a new port.
@@ -4518,7 +4885,11 @@ mod tests {
     }
 
     fn identify(version: u8, nonce: [u8; 16]) -> ControlMessage {
-        ControlMessage::Identify(eternal_wire::v2::control::Identify { version, nonce })
+        ControlMessage::Identify(eternal_wire::v2::control::Identify {
+            version,
+            nonce,
+            dev_id: None,
+        })
     }
 
     /// A paired host on port 9876 with the home network addresses given.

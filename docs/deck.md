@@ -147,7 +147,15 @@ A Mac's buttons ask for no permission.
 `Deck::sample` is a computer that is always the same, for tests and pictures
 (`host/tests/gui_buttons.rs`, and `gui_quit.rs` for the question when quitting).
 In a Debug build of the app, `EM_UI_PREVIEW=deck`,
-`deck-panel` and `role` show the buttons without a computer. The ignored test
-`a_real_computer_answers` reads and changes this computer's sound and puts it
-back. `a_signed_in_computer_opens_and_presses` opens the calculator and presses
-a shortcut only it hears.
+`deck-panel` and `role` show the buttons without a computer.
+
+These run only by hand, on a computer somebody is signed in to:
+
+- `a_real_computer_answers` makes the sound quieter and turns it off for a
+  moment, never louder, and puts it back. The microphone and the player only
+  with `EM_DECK_ALL`.
+- `a_signed_in_computer_opens_and_presses` opens the calculator and presses a
+  shortcut only it hears.
+- `a_real_obs_does_what_a_press_asks` wants an OBS nothing hangs on. It records
+  for a moment and never goes live.
+- `DeckRealPCTests` presses a real PC's buttons from a real iPad.
