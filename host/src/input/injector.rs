@@ -1544,9 +1544,23 @@ pub(crate) mod tests {
         let long_ago = Instant::now() - Duration::from_secs(20);
         harness.send_at(KIND_KEY, PHASE_ENDED, 1, long_ago);
         harness.send_at(KIND_MOUSE_ABS, PHASE_BEGAN, 2, long_ago);
+        let injector = harness.injector.as_ref().unwrap();
+        let fingers = |number| Command::Fingers {
+            session_id: 1,
+            fingers: Fingers {
+                number,
+                client_time_us: 0,
+                fingers: Vec::new(),
+            },
+            output: OUTPUT,
+            late: false,
+        };
+        let shared = &injector.shared;
+        shared.push(injector.generation, fingers(1), long_ago);
         harness.go.send(()).unwrap();
         // Fresh input after Windows came back is not late.
-        harness.wait_for(3);
+        harness.wait_for(4);
+        injector.push(fingers(2));
         harness.send(KIND_MOUSE_ABS, PHASE_ENDED, 3);
         let late = |kind, phase, id| Call::Relay {
             kind,
@@ -1555,11 +1569,13 @@ pub(crate) mod tests {
             late: true,
         };
         assert_eq!(
-            harness.wait_for(4),
+            harness.wait_for(6),
             [
                 relayed(KIND_KEY, PHASE_BEGAN, 0),
                 late(KIND_KEY, PHASE_ENDED, 1),
                 late(KIND_MOUSE_ABS, PHASE_BEGAN, 2),
+                Call::Fingers(1, Vec::new(), true),
+                Call::Fingers(2, Vec::new(), false),
                 relayed(KIND_MOUSE_ABS, PHASE_ENDED, 3),
             ]
         );

@@ -2222,6 +2222,47 @@ mod tests {
         assert!(!relay.pen_tick_needed());
     }
 
+    /// Everything is released in the middle of a touch: the finger ends at
+    /// once. What was said before that still counts for nothing after it, and
+    /// the next touch counts.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_release_of_everything_ends_the_fingers_at_once_and_old_words_stay_old() {
+        use eternal_wire::v2::control::{Finger, FingerPhase};
+        let output = rect(0, 0, 1920, 1080);
+        recorder::take();
+        let mut relay = InputRelay::default();
+        let say = |relay: &mut InputRelay, number, contact| {
+            let finger = Finger {
+                contact,
+                phase: FingerPhase::Down,
+                x_norm: 100,
+                y_norm: 100,
+                radius: 0,
+            };
+            let fingers = Fingers {
+                number,
+                client_time_us: 1,
+                fingers: vec![finger],
+            };
+            relay.fingers(1, &fingers, output, false);
+            recorder::take()
+                .into_iter()
+                .map(|landed| match landed {
+                    Injection::Touch(contact) => Some(contact.phase),
+                    Injection::TouchGone => None,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(say(&mut relay, 7, 1), [Some(TouchPhase::Down)]);
+        relay.reset();
+        assert_eq!(recorder::take(), [Injection::TouchGone]);
+        assert_eq!(say(&mut relay, 6, 2), []);
+        assert_eq!(say(&mut relay, 8, 1), [], "held through it");
+        assert_eq!(say(&mut relay, 9, 2), [Some(TouchPhase::Down)]);
+    }
+
     /// The Pencil comes down beside a resting finger. Whenever the word that
     /// ends the finger comes, the finger ends without a tap, and the Pencil's
     /// tap waits for its end all the same.

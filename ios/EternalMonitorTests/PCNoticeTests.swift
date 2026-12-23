@@ -72,6 +72,28 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertEqual(refused, [])
     }
 
+    /// Drawing mode and the graphics tablet have only the Pencil, whatever the
+    /// PC offers.
+    func testNoTouchscreenWhereOnlyThePencilWorks() async throws {
+        let saved = UserDefaults.standard.object(forKey: "drawingMode")
+        addTeardownBlock { UserDefaults.standard.set(saved, forKey: "drawingMode") }
+        for (name, drawing, caps) in [("drawing", true, HelloAck.hostCapPen),
+                                      ("tablet", false, HelloAck.hostCapPen | HelloAck.hostCapTablet)] {
+            UserDefaults.standard.set(drawing, forKey: "drawingMode")
+            let manager = ConnectionManager()
+            defer { manager.cancel() }
+            let host = FakeUDPHost()
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+            XCTAssertTrue(accepted, name)
+            try await until("accepted: \(name)") { manager.hostInfo != nil }
+            host.sendHeartbeat(framesSent: 0, hostCaps: caps, more: HelloAck.moreTouch)
+            try await until("offered: \(name)") { manager.hostInfo?.more == HelloAck.moreTouch }
+            XCTAssertTrue(manager.sessionWantsInput, name)
+            XCTAssertFalse(manager.sessionHasTouchscreen, name)
+        }
+    }
+
     /// A Mac's controls come and go with what it says works, during one
     /// session; what this iPad sends follows.
     func testAMacsControlsFollowItsHeartbeats() async throws {
