@@ -24,23 +24,77 @@ const DONE_WITHIN: Duration = Duration::from_secs(1);
 /// Headphones that left while they were muted are unmuted when they are
 /// back, if that is within this time after the app let go.
 const AWAIT_OUTPUT: Duration = Duration::from_secs(3600);
+/// macOS answers a change before the output has made it. How long one gets
+/// to show it: twice when it is silenced and once when it plays again, all
+/// inside [`DONE_WITHIN`].
+const SETTLES: Duration = Duration::from_millis(250);
 
-/// What an output was like before it was silenced.
+/// What was changed on an output that played.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Before {
-    Unmuted,
-    /// It has no mute, only a volume.
-    Volume(f32),
+struct Silenced {
+    /// It took a mute, though it may not have shown it.
+    mute: bool,
+    /// The volume it had, if that was set to nothing.
+    volume: Option<f32>,
 }
 
 trait Outputs {
     /// The output macOS plays on.
     fn current(&self) -> Option<String>;
-    /// `None` for an output that isn't there.
-    fn is_silent(&self, output: &str) -> Option<bool>;
+    fn is_there(&self, output: &str) -> bool;
+    /// `None` for an output without a mute.
+    fn mute(&self, output: &str) -> Option<bool>;
     /// `None` for an output without a volume, such as many HDMI screens.
-    fn silence(&self, output: &str) -> Option<Before>;
-    fn restore(&self, output: &str, before: Before);
+    fn volume(&self, output: &str) -> Option<f32>;
+    /// False if the output can't be set.
+    fn set_mute(&self, output: &str, mute: bool) -> bool;
+    fn set_volume(&self, output: &str, volume: f32) -> bool;
+
+    fn is_silent(&self, output: &str) -> bool {
+        self.mute(output) == Some(true) || self.volume(output) == Some(0.0)
+    }
+
+    /// `None` for an output that can't be silenced.
+    fn silence(&self, output: &str, settles: Duration) -> Option<Silenced> {
+        let mute = self.set_mute(output, true);
+        if mute && soon(settles, || self.mute(output) == Some(true)) {
+            return Some(Silenced { mute, volume: None });
+        }
+        let volume = self.volume(output).filter(|_| self.set_volume(output, 0.0));
+        if volume.is_some() {
+            soon(settles, || self.volume(output) == Some(0.0));
+        }
+        (mute || volume.is_some()).then_some(Silenced { mute, volume })
+    }
+
+    /// Only an output that wasn't muted is ever silenced, so a mute is taken
+    /// back even if it never showed: it may still come.
+    fn restore(&self, output: &str, silenced: Silenced, settles: Duration) {
+        if silenced.mute {
+            self.set_mute(output, false);
+        }
+        if let Some(before) = silenced.volume {
+            // Another volume is the user's.
+            if [Some(0.0), Some(before)].contains(&self.volume(output)) {
+                self.set_volume(output, before);
+            }
+        }
+        soon(settles, || !self.is_silent(output));
+    }
+}
+
+/// Whether `shows` within `limit`.
+fn soon(limit: Duration, shows: impl Fn() -> bool) -> bool {
+    let started = Instant::now();
+    loop {
+        if shows() {
+            return true;
+        }
+        if started.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Silences the current output, and only that. An output the user turned up
@@ -48,15 +102,17 @@ trait Outputs {
 struct Silencer<O> {
     outputs: O,
     current: Option<String>,
-    ours: Vec<(String, Before)>,
+    ours: Vec<(String, Silenced)>,
+    settles: Duration,
 }
 
 impl<O: Outputs> Silencer<O> {
-    fn new(outputs: O) -> Self {
+    fn new(outputs: O, settles: Duration) -> Self {
         Self {
             outputs,
             current: None,
             ours: Vec::new(),
+            settles,
         }
     }
 
@@ -69,31 +125,33 @@ impl<O: Outputs> Silencer<O> {
         }
         self.current = current;
         let output = self.current.clone()?;
-        if self.outputs.is_silent(&output)? {
+        if !self.outputs.is_there(&output) {
+            return None;
+        }
+        if self.outputs.is_silent(&output) {
             return Some("this Mac's output is silent already".into());
         }
-        Some(match self.outputs.silence(&output) {
-            Some(before) => {
-                self.ours.push((output, before));
-                format!("this Mac is silent, was {before:?}")
-            }
-            None => "this Mac's output has no volume and plays too".into(),
+        let Some(silenced) = self.outputs.silence(&output, self.settles) else {
+            return Some("this Mac's output has no volume and plays too".into());
+        };
+        let shows = self.outputs.is_silent(&output);
+        self.ours.push((output, silenced));
+        Some(if shows {
+            format!("this Mac is silent: {silenced:?}")
+        } else {
+            format!("this Mac's output doesn't show that it is silent: {silenced:?}")
         })
     }
 
     /// Lets every output but `except` play again. One that isn't there is
     /// kept for later.
     fn give_back(&mut self, except: Option<&str>) {
-        let outputs = &self.outputs;
-        self.ours.retain(|(output, before)| {
-            if Some(output.as_str()) == except {
+        let (outputs, settles) = (&self.outputs, self.settles);
+        self.ours.retain(|(output, silenced)| {
+            if Some(output.as_str()) == except || !outputs.is_there(output) {
                 return true;
             }
-            match outputs.is_silent(output) {
-                Some(true) => outputs.restore(output, *before),
-                Some(false) => {}
-                None => return true,
-            }
+            outputs.restore(output, *silenced, settles);
             false
         });
     }
@@ -106,6 +164,7 @@ fn keep_quiet<O: Outputs>(
     mut say: impl FnMut(&str),
     every: Duration,
     await_output: Duration,
+    settles: Duration,
 ) {
     let (open, ended) = mpsc::channel::<()>();
     std::thread::spawn(move || {
@@ -113,7 +172,7 @@ fn keep_quiet<O: Outputs>(
         let mut bytes = [0; 16];
         while matches!(input.read(&mut bytes), Ok(read) if read > 0) {}
     });
-    let mut silencer = Silencer::new(outputs);
+    let mut silencer = Silencer::new(outputs, settles);
     loop {
         if let Some(what) = silencer.look() {
             say(&what);
@@ -148,7 +207,8 @@ pub fn run_if_requested() {
     let say = move |line: &str| {
         let _ = writeln!(out, "{line}").and_then(|()| out.flush());
     };
-    keep_quiet(CoreAudio, std::io::stdin(), say, LOOK_EVERY, AWAIT_OUTPUT);
+    let input = std::io::stdin();
+    keep_quiet(CoreAudio, input, say, LOOK_EVERY, AWAIT_OUTPUT, SETTLES);
     std::process::exit(0);
 }
 
@@ -344,47 +404,35 @@ impl Outputs for CoreAudio {
         (device != 0).then(|| Self::uid(device))?
     }
 
-    fn is_silent(&self, output: &str) -> Option<bool> {
-        let device = Self::find(output)?;
-        // SAFETY: a mute is a u32, a volume an f32.
-        unsafe {
-            Some(
-                get::<u32>(device, MUTE, OUTPUT).is_some_and(|mute| mute != 0)
-                    || get::<f32>(device, VOLUME, OUTPUT) == Some(0.0),
-            )
-        }
+    fn is_there(&self, output: &str) -> bool {
+        Self::find(output).is_some()
     }
 
-    fn silence(&self, output: &str) -> Option<Before> {
-        let device = Self::find(output)?;
-        // SAFETY: as in `is_silent`.
-        unsafe {
-            if set(device, MUTE, 1u32) && get::<u32>(device, MUTE, OUTPUT) == Some(1) {
-                return Some(Before::Unmuted);
-            }
-            let volume = get::<f32>(device, VOLUME, OUTPUT)?;
-            set(device, VOLUME, 0.0f32).then_some(Before::Volume(volume))
-        }
+    fn mute(&self, output: &str) -> Option<bool> {
+        // SAFETY: a mute is a u32.
+        unsafe { get::<u32>(Self::find(output)?, MUTE, OUTPUT) }.map(|mute| mute != 0)
     }
 
-    fn restore(&self, output: &str, before: Before) {
-        let Some(device) = Self::find(output) else {
-            return;
-        };
-        // SAFETY: as in `is_silent`.
-        unsafe {
-            match before {
-                Before::Unmuted => set(device, MUTE, 0u32),
-                Before::Volume(volume) => set(device, VOLUME, volume),
-            };
-        }
+    fn volume(&self, output: &str) -> Option<f32> {
+        // SAFETY: a volume is an f32.
+        unsafe { get(Self::find(output)?, VOLUME, OUTPUT) }
+    }
+
+    fn set_mute(&self, output: &str, mute: bool) -> bool {
+        // SAFETY: as in `mute`.
+        Self::find(output).is_some_and(|device| unsafe { set(device, MUTE, u32::from(mute)) })
+    }
+
+    fn set_volume(&self, output: &str, volume: f32) -> bool {
+        // SAFETY: as in `volume`.
+        Self::find(output).is_some_and(|device| unsafe { set(device, VOLUME, volume) })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
 
@@ -408,6 +456,10 @@ mod tests {
     struct Desk {
         current: Option<String>,
         outputs: HashMap<String, Output>,
+        /// A mute shows only once it was looked for this often.
+        mute_after: usize,
+        late: VecDeque<bool>,
+        looks: usize,
     }
 
     #[derive(Clone, Default)]
@@ -437,34 +489,105 @@ mod tests {
         fn current(&self) -> Option<String> {
             self.0.lock().current.clone()
         }
-        fn is_silent(&self, output: &str) -> Option<bool> {
-            let desk = self.0.lock();
-            let output = desk.outputs.get(output)?;
-            Some(output.muted || output.has_volume && output.volume == 0.0)
+        fn is_there(&self, output: &str) -> bool {
+            self.0.lock().outputs.contains_key(output)
         }
-        fn silence(&self, name: &str) -> Option<Before> {
+        fn mute(&self, name: &str) -> Option<bool> {
             let mut desk = self.0.lock();
-            let output = desk.outputs.get_mut(name)?;
-            if output.has_mute {
-                output.muted = true;
-                return Some(Before::Unmuted);
+            if !desk.late.is_empty() {
+                desk.looks += 1;
+                if desk.looks > desk.mute_after {
+                    desk.looks = 0;
+                    let mute = desk.late.pop_front().unwrap();
+                    desk.outputs.get_mut(name)?.muted = mute;
+                }
             }
-            output
-                .has_volume
-                .then(|| Before::Volume(std::mem::take(&mut output.volume)))
+            let output = desk.outputs.get(name)?;
+            output.has_mute.then_some(output.muted)
         }
-        fn restore(&self, name: &str, before: Before) {
-            self.change(name, |output| match before {
-                Before::Unmuted => output.muted = false,
-                Before::Volume(volume) => output.volume = volume,
-            });
+        fn volume(&self, output: &str) -> Option<f32> {
+            let output = *self.0.lock().outputs.get(output)?;
+            output.has_volume.then_some(output.volume)
+        }
+        fn set_mute(&self, name: &str, mute: bool) -> bool {
+            let mut desk = self.0.lock();
+            let late = desk.mute_after > 0;
+            let output = desk.outputs.get_mut(name).unwrap();
+            if !output.has_mute {
+                return false;
+            }
+            if late {
+                desk.late.push_back(mute);
+            } else {
+                output.muted = mute;
+            }
+            true
+        }
+        fn set_volume(&self, name: &str, volume: f32) -> bool {
+            self.change(name, |output| output.volume = volume);
+            self.get(name).has_volume
+        }
+    }
+
+    /// Longer than any test takes.
+    const LONG: Duration = Duration::from_secs(60);
+
+    /// An output that shows its mute a moment later is only muted, and one
+    /// the device leaves at once isn't taken for turned up by the user.
+    #[test]
+    fn an_output_that_answers_late_plays_again() {
+        let desk = Fake::with(&[("headphones", SPEAKERS)]);
+        desk.0.lock().mute_after = 3;
+        let mut silencer = Silencer::new(desk.clone(), LONG);
+        assert!(silencer.look().unwrap().contains("is silent"));
+        let muted = Output {
+            muted: true,
+            ..SPEAKERS
+        };
+        assert_eq!(desk.get("headphones"), muted);
+        silencer.give_back(None);
+        assert_eq!(desk.get("headphones"), SPEAKERS);
+    }
+
+    /// Its mute comes after the wait, or never: the volume does it. Both are
+    /// taken back, also from an output without a volume.
+    #[test]
+    fn a_mute_that_comes_after_the_wait_or_never_leaves_nothing_behind() {
+        let no_volume = Output {
+            has_volume: false,
+            ..SPEAKERS
+        };
+        for before in [SPEAKERS, no_volume] {
+            // Whether it has come when the device leaves, and afterwards.
+            for (comes, comes_later) in [(true, true), (false, true), (false, false)] {
+                let desk = Fake::with(&[("airplay", before)]);
+                desk.0.lock().mute_after = usize::MAX;
+                let mut silencer = Silencer::new(desk.clone(), Duration::ZERO);
+                let what = silencer.look().unwrap();
+                assert_eq!(what.contains("is silent: "), before.has_volume, "{what}");
+                assert_eq!(desk.get("airplay").volume == 0.0, before.has_volume);
+                let land = || {
+                    for mute in std::mem::take(&mut desk.0.lock().late) {
+                        desk.change("airplay", |output| output.muted = mute);
+                    }
+                };
+                if comes {
+                    land();
+                    assert!(desk.get("airplay").muted);
+                }
+                silencer.give_back(None);
+                if comes_later {
+                    land();
+                }
+                assert_eq!(desk.get("airplay"), before, "{comes} {comes_later}");
+            }
         }
     }
 
     #[test]
     fn the_output_is_silent_only_for_as_long_as_it_should_be() {
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone());
+        let mut silencer = Silencer::new(desk.clone(), LONG);
         assert!(silencer.look().is_some());
         assert!(desk.get("speakers").muted);
         assert_eq!(silencer.look(), None);
@@ -479,7 +602,7 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("dac", plain)]);
-        let mut silencer = Silencer::new(desk.clone());
+        let mut silencer = Silencer::new(desk.clone(), LONG);
         silencer.look();
         assert_eq!(desk.get("dac").volume, 0.0);
         silencer.give_back(None);
@@ -493,7 +616,7 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("muted before", muted), ("turned up", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone());
+        let mut silencer = Silencer::new(desk.clone(), LONG);
         silencer.look();
         desk.play_on("turned up");
         silencer.look();
@@ -513,7 +636,7 @@ mod tests {
     #[test]
     fn another_output_is_silenced_and_the_first_one_plays_again() {
         let desk = Fake::with(&[("speakers", SPEAKERS), ("headphones", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone());
+        let mut silencer = Silencer::new(desk.clone(), LONG);
         silencer.look();
         desk.play_on("headphones");
         silencer.look();
@@ -529,7 +652,7 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("hdmi", hdmi)]);
-        let mut silencer = Silencer::new(desk.clone());
+        let mut silencer = Silencer::new(desk.clone(), LONG);
         assert!(silencer.look().unwrap().contains("plays too"));
         silencer.give_back(None);
         assert_eq!(desk.get("hdmi"), hdmi);
@@ -546,7 +669,7 @@ mod tests {
             move || {
                 let say = move |line: &str| say.send(line.to_string()).unwrap();
                 let tick = Duration::from_millis(1);
-                keep_quiet(desk, input, say, tick, Duration::from_secs(60));
+                keep_quiet(desk, input, say, tick, LONG, LONG);
             }
         });
         assert!(said.recv().unwrap().contains("silent"));
@@ -572,7 +695,9 @@ mod tests {
         let Some(output) = CoreAudio.current() else {
             return;
         };
-        assert!(CoreAudio.is_silent(&output).is_some());
-        assert_eq!(CoreAudio.is_silent("no such output"), None);
+        assert!(CoreAudio.is_there(&output));
+        assert!(!CoreAudio.is_there("no such output"));
+        assert_eq!(CoreAudio.mute("no such output"), None);
+        assert_eq!(CoreAudio.volume("no such output"), None);
     }
 }
