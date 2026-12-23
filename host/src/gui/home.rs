@@ -423,14 +423,17 @@ impl AnalyzerApp {
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), desk::SMALL_DESK);
     }
 
-    /// Something on this PC needs the user: more than a stream that is off,
-    /// and more than a network that may still be coming up.
+    /// Something on this PC needs the user: more than a stream that is off, a
+    /// network that may still be coming up, or an iPad that is locked.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
-        self.in_the_way(snap, client)
-            .is_some_and(|way| !matches!(way.action, Action::Start | Action::Network))
-            || client.info.as_ref().is_some_and(|info| !info.only_deck())
-                && self.screen_mode() == ScreenMode::Second
-                && self.second_screen_problem().is_some()
+        self.in_the_way(snap, client).is_some_and(|way| {
+            !matches!(
+                way.action,
+                Action::Start | Action::Network | Action::Cable { fix: false }
+            )
+        }) || client.info.as_ref().is_some_and(|info| !info.only_deck())
+            && self.screen_mode() == ScreenMode::Second
+            && self.second_screen_problem().is_some()
     }
 
     fn second_screen_is_up(&self) -> bool {

@@ -11,6 +11,7 @@ use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, VddSta
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::transport::cable::way::Say;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{
@@ -1053,9 +1054,13 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
         let before = (stats.usb_devices, stats.usb_ipads);
         stats.usb_service_reachable = false;
         (stats.usb_devices, stats.usb_cabled_devices, stats.usb_ipads) = (0, 1, 1);
-        stats.cable.say = eternal_host::transport::cable::way::Say::Sorry;
+        stats.cable.say = Say::Unlock;
         before
     };
+    // An iPad that is only locked can wait.
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 0);
+    PIPELINE_STATS.lock().cable.say = Say::Sorry;
     run_together(&mut [&mut cabled], 500, |_, _| {});
     assert_eq!(cabled.state().restore_asks, 1);
     {
