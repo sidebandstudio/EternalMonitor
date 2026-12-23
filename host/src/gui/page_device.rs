@@ -31,6 +31,7 @@ use crate::i18n::{self, tr, trf};
 use crate::picture::{Instead, Picture};
 use crate::settings::KnownSetting;
 use crate::transport::session::ClientInfo;
+use crate::vdd_settings::TextSize;
 
 /// A change of mode, or of Drawing mode, ends the session and starts another:
 /// the iPad is still there.
@@ -600,15 +601,14 @@ impl AnalyzerApp {
         self.picture_row(ui, client, device);
         let shared = self.control.shared.clone();
         let shown = client.info.as_ref().is_some_and(|info| !info.only_deck());
-        let sizes = (shown && self.second_screen_shapes())
+        let menu = (shown && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
-            .flatten()
-            .and_then(|menu| Some((menu.current, menu.text_sizes()?)));
-        let Some((current, sizes)) = sizes else {
+            .flatten();
+        let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) else {
             return;
         };
         widgets::rule(ui);
-        let chosen = sizes.iter().position(|size| *size == current);
+        let chosen = menu.text.map(|text| text as usize);
         let text = [
             tr("More room for windows."),
             tr("Normal."),
@@ -617,8 +617,9 @@ impl AnalyzerApp {
         let text = chosen.map_or("", |chosen| text[chosen]);
         let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
         widgets::setting_row(ui, tr("Text size"), text, 114.0, |ui| {
-            if let Some(picked) = widgets::letter_sizes(ui, chosen, names) {
-                crate::capture::click_vdd_resolution(&shared, sizes[picked]);
+            let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
+            if let Some(picked) = picked.filter(|picked| menu.can_pick(*picked)) {
+                crate::capture::pick_text_size(&shared, picked);
             }
         });
     }

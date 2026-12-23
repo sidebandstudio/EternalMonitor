@@ -73,9 +73,33 @@ final class CameraScreenTests: UITestCase {
         let app = open("camera-over-unknown", ["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 10))
         capture("camera-asks-in-the-largest-text")
+        // Nor to read what they say it to.
+        let title = app.staticTexts["camera.title"]
+        XCTAssertTrue(title.label.contains("Kamera"), title.label)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(title.frame))
+        XCTAssertFalse(app.scrollViews.containing(.staticText, identifier: "camera.title").firstMatch.exists, "it scrolls")
         for answer in ["camera.front", "camera.back", "camera.notNow"] {
             XCTAssertTrue(app.buttons[answer].isHittable, answer)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(app.buttons[answer].frame), answer)
+        }
+    }
+
+    /// Another program joins: the camera runs on, and Stop stays there.
+    func testAnotherProgramAsksWhileTheCameraIsOn() {
+        for preview in ["camera-over-other", "camera-other"] {
+            let app = open(preview)
+            let allow = app.buttons["camera.allow"]
+            XCTAssertTrue(allow.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["camera.title"].label.contains("Recorder"))
+            assertRedEdge(true, "over the question")
+            capture("\(preview)-asks")
+            XCTAssertTrue(app.buttons["camera.stop"].isHittable)
+            app.buttons["camera.notNow"].tap()
+            XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["camera.stop"].isHittable, "the camera runs on")
+            assertRedEdge(true, "after the question")
+            app.buttons["camera.stop"].tap()
+            XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 5))
         }
     }
 

@@ -30,7 +30,11 @@ use tracing::{info, warn};
 use fit::Fit;
 use pc_camera::Problem;
 use receiver::Receiver;
-use wishes::{Device, Status, Wishes};
+use wishes::{Device, Other, Status, Wishes};
+
+/// Whether this app offers the camera at all. Off, nothing starts it, no
+/// program sees one, and the window says nothing about it.
+pub const IS_OFFERED: bool = false;
 
 /// The most pieces of pictures that wait. A device never sends as much in
 /// [`TOO_FAR_BEHIND`].
@@ -70,34 +74,43 @@ const TRY_AGAIN: Duration = Duration::from_secs(10);
 /// Sends one message, its type and body, to a device. Must not wait.
 pub type SendTo = Box<dyn Fn(u8, &[u8]) + Send>;
 
-/// In the program's own picture, while no device is there to ask, and while
-/// one asks. Everybody in a call may see it, so it names nobody.
+/// In the program's own picture, while it doesn't show the camera. Everybody
+/// in a call may see it, so it names nobody.
 const NOBODY_THERE: &str = "Open EternalMonitor on your iPad";
 const ASKING: &str = "Choose a camera on your iPad";
+const OFF: &str = "The camera is off";
+const SWITCHED_OFF: &str = "The camera is switched off on your iPad";
+/// Another program takes the pictures too, and the question about it is on
+/// the device, or it got a no.
+const OTHER_ASKS: &str = "Answer the question on your iPad";
+const OTHER_STAYS: &str = "Another program is using the camera too";
 
 /// A program, as far as Windows says which one it is.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     /// Tells it from every other: its file.
     pub id: String,
     /// What it calls itself. Not for logs.
     pub name: Option<String>,
+    /// Its file's own name, which is harder to make up. Not for logs either.
+    pub file: Option<String>,
 }
 
-/// A program takes pictures.
+/// Programs take pictures.
 #[derive(Debug, Clone)]
 pub struct Taken {
     /// Which of [`SIZES`].
     pub size: usize,
-    /// When it took the last one.
+    /// When they took the last one.
     pub at: Instant,
-    pub program: Program,
+    /// All that take them, one at least. They get the same pictures.
+    pub programs: Vec<Program>,
 }
 
 /// The camera as the programs have it. [`pc_camera::PcCamera`], or a test's.
 pub trait Programs {
-    /// What a program takes now, if one does. What another program was shown
-    /// before is gone.
+    /// What programs take now, if any does. What was shown before is gone when
+    /// they aren't the same ones any more.
     fn wanted(&mut self) -> Option<Taken>;
     /// Shows a picture: `draw` fills it in NV12.
     fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8]));
@@ -114,8 +127,10 @@ pub struct Shown {
     pub status: Status,
     /// Why programs don't have the camera now.
     pub problem: Option<Problem>,
-    /// What the program that wants it calls itself, if that is known.
-    pub program: Option<String>,
+    /// The program that wants it.
+    pub program: Option<Program>,
+    /// Another one that takes its pictures too, so that nobody sees them.
+    pub other: Option<Other>,
 }
 
 enum Event {
@@ -161,6 +176,12 @@ impl Camera {
             .name("camera".into())
             .spawn(move || Service::new(is_on, make, pieces, shown).run(&inbox))?;
         Ok(camera)
+    }
+
+    /// The camera for the programs on this PC, with the switch as it was left.
+    #[cfg(windows)]
+    pub fn on_this_pc(settings: &crate::settings::SettingsFile) -> std::io::Result<Self> {
+        Self::start(settings.camera_for_calls, pc_camera::make)
     }
 
     /// A device that can be a camera connected, over a private connection.
@@ -215,6 +236,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Which programs take pictures now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takers {
+    /// Only those that may see the camera of the wish, or none.
+    LetIn,
+    /// Another one, too.
+    Both,
+    /// Only others, for which there is no wish yet.
+    Others,
+}
+
 struct Service<P, M> {
     make: M,
     is_on: bool,
@@ -228,10 +260,9 @@ struct Service<P, M> {
     pieces: Pieces,
     wishes: Wishes,
     devices: BTreeMap<Device, SendTo>,
-    /// The program the wish is of, and when it last took a picture.
-    program: Option<(String, Instant)>,
-    /// Another one that takes pictures, since when and until when.
-    next: Option<(String, Instant, Instant)>,
+    /// Since when and until when each program took pictures, by its id.
+    taking: BTreeMap<String, (Instant, Instant)>,
+    takers: Takers,
     look_at: Instant,
     /// The program's picture says something.
     says: bool,
@@ -264,8 +295,8 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             pieces,
             wishes: Wishes::new(),
             devices: BTreeMap::new(),
-            program: None,
-            next: None,
+            taking: BTreeMap::new(),
+            takers: Takers::LetIn,
             look_at: now,
             says: false,
             tell_at: now,
@@ -360,53 +391,65 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         !never
     }
 
-    /// Whether a program wants the camera. A yes is for one program: another
-    /// one gets no picture, and is a new wish once it has taken pictures for a
-    /// while.
+    /// Whether programs want the camera. A yes is for one program: while
+    /// another one takes pictures, there are none, and it is asked about once
+    /// it took them for a while.
     fn look(&mut self, now: Instant) {
         let taken = self.programs.as_mut().and_then(P::wanted);
-        let had_next = self.next.is_some();
-        let next = self.next.take();
-        let changed = match (taken, &mut self.program) {
-            (Some(taken), Some((id, at))) if *id == taken.program.id => {
-                *at = taken.at;
-                self.wishes.program_takes(Some(taken.size))
-            }
-            (Some(taken), program) => {
-                let id = taken.program.id;
-                let since = next
-                    .filter(|(next, _, at)| *next == id && taken.at.duration_since(*at) < STEADY)
-                    .map_or(taken.at, |(_, since, _)| since);
-                if taken.at.duration_since(since) >= ASK_AFTER {
-                    *program = Some((id, taken.at));
-                    self.wishes.program_came(taken.program.name, taken.size);
-                    true
-                } else {
-                    self.next = Some((id, since, taken.at));
-                    false
+        let mut changed = false;
+        if let Some(Taken { size, at, programs }) = &taken {
+            for program in programs {
+                let taking = self.taking.entry(program.id.clone());
+                let (since, until) = taking.or_insert((*at, *at));
+                if at.duration_since(*until) >= STEADY {
+                    *since = *at;
                 }
+                *until = *at;
             }
-            (None, _) => false,
-        };
-        if let (Some(programs), Some(_), false) = (&mut self.programs, &self.next, had_next) {
-            programs.clear();
+            changed = self.wishes.taken(*size, programs, |program| {
+                let (since, until) = self.taking[&program.id];
+                until.duration_since(since) >= ASK_AFTER
+            });
         }
-        let let_go = |(_, at): &mut (String, Instant)| now.duration_since(*at) >= LET_GO_AFTER;
-        let ended = self.program.take_if(let_go).is_some() && self.wishes.program_takes(None);
+        self.taking
+            .retain(|_, (_, until)| now.duration_since(*until) < LET_GO_AFTER);
+        let ended = self
+            .wishes
+            .keep(|program| self.taking.contains_key(&program.id));
+
+        let let_in = |program: &Program| self.wishes.is_let_in(program);
+        let programs = taken.map(|taken| taken.programs).unwrap_or_default();
+        self.takers = if programs.iter().all(let_in) {
+            Takers::LetIn
+        } else if programs.iter().any(let_in) {
+            Takers::Both
+        } else {
+            Takers::Others
+        };
         if changed || ended {
             self.changed(now);
         }
         self.say();
     }
 
-    /// Says in the program's picture what the person can do.
+    /// Says in the program's picture why there is no camera, and what the
+    /// person can do.
     fn say(&mut self) {
-        let words = match self.wishes.status() {
-            Status::NoDevice => Some(NOBODY_THERE),
-            Status::Asking => Some(ASKING),
-            _ => None,
+        let other = self.wishes.other();
+        let words = match (self.wishes.status(), self.takers) {
+            // Nobody asked about these yet.
+            (_, Takers::Others) => None,
+            (Status::NoDevice, _) => Some(NOBODY_THERE),
+            (Status::Asking, _) => Some(ASKING),
+            (Status::Off | Status::NoPicture { .. }, _) => Some(OFF),
+            (Status::SwitchedOff { .. } | Status::NotAllowed { .. }, _) => Some(SWITCHED_OFF),
+            (Status::On { .. }, Takers::Both) => other.map(|other| match other.is_refused {
+                true => OTHER_STAYS,
+                false => OTHER_ASKS,
+            }),
+            (Status::Idle | Status::On { .. }, _) => None,
         };
-        let Some(programs) = self.programs.as_mut().filter(|_| self.next.is_none()) else {
+        let Some(programs) = &mut self.programs else {
             return;
         };
         let said = std::mem::replace(&mut self.says, words.is_some());
@@ -445,13 +488,14 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                 self.changed(now);
             }
             Event::AskAgain => {
-                self.wishes.begin();
+                self.wishes.ask_again();
                 self.changed(now);
             }
             Event::SwitchedOn(on) if on != self.is_on => {
                 (self.is_on, self.is_made, self.make_at) = (on, false, now);
-                (self.program, self.next) = (None, None);
-                self.wishes.program_takes(None);
+                self.taking.clear();
+                self.takers = Takers::LetIn;
+                self.wishes.end();
                 self.changed(now);
                 if let Some(mut programs) = self.programs.take() {
                     programs.clear();
@@ -536,8 +580,8 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             return;
         }
         self.picture_at = Instant::now();
-        // It is the camera of another program.
-        if self.next.is_some() {
+        // One of the programs has no yes.
+        if self.takers != Takers::LetIn {
             return;
         }
         let (picture, fit) = (&self.picture, &mut self.fit);
@@ -552,7 +596,8 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         let shown = Shown {
             status: self.wishes.status(),
             problem: self.problem,
-            program: self.wishes.program().map(str::to_owned),
+            program: self.wishes.program().cloned(),
+            other: self.wishes.other().cloned(),
         };
         *lock(&self.shown) = shown;
     }

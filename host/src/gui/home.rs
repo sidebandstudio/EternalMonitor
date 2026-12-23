@@ -32,7 +32,7 @@ use crate::fix::Problem;
 use crate::i18n::{self, tr, trf};
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
-use crate::vdd_settings::Orientation;
+use crate::vdd_settings::{Orientation, TextSize};
 
 /// Windows usually has the second screen up well before this.
 const LATE: f64 = 6.0;
@@ -586,11 +586,8 @@ impl AnalyzerApp {
             Stage::Live if denied.is_some() => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
             Stage::Live if extended => Shows::Second {
-                zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
-                    let own = menu.sizes.first().map_or(1, |size| size.0);
-                    let less = own as f32 / menu.current.0.max(1) as f32 - 1.0;
-                    1.0 + 0.5 * less.clamp(0.0, 1.2)
-                }),
+                zoom: crate::capture::vdd_resolution_menu(&shared)
+                    .map_or(1.0, |menu| 1.0 + 0.5 * (menu.zoom() - 1.0).clamp(0.0, 1.2)),
             },
             Stage::Live => Shows::Mirror,
         };
@@ -1322,16 +1319,15 @@ impl AnalyzerApp {
             let menu = shapes
                 .then(|| crate::capture::vdd_resolution_menu(&shared))
                 .flatten();
-            if let Some((current, sizes)) =
-                menu.and_then(|menu| Some((menu.current, menu.text_sizes()?)))
-            {
+            if let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) {
                 let label = tr("Text size");
                 let response = ui.label(RichText::new(label).size(13.0).color(TEXT_MUTED));
                 widgets::automation_id(&response, label);
-                let chosen = sizes.iter().position(|size| *size == current);
+                let chosen = menu.text.map(|text| text as usize);
                 let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
-                if let Some(picked) = widgets::letter_sizes(ui, chosen, names) {
-                    crate::capture::click_vdd_resolution(&shared, sizes[picked]);
+                let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
+                if let Some(picked) = picked.filter(|picked| menu.can_pick(*picked)) {
+                    crate::capture::pick_text_size(&shared, picked);
                 }
             }
         });

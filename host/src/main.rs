@@ -293,6 +293,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     eternal_host::capture::second_screen::check_windows(&shared);
     eternal_host::remote_config::log_launch();
+    #[cfg(windows)]
+    if eternal_host::camera::IS_OFFERED {
+        match eternal_host::camera::Camera::on_this_pc(&persisted) {
+            Ok(camera) => drop(shared.camera.set(camera)),
+            Err(error) => tracing::warn!(%error, "The camera could not be started"),
+        }
+    }
     shared
         .hevc_enabled
         .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);

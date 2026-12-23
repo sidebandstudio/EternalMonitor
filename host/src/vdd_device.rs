@@ -598,6 +598,13 @@ pub fn running_hz(device: &str) -> Option<u32> {
     read_mode(device, ENUM_CURRENT_SETTINGS).map(|mode| mode.refresh_hz)
 }
 
+/// The size the display `device` is at. `None` when Windows can't say.
+#[cfg(windows)]
+pub fn running_size(device: &str) -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Gdi::ENUM_CURRENT_SETTINGS;
+    read_mode(device, ENUM_CURRENT_SETTINGS).map(|mode| (mode.width, mode.height))
+}
+
 /// The modes Windows offers for the display `device`.
 #[cfg(windows)]
 pub fn offered_modes(device: &str) -> Vec<crate::vdd_settings::VddMode> {
