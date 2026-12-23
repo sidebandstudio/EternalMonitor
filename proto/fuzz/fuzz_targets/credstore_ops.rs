@@ -606,7 +606,7 @@ fuzz_target!(|data: &[u8]| {
                             .records
                             .iter()
                             .any(|r| r.2 == RecordState::Pending as u8
-                                && clean_now.saturating_sub(r.5) >= 7 * DAY),
+                                && clean_now.saturating_sub(r.6) >= 7 * DAY),
                         "an expire leaves no pending record 7 days old"
                     ),
                     _ => {}
