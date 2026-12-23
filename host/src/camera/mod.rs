@@ -14,8 +14,8 @@ pub mod pc_camera;
 pub mod receiver;
 pub mod wishes;
 
-use std::collections::BTreeMap;
-use std::sync::mpsc::{sync_channel, Receiver as Inbox, RecvTimeoutError, SyncSender};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::mpsc::{channel, Receiver as Inbox, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,17 @@ use pc_camera::Problem;
 use receiver::Receiver;
 use wishes::{Device, Status, Wishes};
 
-/// Messages may wait while a picture is decoded, never for long.
-const WAITING_MESSAGES: usize = 4096;
+/// The most pieces of pictures that wait. A device never sends as much in
+/// [`TOO_FAR_BEHIND`].
+const MOST_WAITING: usize = 4096;
+/// A picture that waited this long for this PC isn't shown any more: a newer
+/// one is close behind it.
+const OVERDUE: Duration = Duration::from_millis(100);
+/// With pieces that waited this long, the PC doesn't even keep up with taking
+/// pictures in. It goes on with the next one that stands alone.
+const TOO_FAR_BEHIND: Duration = Duration::from_millis(250);
+/// A camera that shows nothing for this long is turned off.
+const NO_PICTURE_FOR: Duration = Duration::from_secs(5);
 /// How often to see whether a program wants the camera.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// How often to see whether a piece is missing, while a camera runs.
@@ -38,9 +47,12 @@ const TICK: Duration = Duration::from_millis(4);
 /// How often a wish is repeated. A device that hears none for a few of these
 /// stops its camera.
 const TELL_EVERY: Duration = Duration::from_millis(500);
+/// Something new is told this many times more, this soon: the first one may
+/// get lost, and Stop doesn't wait for the next.
+const TELL_AGAIN: (u32, Duration) = (2, Duration::from_millis(30));
 /// Programs let go of a camera for a moment, for example between the preview
 /// and the call. The person isn't asked twice for that.
-const LET_GO_AFTER: Duration = Duration::from_secs(2);
+const LET_GO_AFTER: Duration = Duration::from_secs(3);
 /// How long to go on telling that nothing is wanted.
 const TELL_END_FOR: Duration = Duration::from_secs(2);
 /// How soon to try again to make the camera, for example after somebody
@@ -53,7 +65,7 @@ pub type SendTo = Box<dyn Fn(u8, &[u8]) + Send>;
 /// The camera as the programs have it. [`pc_camera::PcCamera`], or a test's.
 pub trait Programs {
     /// The size a program takes now, if one does.
-    fn wanted(&self) -> Option<usize>;
+    fn wanted(&mut self) -> Option<usize>;
     /// Shows a picture: `draw` fills it in NV12.
     fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8]));
     /// Shows the still picture.
@@ -72,14 +84,21 @@ enum Event {
     Came(Device, String, SendTo),
     Left(Device),
     Heard(Device, u8, Vec<u8>),
+    /// The first piece of a picture waits.
+    Pieces,
     Stop,
     AskAgain,
 }
 
+/// Pieces of pictures that wait, each with when it came. They have a line of
+/// their own, so that Stop and everything else goes past them.
+type Pieces = Arc<Mutex<VecDeque<(Device, Instant, Vec<u8>)>>>;
+
 /// The running camera service. It ends when the last of these is gone.
 #[derive(Clone)]
 pub struct Camera {
-    events: SyncSender<Event>,
+    events: Sender<Event>,
+    pieces: Pieces,
     shown: Arc<Mutex<Shown>>,
 }
 
@@ -88,15 +107,17 @@ impl Camera {
     pub fn start<P: Programs + 'static>(
         open: impl FnMut() -> Result<P, Problem> + Send + 'static,
     ) -> std::io::Result<Self> {
-        let (events, inbox) = sync_channel(WAITING_MESSAGES);
+        let (events, inbox) = channel();
         let shown = Arc::new(Mutex::new(Shown::default()));
+        let pieces = Pieces::default();
         let camera = Self {
             events,
+            pieces: pieces.clone(),
             shown: shown.clone(),
         };
         std::thread::Builder::new()
             .name("camera".into())
-            .spawn(move || Service::new(open, shown).run(&inbox))?;
+            .spawn(move || Service::new(open, pieces, shown).run(&inbox))?;
         Ok(camera)
     }
 
@@ -111,7 +132,16 @@ impl Camera {
 
     /// The body of a record from this device, with its inner type.
     pub fn heard(&self, device: Device, kind: u8, body: &[u8]) {
-        self.tell(Event::Heard(device, kind, body.to_vec()));
+        if kind != PIECE {
+            return self.tell(Event::Heard(device, kind, body.to_vec()));
+        }
+        let mut pieces = lock(&self.pieces);
+        if pieces.len() < MOST_WAITING {
+            pieces.push_back((device, Instant::now(), body.to_vec()));
+        }
+        if pieces.len() == 1 {
+            self.tell(Event::Pieces);
+        }
     }
 
     /// The person stops the camera on this PC.
@@ -129,9 +159,8 @@ impl Camera {
     }
 
     fn tell(&self, event: Event) {
-        // Full only when the thread hangs or is gone, and then nothing here
-        // may hang with it.
-        let _ = self.events.try_send(event);
+        // The thread is gone when this PC can't have the camera.
+        let _ = self.events.send(event);
     }
 }
 
@@ -146,22 +175,27 @@ struct Service<P, O> {
     problem: Option<Problem>,
     shown: Arc<Mutex<Shown>>,
 
+    pieces: Pieces,
     wishes: Wishes,
     devices: BTreeMap<Device, SendTo>,
     /// When a program last took a picture.
     taken_at: Option<Instant>,
     look_at: Instant,
     tell_at: Instant,
+    /// How often to tell it again soon.
+    tell_soon: u32,
     tell_until: Option<Instant>,
 
     receiver: Option<(Device, Receiver)>,
+    /// When the camera was turned on or a program got its picture last.
+    picture_at: Instant,
     tick_at: Instant,
     picture: Video,
     fit: Fit,
 }
 
 impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
-    fn new(open: O, shown: Arc<Mutex<Shown>>) -> Self {
+    fn new(open: O, pieces: Pieces, shown: Arc<Mutex<Shown>>) -> Self {
         let now = Instant::now();
         Self {
             open,
@@ -169,13 +203,16 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
             open_at: now,
             problem: None,
             shown,
-            wishes: Wishes::default(),
+            pieces,
+            wishes: Wishes::new(),
             devices: BTreeMap::new(),
             taken_at: None,
             look_at: now,
             tell_at: now,
+            tell_soon: 0,
             tell_until: None,
             receiver: None,
+            picture_at: now,
             tick_at: now,
             picture: Video::empty(),
             fit: Fit::default(),
@@ -192,14 +229,38 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
                 self.look_at = now + LOOK_EVERY;
                 self.look(now);
             }
+            if now >= self.tell_at {
+                self.tell_devices(now);
+            }
             if self.receiver.is_some() && now >= self.tick_at {
                 self.tick_at = now + TICK;
-                self.receive(|receiver, picture| receiver.tick(now, picture));
+                // What still waits here came in time.
+                let at = lock(&self.pieces).front().map_or(now, |(_, came, _)| *came);
+                self.receive(at, |receiver, picture| receiver.tick(at, picture));
+                if now.duration_since(self.picture_at) >= NO_PICTURE_FOR {
+                    warn!("The camera gave no picture, so it is off");
+                    self.wishes.gave_no_picture();
+                    self.changed(now);
+                }
             }
-            let next = match self.receiver {
-                Some(_) => self.tick_at.min(self.look_at),
-                None => self.look_at,
-            };
+            // One piece at a time, and only when nothing else waits.
+            match inbox.try_recv() {
+                Ok(event) => {
+                    self.on(event, Instant::now());
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => {}
+            }
+            let piece = lock(&self.pieces).pop_front();
+            if let Some((device, came, body)) = piece {
+                self.piece(device, came, &body);
+                continue;
+            }
+            let mut next = self.look_at.min(self.tell_at);
+            if self.receiver.is_some() {
+                next = next.min(self.tick_at);
+            }
             match inbox.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(event) => self.on(event, Instant::now()),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -229,41 +290,25 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
             self.problem = problem;
             self.publish();
         }
-        problem != Some(Problem::NotHere)
+        !matches!(problem, Some(Problem::NotHere | Problem::Arm))
     }
 
-    /// Whether a program wants the camera, and who needs to hear of it.
+    /// Whether a program wants the camera.
     fn look(&mut self, now: Instant) {
-        let taken = self.programs.as_ref().and_then(P::wanted);
+        let taken = self.programs.as_mut().and_then(P::wanted);
         if taken.is_some() {
             self.taken_at = Some(now);
         }
         let holds_on = self
             .taken_at
             .is_some_and(|at| now.duration_since(at) < LET_GO_AFTER);
-        let changed = if taken.is_some() || !holds_on {
-            self.wishes.program_wants(taken)
-        } else {
-            false
-        };
-        if changed {
+        if (taken.is_some() || !holds_on) && self.wishes.program_wants(taken) {
             self.changed(now);
-        } else if now >= self.tell_at && self.tell_until.is_none_or(|until| now < until) {
-            self.tell_devices(now);
         }
     }
 
     fn on(&mut self, event: Event, now: Instant) {
         match event {
-            Event::Heard(device, PIECE, body) => {
-                if self
-                    .receiver
-                    .as_ref()
-                    .is_some_and(|(from, _)| *from == device)
-                {
-                    self.receive(|receiver, picture| receiver.piece(&body, now, picture));
-                }
-            }
             Event::Heard(device, STATE, body) => {
                 let Ok(state) = State::read(&body) else {
                     return;
@@ -274,7 +319,7 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
                     self.publish();
                 }
             }
-            Event::Heard(..) => {}
+            Event::Heard(..) | Event::Pieces => {}
             Event::Came(device, name, send) => {
                 self.devices.insert(device, send);
                 self.wishes.came(device, name);
@@ -296,6 +341,24 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
         }
     }
 
+    fn piece(&mut self, device: Device, came: Instant, body: &[u8]) {
+        let Some((from, receiver)) = &mut self.receiver else {
+            return;
+        };
+        if *from != device {
+            return;
+        }
+        if came.elapsed() >= TOO_FAR_BEHIND {
+            let mut pieces = lock(&self.pieces);
+            receiver.start_over(pieces.len() as u32 + 1);
+            pieces.clear();
+            return;
+        }
+        self.receive(came, |receiver, picture| {
+            receiver.piece(body, came, picture)
+        });
+    }
+
     /// Follows the wishes: takes the pictures of the one that said yes, or
     /// nobody's, and tells every device at once.
     fn changed(&mut self, now: Instant) {
@@ -307,25 +370,36 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
                     .ok()?;
                 Some((device, receiver))
             });
+            self.picture_at = now;
+            // Nor does the last picture stay in this app's memory.
+            self.picture = Video::empty();
+            self.fit = Fit::default();
             if let Some(programs) = &mut self.programs {
                 programs.clear();
             }
         }
         let wanted = self.wishes.size().is_some();
         self.tell_until = (!wanted).then(|| now + TELL_END_FOR);
+        self.tell_soon = TELL_AGAIN.0;
         self.tell_devices(now);
         self.publish();
     }
 
     fn tell_devices(&mut self, now: Instant) {
-        self.tell_at = now + TELL_EVERY;
+        let again = self.tell_soon > 0;
+        self.tell_soon = self.tell_soon.saturating_sub(1);
+        self.tell_at = now + if again { TELL_AGAIN.1 } else { TELL_EVERY };
+        if self.tell_until.is_some_and(|until| now >= until) {
+            return;
+        }
         for (device, send) in &self.devices {
             send(WANTED, &self.wishes.wanted(*device).write());
         }
     }
 
-    /// Shows the picture that `step` gives, and passes on what it asks for.
-    fn receive(&mut self, step: impl FnOnce(&mut Receiver, &mut Video) -> bool) {
+    /// Shows the picture that `step` gives at `at`, and passes on what it asks
+    /// for.
+    fn receive(&mut self, at: Instant, step: impl FnOnce(&mut Receiver, &mut Video) -> bool) {
         let Some((device, receiver)) = &mut self.receiver else {
             return;
         };
@@ -339,6 +413,10 @@ impl<P: Programs, O: FnMut() -> Result<P, Problem>> Service<P, O> {
         else {
             return;
         };
+        if at.elapsed() >= OVERDUE && self.picture_at.elapsed() < OVERDUE {
+            return;
+        }
+        self.picture_at = Instant::now();
         let (picture, fit) = (&self.picture, &mut self.fit);
         programs.show(size, &mut |to| {
             if let Err(error) = fit.draw(picture, SIZES[size], to) {

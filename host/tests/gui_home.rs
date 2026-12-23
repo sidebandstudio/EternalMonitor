@@ -1789,7 +1789,7 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
 struct Taking;
 
 impl Programs for Taking {
-    fn wanted(&self) -> Option<usize> {
+    fn wanted(&mut self) -> Option<usize> {
         Some(1)
     }
     fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
@@ -1854,6 +1854,10 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
     comes(&mut harness, WANTS);
     answer(Doing::NotAllowed);
     comes(&mut harness, "Test iPad can't use its camera");
+    press(&mut harness, "Ask again");
+    comes(&mut harness, WANTS);
+    answer(Doing::NoPicture);
+    comes(&mut harness, "No picture from Test iPad");
     results.extend_harness(&mut harness);
 
     // Another start, with camera access off in Windows.

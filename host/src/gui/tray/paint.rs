@@ -359,6 +359,17 @@ pub(super) unsafe fn contents(panel: &Panel, dc: HDC) {
             TEXT_MUTED,
             DT_LEFT | DT_WORDBREAK,
         );
+        if view.camera.is_some() {
+            let top = panel.camera_top();
+            p.rounded([PAD, top + 5.0, 8.0, 8.0], 4.0, DANGER);
+            p.text(
+                [PAD + 17.0, top, w - 2.0 * PAD - 17.0, 18.0],
+                &view.camera_line(),
+                SMALL_TEXT,
+                TEXT,
+                DT_LEFT,
+            );
+        }
     });
 }
 

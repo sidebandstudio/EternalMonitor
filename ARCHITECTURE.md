@@ -171,18 +171,40 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   The other section tells the host which size a program takes.
 - `host/src/camera/pc_camera.rs` makes the camera for this user with
   `MFCreateVirtualCamera`. It stays in the programs' lists while the app is
-  closed, and shows the still picture then.
+  closed, and shows the still picture then. On an ARM PC Windows' service can't
+  load the DLL: there is no camera then, and Settings says so.
 - `host/src/camera/wishes.rs` decides whom to ask. A program takes pictures: every
   device that may is told, and asks. The first yes wins. No message starts a
-  camera: the PC says what is wanted, and a tap on the device does the rest.
+  camera: the PC says what is wanted, and a tap on the device does the rest. A
+  program that opens the camera again within three seconds keeps it.
 - `ios/EternalMonitor/Camera/` asks, takes, encodes in hardware and sends. It
   stops when the app leaves the screen, when the program lets go, and three
-  seconds after the PC falls silent.
+  seconds after the PC falls silent. The question, the red edge and Stop are in
+  a window of their own over everything else, from the yes on.
 
-A piece missing for 5 ms counts as lost, not as out of order. It is asked for again
-for up to 80 ms, which a call notices less than a gap; a picture that builds on a lost one is never shown. The device sends less
-when pieces get lost, 720 lines instead of 1080 when that isn't enough or it gets
-warm, and never more than 8 pieces at once, so that the second screen goes first.
+Only programs of the user whose app runs get the picture, or make the question
+appear. Windows tells the DLL which program opened the camera, and the DLL
+passes its process on. The app asks Windows whose that is, and names in the
+shared memory the one program that may see. Windows' list of who uses the camera
+shows a program that joins later: with another user's in it, everybody gets the
+still picture.
+
+Stop is behind nothing. On the device no byte leaves after the tap, while the
+camera itself may still be closing. On the PC it goes past the pictures that wait,
+and is told three times within 60 ms because one may get lost. A picture that is
+100 ms late isn't shown, and with 250 ms of them waiting the PC starts over. A
+camera that gives no picture for five seconds is off, and both sides say why.
+While one is on, the tray icon has a red dot and its window has Stop.
+
+A piece missing for 5 ms counts as lost, not as out of order, and is asked for
+again. The PC waits for it for 80 ms, and up to 200 ms where the measured way
+there and back is long: a call is better in time than complete. A picture that
+builds on a lost one is never shown, and after a gap comes one that stands alone. It asks only so often of a
+device that sends nothing but broken pictures. Its report counts what was missing
+at the first try. Up to 2 % the picture may get better, over 10 % it gets less,
+and so it does when asking again wasn't enough: first fewer bits, then 720 lines
+instead of 1080, as also when the device gets warm. Never more than 8 pieces go
+at once, so that the second screen goes first.
 
 `cargo run -p eternal-host --example test_camera -- start` shows a moving picture
 without a device, where the DLL is registered.

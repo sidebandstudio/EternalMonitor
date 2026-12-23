@@ -55,6 +55,36 @@ final class CameraScreenTests: UITestCase {
         capture("camera-over-the-screen")
     }
 
+    /// Stop and the question lie over a sheet and its keyboard, and what is
+    /// beside them can still be used.
+    func testNothingCoversStop() {
+        let app = open("camera-over-on")
+        let stop = app.buttons["camera.stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
+        app.buttons["settings.help"].tap()
+        let comment = app.descendants(matching: .any)["help.comment"].firstMatch
+        XCTAssertTrue(comment.waitForExistence(timeout: 10))
+        comment.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        comment.typeText("Hi")
+        capture("camera-over-a-keyboard")
+        XCTAssertLessThanOrEqual(stop.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        stop.tap()
+        let again = app.buttons["camera.askAgain"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        again.tap()
+        let front = app.buttons["camera.front"]
+        XCTAssertTrue(front.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        capture("camera-asks-over-a-sheet")
+        front.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "typing goes on")
+    }
+
     /// Leaving the app turns the camera off, and coming back doesn't turn it on.
     func testLeavingTheAppTurnsItOff() {
         let app = open("camera")

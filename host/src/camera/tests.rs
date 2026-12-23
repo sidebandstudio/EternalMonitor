@@ -105,16 +105,16 @@ impl TestCamera {
                 let missing = Missing::read(body).unwrap();
                 assert_eq!(missing.epoch, self.epoch);
                 let sent = &self.sent[&missing.picture];
-                if missing.pieces == 0 {
-                    return sent.clone();
-                }
-                assert_eq!(usize::from(missing.pieces), sent.len());
-                let again = |piece: &u16| {
-                    let mut body = sent[usize::from(*piece)].clone();
+                let again = |piece: u16| {
+                    let mut body = sent[usize::from(piece)].clone();
                     body[0] |= eternal_wire::v2::media::MEDIA_FLAG_RETRANSMIT;
                     body
                 };
-                missing.missing.iter().map(again).collect()
+                if missing.pieces == 0 {
+                    return (0..sent.len() as u16).map(again).collect();
+                }
+                assert_eq!(usize::from(missing.pieces), sent.len());
+                missing.missing.into_iter().map(again).collect()
             }
             REPORT => {
                 self.needs_whole |= Report::read(body).unwrap().needs_whole_picture;
@@ -145,6 +145,8 @@ struct Outcome {
     again: u64,
     whole_asked: usize,
     round_trip: Duration,
+    /// The last report.
+    report: Report,
 }
 
 const DELAY: Duration = Duration::from_millis(3);
@@ -155,15 +157,17 @@ const WAIT: Duration = Duration::from_millis(16);
 /// piece's order of sending.
 fn send_through(pictures: u32, mut lost: impl FnMut(u64) -> bool) -> Outcome {
     let camera = TestCamera::new((640, 480), 1);
-    send_from(camera, pictures, |piece, now| {
+    send_from(camera, pictures, DELAY, |piece, now| {
         (!lost(piece)).then_some(now + DELAY)
     })
 }
 
-/// `arrives` says when a piece sent now is there, if it arrives.
+/// `arrives` says when a piece sent now is there, if it arrives. What the PC
+/// says takes `back`.
 fn send_from(
     mut camera: TestCamera,
     pictures: u32,
+    back: Duration,
     mut arrives: impl FnMut(u64, Instant) -> Option<Instant>,
 ) -> Outcome {
     let start = Instant::now();
@@ -183,6 +187,13 @@ fn send_from(
         again: 0,
         whole_asked: 0,
         round_trip: Duration::ZERO,
+        report: Report {
+            epoch: 0,
+            newest: 0,
+            received: 0,
+            missed: 0,
+            needs_whole_picture: false,
+        },
     };
     let mut shown_at: Option<Instant> = None;
     let mut show = |picture: &Video, now: Instant, outcome: &mut Outcome| {
@@ -244,11 +255,12 @@ fn send_from(
             show(&picture, now, &mut outcome);
         }
         for (kind, body) in receiver.messages() {
-            if kind == REPORT && Report::read(&body).unwrap().needs_whole_picture {
-                outcome.whole_asked += 1;
+            if kind == REPORT {
+                outcome.report = Report::read(&body).unwrap();
+                outcome.whole_asked += usize::from(outcome.report.needs_whole_picture);
             }
             network.order += 1;
-            let at = (now + DELAY, network.order);
+            let at = (now + back, network.order);
             network.to_device.insert(at, (kind, body));
         }
     }
@@ -317,10 +329,61 @@ fn a_lost_piece_is_sent_again_in_time() {
     assert!((5..=12).contains(&round_trip), "{round_trip}");
 }
 
+/// Each way takes 40 ms: far, or a phone's own network.
+#[test]
+fn a_lost_piece_is_sent_again_in_time_on_a_long_way() {
+    let way = Duration::from_millis(40);
+    let camera = TestCamera::new((640, 480), 1);
+    let outcome = send_from(camera, 150, way, |piece, now| {
+        (piece % 60 != 0).then_some(now + way)
+    });
+    // What builds on it waits so long, too, and comes with it.
+    let longest = 2 * way + 3 * PICTURE_TIME;
+    assert!(outcome.longest <= longest, "{:?}", outcome.longest);
+    assert!(outcome.whole_asked <= 2, "{}", outcome.whole_asked);
+}
+
+/// What was sent again in time was still missing at first, and one that never
+/// came is missing once.
+#[test]
+fn the_report_counts_what_was_missing_at_the_first_try() {
+    let outcome = send_through(150, |piece| piece % 20 == 0);
+    let Report {
+        received, missed, ..
+    } = outcome.report;
+    let first = outcome.pieces - outcome.again;
+    assert!(first.abs_diff(u64::from(received + missed)) <= first / 20);
+    let share = f64::from(missed) / f64::from(received + missed);
+    assert!((0.03..=0.07).contains(&share), "{share}");
+
+    let outcome = send_through(90, |_| false);
+    assert_eq!(outcome.report.missed, 0);
+}
+
+#[test]
+fn nothing_but_broken_pictures_is_not_asked_for_without_end() {
+    let start = Instant::now();
+    let mut camera = TestCamera::new((640, 480), 1);
+    let mut receiver = Receiver::new(1, start).unwrap();
+    let mut picture = Video::empty();
+    let mut asked = 0;
+    for at in 0..200 {
+        let now = start + Duration::from_millis(5 * at);
+        let pieces = camera.next(90);
+        receiver.piece(&pieces[0], now, &mut picture);
+        receiver.tick(now, &mut picture);
+        asked += receiver
+            .messages()
+            .filter(|(kind, _)| *kind == MISSING)
+            .count();
+    }
+    assert!((1..=660).contains(&asked), "{asked}");
+}
+
 #[test]
 fn a_piece_out_of_order_is_not_sent_again() {
     let camera = TestCamera::new((640, 480), 1);
-    let outcome = send_from(camera, 90, |piece, now| {
+    let outcome = send_from(camera, 90, DELAY, |piece, now| {
         Some(now + DELAY + Duration::from_millis(piece * 7 % 5))
     });
     assert_eq!(outcome.shown.len(), 90);
@@ -399,44 +462,51 @@ fn pictures_of_an_ipad_arrive_with_their_colours() {
     assert_eq!(shown, 6);
 }
 
+/// A line of the table: `way` ms each way, and `share` in a thousand lost.
+fn measure(way: u64, share: u64) -> String {
+    let mut random = 7_u64;
+    let way = Duration::from_millis(way);
+    let mut last = Instant::now();
+    let camera = TestCamera::new((1920, 1080), 1);
+    let outcome = send_from(camera, 600, way, |_, now| {
+        // xorshift
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        if (random >> 20) % 1000 < share {
+            return None;
+        }
+        // Wi-Fi delivers unevenly: up to 5 ms more.
+        last = last.max(now + way + Duration::from_micros(random % 5000));
+        Some(last)
+    });
+    format!(
+        "{:>5} ms  {:>3.1} %  {:>10}  {:>8} ms  {:>11}  {:>6}  {:>5}  {:>5}",
+        way.as_millis(),
+        share as f64 / 10.0,
+        outcome.shown.len(),
+        outcome.longest.as_millis(),
+        outcome.whole_asked,
+        outcome.pieces,
+        outcome.lost,
+        outcome.again,
+    )
+}
+
 /// What is left of a camera on a bad network, and what it costs this PC.
 #[test]
 #[ignore = "measures; cargo test -p eternal-host --lib camera::tests::measure -- --ignored --nocapture"]
 fn measure_what_arrives() {
     println!("1920x1080, 30 pictures a second, 20 s");
-    let every = |share: u64| move |random: u64| random % 1000 < share;
-    let shares = [0, 5, 10, 20, 50, 100];
-    for (in_order, share) in [true, false].iter().flat_map(|o| shares.map(|s| (*o, s))) {
-        if share == 0 {
-            println!("in order: {in_order}");
-            println!("lost  shown of 600  longest gap  whole asked  pieces   lost  again");
-        }
-        let mut random = 7_u64;
-        let lost = every(share);
-        let mut last = Instant::now();
-        let outcome = send_from(TestCamera::new((1920, 1080), 1), 600, |_, now| {
-            // xorshift
-            random ^= random << 13;
-            random ^= random >> 7;
-            random ^= random << 17;
-            if lost(random >> 20) {
-                return None;
+    println!("each way  lost  shown of 600  longest gap  whole asked  pieces   lost  again");
+    // Each on a processor of its own.
+    let shares = [0, 10, 20, 50, 100];
+    for way in [3, 15, 40, 80] {
+        std::thread::scope(|scope| {
+            for run in shares.map(|share| scope.spawn(move || measure(way, share))) {
+                println!("{}", run.join().unwrap());
             }
-            // Wi-Fi delivers unevenly: up to 5 ms more.
-            let at = now + DELAY + Duration::from_micros(random % 5000);
-            last = if in_order { at.max(last) } else { at };
-            Some(last)
         });
-        println!(
-            "{:>3.1} %  {:>12}  {:>8} ms  {:>11}  {:>6}  {:>5}  {:>5}",
-            share as f64 / 10.0,
-            outcome.shown.len(),
-            outcome.longest.as_millis(),
-            outcome.whole_asked,
-            outcome.pieces,
-            outcome.lost,
-            outcome.again,
-        );
     }
 
     let mut camera = TestCamera::new((1920, 1080), 1);
@@ -467,10 +537,12 @@ struct Seen {
     /// The middle of the last picture; `None` for the still one.
     light: Option<u8>,
     pictures: usize,
+    /// How long this PC needs to show one.
+    needs: Duration,
 }
 
 impl Programs for TestPrograms {
-    fn wanted(&self) -> Option<usize> {
+    fn wanted(&mut self) -> Option<usize> {
         lock(&self.0).takes
     }
 
@@ -478,6 +550,8 @@ impl Programs for TestPrograms {
         let mut picture = vec![0; SIZES[size].bytes()];
         draw(&mut picture);
         let middle = SIZES[size].width * SIZES[size].height / 2 + SIZES[size].width / 2;
+        let needs = lock(&self.0).needs;
+        std::thread::sleep(needs);
         let mut seen = lock(&self.0);
         seen.light = Some(picture[middle as usize]);
         seen.pictures += 1;
@@ -659,6 +733,96 @@ fn stop_and_a_lost_connection_end_the_picture() {
     again.until("the question again", |device| device.wanted.wish > 0);
     assert_ne!(again.wanted.wish, answered);
     assert_eq!(camera.shown().status, Status::Asking);
+}
+
+/// This PC needs longer for a picture than there is until the next one.
+#[test]
+fn stop_passes_the_waiting_pictures_of_a_slow_pc() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+    lock(&programs.0).needs = Duration::from_millis(60);
+    let pictures: Vec<_> = (1..=60)
+        .map(|n| device.films.as_mut().unwrap().next(light_of(n)))
+        .collect();
+    for piece in pictures.iter().flatten() {
+        camera.heard(device.number, PIECE, piece);
+    }
+    device.until("a picture of them", |_| lock(&programs.0).pictures > 1);
+    let shown = lock(&programs.0).pictures;
+    camera.stop();
+    device.until("the stop", |device| device.wanted.wish == 0);
+    let since = lock(&programs.0).pictures - shown;
+    assert!(since <= 2, "{since} pictures went first");
+    assert!(is_dark(&programs));
+}
+
+/// Then the camera is off, and both sides say why.
+#[test]
+fn a_camera_that_gives_no_picture_is_turned_off() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.until("the yes", |_| {
+        matches!(camera.shown().status, Status::On { .. })
+    });
+    device.until("the end", |device| device.wanted.wish == 0);
+    let name = "iPad".into();
+    assert_eq!(camera.shown().status, Status::NoPicture { device: name });
+
+    camera.ask_again();
+    device.until("the question again", |device| device.wanted.wish > 0);
+    device.starts(2);
+    device.is_seen(&programs, 90);
+}
+
+/// How long Stop takes on a PC that needs 45 ms more for each picture.
+#[test]
+#[ignore = "measures; cargo test -p eternal-host --lib camera::tests::measure -- --ignored --nocapture"]
+fn measure_stop() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(0));
+    let mut films = TestCamera::new((1920, 1080), 1);
+    let pictures: Vec<_> = (1..=60).map(|n| films.next(light_of(n))).collect();
+    lock(&programs.0).needs = Duration::from_millis(45);
+    let mut times = Vec::new();
+    for round in 0..15 {
+        device.until("the wish", |device| device.wanted.wish > 0);
+        device.says(Doing::On);
+        // The person films for two seconds, and stops somewhere in between.
+        let start = Instant::now();
+        for (number, pieces) in (0..).zip(&pictures) {
+            for piece in pieces {
+                camera.heard(device.number, PIECE, piece);
+            }
+            while start.elapsed() < PICTURE_TIME * number + Duration::from_millis(round) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        while device.inbox.try_recv().is_ok() {}
+        let stopped = Instant::now();
+        camera.stop();
+        loop {
+            let (kind, body) = device.inbox.recv_timeout(PATIENCE).unwrap();
+            if kind == WANTED && Wanted::read(&body).unwrap().wish == 0 {
+                break;
+            }
+        }
+        times.push(stopped.elapsed());
+        assert!(is_dark(&programs));
+        camera.ask_again();
+    }
+    times.sort();
+    println!(
+        "Stop took {times:?}; {} pictures were shown",
+        lock(&programs.0).pictures
+    );
 }
 
 #[test]

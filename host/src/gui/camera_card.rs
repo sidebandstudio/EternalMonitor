@@ -4,7 +4,7 @@
 use eframe::egui::Ui;
 
 use super::home::{problem_card, raised_card, split};
-use super::theme::{muted, strong};
+use super::theme::{muted, strong, TEXT_MUTED};
 use super::widgets::{self, Tone};
 use super::{open_windows_page, AnalyzerApp};
 use crate::camera::pc_camera::Problem;
@@ -51,6 +51,11 @@ fn card(shown: &Shown) -> Option<(String, &'static str, Option<Button>)> {
             tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again."),
             Some(Button::AskAgain),
         ),
+        Status::NoPicture { device } => (
+            trf("No picture from {device}", &[("device", device)]),
+            tr("Its camera was turned off."),
+            Some(Button::AskAgain),
+        ),
         Status::On { device, .. } => (
             trf("The camera of {device} is on", &[("device", device)]),
             tr("Programs on this PC see it as EternalMonitor. No sound is sent."),
@@ -87,7 +92,11 @@ impl AnalyzerApp {
                 *pressed = widgets::button(ui, Tone::Primary, None, label).clicked();
             }
         };
-        if shown.problem.is_some() || matches!(shown.status, Status::NotAllowed { .. }) {
+        let failed = matches!(
+            shown.status,
+            Status::NotAllowed { .. } | Status::NoPicture { .. }
+        );
+        if shown.problem.is_some() || failed {
             problem_card(ui, &title, body, |ui| draw_button(ui, &mut pressed));
         } else {
             let width = label.map_or(0.0, |label| widgets::button_width(ui, None, label));
@@ -106,6 +115,26 @@ impl AnalyzerApp {
         ui.add_space(12.0);
         if let Some(button) = button.filter(|_| pressed) {
             press(camera, button);
+        }
+    }
+
+    /// Says that programs on this PC can never have a device's camera.
+    pub(super) fn no_camera_note(&self, ui: &mut Ui) {
+        let camera = self.control.shared.camera.get();
+        if camera.is_some_and(|camera| camera.shown().problem == Some(Problem::Arm)) {
+            let note = tr("Programs on this PC can't use your iPad's camera. That needs a PC with an Intel or AMD processor.");
+            widgets::rule(ui);
+            ui.add_space(11.0);
+            widgets::row_note(ui, note, TEXT_MUTED);
+        }
+    }
+
+    /// The device whose camera is on.
+    #[cfg(windows)]
+    pub(super) fn camera_on(&self) -> Option<String> {
+        match self.control.shared.camera.get()?.shown().status {
+            Status::On { device, .. } => Some(device),
+            _ => None,
         }
     }
 
