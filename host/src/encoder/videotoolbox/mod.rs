@@ -386,6 +386,9 @@ pub(super) fn run_encode_loop(
         let configuration = (size, shared.effective_fps());
         if !raw_frame.cached {
             let mut picture = shared.picture.lock();
+            // VideoToolbox goes by the pictures' own times: fewer of them
+            // share the same bitrate, without a word to it.
+            picture.encoder_follows(true);
             picture.picture_came(raw_frame.timestamp, configuration.1);
         }
         // A fallback holds until the frame size or requested rate changes.
