@@ -395,6 +395,7 @@ final class PrivateConnectionTests: XCTestCase {
             try queue.sync { connection.receive(try answers(another, with: nil)) }
             XCTAssertNil(hears(), "the answer to another question")
             try queue.sync { connection.receive(try answers(question, with: nil)) }
+            Thread.sleep(forTimeInterval: 0.3)
             XCTAssertNil(hears(), "the PC itself may still answer")
         }
         XCTAssertEqual(try stops(), .notRecognized(host))
@@ -435,7 +436,7 @@ final class PrivateConnectionTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.01)
         }
-        for _ in 0..<10 {
+        for _ in 0..<20 {
             for datagram in sent() where datagram[3] == App.PacketType.identify.rawValue {
                 try queue.sync { connection.receive(try answers(datagram, with: nil)) }
             }

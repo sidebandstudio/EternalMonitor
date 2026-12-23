@@ -455,25 +455,15 @@ fn a_pairing_that_is_being_saved_ends_with_forget() {
 /// screen stays and no window moves.
 #[test]
 fn the_cable_takes_over_from_wifi_as_without_seals() {
-    let pc = Pc::new("takeover");
-    let key = pc.move_over(wifi(5), 77, 2);
     let bye = |session_id| {
         let bye = ControlMessage::Bye(ByeReason::Superseded);
         encode_control(session_id, 9, &bye)
     };
-    let hear = |from, datagram: &[u8]| {
-        on_datagram(&pc.shared, from, datagram, &Config(&pc), pc.now).unwrap_or_else(|| {
+    let hear = |pc: &Pc, from, datagram: &[u8]| {
+        on_datagram(&pc.shared, from, datagram, &Config(pc), pc.now).unwrap_or_else(|| {
             let (header, message) = parse_control(datagram).unwrap();
             let len = datagram.len();
-            handle_v2(
-                &pc.shared,
-                from,
-                &header,
-                message,
-                len,
-                &Config(&pc),
-                pc.now,
-            )
+            handle_v2(&pc.shared, from, &header, message, len, &Config(pc), pc.now)
         })
     };
     let told = |actions: &Actions| {
@@ -486,22 +476,24 @@ fn the_cable_takes_over_from_wifi_as_without_seals() {
             ended,
         )
     };
-    let id = || pc.shared.session.lock().session_id().unwrap();
+    let id = |pc: &Pc| pc.shared.session.lock().session_id().unwrap();
 
+    let pc = Pc::new("takeover");
+    let key = pc.move_over(wifi(5), 77, 2);
     let mut sealed = Vec::new();
     let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
-    let first = id();
+    let first = id(&pc);
     let kind = PacketType::Bye as u8;
     let body = &bye(first)[CONTROL_HEADER_SIZE..];
     let record = pad.client.seal(Duration::ZERO, kind, body).unwrap();
-    sealed.push(told(&hear(PeerId::udp(pad.addr), &record)));
+    sealed.push(told(&hear(&pc, PeerId::udp(pad.addr), &record)));
     let clock = wall_us();
     let mut out: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
     while let Some(output) = out.pop_front() {
         let ClientOutput::Send(datagram) = output else {
             continue;
         };
-        let mut actions = hear(cable(), &datagram);
+        let mut actions = hear(&pc, cable(), &datagram);
         pc.settle(&mut actions);
         for (_, reply) in &actions.replies {
             out.extend(pad.client.handle_datagram(Duration::ZERO, reply, clock));
@@ -511,9 +503,9 @@ fn the_cable_takes_over_from_wifi_as_without_seals() {
         }
         assert!(!actions.client_lost);
     }
-    assert_ne!(id(), first);
-    pc.shared.session.lock().link_lost(cable().link);
+    assert_ne!(id(&pc), first);
 
+    let pc = Pc::new("takeover-unsealed");
     let hello = |nonce| {
         let ControlMessage::Hello2(base) = parsed(&hello(2, TOKEN)) else {
             unreachable!()
@@ -522,15 +514,15 @@ fn the_cable_takes_over_from_wifi_as_without_seals() {
             0,
             1,
             &ControlMessage::Hello2(Hello2 {
-                device_id: 78,
+                device_id: 77,
                 client_nonce: nonce,
                 ..base
             }),
         )
     };
-    hear(wifi(6), &hello(1));
-    let open = [bye(id()), hello(2)];
-    let open = [(wifi(6), &open[0]), (cable(), &open[1])].map(|(from, d)| told(&hear(from, d)));
+    hear(&pc, wifi(5), &hello(1));
+    let open = [(wifi(5), bye(id(&pc))), (cable(), hello(2))];
+    let open = open.map(|(from, datagram)| told(&hear(&pc, from, &datagram)));
     assert_eq!(sealed, open);
     let over = Some(EndReason::Superseded);
     assert_eq!(sealed[0], (true, false, None, false, None));
