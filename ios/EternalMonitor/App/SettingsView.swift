@@ -27,6 +27,7 @@ struct SettingsView: View {
     @State private var couldNotForget = false
     /// Kept while Settings are open, so the switch stays under the finger.
     @State private var offersTouch = false
+    @State private var offersDrawingMode = false
     /// Close Settings and open the first screen, or the one for an address.
     /// Only the screens before the picture offer them.
     var runSetup: (() -> Void)? = nil
@@ -73,6 +74,7 @@ struct SettingsView: View {
         .presentationBackground(Color(hex: 0x0F0F11))
         .presentationCornerRadius(28)
         .onAppear { offersTouch = connectionManager.hostInfo == nil && !settings.controlPC }
+        .onChange(of: settings.drawingMode, initial: true) { _, on in if on { offersDrawingMode = true } }
     }
 
     /// What stays on this device when a PC has the other settings.
@@ -88,6 +90,18 @@ struct SettingsView: View {
             // turned on before the PC is there.
             if offersTouch {
                 touch
+                SettingsLine()
+            }
+            // It lets this device control the PC, so it can always be turned
+            // off here.
+            if offersDrawingMode {
+                SettingsSwitch(title: L("Drawing mode"),
+                               detail: L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                               isOn: .init { settings.drawingMode } set: {
+                                   settings.drawingMode = $0
+                                   connectionManager.applyDrawingMode()
+                               },
+                               id: "settings.drawingMode")
                 SettingsLine()
             }
             languages

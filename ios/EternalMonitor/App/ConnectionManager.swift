@@ -384,10 +384,10 @@ final class ConnectionManager: ObservableObject {
         var modeChangeSeconds = ScreenControls.secondsToChange
         /// How long the sentence about a change that didn't work shows.
         var screenFailureSeconds = 6.0
-        /// How long the note about touch shows after the PC turned it on,
-        /// and after it went off.
-        var touchOnSeconds = 6.0
-        var touchOffSeconds = 3.0
+        /// How long the note shows after the PC turned touch or Drawing mode
+        /// on, and after it went off.
+        var noteOnSeconds = 6.0
+        var noteOffSeconds = 3.0
         /// How long "Now using the cable" shows.
         var cableNoticeSeconds = 4.0
     }
@@ -742,10 +742,12 @@ final class ConnectionManager: ObservableObject {
     /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
     /// `EM_UI_PC_REFUSES` nothing works. `EM_UI_PC_SIDE` is where the iPad
     /// is at first. With `EM_UI_PC_SETTINGS=1` the PC has this device's
-    /// settings, and with `EM_UI_PC_TOUCH=1` it also turns touch on.
+    /// settings, with `EM_UI_PC_TOUCH=1` it also turns touch on, and with
+    /// `EM_UI_PC_DRAWING=1` it has just turned Drawing mode on.
     func previewScreen(_ mode: ScreenControls.Mode) {
         let environment = ProcessInfo.processInfo.environment
-        let asksTouch = environment["EM_UI_PC_TOUCH"] == "1", hasSettings = asksTouch || environment["EM_UI_PC_SETTINGS"] == "1"
+        let asksTouch = environment["EM_UI_PC_TOUCH"] == "1", drawing = environment["EM_UI_PC_DRAWING"] == "1"
+        let hasSettings = asksTouch || drawing || environment["EM_UI_PC_SETTINGS"] == "1"
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
@@ -769,12 +771,19 @@ final class ConnectionManager: ObservableObject {
             DeviceSettings.set(.touch, Data([0]))
             settings?.reload()
         }
+        if drawing {
+            DeviceSettings.set(.drawingMode, Data([1]))
+            settings?.reload()
+            sessionDrawingMode = true
+            nextNote = .drawingOn
+        }
         if hasSettings { startDeviceSettings(trusted: true) }
-        guard asksTouch else { return }
         // Until someone has seen it.
-        timing.touchOnSeconds = 60
+        timing.noteOnSeconds = 60
+        settleDrawingMode()
+        guard asksTouch else { return }
         Task { @MainActor in
-            while touchNote == nil {
+            while note == nil {
                 try? await Task.sleep(for: .seconds(1))
                 hearDeviceAsk(DeviceAsk(wishes: [DeviceWish(number: 1, revision: 0, kind: DeviceSettings.Kind.touch.rawValue, value: Data([1]))]))
             }
@@ -843,10 +852,19 @@ final class ConnectionManager: ObservableObject {
     /// This session's PC is on the cable, or paired with this device.
     private var pcIsTrusted = false
     private var preferenceWatch: AnyCancellable?
-    private var touchNoteTask: Task<Void, Never>?
-    /// Touch went on or off from the PC, or off with the note's own button.
-    enum TouchNote { case on, off }
-    @Published private(set) var touchNote: TouchNote?
+    /// What the PC changed that lets it be controlled from here, or what went
+    /// off with the note's own button.
+    enum Note { case touchOn, touchOff, drawingOn, drawingOff }
+    @Published private(set) var note: Note?
+    /// Nothing is over it. Its time only runs while it can be read.
+    var noteCanBeSeen = false {
+        didSet { if noteCanBeSeen != oldValue { timeNote() } }
+    }
+    private var noteTask: Task<Void, Never>?
+    /// Drawing mode counts from the next session on, and so does its note.
+    private var nextNote: Note?
+    /// The PC changed Drawing mode before the first picture.
+    private var reconnectsWithPicture = false
 
     /// The PC takes a change of touch and of the frame rate at any time.
     var pcFollowsSettings: Bool { (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings != 0 }
@@ -877,8 +895,9 @@ final class ConnectionManager: ObservableObject {
     private func endDeviceSettings() {
         preferenceWatch = nil
         pcIsTrusted = false
-        touchNoteTask?.cancel()
-        if touchNote != nil { touchNote = nil }
+        reconnectsWithPicture = false
+        noteTask?.cancel()
+        if note != nil { note = nil }
     }
 
     /// Something changed on this device: the PC shows it too.
@@ -892,7 +911,7 @@ final class ConnectionManager: ObservableObject {
     private func followOwnSettings() {
         let input = sessionTabletMode || sessionDrawingMode || UserDefaults.standard.flag(forKey: "controlPC")
         if sessionWantsInput != input { sessionWantsInput = input }
-        if !input, touchNote == .on { touchNote = nil }
+        if !input, note == .touchOn { note = nil }
         let rate = UserDefaults.standard.frameRatePreference()
         if sessionFrameRate != rate { sessionFrameRate = rate }
     }
@@ -914,6 +933,8 @@ final class ConnectionManager: ObservableObject {
     private func hearDeviceAsk(_ ask: DeviceAsk) {
         // The PC repeats it for a while.
         guard preferenceWatch != nil, pcIsTrusted, isInFront() else { return }
+        // What someone changed here a moment ago comes first.
+        _ = deviceSettings.update(DeviceSettings.current())
         let taken = deviceSettings.take(ask, fixed: fixedSettings)
         for (kind, value) in taken {
             // The name is the user's own words.
@@ -923,32 +944,65 @@ final class ConnectionManager: ObservableObject {
         }
         settings?.reload()
         followOwnSettings()
-        if let touch = taken.last(where: { $0.kind == .touch }) { note(touch.value.first == 1 ? .on : .off) }
+        if let touch = taken.last(where: { $0.kind == .touch }) { show(touch.value.first == 1 ? .touchOn : .touchOff) }
         // The answer, also when nothing changed.
         _ = deviceSettings.update(DeviceSettings.current())
         sayDeviceSettings()
-        // Drawing mode is agreed on when a session starts.
-        if taken.contains(where: { $0.kind == .drawingMode }), sessionDrawingMode != UserDefaults.standard.bool(forKey: "drawingMode") {
-            reconnectToApply()
+        if let drawing = taken.last(where: { $0.kind == .drawingMode }) {
+            nextNote = drawing.value.first == 1 ? .drawingOn : .drawingOff
+            applyDrawingMode()
         }
     }
 
-    /// The note's own button.
-    func turnTouchOff() {
-        UserDefaults.standard.set(false, forKey: "controlPC")
-        settings?.reload()
-        note(.off)
+    /// Drawing mode is agreed on when a session starts. Before the first
+    /// picture that has to wait: the connection isn't settled yet.
+    func applyDrawingMode() {
+        guard state == .connected else {
+            reconnectsWithPicture = hostInfo != nil
+            return
+        }
+        if sessionDrawingMode != UserDefaults.standard.bool(forKey: "drawingMode") { reconnectToApply() }
     }
 
-    private func note(_ now: TouchNote) {
-        touchNote = now
-        touchNoteTask?.cancel()
+    /// The picture is there.
+    private func settleDrawingMode() {
+        if let next = nextNote, (next == .drawingOn) == sessionDrawingMode {
+            nextNote = nil
+            show(next)
+        }
+        guard reconnectsWithPicture else { return }
+        reconnectsWithPicture = false
+        Task { @MainActor [weak self] in self?.applyDrawingMode() }
+    }
+
+    /// The note's own button.
+    func takeBack() {
+        if note == .drawingOn {
+            UserDefaults.standard.set(false, forKey: "drawingMode")
+            settings?.reload()
+            nextNote = .drawingOff
+            applyDrawingMode()
+        } else {
+            UserDefaults.standard.set(false, forKey: "controlPC")
+            settings?.reload()
+            show(.touchOff)
+        }
+    }
+
+    private func show(_ now: Note) {
+        note = now
+        timeNote()
+    }
+
+    private func timeNote() {
+        noteTask?.cancel()
+        guard let note, noteCanBeSeen else { return }
         // VoiceOver reads it first, and its button takes longer to reach.
-        let seconds = (now == .on ? timing.touchOnSeconds : timing.touchOffSeconds) * (UIAccessibility.isVoiceOverRunning ? 5 : 1)
-        touchNoteTask = Task { @MainActor [weak self] in
+        let seconds = (note.canBeTakenBack ? timing.noteOnSeconds : timing.noteOffSeconds) * (UIAccessibility.isVoiceOverRunning ? 5 : 1)
+        noteTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            self?.touchNote = nil
+            self?.note = nil
         }
     }
 
@@ -1407,6 +1461,7 @@ final class ConnectionManager: ObservableObject {
             UserDefaults.standard.set(Int(port), forKey: "lastPort")
         }
         if !isUSB { learnProof(host: normalizedHost, port: port) }
+        settleDrawingMode()
     }
 
     /// Asks the PC that streams, once, to prove its pairing, on a link of its
@@ -3811,7 +3866,6 @@ final class AppSettings: ObservableObject {
         take(\.showHUD)
         take(\.commandAsControl)
         take(\.drawingMode)
-        take(\.allowUSB)
     }
 
     init() {

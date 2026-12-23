@@ -91,6 +91,7 @@ final class SettingsTests: UITestCase {
             for id in ["settings.keepScreenAwake", "settings.showHUD"] { XCTAssertFalse(app.switches[id].exists, id) }
             // The graphics tablet needs it before there is a PC to ask.
             XCTAssertEqual(app.switches["settings.controlPC"].exists, touch == "NO")
+            XCTAssertFalse(app.switches["settings.drawingMode"].exists)
             for id in ["settings.connectByItself", "settings.allowUSB", "settings.resume"] {
                 XCTAssertTrue(app.switches[id].exists, id)
             }
@@ -105,7 +106,7 @@ final class SettingsTests: UITestCase {
     /// The PC turns touch on: this says so, and takes it back with one tap.
     func testTouchTurnedOnFromThePC() {
         let app = launch("mirror", moved: true, ["EM_UI_PC_TOUCH": "1"])
-        let note = app.staticTexts["display.touchNote"], off = app.buttons["display.touchNote.off"]
+        let note = app.staticTexts["display.note"], off = app.buttons["display.note.off"]
         XCTAssertTrue(off.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(note.label, "Touch now controls STUDIO-PC")
         capture("touch-from-pc", app)
@@ -115,6 +116,7 @@ final class SettingsTests: UITestCase {
         let touch = app.switches["display.touch"]
         XCTAssertTrue(app.swipeUp(toReveal: touch))
         XCTAssertEqual(touch.value as? String, "0")
+        XCTAssertFalse(app.switches["display.drawingMode"].exists)
         capture("touch-in-panel", app)
         touch.tap()
         let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: touch)
@@ -124,6 +126,43 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(moved.label.contains("STUDIO-PC"), moved.label)
         XCTAssertFalse(app.switches["settings.controlPC"].exists)
         capture("settings-moved-picture", app)
+    }
+
+    /// Drawing mode controls the PC too, so whenever it is on there is a way to
+    /// turn it off here: the note, the panel, and Settings with or without a PC.
+    func testDrawingModeTurnedOnFromThePC() {
+        let app = launch("mirror", moved: true, ["EM_UI_PC_DRAWING": "1"])
+        let note = app.staticTexts["display.note"], off = app.buttons["display.note.off"]
+        XCTAssertTrue(off.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(note.label, "Drawing mode is on. Apple Pencil and keyboard control STUDIO-PC")
+        capture("drawing-from-pc", app)
+        app.openControls()
+        let inPanel = app.switches["display.drawingMode"]
+        XCTAssertTrue(app.swipeUp(toReveal: inPanel))
+        XCTAssertEqual(inPanel.value as? String, "1")
+        XCTAssertFalse(app.switches["display.touch"].exists)
+        capture("drawing-in-panel", app)
+        let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
+        app.tapControl("display.settings", until: moved)
+        let inSettings = app.switches["settings.drawingMode"]
+        XCTAssertTrue(app.swipeUp(toReveal: inSettings))
+        capture("drawing-in-settings", app)
+        app.buttons["settings.done"].tap()
+        // It still shows after Settings were over it. Its session ends with it.
+        XCTAssertTrue(off.waitForExistence(timeout: 5))
+        off.tap()
+        XCTAssertTrue(off.waitForNonExistence(timeout: 5))
+    }
+
+    func testDrawingModeCanBeTurnedOffWithoutAPC() {
+        let app = launch("settings", ["-settingsOnPC", "YES", "-drawingMode", "YES"], moved: true)
+        let drawing = app.switches["settings.drawingMode"]
+        XCTAssertTrue(drawing.waitForExistence(timeout: 15))
+        XCTAssertEqual(drawing.value as? String, "1")
+        capture("drawing-in-settings-without-pc", app)
+        press(drawing, until: "0")
+        // It stays under the finger.
+        press(drawing, until: "1")
     }
 
     /// Off means nothing connects by itself, after switching apps included.

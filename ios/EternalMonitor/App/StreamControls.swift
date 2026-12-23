@@ -147,8 +147,8 @@ struct StreamControls: View {
             }
 
             // The open panel has the switch itself.
-            if !model.isOpen, let note = connection.touchNote {
-                TouchNotice(note: note, pc: connection.hostInfo?.hostName) { connection.turnTouchOff() }
+            if !model.isOpen, let note = connection.note {
+                ChangeNotice(note: note, pc: connection.hostInfo?.hostName) { connection.takeBack() }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity)
             }
@@ -158,14 +158,16 @@ struct StreamControls: View {
                 .accessibilityHidden(true)
         }
         .animation(Motion.fade, value: connection.screenFailure)
-        .animation(Motion.fade, value: connection.touchNote)
+        .animation(Motion.fade, value: connection.note)
         .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
         .onChange(of: connection.screenFailure) { _, failure in
             if let failure { AccessibilityNotification.Announcement(failure.sentence).post() }
         }
-        .onChange(of: connection.touchNote) { _, note in
+        .onChange(of: connection.note, initial: true) { _, note in
             if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.hostInfo?.hostName)).post() }
         }
+        .onChange(of: model.takesInput, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
+        .onDisappear { connection.noteCanBeSeen = false }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
         .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
             if let has { hasKeyboard = has }
@@ -206,6 +208,7 @@ struct StreamControls: View {
             hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
             staysAwake: settings.keepScreenAwake,
             touch: connection.pcFollowsSettings && !connection.sessionTabletMode && !connection.sessionDrawingMode ? settings.controlPC : nil,
+            drawingMode: settings.drawingMode || connection.sessionDrawingMode ? settings.drawingMode : nil,
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
@@ -224,6 +227,9 @@ struct StreamControls: View {
         case .sound: settings.playPCaudio.toggle()
         case .stayAwake: settings.keepScreenAwake.toggle()
         case .touch: settings.controlPC.toggle()
+        case .drawingMode:
+            settings.drawingMode.toggle()
+            connection.applyDrawingMode()
         case .keyboard:
             model.keyboard.toggle()
             // It needs the room, and the keys go to the PC now.
@@ -440,18 +446,24 @@ private struct FailureNotice: View {
     }
 }
 
-extension ConnectionManager.TouchNote {
+extension ConnectionManager.Note {
+    var canBeTakenBack: Bool { self == .touchOn || self == .drawingOn }
+
     func sentence(pc: String?) -> String {
         switch self {
-        case .on: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
-        case .off: L("Touch is off. You can only look")
+        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
+        case .touchOff: L("Touch is off. You can only look")
+        case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0)") }
+            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC")
+        case .drawingOff: L("Drawing mode is off")
         }
     }
 }
 
-/// The PC turned touch on or off. On can be taken back here at once.
-private struct TouchNotice: View {
-    let note: ConnectionManager.TouchNote
+/// The PC turned touch or Drawing mode on or off. On can be taken back here
+/// at once.
+private struct ChangeNotice: View {
+    let note: ConnectionManager.Note
     let pc: String?
     let turnOff: () -> Void
 
@@ -461,8 +473,8 @@ private struct TouchNotice: View {
                 .font(.app(16, .medium, relativeTo: .callout))
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("display.touchNote")
-            if note == .on {
+                .accessibilityIdentifier("display.note")
+            if note.canBeTakenBack {
                 Button(action: turnOff) {
                     ButtonText { Text(L("Turn off")) }
                         .font(.app(16, .semibold, relativeTo: .callout))
@@ -471,11 +483,11 @@ private struct TouchNotice: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14))
-                .accessibilityIdentifier("display.touchNote.off")
+                .accessibilityIdentifier("display.note.off")
             }
         }
         .padding(.leading, 20)
-        .padding(.trailing, note == .on ? 6 : 20)
+        .padding(.trailing, note.canBeTakenBack ? 6 : 20)
         .padding(.vertical, 6)
         .frame(minHeight: 56)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.surfaceRaised))

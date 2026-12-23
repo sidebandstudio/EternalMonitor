@@ -68,6 +68,8 @@ final class DeviceSettingsTests: XCTestCase {
 
     func testANameIsOneCleanLineThatFits() {
         XCTAssertEqual(DeviceName.clean("  Sam's\u{0007} iPad\n"), "Sam's iPad")
+        XCTAssertEqual(DeviceName.clean("\u{200B} \u{200D}\u{202E}"), "", "nobody could see it")
+        XCTAssertEqual(DeviceName.clean("Desk\u{200B}"), "Desk")
         let long = DeviceName.clean(String(repeating: "👩‍👩‍👧", count: 9))
         XCTAssertLessThanOrEqual(long.utf8.count, Hello2.maxNameLength)
         XCTAssertEqual(Set(long), ["👩‍👩‍👧"], "no half of a character")
@@ -81,10 +83,10 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertTrue(condition(), description)
     }
 
-    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, paired: Bool = true) async throws -> (ConnectionManager, AppSettings) {
+    private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, paired: Bool = true, picture: Bool = true) async throws -> (ConnectionManager, AppSettings) {
         var timing = ConnectionManager.Timing(connectTimeoutSeconds: 5)
-        timing.touchOnSeconds = 1
-        timing.touchOffSeconds = 1
+        timing.noteOnSeconds = 1
+        timing.noteOffSeconds = 1
         let store = PairingStore(storage: MemoryPairingStorage())
         if paired {
             try store.save(token: Data(17...32), hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: host.port))
@@ -93,15 +95,29 @@ final class DeviceSettingsTests: XCTestCase {
         let settings = AppSettings()
         manager.settings = settings
         manager.isInFront = { true }
+        manager.noteCanBeSeen = true
         manager.findPCs = { _ in [] }
         manager.connect(host: "127.0.0.1", port: host.port)
         let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
         XCTAssertTrue(accepted)
         try await until("handshake") { manager.hostInfo != nil }
-        host.sendKeyframe(try FakeUDPHost.keyframe())
-        try await until("streaming") { manager.state == .connected }
+        if picture {
+            host.sendKeyframe(try FakeUDPHost.keyframe())
+            try await until("streaming") { manager.state == .connected }
+        }
         return (manager, settings)
     }
+
+    /// The device ends its session and starts another, with a picture.
+    private func comeBack(_ manager: ConnectionManager, _ host: FakeUDPHost, drawing: Bool) async throws {
+        let again = await Task.detached { host.acceptSession(hostCaps: Self.caps) }.value
+        XCTAssertTrue(again)
+        try await until("the new session") { manager.sessionDrawingMode == drawing && manager.hostInfo != nil }
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming again") { manager.state == .connected }
+    }
+
+    private static func drawingMode(_ on: UInt8) -> [DeviceWish] { [wish(1, .drawingMode, on)] }
 
     private func said(_ host: FakeUDPHost, where condition: @escaping @Sendable (DeviceState) -> Bool = { _ in true }) async throws -> DeviceState {
         let state = await Task.detached { host.deviceState(where: condition) }.value
@@ -128,10 +144,10 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertEqual(Self.value(.touch, on), 1)
         XCTAssertTrue(settings.controlPC)
         XCTAssertTrue(manager.sessionWantsInput)
-        XCTAssertEqual(manager.touchNote, .on)
-        manager.turnTouchOff()
+        XCTAssertEqual(manager.note, .touchOn)
+        manager.takeBack()
         XCTAssertFalse(settings.controlPC)
-        XCTAssertEqual(manager.touchNote, .off)
+        XCTAssertEqual(manager.note, .touchOff)
         let off = try await said(host) { $0.flags & DeviceState.sendsInput == 0 }
         XCTAssertEqual(Self.value(.touch, off), 0)
         // The PC's wish from before it knew comes too late.
@@ -139,7 +155,24 @@ final class DeviceSettingsTests: XCTestCase {
         _ = try await said(host) { $0.handled == 2 }
         XCTAssertFalse(settings.controlPC)
         XCTAssertFalse(manager.sessionWantsInput)
-        try await until("the note goes") { manager.touchNote == nil }
+        try await until("the note goes") { manager.note == nil }
+    }
+
+    /// Settings or the panel can be over it.
+    func testTheNoteWaitsUntilItCanBeRead() async throws {
+        UserDefaults.standard.set(false, forKey: "controlPC")
+        let host = FakeUDPHost()
+        let (manager, _) = try await stream(host)
+        defer { manager.cancel() }
+        manager.noteCanBeSeen = false
+        host.sendDeviceAsk([Self.wish(1, .touch, 1)], seq: 10)
+        try await until("the note") { manager.note == .touchOn }
+        // Longer than it shows.
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(manager.note, .touchOn)
+        manager.noteCanBeSeen = true
+        XCTAssertEqual(manager.note, .touchOn)
+        try await until("the note goes") { manager.note == nil }
     }
 
     func testAChangeHereReachesThePCAtOnce() async throws {
@@ -163,7 +196,26 @@ final class DeviceSettingsTests: XCTestCase {
         let named = try await said(host) { $0.handled == 1 }
         XCTAssertEqual(named.settings.first { $0.kind == Kind.name.rawValue }?.value, Data("Studio iPad".utf8))
         XCTAssertEqual(DeviceName.current(), "Studio iPad")
-        XCTAssertNil(manager.touchNote)
+        XCTAssertNil(manager.note)
+        // No name is the one it had at first.
+        host.sendDeviceAsk([DeviceWish(number: 2, revision: 0, kind: Kind.name.rawValue, value: Data())], seq: 11)
+        let unnamed = try await said(host) { $0.handled == 2 }
+        XCTAssertEqual(unnamed.settings.first { $0.kind == Kind.name.rawValue }?.value, Data(UIDevice.current.name.utf8))
+    }
+
+    /// Someone chooses here in the moment before an older wish is read.
+    func testAChoiceMadeHereAnInstantBeforeWins() async throws {
+        let host = FakeUDPHost()
+        let (manager, settings) = try await stream(host)
+        defer { manager.cancel() }
+        let first = try await said(host)
+        host.sendDeviceAsk([Self.wish(1, .frameRate, 30, revision: first.revision)], seq: 10)
+        // It arrives while this thread is busy, and is read after the choice.
+        Thread.sleep(forTimeInterval: 0.5)
+        settings.targetFPS = 120
+        let answer = try await said(host) { $0.handled == 1 }
+        XCTAssertEqual(settings.targetFPS, 120)
+        XCTAssertEqual(Self.value(.frameRate, answer), 120)
     }
 
     /// Nobody typed a code for this PC: it may stream, and no more.
@@ -182,7 +234,7 @@ final class DeviceSettingsTests: XCTestCase {
         let next = try await said(host) { $0.revision != state.revision }
         XCTAssertEqual(next.handled, 0)
         XCTAssertFalse(settings.controlPC)
-        XCTAssertNil(manager.touchNote)
+        XCTAssertNil(manager.note)
     }
 
     func testNobodyLooksAtTheAppSoNothingChanges() async throws {
@@ -218,18 +270,57 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertFalse(manager.pcHasSettings, "and so it stays until another PC has them")
     }
 
-    func testDrawingModeStartsANewSession() async throws {
+    /// It lets the device control the PC while touch is off, so it is said
+    /// and taken back the same way.
+    func testThePCTurnsDrawingModeOnAndTheDeviceTakesItBack() async throws {
+        UserDefaults.standard.set(false, forKey: "controlPC")
         let host = FakeUDPHost()
         let (manager, settings) = try await stream(host)
         defer { manager.cancel() }
         _ = try await said(host)
-        host.sendDeviceAsk([DeviceWish(number: 1, revision: 0, kind: Kind.drawingMode.rawValue, value: Data([1]))], seq: 10)
+        host.sendDeviceAsk(Self.drawingMode(1), seq: 10)
         let answer = try await said(host) { $0.handled == 1 }
         XCTAssertEqual(Self.value(.drawingMode, answer), 1)
-        let again = await Task.detached { host.acceptSession(hostCaps: Self.caps) }.value
-        XCTAssertTrue(again)
-        try await until("the new session") { manager.sessionDrawingMode && manager.hostInfo != nil }
+        try await comeBack(manager, host, drawing: true)
         XCTAssertTrue(settings.drawingMode)
+        XCTAssertTrue(manager.sessionWantsInput)
+        XCTAssertEqual(manager.note, .drawingOn)
+        XCTAssertFalse(settings.allowUSB, "how it connects is chosen here")
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "allowUSB"))
+
+        manager.takeBack()
+        XCTAssertFalse(settings.drawingMode)
+        try await comeBack(manager, host, drawing: false)
+        XCTAssertFalse(manager.sessionWantsInput)
+        XCTAssertEqual(manager.note, .drawingOff)
+        XCTAssertFalse(settings.controlPC)
+    }
+
+    /// Settings have a switch for it as well.
+    func testDrawingModeTurnedOffHereCountsAtOnce() async throws {
+        UserDefaults.standard.set(true, forKey: "drawingMode")
+        let host = FakeUDPHost()
+        let (manager, settings) = try await stream(host)
+        defer { manager.cancel() }
+        XCTAssertTrue(manager.sessionDrawingMode)
+        XCTAssertNil(manager.note, "it was chosen here")
+        settings.drawingMode = false
+        manager.applyDrawingMode()
+        try await comeBack(manager, host, drawing: false)
+        XCTAssertNil(manager.note)
+    }
+
+    func testDrawingModeAskedForBeforeThePictureCountsWithIt() async throws {
+        let host = FakeUDPHost()
+        let (manager, _) = try await stream(host, picture: false)
+        defer { manager.cancel() }
+        _ = try await said(host)
+        host.sendDeviceAsk(Self.drawingMode(1), seq: 10)
+        _ = try await said(host) { $0.handled == 1 }
+        XCTAssertFalse(manager.sessionDrawingMode)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await comeBack(manager, host, drawing: true)
+        XCTAssertEqual(manager.note, .drawingOn)
     }
 }
 
