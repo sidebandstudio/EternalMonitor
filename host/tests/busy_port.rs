@@ -110,7 +110,7 @@ fn control_datagram(inner_type: u8, session_id: u32, body: &[u8]) -> Option<Vec<
     CommonPrefix {
         packet_type: PacketType::from_u8(inner_type)?,
         flags: 0,
-        payload_len: (CONTROL_HEADER_SIZE - 8 + body.len()) as u16,
+        payload_len: body.len() as u16,
     }
     .encode_into(&mut out);
     out[8..12].copy_from_slice(&session_id.to_le_bytes());
