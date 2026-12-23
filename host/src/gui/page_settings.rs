@@ -8,10 +8,7 @@ use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
-use crate::control::VddStatus;
-use crate::i18n::{self, tr, trf, Lang};
-use crate::picture::{Instead, Picture};
-use crate::transport::session::ClientInfo;
+use crate::i18n::{self, tr, Lang};
 
 impl AnalyzerApp {
     pub(super) fn settings_page(
@@ -23,7 +20,6 @@ impl AnalyzerApp {
         let heading = ui.label(title(tr("Settings")));
         widgets::automation_id(&heading, tr("Settings"));
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
-        widgets::group(ui, tr("Picture"), |ui| self.picture_row(ui, client));
         let devices = self.platform.says(tr("Your iPads"), tr("Your devices"));
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
@@ -135,35 +131,6 @@ impl AnalyzerApp {
         widgets::name_combo(ui, &combo.response, label(chosen).text());
         if let Some(choice) = choice {
             self.set_language(&ui.ctx().clone(), choice);
-        }
-    }
-
-    fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
-        let fixed = self.overrides.target_fps.env();
-        let current = self.picture().filter(|_| fixed.is_none());
-        let instead = self.control.shared.picture.lock().instead();
-        let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        let text = picture_text(
-            self.platform,
-            current,
-            client.info.as_ref(),
-            instead,
-            second,
-        );
-        let options = [
-            (Some(Picture::Automatic), tr("Automatic")),
-            (Some(Picture::Sharper), tr("Sharper")),
-            (Some(Picture::Smoother), tr("Smoother")),
-        ];
-        let width = widgets::segmented_width(ui, &options.map(|(_, label)| label));
-        let mut picked = current;
-        widgets::setting_row(ui, tr("Picture"), &text, width, |ui| {
-            ui.add_enabled_ui(fixed.is_none(), |ui| {
-                widgets::segmented(ui, "picture", &mut picked, &options);
-            });
-        });
-        if let Some(picture) = picked.filter(|_| picked != current) {
-            self.set_picture(picture);
         }
     }
 
@@ -295,57 +262,3 @@ impl AnalyzerApp {
 pub(super) const NO_CODE_WARNING: &str = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
 
 const MAC_NO_CODE_WARNING: &str = "Any iPhone or iPad on your network can now connect and use this Mac's mouse and keyboard. Turn this on unless every device on your network is yours.";
-
-/// What the chosen picture does, and what keeps the connected iPad from
-/// showing it. `second`: it shows the second screen, not one of the PC's.
-fn picture_text(
-    platform: Platform,
-    picture: Option<Picture>,
-    ipad: Option<&ClientInfo>,
-    instead: Option<Instead>,
-    second: bool,
-) -> String {
-    let instead = instead.filter(|_| ipad.is_some());
-    let text = match picture {
-        None => tr("Your own settings, from Advanced. Choosing one here replaces them."),
-        Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
-        Some(Picture::Smoother)
-            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) =>
-        {
-            platform.says(
-                tr("The screen of this iPad can't show it, so it looks like Automatic."),
-                tr("The screen of this device can't show it, so it looks like Automatic."),
-            )
-        }
-        Some(Picture::Smoother)
-            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
-        {
-            platform.says(
-                tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
-                tr("On your device, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
-            )
-        }
-        Some(_) if instead == Some(Instead::Connection) => platform.says(
-            tr("Your connection is too slow for this right now, so your iPad gets Automatic."),
-            tr("Your connection is too slow for this right now, so your device gets Automatic."),
-        ),
-        Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
-        Some(Picture::Smoother) => match instead {
-            Some(Instead::Screen(hz)) => {
-                let hz = hz.to_string();
-                let count = [("count", hz.as_str())];
-                return match platform {
-                    Platform::Windows if second => trf("Your second screen shows {count} pictures a second, so your iPad can't show more.", &count),
-                    Platform::Windows => trf("Your monitor shows {count} pictures a second, so your iPad can't show more.", &count),
-                    Platform::Mac => trf("Your screen shows {count} pictures a second, so your device can't show more.", &count),
-                };
-            }
-            Some(Instead::FewPictures) => platform.says(
-                tr("Your PC has fewer pictures to show right now, so it looks like Automatic."),
-                tr("Your Mac has fewer pictures to show right now, so it looks like Automatic."),
-            ),
-            _ => tr("Steadier movement for video and games."),
-        },
-    };
-    text.to_owned()
-}

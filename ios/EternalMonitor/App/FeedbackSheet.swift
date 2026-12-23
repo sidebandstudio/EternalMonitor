@@ -97,6 +97,7 @@ private struct MailComposer: UIViewControllerRepresentable {
 /// When Mail isn't set up: the message to copy, the address, and, in a
 /// TestFlight build, TestFlight's own feedback.
 struct FeedbackCopySheet: View {
+    @EnvironmentObject private var connectionManager: ConnectionManager
     let request: FeedbackRequest
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var language = LanguageStore.shared
@@ -158,7 +159,9 @@ struct FeedbackCopySheet: View {
                             .buttonStyle(PillButtonStyle())
                             .accessibilityIdentifier("feedback.copyReport")
                         } else {
-                            Text(L("To add diagnostics, open Settings, Advanced, Diagnostics, tap Copy diagnostics and paste them into your email."))
+                            Text(connectionManager.pcHasSettings
+                                 ? L("To add diagnostics, open Settings, Diagnostics, tap Copy diagnostics and paste them into your email.")
+                                 : L("To add diagnostics, open Settings, Advanced, Diagnostics, tap Copy diagnostics and paste them into your email."))
                         }
                         if Distribution.current == .testFlight {
                             Text(L("Testing the beta? You can also open TestFlight, tap EternalMonitor, then Send Beta Feedback."))

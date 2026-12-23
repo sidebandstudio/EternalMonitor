@@ -70,6 +70,12 @@ pub enum PacketType {
     InputEvent = 0x20,
     /// Both ways over a cable: whether a call should become a session.
     Call = 0x21,
+    /// Host → client: change some of the device's own settings. Sent only to
+    /// clients with [`control::FEATURE_DEVICE_SETTINGS`].
+    DeviceAsk = 0x22,
+    /// Client → host: how those are now. Sent only to hosts with
+    /// [`control::HOSTCAP_DEVICE_SETTINGS`].
+    DeviceState = 0x23,
     /// Both ways: a piece of a message about the device's buttons, and how
     /// far the other side's messages arrived ([`talk`]). Sent only when both
     /// sides know the buttons ([`control::FEATURE_DECK`],
@@ -108,6 +114,8 @@ impl PacketType {
             0x1F => Self::ScreenState,
             0x20 => Self::InputEvent,
             0x21 => Self::Call,
+            0x22 => Self::DeviceAsk,
+            0x23 => Self::DeviceState,
             0x24 => Self::Talk,
             0x25 => Self::Computer,
             0x1A => Self::Identify,
