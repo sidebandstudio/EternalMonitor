@@ -909,7 +909,7 @@ impl AnalyzerApp {
     // ── Connecting ──────────────────────────────────────────────────────────
 
     fn pairing(&mut self, ui: &mut Ui, device: &str, cable_works: bool) {
-        let (code, paused, open, private) = {
+        let (code, paused, older, open, private) = {
             let now = Instant::now();
             let mut pairing = self.control.shared.pairing.lock();
             let paused = pairing.code_pairing_paused(now);
@@ -919,6 +919,7 @@ impl AnalyzerApp {
             (
                 format!("{:06}", pairing.code()),
                 paused,
+                pairing.older_paused(now),
                 pairing.code_counts(now),
                 pairing.is_private(),
             )
@@ -958,11 +959,18 @@ impl AnalyzerApp {
                     show = widgets::button(ui, Tone::Primary, None, tr("Show the code")).clicked();
                 }
                 ui.add_space(8.0);
-                widgets::wrapped(
-                    ui,
-                    tr("Only this once. It stops anyone else on your Wi-Fi from connecting."),
-                    muted,
-                );
+                if let Some(left) = older {
+                    widgets::wrapped(ui, &older_paused_text(left), muted);
+                    ui.add_space(8.0);
+                    let label = tr("Show a new code");
+                    resume = widgets::button(ui, Tone::Secondary, None, label).clicked();
+                } else {
+                    widgets::wrapped(
+                        ui,
+                        tr("Only this once. It stops anyone else on your Wi-Fi from connecting."),
+                        muted,
+                    );
+                }
             }
             ui.add_space(8.0);
             let label = self
@@ -985,7 +993,8 @@ impl AnalyzerApp {
             // Whoever asked may have seen the code: the next one is new.
             self.home.code_failed = !self.new_pairing_code();
             if !self.home.code_failed {
-                self.control.shared.session.lock().dismiss_asking();
+                let mut session = self.control.shared.session.lock();
+                session.dismiss_asking(Instant::now());
             }
         }
     }
@@ -1552,9 +1561,21 @@ fn stage_id(stage: &Stage) -> u8 {
     }
 }
 
+/// Why the code there is doesn't let an older iPad app in.
+pub(super) fn older_paused_text(left: Duration) -> String {
+    trf(
+        "Too many wrong codes. Older iPad apps can try again in {minutes} min.",
+        &[("minutes", &minutes_left(left))],
+    )
+}
+
+fn minutes_left(left: Duration) -> String {
+    left.as_secs().div_ceil(60).max(1).to_string()
+}
+
 /// Why no code is shown, for how long, and what still works.
 pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> String {
-    let minutes = left.as_secs().div_ceil(60).max(1).to_string();
+    let minutes = minutes_left(left);
     let minutes = [("minutes", minutes.as_str())];
     if cable_works {
         trf(

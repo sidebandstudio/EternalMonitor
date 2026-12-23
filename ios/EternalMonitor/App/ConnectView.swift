@@ -34,6 +34,8 @@ struct ConnectView: View {
     @State private var starAsk = StarAsk()
     /// The iPad can't read its pairings, and the person starts over.
     @State private var forgetsPairings = false
+    /// The person wants to forget the PC that isn't answering.
+    @State private var forgetsPC = false
 
     var body: some View {
         let facts = facts
@@ -75,6 +77,15 @@ struct ConnectView: View {
                 if connectionManager.forgetPairedHosts() { goHome() }
             }
             Button(L("Cancel"), role: .cancel) {}
+        }
+        .alert(connectionManager.attemptComputer.map { L("Forget \($0.inText)?") } ?? L("Forget this PC?"), isPresented: $forgetsPC) {
+            Button(L("Forget"), role: .destructive) {
+                connectionManager.forgetThisPC()
+                search()
+            }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("To use it again, you pair it with the code it shows."))
         }
         .onChange(of: screen) { _, screen in
             // The trouble screen says so itself, each time it changes.
@@ -172,7 +183,8 @@ struct ConnectView: View {
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
                            known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
-                           cable: manager.transportMode == "USB", again: manager.noPictureAgain)
+                           cable: manager.transportMode == "USB", again: manager.noPictureAgain,
+                           privacy: manager.attemptPCPrivacy)
         case .refusal?:
             return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
         case nil: return nil
@@ -306,9 +318,8 @@ struct ConnectView: View {
             goHome()
             typesAddress = true
         case .updateThisApp: IPadUpdate.open()
-        case .pairAgain, .pair: connectionManager.pairAgain()
-        case .connectOpenly: connectionManager.connectWithoutEncryption()
-        case .forgetPC: connectionManager.forgetThisPC()
+        case .pairAgain, .pair, .connect: connectionManager.pairAgain()
+        case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
         }
     }

@@ -1697,7 +1697,10 @@ impl<A: PeerAddr> HostSessions<A> {
         reason: CloseReason,
         out: &mut Vec<HostOutput<A>>,
     ) {
-        self.destroy_pending(dev_id, now, out);
+        // An iPad that says goodbye here may be connecting anew.
+        if reason != CloseReason::PeerBye {
+            self.destroy_pending(dev_id, now, out);
+        }
         let Some(device) = self.devices.get_mut(dev_id) else {
             return;
         };

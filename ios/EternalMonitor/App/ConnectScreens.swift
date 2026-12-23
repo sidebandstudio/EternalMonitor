@@ -607,6 +607,7 @@ struct TroubleScreen: View {
             ConnectTitle(text: trouble.shownTitle).padding(.top, 14)
             KindLine(pc: trouble.pc).padding(.top, 10)
             ConnectText(text: trouble.detail.text)
+            if let hint = trouble.hint { ConnectText(text: hint.text) }
             if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
             ConnectButtons {
                 if let action = trouble.action {
@@ -632,7 +633,7 @@ struct TroubleScreen: View {
             if trouble.pc != nil, let other { otherPC(other).padding(.top, 26) }
         }
         .onAppear { AccessibilityNotification.ScreenChanged().post() }
-        .onChange(of: [trouble.shownTitle, trouble.detail.text]) { _, words in
+        .onChange(of: [trouble.shownTitle, trouble.detail.text] + [trouble.hint?.text].compactMap { $0 }) { _, words in
             AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
     }
@@ -683,7 +684,7 @@ struct TroubleScreen: View {
         case .updateThisApp: return IPadUpdate.title
         case .pairAgain: return L("Pair again")
         case .pair: return L("Pair")
-        case .connectOpenly: return L("Connect anyway")
+        case .connect: return L("Connect")
         case .forgetPC: return L("Forget this PC")
         case .forgetAll: return L("Forget paired PCs")
         }
@@ -697,7 +698,7 @@ struct TroubleScreen: View {
         case .updateThisApp: return "connect.updateApp"
         case .pairAgain: return "connect.pairAgain"
         case .pair: return "connect.pair"
-        case .connectOpenly: return "connect.openly"
+        case .connect: return "connect.openly"
         case .forgetPC: return "connect.forgetPC"
         case .forgetAll: return "connect.forgetAll"
         }

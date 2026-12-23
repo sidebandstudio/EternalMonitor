@@ -1237,5 +1237,6 @@
   "Older iPad apps can't connect any more": "Старые версии приложения на iPad больше не подключаются",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "Обновите EternalMonitor на iPad, и он подключится. В настройках можно разрешить старые версии ещё на 30 дней.",
   "They came from a device on your Wi-Fi. None of them let it in.": "Их отправило устройство в вашей сети Wi-Fi. Ни один из них не дал ему доступа.",
-  "Show the code": "Показать код"
+  "Show the code": "Показать код",
+  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "Слишком много неверных кодов. Старые версии приложения на iPad смогут повторить попытку через {minutes} мин."
 }

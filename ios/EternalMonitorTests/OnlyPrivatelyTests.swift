@@ -145,7 +145,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "autoResumeOnForeground", "returnToLastPC",
-                        "returnByCable", "provenPCs", "privatePCs", "openPCs", "privateConnection", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "returnByCable", "provenPCs", "privatePCNames", "allowedPCs", "privateConnection", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(false, forKey: "playPCaudio")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
@@ -154,7 +154,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: "returnToLastPC")
         UserDefaults.standard.set(true, forKey: "privateConnection")
         ProvenPCs.forgetAll()
-        PrivatePCs.forgetAll()
+        KnownPCs.forgetAll()
         addTeardownBlock { @MainActor in
             store.connections = saved
             for (key, value) in defaults { UserDefaults.standard.set(value, forKey: key) }
@@ -214,13 +214,13 @@ final class OnlyPrivatelyTests: XCTestCase {
     private func hellos(_ pc: OtherPC) -> [Hello2] { pc.all.compactMap(Self.hello) }
 
     /// A PC that answers like one without v3, with `status`.
-    private func olderPC(_ status: HelloStatus) -> OtherPC {
+    private func olderPC(_ status: HelloStatus, name: String = "Test PC") -> OtherPC {
         let pc = OtherPC(), port = pc.port
         pc.answer = { data in
             if let answer = Self.cannotShow(data, port: port) { return [answer] }
             guard let hello = Self.hello(data) else { return [] }
             let accepted = status == .unauthorized && hello.pairingCode == 123_456 ? .ok : status
-            return [FakeUDPHost.ack(nonce: hello.clientNonce, status: accepted, hostName: "Test PC", authToken: Data(count: 16))]
+            return [FakeUDPHost.ack(nonce: hello.clientNonce, status: accepted, hostName: name, authToken: Data(count: 16))]
         }
         pc.start()
         return pc
@@ -294,9 +294,11 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), new)
         XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), other)
         XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)))
-        XCTAssertEqual(try pairings.sealed().names, ["Test PC", "Its old name"])
-        XCTAssertEqual(try pairings.sealed().oldTokens, [other])
-        try pairings.forget(new)
+        XCTAssertEqual(try pairings.known().privateNames, ["Test PC", "Its old name"])
+        XCTAssertEqual(try pairings.known().oldKeys, [other])
+        XCTAssertEqual(try pairings.oldKeys(names: ["test pc"]), [other])
+        XCTAssertEqual(Set(try pairings.privateHosts(names: ["TEST PC (2)"])), [host, id16(0xB1)])
+        try pairings.forget([host])
         XCTAssertEqual(Set(storage.values.keys), ["Test PC|10.0.0.7:9876", "Test PC|10.0.0.9:9876"])
     }
 
@@ -342,7 +344,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         manager.connect(host: "127.0.0.1", port: port)
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertNil(manager.notPrivate)
-        XCTAssertTrue(PrivatePCs.contains(address: "elsewhere", name: "Test PC"))
+        XCTAssertEqual(KnownPCs.privatePCs(called: ["Test PC"]), [host], "by the name it gave inside")
         for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) {
             let bytes = [UInt8](datagram)
             pc.say(Data(try pc.sealer().seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
@@ -390,42 +392,115 @@ final class OnlyPrivatelyTests: XCTestCase {
         manager.submitPairing()
     }
 
-    /// A PC without v3 that this iPad never met: the code goes out as before
-    /// once the person said so, and one tap is enough.
-    func testAnOlderPCNeedsOneTap() async throws {
+    /// Over Wi-Fi, to a PC with an older version that this iPad never met: it
+    /// is asked sealed first. Its code screen says that it isn't private, and
+    /// typing the code there is all it takes.
+    func testAnOlderPCsCodeIsTheOnlyStep() async throws {
         let pc = olderPC(.unauthorized); defer { pc.stop() }
         let manager = try app(for: pc, paired: false); defer { manager.cancel() }
         manager.connect(host: "127.0.0.1", port: pc.port)
-        try await type("123456", in: manager)
-        try await until("the question") { manager.problem == .mayBeOlder }
+        try await until("the code screen") { manager.pairingPrompt != nil }
+        XCTAssertEqual(OtherPC.kind(try XCTUnwrap(pc.all.first)), CodeWire.askType)
+        XCTAssertEqual(manager.pairingPrompt?.isOpen, true)
         XCTAssertEqual(Set(hellos(pc).map(\.pairingCode)), [0])
-        manager.connectWithoutEncryption()
+        try await type("123456", in: manager)
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertTrue(hellos(pc).contains { $0.pairingCode == 123_456 })
         XCTAssertEqual(manager.notPrivate, .olderPC)
+        XCTAssertTrue(KnownPCs.privatePCs(called: ["Test PC"]).isEmpty)
     }
 
-    /// The paired PC under another address, or a PC that announces that it
-    /// seals its connections: whatever answers there gets no HELLO2 and no
-    /// code, and nothing it says opens a session.
+    /// A PC that asks for no code: one question, then never again.
+    func testAPCWithoutACodeIsAskedAboutOnce() async throws {
+        let pc = olderPC(.ok); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        RecentConnectionStore.shared.connections = []
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        try await until("the question") { manager.problem == .notPrivate("Test PC") }
+        XCTAssertNil(manager.hostInfo)
+        // Trying again is no yes.
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        try await until("the question again") { manager.state == .disconnected && manager.problem == .notPrivate("Test PC") }
+        manager.pairAgain()
+        try await until("the session") { manager.hostInfo != nil }
+        manager.cancel()
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        let asked = pc.all.filter { OtherPC.kind($0) == CodeWire.askType }.count
+        try await until("no question") { manager.hostInfo != nil }
+        XCTAssertEqual(pc.all.filter { OtherPC.kind($0) == CodeWire.askType }.count, asked, "nor any wait")
+    }
+
+    /// People who only update the iPad: what 0.3.9 left behind is all there
+    /// is, and the PC still has it. Nothing is asked, by either way to it.
+    func testAnIPadThatWasUpdatedGoesOnWithItsPCs() async throws {
+        for (token, taps) in [(Data(17...32), true), (Data(17...32), false), (Data(count: 16), true), (Data(count: 16), false)] {
+            let pc = OtherPC()
+            pc.answer = { data in
+                guard let hello = Self.hello(data) else { return [] }
+                return [FakeUDPHost.ack(nonce: hello.clientNonce, status: hello.authToken == token ? .ok : .unauthorized, hostName: "Test PC",
+                                        authToken: Data(count: 16))]
+            }
+            pc.start(); defer { pc.stop() }
+            let hasKey = PairingStore.valid(token)
+            storage.values = hasKey ? ["Test PC|127.0.0.1:\(pc.port)": token] : [:]
+            UserDefaults.standard.removeObject(forKey: "allowedPCs")
+            // The last one's Cancel switched it off.
+            UserDefaults.standard.set(true, forKey: "returnToLastPC")
+            let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+            if taps { manager.connect(host: "127.0.0.1", port: pc.port) } else { manager.returnToLastPC() }
+            try await until("the session, key: \(hasKey)") { manager.hostInfo != nil }
+            XCTAssertNil(manager.problem)
+            XCTAssertNil(manager.pairingPrompt)
+            XCTAssertFalse(pc.all.contains { OtherPC.kind($0) == CodeWire.askType }, "nor is there a wait")
+            XCTAssertEqual(storage.values.count, hasKey ? 1 : 0)
+        }
+    }
+
+    /// The paired PC under another address: whatever answers there gets no
+    /// HELLO2 and no code, and nothing it says opens a session.
     func testAKnownPCAtAnotherAddressIsAskedFirst() async throws {
         let pc = OtherPC(), other = olderPC(.ok); defer { other.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
         manager.connect(host: "127.0.0.1", port: other.port, name: "Test PC")
         try await until("no answer") { manager.problem == .noReply(usb: false) }
-        PCVersions.record(seals: true, name: MovedPC.serviceName(pcName: "New PC"), address: nil)
-        manager.connect(host: "127.0.0.1", port: other.port, name: "New PC")
-        try await until("the next try is over") { manager.state == .disconnected && manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(manager.attemptPCPrivacy, .itself)
         XCTAssertEqual(hellos(other), [])
         XCTAssertTrue(other.all.contains { OtherPC.kind($0) == CodeWire.askType })
         XCTAssertNil(manager.hostInfo)
+    }
+
+    /// Another PC at the private one's address is that other PC, and changes
+    /// nothing about the private one.
+    func testAnotherPCAtItsAddressIsAnotherPC() async throws {
+        let pc = olderPC(.unauthorized, name: "Another PC"); defer { pc.stop() }
+        let manager = try app(for: pc); defer { manager.cancel() }
+        let saved = storage.values
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Another PC")
+        try await until("its code") { manager.pairingPrompt != nil }
+        XCTAssertEqual(storage.values, saved)
+        XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(real.devId))
+    }
+
+    /// What was typed doesn't wait for the person to come back.
+    func testTheTypedCodeGoesWithTheApp() async throws {
+        let pc = olderPC(.unauthorized); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        try await until("the code screen") { manager.pairingPrompt != nil }
+        let prompt = try XCTUnwrap(manager.pairingPrompt)
+        prompt.enter("12345")
+        manager.handleAppBackgrounded()
+        XCTAssertEqual(prompt.code, "")
+        manager.handleAppForegrounded()
+        XCTAssertEqual(manager.pairingPrompt?.code ?? "", "")
+        XCTAssertEqual(Set(hellos(pc).map(\.pairingCode)), [0])
     }
 
     /// The same after a restored backup, which brings the names and no keys.
     func testARestoredBackupStillKnowsWhichPCsArePrivate() async throws {
         let pc = olderPC(.ok); defer { pc.stop() }
         let manager = try app(for: pc, paired: false); defer { manager.cancel() }
-        PrivatePCs.remember("Test PC")
+        KnownPCs.connectedPrivately(host, names: ["Test PC"])
         manager.returnToLastPC()
         manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
         try await until("no answer") { manager.problem == .noReply(usb: false) }
@@ -446,38 +521,60 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(storage.values["Test PC|127.0.0.1:\(pc.port)"], PairingStore.reference(host))
     }
 
-    /// Something answers as a PC from before v3 does. The person can let that
-    /// one PC go, and no other.
-    func testAPCThatWentBackIsForgottenAlone() async throws {
-        let pc = OtherPC()
-        pc.answer = { data in
-            guard case .hello2(let hello)? = App.parseControl(data)?.message else { return [] }
-            let bytes = [UInt8](data)
-            // It reads the nonce of the first message of v3, and its version.
-            if hello.deviceName.isEmpty || bytes[ControlHeader.size] > 2 {
-                return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
-                    status: .versionUnsupported, acceptedVersion: 2, clientNonce: hello.clientNonce, sessionId: 0, heartbeatIntervalMs: 0,
-                    reportIntervalMs: 0, livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "Test PC"))) ]
-            }
-            return [FakeUDPHost.ack(nonce: hello.clientNonce, hostName: "Test PC", authToken: Data(count: 16))]
-        }
-        pc.start(); defer { pc.stop() }
+    /// The PC was set up again, or has an older version now. It isn't
+    /// answering, whatever it says; the person forgets it there, once, and
+    /// pairs it as a new one. No other PC is forgotten with it.
+    func testAPCThatWasPutBackIsForgottenAloneAndPairedAgain() async throws {
+        let pc = olderPC(.unauthorized); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
-        let another = PairingStore.reference(id16(0xB1))
+        let another = PairingStore.reference(id16(0xB1)), old = Data(1...16)
         storage.values["Another|10.0.0.9:9876"] = another
-        PrivatePCs.remember("Test PC", "Another")
+        storage.values["Test PC|10.0.0.7:9876"] = old
+        KnownPCs.connectedPrivately(host, names: ["Test PC"])
+        KnownPCs.connectedPrivately(id16(0xB1), names: ["Another"])
+        // At its own address it is told at once that the key is gone.
         manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
-        try await until("it says so") { manager.problem == .pcWentBack }
-        XCTAssertEqual(hellos(pc), [])
-        manager.retry()
-        try await until("still so") { manager.state == .disconnected && manager.problem == .pcWentBack }
+        try await until("the key") { manager.problem == .notRecognized }
+        manager.pairAgain()
+        try await until("no answer") { manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(manager.attemptPCPrivacy, .itself)
         XCTAssertEqual(hellos(pc), [])
 
+        // Also while it asks the PC again.
+        manager.retry()
+        XCTAssertEqual(manager.state, .connecting)
         manager.forgetThisPC()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let sent = pc.all.count
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertNil(manager.problem)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(pc.all.count, sent, "it never connects")
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertNil(try keys.load(hostId: host))
+        XCTAssertEqual(storage.values, ["Another|10.0.0.9:9876": another, "Test PC|10.0.0.7:9876": old])
+        XCTAssertTrue(KnownPCs.privatePCs(called: ["Test PC"]).isEmpty)
+        XCTAssertEqual(KnownPCs.privatePCs(called: ["Another"]), [id16(0xB1)])
+        XCTAssertTrue(RecentConnectionStore.shared.connections.isEmpty)
+
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        try await type("123456", in: manager)
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertEqual(manager.notPrivate, .olderPC)
-        XCTAssertNil(try keys.load(hostId: host))
-        XCTAssertEqual(storage.values["Another|10.0.0.9:9876"], another)
-        XCTAssertTrue(PrivatePCs.contains(address: "10.0.0.9:9876", name: "Another"))
+    }
+
+    /// Only the screen that offers it forgets a PC.
+    func testNothingElseForgetsAPC() async throws {
+        let pc = OtherPC(); pc.start(); defer { pc.stop() }
+        let manager = try app(for: pc); defer { manager.cancel() }
+        let saved = storage.values
+        manager.forgetThisPC()
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC (2)")
+        try await until("no answer") { manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(manager.attemptPCPrivacy, .namesake)
+        manager.forgetThisPC()
+        XCTAssertEqual(storage.values, saved)
+        XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(real.devId))
+        XCTAssertEqual(manager.problem, .noReply(usb: false))
     }
 }

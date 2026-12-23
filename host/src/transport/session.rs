@@ -777,7 +777,7 @@ pub struct Session {
     /// The last device turned away for want of the pairing code
     /// ([`Self::asking_for_code`]).
     asking: Option<Asking>,
-    asks: crate::pairing::Asks,
+    questions: crate::pairing::Questions,
     /// Wi-Fi addresses whose session ended before they answered (see
     /// [`UNANSWERED_FOR`]).
     unanswered: std::collections::VecDeque<(std::net::IpAddr, Instant)>,
@@ -823,7 +823,7 @@ impl Session {
             refused: std::collections::VecDeque::new(),
             refusal_minute: None,
             asking: None,
-            asks: Default::default(),
+            questions: Default::default(),
             unanswered: std::collections::VecDeque::new(),
             unanswered_media: (0, Instant::now()),
             identify_limiter: IdentifyLimiter::default(),
@@ -1223,33 +1223,40 @@ impl Session {
             .map(|asking| asking.name.as_str())
     }
 
-    /// A device at `peer` that says no name wants to pair with the code. None
-    /// does any good while another one is connected. `nonce` is its own for
-    /// the try.
-    pub(super) fn someone_asks(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
-        if self.active.as_ref().is_some_and(|s| s.held_since.is_none())
-            || !self.asks.allow(peer, nonce, now)
-        {
-            return;
+    /// A device that says no name wants to pair with the code. None does any
+    /// good while another one is connected.
+    pub(super) fn someone_asks(&mut self, now: Instant) {
+        if self.active.as_ref().is_none_or(|s| s.held_since.is_some()) {
+            self.ask_for_code(String::new(), 0, now);
         }
-        match &mut self.asking {
-            Some(asking) if now.saturating_duration_since(asking.at) < ASKING_FOR => {
-                asking.at = now;
-            }
-            asking => {
-                *asking = Some(Asking {
-                    name: String::new(),
-                    device: 0,
-                    at: now,
-                });
-            }
+    }
+
+    /// The window asks for the code, for the device that wants to pair now.
+    /// Once the PC has v3 it doesn't do so at will
+    /// ([`Questions`](crate::pairing::Questions)).
+    fn ask_for_code(&mut self, name: String, device: u64, now: Instant) {
+        if self.connections == Connections::V2
+            || self.asking_for_code(now).is_some()
+            || self.questions.allow(now)
+        {
+            self.asking = Some(Asking {
+                name,
+                device,
+                at: now,
+            });
         }
     }
 
     /// The user doesn't know that device. It is shown again only if it asks
     /// again.
-    pub fn dismiss_asking(&mut self) {
+    pub fn dismiss_asking(&mut self, now: Instant) {
         self.asking = None;
+        self.questions.refused(now);
+    }
+
+    /// A device paired: whoever asks next is asked about at once.
+    pub(super) fn someone_paired(&mut self) {
+        self.questions = Default::default();
     }
 
     /// Ends the active session for `reason` and leaves `bye` for the
@@ -1868,9 +1875,6 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
-            if let Some(pairing) = config.pairing().filter(|_| source.link == LinkId::Udp) {
-                pairing.lock().code_in_the_clear(&hello);
-            }
             // The same with an iPad connected or not: who asks is a stranger.
             let status = HelloStatus::VersionUnsupported;
             return self.refuse(source, status, &hello, hello_len, config, now);
@@ -2004,6 +2008,7 @@ impl Session {
         }
 
         if grant.new_pairing {
+            self.questions = Default::default();
             let pairing = pairing.as_mut().expect("the grant has pairing state");
             pairing.paired(crate::pairing::NewPairing {
                 name: shown_name(&hello.device_name),
@@ -2180,8 +2185,9 @@ impl Session {
     /// it asked, before it reconnects there. It starts no session and works
     /// while another device streams, and through the standby responder while
     /// nothing streams. On Wi-Fi within [`IdentifyLimiter`]'s bounds. It
-    /// proves the pairing token, or `key`, the v3 key the iPad asked about;
-    /// only that also over the cable, which has no address.
+    /// proves the pairing token, or `key`, the v3 key the iPad asked about.
+    /// Over the cable it does so once the PC has v3, and names no port and no
+    /// address: no answer from Wi-Fi counts there.
     pub(super) fn answer_identify(
         &mut self,
         source: PeerId,
@@ -2191,7 +2197,8 @@ impl Session {
         now: Instant,
     ) -> Actions {
         let mut actions = Actions::default();
-        let over_cable = source.link.is_usb() && key.is_some();
+        let has_v3 = self.connections != Connections::V2;
+        let over_cable = source.link.is_usb() && has_v3;
         let asker = match (source.link, source.addr) {
             (LinkId::Udp, Some(asker)) => Some(asker.ip()),
             _ if over_cable => None,
@@ -2665,16 +2672,11 @@ impl Session {
                         && source.link == LinkId::Udp
                         && speaks_v3(hello)
                         && !self.taken(source, hello.device_id)
-                        && self.asks.allow(source, hello, now)
                 }
                 _ => false,
             };
             if asks {
-                self.asking = Some(Asking {
-                    name: shown_name(&hello.device_name),
-                    device: hello.device_id,
-                    at: now,
-                });
+                self.ask_for_code(shown_name(&hello.device_name), hello.device_id, now);
             }
         }
         let summarized = first && self.summarize_refusal(now);
@@ -2808,11 +2810,12 @@ impl Session {
                 host_caps &= !cap;
             }
         }
-        // Only a v2 iPad doesn't know yet.
+        // Only a v2 iPad doesn't know yet, or one that is turned down: it
+        // may have asked for v3 while this PC couldn't hear it.
         let v2 = self
             .active
             .as_ref()
-            .is_some_and(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
+            .is_none_or(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
         if v2 && self.connections == Connections::Both {
             host_caps |= HOSTCAP_V3;
         }
@@ -5041,6 +5044,15 @@ mod tests {
             now
         ));
         assert!(answered(&mut session, asker, &identify_config(true), now));
+
+        // With v3 also over a cable, but naming no place.
+        session.set_connections(Connections::Both);
+        let config = identify_config(true);
+        let actions = session.handle_control(PeerId::usb(1), 0, identify(1, [3; 16]), &config, now);
+        let identity = identity_reply(&actions);
+        assert_eq!((identity.port, identity.addresses.len()), (0, 0));
+        let proof = config.0 .0.lock().identity_proof(&[3; 16], 0, &[]);
+        assert_eq!(identity.proof, proof);
     }
 
     /// While no stream runs, the standby responder hands an IDENTIFY to the
@@ -5283,7 +5295,7 @@ mod tests {
 
         // Its lost answer's retransmit is the same attempt: once dismissed,
         // it stays away until the user tries again.
-        session.dismiss_asking();
+        session.dismiss_asking(now);
         pair_send(&mut session, &config, peer, hello.clone(), now);
         assert_eq!(session.asking_for_code(now), None);
         hello.client_nonce = 2;

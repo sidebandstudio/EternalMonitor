@@ -261,7 +261,7 @@ final class MovedPCTests: XCTestCase {
         defer { setup.manager.cancel() }
         setup.manager.connect(host: "127.0.0.1", port: old.port)
         let refused = await Task.detached {
-            new.answerIdentify(token: Self.token) && new.acceptSession(status: .versionUnsupported, acceptedVersion: 3)
+            new.answerIdentify(token: Self.token) && new.acceptSession(status: .versionUnsupported, acceptedVersion: 3) && new.answerWho()
         }.value
         XCTAssertTrue(refused, "the iPad never checked and tried the new address")
         try await until("the code screen", seconds: 10) { ConnectFacts(setup.manager).screen == .pairing }

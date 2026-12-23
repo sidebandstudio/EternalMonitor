@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, vec2, Sense, Ui};
 
-use super::home::code_pairing_paused_text;
+use super::home::{code_pairing_paused_text, older_paused_text};
 use super::icons::Icon;
 use super::notices::apple_devices_action;
 use super::renderer;
@@ -643,12 +643,13 @@ impl AnalyzerApp {
         }
         widgets::rule(ui);
 
-        let (code, required, paused) = {
+        let (code, required, paused, older) = {
             let pairing = self.control.shared.pairing.lock();
             (
                 format!("{:06}", pairing.code()),
                 pairing.required,
                 pairing.code_pairing_paused(Instant::now()),
+                pairing.older_paused(Instant::now()),
             )
         };
         let text = match (required, paused) {
@@ -659,6 +660,7 @@ impl AnalyzerApp {
                 )
                 .to_string(),
             (true, Some(left)) => code_pairing_paused_text(left, snap.usb_service_reachable),
+            (true, None) if older.is_some() => older_paused_text(older.unwrap_or_default()),
             (true, None) => platform
                 .says(
                     tr("A new iPad on Wi-Fi types it once."),
@@ -686,11 +688,10 @@ impl AnalyzerApp {
                 ui.label(mono(format!("{} {}", &code[..3], &code[3..]), 16.0));
             }
         });
-        if rotate {
-            self.new_pairing_code();
-        }
-        if resume {
+        if resume || rotate && older.is_some() {
             self.resume_code_pairing();
+        } else if rotate {
+            self.new_pairing_code();
         }
         if show {
             let mut pairing = self.control.shared.pairing.lock();

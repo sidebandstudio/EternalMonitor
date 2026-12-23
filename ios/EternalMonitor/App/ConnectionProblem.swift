@@ -54,16 +54,13 @@ enum ConnectionProblem: Equatable {
     case pcGraphicsCard(PCGraphicsCard)
     /// The PC takes none of this iPad's keys, as after Remove there.
     case notRecognized
-    /// Nobody answered the typed code the private way, and nothing says that
-    /// the PC knows it.
-    case mayBeOlder
     /// The PC paired and then didn't know the key it had just made.
     case notPaired
-    /// Something answers for a PC this iPad connected to privately as a
-    /// version from before that does.
-    case pcWentBack
     /// A PC on the cable, by its name, that this iPad isn't paired with.
     case newPC(String)
+    /// A PC on the network, by its name, that this iPad doesn't know, asks for
+    /// no code and can't connect privately.
+    case notPrivate(String)
     /// This iPad can't read its pairings or keys.
     case pairingsUnreadable
 
@@ -140,7 +137,7 @@ enum ConnectionProblem: Equatable {
     var isAnswer: Bool {
         switch self {
         case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard,
-             .notRecognized, .notPaired, .mayBeOlder, .pcWentBack, .newPC, .pairingsUnreadable:
+             .notRecognized, .notPaired, .newPC, .notPrivate, .pairingsUnreadable:
             return true
         default: return false
         }

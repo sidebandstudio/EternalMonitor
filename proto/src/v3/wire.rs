@@ -739,10 +739,13 @@ impl Msg2Payload {
 /// doesn't know is dropped, and never counts as application data.
 pub const FIRST_PROTOCOL_INNER_TYPE: u8 = 0x40;
 
-/// Whether `inner_type` carries an application message (a v2 control
-/// message, video or audio): below [`FIRST_PROTOCOL_INNER_TYPE`].
+/// Those of the camera's messages ([`crate::camera::wire`]).
+pub const CAMERA_INNER_TYPES: std::ops::RangeInclusive<u8> = 0x60..=0x6F;
+
+/// Whether `inner_type` carries an application message: a v2 control message,
+/// video or audio, below [`FIRST_PROTOCOL_INNER_TYPE`], or one of the camera's.
 pub fn is_application(inner_type: u8) -> bool {
-    inner_type < FIRST_PROTOCOL_INNER_TYPE
+    inner_type < FIRST_PROTOCOL_INNER_TYPE || CAMERA_INNER_TYPES.contains(&inner_type)
 }
 
 /// How much larger a v2 control datagram is once a record carries its body.
@@ -785,8 +788,8 @@ pub fn media_datagram(inner_type: u8, session_id: u32, body: &[u8]) -> Option<Ve
 
 /// Inner types of the session messages sealed in records: 0x50-0x53, and
 /// v2's Bye (0x13). Values below 0x40 are the v2 [`PacketType`] of the
-/// message carried (its v2 body follows). 0x60-0x6F are kept for the
-/// pictures and sound a device with [`RIGHT_CAMERA`] sends the host.
+/// message carried (its v2 body follows). [`CAMERA_INNER_TYPES`] are
+/// for a device with [`RIGHT_CAMERA`].
 pub const INNER_SESSION_CONFIRM: u8 = 0x50;
 pub const INNER_SESSION_CONFIRM_ACK: u8 = 0x51;
 pub const INNER_SESSION_REFUSED: u8 = 0x52;

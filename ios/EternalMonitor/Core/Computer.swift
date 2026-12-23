@@ -34,7 +34,7 @@ struct Computer: Codable, Equatable {
     /// nil for an older computer that doesn't say.
     var kind: Kind?
     /// Its network name, when another computer this iPad knows has the same
-    /// name and is of the same kind.
+    /// name, whatever kind it says it is.
     var network: String?
 
     /// The name for the middle of a sentence. A name that is written the
@@ -141,17 +141,19 @@ final class ComputerNames: ObservableObject {
     /// One of the computers the search lists: what it announces itself. Only
     /// one that announces nothing is as it was last heard of.
     func computer(_ host: DiscoveredHost, among listed: [DiscoveredHost]) -> Computer {
-        guard let announced = host.announced else { return computer(host.pcName) }
-        let twins = listed.contains { $0.id != host.id && $0.announced == announced }
-        return telling(announced, host.pcName, hasTwin: twins)
+        let shown = { (host: DiscoveredHost) in host.announced ?? self.computer(host.pcName) }
+        let own = shown(host), form = KnownPCs.form(own.name)
+        let hasTwin = listed.contains { $0.id != host.id && KnownPCs.form(shown($0).name) == form }
+        return telling(own, host.pcName, hasTwin: hasTwin)
     }
 
-    /// With the network name if there is another of the same name and kind. A
-    /// computer that Bonjour gave a number for a while is no other one.
+    /// With the network name if there is another of the same name. What kind
+    /// each says it is proves nothing. A computer that Bonjour gave a number
+    /// for a while is no other one.
     private func telling(_ computer: Computer, _ network: String, hasTwin: Bool = false) -> Computer {
-        let own = Computer.withoutNumber(network)
+        let own = Computer.withoutNumber(network), form = KnownPCs.form(computer.name)
         let twin = hasTwin || entries.contains {
-            $0.name ?? $0.network == computer.name && $0.kind == computer.kind && Computer.withoutNumber($0.network) != own
+            KnownPCs.form($0.name ?? $0.network) == form && Computer.withoutNumber($0.network) != own
         }
         return twin ? Computer(name: computer.name, kind: computer.kind, network: network) : computer
     }
