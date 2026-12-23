@@ -311,10 +311,51 @@ fn usable_size((width, height): (u32, u32)) -> bool {
 /// In the app data folder: the second screen's size chosen for each iPad.
 pub const RESOLUTION_RECORD: &str = "vdd-resolutions.json";
 
+/// The three choices of the second screen's text size, in the order of
+/// [`text_sizes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSize {
+    MoreRoom,
+    Normal,
+    Bigger,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 3] = [Self::MoreRoom, Self::Normal, Self::Bigger];
+}
+
+/// What was chosen with a saved [`Size`], where a PC can draw the text sizes
+/// at the iPad's own pixels (`crate::sharp_text`). An entry without one is
+/// from an earlier version, or from a PC that can't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// A text size. The size saved with it is the one earlier versions set
+    /// for it.
+    Text(TextSize),
+    /// Those pixels, whatever size they make the text.
+    Exact,
+    /// The iPad's own pixels, at this scale chosen in Windows' display
+    /// settings, in percent.
+    Scale(u32),
+}
+
+/// What an iPad's second screen gets ([`ResolutionMemory::pick`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Text(TextSize),
+    /// Windows' scale stays as it is.
+    Exact((u32, u32)),
+    Scale(u32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
-    pub width: u32,
-    pub height: u32,
+    width: u32,
+    height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    how: Option<How>,
 }
 
 /// An entry as earlier builds of this change may have saved it: one marked
@@ -326,6 +367,8 @@ struct SavedSize {
     height: u32,
     #[serde(default)]
     windows: bool,
+    #[serde(default)]
+    how: Option<How>,
 }
 
 /// The second screen's size chosen in the app for each iPad, by the id it
@@ -351,8 +394,8 @@ impl ResolutionChoices {
                 .into_iter()
                 .filter(|(_, size)| !size.windows && usable_size((size.width, size.height)))
                 .map(|(device, size)| {
-                    let (width, height) = (size.width, size.height);
-                    (device, Size { width, height })
+                    let (width, height, how) = (size.width, size.height, size.how);
+                    (device, Size { width, height, how })
                 })
                 .collect(),
         )
@@ -400,13 +443,104 @@ impl ResolutionMemory {
         if !self.normal_text || device == 0 {
             return None;
         }
-        text_sizes(&sizes(modes)).map(|[own, normal, bigger]| {
-            if self.duo_bigger_text && is_duo_screen(own) {
-                bigger
-            } else {
-                normal
-            }
-        })
+        text_sizes(&sizes(modes)).map(|sizes| sizes[self.first_text(sizes[0]) as usize])
+    }
+
+    /// The text size an iPad with this panel starts at on a new install.
+    fn first_text(&self, own: (u32, u32)) -> TextSize {
+        if self.duo_bigger_text && is_duo_screen(own) {
+            TextSize::Bigger
+        } else {
+            TextSize::Normal
+        }
+    }
+
+    /// What the iPad `device` gets among its `modes`, on a PC that can draw
+    /// the text sizes at the iPad's own pixels. An earlier version's entry
+    /// at the size it set for Normal or Bigger is that text size. One at the
+    /// iPad's own pixels stays as it is, whatever scale Windows has there.
+    pub fn pick(&self, device: u64, modes: &[VddMode]) -> Option<Pick> {
+        let texts = text_sizes(&sizes(modes));
+        let Some(saved) = self.choices.0.get(&device) else {
+            self.starts_at(device, modes)?;
+            return Some(Pick::Text(self.first_text(texts?[0])));
+        };
+        let size = (saved.width, saved.height);
+        let earlier = |sizes: [(u32, u32); 3]| {
+            let is = |at: usize| sizes[at] == size || sizes[at] == (size.1, size.0);
+            [TextSize::Normal, TextSize::Bigger]
+                .into_iter()
+                .find(|text| is(*text as usize))
+        };
+        let text = match saved.how {
+            Some(How::Scale(percent)) => return Some(Pick::Scale(percent)),
+            Some(How::Text(text)) => texts.and(Some(text)),
+            Some(How::Exact) => None,
+            None => texts.and_then(earlier),
+        };
+        Some(text.map_or(Pick::Exact(size), Pick::Text))
+    }
+
+    fn put(&mut self, device: u64, (width, height): (u32, u32), how: How) -> bool {
+        let how = Some(how);
+        let size = Size { width, height, how };
+        self.choices.0.insert(device, size) != Some(size)
+    }
+
+    /// A text size chosen for the iPad `device`. Whether anything changed.
+    pub fn choose_text(&mut self, device: u64, modes: &[VddMode], text: TextSize) -> bool {
+        let Some(sizes) = text_sizes(&sizes(modes)).filter(|_| device != 0) else {
+            return false;
+        };
+        if self.normal_text && self.first_text(sizes[0]) == text {
+            return self.choices.0.remove(&device).is_some();
+        }
+        self.put(device, sizes[text as usize], How::Text(text))
+    }
+
+    /// Those pixels chosen for the iPad `device`, not a text size, on a PC
+    /// that can draw these at the iPad's own. Whether anything changed.
+    pub fn choose_exact(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        let offered = sizes(modes);
+        if device == 0 || !offered.contains(&size) {
+            return false;
+        }
+        if !self.normal_text && offered.first() == Some(&size) {
+            return self.choices.0.remove(&device).is_some();
+        }
+        self.put(device, size, How::Exact)
+    }
+
+    /// The scale the second screen of the iPad `device` was given in
+    /// Windows' display settings, at the iPad's own pixels. `three`: the
+    /// text sizes' scales there. Whether anything changed.
+    pub fn keep_scale(
+        &mut self,
+        device: u64,
+        modes: &[VddMode],
+        percent: u32,
+        three: Option<[u32; 3]>,
+    ) -> bool {
+        let is = three.and_then(|three| three.iter().position(|scale| *scale == percent));
+        if let Some(at) = is {
+            return self.choose_text(device, modes, TextSize::ALL[at]);
+        }
+        match sizes(modes).first() {
+            Some(&own) if device != 0 => self.put(device, own, How::Scale(percent)),
+            _ => false,
+        }
+    }
+
+    /// What is saved for the iPad `device`, to put it back later.
+    pub fn saved(&self, device: u64) -> Option<Size> {
+        self.choices.0.get(&device).copied()
+    }
+
+    pub fn put_back(&mut self, device: u64, saved: Option<Size>) {
+        match saved {
+            Some(saved) => self.choices.0.insert(device, saved),
+            None => self.choices.0.remove(&device),
+        };
     }
 
     /// Chosen in the app for the iPad `device` among its `modes`. The size
@@ -423,7 +557,8 @@ impl ResolutionMemory {
             return self.choices.0.remove(&device).is_some();
         }
         let (width, height) = size;
-        self.choices.0.insert(device, Size { width, height });
+        let how = None;
+        self.choices.0.insert(device, Size { width, height, how });
         true
     }
 
@@ -435,7 +570,8 @@ impl ResolutionMemory {
             return false;
         }
         let (width, height) = size;
-        self.choices.0.insert(device, Size { width, height });
+        let how = None;
+        self.choices.0.insert(device, Size { width, height, how });
         true
     }
 
@@ -2221,6 +2357,70 @@ mod tests {
             assert_eq!(memory.choices.chosen(7), saved);
         }
         assert_eq!(memory.size_for(8, &mini), Some(normal), "another iPad");
+    }
+
+    /// What each saved entry gives the iPad on a PC that can draw the text
+    /// sizes at the iPad's own pixels, and what an earlier version reads.
+    #[test]
+    fn text_sizes_pixels_and_scales_are_told_apart() {
+        let mini = modes_for_client(1488, 2266, 60);
+        let [own, normal, bigger] = text_sizes(&sizes(&mini)).unwrap();
+        let path = temp_dir("vdd-text-sizes-test").join(RESOLUTION_RECORD);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let entry = |(width, height)| format!(r#"{{"width":{width},"height":{height}}}"#);
+        let upright = (normal.1, normal.0);
+        let earlier = [own, normal, bigger, (1920, 1080), upright];
+        let earlier: Vec<_> = (1..)
+            .zip(earlier)
+            .map(|(device, size)| format!(r#""{device}":{}"#, entry(size)))
+            .collect();
+        std::fs::write(&path, format!("{{{}}}", earlier.join(","))).unwrap();
+        let mut memory = ResolutionMemory::open(path.clone());
+        for (device, pick) in [
+            (0, None),
+            (1, Some(Pick::Exact(own))),
+            (2, Some(Pick::Text(TextSize::Normal))),
+            (3, Some(Pick::Text(TextSize::Bigger))),
+            (4, Some(Pick::Exact((1920, 1080)))),
+            (5, Some(Pick::Text(TextSize::Normal))),
+            (6, None),
+        ] {
+            assert_eq!(memory.pick(device, &mini), pick, "iPad {device}");
+        }
+        memory.normal_text = true;
+        assert_eq!(memory.pick(0, &mini), None);
+        let starts = Some(Pick::Text(TextSize::Normal));
+        assert_eq!(memory.pick(6, &mini), starts);
+
+        assert!(memory.choose_text(1, &mini, TextSize::MoreRoom));
+        assert!(!memory.choose_text(1, &mini, TextSize::MoreRoom));
+        assert!(memory.choose_text(2, &mini, TextSize::Bigger));
+        assert!(memory.choose_text(3, &mini, TextSize::Normal));
+        assert_eq!(memory.saved(3), None, "as it starts");
+        assert!(memory.choose_exact(4, &mini, normal));
+        assert!(!memory.choose_exact(4, &mini, (1, 1)));
+        assert!(!memory.choose_text(0, &mini, TextSize::Bigger));
+        let three = Some([100, 150, 200]);
+        assert!(memory.keep_scale(5, &mini, 175, three));
+        assert!(memory.keep_scale(6, &mini, 200, three));
+        assert!(!memory.keep_scale(0, &mini, 175, three));
+        memory.save();
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        let mut again = ResolutionMemory::open(path.clone());
+        assert_eq!(again.choices, memory.choices);
+        again.normal_text = true;
+        for (device, pick, size) in [
+            (1, Pick::Text(TextSize::MoreRoom), Some(own)),
+            (2, Pick::Text(TextSize::Bigger), Some(bigger)),
+            (3, Pick::Text(TextSize::Normal), None),
+            (4, Pick::Exact(normal), Some(normal)),
+            (5, Pick::Scale(175), Some(own)),
+            (6, Pick::Text(TextSize::Bigger), Some(bigger)),
+        ] {
+            assert_eq!(again.pick(device, &mini), Some(pick), "iPad {device}");
+            assert_eq!(again.choices.chosen(device), size, "an earlier version");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
