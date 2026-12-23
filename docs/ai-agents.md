@@ -25,7 +25,8 @@ settings, or run `claude mcp remove eternalmonitor --scope user` for Claude Code
 After an update of EternalMonitor, an agent that was open can lose its connection,
 because the update ends the program it started, also when the update isn't installed
 in the end. Close the agent completely and open it again. The page says "Almost
-done" until it has called.
+done" until it has called. If an update didn't finish while an agent was open, close
+the agent and try the update again.
 
 ## What an agent can do
 
