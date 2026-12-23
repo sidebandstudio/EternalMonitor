@@ -193,7 +193,7 @@ jobs:
           - part: connecting
             tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
           - part: controls
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
+            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
           - part: iOS 17
             runtime: 17.5
@@ -214,6 +214,10 @@ jobs:
               EternalMonitorUITests/ControlPanelTests/testTheWordsAboutAChangeAreClearOfThePanel
               EternalMonitorUITests/DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture
               EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
+              EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
+              EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
+              EternalMonitorUITests/DeckScreenTests/testAPressIsSent
+              EternalMonitorUITests/DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:

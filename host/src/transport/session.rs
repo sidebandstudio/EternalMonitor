@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, HelloAck, HelloStatus, InputEvent,
-    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, FEATURE_COMPUTER,
-    FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
+    KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig,
+    FEATURE_CHECKS_UPDATES, FEATURE_COMPUTER, FEATURE_DECK, FEATURE_LIVE_HOST_CAPS,
+    FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
     FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS,
-    HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
+    HOSTCAP_DECK, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK,
+    HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MIN_MEDIA_DGRAM,
 };
+use eternal_wire::v2::talk::Talk;
 use tracing::{info, warn};
 
 use crate::control::TabletLeft;
@@ -195,6 +197,8 @@ pub struct Actions {
     pub input_late: bool,
     /// The connected client wants the screen changed, and who it is.
     pub(crate) screen_ask: Option<(Asker, ScreenAsk)>,
+    /// What the device says about its buttons, in which session.
+    pub(crate) talk: Option<(u32, Talk)>,
     /// The PC has to stop being a graphics tablet and share its screen again.
     pub leave_tablet: Option<TabletLeft>,
     /// Negotiated and session-gated request; the transport checks frag_count
@@ -370,6 +374,13 @@ pub struct ClientInfo {
     pub connected_at: Instant,
 }
 
+impl ClientInfo {
+    /// It shows its buttons and no picture.
+    pub fn only_deck(&self) -> bool {
+        self.feature_caps & FEATURE_ONLY_DECK != 0
+    }
+}
+
 struct ActiveSession {
     session_id: u32,
     /// See [`Asker::after`].
@@ -378,6 +389,11 @@ struct ActiveSession {
     accepted_hello: eternal_wire::v2::control::Hello2,
     ack: Vec<u8>,
     auth_token: [u8; 16],
+    /// See [`crate::pairing::Grant::paired`].
+    paired: bool,
+    /// The token of this computer when it connected. With another one, it is
+    /// no longer paired.
+    paired_with: [u8; 16],
     peer: PeerId,
     /// The host address a repeat of the accepted HELLO2 arrived on, when it
     /// isn't the session's. A repeat carries no session id, so the next
@@ -451,6 +467,7 @@ enum Heard {
     Input,
     Keyframe,
     ScreenAsk,
+    Talk,
 }
 
 impl Heard {
@@ -463,6 +480,7 @@ impl Heard {
             Self::Input => "input",
             Self::Keyframe => "keyframe",
             Self::ScreenAsk => "screen_ask",
+            Self::Talk => "talk",
         }
     }
 }
@@ -1200,6 +1218,7 @@ impl Session {
             | ControlMessage::Ping(_)
             | ControlMessage::InputEvent(_)
             | ControlMessage::ScreenAsk(_)
+            | ControlMessage::Talk(_)
             | ControlMessage::Nack(_)) => message,
             // Host-outbound types arriving inbound: ignore.
             _ => return Actions::default(),
@@ -1235,6 +1254,7 @@ impl Session {
             }
             ControlMessage::Nack(nack) => self.handle_nack(nack, now),
             ControlMessage::ScreenAsk(ask) => self.handle_screen_ask(ask, now),
+            ControlMessage::Talk(talk) => self.handle_talk(talk, now),
             _ => Actions::default(),
         };
         if !actions.client_lost {
@@ -1288,6 +1308,37 @@ impl Session {
             actions.screen_ask = asker.map(|asker| (asker, ask));
         }
         actions
+    }
+
+    fn handle_talk(&mut self, talk: Talk, now: Instant) -> Actions {
+        let mut actions = Actions::default();
+        let Some(id) = self.deck_session() else {
+            return actions;
+        };
+        if let Some(session) = self.active.as_mut() {
+            actions.force_idr = session.heard(Heard::Talk, now);
+            actions.talk = Some((id, talk));
+        }
+        actions
+    }
+
+    /// The session whose device may show buttons that act on this computer.
+    pub(crate) fn deck_session(&self) -> Option<u32> {
+        self.active
+            .as_ref()
+            .filter(|session| session.has_deck())
+            .map(|session| session.session_id)
+    }
+
+    /// The device shows its buttons and no picture.
+    pub fn only_deck(&self) -> bool {
+        self.active.as_ref().is_some_and(|s| s.info.only_deck())
+    }
+
+    /// How much longer than usual something took that the device sent at
+    /// `client_us` of its clock.
+    pub(crate) fn lateness(&mut self, client_us: u64, now: Instant) -> Option<Duration> {
+        self.active.as_mut()?.lateness(client_us, now)
     }
 
     /// The connected client, if it can ask for changes to the screen.
@@ -1407,6 +1458,7 @@ impl Session {
                 used_code: false,
                 used_qr: false,
                 new_pairing: false,
+                paired: false,
             },
         };
         // Only an iPad that may connect learns why the PC isn't streaming.
@@ -1420,6 +1472,7 @@ impl Session {
         // Check after authorization but before consuming a pairing code or
         // replacing a live session.
         let tablet = config.tablet_mode();
+        let only_deck = hello.feature_caps & FEATURE_ONLY_DECK != 0;
         let can_be_tablet = hello.feature_caps & FEATURE_TABLET != 0;
         if tablet && can_be_tablet && hello.feature_caps & FEATURE_WANTS_INPUT == 0 {
             let status = HelloStatus::TabletNeedsInput;
@@ -1450,7 +1503,7 @@ impl Session {
         // and only a connected iPad can choose another mode. So the PC shares
         // its screen again. The iPad connects once it does: its code still
         // works then.
-        if tablet && !can_be_tablet {
+        if tablet && !can_be_tablet && !only_deck {
             drop(pairing);
             info!(peer = %source, "This iPad's app can't be a graphics tablet: going back to sharing the screen");
             let mut actions = self.answer_not_streaming(
@@ -1545,7 +1598,9 @@ impl Session {
             tablet,
             accepted_hello: hello.clone(),
             ack: Vec::new(),
-            auth_token: grant.token,
+            auth_token: token,
+            paired: grant.paired,
+            paired_with: pairing.as_ref().map_or([0; 16], |state| state.token()),
             peer: source,
             offered_ip: None,
             info: ClientInfo {
@@ -1557,7 +1612,15 @@ impl Session {
                 decoder_caps: hello.decoder_caps,
                 // Keep the full HELLO above for duplicate ACKs. Media lanes
                 // (including the independent mouse pointer) stay closed.
-                feature_caps: if tablet {
+                feature_caps: if only_deck {
+                    hello.feature_caps
+                        & (FEATURE_DECK
+                            | FEATURE_ONLY_DECK
+                            | FEATURE_COMPUTER
+                            | FEATURE_POWER_BYE
+                            | FEATURE_STANDBY_STATUS
+                            | FEATURE_CHECKS_UPDATES)
+                } else if tablet {
                     hello.feature_caps
                         & (FEATURE_TABLET
                             | FEATURE_WANTS_INPUT
@@ -1565,7 +1628,8 @@ impl Session {
                             | FEATURE_STANDBY_STATUS
                             | FEATURE_SCREEN_CONTROLS
                             | FEATURE_COMPUTER
-                            | eternal_wire::v2::control::FEATURE_CHECKS_UPDATES)
+                            | FEATURE_DECK
+                            | FEATURE_CHECKS_UPDATES)
                 } else {
                     hello.feature_caps
                 },
@@ -1615,7 +1679,7 @@ impl Session {
         session.ack = ack.clone();
         actions.replies.push((source, ack));
         actions.new_target = Some(session.media_target());
-        actions.force_idr = !tablet;
+        actions.force_idr = !tablet && !only_deck;
         actions
     }
 
@@ -1836,21 +1900,29 @@ impl Session {
             actions.client_lost |= self.active.is_none();
         }
         actions.ended = self.stopped.take();
-        let Some(session) = self.active.as_ref() else {
+        let Some(session) = self.active.as_mut() else {
             return actions;
         };
 
-        let revoked = config.pairing().is_some_and(|state| {
+        let (revoked, forgotten) = config.pairing().map_or((false, false), |state| {
             let state = state.lock();
             // A browser's view needs pairing to stay on, too.
             let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
-            paired && session.auth_token != state.ack_token()
+            (
+                paired && session.auth_token != state.ack_token(),
+                !session.peer.link.is_usb() && session.paired_with != state.token(),
+            )
         });
-        if revoked {
+        // Without pairing the picture stays, but the buttons go.
+        if revoked || forgotten && session.info.only_deck() {
             info!(peer = %session.peer, "Pairing credentials changed — reconnect required");
             actions.ended = self.end(EndReason::Revoked, now);
             actions.client_lost = true;
             return actions;
+        }
+        if forgotten && session.paired {
+            info!(peer = %session.peer, "This device was forgotten: it has no buttons any more");
+            session.paired = false;
         }
 
         // Kept alive through a restart and no frame since: past the limit,
@@ -2303,6 +2375,9 @@ impl Session {
         if features & FEATURE_SCREEN_CONTROLS == 0 {
             host_caps &= !HOSTCAP_SCREEN_CONTROLS;
         }
+        if features & FEATURE_DECK != 0 && self.deck_session().is_some() {
+            host_caps |= HOSTCAP_DECK;
+        }
         if config.tablet_mode() {
             return host_caps | HOSTCAP_TABLET;
         }
@@ -2362,6 +2437,11 @@ impl LateInput {
 }
 
 impl ActiveSession {
+    /// Its buttons act on this computer, so only a paired device has them.
+    fn has_deck(&self) -> bool {
+        self.paired && self.info.feature_caps & FEATURE_DECK != 0
+    }
+
     /// How much later than the session's quickest packet one stamped
     /// `client_us` on the iPad's clock arrived; `None` without a stamp. The
     /// iPad stamps input and pings with one monotonic clock, so the smallest
@@ -5164,6 +5244,140 @@ mod tests {
             .status,
             HelloStatus::Ok
         );
+    }
+
+    /// The buttons act on this computer: a device has them once it paired,
+    /// by whatever way, and only if it asked for them.
+    #[test]
+    fn only_a_paired_device_has_buttons() {
+        let now = Instant::now();
+        let wifi = addr([192, 0, 2, 1], 50000);
+        let cable = PeerId::usb(1);
+        for (required, peer, token, asks, has) in [
+            (true, wifi, [7; 16], FEATURE_DECK, true),
+            (true, wifi, [7; 16], 0, false),
+            (true, wifi, [9; 16], FEATURE_DECK, false),
+            (true, cable, [0; 16], FEATURE_DECK, true),
+            // Without pairing anyone gets the picture, but no more.
+            (false, wifi, [0; 16], FEATURE_DECK, false),
+            (false, wifi, [7; 16], FEATURE_DECK, true),
+        ] {
+            let config = pair_config(required);
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = token;
+            hello.feature_caps = asks;
+            let ack = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+            let case = format!("{required} {peer:?} {token:?} {asks}");
+            assert_eq!(ack.host_caps & HOSTCAP_DECK != 0, has, "{case}");
+            assert_eq!(session.deck_session().is_some(), has, "{case}");
+            let said = ControlMessage::Talk(Talk::default());
+            let heard = session.handle_control(peer, ack.session_id, said, &config, now);
+            assert_eq!(heard.talk.is_some(), has, "{case}");
+        }
+    }
+
+    /// Forgetting all devices takes the buttons away at once, also while
+    /// pairing is off and the picture stays.
+    #[test]
+    fn a_forgotten_device_loses_its_buttons() {
+        let wifi = addr([192, 0, 2, 1], 50000);
+        for (required, peer, only, connected, has) in [
+            (true, wifi, 0, false, false),
+            (false, wifi, 0, true, false),
+            (false, wifi, FEATURE_ONLY_DECK, false, false),
+            // Whoever holds the cable is at the computer.
+            (false, PeerId::usb(1), 0, true, true),
+        ] {
+            let config = pair_config(required);
+            let now = Instant::now();
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = [7; 16];
+            hello.feature_caps = FEATURE_DECK | FEATURE_LIVE_HOST_CAPS | only;
+            let ack = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+            assert!(session.deck_session().is_some());
+            let beat = |session: &mut Session, now| {
+                let actions = session.tick(&config, true, now);
+                let said = actions.replies.iter().find_map(|(_, bytes)| {
+                    match eternal_wire::v2::control::parse_control(bytes) {
+                        Ok((_, ControlMessage::Heartbeat(beat))) => beat.host_caps,
+                        _ => None,
+                    }
+                });
+                said.map(|caps| caps & HOSTCAP_DECK != 0)
+            };
+            assert_ne!(ack.host_caps & HOSTCAP_DECK, 0);
+            // It keeps them for as long as it stays paired.
+            // What works now is said only beside a picture.
+            assert_eq!(beat(&mut session, now), (only == 0).then_some(true));
+            let pairing = ConfigSource::pairing(&config).unwrap();
+            pairing.lock().regenerate_token().unwrap();
+            let after = beat(&mut session, now + Duration::from_millis(500));
+            let case = format!("{required} {peer:?} {only}");
+            assert_eq!(session.is_active(), connected, "{case}");
+            assert_eq!(session.deck_session().is_some(), has, "{case}");
+            assert_eq!(after, connected.then_some(has), "{case}");
+        }
+    }
+
+    /// It has nothing to show without buttons, so it hears what they take.
+    #[test]
+    fn a_device_with_nothing_but_buttons_is_asked_to_pair_while_pairing_is_off() {
+        let config = pair_config(false);
+        let now = Instant::now();
+        let mut session = Session::new(10);
+        let peer = addr([192, 0, 2, 1], 50000);
+        let mut hello = pair_hello(1);
+        hello.auth_token = [0; 16];
+        hello.feature_caps = FEATURE_DECK | FEATURE_ONLY_DECK;
+        let refused = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(refused.status, HelloStatus::Unauthorized);
+        assert!(session.asking_for_code(now).is_some());
+
+        hello.client_nonce += 1;
+        hello.pairing_code = ConfigSource::pairing(&config).unwrap().lock().code();
+        let first = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(first.status, HelloStatus::Ok);
+        assert_ne!(first.host_caps & HOSTCAP_DECK, 0);
+        assert_eq!(first.auth_token, [7; 16]);
+        // The answer got lost, and the code is another one by now.
+        let again = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(again, first);
+
+        // The same device with a picture needs no code.
+        hello.feature_caps = FEATURE_DECK;
+        hello.client_nonce += 1;
+        hello.pairing_code = 0;
+        let picture = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+        assert_eq!(picture.status, HelloStatus::Ok);
+        assert_eq!(picture.host_caps & HOSTCAP_DECK, 0);
+    }
+
+    #[test]
+    fn a_device_with_nothing_but_buttons_gets_no_picture() {
+        let config = pair_config(true);
+        let now = Instant::now();
+        let mut session = Session::new(10);
+        let mut hello = pair_hello(1);
+        hello.auth_token = [7; 16];
+        hello.feature_caps = FEATURE_DECK | FEATURE_ONLY_DECK | FEATURE_WANTS_INPUT;
+        let peer = addr([192, 0, 2, 1], 50000);
+        let actions = pair_send(&mut session, &config, peer, hello.clone(), now);
+        assert_eq!(pair_ack(&actions).status, HelloStatus::Ok);
+        assert!(!actions.force_idr);
+        assert!(session.only_deck());
+        // It has buttons, not the mouse.
+        assert_eq!(
+            session.client_info().unwrap().feature_caps & FEATURE_WANTS_INPUT,
+            0
+        );
+
+        // The same device shows the screen again.
+        hello.feature_caps = FEATURE_DECK;
+        hello.client_nonce += 1;
+        assert!(pair_send(&mut session, &config, peer, hello, now).force_idr);
+        assert!(!session.only_deck());
     }
 
     /// The key in the QR code pairs once, as the code does, and brings the

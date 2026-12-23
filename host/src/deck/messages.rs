@@ -1,0 +1,308 @@
+//! What the device and the computer say about the buttons, inside a
+//! [`eternal_wire::v2::talk`]. JSON, one object with one name each; a side
+//! skips a name it doesn't know, so either can learn new ones first. A
+//! picture is the one message that isn't JSON: a 1, the length of its id,
+//! the id, and a PNG.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::book::Change;
+use super::source::{Do, Form, Look, Part, Picture};
+
+/// The version of these messages. Both sides use the lower of the two.
+pub(crate) const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Heard {
+    /// Opens the talk: which version, and the language its owner reads.
+    Hello { v: u32, lang: String },
+    /// Someone looks at the buttons, or no longer.
+    Look { on: bool },
+    Press {
+        n: u32,
+        button: u32,
+        #[serde(default)]
+        part: Part,
+        /// The device's clock, as in its other input.
+        at: u64,
+        /// The button's `tap` when it was pressed.
+        #[serde(default)]
+        saw: Option<String>,
+    },
+    /// Pictures the device doesn't have yet.
+    Want { pictures: Vec<String> },
+    /// What could go on a button?
+    Find { n: u32 },
+    Change {
+        n: u32,
+        #[serde(rename = "do")]
+        change: Wish,
+    },
+}
+
+/// A change as the device asks for it. It never says what a button does in
+/// its own words: it picks an offer, or gives keys or a page to open, which
+/// their source checks.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Wish {
+    Add {
+        page: u32,
+        at: usize,
+        #[serde(flatten)]
+        what: New,
+    },
+    Move {
+        button: u32,
+        page: u32,
+        at: usize,
+    },
+    Remove {
+        button: u32,
+    },
+    Name {
+        button: u32,
+        name: Option<String>,
+    },
+    Picture {
+        button: u32,
+        picture: Option<String>,
+    },
+    AddPage,
+    RemovePage {
+        page: u32,
+    },
+    Undo,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum New {
+    Offer(String),
+    Keys(Value),
+    Web(String),
+}
+
+impl Wish {
+    /// The change it stands for, once `find` knows what a new button does.
+    pub fn change<E>(self, find: impl FnOnce(New) -> Result<Do, E>) -> Result<Change, E> {
+        Ok(match self {
+            Self::Add { page, at, what } => Change::Add {
+                page,
+                at,
+                what: find(what)?,
+            },
+            Self::Move { button, page, at } => Change::Move { button, page, at },
+            Self::Remove { button } => Change::Remove { button },
+            Self::Name { button, name } => Change::Name { button, name },
+            Self::Picture { button, picture } => Change::Picture { button, picture },
+            Self::AddPage => Change::AddPage,
+            Self::RemovePage { page } => Change::RemovePage { page },
+            Self::Undo => Change::Undo,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Said {
+    Pages {
+        v: u32,
+        computer: String,
+        pages: Vec<PageSaid>,
+        undo: bool,
+    },
+    /// How buttons are now: those that changed since the last one.
+    State {
+        of: BTreeMap<u32, NowSaid>,
+    },
+    /// Whether the computer takes presses, and in words why not.
+    Pc {
+        ready: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        says: Option<String>,
+    },
+    /// What came of a press or a change.
+    Done {
+        n: u32,
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        says: Option<String>,
+    },
+    Offers {
+        n: u32,
+        groups: Vec<GroupSaid>,
+    },
+    /// The last change couldn't be written to the disk.
+    Unsaved {
+        says: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct PageSaid {
+    pub id: u32,
+    pub buttons: Vec<ButtonSaid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct ButtonSaid {
+    pub id: u32,
+    pub form: Form,
+    pub name: String,
+    /// What it does, in a sentence.
+    pub does: String,
+    pub symbol: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct NowSaid {
+    pub look: Look,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// What a press would do now, where a wrong one hurts. The device sends
+    /// it back with the press.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct GroupSaid {
+    pub id: &'static str,
+    pub name: String,
+    pub searching: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub offers: Vec<OfferSaid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct OfferSaid {
+    pub id: String,
+    pub form: Form,
+    pub name: String,
+    /// What it does, in a sentence.
+    pub does: String,
+    pub symbol: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+impl Said {
+    pub fn bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(&json!(self)).expect("messages are plain data")
+    }
+}
+
+pub(crate) fn picture(picture: &Picture) -> Vec<u8> {
+    let mut bytes = vec![1, picture.id.len() as u8];
+    bytes.extend_from_slice(picture.id.as_bytes());
+    bytes.extend_from_slice(&picture.png);
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(text: &str) -> Heard {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// The Swift tests read and write the same lines.
+    #[test]
+    fn the_device_is_understood() {
+        assert_eq!(
+            heard(r#"{"hello":{"v":1,"lang":"de"}}"#),
+            Heard::Hello {
+                v: 1,
+                lang: "de".into()
+            }
+        );
+        assert_eq!(
+            heard(r#"{"press":{"n":7,"button":12,"part":"more","at":99}}"#),
+            Heard::Press {
+                n: 7,
+                button: 12,
+                part: Part::More,
+                at: 99,
+                saw: None
+            }
+        );
+        assert_eq!(
+            heard(r#"{"press":{"n":8,"button":3,"part":"middle","at":99,"saw":"start"}}"#),
+            Heard::Press {
+                n: 8,
+                button: 3,
+                part: Part::Middle,
+                at: 99,
+                saw: Some("start".into())
+            }
+        );
+        let change = |text: &str| match heard(&format!(r#"{{"change":{{"n":1,"do":{text}}}}}"#)) {
+            Heard::Change { n: 1, change } => change,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            change(r#"{"add":{"page":1,"at":3,"offer":"ab12"}}"#),
+            Wish::Add {
+                page: 1,
+                at: 3,
+                what: New::Offer("ab12".into())
+            }
+        );
+        assert_eq!(
+            change(r#"{"name":{"button":4,"name":null}}"#),
+            Wish::Name {
+                button: 4,
+                name: None
+            }
+        );
+        assert_eq!(change(r#""add_page""#), Wish::AddPage);
+        assert_eq!(change(r#""undo""#), Wish::Undo);
+        // From a later version: skipped.
+        assert!(serde_json::from_str::<Heard>(r#"{"dance":{"n":1}}"#).is_err());
+        assert_eq!(
+            heard(r#"{"look":{"on":true,"page":3}}"#),
+            Heard::Look { on: true }
+        );
+    }
+
+    #[test]
+    fn the_computer_says_no_more_than_it_has_to() {
+        let state = Said::State {
+            of: BTreeMap::from([(
+                3,
+                NowSaid {
+                    look: Look::Muted,
+                    says: Some("Muted".into()),
+                    more: None,
+                    level: None,
+                    picture: None,
+                    tap: Some("start"),
+                },
+            )]),
+        };
+        assert_eq!(
+            String::from_utf8(state.bytes()).unwrap(),
+            r#"{"state":{"of":{"3":{"look":"muted","says":"Muted","tap":"start"}}}}"#
+        );
+        let bytes = picture(&Picture {
+            id: "ab".into(),
+            png: vec![9, 9],
+        });
+        assert_eq!(bytes, [1, 2, b'a', b'b', 9, 9]);
+    }
+}

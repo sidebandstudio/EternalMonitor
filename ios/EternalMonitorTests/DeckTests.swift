@@ -1,0 +1,202 @@
+import XCTest
+@testable import EternalMonitor
+
+final class TalkTests: XCTestCase {
+    /// Lets both sides talk until neither has anything to say.
+    private func converse(_ a: inout TalkEnd, _ b: inout TalkEnd, lost: (Int) -> Bool) -> (a: [Data], b: [Data]) {
+        var heard: (a: [Data], b: [Data]) = ([], [])
+        var now = 0.0, sent = 0
+        while let due = [a.due, b.due].compactMap({ $0 }).min(), now < 60 {
+            now = max(now, due)
+            while let talk = a.next(at: now) {
+                sent += 1
+                if !lost(sent) { heard.b += b.hear(talk, at: now) }
+            }
+            while let talk = b.next(at: now) {
+                sent += 1
+                if !lost(sent) { heard.a += a.hear(talk, at: now) }
+            }
+        }
+        XCTAssertLessThan(now, 60, "it never ends")
+        return heard
+    }
+
+    func testMessagesArriveWholeOnceAndInOrderWhateverGetsLost() {
+        let said = [3, 0, 40_000, Talk.pieceMax].map { Data((0..<$0).map { UInt8($0 * 31 % 251) }) }
+        for percent in [0, 5, 30, 60] {
+            var a = TalkEnd(), b = TalkEnd()
+            said.forEach { a.say($0, at: 0) }
+            b.say(Data("both ways".utf8), at: 0)
+            // Scattered, but the same in every run.
+            let heard = converse(&a, &b) { Int(UInt32(truncatingIfNeeded: $0) &* 2_654_435_761 >> 16) % 100 < percent }
+            XCTAssertEqual(heard.b, said, "\(percent)% lost")
+            XCTAssertEqual(heard.a, [Data("both ways".utf8)])
+            XCTAssertTrue(a.isQuiet && b.isQuiet)
+        }
+    }
+
+    func testAMessagePastTheLimitEndsTheListening() {
+        var end = TalkEnd()
+        for number in 0..<400 as Range<UInt32> {
+            let piece = Talk.Piece(number: number, last: number == 399, data: Data(count: Talk.pieceMax))
+            XCTAssertEqual(end.hear(Talk(got: 0, piece: piece), at: 0), [])
+        }
+    }
+}
+
+@MainActor
+final class DeckTests: XCTestCase {
+    private var said: [String] = []
+
+    private func model() -> DeckModel {
+        let model = DeckModel(clock: { 99 })
+        model.look(true)
+        model.start(with: "PC", language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
+        model.hear(Data(#"""
+        {"pages":{"v":1,"computer":"STUDIO-PC","undo":false,"pages":[{"id":1,"buttons":[
+          {"id":2,"form":"level","name":"Volume","symbol":"volume"},
+          {"id":3,"form":"button","name":"Firefox","does":"Opens Firefox","symbol":"program","picture":"ab12"},
+          {"id":4,"form":"hologram","name":"Later","symbol":"unheard of"}]}]}}
+        """#.utf8))
+        return model
+    }
+
+    /// The same lines as in `host/src/deck/messages.rs`.
+    func testThePCIsUnderstoodAndUnderstands() {
+        let model = model()
+        XCTAssertEqual(said, [#"{"hello":{"lang":"de","v":1}}"#, #"{"want":{"pictures":["ab12"]}}"#])
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.form), [.level, .button, .button])
+        XCTAssertEqual(model.deck.computer, "STUDIO-PC")
+        XCTAssertEqual(model.deck.pages?[0].buttons[1].does, "Opens Firefox")
+        model.hear(Data(#"{"offers":{"n":1,"groups":[{"id":"obs","name":"OBS","searching":false,"note":"Closed.","offers":[]}]}}"#.utf8))
+        XCTAssertEqual(model.deck.groups, [.init(id: "obs", name: "OBS", searching: false, note: "Closed.", offers: [])])
+        model.hear(Data(#"{"state":{"of":{"2":{"look":"muted","says":"Muted","level":40}}}}"#.utf8))
+        XCTAssertEqual(model.deck.now[2], Deck.Now(look: .muted, says: "Muted", level: 40))
+        XCTAssertNil(DeckHeard(Data(#"{"dance":{"n":1}}"#.utf8)))
+        XCTAssertNil(DeckHeard(Data([1, 200, 3])))
+        XCTAssertEqual(DeckHeard(Data([1, 2, 97, 98, 9, 9])), .picture(id: "ab", data: Data([9, 9])))
+
+        said = []
+        model.press(2, .more)
+        model.change(.add(.offer("ab12"), page: 1, at: 3))
+        model.change(.name(4, nil))
+        model.change(.addPage)
+        model.change(.undo)
+        XCTAssertEqual(said, [
+            #"{"press":{"at":99,"button":2,"n":1,"part":"more"}}"#,
+            #"{"change":{"do":{"add":{"at":3,"offer":"ab12","page":1}},"n":2}}"#,
+            #"{"change":{"do":{"name":{"button":4,"name":null}},"n":3}}"#,
+            #"{"change":{"do":"add_page","n":4}}"#,
+            #"{"change":{"do":"undo","n":5}}"#,
+        ])
+    }
+
+    /// Once it is on its way nobody here knows whether it happened.
+    func testAPressIsSentOnceAndNeverCalledUnsentWhenItWasSent() async throws {
+        let model = model()
+        said = []
+        model.press(3)
+        model.stop()
+        XCTAssertEqual(model.presses[3], .failed(L("No answer")))
+        XCTAssertFalse(model.takesPresses)
+        model.press(3)
+        XCTAssertEqual(model.presses[3], .failed(L("Not sent")), "this one never left")
+        // The computer is back: nothing is pressed again.
+        model.start(with: "PC", language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
+        XCTAssertEqual(said.filter { $0.contains("press") }.count, 1)
+        XCTAssertNotNil(model.deck.pages, "the buttons stayed")
+    }
+
+    func testAnAnswerEndsTheWaitAndARefusalIsShown() async throws {
+        let model = model()
+        model.press(3)
+        try await Task.sleep(for: .seconds(DeckModel.secondsToWait + 0.2))
+        XCTAssertEqual(model.presses[3], .waiting)
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        XCTAssertNil(model.presses[3])
+        model.press(3)
+        model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"The folder isn't there."}}"#.utf8))
+        XCTAssertEqual(model.presses[3], .failed("The folder isn't there."))
+    }
+
+    /// A slow program answers after the button gave up.
+    func testALateAnswerStillCounts() async throws {
+        let model = model()
+        model.change(.move(4, page: 1, at: 0))
+        model.press(3)
+        try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
+        XCTAssertEqual(model.presses[3], .failed(L("No answer")))
+        model.hear(Data(#"{"done":{"n":2,"ok":true}}"#.utf8))
+        XCTAssertNil(model.presses[3])
+        // It is the answer to the press, not to the change before it.
+        model.press(3)
+        try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
+        model.hear(Data(#"{"done":{"n":3,"ok":false,"says":"OBS is closed"}}"#.utf8))
+        XCTAssertEqual(model.presses[3], .failed("OBS is closed"))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
+        XCTAssertNil(model.changeFailure)
+    }
+
+    /// The PC does nothing when the button no longer says what was seen.
+    func testAPressSaysWhatTheButtonSaid() {
+        let model = model()
+        model.hear(Data(#"{"state":{"of":{"3":{"look":"ask","says":"Tap again to end","tap":"end"}}}}"#.utf8))
+        XCTAssertEqual(model.deck.now[3]?.look, .ask)
+        said = []
+        model.press(3)
+        XCTAssertEqual(said, [#"{"press":{"at":99,"button":3,"n":1,"part":"middle","saw":"end"}}"#])
+        model.hear(Data(#"{"state":{"of":{"3":{"look":"warn","says":"Reconnecting","tap":"ask_to_end"}}}}"#.utf8))
+        XCTAssertEqual(model.deck.now[3]?.look, .warn)
+    }
+
+    func testAddedIsSaidOnlyOnceThePCDidIt() {
+        let model = model()
+        model.find()
+        model.change(.add(.offer("a"), page: 1, at: 9))
+        model.change(.add(.offer("b"), page: 1, at: 9))
+        XCTAssertEqual(model.added, [])
+        model.hear(Data(#"{"done":{"n":2,"ok":true}}"#.utf8))
+        model.hear(Data(#"{"done":{"n":3,"ok":false,"says":"This page is full."}}"#.utf8))
+        XCTAssertEqual(model.added, ["a"])
+        XCTAssertEqual(model.changeFailure, "This page is full.")
+        model.find()
+        XCTAssertEqual(model.added, [])
+    }
+
+    func testAChangeThatStaysOnlyForNowIsTold() {
+        let model = model()
+        model.change(.addPage)
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        model.hear(Data(#"{"unsaved":{"says":"This change couldn't be saved."}}"#.utf8))
+        XCTAssertEqual(model.changeFailure, "This change couldn't be saved.")
+    }
+
+    func testEveryPictureHasANameToBeRead() {
+        let names = DeckSymbol.all.map { DeckSymbol.label($0.name) }
+        XCTAssertEqual(Set(names).count, DeckSymbol.all.count)
+        for (symbol, name) in zip(DeckSymbol.all, names) { XCTAssertNotEqual(symbol.name, name) }
+    }
+
+    func testNothingIsPressedWhileThePCIsLocked() {
+        let model = model()
+        model.hear(Data(#"{"pc":{"ready":false,"says":"Locked."}}"#.utf8))
+        XCTAssertEqual(model.deck.notReady, "Locked.")
+        said = []
+        model.press(3)
+        XCTAssertEqual(said, [])
+        model.hear(Data(#"{"pc":{"ready":true}}"#.utf8))
+        XCTAssertTrue(model.takesPresses)
+    }
+
+    func testAMovedButtonStaysWhereItWasPut() {
+        let model = model()
+        model.change(.move(4, page: 1, at: 0))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
+        model.change(.remove(2))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 3])
+        // The PC wouldn't.
+        model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"It isn't there any more."}}"#.utf8))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [2, 3, 4])
+        XCTAssertEqual(model.changeFailure, "It isn't there any more.")
+    }
+}

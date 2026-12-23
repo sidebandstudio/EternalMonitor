@@ -25,11 +25,11 @@ use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::vdd_settings::Orientation;
 use eternal_wire::v2::control::{
-    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
-    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
-    MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
-    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES, FEATURE_DECK,
+    FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
+    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
+    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF,
+    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -226,9 +226,13 @@ fn ask(shared: &SharedControl) {
 
 /// The iPad connects, without a picture yet.
 fn connect(shared: &SharedControl, peer: PeerId, ago: Duration) {
+    connect_with(shared, peer, ago, hello(12, TOKEN));
+}
+
+fn connect_with(shared: &SharedControl, peer: PeerId, ago: Duration, hello: ControlMessage) {
     let mut session = shared.session.lock();
     let now = Instant::now() - ago;
-    let actions = session.handle_control(peer, 0, hello(12, TOKEN), &Fixture(shared), now);
+    let actions = session.handle_control(peer, 0, hello, &Fixture(shared), now);
     assert_eq!(actions.new_target, Some(peer));
 }
 
@@ -316,6 +320,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     what_comes_in_between_ends_the_tour(&pc);
     escape_lets_go_before_it_skips_the_tour(&pc);
     help_brings_the_tour_after_the_ipads(&pc);
+    the_tour_waits_for_a_device_with_a_screen(&pc);
     the_ipads_tour_ends_with_its_connection(&pc);
     the_window_stays_when_its_place_is_gone(&pc);
     an_answered_card_leaves_nothing_under_the_pointer(&pc);
@@ -2183,6 +2188,30 @@ fn help_brings_the_tour_after_the_ipads(pc: &Pc) {
     press(&mut home, "Help");
     press(&mut home, "Show the short tour");
     assert!(shows(&home, after) && !shows(&home, TOUR_SIDE));
+    pc.afresh();
+}
+
+/// One that shows only its buttons has no side, and no window goes there.
+fn the_tour_waits_for_a_device_with_a_screen(pc: &Pc) {
+    let shared = new_install(pc);
+    shared.disconnect_ipad();
+    let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    connect_with(&shared, wifi(), Duration::ZERO, buttons);
+    picture(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    seconds(&mut home, 12);
+    assert!(!shows(&home, TOUR_SIDE));
+    press(&mut home, "Help");
+    press(&mut home, "Show the short tour");
+    seconds(&mut home, 5);
+    assert!(!shows(&home, TOUR_SIDE));
+    assert!(pc.saved().tour_due, "it is still to come");
+
+    shared.disconnect_ipad();
+    seconds(&mut home, 1);
+    live(&shared, wifi());
+    seconds(&mut home, 6);
+    assert!(shows(&home, TOUR_SIDE));
     pc.afresh();
 }
 

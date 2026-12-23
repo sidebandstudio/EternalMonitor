@@ -21,7 +21,7 @@ pub struct AppleUsbState {
 pub const IPAD_PRODUCT: u16 = 0x12AB;
 
 /// The product ID in a present USB instance ID that names an iPhone or iPad
-/// itself, e.g. `USB\VID_05AC&PID_12AB\00008112000625DA2E23C01E`. Its
+/// itself, e.g. `USB\VID_05AC&PID_12AB\00008112000123456789001E`. Its
 /// interface children (`&MI_00`, `&MI_01`) and Apple keyboards, mice and
 /// adapters do not count.
 pub fn apple_mobile_product(instance_id: &str) -> Option<u16> {
@@ -120,8 +120,8 @@ mod tests {
 
     #[test]
     fn counts_only_the_attached_iphone_or_ipad_itself() {
-        // Captured on the reference PC with an iPad Pro on the cable.
-        let ipad = r"USB\VID_05AC&PID_12AB\00008112000625DA2E23C01E";
+        // As Windows names an iPad Pro on the cable, with a made-up serial number.
+        let ipad = r"USB\VID_05AC&PID_12AB\00008112000123456789001E";
         assert_eq!(apple_mobile_product(ipad), Some(IPAD_PRODUCT));
         let phone = apple_mobile_product(r"usb\vid_05ac&pid_12a8\serial");
         assert!(phone.is_some_and(|product| product != IPAD_PRODUCT));
