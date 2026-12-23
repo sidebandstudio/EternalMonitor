@@ -51,6 +51,8 @@ pub struct Details {
 /// is often the owner's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ipad {
+    /// It is an iPhone.
+    pub iphone: bool,
     pub usb: bool,
     pub screen_px: (u16, u16),
     pub refresh_hz: u8,
@@ -71,8 +73,9 @@ impl Details {
         let mode = self.mode;
         lines.push(match self.ipad {
             Some(ipad) => format!(
-                "Setup: {mode}, {}, iPad {} × {} at {} Hz",
+                "Setup: {mode}, {}, {} {} × {} at {} Hz",
                 if ipad.usb { "USB" } else { "Wi-Fi" },
+                if ipad.iphone { "iPhone" } else { "iPad" },
                 ipad.screen_px.0,
                 ipad.screen_px.1,
                 ipad.refresh_hz
@@ -320,6 +323,7 @@ mod tests {
             ],
             mode: "Second screen",
             ipad: Some(Ipad {
+                iphone: false,
                 usb: true,
                 screen_px: (2420, 1668),
                 refresh_hz: 120,
@@ -370,12 +374,18 @@ mod tests {
         assert!(body_text(&mirror).contains("Setup: Mirror, no iPad connected"));
         let wifi = Details {
             ipad: Some(Ipad {
+                iphone: false,
                 usb: false,
                 ..details().ipad.unwrap()
             }),
             ..details()
         };
         assert!(body_text(&wifi).contains("Second screen, Wi-Fi, iPad"));
+        let ipad = wifi.ipad.map(|ipad| Ipad {
+            iphone: true,
+            ..ipad
+        });
+        assert!(body_text(&Details { ipad, ..wifi }).contains("Wi-Fi, iPhone 2420"));
         assert_eq!(
             details().summary(),
             "EternalMonitor 0.3.2 for Windows · Windows 11 24H2 (build 26100.2894) · \

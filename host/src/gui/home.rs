@@ -216,6 +216,11 @@ fn mirror_text(pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
     }
 }
 
+/// Apps get Apple's own name of the device, not the one its owner chose.
+pub(super) fn is_iphone(name: &str) -> bool {
+    name.contains("iPhone")
+}
+
 impl AnalyzerApp {
     pub(super) fn home_page(
         &mut self,
@@ -336,8 +341,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// The device in use is an iPhone, or the one waited for. Both give
-    /// themselves Apple's own name.
+    /// The device in use is an iPhone, or the one waited for.
     pub(super) fn owner_has_iphone(&self, client: &ClientSnapshot) -> bool {
         let session = self.control.shared.session.lock();
         client
@@ -346,7 +350,7 @@ impl AnalyzerApp {
             .map(|info| info.device_name.as_str())
             .or_else(|| session.asking_for_code(Instant::now()))
             .or_else(|| self.expected_ipad().map(|known| known.name.as_str()))
-            .is_some_and(|name| name.contains("iPhone"))
+            .is_some_and(is_iphone)
     }
 
     /// The iPad this page waits for by name.

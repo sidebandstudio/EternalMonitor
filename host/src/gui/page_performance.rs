@@ -287,7 +287,9 @@ fn client_card(
     });
     ui.add_space(6.0);
     let Some(r) = client.report.as_ref() else {
-        ui.label(muted(about_device("Waiting for the first measurements from the iPad.")));
+        ui.label(muted(about_device(
+            "Waiting for the first measurements from the iPad.",
+        )));
         return;
     };
     widgets::stat_line(ui, tr("Connection"), tr(quality));
