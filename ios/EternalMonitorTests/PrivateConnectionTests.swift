@@ -521,6 +521,22 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertFalse(sent().contains { $0[3] == App.PacketType.hello2.rawValue })
     }
 
+    /// A private PC that can't pair now is not asked the older way instead,
+    /// neither before its code is typed nor after.
+    func testAPrivatePCThatPairsNobodyNowStaysPrivate() throws {
+        open(to: nil, pc: KnownPCs.PC(names: ["PC"], key: token), known: asPrivate)
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        let first = try who()
+        queue.sync { connection.receive(answer(3, nonce: first[17..<33], [3])) }
+        XCTAssertEqual(try status(), .error)
+        XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
+        let typed = try type(4711, nonce: 9)
+        queue.sync { connection.receive(answer(3, nonce: typed.nonce, [3])) }
+        XCTAssertEqual(try status(), .error)
+        XCTAssertFalse(sent().contains { $0[3] == App.PacketType.hello2.rawValue })
+        XCTAssertTrue(connection.isPrivate)
+    }
+
     /// The PC that answers is one this iPad has a key for: no code.
     func testAKnownPCWithAKeyGoesOnWithIt() throws {
         let key = clientKey(1, 2)
