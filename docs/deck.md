@@ -18,8 +18,14 @@ draws what it is told and sends which button was pressed.
   else in the program: `view` reads the pages, `change` changes them and says
   what came of it, `press` presses.
 
-One thread does the work. It asks the computer for its volume and the like only
-while someone sees the buttons, four times a second.
+Every source has a thread of its own (`work.rs`), so a player that doesn't
+answer holds up nothing but its own buttons. After three seconds those say "No
+answer". The computer is asked for its volume and the like only while someone
+sees the buttons, four times a second.
+
+The deck's own thread writes the file. Nothing else does: the loop that sends
+the picture only takes what is ready. If the file can't be written, the window
+and the device say that the change is gone after a restart.
 
 ## The file
 
@@ -51,8 +57,8 @@ The device offers `FEATURE_DECK`, and `FEATURE_ONLY_DECK` when it wants no
 picture. A paired device hears `HOSTCAP_DECK` in the answer. Then both sides
 send `TALK` packets (0x24), an ordered and complete conversation inside the
 session: pieces of a datagram each, repeated until the other side has them
-(`proto/src/v2/talk.rs`). It ends with the session, so nothing pressed before a
-break happens after it.
+(`proto/src/v2/talk.rs`). Every session has a talk of its own (`talks.rs`), and
+it ends with the session.
 
 The messages are JSON objects with one name each (`messages.rs` and
 `ios/EternalMonitor/Core/Deck.swift`). A side skips names it doesn't know.
@@ -61,7 +67,7 @@ The messages are JSON objects with one name each (`messages.rs` and
 | --- | --- |
 | `hello` | the version and the language of its texts |
 | `look` | whether someone sees the buttons |
-| `press` | the press's number, the button, which part, and when |
+| `press` | the press's number, the button, which part, when, and what the person saw (`saw`) |
 | `want` | pictures it doesn't have yet |
 | `find` | what could be added |
 | `change` | one change to the pages |
@@ -69,14 +75,22 @@ The messages are JSON objects with one name each (`messages.rs` and
 | From the computer | |
 | --- | --- |
 | `pages` | the pages and their buttons |
-| `state` | how buttons are now, those that changed |
+| `state` | how buttons are now, those that changed. `tap` is what a press sends back as `saw` |
 | `pc` | whether it takes presses, and why not |
 | `done` | what came of a press or a change |
 | `offers` | what could be added |
+| `unsaved` | that the change just made couldn't be saved |
 | a picture | a 1, the length of its id, the id, a PNG |
 
-A press is dropped when it took more than two seconds, and nothing happens
-while the computer is locked. The device can add what the computer offered, a
+A press is looked at once more right before it is carried out. Nothing happens
+if it is older than two seconds, if its session has ended, or while the
+computer is locked. The device says "Not sent" only for a press that never left
+it, and "No answer" when it can't know.
+
+Each picture goes to a device once. Titles and names are cut to what a button
+could ever show, and a list too long for one message ends with a note.
+
+The device can add what the computer offered, a
 shortcut or a web page. It can't name a program or a file.
 
 ## OBS
@@ -85,7 +99,13 @@ shortcut or a web page. It can't name a program or a file.
 28, on this computer only. Someone turns it on in OBS and pastes its password
 once. It is kept in `obs.json` beside `settings.json`: on Windows sealed for
 this user of this computer, elsewhere in a file only this user can read. It is
-never logged. Going live takes a second press within three seconds.
+never logged, and of an answer only its code is.
+
+Going live and ending the stream take a second press, half a second to four
+seconds after the first, so a double tap does neither. Ending a recording takes
+one press, and the next second starts no new one. A press that saw something
+else than what is true now does nothing. While OBS tries to reach the service
+again, the button says "Reconnecting".
 
 ## Trying it
 
