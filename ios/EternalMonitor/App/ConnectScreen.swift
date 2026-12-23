@@ -53,8 +53,10 @@ struct ConnectFacts {
         if pairing { return .pairing }
         let lost = lost != nil && !answered
         if state != .disconnected && !lost {
-            if case .pcNotStreaming = problem { return .trouble }
-            return returning ? .returning : .connecting
+            switch problem {
+            case .pcNotStreaming, .pcGraphicsCard: return .trouble
+            default: return returning ? .returning : .connecting
+            }
         }
         if typesAddress { return .address }
         if waitsForCable { return .cable }

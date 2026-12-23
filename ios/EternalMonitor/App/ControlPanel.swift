@@ -21,7 +21,7 @@ struct ControlPanel: View, Equatable {
     }
 
     struct Facts: Equatable {
-        enum Link: Equatable { case cable, wifi(bars: Int), lost }
+        enum Link: Equatable { case cable, wifi(bars: Int), changing, lost }
 
         var screen = ScreenControls()
         /// The PC is too old to change its screen from here.
@@ -526,7 +526,7 @@ extension ScreenControls.Failure {
 extension ControlPanel.Facts.Link {
     var isGood: Bool {
         switch self {
-        case .cable: true
+        case .cable, .changing: true
         case .wifi(let bars): bars > 1
         case .lost: false
         }
@@ -539,6 +539,8 @@ extension ControlPanel.Facts.Link {
         case .wifi(3...): L("\(pc), strong Wi-Fi")
         case .wifi(2): L("\(pc), Wi-Fi")
         case .wifi: L("\(pc), weak Wi-Fi")
+        // Between the PC's two modes there is no session.
+        case .changing: L("Changing…")
         case .lost: L("Reconnecting to \(pc)")
         }
     }

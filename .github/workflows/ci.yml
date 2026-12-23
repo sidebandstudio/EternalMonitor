@@ -181,9 +181,18 @@ jobs:
         run: cargo test -p eternal-host --features browser-viewer --locked --lib --test browser_viewer
 
   ios-build:
-    name: iOS (simulator build)
+    name: iOS (simulator build, ${{ matrix.part }})
     runs-on: macos-15
+    # In one job the tests took 44 minutes and ran into the limit.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: connecting
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
+          - part: controls
+            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -207,8 +216,11 @@ jobs:
       - name: Run iOS unit tests and connection/settings/setup UI tests
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          TESTS: ${{ matrix.tests }}
         run: |
-          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/SettingsTests -only-testing:EternalMonitorUITests/WelcomeTests -only-testing:EternalMonitorUITests/ControlPanelTests
+          only=()
+          for tests in $TESTS; do only+=("-only-testing:$tests"); done
+          scripts/test_ios.sh "${only[@]}"
       - name: Check the ios-test-evidence artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: evidence-scan
@@ -220,7 +232,7 @@ jobs:
         if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: ios-test-evidence
+          name: ios-test-evidence-${{ matrix.part }}
           path: |
             build/ios-tests-*.log
             build/ios-tests-*.xcresult
