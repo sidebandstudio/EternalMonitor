@@ -306,7 +306,7 @@ struct DeckTile: View {
                 DeckPicture(model: model, picture: now.picture ?? button.picture, symbol: button.symbol, color: Theme.textMuted,
                             size: cover - 10, symbolSize: cover * 0.4)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: large ? 8 : 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(press == nil ? now.says ?? button.name : says ?? button.name)
                             .font(.app(15, .medium, relativeTo: .subheadline))
@@ -317,7 +317,8 @@ struct DeckTile: View {
                         }
                     }
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    // Together in the middle, where there is room around them.
+                    .frame(maxWidth: .infinity, maxHeight: large ? nil : .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     controls
                 }
