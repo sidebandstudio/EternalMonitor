@@ -2371,6 +2371,16 @@ pub fn enable_in(
 ) {
     shared.pairing.lock().ipads.beside_the_keys(dir);
     let mut rng = eternal_wire::v3::SystemRandom::default();
+    // The iPads know this PC by its id. Another one would turn them all away
+    // without a word.
+    let is_missing = matches!(dir.join("host-id").try_exists(), Ok(false));
+    let had_one = match keyring.load() {
+        Ok(keys) => keys.is_some(),
+        Err(error) => error.kind() != std::io::ErrorKind::Unsupported,
+    };
+    if is_missing && had_one {
+        return turn_on_without_pairings(shared, "host-id is missing".into());
+    }
     let opened =
         host_id(dir, &mut rng).and_then(|id| Ok((id, eternal_credstore::StdDisk::new(dir)?)));
     match opened {
