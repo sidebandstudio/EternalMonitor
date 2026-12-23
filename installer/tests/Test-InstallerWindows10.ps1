@@ -24,23 +24,17 @@ function Get-Failures([string]$Text) {
         $failures += 'IsWindows11 does not compare the Windows build with the first Windows 11 build'
     }
 
-    # Only a failed driver step and the camera depend on the Windows version: nothing else is
-    # skipped on Windows 10, which has no such cameras.
+    # Only a failed driver step depends on the Windows version: nothing is skipped on Windows 10.
     $fail = Get-Routine $Text 'procedure FailVddStep(const Message: String);'
     $rest = $Text
-    $camera = @(
-        'Source: "{#CameraSource}"; DestDir: "{app}"; DestName: "{#CameraDll}"; Flags: onlyifdoesntexist uninsneveruninstall sign; Check: IsWindows11'
-        'Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\{#CameraDll}"; Check: IsWindows11'
-        'Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Check: IsWindows11')
-    foreach ($line in $camera) {
-        if (@($Text -split "\r?\n" | Where-Object { $_ -ceq $line }).Count -ne 1) {
-            $failures += "The camera is not for Windows 11 only: $line"
-        }
-        $rest = $rest.Replace($line, '')
-    }
     foreach ($routine in @($isWindows11, $fail) | Where-Object { $_ }) { $rest = $rest.Replace($routine, '') }
     if (!$fail -or $rest -match '\bIsWindows11\b|GetWindowsVersion|WindowsRunsVdd') {
-        $failures += 'Setup reads the Windows version outside FailVddStep and the camera'
+        $failures += 'Setup reads the Windows version outside FailVddStep'
+    }
+
+    # The camera for the programs on this PC is off: Setup neither has its DLL nor registers it.
+    if ($Text -match 'camera|InprocServer32') {
+        $failures += 'The camera is in Setup'
     }
 
     # A fresh install installs the driver on every Windows; a registered one is kept.
@@ -117,6 +111,9 @@ function Get-Failures([string]$Text) {
 
 $failures = @(Get-Failures $iss)
 if ($failures) { throw "Windows 10 checks failed:`n  " + ($failures -join "`n  ") }
+# Setup takes every DLL this script puts beside the app.
+$build = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\..\scripts\build-installer.ps1')
+if ($build -match 'camera') { throw 'The camera is in Setup: build-installer.ps1 adds it' }
 
 # Each broken copy must fail.
 function Add-AfterBegin([string]$Text, [string]$Header, [string]$Line) {
@@ -126,9 +123,9 @@ $broken = [ordered]@{
     'Windows 10 build' = $iss.Replace('FirstWindows11Build = 22000;', 'FirstWindows11Build = 19041;')
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
     'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
-    'app on Windows 11 only' = $iss.Replace('DestDir: "{app}"; Flags: ignoreversion sign', 'DestDir: "{app}"; Flags: ignoreversion sign; Check: IsWindows11')
-    'camera file on Windows 10' = $iss.Replace('uninsneveruninstall sign; Check: IsWindows11', 'uninsneveruninstall sign')
-    'camera registered on Windows 10' = $iss.Replace('ValueData: "{app}\{#CameraDll}"; Check: IsWindows11', 'ValueData: "{app}\{#CameraDll}"')
+    'camera file' = $iss.Replace('[Icons]', "Source: `"{#StagingDir}\EternalMonitor-camera.dll`"; DestDir: `"{app}`"`n[Icons]")
+    'camera registered' = $iss.Replace('[Icons]', "[Registry]`nRoot: HKLM64; Subkey: `"SOFTWARE\Classes\CLSID\{{2F1D86A4}\InprocServer32`"`n[Icons]")
+    'camera removed at uninstall' = $iss.Replace('[Icons]', "[UninstallRun]`nFilename: `"{app}\EternalMonitor-host.exe`"; Parameters: `"--remove-camera`"`n[Icons]")
     'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
     'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
     'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')

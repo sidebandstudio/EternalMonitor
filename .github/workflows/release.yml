@@ -207,7 +207,7 @@ jobs:
           if (!$env:ETERNAL_DIAGNOSTICS_ENDPOINT -or !$env:ETERNAL_DIAGNOSTICS_INGEST_KEY) {
               throw "Release diagnostics endpoint and ingest credential must be configured."
           }
-          cargo build --release --locked -p eternal-host -p eternal-updater -p eternal-camera
+          cargo build --release --locked -p eternal-host -p eternal-updater
 
       - name: Sign in to Azure for Artifact Signing
         if: vars.ARTIFACT_SIGNING_ACCOUNT != ''
@@ -229,19 +229,22 @@ jobs:
         if: vars.ARTIFACT_SIGNING_ACCOUNT != ''
         shell: pwsh
         run: |
-          # Setup, and the two exes and the DLL it installs. The uninstaller is signed
+          # Setup and the two exes it installs. The uninstaller is signed
           # inside Setup and has no file of its own here.
           $files = @(
               "build\out\EternalMonitor-Setup.exe",
               "build\installer-staging\EternalMonitor-host.exe",
-              "build\installer-staging\EternalMonitor-updater.exe",
-              "build\installer-staging\camera\EternalMonitor-camera.dll")
+              "build\installer-staging\EternalMonitor-updater.exe")
           foreach ($file in $files) {
               $sig = Get-AuthenticodeSignature $file
               Write-Host "${file}: $($sig.Status), signed by $($sig.SignerCertificate.Subject)"
               if ($sig.Status -ne "Valid" -or !$sig.TimeStamperCertificate) {
                   throw "$file is not validly signed and timestamped."
               }
+          }
+          # The camera is off, so Setup doesn't have its DLL yet.
+          if (Get-ChildItem "build\installer-staging" -Recurse -Filter "*camera*") {
+              throw "The camera is in Setup."
           }
 
       - name: Check the update helper's imports

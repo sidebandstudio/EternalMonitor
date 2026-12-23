@@ -153,8 +153,9 @@ hand. Neither covers real Wi-Fi or a real display driver.
 
 An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
 either side: its pictures and messages are the bodies of a private connection's
-records, and that connection isn't there. On a Mac and on Windows 10 there is no
-such camera, and the app doesn't mention one.
+records, and that connection isn't there. Setup doesn't install its DLL yet
+either. On a Mac and on Windows 10 there is no such camera, and the app doesn't
+mention one.
 
 ```
 iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
@@ -169,7 +170,7 @@ camera/receiver → camera/fit → shared memory → camera DLL → Windows' cam
   The other section tells the host which size a program takes.
 - `host/src/camera/pc_camera.rs` makes the camera for this user with
   `MFCreateVirtualCamera`. It stays in the programs' lists while the app is
-  closed, and shows the still picture then. Setup only registers the DLL.
+  closed, and shows the still picture then.
 - `host/src/camera/wishes.rs` decides whom to ask. A program takes pictures: every
   device that may is told, and asks. The first yes wins. No message starts a
   camera: the PC says what is wanted, and a tap on the device does the rest.
@@ -181,10 +182,6 @@ A piece missing for 5 ms counts as lost, not as out of order. It is asked for ag
 for up to 80 ms, which a call notices less than a gap; a picture that builds on a lost one is never shown. The device sends less
 when pieces get lost, 720 lines instead of 1080 when that isn't enough or it gets
 warm, and never more than 8 pieces at once, so that the second screen goes first.
-
-Setup gives the DLL a name from its contents, because Windows' service holds a
-used one for up to a minute: an update puts the new one beside it and changes
-where the class points.
 
 `cargo run -p eternal-host --example test_camera -- start` shows a moving picture
 without a device, where the DLL is registered.
