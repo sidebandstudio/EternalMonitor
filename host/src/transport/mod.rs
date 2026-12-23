@@ -2892,7 +2892,7 @@ mod tests {
         // 3 bytes each: a cut by bytes alone falls inside one.
         let wide = format!("a{}", "机".repeat(20));
         for (name, says) in [
-            ("DESKTOP-HI9IO5N", "DESKTOP-HI9IO5N"),
+            ("DESKTOP-1A2B3C4", "DESKTOP-1A2B3C4"),
             (long, &long[..42]),
             (&wide, &wide[..40]),
         ] {
