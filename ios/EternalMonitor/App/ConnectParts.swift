@@ -283,18 +283,16 @@ struct PCAndWords<Content: View>: View {
     var empty = false
     var width: CGFloat = 250
     var spacing: CGFloat = 15
-    var canBeBeside = true
     @ViewBuilder let content: Content
     @Environment(\.lowScreen) private var low
 
     var body: some View {
-        let beside = low && canBeBeside
-        let layout = beside ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
+        let layout = low ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
         layout {
-            PCPicture(kind: kind, empty: empty, width: beside ? 150 : low ? 64 : width)
-                .padding(.bottom, empty || beside ? 0 : 4)
+            PCPicture(kind: kind, empty: empty, width: low ? 150 : width)
+                .padding(.bottom, empty || low ? 0 : 4)
             VStack(spacing: spacing) { content }
-                .frame(maxWidth: beside ? .infinity : nil)
+                .frame(maxWidth: low ? .infinity : nil)
         }
     }
 }
@@ -313,7 +311,7 @@ struct ComputerNameText: View {
             .contentTransition(.opacity)
             .animation(Motion.fade, value: name)
             // On an iPhone a long word gets smaller before it breaks.
-            .lineLimit(DeviceNoun.isPhone ? min(2, max(1, name.split(separator: " ").count)) : nil)
+            .lineLimit(DeviceNoun.isPhone ? min(4, max(1, name.split(separator: " ").count)) : nil)
             .minimumScaleFactor(DeviceNoun.isPhone ? 0.4 : 1)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: name) { _, _ in
@@ -339,6 +337,8 @@ struct KindLine: View {
                 Text(words)
             }
             .font(.app(size, relativeTo: .callout))
+            // "Windows" stays in one piece in the narrow rows of an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
@@ -373,8 +373,7 @@ struct PCCard: View {
 
     var body: some View {
         Button(action: connect) {
-            // Several share the width of a low screen.
-            PCAndWords(kind: computer.kind, width: pictureWidth, canBeBeside: prominent) {
+            PCAndWords(kind: computer.kind, width: pictureWidth) {
                 VStack(spacing: 4) {
                     ComputerNameText(name: computer.name)
                     KindLine(pc: computer, text: kind)

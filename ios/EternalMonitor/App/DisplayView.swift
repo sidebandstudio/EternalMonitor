@@ -260,10 +260,12 @@ private struct ReconnectingCard: View {
     private static let ignoresTouches = Duration.seconds(0.5)
     @State private var takesTouches = false
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         VStack(spacing: 12) {
-            PCPicture(kind: pc?.kind, width: 130)
+            // An iPhone on its side has no room for it.
+            if height != .compact { PCPicture(kind: pc?.kind, width: 130) }
             VStack(spacing: 6) {
                 Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
                     .font(.app(21, .semibold, relativeTo: .headline))
@@ -289,6 +291,8 @@ private struct ReconnectingCard: View {
         .frame(maxWidth: textSize.isAccessibilitySize ? 640 : 440)
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
         .padding(.horizontal, 16)
+        // Its button stays on an iPhone's screen.
+        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
         .allowsHitTesting(takesTouches)
         .task {
             #if DEBUG

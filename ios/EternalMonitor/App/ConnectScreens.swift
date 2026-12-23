@@ -164,7 +164,7 @@ struct PCsScreen<Notices: View>: View {
     var cable: (() -> Void)?
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600) }
+        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowScreen) }
     }
 
     private func page(rows: Bool) -> some View {
@@ -186,7 +186,7 @@ struct PCsScreen<Notices: View>: View {
                 }
                 let kinds = pcs.map { $0.kindToTell(from: pcs) }
                 Group {
-                    // One under the other on a narrow window, or side by side.
+                    // One under the other on a narrow window or a low screen, or side by side.
                     if rows {
                         VStack(spacing: 10) {
                             ForEach(Array(zip(pcs, kinds)), id: \.0.id) { pc, kind in
@@ -606,6 +606,27 @@ struct CheckingScreen: View {
     }
 }
 
+/// The PC with what is wrong on the corner of its picture.
+private struct TroublePicture: View {
+    let kind: Computer.Kind?
+    let badge: String
+    @Environment(\.lowScreen) private var low
+
+    var body: some View {
+        PCPicture(kind: kind, width: low ? 76 : 170)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: badge)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.warning)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Color(hex: 0x2A2213)))
+                    .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1.5))
+                    .offset(x: 13, y: -13)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
 /// What happened, one thing to do, and two other ways on: the cable and help.
 struct TroubleScreen: View {
     let trouble: Trouble
@@ -616,12 +637,11 @@ struct TroubleScreen: View {
     let useCable: () -> Void
     let help: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.lowScreen) private var low
 
     var body: some View {
         ConnectPage {
             if let pc = trouble.pc {
-                PCPicture(kind: pc.kind, width: low ? 76 : 170).overlay(alignment: .topTrailing) { badge }
+                TroublePicture(kind: pc.kind, badge: trouble.badge)
             } else {
                 Image(systemName: trouble.symbol)
                     .font(.system(size: 48, weight: .light))
@@ -653,18 +673,6 @@ struct TroubleScreen: View {
         .onChange(of: [trouble.shownTitle, trouble.detail.text]) { _, words in
             AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
-    }
-
-    /// What is wrong, on the corner of the PC's picture.
-    private var badge: some View {
-        Image(systemName: trouble.badge)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Theme.warning)
-            .frame(width: 38, height: 38)
-            .background(Circle().fill(Color(hex: 0x2A2213)))
-            .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1.5))
-            .offset(x: 13, y: -13)
-            .accessibilityHidden(true)
     }
 
     private func otherPC(_ pc: HomePC) -> some View {
