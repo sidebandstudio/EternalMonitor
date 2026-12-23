@@ -16,6 +16,7 @@ struct TouchRelayView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> RelayTouchUIView {
         let view = RelayTouchUIView()
+        view.fingers = connectionManager.fingers
         view.onEvents = { [weak connectionManager] events in
             connectionManager?.sendInputs(events)
         }
@@ -89,7 +90,7 @@ final class RelayTouchUIView: UIView {
     private var pencil = PencilRelayMachine()
     private var pencilTouch: UITouch?
     private var ignoredTouches = Set<UITouch>()
-    private var fingers = FingerRelayMachine()
+    var fingers = FingerRelayMachine()
     /// The touches that came down as a touchscreen's, to their end.
     private var fingerTouches = Set<UITouch>()
     private var fingerTimer: Timer?
@@ -207,9 +208,10 @@ final class RelayTouchUIView: UIView {
         fingerTimer = timer
     }
 
-    /// Fingers still down send nothing more until they lift.
+    /// This view's fingers still down send nothing more until they lift.
     private func cancelFingers() {
-        if fingers.cancelAll(timeUs: ControlChannel.clientNowUs()) { sayFingers(edge: true) }
+        let touches = Set(fingerTouches.map { ObjectIdentifier($0) })
+        if fingers.cancel(touches, timeUs: ControlChannel.clientNowUs()) { sayFingers(edge: true) }
     }
 
     /// On the picture's edge when the finger went past it.

@@ -769,6 +769,8 @@ final class ConnectionManager: ObservableObject {
     /// Relay one input event to the host (hot path — the channel hops to its
     /// own queue; dropped silently when no session is up).
     private var inputSequence = InputEventSequencer()
+    /// The fingers on the picture, whichever view they are on.
+    let fingers = FingerRelayMachine()
     #if DEBUG
     func previewTablet(display: StreamConfig) {
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "Studio PC",
@@ -1944,6 +1946,8 @@ final class ConnectionManager: ObservableObject {
         receiver.datagrams.privateConnection = connection
         let channel = ControlChannel(queue: receiver.controlQueue, send: connection.map { $0.sendFromApp } ?? toLink)
         controlChannelBox.value = channel
+        // Each channel has one session.
+        fingers.startOver()
         pointerOverlay.reset()
         channel.pointer = pointerOverlay
         assembler.rttUs = { [weak channel] in channel?.clockSnapshot.withLock { $0.rttUs } ?? 10_000 }

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -27,7 +28,8 @@ final class FingerRelayTests: XCTestCase {
         var events: [WireInputEvent] = []
         var toggled = 0
 
-        init(touch: Bool = true) {
+        init(touch: Bool = true, relay: FingerRelayMachine = FingerRelayMachine()) {
+            view.fingers = relay
             view.videoSize = CGSize(width: 200, height: 100)
             view.nativePenSupported = true
             view.keyboardSupported = true
@@ -175,8 +177,80 @@ final class FingerRelayTests: XCTestCase {
         XCTAssertEqual(screen.said.count, said, "then it is quiet")
     }
 
+    /// A finger that rests while others tap: its number isn't given again.
+    func testAContactInUseIsNotGivenTwice() {
+        let screen = Screen()
+        screen.view.touchesBegan([TestTouch(10, 50)], with: nil)
+        for tap in 1...600 {
+            let finger = TestTouch(60, 50)
+            screen.view.touchesBegan([finger], with: nil)
+            let contacts = screen.said.last?.fingers.fingers.map(\.contact) ?? []
+            XCTAssertEqual(Set(contacts).count, contacts.count, "tap \(tap)")
+            screen.view.touchesEnded([finger], with: nil)
+        }
+    }
+
+    /// Another view in the same session: the PC takes a number it had for an
+    /// old message, and a contact it had for one that hasn't lifted.
+    func testNumbersAndContactsGoOnInAnotherView() throws {
+        let relay = FingerRelayMachine()
+        let old = Screen(relay: relay), new = Screen(relay: relay)
+        let held = TestTouch(30, 50), next = TestTouch(60, 50)
+        old.view.touchesBegan([held], with: nil)
+        old.view.didMoveToWindow()
+        XCTAssertEqual(old.phases, [[.down], [.cancelled]])
+        new.view.touchesBegan([next], with: nil)
+        XCTAssertEqual(new.said.first?.fingers.number, 3)
+        XCTAssertEqual(new.said.first?.fingers.fingers.map(\.contact), [0, 1])
+        // What the old view still hears of is over.
+        old.view.touchesMoved([held], with: nil)
+        old.view.touchesEnded([held], with: nil)
+        XCTAssertEqual(old.said.count, 2)
+    }
+
+    /// A view that goes away ends its own fingers, and no other view's.
+    func testAViewThatGoesAwayEndsOnlyItsOwnFingers() {
+        let relay = FingerRelayMachine()
+        let old = Screen(relay: relay), new = Screen(relay: relay)
+        old.view.touchesBegan([TestTouch(30, 50)], with: nil)
+        new.view.touchesBegan([TestTouch(60, 50)], with: nil)
+        old.view.didMoveToWindow()
+        XCTAssertEqual(old.phases.last, [.cancelled, .down])
+    }
+
+    /// The next session's PC has heard nothing: numbers start again, and a
+    /// finger still down from before counts after it lifts.
+    func testANewSessionStartsOver() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        func session() async throws -> UInt32 {
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession() }.value
+            XCTAssertTrue(accepted)
+            let deadline = Date().addingTimeInterval(10)
+            while manager.hostInfo == nil, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+            return try XCTUnwrap(manager.hostInfo).sessionId
+        }
+        _ = try await session()
+        let screen = Screen(relay: manager.fingers)
+        let held = TestTouch(30, 50)
+        screen.view.touchesBegan([held], with: nil)
+        XCTAssertEqual(screen.said.last?.fingers.number, 1)
+        manager.cancel()
+        XCTAssertNil(manager.hostInfo)
+        _ = try await session()
+        let said = screen.said.count
+        screen.view.touchesMoved([held], with: nil)
+        screen.view.touchesEnded([held], with: nil)
+        XCTAssertEqual(screen.said.count, said)
+        screen.view.touchesBegan([TestTouch(60, 50)], with: nil)
+        XCTAssertEqual(screen.said.last?.fingers.number, 1)
+        XCTAssertEqual(screen.said.last?.fingers.fingers.map(\.contact), [0])
+    }
+
     func testAMessageNeverNamesMoreThanItCan() {
-        var machine = FingerRelayMachine()
+        let machine = FingerRelayMachine()
         let touches = (0..<60).map { _ in NSObject() }
         let point = TouchRelayMachine.Point(x: 1, y: 1)
         for touch in touches.dropLast() {
@@ -188,5 +262,76 @@ final class FingerRelayTests: XCTestCase {
         XCTAssertEqual(fingers.count, Fingers.maxCount)
         XCTAssertEqual(fingers.last?.contact, 59)
         XCTAssertEqual(machine.message(timeUs: 400_000).fingers.map(\.contact), [59])
+    }
+
+    /// Touch is turned off and on again during one session, on the real screen.
+    func testFingersCountAgainAfterTouchWasOffAndOn() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["controlPC", "drawingMode", DeviceSettings.fingersAreTouchKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        addTeardownBlock { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: "controlPC")
+        defaults.set(false, forKey: "drawingMode")
+        let settings = AppSettings()
+        settings.fingersAreTouch = true
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let caps = HelloAck.hostCapPen | HelloAck.hostCapDeviceSettings
+        let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+        XCTAssertTrue(accepted)
+        func until(_ what: String, _ condition: () -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(15)
+            while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(condition(), what)
+        }
+        try await until("accepted") { manager.hostInfo != nil }
+        host.sendHeartbeat(framesSent: 0, hostCaps: caps, more: HelloAck.moreTouch)
+        try await until("a touchscreen") { manager.sessionHasTouchscreen }
+        let beats = Task.detached {
+            while !Task.isCancelled {
+                host.sendHeartbeat(framesSent: 0, hostCaps: caps, more: HelloAck.moreTouch)
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+        addTeardownBlock { beats.cancel() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: DisplayView()
+            .environmentObject(manager).environmentObject(StreamControlsModel()).environmentObject(settings))
+        window.isHidden = false
+        addTeardownBlock { await MainActor.run { window.isHidden = true } }
+        func relay() -> RelayTouchUIView? {
+            var views: [UIView] = [window]
+            while let view = views.popLast() {
+                if let relay = view as? RelayTouchUIView { return relay }
+                views += view.subviews
+            }
+            return nil
+        }
+        func numbers(_ taps: Int) async throws -> [UInt32] {
+            try await until("the relay takes fingers") { relay()?.fingersAreTouch == true && relay()!.bounds.width > 0 }
+            let view = try XCTUnwrap(relay(), "input \(manager.sessionWantsInput) control \(manager.sessionHasControl) lost \(manager.signalLost)")
+            view.videoSize = view.bounds.size
+            for _ in 0..<taps {
+                let finger = TestTouch(view.bounds.midX, view.bounds.midY)
+                view.touchesBegan([finger], with: nil)
+                view.touchesEnded([finger], with: nil)
+            }
+            return await Task.detached {
+                host.receivedMessages(within: 1).compactMap { if case .fingers(let said) = $0 { said.number } else { nil } }
+            }.value
+        }
+        let first = try await numbers(5)
+        let old = relay()!
+        defaults.set(false, forKey: "controlPC")
+        try await until("touch is off") { relay() == nil }
+        let session = manager.hostInfo?.sessionId
+        defaults.set(true, forKey: "controlPC")
+        let second = try await numbers(5)
+        XCTAssertEqual(session, manager.hostInfo?.sessionId)
+        XCTAssertFalse(relay() === old)
+        XCTAssertGreaterThan(second.min() ?? 0, first.max() ?? 0)
     }
 }
