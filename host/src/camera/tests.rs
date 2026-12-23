@@ -591,6 +591,8 @@ struct Seen {
     light: Option<u8>,
     /// How many were begun.
     pictures: usize,
+    /// How many of them are done.
+    done: usize,
     /// How long this PC needs to show one.
     needs: Duration,
 }
@@ -625,6 +627,7 @@ impl Programs for TestPrograms {
         drop(lock(&self.1));
         let mut seen = lock(&self.0);
         (seen.light, seen.words) = (Some(picture[middle as usize]), None);
+        seen.done += 1;
     }
 
     fn say(&mut self, _: usize, words: &'static str) {
@@ -695,6 +698,12 @@ impl TestDevice {
             assert!(Instant::now() < end, "waited for {what}");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// The window learns of it a moment after the device.
+    fn shows(&mut self, status: Status) {
+        let what = format!("{status:?} in the window");
+        self.until(&what, |device| device.camera.shown().status == status);
     }
 
     fn says(&self, doing: Doing) {
@@ -787,7 +796,7 @@ fn a_program_gets_the_camera_only_after_a_yes() {
     takes(&programs, Some(1));
     device.until("the wish", |device| device.wanted.height == 720);
     assert_eq!(device.wanted.program.as_deref(), Some("Call"));
-    assert_eq!(camera.shown().status, Status::Asking);
+    device.shows(Status::Asking);
     device.until("the words", |_| says(&programs) == Some(ASKING));
 
     // Pictures without a yes are nothing.
@@ -808,7 +817,7 @@ fn a_program_gets_the_camera_only_after_a_yes() {
     device.films = None;
     device.says(Doing::Off);
     device.until("the still picture", |_| is_dark(&programs));
-    assert_eq!(camera.shown().status, Status::Off);
+    device.shows(Status::Off);
     device.until("the words", |_| says(&programs) == Some(OFF));
     device.starts(3);
     device.is_seen(&programs, 120);
@@ -816,7 +825,7 @@ fn a_program_gets_the_camera_only_after_a_yes() {
     // The call ends.
     takes(&programs, None);
     device.until("the end", |device| device.wanted.wish == 0);
-    assert_eq!(camera.shown().status, Status::Idle);
+    device.shows(Status::Idle);
     assert!(is_dark(&programs));
 }
 
@@ -832,7 +841,7 @@ fn stop_and_a_lost_connection_end_the_picture() {
     camera.stop();
     device.until("the stop", |device| device.wanted.wish == 0);
     assert!(is_dark(&programs));
-    assert_eq!(camera.shown().status, Status::Off);
+    device.shows(Status::Off);
 
     camera.ask_again();
     device.until("the new wish", |device| device.wanted.wish > 0);
@@ -841,50 +850,49 @@ fn stop_and_a_lost_connection_end_the_picture() {
 
     camera.left(device.number);
     device.until("the still picture", |_| is_dark(&programs));
-    assert_eq!(camera.shown().status, Status::NoDevice);
+    device.shows(Status::NoDevice);
     device.until("the words", |_| says(&programs) == Some(NOBODY_THERE));
 
     let answered = device.wanted.wish;
     let mut again = TestDevice::connect(&camera, "iPhone");
     again.until("the question again", |device| device.wanted.wish > 0);
     assert_ne!(again.wanted.wish, answered);
-    assert_eq!(camera.shown().status, Status::Asking);
+    again.shows(Status::Asking);
 }
 
 /// While this PC is busy with one picture, `waiting` more come, and `then`
-/// happens. Gives how many of those were shown.
-fn shown_after_a_busy_moment(waiting: u8, then: impl FnOnce(&Camera)) -> usize {
+/// happens. Gives how many of those were shown, and the longest any of them can
+/// have waited.
+fn shown_after_a_busy_moment(waiting: u8, then: impl FnOnce(&Camera)) -> (usize, Duration) {
     let (camera, programs) = started();
     let mut device = TestDevice::connect(&camera, "iPad");
     takes(&programs, Some(1));
     device.until("the wish", |device| device.wanted.wish > 0);
     device.starts(1);
     device.is_seen(&programs, 90);
-    device.until("all pictures", |_| lock(&camera.pieces).is_empty());
 
     let busy = programs.1.clone();
     let busy = lock(&busy);
-    let films = device.films.as_mut().unwrap();
-    let pictures: Vec<_> = (0..=waiting).map(|n| films.next(100 + n)).collect();
-    let (first, others) = pictures.split_first().unwrap();
-    let before = lock(&programs.0).pictures;
-    let sends = |pieces: &[Message]| {
-        for (kind, piece) in pieces {
-            camera.heard(device.number, *kind, piece);
-        }
+    let is_busy = || {
+        let seen = lock(&programs.0);
+        seen.pictures > seen.done
     };
-    sends(first);
-    let end = Instant::now() + PATIENCE;
-    while lock(&programs.0).pictures == before {
-        assert!(Instant::now() < end, "the first one never came");
-        std::thread::sleep(Duration::from_millis(1));
+    let since = Instant::now();
+    while !is_busy() {
+        assert!(since.elapsed() < PATIENCE, "no picture came");
+        device.film(90);
     }
     let before = lock(&programs.0).pictures;
-    others.iter().for_each(|pieces| sends(pieces));
+    let films = device.films.as_mut().unwrap();
+    let pictures: Vec<_> = (0..waiting).map(|n| films.next(100 + n)).collect();
+    for (kind, piece) in pictures.iter().flatten() {
+        camera.heard(device.number, *kind, piece);
+    }
     then(&camera);
     drop(busy);
 
     device.until("the last of them", |_| lock(&camera.pieces).is_empty());
+    let waited = since.elapsed();
     camera.stop();
     device.until("the stop", |device| device.wanted.wish == 0);
     assert!(is_dark(&programs));
@@ -893,24 +901,26 @@ fn shown_after_a_busy_moment(waiting: u8, then: impl FnOnce(&Camera)) -> usize {
     device.until("the next wish", |device| device.wanted.wish > 0);
     device.starts(2);
     device.is_seen(&programs, 90);
-    shown
+    (shown, waited)
 }
 
 #[test]
 fn stop_passes_the_pictures_that_wait() {
-    assert_eq!(shown_after_a_busy_moment(3, Camera::stop), 0);
+    assert_eq!(shown_after_a_busy_moment(3, Camera::stop).0, 0);
 }
 
 /// A slow PC leaves pictures out instead of showing all of them late.
 #[test]
 fn late_pictures_are_left_out() {
-    let shown = shown_after_a_busy_moment(8, |_| std::thread::sleep(OVERDUE));
-    assert!((1..8).contains(&shown), "{shown}");
+    let (shown, waited) = shown_after_a_busy_moment(8, |_| std::thread::sleep(OVERDUE));
+    assert!(shown < 8, "{shown}");
+    // On a PC busier than that it begins anew.
+    assert!(shown > 0 || waited >= TOO_FAR_BEHIND, "{waited:?}");
 }
 
 #[test]
 fn far_behind_it_begins_anew() {
-    let shown = shown_after_a_busy_moment(8, |_| std::thread::sleep(TOO_FAR_BEHIND));
+    let (shown, _) = shown_after_a_busy_moment(8, |_| std::thread::sleep(TOO_FAR_BEHIND));
     assert_eq!(shown, 0);
 }
 
@@ -947,7 +957,7 @@ fn a_camera_that_gives_no_picture_is_turned_off() {
     });
     device.until("the end", |device| device.wanted.wish == 0);
     let name = "iPad".into();
-    assert_eq!(camera.shown().status, Status::NoPicture { device: name });
+    device.shows(Status::NoPicture { device: name });
 
     camera.ask_again();
     device.until("the question again", |device| device.wanted.wish > 0);
@@ -1043,7 +1053,7 @@ fn the_yes_is_for_one_program() {
         device.hear();
     }
     assert_eq!(device.wanted.program.as_deref(), Some("Another"));
-    assert_eq!(camera.shown().status, Status::Asking);
+    device.shows(Status::Asking);
     assert_eq!(camera.shown().program.unwrap().id, "Another");
     device.starts(2);
     device.is_seen(&programs, 150);
@@ -1068,17 +1078,19 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
         });
         let other = device.wanted.other.clone().unwrap();
         assert_eq!(other.program.as_deref(), Some("Another"));
-        assert_eq!(camera.shown().other.unwrap().program.id, "Another");
+        device.until("the question in the window", |_| {
+            let other = camera.shown().other;
+            other.is_some_and(|other| other.program.id == "Another")
+        });
         device.films_unseen(&programs, "the words", |_| {
             says(&programs) == Some(OTHER_ASKS)
         });
         device.other = Some((other.question, may_see));
         device.says(Doing::On);
         if !may_see {
-            device.films_unseen(&programs, "the words", |_| {
-                says(&programs) == Some(OTHER_STAYS)
+            device.films_unseen(&programs, "the words", |device| {
+                says(&programs) == Some(OTHER_STAYS) && device.wanted.other.is_none()
             });
-            assert_eq!(device.wanted.other, None);
             takes(&programs, Some(1));
         }
         // Without another yes to the first one.
@@ -1176,10 +1188,10 @@ fn switched_off_nobody_has_the_camera() {
     camera.switch(false);
     device.until("the end", |device| device.wanted.wish == 0);
     device.until("the still picture", |_| is_dark(&programs));
-    assert_eq!(camera.shown().status, Status::Idle);
+    device.shows(Status::Idle);
     camera.switch(true);
     device.until("the question again", |device| device.wanted.wish > 0);
-    assert_eq!(camera.shown().status, Status::Asking);
+    device.shows(Status::Asking);
 }
 
 /// The switch as it was left. The camera of the last run may still be in the
