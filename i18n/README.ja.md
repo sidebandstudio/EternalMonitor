@@ -37,7 +37,7 @@ EternalMonitor は iPad を Windows PC のモニターにします。無料で�
 
 1. **Windows アプリをインストール。** NVIDIA、AMD、Intel のグラフィックスを搭載した 64 ビットの Windows 10（バージョン 1809 以降）または Windows 11 で [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) を実行します。Windows SmartScreen が表示されたら、**詳細情報**、**実行**の順に選びます。ファイルの SHA-256 は[リリースページ](https://github.com/sidebandstudio/EternalMonitor/releases/latest)に記載されています。 ミラーリングは Windows 10 と 11 で利用できます。セカンドスクリーンには Windows 11 をお勧めします。
 2. **iPad アプリをインストール。** iPadOS 17 以降の iPad で [App Store の EternalMonitor](https://apps.apple.com/app/id6774838098) を開き、**入手** をタップします。
-3. **接続。** 両アプリを同じネットワークで開き、iPad で PC をタップするか、PC に表示された QR コードをスキャンします。Windows 10 22H2 または Windows 11 で USB を使う場合はケーブルを接続し、Apple の無料アプリ [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) を PC で開いたままにします。
+3. **接続。** 両アプリを同じネットワークで開き、iPad で PC をタップするか、PC に表示された QR コードをスキャンします。ケーブルを差し込むだけでもつながります。
 
 [セットアップガイド](../SETUP.md)では正確なボタン名を使って各手順を説明しています。[ダウンロードページ](https://eternalmonitor.dev/ja/download.html)には組み合わせて使う Windows 版と iPad 版が掲載されています。
 

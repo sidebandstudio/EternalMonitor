@@ -670,10 +670,36 @@ is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 
 ### No "Fix it" on a Mac
 
-Its repairs are for Windows: the firewall, Apple Devices, the display driver, the
+Its repairs are for Windows: the firewall, the cable, the display driver, the
 graphics card, and settings of the encoders there. A Mac's window therefore shows
 none of its buttons. What a Mac needs has a notice with its own button: a permission,
 "Try again" for the second screen, or "Reopen EternalMonitor".
+
+### The cable without Apple Devices
+
+Before 0.4 Windows reached an iPad only while Apple's app Apple Devices was open,
+which few people knew. Now the PC reaches the iPad by itself
+(`host/src/transport/cable/`):
+
+- **The order.** Apple's service answers and lists the iPad: it is used, as before.
+  Otherwise our own way. An iPad has 15 seconds from the moment Windows has it
+  ready; the clock stands still while Windows sets it up and while the iPad is
+  locked or waits for Trust. After that one window offers Apple Devices.
+- **Only one side at a time.** Apple's service can't see an iPad we hold, and we
+  can't reach one it holds. Someone who opens Apple Devices gets a line with a
+  button that hands the iPad over. We never end another program.
+- **No driver of our own.** Everything goes through what Windows brings for an iPad
+  by itself. What isn't documented is in `undocumented.rs`, one sentence each, and
+  when one of them fails, the window comes up. Nothing waits for a driver that
+  doesn't answer: opening, reading and writing have threads of their own.
+- **Apple Devices from the Microsoft Store** goes through the interface of winget,
+  after a click on Install beside the Store's terms. Windows reads the description
+  of that interface from `Microsoft.Management.Deployment.winmd` next to the app
+  (from microsoft/winget-cli, MIT; its license ships beside it).
+- **A switch for everybody**: `cable_uses_apple_devices` in `docs/remote-config.md`
+  turns our own way off without an update.
+- Older iPad apps say that Apple Devices is missing when a PC doesn't offer
+  `HOSTCAP_USB`. A PC with its own way always offers it.
 
 ## Deferred
 

@@ -37,7 +37,7 @@ EternalMonitor iPad को आपके Windows PC का मॉनिटर ब
 
 1. **Windows ऐप इंस्टॉल करें।** NVIDIA, AMD या Intel ग्राफ़िक्स वाले 64-bit Windows 10 (संस्करण 1809 या नया) या Windows 11 पर [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) चलाएँ। Windows SmartScreen पूछे तो **अधिक जानकारी**, फिर **फिर भी चलाएँ** चुनें। फ़ाइल का SHA-256 [रिलीज़ पृष्ठ](https://github.com/sidebandstudio/EternalMonitor/releases/latest) पर है। Windows 10 और 11 दोनों पर स्क्रीन मिरर कर सकते हैं। दूसरी स्क्रीन के लिए हम Windows 11 की सलाह देते हैं।
 2. **iPad ऐप इंस्टॉल करें।** iPadOS 17 या उसके बाद वाले iPad पर [App Store में EternalMonitor](https://apps.apple.com/app/id6774838098) खोलें और **प्राप्त करें** पर टैप करें।
-3. **कनेक्ट करें।** दोनों ऐप एक ही नेटवर्क पर खोलें। iPad पर अपना PC टैप करें या PC पर दिखाया QR कोड स्कैन करें। Windows 10 22H2 या Windows 11 पर USB के लिए केबल लगाएँ और Apple का मुफ़्त [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) ऐप PC पर खुला रखें।
+3. **कनेक्ट करें।** दोनों ऐप एक ही नेटवर्क पर खोलें। iPad पर अपना PC टैप करें या PC पर दिखाया QR कोड स्कैन करें। या केबल लगाएँ। बस इतना ही।
 
 [सेटअप गाइड](../SETUP.md) हर चरण में बटन के सटीक नाम बताती है। [डाउनलोड पृष्ठ](https://eternalmonitor.dev/hi/download.html) साथ काम करने वाले Windows और iPad संस्करण बताता है।
 
