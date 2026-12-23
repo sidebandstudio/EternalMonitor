@@ -626,9 +626,9 @@ mod windows_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows::Win32::System::RemoteDesktop::{
-        WTSFreeMemory, WTSQuerySessionInformationW, WTSRegisterSessionNotification,
-        WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE,
-        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+        WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSRegisterSessionNotification,
+        WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW, WTS_CONNECTSTATE_CLASS,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
@@ -667,6 +667,8 @@ mod windows_impl {
         }
     }
 
+    /// Also while another user of this PC is in front, and whenever Windows
+    /// doesn't say.
     pub(super) fn locked() -> bool {
         let mut info = windows::core::PWSTR::null();
         let mut len = 0;
@@ -681,15 +683,21 @@ mod windows_impl {
                 &mut len,
             );
             if asked.is_err() || info.is_null() {
-                return false;
+                return true;
             }
             let ex = info.0.cast::<WTSINFOEXW>();
-            let locked = len as usize >= size_of::<WTSINFOEXW>()
-                && (*ex).Level == 1
-                && (*ex).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+            let level_1 = len as usize >= size_of::<WTSINFOEXW>() && (*ex).Level == 1;
+            let locked = !level_1 || {
+                let session = (*ex).Data.WTSInfoExLevel1;
+                nobody_there(session.SessionState, session.SessionFlags)
+            };
             WTSFreeMemory(info.0.cast());
             locked
         }
+    }
+
+    fn nobody_there(state: WTS_CONNECTSTATE_CLASS, flags: i32) -> bool {
+        state != WTSActive || flags != WTS_SESSIONSTATE_UNLOCK as i32
     }
 
     pub(super) fn window() -> Option<isize> {
@@ -798,7 +806,17 @@ mod windows_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use windows::Win32::System::RemoteDesktop::{WTSDisconnected, WTS_SESSIONSTATE_LOCK};
         use windows::Win32::UI::WindowsAndMessaging::ENDSESSION_CRITICAL;
+
+        #[test]
+        fn somebody_is_there_only_in_front_of_an_unlocked_session() {
+            let unlocked = WTS_SESSIONSTATE_UNLOCK as i32;
+            assert!(!nobody_there(WTSActive, unlocked));
+            assert!(nobody_there(WTSActive, WTS_SESSIONSTATE_LOCK as i32));
+            assert!(nobody_there(WTSActive, -1), "Windows doesn't say");
+            assert!(nobody_there(WTSDisconnected, unlocked), "another user is");
+        }
 
         #[test]
         fn window_messages_map_to_what_windows_means() {
