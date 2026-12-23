@@ -160,6 +160,10 @@ if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
+            # The short tour has just gone.
+            if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
+                        ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
+                plain.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'):
