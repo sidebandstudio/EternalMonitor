@@ -29,6 +29,8 @@ struct CameraWanted: Equatable {
     struct Other: Equatable {
         /// Each question has a number of its own.
         var question: UInt32
+        /// The person said no, and it is still there.
+        var isRefused = false
         var program: String?
     }
 
@@ -39,9 +41,9 @@ struct CameraWanted: Equatable {
     init?(_ body: Data) {
         var reader = CameraReader(body)
         guard let wish = reader.u32(), let height = reader.u16(), let program = reader.name(),
-              let question = reader.u32(), let other = reader.name() else { return nil }
+              let question = reader.u32(), let refused = reader.u8(), let other = reader.name() else { return nil }
         self.init(wish: wish, height: height, program: Computer.clean(program),
-                  other: question == 0 ? nil : Other(question: question, program: Computer.clean(other)))
+                  other: question == 0 ? nil : Other(question: question, isRefused: refused == 1, program: Computer.clean(other)))
     }
 }
 

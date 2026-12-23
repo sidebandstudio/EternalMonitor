@@ -234,7 +234,9 @@ private struct CameraScreen: View {
         VStack(alignment: .leading) {
             VStack(alignment: .leading, spacing: 2) {
                 CameraOnLabel()
-                if let limit { Text(limit.words).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.text) }
+                if let words = model.whatHelps ?? limit?.words {
+                    Text(words).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.text)
+                }
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 9)
@@ -247,6 +249,8 @@ private struct CameraScreen: View {
                     .buttonStyle(StopButtonStyle(fills: true))
                     .accessibilityIdentifier("camera.stop")
             }
+            // Any larger, and a narrow screen breaks a long word.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
@@ -284,9 +288,9 @@ private struct CameraBar: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
             CameraOnLabel()
-            Text(limit?.words ?? side.fullName)
+            Text(model.whatHelps ?? limit?.words ?? side.fullName)
                 .font(.app(14, relativeTo: .footnote))
-                .foregroundStyle(Theme.textMuted)
+                .foregroundStyle(model.whatHelps == nil ? Theme.textMuted : Theme.text)
                 // Long words take a second line instead of oneself's place.
                 .frame(idealWidth: 90, alignment: .leading)
         }
@@ -313,12 +317,22 @@ private struct CameraBar: View {
     }
 }
 
+private extension CameraModel {
+    /// While no program sees a camera that is on.
+    var whatHelps: String? {
+        hiddenBy.map { other in
+            other.program.map { L("Close “\($0)” on your PC to go on.") } ?? L("Close the other program on your PC to go on.")
+        }
+    }
+}
+
 private struct CameraOnLabel: View {
     var body: some View {
         HStack(spacing: 9) {
             Circle().fill(CameraRed.light).frame(width: 9, height: 9)
             Text(L("Camera on")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
     }
 }

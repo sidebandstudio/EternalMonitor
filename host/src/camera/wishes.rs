@@ -149,7 +149,7 @@ impl Wishes {
                 self.other = Some(Other {
                     program: ours,
                     is_refused: true,
-                    question: 0,
+                    question: self.next_number(),
                 });
             }
             _ => return resized,
@@ -325,13 +325,11 @@ impl Wishes {
                 wish: self.wish,
                 height: SIZES[size].height as u16,
                 program: self.program().and_then(|program| program.name.clone()),
-                other: self
-                    .other()
-                    .filter(|other| !other.is_refused)
-                    .map(|other| wire::Other {
-                        question: other.question,
-                        program: other.program.name.clone(),
-                    }),
+                other: self.other().map(|other| wire::Other {
+                    question: other.question,
+                    is_refused: other.is_refused,
+                    program: other.program.name.clone(),
+                }),
             },
             None => Wanted::default(),
         }
@@ -679,7 +677,9 @@ mod tests {
             assert_eq!(wishes.camera(), Some((IPAD, 5)));
             // Nobody is asked again.
             assert!(!takes(&mut wishes, 1, &["Video Call", "Another"]));
-            assert_eq!(wishes.wanted(IPAD).other, None);
+            let other = wishes.wanted(IPAD).other;
+            assert_eq!(other.is_some(), !may_see);
+            assert!(other.is_none_or(|other| other.is_refused));
 
             // Gone, and there again.
             assert!(takes(&mut wishes, 1, &["Video Call"]));
@@ -751,7 +751,9 @@ mod tests {
         assert_ne!(wanted.wish, no.wish);
         wishes.answered(IPAD, state(&wishes, Doing::On));
         assert!(!takes(&mut wishes, 1, &both));
-        assert!(wishes.other().is_some_and(|other| other.is_refused));
+        let other = wishes.wanted(IPAD).other.unwrap();
+        assert_eq!(other.program.as_deref(), Some("Video Call"));
+        assert!(other.is_refused && other.question > 0);
     }
 
     /// Each yes names what it is for.
@@ -767,7 +769,8 @@ mod tests {
             wishes.answered(PHONE, state(&wishes, Doing::On));
             assert!(!wishes.is_let_in(&program("Another")));
             assert_eq!(takes(&mut wishes, 1, &both), may_see);
-            assert_eq!(wishes.wanted(PHONE).other.is_some(), may_see);
+            let other = wishes.wanted(PHONE).other.unwrap();
+            assert_eq!(other.is_refused, !may_see);
         }
     }
 }

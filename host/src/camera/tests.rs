@@ -1089,7 +1089,8 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
         device.says(Doing::On);
         if !may_see {
             device.films_unseen(&programs, "the words", |device| {
-                says(&programs) == Some(OTHER_STAYS) && device.wanted.other.is_none()
+                let other = device.wanted.other.as_ref();
+                says(&programs) == Some(OTHER_STAYS) && other.is_some_and(|other| other.is_refused)
             });
             takes(&programs, Some(1));
         }

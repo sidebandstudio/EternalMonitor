@@ -93,8 +93,8 @@ pub fn write_piece(header: &MediaHeader, payload: &[u8]) -> Vec<u8> {
 }
 
 /// `wish u32, height u16, length u8`, then so many bytes of the program's name,
-/// then `question u32, length u8` and the other program's name. Without
-/// another one, the question is 0.
+/// then `question u32, refused u8, length u8` and the other program's name.
+/// Without another one, the question is 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// Each time a program begins to want the camera has a number of its own,
@@ -116,6 +116,8 @@ pub struct Wanted {
 pub struct Other {
     /// Each question has a number of its own, which is not 0.
     pub question: u32,
+    /// The person said no, and it is still there. The device says what helps.
+    pub is_refused: bool,
     /// What it calls itself, as [`Wanted::program`].
     pub program: Option<String>,
 }
@@ -127,6 +129,7 @@ impl Wanted {
         write_name(&mut body, self.program.as_deref());
         let other = self.other.as_ref();
         body.extend_from_slice(&other.map_or(0, |other| other.question).to_le_bytes());
+        body.push(other.is_some_and(|other| other.is_refused).into());
         write_name(&mut body, other.and_then(|other| other.program.as_deref()));
         body
     }
@@ -136,6 +139,7 @@ impl Wanted {
         let (wish, height, program) = (r.u32()?, r.u16()?, r.name()?);
         let other = Other {
             question: r.u32()?,
+            is_refused: r.u8()? == 1,
             program: r.name()?,
         };
         Ok(Self {
@@ -384,6 +388,7 @@ mod tests {
                     program: Some("Größer".into()),
                     other: Some(Other {
                         question: 259,
+                        is_refused: true,
                         program: Some("Más".into()),
                     }),
                 }

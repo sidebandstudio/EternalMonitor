@@ -103,6 +103,19 @@ final class CameraScreenTests: UITestCase {
         }
     }
 
+    /// The camera is on, but the program that got a no keeps it from all of
+    /// them. What helps is said here.
+    func testAProgramThatStaysAfterNotNowIsNamed() {
+        for preview in ["camera-over-stays-other", "camera-stays-other"] {
+            let app = open(preview)
+            XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
+            let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Recorder'")).firstMatch
+            XCTAssertTrue(words.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["camera.allow"].exists)
+            capture(preview)
+        }
+    }
+
     func testNotNowLeavesTheScreenAsItWas() {
         let app = open("camera-over")
         let notNow = app.buttons["camera.notNow"]

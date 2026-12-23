@@ -49,7 +49,7 @@ final class CameraModel: ObservableObject {
     /// The PC that asks, and what the program there calls itself.
     private(set) var pc = ""
     private(set) var program: String?
-    /// Another program that wants to see the camera, and has no answer yet.
+    /// Another program that wants to see the camera, and has no yes.
     @Published private(set) var other: CameraWanted.Other?
     /// Camera for video calls, in Settings. The PC has no say in it.
     @Published var isSwitchedOn = UserDefaults.standard.flag(forKey: "cameraForCalls") {
@@ -61,7 +61,10 @@ final class CameraModel: ObservableObject {
     }
 
     /// The program to ask about while the camera runs.
-    var asksAbout: CameraWanted.Other? { phase.isFilming ? other : nil }
+    var asksAbout: CameraWanted.Other? { phase.isFilming ? other.flatMap { $0.isRefused ? nil : $0 } : nil }
+    /// The one that got a no and stays: until it is gone, no program sees the
+    /// camera.
+    var hiddenBy: CameraWanted.Other? { phase.isFilming ? other.flatMap { $0.isRefused ? $0 : nil } : nil }
     var isOn: Bool { if case .on = phase { true } else { false } }
     var session: AVCaptureSession? { feed?.source.session }
 
@@ -133,9 +136,9 @@ final class CameraModel: ObservableObject {
             if isSwitchedOn, let answered, answered.wish == wish { phase = .off(answered.why) } else { ask() }
         }
         feed?.want(lines)
-        let new = wanted.other.flatMap { $0.question == answeredOther?.question ? nil : $0 }
-        if new?.question != other?.question {
-            askedAt = .now
+        let new = wanted.other.flatMap { !$0.isRefused && $0.question == answeredOther?.question ? nil : $0 }
+        if new != other {
+            if let new, !new.isRefused { askedAt = .now }
             other = new
         }
         tell()
@@ -299,7 +302,8 @@ extension CameraModel {
     }
 
     /// A program wants the camera. "-on" says yes, "-off" stops it again, and
-    /// "-other" says yes before another program comes.
+    /// "-other" says yes before another program comes, which got a no with
+    /// "-stays-other".
     func preview() {
         connected(to: "STUDIO-PC") { _, _ in }
         isSwitchedOn = true
@@ -312,6 +316,7 @@ extension CameraModel {
             }
             add("Video Call")
             body.append(contentsOf: [other, 0, 0, 0])
+            body.append(UIPreview.mode.contains("stays") ? 1 : 0)
             add("Recorder")
             heard(CameraMessage.wanted, body)
         }

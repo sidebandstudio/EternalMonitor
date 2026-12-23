@@ -83,7 +83,7 @@ const SWITCHED_OFF: &str = "The camera is switched off on your iPad";
 /// Another program takes the pictures too, and the question about it is on
 /// the device, or it got a no.
 const OTHER_ASKS: &str = "Answer the question on your iPad";
-const OTHER_STAYS: &str = "Another program is using the camera too";
+const OTHER_STAYS: &str = "Close the other program to go on";
 
 /// A program, as far as Windows says which one it is.
 #[derive(Debug, Clone, PartialEq, Eq)]

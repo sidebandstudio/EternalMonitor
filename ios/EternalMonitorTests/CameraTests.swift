@@ -42,7 +42,7 @@ final class CameraTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "cameraForCalls")
     }
 
-    private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer", other question: UInt32 = 0) -> Data {
+    private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer", other question: UInt32 = 0, refused: Bool = false) -> Data {
         func bytes(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         let other = question == 0 ? "" : "Another"
         var body = bytes(wish)
@@ -50,6 +50,7 @@ final class CameraTests: XCTestCase {
         body.append(UInt8(program.utf8.count))
         body.append(contentsOf: program.utf8)
         body.append(bytes(question))
+        body.append(refused ? 1 : 0)
         body.append(UInt8(other.utf8.count))
         body.append(contentsOf: other.utf8)
         return body
@@ -96,7 +97,7 @@ final class CameraTests: XCTestCase {
     func testNothingIsSentAfterTheEnd() async {
         let ends: [(String, (CameraModel) -> Void)] = [
             ("Stop", { $0.stop() }),
-            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 12)) }),
+            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 13)) }),
             ("the connection dropped", { $0.disconnected() }),
             ("the app left the screen", { $0.leftTheScreen() }),
         ]
@@ -318,6 +319,14 @@ final class CameraTests: XCTestCase {
             // The PC hasn't heard the answer yet.
             model.heard(CameraMessage.wanted, wanted(1, other: question))
             XCTAssertNil(model.asksAbout, "not asked twice")
+            XCTAssertNil(model.hiddenBy)
+            guard !maySee else { continue }
+            // The camera is on, and no program sees it.
+            model.heard(CameraMessage.wanted, wanted(1, other: question, refused: true))
+            XCTAssertNil(model.asksAbout)
+            XCTAssertEqual(model.hiddenBy?.program, "Another")
+            model.heard(CameraMessage.wanted, wanted(1))
+            XCTAssertNil(model.hiddenBy)
         }
         // It is gone before there was an answer.
         model.heard(CameraMessage.wanted, wanted(1, other: 5))
@@ -563,7 +572,7 @@ final class CameraTests: XCTestCase {
         var body = piece.body(Data([7, 8, 9]))
         body[0] |= CameraPiece.again
         XCTAssertEqual(body, bodies["60"])
-        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720, program: "Größer", other: .init(question: 259, program: "Más")))
+        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720, program: "Größer", other: .init(question: 259, isRefused: true, program: "Más")))
         XCTAssertEqual(CameraState(wish: 258, doing: .on, side: .back, epoch: 3, other: .init(question: 259, maySee: true)).body, bodies["62"])
         XCTAssertEqual(CameraMissing(bodies["63"]!), CameraMissing(epoch: 3, picture: 515, pieces: 9, missing: [0, 4, 8]))
         XCTAssertEqual(CameraReport(bodies["64"]!), CameraReport(epoch: 3, newest: 515, received: 0x11170, missed: 300, needsWholePicture: true))
