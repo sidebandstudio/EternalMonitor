@@ -203,7 +203,9 @@ impl AnalyzerApp {
             .ctx()
             .animate_bool_with_time(id.with("hover"), response.hovered(), 0.12);
         let gone = button.now.look == Look::Gone;
-        ui.scope(|ui| {
+        // On its own, so that nothing after it moves down.
+        {
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
             if response.dragged() || gone {
                 ui.set_opacity(0.45);
             }
@@ -220,7 +222,7 @@ impl AnalyzerApp {
             let galley = clipped(ui, text, FontId::new(SMALL, medium()), rect.width() - 20.0);
             let at = pos2(rect.left() + 11.0, rect.bottom() - 9.0 - galley.size().y);
             ui.painter().galley(at, galley, TEXT);
-        });
+        }
         widgets::focus_ring(ui, &response, rect, 12.0);
         let says = button.now.says.as_ref().filter(|_| gone);
         response

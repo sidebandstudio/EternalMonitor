@@ -230,8 +230,9 @@ fn buttons_are_added_moved_named_and_taken_away() {
         },
         egui::Key::M,
     );
-    window.run_steps(4);
-    assert_eq!(names(&shared, 1), ["Copy", "Ctrl + Shift + M"]);
+    until(&mut window, "the shortcut", |_| {
+        names(&shared, 1) == ["Copy", "Ctrl + Shift + M"]
+    });
     window.snapshot("buttons-more");
 
     // OBS, set up before, has buttons too.
@@ -240,7 +241,9 @@ fn buttons_are_added_moved_named_and_taken_away() {
     window.snapshot("buttons-obs");
     press(&mut window, "Add them on a new page");
     let from_obs = ["Record", "Go live", "Talking", "Game", "Break"];
-    assert_eq!(names(&shared, 2), from_obs);
+    until(&mut window, "what OBS has", |_| {
+        names(&shared, 2) == from_obs
+    });
     shared.deck.sample_asks_for_password();
     press(&mut window, "OBS");
     window.snapshot("buttons-obs-password");

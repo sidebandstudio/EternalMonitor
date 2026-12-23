@@ -296,11 +296,14 @@ struct DeckTile: View {
 
     private var player: some View {
         shape(HStack(spacing: 4) {
-            DeckPicture(model: model, picture: now.picture ?? button.picture, symbol: button.symbol, color: Theme.textMuted,
-                        size: large ? 62 : 38, symbolSize: 26)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                .padding(.leading, 6)
-                .padding(.trailing, 8)
+            // Where there is little room, an empty cover leaves it to the title.
+            if large || now.picture != nil {
+                DeckPicture(model: model, picture: now.picture ?? button.picture, symbol: button.symbol, color: Theme.textMuted,
+                            size: large ? 62 : 38, symbolSize: 26)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+                    .padding(.leading, 6)
+                    .padding(.trailing, 8)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(press == nil ? now.says ?? button.name : says ?? button.name)
                     .font(.app(15, .medium, relativeTo: .subheadline))
@@ -310,6 +313,7 @@ struct DeckTile: View {
                 }
             }
             .lineLimit(1)
+            .padding(.leading, large || now.picture != nil ? 0 : 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             HStack(spacing: 0) {
@@ -340,10 +344,10 @@ struct DeckTile: View {
         Button { editor.edit(.name(button)) } label: { Label(L("Name"), systemImage: "character.cursor.ibeam") }
         Button { editor.edit(.picture(button)) } label: { Label(L("Picture"), systemImage: "photo") }
         if at > 0 {
-            Button { editor.change(.move(button.id, page: page.id, at: at - 1)) } label: { Label(L("Move back"), systemImage: "arrow.left") }
+            Button { editor.change(.move(button.id, page: page.id, at: at - 1)) } label: { Label(L("Move back"), systemImage: "arrow.backward") }
         }
         if at < page.buttons.count - 1 {
-            Button { editor.change(.move(button.id, page: page.id, at: at + 1)) } label: { Label(L("Move on"), systemImage: "arrow.right") }
+            Button { editor.change(.move(button.id, page: page.id, at: at + 1)) } label: { Label(L("Move on"), systemImage: "arrow.forward") }
         }
         if let pages = model.deck.pages, pages.count > 1 {
             Menu(L("Move to page")) {
