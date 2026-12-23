@@ -97,6 +97,25 @@ The host owns the ladder because it owns the encoder; the client just
 reports what it sees. Loss or keyframe-request pressure steps down,
 sustained clean reports step up, and the GUI slider caps the ladder.
 
+A slow Wi-Fi loses little at first: it queues. The reports name the newest
+picture that has begun to arrive, so the host knows from its own clock how
+long pictures wait, with any client. The client sends them on a beat, so the
+host also knows when a report itself was held up. When the wait grows, the
+bitrate goes straight to what arrives, and only keyframes are repaired
+meanwhile, because everything sent again waits in the same queue. A queue
+that stays for three seconds costs one step, and no second one before the
+bitrate has gone up again. If pictures wait as long after the step, it is not
+the host's queue: a longer way, a VPN, or other devices that fill the access
+point. Then the host gives the step back and counts that wait as normal, until
+there was none for 30 seconds. A step up that ends in such a queue is tried
+again after 30 seconds, then 60, then 120.
+
+While Wi-Fi rests for a moment, what arrives says nothing about what it
+carries. So after a hiccup of up to three seconds, once pictures are in time
+for as long as they were late, the bitrate goes back to one step below what
+it was, in one go. After another one within 30 seconds, and after a longer
+wait, it climbs a step at a time, as after any loss.
+
 ## Discovery
 
 ### mDNS/DNS-SD, best effort, manual IP as the guaranteed path

@@ -175,6 +175,7 @@ struct StreamControls: View {
     /// The last session's answer counts until the next one's, so the panel's
     /// tiles stay in place while the PC changes its mode.
     @State private var hasKeyboard = false
+    @State private var saidWeakWiFi = false
     /// How much the tour's bubble needs below the panel.
     @State private var bubbleHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -195,6 +196,10 @@ struct StreamControls: View {
                 let now: ScreenControls.Tour = on ? .on : model.tourEnding != nil ? .done : .brokenOff
                 connection.choose(.tour, now.rawValue)
             }
+    }
+
+    private var showsWeakWiFi: Bool {
+        !model.isOpen && model.tour == nil && connection.wifiIsWeak && connection.screenFailure == nil
     }
 
     private func panelWidth(_ room: CGFloat) -> CGFloat { min(620, room - 28) }
@@ -234,7 +239,7 @@ struct StreamControls: View {
                 }
             } else {
                 ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
-                               hint: !found && !model.handleAway && !tourWaits && model.tour == nil,
+                               hint: !found && !model.handleAway && !tourWaits && model.tour == nil && !connection.wifiIsWeak,
                                sizesText: connection.sessionChangesScreen) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
@@ -262,6 +267,10 @@ struct StreamControls: View {
                 FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
             }
 
+            if showsWeakWiFi {
+                WeakWiFiNotice().transition(reduceMotion ? .identity : .opacity)
+            }
+
             // The open panel has the switch itself.
             if !model.isOpen, let note = connection.note {
                 ChangeNotice(note: note, pc: connection.sessionComputer?.fullInText) { connection.takeBack() }
@@ -274,8 +283,15 @@ struct StreamControls: View {
                 .accessibilityHidden(true)
         }
         .animation(Motion.fade, value: connection.screenFailure)
+        .animation(reduceMotion ? nil : Motion.fade, value: connection.wifiIsWeak)
         .animation(Motion.fade, value: connection.note)
         .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
+        .onChange(of: showsWeakWiFi, initial: true) { _, shows in
+            // It can come and go for as long as the Wi-Fi is weak.
+            guard shows, !saidWeakWiFi else { return }
+            saidWeakWiFi = true
+            AccessibilityNotification.Announcement(L("Weak Wi-Fi")).post()
+        }
         .onChange(of: connection.screenFailure) { _, failure in
             if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
         }
@@ -600,6 +616,23 @@ private struct ModeOnItsWay: View {
         .background(Theme.canvas.opacity(0.94).contentShape(Rectangle()).ignoresSafeArea())
         .onAppear { AccessibilityNotification.Announcement(words).post() }
         .onChange(of: words) { _, words in AccessibilityNotification.Announcement(words).post() }
+    }
+}
+
+/// Why the picture lags. It covers little of it and takes no touches.
+private struct WeakWiFiNotice: View {
+    var body: some View {
+        Label(L("Weak Wi-Fi"), systemImage: "wifi.exclamationmark")
+            .font(.app(15, .medium, relativeTo: .subheadline))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Theme.surfaceRaised.opacity(0.92)))
+            .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .padding(.top, StreamControls.belowHandle)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("display.weakWiFi")
     }
 }
 

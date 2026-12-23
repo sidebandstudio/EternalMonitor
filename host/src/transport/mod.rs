@@ -10,6 +10,7 @@ pub mod camera;
 pub mod congestion;
 pub mod fault;
 pub mod link;
+mod on_the_way;
 pub mod pacer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod packet_info;
@@ -46,6 +47,7 @@ use abr::AbrController;
 use beat::Phase;
 use fault::FaultInjector;
 use link::{LinkId, PeerId};
+use on_the_way::OnTheWay;
 use pacer::{Deadline, FramePacer, PacingClock};
 use retransmit::RetransmitRing;
 use session::{Actions, ConfigSource, Goodbye, HEARTBEAT_INTERVAL};
@@ -647,6 +649,7 @@ pub async fn start_sender(
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
+        on_the_way: OnTheWay::default(),
         fault,
         input,
         abr,
@@ -1011,6 +1014,10 @@ pub async fn start_sender(
 
                 let mut frame_pacer = FramePacer::new(frag_count_usize, Instant::now());
                 let wifi = target_addr.link == LinkId::Udp;
+                if wifi {
+                    state.abr.datagrams_of(max_dgram);
+                    state.on_the_way.sent(stream_epoch, frame_seq, send_start);
+                }
                 let inject_faults = wifi && state.fault.enabled();
                 let mut backed_off = false;
                 let mut waited = Duration::ZERO;
@@ -1522,6 +1529,7 @@ struct LoopState {
     tablet_display: Option<tablet::Reading>,
     tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
+    on_the_way: OnTheWay,
     fault: FaultInjector,
     /// Hands input to Windows on its own thread: Windows' input calls can
     /// wait seconds while it reconfigures displays.
@@ -1591,6 +1599,7 @@ async fn act(
     update_media_route(shared, actions.updated_route);
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
+        state.on_the_way = OnTheWay::default();
         state.fault.clear();
     }
     let started = actions.new_target.is_some();
@@ -1658,7 +1667,12 @@ async fn act(
     }
     if let Some(report) = actions.report.take() {
         let rtt = Duration::from_micros(u64::from(report.rtt_ms_x10) * 100);
-        state.retransmit_ring.round_trip(rtt);
+        let came = Instant::now();
+        let waiting = state
+            .on_the_way
+            .reported(report.stream_epoch, report.highest_seq, rtt, came);
+        let waiting = state.abr.pictures_wait(waiting, came);
+        state.retransmit_ring.on_its_way(rtt, waiting);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(
@@ -1675,6 +1689,7 @@ async fn act(
             frags_lost = report.frags_lost,
             rtt_ms_x10 = report.rtt_ms_x10,
             latency_ms_x10 = report.e2e_latency_ms_x10,
+            waiting_ms = waiting.as_millis() as u64,
             audio_lost = report.audio_packets_lost,
             "Receiver report"
         );
@@ -2696,6 +2711,7 @@ mod tests {
         LoopState {
             tablet_display: None,
             tablet_gate: Default::default(),
+            on_the_way: OnTheWay::default(),
             retransmit_ring: RetransmitRing::default(),
             fault: FaultInjector::new(0.0, 0.0, Duration::ZERO),
             input: crate::input::InputThread::default().begin(Default::default()),
@@ -2752,6 +2768,19 @@ mod tests {
                 .handle_control(PeerId::usb(5), 0, hello, &config, now());
         assert!(accepted.new_target.is_some());
         act(accepted, state, &links, &shared, &config, &supervisor).await;
+    }
+
+    #[tokio::test]
+    async fn the_next_ipad_does_not_wait_for_the_last_ones_pictures() {
+        let mut state = loop_state();
+        let sent = Instant::now();
+        for seq in 0..10 {
+            state.on_the_way.sent(1, seq, sent);
+        }
+        accept_usb_session(&mut state).await;
+        let later = sent + Duration::from_secs(1);
+        let waits = state.on_the_way.reported(1, 0, Duration::ZERO, later);
+        assert_eq!(waits, Duration::ZERO);
     }
 
     /// Review: a session kept through a pipeline restart has no

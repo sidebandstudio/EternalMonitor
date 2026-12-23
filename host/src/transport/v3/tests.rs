@@ -2818,6 +2818,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
         input: crate::input::InputThread::default().begin(Default::default()),
         abr: AbrController::new(15_000_000, true),
         pointer: Default::default(),
+        on_the_way: Default::default(),
     };
     let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
     MediaHeader {

@@ -186,6 +186,8 @@ final class ConnectionManager: ObservableObject {
     /// Frames still arrive, but the picture has been held for over a second
     /// waiting for the keyframe that replaces a lost frame.
     @Published var pictureRestoring = false
+    /// The pictures come late because the Wi-Fi is weak (see ``WeakWiFi``).
+    @Published var wifiIsWeak = false
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
@@ -340,6 +342,7 @@ final class ConnectionManager: ObservableObject {
     private var fpsCounter = FPSCounter()
     // Frame measurements are published with the other HUD stats at 4 Hz.
     private var lagMs: Double = 0
+    private var weakWiFi = WeakWiFi()
     private var lastTarget: (host: String, port: UInt16)?
     private var livenessTimeoutUs: UInt64 = 3_000_000
     /// Since when the PC's graphics card is no longer in the way of the
@@ -2690,6 +2693,17 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Whether the Wi-Fi is weak, which over the cable it never is.
+    func noteDelay(lateMs: Double, answerMs: Double, now: Double) {
+        if transportMode == "USB" {
+            weakWiFi = WeakWiFi()
+        } else {
+            weakWiFi.hears(lateMs: lateMs, answerMs: answerMs, now: now)
+        }
+        let weak = state == .connected && weakWiFi.shows
+        if weak != wifiIsWeak { wifiIsWeak = weak }
+    }
+
     /// Recomputes the HUD stats from the hot-path counters and runs the
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
@@ -2724,6 +2738,8 @@ final class ConnectionManager: ObservableObject {
         }
         next.bars = StreamStats.bars(lossPercent: next.lossPercent, rttMs: next.rttMs)
         stats = next
+        let now = ControlChannel.clientNowUs()
+        noteDelay(lateMs: lagMs, answerMs: clock.answersAfterMs(nowUs: now), now: Double(now) / 1_000_000)
         notePictureIsSlow(lastHeartbeat: channel.lastHeartbeatAtUs.withLock { $0 })
         let restoring = state == .connected
             && (videoDecoder?.keyframeWaitUs ?? 0) >= VideoDecoder.showRestoringAfterUs
@@ -3986,6 +4002,8 @@ final class ConnectionManager: ObservableObject {
         state = .disconnected
         fps = 0
         lagMs = 0
+        weakWiFi = WeakWiFi()
+        wifiIsWeak = false
         stats = StreamStats()
         signalLost = false
         pictureRestoring = false
