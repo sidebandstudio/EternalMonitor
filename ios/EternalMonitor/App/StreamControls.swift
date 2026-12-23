@@ -150,7 +150,7 @@ struct StreamControls: View {
     static let belowHandle: CGFloat = 72
 
     /// A phone is still being asked what it is to be.
-    let asksForRole: Bool
+    var asksForRole = false
 
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var settings: AppSettings
