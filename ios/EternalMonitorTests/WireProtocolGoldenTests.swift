@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 62,
+            Self.vectors.count, 65,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -625,6 +625,9 @@ final class WireProtocolGoldenTests: XCTestCase {
                                                                    mode: 1, side: 4, turn: 2, text: 3, fit: 1))),
             ("bye_host_disconnected", 0x1234_5678, .bye(.hostDisconnected)),
             ("call_quiet", 0, .call(.quiet)), ("call_connect", 0, .call(.connect)), ("call_waiting", 0, .call(.waiting)),
+            ("talk_got", 0x1234_5678, .talk(Talk(got: 0x0102_0304))),
+            ("talk_piece", 0x1234_5678, .talk(Talk(got: 0x0102_0304, piece: .init(number: 0x0B0C_0D0E, last: false, data: Data("ab".utf8))))),
+            ("talk_last_piece", 0x1234_5678, .talk(Talk(got: 0x0102_0304, piece: .init(number: 0x0B0C_0D0F, last: true, data: Data("cd".utf8))))),
         ] as [(String, UInt32, ControlMessage)] {
             let data = try vector(name)
             let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
@@ -634,6 +637,9 @@ final class WireProtocolGoldenTests: XCTestCase {
         }
         XCTAssertEqual(Hello2.featureScreenControls, 1 << 10)
         XCTAssertEqual(HelloAck.hostCapScreenControls, 1 << 11)
+        XCTAssertEqual(Hello2.featureDeck, 1 << 12)
+        XCTAssertEqual(Hello2.featureOnlyDeck, 1 << 13)
+        XCTAssertEqual(HelloAck.hostCapDeck, 1 << 14)
         // None, too many, and a call nobody makes are refused. A kind or a
         // value from a newer version is not.
         var none = try vector("screen_ask")

@@ -1599,6 +1599,7 @@ dependencies = [
 name = "eternal-host"
 version = "0.4.0"
 dependencies = [
+ "base64 0.23.1",
  "block2 0.6.2",
  "cc",
  "core-foundation 0.10.1",
@@ -1627,6 +1628,7 @@ dependencies = [
  "parking_lot",
  "pkg-config",
  "plist",
+ "png",
  "qrcode",
  "quick-xml 0.41.0",
  "regex",

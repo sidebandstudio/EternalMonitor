@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use eternal_wire::v2::audio::AudioHeader;
 use eternal_wire::v2::control::*;
 use eternal_wire::v2::media::{MediaHeader, MEDIA_HEADER_SIZE};
+use eternal_wire::v2::talk::{Talk, TalkPiece};
 use eternal_wire::v2::{classify, Classified, PacketType};
 
 fn vectors_path() -> PathBuf {
@@ -773,6 +774,24 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             }),
         ),
     ));
+    for (name, piece) in [
+        ("talk_got", None),
+        ("talk_piece", Some((0x0B0C_0D0E, false, b"ab"))),
+        ("talk_last_piece", Some((0x0B0C_0D0F, true, b"cd"))),
+    ] {
+        let talk = Talk {
+            got: 0x0102_0304,
+            piece: piece.map(|(number, last, data)| TalkPiece {
+                number,
+                last,
+                data: data.to_vec(),
+            }),
+        };
+        vectors.push((
+            name,
+            encode_control(0x1234_5678, 59, &ControlMessage::Talk(talk)),
+        ));
+    }
     vectors.push((
         "bye_host_disconnected",
         encode_control(
@@ -959,6 +978,7 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::ScreenState as u8, 0x1F);
     assert_eq!(PacketType::Call as u8, 0x21);
     assert_eq!(PacketType::Offer as u8, 0x26);
+    assert_eq!(PacketType::Talk as u8, 0x24);
     assert_eq!(PacketType::Computer as u8, 0x25);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
@@ -997,6 +1017,13 @@ fn identify_request_is_as_long_as_its_answer() {
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES),
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES[..1])
     );
+}
+
+#[test]
+fn deck_numbers_are_stable() {
+    assert_eq!([FEATURE_DECK, FEATURE_ONLY_DECK], [0x1000, 0x2000]);
+    assert_eq!(HOSTCAP_DECK, 0x4000);
+    assert_eq!(eternal_wire::v2::talk::TALK_PIECE_MAX, 1354);
 }
 
 /// The screen controls' bits and numbers: the device sends and shows them.

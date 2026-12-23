@@ -665,8 +665,11 @@ final class PrivateConnectionTests: XCTestCase {
         try hold(key)
         open()
         queue.sync { connection.sendFromApp(hello()) }
+        var renewals = 0
+        connection.onRenewed = { renewals += 1 }
         let first = try take(key, id: 41)
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
+        XCTAssertEqual(renewals, 0)
         try give(.pong(WirePong(t1Us: 1, t2Us: 1, t3Us: 1)), first.sealer)
         let before = try XCTUnwrap(toApp.last.flatMap(App.parseControl)).header
         _ = try heard()
@@ -684,6 +687,46 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(message, .pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)))
         XCTAssertEqual(after.sessionId, 41)
         XCTAssertGreaterThan(after.msgSeq, before.msgSeq)
+        XCTAssertEqual(renewals, 1)
+    }
+
+    /// The PC's new session hears nothing that was left over from the old one,
+    /// and its first words about the buttons count from the start again.
+    func testTheTalkAboutTheButtonsStartsOver() throws {
+        var out: [ControlMessage] = [], heard: [Data] = []
+        let channel = ControlChannel(queue: queue) { App.parseControl($0).map { out.append($0.message) } }
+        defer { channel.stop() }
+        channel.onDeck = { heard.append($0) }
+        channel.startHandshake(listenPort: 50_000, identity: ControlChannel.ClientIdentity(
+            deviceName: "Test iPad", screenPxW: 640, screenPxH: 360, screenPtW: 640, screenPtH: 360, refreshHz: 60))
+        guard case .hello2(let hello)? = queue.sync(execute: { out.first }) else { return XCTFail("no hello") }
+        queue.sync {
+            channel.handleControl(App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
+                status: .ok, acceptedVersion: 2, clientNonce: hello.clientNonce, sessionId: 41, heartbeatIntervalMs: 1000,
+                reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: StreamConfig(), hostName: "PC",
+                hostCaps: HelloAck.hostCapDeck))))
+        }
+        var number: UInt32 = 1
+        /// The PC says its first words, and what the iPad has said since.
+        func pcSays(_ words: String) -> [Talk.Piece] {
+            queue.sync {
+                number += 1
+                channel.handleControl(App.encodeControl(sessionId: 41, msgSeq: number, message: .talk(
+                    Talk(got: 0, piece: Talk.Piece(number: 0, last: true, data: Data(words.utf8))))))
+            }
+            return queue.sync {
+                defer { out = [] }
+                return out.compactMap { if case .talk(let talk) = $0 { talk.piece } else { nil } }
+            }
+        }
+        channel.sendDeck(Data("old".utf8))
+        XCTAssertEqual(pcSays("one").map(\.data), [Data("old".utf8)])
+        queue.sync { channel.startTalkOver() }
+        channel.sendDeck(Data("new".utf8))
+        let said = pcSays("two")
+        XCTAssertEqual(said.map(\.data), [Data("new".utf8)])
+        XCTAssertEqual(said.map(\.number), [0])
+        XCTAssertEqual(queue.sync { heard }, [Data("one".utf8), Data("two".utf8)])
     }
 
     func testAKeyThatCannotBeStoredIsNeverUsed() throws {

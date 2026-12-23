@@ -23,6 +23,7 @@
 pub mod audio;
 pub mod control;
 pub mod media;
+pub mod talk;
 
 /// "EM" interpreted as a little-endian u16 (bytes 0x45, 0x4D on the wire).
 pub const MAGIC: u16 = 0x4D45;
@@ -71,6 +72,11 @@ pub enum PacketType {
     Call = 0x21,
     /// Host → client, in place of a HELLO_ACK: come back over v3.
     Offer = 0x26,
+    /// Both ways: a piece of a message about the device's buttons, and how
+    /// far the other side's messages arrived ([`talk`]). Sent only when both
+    /// sides know the buttons ([`control::FEATURE_DECK`],
+    /// [`control::HOSTCAP_DECK`]).
+    Talk = 0x24,
     /// Host → client: what the computer is and what its owner calls it. Sent
     /// only to clients with [`control::FEATURE_COMPUTER`].
     Computer = 0x25,
@@ -105,6 +111,7 @@ impl PacketType {
             0x20 => Self::InputEvent,
             0x21 => Self::Call,
             0x26 => Self::Offer,
+            0x24 => Self::Talk,
             0x25 => Self::Computer,
             0x1A => Self::Identify,
             0x1B => Self::Identity,

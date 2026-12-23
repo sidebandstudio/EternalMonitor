@@ -1,0 +1,459 @@
+//! The deck: buttons on the phone or tablet that act on this computer.
+//!
+//! The computer owns everything about them. It keeps the pages
+//! ([`book`]), asks the sources what each button is and does ([`source`]),
+//! and tells the device what to draw ([`messages`]). The device sends which
+//! button was pressed, nothing else. The window, the device and whoever else
+//! is allowed to change the pages all use [`Deck::change`] and
+//! [`Deck::view`].
+//!
+//! Threads of its own do the work ([`work`]), from the first time anyone
+//! looks at the buttons. They ask the computer for the volume or what plays
+//! only while someone does. Each device has a talk of its own ([`talks`]).
+
+pub mod book;
+mod keys;
+pub(crate) mod messages;
+mod music;
+pub(crate) mod obs;
+mod open;
+mod sample;
+mod sound;
+pub mod source;
+mod talks;
+#[cfg(test)]
+mod tests;
+#[cfg(windows)]
+mod windows;
+mod work;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use eternal_wire::v2::talk::Talk;
+use parking_lot::Mutex;
+use tracing::debug;
+
+use crate::i18n::{self, Lang};
+use book::{Book, Change, Refused, Shelf};
+use source::{say, say_with, Do, Face, Form, Group, Look, Now, Offer, Part, Picture, Press, Words};
+use talks::Conversation;
+pub(crate) use work::Computer;
+use work::Helper;
+
+pub use keys::checked as shortcut;
+pub use open::web as web_page;
+
+const UNDO_STEPS: usize = 20;
+
+/// Whether the computer takes presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ready {
+    #[default]
+    Yes,
+    /// Locked, or Windows asks for permission on its own screen.
+    Locked,
+}
+
+impl Ready {
+    fn says(self) -> Option<Words> {
+        (self == Self::Locked).then(|| say("Locked. Unlock it to use the buttons."))
+    }
+}
+
+type Meet = Box<dyn Fn() -> Computer + Send + Sync>;
+type Wake = Box<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct State {
+    /// This computer's name.
+    computer: String,
+    shelf: Shelf,
+    /// From the first look on.
+    book: Option<Book>,
+    before: Vec<Book>,
+    faces: HashMap<u32, Face>,
+    helpers: Vec<Helper>,
+    ready: Ready,
+    /// By session: a phone can lie beside a tablet.
+    talks: BTreeMap<u32, Conversation>,
+    /// The window shows the buttons.
+    window: bool,
+    wake: Option<Wake>,
+    /// The pages changed since they were written.
+    to_save: bool,
+    /// The last change couldn't be written.
+    unsaved: bool,
+    /// Wakes the deck's own thread.
+    nudge: Option<mpsc::Sender<()>>,
+}
+
+/// The buttons, as the window shows them.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    /// Nothing has been looked at yet. It takes a moment.
+    pub starting: bool,
+    pub ready: Ready,
+    pub pages: Vec<PageView>,
+    pub groups: Vec<Group>,
+    pub can_undo: bool,
+    /// The last change stays only until the program ends.
+    pub unsaved: bool,
+    /// A device shows the buttons now.
+    pub on_a_device: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageView {
+    pub id: u32,
+    pub buttons: Vec<ButtonView>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ButtonView {
+    pub id: u32,
+    pub form: Form,
+    pub name: Words,
+    /// The name was given to it.
+    pub renamed: bool,
+    pub symbol: String,
+    pub picture: Option<Arc<Picture>>,
+    pub now: Now,
+    /// What a press does, in a sentence.
+    pub does: Words,
+}
+
+pub struct Deck {
+    state: Mutex<State>,
+    pub(crate) obs: Arc<obs::Link>,
+    /// The device should hear something.
+    changed: tokio::sync::Notify,
+    meet: Meet,
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        #[cfg(windows)]
+        return Self::with(windows::computer);
+        #[cfg(target_os = "macos")]
+        return Self::with(|| {
+            Computer::new(|| {
+                if crate::input::mac::cg::screen_locked() {
+                    Ready::Locked
+                } else {
+                    Ready::Yes
+                }
+            })
+        });
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Self::with(|| Computer::new(Ready::default))
+    }
+}
+
+impl Deck {
+    /// `meet` is called on the deck's thread, the first time anyone looks.
+    pub(crate) fn with(meet: impl Fn() -> Computer + Send + Sync + 'static) -> Self {
+        Self {
+            state: Mutex::default(),
+            obs: Arc::default(),
+            changed: tokio::sync::Notify::new(),
+            meet: Box::new(meet),
+        }
+    }
+
+    /// The buttons of a computer that is always the same.
+    #[doc(hidden)]
+    pub fn sample() -> Self {
+        let deck = Self::with(sample::computer);
+        deck.obs.pretend(sample::obs());
+        deck
+    }
+
+    /// OBS of [`Self::sample`] wants its password.
+    #[doc(hidden)]
+    pub fn sample_asks_for_password(&self) {
+        self.obs.pretend(obs::Seen {
+            stage: obs::Stage::Asks { wrong: true },
+            ..Default::default()
+        });
+    }
+
+    /// Keeps the pages in `folder` from now on.
+    pub fn open(&self, folder: &Path) {
+        self.state.lock().shelf = Shelf::at(folder);
+        self.obs.open(folder);
+    }
+
+    /// The window is there; `wake` makes it draw again.
+    pub fn attach(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.state.lock().wake = Some(Box::new(wake));
+    }
+
+    /// The window shows the buttons, or no longer.
+    pub fn shown_in_window(self: &Arc<Self>, shown: bool) {
+        let mut state = self.state.lock();
+        if shown && !state.window {
+            self.start(&mut state);
+            state.look_again();
+        }
+        state.window = shown;
+    }
+
+    /// The pages as they are. The first one asked for starts the deck.
+    pub fn view(self: &Arc<Self>) -> View {
+        let mut state = self.state.lock();
+        self.start(&mut state);
+        let Some(book) = &state.book else {
+            return View {
+                starting: true,
+                ..Default::default()
+            };
+        };
+        let button = |button: &book::Button| {
+            let face = state.faces.get(&button.id);
+            ButtonView {
+                id: button.id,
+                form: Form::of(&button.what),
+                name: name_of(button, face),
+                renamed: button.name.is_some(),
+                symbol: symbol_of(button, face).into(),
+                picture: picture_of(button, face),
+                now: face.map(|face| face.now.clone()).unwrap_or_default(),
+                does: face.map_or_else(unknown, |face| {
+                    does(&button.what, &face.name, i18n::active())
+                }),
+            }
+        };
+        View {
+            starting: false,
+            ready: state.ready,
+            pages: book
+                .pages
+                .iter()
+                .map(|page| PageView {
+                    id: page.id,
+                    buttons: page.buttons.iter().map(button).collect(),
+                })
+                .collect(),
+            groups: state.groups().cloned().collect(),
+            can_undo: !state.before.is_empty(),
+            unsaved: state.unsaved,
+            on_a_device: state.talks.values().any(Conversation::looks),
+        }
+    }
+
+    /// Changes the pages, for whoever asks. It is on the device and saved
+    /// right after; [`View::unsaved`] says when it couldn't be.
+    pub fn change(&self, change: Change) -> Result<(), Refused> {
+        self.state.lock().change(change)
+    }
+
+    /// Presses a button from here, as it is now.
+    pub fn press(&self, button: u32, part: Part) {
+        let state = self.state.lock();
+        let found = state.book.as_ref().and_then(|book| book.button(button));
+        let face = state.faces.get(&button);
+        let press = Press {
+            saw: face.and_then(|face| face.now.tap).map(String::from),
+            ..Press::on(part)
+        };
+        if let Some(found) = found {
+            // The window shows nothing about it, so the log is enough.
+            let _ = state.press(found.what.clone(), press, None);
+        }
+    }
+
+    /// Opens OBS, if it is among the programs here.
+    pub(crate) fn open_obs(&self) {
+        let state = self.state.lock();
+        if let Some(what) = state.program_of_obs() {
+            let _ = state.press(what, Press::on(Part::Middle), None);
+        }
+    }
+
+    /// OBS is among the programs here.
+    pub(crate) fn has_obs(&self) -> bool {
+        self.state.lock().program_of_obs().is_some()
+    }
+
+    // ── The device ─────────────────────────────────────────────────────────
+
+    /// Takes in what the device of `session` sent. `lateness` says how much
+    /// longer than usual something sent at that time of the device's clock
+    /// took.
+    pub(crate) fn hear(
+        self: &Arc<Self>,
+        session: u32,
+        talk: Talk,
+        now: Instant,
+        mut lateness: impl FnMut(u64) -> Option<Duration>,
+    ) {
+        let mut state = self.state.lock();
+        let state = &mut *state;
+        self.start(state);
+        let messages = state.talks.entry(session).or_default().end.hear(talk, now);
+        for message in messages {
+            match serde_json::from_slice(&message) {
+                Ok(heard) => state.take_in(session, heard, now, &mut lateness),
+                Err(error) => debug!(%error, "The device said something unknown about its buttons"),
+            }
+        }
+        // Even an answer without words has to go out.
+        self.changed.notify_one();
+    }
+
+    /// Something is to be sent to the device.
+    pub(crate) async fn changed(&self) {
+        self.changed.notified().await;
+    }
+
+    /// When [`Self::next`] has a datagram for one of `sessions`, the only
+    /// ones there are. The talks of all others end here: nothing of one goes
+    /// on in the next, and nothing is ever due that can't be sent.
+    pub(crate) fn due(&self, sessions: impl IntoIterator<Item = u32>) -> Option<Instant> {
+        let sessions: Vec<_> = sessions.into_iter().collect();
+        let mut state = self.state.lock();
+        state.talks.retain(|session, _| sessions.contains(session));
+        state.talks.values().filter_map(|t| t.end.due()).min()
+    }
+
+    pub(crate) fn next(&self, session: u32, now: Instant) -> Option<Talk> {
+        self.state.lock().talks.get_mut(&session)?.end.next(now)
+    }
+
+    // ── The work ───────────────────────────────────────────────────────────
+
+    /// Starts the deck's thread, the first time.
+    fn start(self: &Arc<Self>, state: &mut State) {
+        state.nudge.get_or_insert_with(|| {
+            let (nudge, nudges) = mpsc::channel();
+            let deck = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name("deck".into())
+                .spawn(move || work::run(&deck, &nudges))
+                .expect("a thread for the deck");
+            nudge
+        });
+    }
+}
+
+impl State {
+    fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.helpers.iter().flat_map(|helper| helper.groups.iter())
+    }
+
+    fn offers(&self) -> impl Iterator<Item = &Offer> {
+        self.groups().flat_map(|group| &group.offers)
+    }
+
+    fn change(&mut self, change: Change) -> Result<(), Refused> {
+        let book = self.book.as_mut().ok_or(Refused::Gone)?;
+        if change == Change::Undo {
+            book.go_back(self.before.pop().ok_or(Refused::NothingToUndo)?);
+        } else {
+            let before = book.clone();
+            book.change(change.clone())?;
+            self.before.push(before);
+            if self.before.len() > UNDO_STEPS {
+                self.before.remove(0);
+            }
+        }
+        // The face of an offer is known already, so a new button isn't blank
+        // until the next look.
+        let new = book.buttons().map(|button| button.id).max();
+        if let (Change::Add { what, .. }, Some(new)) = (&change, new) {
+            let offer = self.offers().find(|offer| offer.what == *what);
+            if let Some(face) = offer.map(|offer| offer.face.clone()) {
+                self.faces.insert(new, face);
+            }
+        }
+        self.to_save = true;
+        self.look_again();
+        Ok(())
+    }
+
+    fn program_of_obs(&self) -> Option<Do> {
+        let mut programs = self.offers().map(|offer| &offer.what);
+        let name = |what: &&Do| {
+            what.text("name")
+                .is_some_and(|n| n.starts_with("OBS Studio"))
+        };
+        programs.find(name).cloned()
+    }
+}
+
+/// A picture of `pixels`, RGBA from the top row on.
+fn png(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(pixels).ok()?;
+    writer.finish().ok()?;
+    Some(bytes)
+}
+
+/// What a press does, in a sentence. `name` is the action's own.
+pub fn does(what: &Do, name: &Words, lang: Lang) -> Words {
+    match (what.by.as_str(), what.what.as_str()) {
+        ("sound", "volume") => say("Louder, quieter, off and on"),
+        ("sound", "microphone") => say("Turns your microphone off and on"),
+        ("sound", "mute") => say("Turns the sound off and on"),
+        ("music", "player") => say("Play, pause and change the title"),
+        ("open", _) => say_with("Opens {name}", &[("name", &name.spoken(lang))]),
+        ("keys", _) => keys::does(what, lang),
+        ("obs", _) => obs::does(what),
+        _ => name.clone(),
+    }
+}
+
+fn name_of(button: &book::Button, face: Option<&Face>) -> Words {
+    match (&button.name, face) {
+        (Some(name), _) => Words::Name(name.clone()),
+        (None, Some(face)) => face.name.clone(),
+        (None, None) => Words::Name(String::new()),
+    }
+}
+
+fn symbol_of<'a>(button: &'a book::Button, face: Option<&Face>) -> &'a str {
+    let own = face.map_or("program", |face| face.symbol);
+    button.picture.as_deref().unwrap_or(own)
+}
+
+fn picture_of(button: &book::Button, face: Option<&Face>) -> Option<Arc<Picture>> {
+    face.filter(|_| button.picture.is_none())
+        .and_then(|face| face.picture.clone())
+}
+
+impl Refused {
+    pub fn says(self) -> Words {
+        match self {
+            Self::Gone => say("It isn't there any more."),
+            Self::PageFull => say("This page is full."),
+            Self::TooManyPages => say("There are no more pages."),
+            Self::LastPage => say("The last page stays."),
+            Self::NothingToUndo => say("Nothing to undo."),
+            Self::UnknownPicture => say("This picture isn't available."),
+        }
+    }
+}
+
+/// The sentence for a change that couldn't be written.
+pub fn not_saved() -> Words {
+    say("This change couldn't be saved. It is gone when EternalMonitor starts again.")
+}
+
+fn unknown() -> Words {
+    say("This version can't do that.")
+}
+
+/// A button of a later version, or of a source this computer lacks.
+fn unknown_face() -> Face {
+    Face {
+        now: Now::new(Look::Gone, unknown()),
+        ..Face::new("program", say("Unknown button"))
+    }
+}

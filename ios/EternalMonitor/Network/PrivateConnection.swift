@@ -80,6 +80,9 @@ final class PrivateConnection {
     var onPaired: ((String) -> Void)?
     /// The PC showed that it knows v3.
     var onKnowsV3: (() -> Void)?
+    /// A new session goes on under the app's. For the PC, what the two said
+    /// about the buttons begins again.
+    var onRenewed: (() -> Void)?
     var onDiagnostic: ((String) -> Void)?
 
     private let queue: DispatchQueue
@@ -560,6 +563,7 @@ final class PrivateConnection {
         firstSeq = lastSeq &+ 1
         guard sessionId == 0 else {
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
+            onRenewed?()
             return
         }
         sessionId = id

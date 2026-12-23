@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::{Hello2, HelloStatus};
+use eternal_wire::v2::control::{Hello2, HelloStatus, FEATURE_ONLY_DECK};
 use eternal_wire::v3::code::Refusal;
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
@@ -144,6 +144,9 @@ pub struct Grant {
     /// gets the token in the ACK. An iPad that presented the token already
     /// has it.
     pub new_pairing: bool,
+    /// It presented the token, the code or the QR code, or is on the cable.
+    /// With pairing off, any iPad gets in, and this tells who would have.
+    pub paired: bool,
 }
 
 impl Pairing {
@@ -174,6 +177,7 @@ impl Pairing {
         self.token = token;
     }
 
+    /// What a paired device holds, whether or not pairing is on.
     pub fn token(&self) -> [u8; 16] {
         self.token
     }
@@ -428,12 +432,18 @@ impl Pairing {
             return Err(HelloStatus::Unauthorized);
         }
         if !self.required {
-            return Ok(Grant {
-                token: [0; 16],
-                used_code: false,
-                used_qr: false,
-                new_pairing: false,
-            });
+            let paired = peer.link.is_usb() || bool::from(hello.auth_token.ct_eq(&self.token));
+            // One that shows nothing but its buttons has none until it is
+            // paired, so it still is asked to.
+            if paired || hello.feature_caps & FEATURE_ONLY_DECK == 0 {
+                return Ok(Grant {
+                    token: [0; 16],
+                    used_code: false,
+                    used_qr: false,
+                    new_pairing: false,
+                    paired,
+                });
+            }
         }
         if self.is_paired(hello) {
             return Ok(Grant {
@@ -441,6 +451,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: false,
                 new_pairing: false,
+                paired: true,
             });
         }
         // An iPad with the QR code goes on while typed codes are paused.
@@ -452,6 +463,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: shown,
                 new_pairing: true,
+                paired: true,
             });
         }
         let usb = peer.link.is_usb();
@@ -478,6 +490,7 @@ impl Pairing {
                 used_code: true,
                 used_qr: false,
                 new_pairing: true,
+                paired: true,
             });
         }
         if usb {
@@ -486,6 +499,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: false,
                 new_pairing: true,
+                paired: true,
             });
         }
         if self.fail(source, browser, request, now) {

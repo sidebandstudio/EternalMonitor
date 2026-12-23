@@ -48,7 +48,8 @@ for file in $machos; do
 done
 ok "${#machos} Mach-O files: links checked"
 [[ -s $app/Contents/Resources/Licences.txt ]] && ok "licences" || fail "no Contents/Resources/Licences.txt"
-if named=$(find "$app" -type f -exec strings -a {} + | grep -E "/Users/[A-Za-z0-9]|/private/tmp/|/opt/homebrew/|(^|[^[:alnum:]])$(id -un)($|[^[:alnum:]])" | sort -u | head -5); then
+# /opt/homebrew/bin alone is where the host looks for Claude Code on every Mac.
+if named=$(find "$app" -type f -exec strings -a {} + | grep -E "/Users/[A-Za-z0-9]|/private/tmp/|/opt/homebrew/(Cellar|opt|lib|include|share|etc|var)|(^|[^[:alnum:]])$(id -un)($|[^[:alnum:]])" | sort -u | head -5); then
   fail "names a folder or user of a Mac: $named"
 else
   ok "no folder or user of a Mac named"

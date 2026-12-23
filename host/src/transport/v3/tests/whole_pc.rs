@@ -106,6 +106,18 @@ impl Pc {
         token: Id16,
         code: u32,
     ) -> Vec<ControlMessage> {
+        self.hello_with(from, proto_max, device_id, token, code, 0)
+    }
+
+    fn hello_with(
+        &self,
+        from: PeerId,
+        proto_max: u8,
+        device_id: u64,
+        token: Id16,
+        code: u32,
+        features: u16,
+    ) -> Vec<ControlMessage> {
         let ControlMessage::Hello2(base) = parsed(&hello(proto_max, token)) else {
             unreachable!()
         };
@@ -115,7 +127,7 @@ impl Pc {
             device_id,
             pairing_code: code,
             client_nonce: u32::from_ne_bytes(nonce) | 1,
-            feature_caps: FEATURE_STANDBY_STATUS,
+            feature_caps: FEATURE_STANDBY_STATUS | features,
             ..base
         };
         self.say(from, &encode_control(0, 1, &ControlMessage::Hello2(hello)))
@@ -158,13 +170,24 @@ impl Pc {
     }
 
     fn connect(&self, last: u8, port: u16, device_id: u64, key: &ClientKey) -> Option<Pad> {
+        self.connect_with(last, port, device_id, key, FEATURE_WANTS_INPUT)
+    }
+
+    fn connect_with(
+        &self,
+        last: u8,
+        port: u16,
+        device_id: u64,
+        key: &ClientKey,
+        feature_caps: u16,
+    ) -> Option<Pad> {
         let mut pad = Pad::with_hello(port, |hello| hello.device_id = device_id);
         let own = host_id(&self.dir, &mut SeededRandom::new(1)).unwrap();
         pad.client = Client::new(
             ClientConfig::new(own),
             HelloPayload {
                 listen_port: port,
-                feature_caps: FEATURE_WANTS_INPUT,
+                feature_caps,
                 device_id,
                 device_name: "New iPad".into(),
                 ..Default::default()
@@ -611,6 +634,37 @@ fn a_code_counts_only_while_the_window_shows_it() {
         Err(Refusal::Wrong),
         "not shown yet"
     );
+}
+
+/// It is paired as any other, also where a picture would need no pairing, and
+/// changing the token of the older ones doesn't end it.
+#[test]
+fn a_device_with_nothing_but_buttons_pairs_with_the_sealed_code() {
+    use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_ONLY_DECK};
+    for required in [true, false] {
+        let pc = Pc::new(&format!("buttons-{required}"));
+        pc.pairing.lock().has_window();
+        pc.pairing.lock().required = required;
+        let buttons = FEATURE_DECK | FEATURE_ONLY_DECK;
+        let answer = pc.hello_with(wifi(5), 3, 77, NONE, 0, buttons);
+        assert_eq!(status(&answer), Some(HelloStatus::Unauthorized));
+        assert!(offer(&answer).is_none());
+        let asking = pc.shared.session.lock().asking_for_code(pc.now).is_some();
+        assert!(asking, "the PC shows its code");
+
+        pc.pairing.lock().code_is_shown(pc.now);
+        let code = pc.pairing.lock().code();
+        let key = pc.type_code(wifi(5), code, 2).unwrap();
+        let pad = pc.connect_with(5, 50_000, 77, &key, buttons).unwrap();
+        let deck = || pc.shared.session.lock().deck_session();
+        assert_eq!(deck(), pad.live());
+        assert!(pc.shared.session.lock().only_deck());
+        pc.pairing.lock().regenerate_token().unwrap();
+        pc.tick();
+        assert_eq!(deck(), pad.live());
+        pc.remove(None);
+        assert_eq!(deck(), None);
+    }
 }
 
 /// An iPad that asks to pair brings up the code on the PC.

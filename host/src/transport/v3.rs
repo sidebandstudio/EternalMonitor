@@ -63,8 +63,8 @@ use std::time::{Duration, Instant};
 use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
 use eternal_wire::v2::control::{
     parse_control, ByeReason, ControlHeader, ControlMessage, FailedReason, Hello2, HelloStatus,
-    Offer, Pong, CONTROL_HEADER_SIZE, FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT,
-    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
+    Offer, Pong, CONTROL_HEADER_SIZE, FEATURE_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT,
+    HOSTCAP_DECK, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
 };
 use eternal_wire::v2::{CommonPrefix, PacketType};
 use eternal_wire::v3::code::{Answer, Ask, CodeHost, Refusal};
@@ -364,6 +364,9 @@ impl HostCredentials for Credentials {
         let mut accept = self.accept.clone();
         accept.slot_status = HostCredentials::slot_status(self, dev_id);
         accept.rights = self.snapshot.rights(dev_id);
+        if accept.rights & RIGHT_CONTROLS == 0 {
+            accept.host_caps &= !HOSTCAP_DECK;
+        }
         accept
     }
 
@@ -595,6 +598,7 @@ impl V3Host {
             stream_config,
             // Every v3 iPad knows these.
             host_caps: config.host_caps()
+                | HOSTCAP_DECK
                 | if config.tablet_mode() {
                     HOSTCAP_TABLET
                 } else {
@@ -1228,7 +1232,7 @@ impl V3Host {
     /// `hello` with only what its device may do on this host.
     fn permitted(&self, dev_id: &Id16, mut hello: HelloPayload) -> HelloPayload {
         if self.creds.snapshot.rights(dev_id) & RIGHT_CONTROLS == 0 {
-            hello.feature_caps &= !(FEATURE_WANTS_INPUT | FEATURE_SCREEN_CONTROLS);
+            hello.feature_caps &= !(FEATURE_WANTS_INPUT | FEATURE_SCREEN_CONTROLS | FEATURE_DECK);
         }
         hello
     }

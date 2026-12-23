@@ -11,8 +11,8 @@ use eternal_credstore::keyring::MemKeyring;
 use eternal_credstore::testing::{check_invariants, Live, Store, World};
 use eternal_credstore::{Disk, NewRecord, Recovery};
 use eternal_wire::v2::control::{
-    encode_control, FailedReason, HelloAck, InputEvent, ScreenState, StreamConfig, FEATURE_TABLET,
-    HOSTCAP_V3,
+    encode_control, FailedReason, HelloAck, InputEvent, ScreenState, StreamConfig,
+    FEATURE_ONLY_DECK, FEATURE_TABLET, HOSTCAP_V3,
 };
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
 use eternal_wire::v3::code::{CodeClient, CodeEvent};
@@ -3166,4 +3166,89 @@ fn a_device_that_showed_the_screen_can_stand_beside_it() {
     connect(&mut rig, &mut pad, 0x21);
     assert_eq!(rig.session.v3_session_id(), pad.live());
     assert!(pad.live().is_some() && rig.host.companion.is_none());
+}
+
+/// What the two sides say about the buttons travels as everything else does,
+/// also a piece of the full size.
+#[test]
+fn the_buttons_talk_inside_the_sealed_session() {
+    use eternal_wire::v2::talk::{Talk, TalkEnd, TalkPiece, TALK_PIECE_MAX};
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_DECK | FEATURE_WANTS_INPUT);
+    connect(&mut rig, &mut pad, 0x21);
+    let session_id = pad.live().expect("live");
+    assert!(has_buttons(&pad));
+    assert_eq!(rig.session.deck_session(), Some(session_id));
+
+    let mut ipad = TalkEnd::default();
+    ipad.say(b"which buttons", rig.at());
+    let said = ControlMessage::Talk(ipad.next(rig.at()).unwrap());
+    let body = &encode_control(0, 0, &said)[CONTROL_HEADER_SIZE..];
+    let record = pad.client.seal(rig.now, PacketType::Talk as u8, body);
+    rig.actions.clear();
+    rig.receive(pad.addr, &record.unwrap());
+    let heard = rig.actions.iter().find_map(|a| a.talk.clone());
+    let (from, talk) = heard.expect("heard");
+    assert_eq!((from, ControlMessage::Talk(talk)), (session_id, said));
+
+    let answer = ControlMessage::Talk(Talk {
+        got: 1,
+        piece: Some(TalkPiece {
+            number: 0,
+            last: true,
+            data: vec![7; TALK_PIECE_MAX],
+        }),
+    });
+    let (to, clear) = rig.session.encode_for_client(&answer).unwrap();
+    let at = rig.at();
+    let sealed = rig.host.seal_datagram(at, &clear).expect("sealed");
+    assert!(sealed.len() <= eternal_wire::v2::MAX_DGRAM_SIZE);
+    assert!(!sealed.windows(16).any(|part| part == [7; 16]));
+    to_pad(&mut rig, &mut pad, vec![(to, sealed)]);
+    let body = &encode_control(0, 0, &answer)[CONTROL_HEADER_SIZE..];
+    assert!(pad.saw(
+        |o| matches!(o, ClientOutput::Deliver { inner_type, body: heard, .. }
+        if *inner_type == PacketType::Talk as u8 && heard == body)
+    ));
+}
+
+/// Whether the host said that it has buttons for this device.
+fn has_buttons(pad: &Pad) -> bool {
+    pad.saw(
+        |o| matches!(o, ClientOutput::Live { accept, .. } if accept.host_caps & HOSTCAP_DECK != 0),
+    )
+}
+
+#[test]
+fn a_device_that_may_only_show_the_screen_has_no_buttons() {
+    let mut rig = Rig::new(&world(&[(0xB1, 3, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_DECK);
+    connect(&mut rig, &mut pad, 0xB1);
+    assert!(pad.live().is_some());
+    assert!(!has_buttons(&pad));
+    assert_eq!(rig.session.deck_session(), None);
+}
+
+/// It gets no picture, no mouse and no keyboard, whatever it asks for, and
+/// the PC may be a graphics tablet for another device.
+#[test]
+fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
+    for tablet in [false, true] {
+        TABLET.set(tablet);
+        let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+        let features = FEATURE_DECK | FEATURE_ONLY_DECK | FEATURE_WANTS_INPUT;
+        let mut pad = Pad::with_features(50_000, features);
+        connect(&mut rig, &mut pad, 0x21);
+        assert!(has_buttons(&pad), "{:?}", pad.declined());
+        assert!(rig.session.only_deck());
+        assert_eq!(rig.session.deck_session(), pad.live());
+        assert!(!rig.any_action(|a| a.force_idr));
+        assert!(send_input(&mut rig, &mut pad, 7).is_none());
+        for _ in 0..16 {
+            advance(&mut rig, &mut pad, Duration::from_millis(500));
+            ping(&mut rig, &mut pad);
+        }
+        assert!(rig.session.only_deck(), "it stays");
+    }
+    TABLET.set(false);
 }
