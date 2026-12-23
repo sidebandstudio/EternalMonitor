@@ -4431,11 +4431,32 @@ fn preferred_fps_caps_the_host() {
     }
 }
 
-/// Smoother with a source that has only 60 pictures a second: the encoder
-/// plans for 60, as with Automatic, and the iPad hears so.
+/// Smoother with a source that has only 60 pictures a second: the iPad hears
+/// 60, as with Automatic. libx264 follows them, so its session stays at 120.
 #[test]
 fn smoother_plans_for_the_pictures_that_come() {
-    use eternal_host::picture::{Instead, Picture};
+    only_60_of_120_pictures_come(false, 120, None);
+}
+
+/// libx265 doesn't follow them: it opens again for 60.
+#[test]
+fn smoother_rests_with_an_encoder_that_does_not_follow() {
+    use eternal_host::picture::Instead;
+    ffmpeg_next::init().unwrap();
+    if ffmpeg_next::encoder::find_by_name("libx265").is_none() {
+        eprintln!("libx265 not present in this FFmpeg build, skipping");
+        return;
+    }
+    only_60_of_120_pictures_come(true, 60, Some(Instead::FewPictures));
+}
+
+fn only_60_of_120_pictures_come(
+    hevc: bool,
+    plans: u32,
+    instead: Option<eternal_host::picture::Instead>,
+) {
+    use eternal_host::picture::Picture;
+    use eternal_wire::v2::control::CAP_DECODE_HEVC;
     use std::sync::atomic::Ordering;
     let _env = test_env();
     init_test_tracing();
@@ -4446,6 +4467,7 @@ fn smoother_plans_for_the_pictures_that_come() {
     let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
     shared.pairing.lock().required = false;
     *shared.encoder_override.lock() = Some("libx264".into());
+    shared.hevc_enabled.store(hevc, Ordering::SeqCst);
     shared.target_fps.store(120, Ordering::SeqCst);
     shared.picture.lock().choose(Some(Picture::Smoother));
     let (tx, rx) = mpsc::channel();
@@ -4455,14 +4477,15 @@ fn smoother_plans_for_the_pictures_that_come() {
         eternal_host::supervisor::run(port, host_shared, GpuInfo::software_fallback(), host_tx, rx);
     });
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut receiver = FakeReceiver::connect_preferred(port, CAP_DECODE_H264, 0, 120);
+        let caps = CAP_DECODE_H264 | if hevc { CAP_DECODE_HEVC } else { 0 };
+        let mut receiver = FakeReceiver::connect_preferred(port, caps, 0, 120);
         assert_eq!(receiver.advertised_fps, 120);
         let mut buffer = [0; 2048];
         let mut told = 120;
         let mut frames = 0;
         let deadline = Instant::now() + DEADLINE;
         while told != 60 {
-            assert!(Instant::now() < deadline, "still planned for {told}");
+            assert!(Instant::now() < deadline, "still told {told}");
             receiver.maybe_report(frames, frames);
             let Ok((len, _)) = receiver.socket.recv_from(&mut buffer) else {
                 continue;
@@ -4473,9 +4496,8 @@ fn smoother_plans_for_the_pictures_that_come() {
                 frames = header.frame_seq;
             }
         }
-        assert_eq!(shared.effective_fps(), 60);
-        let instead = shared.picture.lock().instead();
-        assert_eq!(instead, Some(Instead::FewPictures));
+        assert_eq!(shared.effective_fps(), plans);
+        assert_eq!(shared.picture.lock().instead(), instead);
     }));
     shared.stop();
     tx.send(SupervisorCommand::Shutdown).unwrap();

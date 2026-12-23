@@ -13,9 +13,12 @@
 //!   pictures share the same data, and each is less sharp. That is only worth
 //!   it while they come and the connection carries them. So the stream never
 //!   plans for more than the captured screen shows, and it rests at
-//!   Automatic's frame rate while far fewer come (a film, a slow PC) or the
-//!   connection is too slow. Each rest ends by itself, and lasts longer than
-//!   the one before, because every change opens the encoder again.
+//!   Automatic's frame rate while the connection is too slow. While fewer
+//!   pictures come (a film, a game, a wallpaper that moves), they share all
+//!   the data between them, each at most what it has with Automatic. An
+//!   encoder that only learns that by opening again rests at Automatic's frame
+//!   rate instead. Each rest ends by itself, and lasts longer than the one
+//!   before.
 
 use std::time::{Duration, Instant};
 
@@ -36,6 +39,22 @@ const FALLS_AGAIN: Duration = Duration::from_secs(90);
 const STILL: Duration = Duration::from_millis(100);
 /// Movement this long without a break tells how many pictures come.
 const JUDGED_OVER: Duration = Duration::from_secs(3);
+/// So much of it is enough to see that a film or a wallpaper gave way to a
+/// screen with [`MANY`] of the pictures offered, more than either ever has:
+/// until then each has twice the data that the connection was judged for.
+const MANY_AGAIN: Duration = Duration::from_millis(66);
+const MANY: f64 = 0.75;
+/// More pictures than planned for are seen within this time.
+const MORE_SEEN: Duration = Duration::from_millis(500);
+/// The plan covers what comes but for this much, a picture in half a second.
+const PLAN_COVERS: f64 = 1.05;
+/// Fewer pictures than planned for have to stay this long, at first the
+/// time they are judged over. A plan undone within `PLAN_HOLDS` doubles it:
+/// NVIDIA makes a keyframe at each change, and a game that wavers would show
+/// one every few seconds. Far fewer are no waver but a film after a scroll,
+/// which would lack the data all that time.
+const FEWER_STAY_MOST: Duration = Duration::from_secs(24);
+const PLAN_HOLDS: Duration = Duration::from_secs(120);
 /// The first rest at Automatic's frame rate, and the longest.
 const REST: Duration = Duration::from_secs(60);
 const REST_MOST: Duration = Duration::from_secs(10 * 60);
@@ -110,6 +129,108 @@ impl Rest {
     }
 }
 
+/// How many pictures a second share the bitrate, with an encoder that follows
+/// how many come: a few steps from half of those offered, so that not every
+/// waver is a change.
+#[derive(Debug, Default)]
+struct Plan {
+    /// None: all that are offered.
+    fps: Option<u32>,
+    /// How much movement the plan has held for.
+    held: Duration,
+    /// How long fewer have to stay (see [`FEWER_STAY_MOST`]).
+    stay: Duration,
+    /// Pictures over so much movement, in the last [`MANY_AGAIN`] and
+    /// [`MORE_SEEN`].
+    latest: (u32, Duration),
+    came: (u32, Duration),
+    /// How long a smaller plan would have done, and the largest that would.
+    smaller: Option<(Duration, u32)>,
+}
+
+impl Plan {
+    fn of(&self, offered: u32) -> u32 {
+        self.fps.map_or(offered, |fps| fps.min(offered))
+    }
+
+    /// The smallest step that `per_second` pictures fit in.
+    fn step(per_second: f64, offered: u32) -> u32 {
+        (4..8)
+            .map(|eighths| (offered * eighths / 8).max(DEFAULT_TARGET_FPS))
+            .find(|&step| per_second <= f64::from(step) * PLAN_COVERS)
+            .unwrap_or(offered)
+    }
+
+    /// Movement paused: what came before it says nothing about what follows.
+    fn paused(&mut self) {
+        self.latest = Default::default();
+        self.came = Default::default();
+    }
+
+    fn change(&mut self, fps: u32, offered: u32) {
+        self.fps = (fps < offered).then_some(fps);
+        self.held = Duration::ZERO;
+        self.smaller = None;
+        self.paused();
+    }
+
+    /// One more picture, `gap` after the one before.
+    fn picture(&mut self, gap: Duration, offered: u32) {
+        self.held += gap;
+        self.latest.0 += 1;
+        self.latest.1 += gap;
+        if self.latest.1 < MANY_AGAIN {
+            return;
+        }
+        let (pictures, moving) = std::mem::take(&mut self.latest);
+        let latest = f64::from(pictures) / moving.as_secs_f64();
+        let planned = self.of(offered);
+        let least = planned == Self::step(0.0, offered);
+        if least && planned < offered && latest >= MANY * f64::from(offered) {
+            self.change(offered, offered);
+            return;
+        }
+        self.came.0 += pictures;
+        self.came.1 += moving;
+        if self.came.1 < MORE_SEEN {
+            return;
+        }
+        let (pictures, moving) = std::mem::take(&mut self.came);
+        let per_second = f64::from(pictures) / moving.as_secs_f64();
+        let step = Self::step(per_second, offered);
+        if step > planned {
+            // It began in the middle: the next moment shows how many.
+            if least && latest > 1.15 * per_second {
+                return;
+            }
+            self.stay = if self.held < PLAN_HOLDS {
+                (self.stay * 2).clamp(JUDGED_OVER * 2, FEWER_STAY_MOST)
+            } else {
+                JUDGED_OVER
+            };
+            self.change(step, offered);
+        } else if step == planned {
+            self.smaller = None;
+        } else {
+            // The first may have begun with more.
+            let (lasted, most) = self.smaller.map_or((moving, 0), |(lasted, most)| {
+                (lasted + moving, most.max(step))
+            });
+            let far_fewer = 3 * most <= 2 * planned;
+            let stay = if self.held < PLAN_HOLDS && !far_fewer {
+                self.stay.max(JUDGED_OVER)
+            } else {
+                JUDGED_OVER
+            };
+            if lasted >= stay {
+                self.change(most, offered);
+            } else {
+                self.smaller = Some((lasted, most));
+            }
+        }
+    }
+}
+
 /// The chosen picture and what the captured screen, this PC and the
 /// connected iPad's connection have shown they can't do.
 #[derive(Debug, Default)]
@@ -123,8 +244,12 @@ pub struct LivePicture {
     /// The connection is too slow for Smoother. This rest counts from when
     /// the bitrate is back at Automatic's limit.
     slow: Rest,
-    /// Too few pictures come for Smoother.
+    /// Too few pictures come for Smoother, and the encoder doesn't follow.
     few: Rest,
+    /// The open encoder follows how many pictures come without a pause.
+    follows: bool,
+    /// The share of each picture, while the encoder follows.
+    plan: Plan,
     /// The newest picture, and how many came over how much movement.
     newest: Option<Instant>,
     came: (u32, Duration),
@@ -142,17 +267,40 @@ impl LivePicture {
             self.rose = None;
             self.carried_bps = None;
             self.few = Rest::default();
+            self.plan = Plan::default();
         }
+    }
+
+    /// Whether the open encoder follows how many pictures come.
+    pub(crate) fn encoder_follows(&mut self, follows: bool) {
+        if self.follows != follows {
+            self.follows = follows;
+            self.few = Rest::default();
+            self.plan = Plan::default();
+        }
+    }
+
+    /// How many pictures a second share the bitrate, of the `fps` offered.
+    pub(crate) fn planned_fps(&self, fps: u32) -> u32 {
+        self.plan.of(fps)
     }
 
     /// The frame rate the PC offers for `fps`, the one set.
     pub fn fps(&self, fps: u32) -> u32 {
-        if self.chosen != Some(Picture::Smoother) {
-            fps
-        } else if self.slow.since.is_some() || self.few.since.is_some() {
+        let resting = self.slow.since.is_some() || self.few.since.is_some();
+        if self.chosen == Some(Picture::Smoother) && resting {
             fps.min(DEFAULT_TARGET_FPS)
         } else {
+            self.most_fps(fps)
+        }
+    }
+
+    /// [`Self::fps`] while Smoother doesn't rest.
+    pub(crate) fn most_fps(&self, fps: u32) -> u32 {
+        if self.chosen == Some(Picture::Smoother) {
             fps.min(self.screen_fps())
+        } else {
+            fps
         }
     }
 
@@ -198,7 +346,7 @@ impl LivePicture {
         self.screen_hz = hz;
     }
 
-    /// A new picture, taken `at`, goes to the encoder, which plans for `fps`.
+    /// A new picture, taken `at`, goes to the encoder, of the `fps` offered.
     pub(crate) fn picture_came(&mut self, at: Instant, fps: u32) {
         let gap = self
             .newest
@@ -206,12 +354,18 @@ impl LivePicture {
             .map(|newest| at.saturating_duration_since(newest));
         if self.chosen != Some(Picture::Smoother) || fps <= DEFAULT_TARGET_FPS {
             self.came = Default::default();
+            self.plan.paused();
             return;
         }
         let Some(gap) = gap.filter(|&gap| gap <= STILL) else {
             self.came = Default::default();
+            self.plan.paused();
             return;
         };
+        if self.follows {
+            self.plan.picture(gap, fps);
+            return;
+        }
         self.came.0 += 1;
         self.came.1 += gap;
         if self.came.1 >= JUDGED_OVER {
@@ -270,6 +424,7 @@ impl LivePicture {
             lasts: Duration::ZERO,
         };
         self.few = Rest::default();
+        self.plan = Plan::default();
         self.fell = None;
         self.rose = None;
         self.carried_bps = None;
@@ -552,7 +707,8 @@ mod tests {
     fn smoother_rests_while_far_fewer_pictures_come() {
         for (per_second, rests) in [
             (120, false),
-            (100, false),
+            (95, false),
+            (85, true),
             (60, true),
             (24, true),
             (12, true),
@@ -577,6 +733,178 @@ mod tests {
         pictures(&mut live, &mut now, 120, REST_MOST.as_secs() as u32 + 1);
         assert_eq!(live.fps(120), 120);
         assert_eq!(pictures(&mut live, &mut now, 120, 600), 0);
+    }
+
+    #[test]
+    fn an_encoder_that_follows_never_costs_smoother_its_frame_rate() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        live.choose(Some(Picture::Smoother));
+        live.stream_started(AUTOMATIC_BPS);
+        live.encoder_follows(true);
+        for per_second in [60, 24, 12] {
+            // A wallpaper that moves, or a film: each picture gets
+            // Automatic's data. Then someone scrolls.
+            pictures(&mut live, &mut now, per_second, 5);
+            assert_eq!((live.fps(120), live.planned_fps(120)), (120, 60));
+            assert_eq!(live.instead(), None);
+            let scrolls = now;
+            while live.planned_fps(120) == 60 {
+                now += Duration::from_secs(1) / 120;
+                live.picture_came(now, 120);
+            }
+            assert!(now - scrolls <= Duration::from_millis(200), "{per_second}");
+            pictures(&mut live, &mut now, 120, 5);
+            assert_eq!(live.planned_fps(120), 120);
+        }
+        // A film whose pictures come unevenly is still a film.
+        pictures(&mut live, &mut now, 60, 5);
+        for number in 0..600 {
+            now += Duration::from_millis(if number % 2 == 0 { 8 } else { 25 });
+            live.picture_came(now, 120);
+            assert_eq!(live.planned_fps(120), 60);
+        }
+        // Another encoder, which doesn't: it rests, as it always did.
+        live.encoder_follows(false);
+        pictures(&mut live, &mut now, 60, 5);
+        assert_eq!((live.fps(120), live.planned_fps(60)), (60, 60));
+        assert_eq!(live.instead(), Some(Instead::FewPictures));
+        assert_eq!(live.most_fps(120), 120);
+    }
+
+    fn a_plan(live: &mut LivePicture) {
+        live.choose(Some(Picture::Smoother));
+        live.stream_started(AUTOMATIC_BPS);
+        live.encoder_follows(true);
+    }
+
+    #[test]
+    fn a_game_shares_the_data_among_the_pictures_it_shows() {
+        for (per_second, planned) in [
+            (24, 60),
+            (60, 60),
+            (62, 60),
+            (70, 75),
+            (85, 90),
+            (100, 105),
+            (120, 120),
+        ] {
+            let (mut live, mut now) = (LivePicture::default(), Instant::now());
+            a_plan(&mut live);
+            pictures(&mut live, &mut now, per_second, 5);
+            assert_eq!(live.planned_fps(120), planned, "{per_second} come");
+            // The same from below, after a film.
+            pictures(&mut live, &mut now, 60, 60);
+            assert_eq!(live.planned_fps(120), 60);
+            // Many count as all at first.
+            pictures(&mut live, &mut now, per_second, 5);
+            assert_eq!(live.planned_fps(120), planned, "{per_second} come after");
+            assert_eq!(live.fps(120), 120);
+        }
+    }
+
+    /// Games whose pictures come unevenly on a 120 Hz screen: what goes out
+    /// stays at the limit, and the plan doesn't swing with them.
+    #[test]
+    fn a_game_that_wavers_neither_swings_nor_exceeds_the_limit() {
+        // How many a second, and how far and in what time that wavers.
+        for (middle, far, over) in [
+            (85.0, 0.0, 1.0),
+            (85.0, 5.0, 7.0),
+            (85.0, 20.0, 6.0),
+            (85.0, 20.0, 20.0),
+            (100.0, 10.0, 10.0),
+            (110.0, 0.0, 1.0),
+        ] {
+            let (mut live, start) = (LivePicture::default(), Instant::now());
+            a_plan(&mut live);
+            let (mut done, mut slot, mut random) = (0.0f64, 0u32, 1u32);
+            let (mut changes, mut most) = (0, 0.0f64);
+            for second in 1..=300 {
+                let mut share = 0.0;
+                while f64::from(slot) < f64::from(second) * 120.0 {
+                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let uneven = 0.8 + 0.4 * f64::from(random >> 16) / 65_536.0;
+                    let wave = (done * std::f64::consts::TAU / over).sin();
+                    done += uneven / (middle + far * wave);
+                    slot = (slot + 1).max((done * 120.0).ceil() as u32);
+                    done = done.max(f64::from(slot - 1) / 120.0);
+                    let planned = live.planned_fps(120);
+                    live.picture_came(start + Duration::from_secs(slot.into()) / 120, 120);
+                    changes += u32::from(live.planned_fps(120) != planned);
+                    share += 1.0 / f64::from(live.planned_fps(120));
+                }
+                if second > 10 {
+                    most = most.max(share);
+                }
+            }
+            assert!(
+                changes <= 15,
+                "{middle} {far} {over}: {changes} in 5 minutes"
+            );
+            assert!(most <= 1.2, "{middle} {far} {over}: {most} of the limit");
+        }
+    }
+
+    #[test]
+    fn a_film_has_its_data_back_soon_after_a_scroll() {
+        for scroll in [85, 105, 110, 120] {
+            let (mut live, mut now) = (LivePicture::default(), Instant::now());
+            a_plan(&mut live);
+            pictures(&mut live, &mut now, 60, 5);
+            let (mut film, mut enough) = (0, 0);
+            for _ in 0..30 {
+                let mut share = 0.0;
+                for _ in 0..scroll {
+                    now += Duration::from_secs(1) / scroll;
+                    live.picture_came(now, 120);
+                    share += 1.0 / f64::from(live.planned_fps(120));
+                }
+                assert!(share <= 1.25, "{scroll}: {share} of the limit");
+                for _ in 0..19 {
+                    pictures(&mut live, &mut now, 60, 1);
+                    film += 1;
+                    enough += u32::from(live.planned_fps(120) == 60);
+                }
+            }
+            assert!(enough * 10 >= film * 6, "{scroll}: {enough} of {film} s");
+        }
+    }
+
+    #[test]
+    fn after_two_steady_minutes_a_game_is_not_held_for_wavering() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        a_plan(&mut live);
+        for _ in 0..5 {
+            pictures(&mut live, &mut now, 100, 1);
+            pictures(&mut live, &mut now, 70, 30);
+        }
+        pictures(&mut live, &mut now, 100, 1);
+        pictures(&mut live, &mut now, 70, 5);
+        assert_eq!(live.planned_fps(120), 105, "it wavers");
+        pictures(&mut live, &mut now, 70, 150);
+        pictures(&mut live, &mut now, 100, 1);
+        assert_eq!(live.planned_fps(120), 105);
+        pictures(&mut live, &mut now, 70, 5);
+        assert_eq!(live.planned_fps(120), 75);
+    }
+
+    #[test]
+    fn a_plan_ends_with_the_choice_the_ipad_and_the_encoder() {
+        let ends: [fn(&mut LivePicture); 3] = [
+            |live| {
+                live.choose(Some(Picture::Automatic));
+            },
+            |live| live.ipad_connected(Instant::now()),
+            |live| live.encoder_follows(false),
+        ];
+        for end in ends {
+            let (mut live, mut now) = (LivePicture::default(), Instant::now());
+            a_plan(&mut live);
+            pictures(&mut live, &mut now, 60, 5);
+            assert_eq!(live.planned_fps(120), 60);
+            end(&mut live);
+            assert_eq!(live.planned_fps(120), 120);
+        }
     }
 
     #[test]

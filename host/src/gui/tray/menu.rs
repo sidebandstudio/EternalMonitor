@@ -92,13 +92,13 @@ pub(super) struct TraySnapshot {
 }
 
 /// Windows shapes and orders the characters itself.
-pub(super) fn label(text: &'static str) -> &'static str {
+pub(in crate::gui) fn label(text: &'static str) -> &'static str {
     i18n::logical(text).unwrap_or(text)
 }
 
 /// [`label`] for a text with a value in it. Not `trf`, which orders it for
 /// egui, nor `spoken`: Windows would draw what sets the value apart.
-fn label_with(key: &str, value: (&str, &str)) -> String {
+pub(in crate::gui) fn label_with(key: &str, value: (&str, &str)) -> String {
     i18n::text_in(i18n::active(), key, &[value])
 }
 

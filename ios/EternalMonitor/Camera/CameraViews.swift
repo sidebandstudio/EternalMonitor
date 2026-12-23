@@ -66,7 +66,7 @@ struct CameraOverlay: View {
     }
 }
 
-/// "The PC wants the camera": Front, Back or Not now.
+/// "Zoom wants to use this iPad's camera.": Front, Back or Not now.
 private struct CameraQuestion: View {
     @ObservedObject var model: CameraModel
     let refused: Bool
@@ -74,16 +74,37 @@ private struct CameraQuestion: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // Scrolls only where the largest text doesn't fit.
+        // Where the largest text doesn't fit, only the words scroll: the answers
+        // stay in view, in a low window beside them.
         ViewThatFits(in: .vertical) {
-            card
-            ScrollView { card }
+            card { VStack(spacing: 17) { words; answers } }
+                .frame(maxWidth: 460)
+            card { VStack(spacing: 17) { ScrollView { words }.frame(minHeight: 140, idealHeight: 140, maxHeight: .infinity); answers } }
+                .frame(maxWidth: 460)
+            card { HStack(spacing: 17) { ScrollView { words }; answers } }
+                .frame(maxWidth: 760)
         }
-        .frame(maxWidth: 460)
         .padding(16)
     }
 
-    private var card: some View {
+    private var title: String {
+        let device = UIDevice.current.model
+        return model.program.map { L("\($0) wants to use this \(device)'s camera.") }
+            ?? L("A program on \(model.pc) wants to use this \(device)'s camera.")
+    }
+
+    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .multilineTextAlignment(.center)
+            .padding(22)
+            .frame(maxWidth: .infinity)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("camera.question")
+    }
+
+    private var words: some View {
         VStack(spacing: 0) {
             Image(systemName: "video.fill")
                 .font(.system(size: 22, weight: .semibold))
@@ -91,7 +112,7 @@ private struct CameraQuestion: View {
                 .frame(width: 56, height: 56)
                 .background(Theme.surfaceRaised, in: Circle())
                 .accessibilityHidden(true)
-            Text(L("\(model.pc) wants the camera"))
+            Text(title)
                 .font(.app(23, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
@@ -100,39 +121,37 @@ private struct CameraQuestion: View {
                 .font(.app(16, relativeTo: .body))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 7)
-            VStack(spacing: 10) {
-                if refused {
-                    Button(L("Open Settings")) {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .accessibilityIdentifier("camera.settings")
-                } else {
-                    let sides = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                    sides {
-                        ForEach(CameraSide.allCases, id: \.self) { side in
-                            Button(side.name) { model.start(side) }
-                                .buttonStyle(PrimaryButtonStyle())
-                                .accessibilityLabel(side.fullName)
-                                .accessibilityIdentifier("camera.\(side)")
-                        }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var answers: some View {
+        VStack(spacing: 10) {
+            if refused {
+                Button(L("Open Settings")) {
+                    if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityIdentifier("camera.settings")
+            } else {
+                let sides = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                sides {
+                    ForEach(CameraSide.allCases, id: \.self) { side in
+                        Button(side.name) { model.start(side) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .accessibilityLabel(side.fullName)
+                            .accessibilityIdentifier("camera.\(side)")
                     }
                 }
-                Button(L("Not now")) { model.notNow() }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .accessibilityIdentifier("camera.notNow")
             }
-            .padding(.top, 17)
+            Button(L("Not now")) { model.notNow() }
+                .buttonStyle(SecondaryButtonStyle())
+                .accessibilityIdentifier("camera.notNow")
         }
         // Else the two sides' buttons stay low under large text.
         .fixedSize(horizontal: false, vertical: true)
-        .multilineTextAlignment(.center)
-        .padding(22)
         .frame(maxWidth: .infinity)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("camera.question")
     }
 }
 
@@ -269,7 +288,7 @@ private struct CameraWaits: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+            Text(model.program ?? model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
             Text(L("It would still like to use the camera."))
                 .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
@@ -282,6 +301,16 @@ private struct CameraWaits: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas.ignoresSafeArea())
+    }
+}
+
+/// In Settings. Off, no program can even ask.
+struct CameraSwitch: View {
+    @ObservedObject var model: CameraModel
+
+    var body: some View {
+        SettingsSwitch(title: L("Camera for video calls"), detail: L("For programs on your PC. You are asked each time."),
+                       isOn: $model.isSwitchedOn, id: "settings.camera")
     }
 }
 

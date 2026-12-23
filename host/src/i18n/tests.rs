@@ -174,6 +174,9 @@ fn the_source_and_the_english_file_agree() {
         // The first name of a PC, which iPads show.
         "{name}'s PC",
         "{name}'s laptop",
+        // What a program's picture says before a device's camera is on.
+        "Open EternalMonitor on your iPad",
+        "Choose a camera on your iPad",
         // The kinds of feedback.
         "Problem",
         "Idea",

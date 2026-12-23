@@ -1487,6 +1487,72 @@ fn lost_sessions_free_their_callback_state() {
     assert_eq!(registered_callbacks(), baseline);
 }
 
+/// Smoother while a film plays: a session opened for 120 pictures a second
+/// spends the same while only half as many come, and then all again.
+/// Prints a MEASURE line for each part.
+#[test]
+#[ignore = "needs a hardware VideoToolbox encoder"]
+fn a_session_spends_the_same_on_half_as_many_pictures() {
+    const BPS: u32 = 15_000_000;
+    crate::capture::timing::set_stream_qos();
+    let (width, height) = (1280, 720);
+    let mut random = 1u32;
+    let frames: Vec<Vec<u8>> = (0..50)
+        .map(|_| {
+            let mut frame = vec![0u8; width as usize * height as usize * 4];
+            for block in frame.chunks_mut(16) {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                block.fill(96 + (random >> 26) as u8);
+            }
+            frame
+        })
+        .collect();
+    for codec in [Codec::H264, Codec::Hevc] {
+        let fps = if codec == Codec::H264 { 60 } else { 120 };
+        let plan = plan_session(codec, width, height, fps, BPS, Limits::default()).unwrap();
+        let output = OutputQueue::new();
+        let mut session = VtSession::new(plan, BPS, Tuning::default(), output.clone()).unwrap();
+        let mut sent = 0;
+        let mut spent = Vec::new();
+        for comes in [fps, fps / 2, fps] {
+            let (mut bytes, mut out, mut longest) = (0, 0, Duration::ZERO);
+            let began = Instant::now();
+            let mut newest = began;
+            for i in 0..6 * comes {
+                let due = began + Duration::from_secs(1) * i / comes;
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                let info = FrameInfo {
+                    captured: Instant::now(),
+                    frame_number: sent,
+                };
+                let frame = &frames[sent as usize % frames.len()];
+                session
+                    .encode_bgra(frame, width as usize * 4, info, sent == 0)
+                    .unwrap();
+                sent += 1;
+                while let Some(encoded) = output.pop_timeout(Duration::ZERO) {
+                    longest = longest.max(encoded.delivered.saturating_duration_since(newest));
+                    newest = encoded.delivered;
+                    if i >= 2 * comes {
+                        bytes += encoded.data.len();
+                        out += 1;
+                    }
+                }
+            }
+            let mbps = bytes as f64 * 8.0 / 4e6;
+            eprintln!(
+                "MEASURE {codec:?} opened at {fps}: {comes} come, {:.1} a second out, {mbps:.1} Mbit/s, longest gap {} ms",
+                f64::from(out) / 4.0,
+                longest.as_millis(),
+            );
+            spent.push(mbps);
+        }
+        for half in [spent[1], spent[2]] {
+            assert!((half / spent[0] - 1.0).abs() < 0.2, "{codec:?}: {spent:?}");
+        }
+    }
+}
+
 /// The profile, tier and level VideoToolbox writes in the first keyframe of
 /// a session prepared at `bitrate`, at exactly `fps`.
 fn emitted_ptl(size: (u32, u32), fps: u32, bitrate: u32) -> ProfileTierLevel {
