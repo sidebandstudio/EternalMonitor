@@ -32,7 +32,7 @@ impl AnalyzerApp {
                 self.remove_question(new)
             } else {
                 (
-                    trf("Paired with {device}", &[("device", self.name_of(new))]),
+                    self.paired_with(new),
                     tr("Not yours? Remove it.").to_owned(),
                 )
             };

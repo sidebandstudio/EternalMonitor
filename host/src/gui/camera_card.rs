@@ -3,7 +3,7 @@
 
 use eframe::egui::Ui;
 
-use super::home::{problem_card, raised_card, split};
+use super::home::{about, problem_card, raised_card, split};
 use super::theme::{muted, strong, TEXT_MUTED};
 #[cfg(windows)]
 use super::tray::menu::{label, label_with};
@@ -83,20 +83,29 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
             Some(Button::AskAgain),
         ),
         Status::NotAllowed { device } => (
-            trf("{device} can't use its camera", &[("device", device)]),
+            about(
+                device,
+                |device| trf("{device} can't use its camera", device),
+                tr("Your iPad can't use its camera"),
+            ),
             tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again."),
             Some(Button::AskAgain),
         ),
         Status::SwitchedOff { device } => (
-            trf(
-                "The camera of {device} is switched off",
-                &[("device", device)],
+            about(
+                device,
+                |device| trf("The camera of {device} is switched off", device),
+                tr("Your iPad's camera is switched off"),
             ),
             tr("Switch on Camera for video calls in the app's settings there."),
             None,
         ),
         Status::NoPicture { device } => (
-            trf("No picture from {device}", &[("device", device)]),
+            about(
+                device,
+                |device| trf("No picture from {device}", device),
+                tr("No picture from your iPad"),
+            ),
             tr("Its camera was turned off."),
             Some(Button::AskAgain),
         ),
@@ -106,7 +115,11 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
             Some(Button::Stop),
         ),
         Status::On { device, .. } => {
-            let title = trf("The camera of {device} is on", &[("device", device)]);
+            let title = about(
+                device,
+                |device| trf("The camera of {device} is on", device),
+                tr("Your iPad's camera is on"),
+            );
             if let Some(other) = &shown.other {
                 return Some((title, hidden_by(&other.program), Some(Button::Stop)));
             }
@@ -253,5 +266,51 @@ impl AnalyzerApp {
             self.tray
                 .note(&title, i18n::logical(&body).unwrap_or(&body));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eternal_wire::camera::wire::Side;
+
+    #[test]
+    fn an_ipad_without_a_name_of_its_own_is_your_ipad() {
+        let says = |status: Status| {
+            let shown = Shown {
+                status,
+                ..Shown::default()
+            };
+            card(&shown).unwrap().0
+        };
+        let device = || "iPad".to_string();
+        for (status, title) in [
+            (
+                Status::NotAllowed { device: device() },
+                "Your iPad can't use its camera",
+            ),
+            (
+                Status::SwitchedOff { device: device() },
+                "Your iPad's camera is switched off",
+            ),
+            (
+                Status::NoPicture { device: device() },
+                "No picture from your iPad",
+            ),
+            (
+                Status::On {
+                    device: device(),
+                    side: Side::Front,
+                },
+                "Your iPad's camera is on",
+            ),
+        ] {
+            assert_eq!(says(status), title);
+        }
+        let device = "Sam's iPad".into();
+        assert_eq!(
+            says(Status::NoPicture { device }),
+            "No picture from Sam's iPad"
+        );
     }
 }

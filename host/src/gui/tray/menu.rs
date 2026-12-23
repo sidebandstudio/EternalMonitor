@@ -1,6 +1,7 @@
 //! What the small window next to the clock says and offers. It uses the home
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
+use super::super::home::has_own_name;
 use super::super::ScreenMode;
 use crate::i18n::{self, tr};
 
@@ -170,9 +171,13 @@ impl TraySnapshot {
 
     /// Over the button that stops it, or empty.
     pub fn camera_line(&self) -> String {
-        self.camera.as_ref().map_or_else(String::new, |device| {
-            label_with("The camera of {device} is on", ("device", device))
-        })
+        match &self.camera {
+            None => String::new(),
+            Some(device) if has_own_name(device) => {
+                label_with("The camera of {device} is on", ("device", device))
+            }
+            Some(_) => label(tr("Your iPad's camera is on")).into(),
+        }
     }
 
     pub fn dot(&self) -> Dot {
@@ -287,6 +292,8 @@ mod tests {
                 Some(TrayAction::StopCamera)
             );
             assert!(view.window_name().contains("Sam's iPhone"));
+            view.camera = Some("iPad".into());
+            assert_eq!(view.camera_line(), "Your iPad's camera is on");
         }
     }
 

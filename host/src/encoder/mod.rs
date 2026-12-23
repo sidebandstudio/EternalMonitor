@@ -7263,6 +7263,10 @@ mod tests {
         let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
         let _audio = crate::audio::STATS_TEST_LOCK.lock();
         let shared = SharedControl::new(0, BPS);
+        // With nobody connected for 5 s, the loop would let go of its encoder
+        // and of the picture this waits for.
+        crate::transport::test_hevc_session(&shared);
+        shared.hevc_enabled.store(false, Ordering::SeqCst);
         shared.running.store(true, Ordering::SeqCst);
         shared.target_fps.store(120, Ordering::SeqCst);
         shared
@@ -7308,6 +7312,10 @@ mod tests {
             });
             opened
         });
+        let clock = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let (mut at, mut number) = (Instant::now(), 0);
         let mut shown = Vec::new();
         for (per_second, planned) in [(120, 120), (60, 60), (85, 90), (120, 120)] {
@@ -7324,7 +7332,13 @@ mod tests {
                     #[cfg(target_os = "macos")]
                     surface: None,
                 });
-                rx.blocking_recv().expect("every picture is encoded");
+                let encoded = clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await
+                });
+                if !matches!(encoded, Ok(Some(_))) {
+                    producer.close();
+                    panic!("picture {number} was not encoded");
+                }
             }
             assert_eq!(shared.advertised_fps(), planned, "{per_second} come");
             shown.push(PIPELINE_STATS.lock().bitrate_bps);
