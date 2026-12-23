@@ -21,7 +21,7 @@ use super::theme::*;
 use super::widgets::{self, Dot};
 use super::Platform;
 use crate::arrangement::{has_left_and_right, nearest_side, Screen, Side};
-use crate::i18n::{bidi, tr};
+use crate::i18n::{self, bidi, tr};
 
 /// The size the picture is laid out on.
 pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
@@ -1049,7 +1049,8 @@ fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) {
     }
 }
 
-/// `name` on one line, cut at its end where `room` is short.
+/// `name` on one line, cut at its end where `room` is short. "Your iPad" and
+/// the like stand here too, which [`tr`] has already put in drawing order.
 fn name_galley(
     painter: &Painter,
     name: &str,
@@ -1064,6 +1065,8 @@ fn name_galley(
         job.wrap = TextWrapping::truncate_at_width(room);
         painter.layout_job(job)
     };
+    let written = i18n::reading_order(name);
+    let name = written.as_deref().unwrap_or(name);
     let shown = bidi::visual_name(name);
     let whole = line(shown.clone(), f32::INFINITY);
     if whole.size().x <= room {
