@@ -5,6 +5,7 @@ use super::*;
 use crate::ipads::{now_s, Ipads};
 use crate::pairing::{NewPairing, CODE_BUDGET, CODE_SHOWN};
 use eternal_wire::v2::control::{Hello2, FEATURE_STANDBY_STATUS};
+use eternal_wire::v3::wire::PAIR_REFUSED_SLOT_TAKEN;
 
 const TOKEN: Id16 = [0x22; 16];
 const NONE: Id16 = [0; 16];
@@ -32,6 +33,9 @@ impl ConfigSource for Config<'_> {
     }
     fn locked(&self) -> bool {
         self.0.locked
+    }
+    fn identity_endpoints(&self) -> Option<(u16, Vec<[u8; 4]>)> {
+        Some((9876, vec![[10, 0, 0, 1]]))
     }
 }
 
@@ -138,6 +142,17 @@ impl Pc {
 
     /// Pairs as an iPad does with an offer or a QR code.
     fn pair(&self, from: PeerId, invitation: &Invitation, slot: u8) -> Option<ClientKey> {
+        let (key, end) = self.pair_to_the_end(from, invitation, slot)?;
+        matches!(end, PairResult::Done(_)).then_some(key)
+    }
+
+    /// The key it gets, and what the PC says at the end.
+    fn pair_to_the_end(
+        &self,
+        from: PeerId,
+        invitation: &Invitation,
+        slot: u8,
+    ) -> Option<(ClientKey, PairResult)> {
         let mut ipad = PairingClient::start_from(
             invitation,
             &id(slot),
@@ -158,8 +173,8 @@ impl Pc {
         };
         let confirm = ipad.confirm(None).unwrap();
         let answers = self.say(from, &confirm);
-        let done = answers.iter().find_map(|d| ipad.handle_record(d));
-        matches!(done, Some(PairResult::Done(_))).then_some(key)
+        let end = answers.iter().find_map(|d| ipad.handle_record(d))?;
+        Some((key, end))
     }
 
     /// The iPad `device_id`, which has the token from before v3, moves over.
@@ -213,6 +228,17 @@ impl Pc {
 
     /// Types `code` on an iPad that seals it: its key, or why there is none.
     fn type_code(&self, from: PeerId, code: u32, slot: u8) -> Result<ClientKey, Refusal> {
+        let (key, end) = self.type_code_to_the_end(from, code, slot)?;
+        assert!(matches!(end, PairResult::Done(_)), "{end:?}");
+        Ok(key)
+    }
+
+    fn type_code_to_the_end(
+        &self,
+        from: PeerId,
+        code: u32,
+        slot: u8,
+    ) -> Result<(ClientKey, PairResult), Refusal> {
         let mut rng = SeededRandom::new(u64::from(slot) + 100);
         let mut ipad = CodeClient::new(code, "0.4.0", &mut rng);
         let mut ask = ipad.ask();
@@ -239,9 +265,8 @@ impl Pc {
             k_dev: *accept.k_new,
         };
         let confirm = ipad.confirm(None).unwrap();
-        let done = ipad.handle_record(&self.say(from, &confirm).pop().unwrap());
-        assert!(matches!(done, Some(PairResult::Done(_))), "{done:?}");
-        Ok(key)
+        let end = ipad.handle_record(&self.say(from, &confirm).pop().unwrap());
+        Ok((key, end.expect("the end")))
     }
 
     fn qr(&self) -> QrPayload {
@@ -489,7 +514,6 @@ fn closing_to_older_ipads_ends_their_token() {
 #[test]
 fn the_last_ipad_that_moves_closes_to_older_ones() {
     let pc = Pc::new("last");
-    pc.pairing.lock().ipads.take_older(true, 1);
     for ipad in [77, 78] {
         pc.pairing.lock().ipads.seen(ipad, false, now_s());
     }
@@ -510,14 +534,79 @@ fn the_last_ipad_that_moves_closes_to_older_ones() {
 fn an_ipad_moves_once() {
     let pc = Pc::new("once");
     pc.pairing.lock().ipads.seen(999, false, now_s());
+    assert!(offer(&pc.hello(wifi(6), 999, TOKEN, 0)).is_some());
     let key = pc.move_over(wifi(5), 77, 2);
-    assert!(
-        offer(&pc.hello(wifi(5), 77, TOKEN, 0)).is_some(),
-        "it hasn't connected yet"
+    assert_eq!(
+        offer(&pc.hello(wifi(5), 77, TOKEN, 0)),
+        None,
+        "also before it connects"
     );
     assert!(pc.connect(5, 50_000, 77, &key).is_some());
     assert_eq!(offer(&pc.hello(wifi(6), 77, TOKEN, 0)), None);
-    assert!(offer(&pc.hello(wifi(6), 999, TOKEN, 0)).is_some());
+    pc.move_over(wifi(6), 999, 3);
+    assert_eq!(offer(&pc.hello(wifi(6), 999, TOKEN, 0)), None);
+    // One that says no number can't be told from others.
+    assert_eq!(offer(&pc.hello(wifi(7), 0, TOKEN, 0)), None);
+}
+
+/// The token of an iPad that moved opens no unsealed session any more, also
+/// where the PC asks for no code. Its user can pair it again.
+#[test]
+fn an_ipad_that_moved_needs_the_code_to_go_back() {
+    let pc = Pc::new("back");
+    pc.pairing.lock().ipads.seen(999, false, now_s());
+    pc.move_over(wifi(5), 77, 2);
+    let code = pc.pairing.lock().code();
+    for required in [true, false] {
+        pc.pairing.lock().required = required;
+        for version in [2, 3] {
+            let answer = pc.hello_of(wifi(5), version, 77, TOKEN, 0);
+            assert_eq!(status(&answer), Some(HelloStatus::Unauthorized));
+        }
+    }
+    pc.pairing.lock().required = true;
+    let answer = pc.hello_of(wifi(5), 2, 77, NONE, code);
+    assert_eq!(status(&answer), Some(HelloStatus::Ok));
+    pc.shared.disconnect_ipad();
+    pc.tick();
+    let answer = pc.hello_of(wifi(5), 2, 77, TOKEN, 0);
+    assert_eq!(status(&answer), Some(HelloStatus::Ok));
+}
+
+/// A place on the list belongs to the key that is in use there. A device that
+/// can't show that key hears so while it pairs, whichever way it does, and
+/// what it pairs with is good for one more try in a place of its own.
+#[test]
+fn a_device_whose_place_is_taken_pairs_in_another() {
+    let pc = Pc::new("place");
+    pc.pairing.lock().ipads.seen(999, false, now_s());
+    let first = pc.move_over(wifi(5), 77, 2);
+    assert!(pc.connect(5, 50_000, 77, &first).is_some());
+    let taken = Some(PairResult::Refused(PAIR_REFUSED_SLOT_TAKEN));
+
+    let offered = offer(&pc.hello(wifi(6), 78, TOKEN, 0)).unwrap();
+    let invitation = Invitation::from_offer(&offered, &TOKEN);
+    let end = pc.pair_to_the_end(wifi(6), &invitation, 2);
+    assert_eq!(end.map(|(_, end)| end), taken);
+    assert!(pc.pair(wifi(6), &invitation, 3).is_some());
+
+    let invitation = Invitation::from(&pc.qr());
+    let end = pc.pair_to_the_end(wifi(7), &invitation, 2);
+    assert_eq!(end.map(|(_, end)| end), taken);
+    assert!(pc.pair(wifi(7), &invitation, 4).is_some());
+
+    let code = pc.pairing.lock().code();
+    let end = pc.type_code_to_the_end(wifi(8), code, 2);
+    assert_eq!(end.ok().map(|(_, end)| end), taken);
+    let key = pc.type_code(wifi(8), code, 5).unwrap();
+
+    let mut slots: Vec<_> = pc.list().iter().map(|device| device.slot).collect();
+    slots.sort_unstable();
+    assert_eq!(slots, [2, 3, 4, 5].map(id));
+    assert_eq!(pc.news().len(), 4);
+    pc.shared.disconnect_ipad();
+    pc.tick();
+    assert!(pc.connect(8, 50_001, 80, &key).is_some(), "it connects");
 }
 
 /// An iPad on the cable and one on the network each pair with their own offer.
@@ -555,39 +644,49 @@ fn an_offer_carries_the_number_of_its_question() {
     }
 }
 
-/// An iPad asks for the key it holds. The PC says that it is there and has no
-/// such key; with the key, or without its list, it says nothing.
+/// An iPad asks for the key it holds. A PC without that key is there and can't
+/// show it, over the network and the cable; without its list it says nothing.
 #[test]
 fn an_ipad_hears_that_its_key_is_gone() {
-    let pc = Pc::new("key-gone");
+    use eternal_wire::v2::control::{identity_message, Identify, IDENTIFY_VERSION};
+    let mut pc = Pc::new("key-gone");
     let key = pc.move_over(wifi(5), 77, 2);
-    let known = |dev_id| {
-        let nonce = [4; 16];
-        let ask = Ask::Known { nonce, dev_id }.encode();
-        let answers = [wifi(5), cable()].map(|from| pc.say(from, &ask).pop());
-        let [answer, by_cable] = answers;
-        assert_eq!(answer.is_some(), by_cable.is_some());
-        let answer = answer?;
-        assert!(answer.len() <= ask.len());
-        Answer::parse(&answer).ok()
+    let shows = |pc: &mut Pc, dev_id| {
+        let ask = Identify {
+            version: IDENTIFY_VERSION,
+            nonce: [4; 16],
+            dev_id: Some(dev_id),
+        };
+        let ask = encode_control(0, 1, &ControlMessage::Identify(ask));
+        pc.now += Duration::from_secs(10);
+        let [answer, by_cable] = [wifi(5), cable()].map(|from| {
+            let answer = pc.say(from, &ask).pop()?;
+            assert!(answer.len() <= ask.len());
+            let ControlMessage::Identity(identity) = parsed(&answer) else {
+                panic!("not an identity");
+            };
+            let signed = identity_message(&[4; 16], identity.port, &identity.addresses);
+            Some(identity.proof == eternal_wire::v3::pairing::identity_mac(&key.k_dev, &signed))
+        });
+        assert_eq!(answer, by_cable);
+        answer
     };
-    assert_eq!(known(key.dev_id), None);
+    assert_eq!(shows(&mut pc, key.dev_id), Some(true));
     let being_saved = [6; 16];
-    let hold = |ids| pc.shared.v3.lock().as_mut().unwrap().host.adding = ids;
-    assert!(known(being_saved).is_some());
-    hold(vec![being_saved]);
-    assert_eq!(known(being_saved), None);
-    hold(vec![]);
+    let hold = |pc: &Pc, ids| pc.shared.v3.lock().as_mut().unwrap().host.adding = ids;
+    assert_eq!(shows(&mut pc, being_saved), Some(false));
+    hold(&pc, vec![being_saved]);
+    assert_eq!(shows(&mut pc, being_saved), None);
+    hold(&pc, vec![]);
     pc.remove(Some(id(2)));
     for connections in [Connections::Both, Connections::V3] {
         pc.shared.session.lock().set_connections(connections);
-        let answer = known(key.dev_id);
-        assert!(matches!(answer, Some(Answer::Here { nonce, .. }) if nonce == [4; 16]));
+        assert_eq!(shows(&mut pc, key.dev_id), Some(false));
     }
-    let asks = |pc: &Pc| pc.shared.session.lock().asking_for_code(pc.now).is_some();
-    assert!(!asks(&pc), "nobody types a code yet");
+    let asks = pc.shared.session.lock().asking_for_code(pc.now).is_some();
+    assert!(!asks, "nobody types a code yet");
     pc.shared.v3.lock().as_mut().unwrap().host.pairings = Pairings::Unavailable("a test".into());
-    assert_eq!(known(key.dev_id), None);
+    assert_eq!(shows(&mut pc, key.dev_id), None);
 }
 
 /// A PC that takes only sealed connections: a code that came unsealed is
@@ -614,7 +713,7 @@ fn a_code_counts_only_while_the_window_shows_it() {
     let mut pc = Pc::new("shown");
     pc.pairing.lock().has_window();
     let code = pc.pairing.lock().code();
-    assert_eq!(pc.type_code(wifi(5), code, 2), Err(Refusal::Wrong));
+    assert_eq!(pc.type_code(wifi(5), code, 2), Err(Refusal::NotShown));
     let answer = pc.hello_of(wifi(5), 2, 77, NONE, code);
     assert_eq!(status(&answer), Some(HelloStatus::Unauthorized));
 
@@ -622,7 +721,7 @@ fn a_code_counts_only_while_the_window_shows_it() {
     pc.now += CODE_SHOWN;
     assert_eq!(
         pc.type_code(wifi(5), code, 2),
-        Err(Refusal::Wrong),
+        Err(Refusal::NotShown),
         "too long ago"
     );
     pc.pairing.lock().code_is_shown(pc.now);
@@ -631,7 +730,7 @@ fn a_code_counts_only_while_the_window_shows_it() {
     let next = pc.pairing.lock().code();
     assert_eq!(
         pc.type_code(wifi(6), next, 3),
-        Err(Refusal::Wrong),
+        Err(Refusal::NotShown),
         "not shown yet"
     );
 }
@@ -726,6 +825,41 @@ fn a_stranger_asks_only_so_often_and_learns_nothing() {
     pc.now += Duration::from_secs(61);
     privately(&pc, wifi(7), 100);
     assert!(asks(&pc));
+    for last in 10..=250 {
+        privately(&pc, wifi(last), 1);
+    }
+    asks(&pc);
+    privately(&pc, wifi(251), 1);
+    assert!(asks(&pc), "however many others asked");
+}
+
+/// 180 days after its first v3 pairing the PC stops taking older iPads,
+/// whoever still connects. The window says so once, and the switch in
+/// Settings gives them 30 days more.
+#[test]
+fn older_ipads_have_a_last_day() {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    let mut pc = Pc::new("last-day");
+    let connections = |pc: &Pc| pc.shared.session.lock().connections();
+    pc.pairing.lock().ipads.seen(1_000, false, now_s());
+    pc.move_over(wifi(5), 77, 2);
+    pc.tick();
+    let token = pc.pairing.lock().token();
+    for n in 1..=179 {
+        pc.now += DAY;
+        pc.pairing
+            .lock()
+            .ipads
+            .seen(1_000 + n, true, now_s() + n * DAY.as_secs());
+        pc.tick();
+        assert_eq!(connections(&pc), Connections::Both, "day {n}");
+    }
+    pc.now += DAY + Duration::from_secs(60);
+    pc.tick();
+    assert_eq!(connections(&pc), Connections::V3);
+    assert_ne!(pc.pairing.lock().token(), token);
+    assert!(pc.pairing.lock().ipads.last_day_came());
+    assert_eq!(offer(&pc.hello(wifi(6), 78, token, 0)), None);
 }
 
 /// An iPad on the cable says that it stays disconnected, whatever the PC
@@ -831,20 +965,37 @@ fn every_wrong_code_counts() {
 fn the_cable_pairs_only_while_the_pc_is_unlocked() {
     let mut pc = Pc::new("cable");
     pc.locked = true;
-    let answer = pc.hello(cable(), 77, NONE, 0);
-    let [ControlMessage::HelloAck(ack)] = &answer[..] else {
-        panic!("{answer:?}");
-    };
-    assert_eq!(
-        (ack.status, ack.reason.as_str()),
-        (HelloStatus::Failed, "locked")
-    );
+    // Whatever the iPad's app knows, and whether or not the PC asks for codes.
+    for (required, version) in [(true, 3), (true, 2), (false, 3), (false, 2)] {
+        pc.pairing.lock().required = required;
+        let answer = pc.hello_of(cable(), version, 77, NONE, 0);
+        let [ControlMessage::HelloAck(ack)] = &answer[..] else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(
+            (ack.status, ack.reason.as_str()),
+            (HelloStatus::Failed, "locked")
+        );
+    }
+    pc.pairing.lock().required = true;
     pc.locked = false;
     let offered = offer(&pc.hello(cable(), 77, NONE, 0)).expect("unlocked");
     let key = pc
         .pair(cable(), &Invitation::from_offer(&offered, &NONE), 2)
         .unwrap();
+    let offered = offer(&pc.hello(cable(), 78, NONE, 0)).expect("unlocked");
     pc.locked = true;
+    let invitation = Invitation::from_offer(&offered, &NONE);
+    assert_eq!(pc.pair(cable(), &invitation, 3), None, "locked since");
+    pc.locked = false;
+    assert_eq!(pc.pair(cable(), &invitation, 3), None, "over for good");
+    pc.locked = true;
+    // One from before v3 that has the token goes on as it was.
+    let answer = pc.hello(cable(), 79, TOKEN, 0);
+    assert_eq!(offer(&answer), None);
+    assert_eq!(status(&answer), Some(HelloStatus::Ok));
+    pc.shared.disconnect_ipad();
+    pc.tick();
     assert!(pc.connect(5, 50_000, 77, &key).is_some());
 }
 
@@ -984,7 +1135,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
         clean();
         std::fs::write(&path, damaged).unwrap();
         let mut list = Ipads::open(path.clone(), true, now);
-        assert!(!list.close_if_all_moved(true, now));
+        assert!(!list.close_in_time(true, now).is_some());
         for saver in list.savers() {
             assert!(saver.flush(Duration::from_secs(20)));
         }
@@ -996,8 +1147,8 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
     let list = format!(r#"{{"ipads":[{{"id":3,"seen":{ahead}}}],"since":{ahead}}}"#);
     std::fs::write(&path, list).unwrap();
     let mut list = start(true);
-    assert!(!list.close_if_all_moved(true, now + 89 * DAY));
-    assert!(list.close_if_all_moved(true, now + 91 * DAY));
+    assert!(!list.close_in_time(true, now + 89 * DAY).is_some());
+    assert!(list.close_in_time(true, now + 91 * DAY).is_some());
     for saver in list.savers() {
         assert!(saver.flush(Duration::from_secs(20)));
     }

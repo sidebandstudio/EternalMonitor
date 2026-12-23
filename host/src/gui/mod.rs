@@ -1374,7 +1374,7 @@ impl AnalyzerApp {
             if pairing.required && others > 0 {
                 let number = others.to_string();
                 let others = trf(
-                    "Other iPads that will ask for the code once more: {number}",
+                    "Older iPad apps share one key. iPads that will ask for the code once more: {number}",
                     &[("number", &number)],
                 );
                 text = join(&[&text, &others]);
@@ -1672,6 +1672,7 @@ impl eframe::App for AnalyzerApp {
             self.record_tray_icon_use();
         }
         self.fix_exits();
+        self.save_new_token();
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
         }

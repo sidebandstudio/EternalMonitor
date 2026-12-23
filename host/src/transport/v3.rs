@@ -74,7 +74,7 @@ use eternal_wire::v3::host::{
     CloseReason, HostConfig, HostCredentials, HostOutput, HostSessions, PeerAddr, MAX_CREDENTIALS,
 };
 use eternal_wire::v3::pairing::{
-    PairCredentials, PairOutput, PairingConfig, PairingHost, QrPayload, StoreResult,
+    identity_mac, PairCredentials, PairOutput, PairingConfig, PairingHost, QrPayload, StoreResult,
 };
 use eternal_wire::v3::record::RECORD_OVERHEAD;
 use eternal_wire::v3::wire::{
@@ -416,9 +416,30 @@ struct Offers {
     pairing: PairingHost<PeerId>,
     /// The open one, the v2 token it is for, and until when it's given.
     shown: Option<(Offer, Option<Id16>, Instant)>,
+    /// The iPads it was given to, and where they are: the last at each place.
+    given: VecDeque<(PeerId, u64)>,
 }
 
+/// The iPads that move at one time.
+const GIVEN: usize = 16;
+
 impl Offers {
+    fn give(&mut self, to: PeerId, device: u64) {
+        self.given
+            .retain(|(peer, _)| peer.rate_bucket() != to.rate_bucket());
+        self.given.push_back((to, device));
+        if self.given.len() > GIVEN {
+            self.given.pop_front();
+        }
+    }
+
+    /// The iPad at `peer` that was given one.
+    fn taker(&self, peer: &PeerId) -> Option<u64> {
+        let mut given = self.given.iter();
+        let same = |(at, _): &&(PeerId, u64)| at.rate_bucket() == peer.rate_bucket();
+        given.find(same).map(|(_, device)| *device)
+    }
+
     fn close(&mut self) {
         self.pairing.close();
         self.shown = None;
@@ -449,6 +470,9 @@ pub struct V3Host {
     codes: CodeHost<PeerId>,
     /// Records the writer is adding.
     adding: Vec<Id16>,
+    /// Makes up what [`shown_key`](Self::shown_key) shows for a key the PC
+    /// doesn't have.
+    no_key: Zeroizing<Key32>,
     /// A job came back with the store closed: it stays closed until the
     /// host restarts.
     store_closed: bool,
@@ -505,6 +529,8 @@ impl V3Host {
     ) -> Self {
         let mut config = host_config(host_id);
         config.cookies = cookies;
+        let mut no_key = Zeroizing::new([0; 32]);
+        eternal_wire::v3::SystemRandom::default().fill(no_key.as_mut());
         let pairing = |method| {
             PairingHost::new(
                 PairingConfig {
@@ -521,6 +547,7 @@ impl V3Host {
         let offers = || Offers {
             pairing: pairing(PairMethod::Offer),
             shown: None,
+            given: VecDeque::new(),
         };
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
@@ -546,6 +573,7 @@ impl V3Host {
                 Box::new(eternal_wire::v3::SystemRandom::default()),
             ),
             adding: Vec::new(),
+            no_key,
             store_closed: false,
             queued: Vec::new(),
             origin: now,
@@ -628,10 +656,9 @@ impl V3Host {
         let kind = classify(datagram);
         if kind == V3Kind::Other {
             if let Ok((_, ControlMessage::Identify(asked))) = parse_control(datagram) {
-                // Which PC this is. An iPad that holds a key hears it from
-                // that key or not at all ([`Ask::Known`]), and the v2 token
-                // shows it only while the host takes v2.
-                let key = asked.dev_id.map(|dev_id| self.creds.key(&dev_id));
+                // Which PC this is. The v2 token shows it only while the host
+                // takes v2.
+                let key = asked.dev_id.map(|dev_id| self.shown_key(&dev_id));
                 let shows = match &key {
                     Some(key) => key.is_some(),
                     None => session.connections() == Connections::Both,
@@ -670,6 +697,10 @@ impl V3Host {
         let method = (kind == V3Kind::Handshake1)
             .then(|| eternal_wire::v3::wire::extension_tag(datagram).and_then(PairMethod::of_tag))
             .flatten();
+        if method == Some(PairMethod::Offer) && config.locked() {
+            // Somebody has to be there for it.
+            self.cable_offers.close();
+        }
         let record = (kind == V3Kind::Sealed)
             .then(|| eternal_wire::v3::record::RecordHeader::parse(datagram).ok())
             .flatten()
@@ -720,6 +751,17 @@ impl V3Host {
         Some(actions)
     }
 
+    /// What the PC shows an iPad that asks about the key `dev_id`: that key.
+    /// Without it the iPad gets a proof all the same, which isn't one. Then it
+    /// knows that the PC is there, and nobody else can tell the two apart.
+    /// None while the PC doesn't know whether it has the key.
+    fn shown_key(&self, dev_id: &Id16) -> Option<Zeroizing<Key32>> {
+        self.creds.key(dev_id).or_else(|| {
+            let knows = self.pairings == Pairings::Ready && !self.adding.contains(dev_id);
+            knows.then(|| Zeroizing::new(identity_mac(&self.no_key, dev_id)))
+        })
+    }
+
     /// Acts on the pairing's outputs: answers go out as they are (sealed, or
     /// message 2), and a confirmed record goes to the writer.
     fn apply_pairing(
@@ -747,6 +789,7 @@ impl V3Host {
                 PairOutput::Paired {
                     dev_id,
                     device_name,
+                    ..
                 } => {
                     info!(device = %device_name, "Paired an iPad: it can connect now");
                     if let Some(pairing) = config.pairing() {
@@ -826,14 +869,12 @@ impl V3Host {
             return None;
         };
         // The cable pairs an iPad without a code, so somebody has to be there.
-        let (required, known) = config.pairing().map_or((true, true), |pairing| {
-            let pairing = pairing.lock();
-            (pairing.required, pairing.is_paired(&hello))
-        });
+        let known = config
+            .pairing()
+            .is_none_or(|pairing| pairing.lock().is_paired(&hello));
         if source.link.is_usb() && !known && config.locked() {
             let v2 = session.connections() == Connections::Both;
-            let waits = hello.proto_max >= PROTOCOL_VERSION || v2;
-            if v2 && !required || !waits {
+            if hello.proto_max < PROTOCOL_VERSION && !v2 {
                 return None;
             }
             let locked = NotStreaming::Failed(FailedReason::Locked);
@@ -862,7 +903,11 @@ impl V3Host {
         let open = self.pairings == Pairings::Ready
             && self.creds.snapshot.len() + kept_free < MAX_CREDENTIALS
             && session.open_to_v3(now).is_ok()
-            && (over_cable || session.connections() == Connections::Both);
+            && if over_cable {
+                !config.locked()
+            } else {
+                session.connections() == Connections::Both
+            };
         if hello.proto_max < PROTOCOL_VERSION || !open {
             return None;
         }
@@ -880,6 +925,7 @@ impl V3Host {
             .shown
             .take()
             .filter(|(_, held, until)| *held == token && now < *until && offers.pairing.is_open());
+        offers.give(source, hello.device_id);
         let (offer, _, _) = offers.shown.insert(match shown {
             Some(shown) => shown,
             None => {
@@ -918,24 +964,17 @@ impl V3Host {
         config: &impl ConfigSource,
         now: Instant,
     ) -> Option<Vec<u8>> {
-        // The cable has no code, but keys.
-        let about_a_key = matches!(ask, Ask::Known { .. });
-        if source.link != LinkId::Udp && !(about_a_key && source.link.is_usb()) {
+        // The cable has no code.
+        if source.link != LinkId::Udp {
             return None;
         }
-        let ready = self.pairings == Pairings::Ready;
         match ask {
-            Ask::Known { dev_id, .. }
-                if !ready || self.creds.key(&dev_id).is_some() || self.adding.contains(&dev_id) =>
-            {
-                return None;
-            }
-            Ask::Who { nonce } | Ask::Share { nonce, .. } if !ready => {
+            Ask::Who { nonce } | Ask::Share { nonce, .. } if self.pairings != Pairings::Ready => {
                 let why = Refusal::Closed;
                 return Some(Answer::Refused { nonce, why }.encode());
             }
             Ask::Who { nonce } => session.someone_asks(source, nonce, now),
-            Ask::Share { .. } | Ask::Known { .. } => {}
+            Ask::Share { .. } => {}
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);
@@ -965,6 +1004,24 @@ impl V3Host {
         };
         if let Err(error) = renewed {
             warn!(%error, "Could not renew what a device paired with");
+        }
+    }
+
+    /// The iPad at `from` paired with an offer: each one moves once, whether
+    /// or not it connects then.
+    fn moved(&self, from: PeerId, dev_id: &Id16, config: &impl ConfigSource, now: Instant) {
+        let offers = if from.link.is_usb() {
+            &self.cable_offers
+        } else {
+            &self.offers
+        };
+        if let (Some(pairing), Some(device), Some(slot)) = (
+            config.pairing(),
+            offers.taker(&from),
+            self.creds.snapshot.slot_of(dev_id),
+        ) {
+            let now_s = self.wall_s(now);
+            pairing.lock().ipads.moved(device, &slot, now_s);
         }
     }
 
@@ -1499,9 +1556,15 @@ impl V3Host {
                             out.extend(pairing.stored(at, &dev_id, result, &self.creds));
                         }
                     }
-                    let paired = |out: &PairOutput<_>| matches!(out, PairOutput::Paired { .. });
-                    if out.iter().any(paired) {
+                    let from = out.iter().find_map(|out| match out {
+                        PairOutput::Paired { from, .. } => Some(*from),
+                        _ => None,
+                    });
+                    if let Some(from) = from {
                         self.used(method, config, now);
+                        if method == PairMethod::Offer {
+                            self.moved(from, &dev_id, config, now);
+                        }
                     }
                     self.apply_pairing(out, config, now, &mut actions);
                 }
@@ -1534,9 +1597,9 @@ impl V3Host {
                 let paired = !self.creds.snapshot.is_empty();
                 let closes = config.pairing().is_some_and(|pairing| {
                     let mut pairing = pairing.lock();
-                    let closes = pairing.ipads.close_if_all_moved(paired, now_s);
+                    let closes = pairing.ipads.close_in_time(paired, now_s).is_some();
                     if closes {
-                        // None of them needs it any more.
+                        // None of them may use it any more.
                         pairing.ask_everyone();
                         if let Err(error) = pairing.renew_token() {
                             warn!(%error, "Could not renew the pairing token");

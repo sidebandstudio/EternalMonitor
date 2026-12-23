@@ -13,11 +13,8 @@
 //! Every ask carries the iPad's nonce, and every answer gives it back. A host
 //! without v3 drops the first ask as an unknown type.
 //!
-//! [`Ask::Known`] is apart from that: an iPad with a key asks it beside every
-//! IDENTIFY, which only a host that has the key answers. One that is there
-//! and doesn't have it says so here. A wrong code shows when
-//! pairing message 1 can't be read: the host says so ([`Answer::Refused`]),
-//! and that exchange is over.
+//! A wrong code shows when pairing message 1 can't be read: the host says so
+//! ([`Answer::Refused`]), and that exchange is over.
 //!
 //! CPace's inputs: the six ASCII digits; `CI` is `lv_cat("ipad:" ‖ slot_id,
 //! "host:" ‖ host_id)`; `sid` is the iPad's nonce followed by the host's
@@ -63,12 +60,6 @@ pub enum Ask {
         ipad_version: String,
         point: Key32,
     },
-    /// Whether the host has the key of `dev_id`. It answers [`Answer::Here`]
-    /// only if it knows that it doesn't.
-    Known {
-        nonce: Id16,
-        dev_id: Id16,
-    },
 }
 
 /// Host → iPad.
@@ -101,6 +92,8 @@ pub enum Refusal {
     Paused = 2,
     /// The host can't pair now.
     Closed = 3,
+    /// The host shows no code.
+    NotShown = 4,
 }
 
 fn put_version(out: &mut Vec<u8>, version: &str) {
@@ -140,12 +133,6 @@ impl Ask {
                 put_version(&mut body, ipad_version);
                 body.extend_from_slice(point);
             }
-            Self::Known { nonce, dev_id } => {
-                body.push(3);
-                body.extend_from_slice(nonce);
-                body.extend_from_slice(dev_id);
-                body.resize(WHO_SIZE, 0);
-            }
         }
         wire::encode_plain(CODE_ASK_TYPE, &body)
     }
@@ -166,11 +153,6 @@ impl Ask {
                 ipad_version: r.version()?.to_string(),
                 point: r.array32()?,
             },
-            3 => {
-                let dev_id = r.array16()?;
-                r.take(WHO_SIZE - 33)?;
-                Self::Known { nonce, dev_id }
-            }
             _ => return Err(WireError::InvalidField("code_ask")),
         };
         end(&mut r)?;
@@ -235,6 +217,7 @@ impl Answer {
                     1 => Refusal::Wrong,
                     2 => Refusal::Paused,
                     3 => Refusal::Closed,
+                    4 => Refusal::NotShown,
                     _ => return Err(WireError::InvalidField("code_refusal")),
                 },
             },
@@ -359,8 +342,7 @@ impl<A: PeerAddr> CodeHost<A> {
         }
     }
 
-    /// The answer to an iPad's ask, if it gets one. The caller drops an
-    /// [`Ask::Known`] about a key it has.
+    /// The answer to an iPad's ask, if it gets one.
     pub fn answer(
         &mut self,
         now: Duration,
@@ -368,7 +350,7 @@ impl<A: PeerAddr> CodeHost<A> {
         ask: Ask,
         code: Result<u32, Refusal>,
     ) -> Option<Vec<u8>> {
-        let (Ask::Who { nonce } | Ask::Share { nonce, .. } | Ask::Known { nonce, .. }) = ask;
+        let (Ask::Who { nonce } | Ask::Share { nonce, .. }) = ask;
         let binding = [b"code".as_slice(), &nonce, &from.cookie_input()].concat();
         let Ask::Share {
             cookie,

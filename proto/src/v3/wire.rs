@@ -365,6 +365,9 @@ pub const INNER_PAIR_ABORT: u8 = 0x57;
 
 /// `PairRefused` reason: storing the record would exceed a cap.
 pub const PAIR_REFUSED_TOO_MANY: u8 = 1;
+/// `PairRefused` reason: another key is in use in the iPad's slot, and the
+/// confirm doesn't prove that key. The iPad pairs again with a fresh slot.
+pub const PAIR_REFUSED_SLOT_TAKEN: u8 = 2;
 
 /// The sealed messages of a pairing exchange.
 #[derive(Debug, Clone, PartialEq, Eq)]

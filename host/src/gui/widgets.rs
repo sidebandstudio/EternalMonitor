@@ -391,6 +391,11 @@ pub fn truncated(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -
     response
 }
 
+/// Whether the person has this window in front. A test's window doesn't say.
+pub fn in_front(ui: &Ui) -> bool {
+    ui.input(|input| input.viewport().focused != Some(false))
+}
+
 /// `shown` cut to `width` at the end of its sentence where it holds
 /// right-to-left text drawn reordered: a translation, or a status line of
 /// parts joined with " · " left to right, which keeps the parts that fit and

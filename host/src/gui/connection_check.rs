@@ -720,8 +720,8 @@ pub(super) fn no_list_text(platform: Platform, why: NoList) -> (&'static str, &'
                 tr("This Mac can't read its list of devices"),
             ),
             platform.says(
-                tr("Start over, then each iPad scans the code once more."),
-                tr("Start over, then each device scans the code once more."),
+                tr("Start over, then pair each iPad again. Your settings stay as they are."),
+                tr("Start over, then pair each device again. Your settings stay as they are."),
             ),
         ),
         NoList::Unsigned => (

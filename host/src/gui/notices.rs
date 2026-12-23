@@ -65,6 +65,29 @@ impl AnalyzerApp {
         }
     }
 
+    /// Once, when the last day for iPads without a private connection is over.
+    fn older_ipads_notice(&mut self, ui: &mut Ui) {
+        if !self.control.shared.pairing.lock().ipads.last_day_came() {
+            return;
+        }
+        let dismiss = tr("Dismiss");
+        let width = widgets::button_width(ui, None, dismiss);
+        let mut seen = false;
+        widgets::banner(
+            ui,
+            ACCENT,
+            Icon::Tablet,
+            tr("Older iPad apps can't connect any more"),
+            tr("Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days."),
+            width,
+            |ui| seen = widgets::button(ui, Tone::Secondary, None, dismiss).clicked(),
+        );
+        ui.add_space(GAP - 10.0);
+        if seen {
+            self.control.shared.pairing.lock().ipads.last_day_seen();
+        }
+    }
+
     /// Restart and fault notices, most urgent first. What keeps an iPad from
     /// connecting has its place on the home page itself (see `home.rs`).
     pub(super) fn notices(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
@@ -93,6 +116,7 @@ impl AnalyzerApp {
             ui.add_space(GAP - 10.0);
         }
         self.paired_notices(ui);
+        self.older_ipads_notice(ui);
         if self.tablet_mode() {
             // Display capture, encoder and virtual driver warnings don't
             // apply to an input-only session.

@@ -322,34 +322,34 @@ fn an_ipad_pairs_and_the_host_stores_second() {
     assert_eq!(*accept.k_new, **pending.key);
 }
 
+/// The key in use in a slot gives way only to a pairing that proves that key.
+/// Any other hears that the slot is taken, nothing is written, and the same
+/// QR pairs it in a slot of its own.
 #[test]
-fn a_replace_proof_sets_replaces_only_for_the_active_record() {
+fn a_slot_in_use_needs_the_proof_of_its_key() {
     let old = ClientKey {
         dev_id: [0x11; 16],
         k_dev: [0x12; 32],
     };
+    let forged = ClientKey {
+        dev_id: old.dev_id,
+        k_dev: [0x13; 32],
+    };
+    let active = Some((old.dev_id, old.k_dev));
+    let another = Some(([0x21; 16], [0x22; 32]));
     /// The slot's active record, the proof sent, and the `replaces` expected.
-    type Case = (Option<(Id16, Key32)>, Option<ClientKey>, Option<Id16>);
-    let cases: [Case; 4] = [
-        // The slot's active key: replaces it.
-        (
-            Some((old.dev_id, old.k_dev)),
-            Some(old.clone()),
-            Some(old.dev_id),
-        ),
-        // A proof from another key: no replaces.
-        (
-            Some((old.dev_id, old.k_dev)),
-            Some(ClientKey {
-                dev_id: old.dev_id,
-                k_dev: [0x13; 32],
-            }),
-            None,
-        ),
-        // A dev_id that isn't the active one: no replaces.
-        (Some(([0x21; 16], [0x22; 32])), Some(old.clone()), None),
-        // No active record: no replaces.
-        (None, Some(old.clone()), None),
+    type Case = (
+        Option<(Id16, Key32)>,
+        Option<ClientKey>,
+        Result<Option<Id16>, ()>,
+    );
+    let cases: [Case; 5] = [
+        (active, Some(old.clone()), Ok(Some(old.dev_id))),
+        (active, Some(forged), Err(())),
+        (active, None, Err(())),
+        (another, Some(old.clone()), Err(())),
+        // Nothing to replace.
+        (None, Some(old), Ok(None)),
     ];
     for (active, proof, expected) in cases {
         let mut host = host();
@@ -360,8 +360,17 @@ fn a_replace_proof_sets_replaces_only_for_the_active_record() {
         };
         let mut ipad = to_msg2(&mut host, &qr, &creds);
         let confirm = ipad.confirm(proof.as_ref()).unwrap();
-        let pending = store_of(host.handle_datagram(T0, &ADDR, &confirm, &creds)).unwrap();
-        assert_eq!(pending.replaces, expected);
+        let out = host.handle_datagram(T0, &ADDR, &confirm, &creds);
+        let Ok(replaces) = expected else {
+            assert!(out.iter().all(|out| !matches!(out, PairOutput::Store(_))));
+            let taken = PairResult::Refused(PAIR_REFUSED_SLOT_TAKEN);
+            assert_eq!(ipad.handle_record(&sends(&out)[0]), Some(taken));
+            let free = Creds::default();
+            let again = host.handle_datagram(T0, &ADDR, client(&qr, 9).msg1(), &free);
+            assert!(!again.is_empty(), "the QR is still good");
+            continue;
+        };
+        assert_eq!(store_of(out).unwrap().replaces, replaces);
     }
 }
 

@@ -125,6 +125,20 @@ fn a_wrong_code_is_refused_and_counts_once() {
     assert!(heard.wrong.is_none() && host.pairing.in_flight(ms(405)));
 }
 
+/// The number is the host's own, so a device that says the same twice made
+/// two tries.
+#[test]
+fn every_wrong_try_has_a_number_of_its_own() {
+    let mut host = host();
+    let mut tries = std::collections::HashSet::new();
+    for n in 0..3 {
+        let at = (EXCHANGE_LIFETIME + ms(1)) * n;
+        let ipad = agree(&mut host, at, ADDR, CODE + 1);
+        let heard = hear(&mut host, at, ADDR, ipad.msg1());
+        assert!(tries.insert(heard.wrong.unwrap()), "try {n}");
+    }
+}
+
 #[test]
 fn a_code_the_host_no_longer_shows_or_takes_is_refused_uncounted() {
     for (now, why) in [
@@ -264,10 +278,6 @@ fn asks_and_answers_round_trip_exactly() {
             slot_id: SLOT,
             ipad_version: "0.4.0".into(),
             point: [3; 32],
-        },
-        Ask::Known {
-            nonce: [1; 16],
-            dev_id: [5; 16],
         },
     ];
     for ask in asks {

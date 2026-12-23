@@ -22,7 +22,9 @@
 //!    only for the slot's current active record), stores the pending record
 //!    (the caller runs that write, [`PairOutput::Store`]), and only then
 //!    sends a sealed `PairDone` with the slot status, or `PairRefused` when a
-//!    cap would be exceeded. The QR's secret is used up.
+//!    cap would be exceeded. The QR's secret is used up. A slot with an
+//!    active record and no proof is refused as taken, before any write: the
+//!    iPad pairs again, with the same secret and a fresh slot.
 //!
 //! `h` is the Noise handshake hash. A retried `PairConfirm` is a new record
 //! with a fresh counter; once the record is stored, the host answers it with
@@ -42,7 +44,7 @@ use super::host::{PeerAddr, ResendSlots, SourceLimiter};
 use super::record::{Opener, RecordHeader, Sealer};
 use super::wire::{
     self, PairAccept, PairHello, PairMessage, PairMethod, SlotStatus, V3Kind, MAX_NOISE_MESSAGE,
-    PAIR_REFUSED_TOO_MANY, RIGHT_CONTROLS, RIGHT_SCREEN,
+    PAIR_REFUSED_SLOT_TAKEN, PAIR_REFUSED_TOO_MANY, RIGHT_CONTROLS, RIGHT_SCREEN,
 };
 use super::{lv_cat, Id16, Key32, Random, V3Error, Zeroizing, PROTOCOL_VERSION, SESSION_ID_FLAG};
 use crate::v2::control::Offer;
@@ -396,6 +398,8 @@ pub enum PairOutput<A> {
     Store(PendingPairing),
     /// The record is stored and the iPad told.
     Paired {
+        /// Where its confirm came from.
+        from: A,
         dev_id: Id16,
         device_name: String,
     },
@@ -934,13 +938,22 @@ impl<A: PeerAddr> PairingHost<A> {
                 }
                 match attempt.step {
                     Step::AwaitingConfirm => {
-                        // `replaces` only for the slot's active record, with
-                        // a valid proof from its key.
-                        let replaces = replace.and_then(|(old, proof)| {
-                            let (active, k_old) = creds.active_in_slot(&attempt.slot_id)?;
-                            (active == old && mac_matches(&k_old, b"replace", &attempt.h, &proof))
-                                .then_some(old)
+                        // The key in use in the slot only gives way to one
+                        // that comes with its proof. Its session would be
+                        // refused later, with the iPad paired for nothing.
+                        let active = creds.active_in_slot(&attempt.slot_id);
+                        let proven = active.as_ref().is_none_or(|(active, k_old)| {
+                            replace.is_some_and(|(old, proof)| {
+                                old == *active && mac_matches(k_old, b"replace", &attempt.h, &proof)
+                            })
                         });
+                        if !proven {
+                            attempt.step = Step::Refused(PAIR_REFUSED_SLOT_TAKEN);
+                            attempt.deadline = now + self.config.answered_lifetime;
+                            Self::answer(now, attempt, creds, out);
+                            return;
+                        }
+                        let replaces = active.map(|(active, _)| active);
                         attempt.step = Step::Storing;
                         attempt.authorized = true;
                         out.push(PairOutput::Store(PendingPairing {
@@ -1021,6 +1034,7 @@ impl<A: PeerAddr> PairingHost<A> {
                 self.window.take_if(|w| w.generation == generation);
                 Self::answer(now, attempt, creds, &mut out);
                 out.push(PairOutput::Paired {
+                    from: attempt.peer.clone(),
                     dev_id: *dev_id,
                     device_name: attempt.device_name.clone(),
                 });

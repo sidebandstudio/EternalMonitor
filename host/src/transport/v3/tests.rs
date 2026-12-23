@@ -2112,14 +2112,17 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
         Pairing::new(true, [0x22; 16]).unwrap(),
     ));
     let at = rig.at();
-    let ask = |rig: &mut Rig, dev_id| {
+    let mut last = 0;
+    let mut ask = |rig: &mut Rig, dev_id| {
+        // One address asks only so often.
+        last += 1;
         let nonce = [9; 16];
         let asked = ControlMessage::Identify(Identify {
             version: IDENTIFY_VERSION,
             nonce,
             dev_id,
         });
-        let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 5], 50_000)));
+        let from = PeerId::udp(SocketAddr::from(([10, 0, 0, last], 50_000)));
         rig.host
             .handle_datagram(
                 &mut rig.session,
@@ -2148,7 +2151,16 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
     assert_eq!(identity.proof, proof);
     for connections in [Connections::Both, Connections::V3] {
         rig.session.set_connections(connections);
-        assert_eq!(ask(&mut rig, Some(id(2))), None, "a key it doesn't have");
+        // Without the key it shows none, and the same one each time.
+        let without = ask(&mut rig, Some(id(2))).expect("the host is there");
+        let signed = identity_message(&without.nonce, without.port, &without.addresses);
+        let mac = |key| eternal_wire::v3::pairing::identity_mac(key, &signed);
+        assert_ne!(without.proof, mac(&key(2)));
+        let by_token = config.0.lock().identity_proof(&[9; 16], port, addresses);
+        assert_ne!(without.proof, by_token);
+        assert_eq!(ask(&mut rig, Some(id(2))), Some(without.clone()));
+        let another = ask(&mut rig, Some(id(3))).unwrap();
+        assert_ne!(another.proof, without.proof);
     }
     assert_eq!(ask(&mut rig, None), None, "nobody uses the token any more");
     assert!(ask(&mut rig, Some(id(1))).is_some());
@@ -2221,14 +2233,14 @@ fn a_re_pairing_with_a_replace_proof_takes_over_the_slot() {
         "the old record is retired at Finalize"
     );
 
-    // Without a proof, the same slot's new record conflicts at its commit.
+    // Without a proof the device hears that the slot is in use.
     let mut rig = Rig::new(&world(&[(0x11, 1, None, true, 0)]));
-    let mut pad = Pad::new(50_000);
+    let pad = Pad::new(50_000);
     let (_, key, answer) = pair(&mut rig, pad.addr, 1, None);
-    assert!(matches!(answer, Some(PairResult::Done(_))));
-    connect_with(&mut rig, &mut pad, &key);
-    assert!(pad.saw(|o| matches!(o, ClientOutput::Refused { dev_id, .. } if *dev_id == key.dev_id)));
+    let taken = eternal_wire::v3::wire::PAIR_REFUSED_SLOT_TAKEN;
+    assert_eq!(answer, Some(PairResult::Refused(taken)));
     assert_eq!(rig.state(0x11), Some(RecordState::Active));
+    assert!(rig.store().snapshot().key(&key.dev_id).is_none());
 }
 
 #[test]
@@ -2241,7 +2253,7 @@ fn caps_refuse_a_pairing_and_a_full_host_opens_no_window() {
         (0x14, 1, Some(0x11), false, 0),
     ]));
     let pad = Pad::new(50_000);
-    let (_, key, answer) = pair(&mut rig, pad.addr, 1, None);
+    let (_, key, answer) = pair(&mut rig, pad.addr, 1, Some(0x11));
     assert_eq!(
         answer,
         Some(PairResult::Refused(

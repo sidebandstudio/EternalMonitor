@@ -263,12 +263,18 @@ impl Pairing {
         self.window = true;
     }
 
-    /// The window shows the code.
+    pub fn is_private(&self) -> bool {
+        self.private
+    }
+
+    /// The person has the code in front of them: the window that shows it is
+    /// the one they use, or they asked for the code there.
     pub fn code_is_shown(&mut self, now: Instant) {
         self.code_seen = Some(now);
     }
 
-    fn code_counts(&self, now: Instant) -> bool {
+    /// Whether a typed code counts. The window shows it only then.
+    pub fn code_counts(&self, now: Instant) -> bool {
         !(self.private && self.window)
             || self
                 .code_seen
@@ -407,21 +413,25 @@ impl Pairing {
     /// Whether the host offers v3 to the iPad behind `hello` ([`Offer`]), and
     /// the token the offer is for. An iPad with a code or a QR code to give
     /// pairs with that first. While pairing is off, one on the network gets
-    /// none: a key would outlast the switch. So does one that moved before:
-    /// each moves once.
+    /// none: a key would outlast the switch. So does one that moved before,
+    /// as each moves once, and one without a number to know it by.
     ///
     /// [`Offer`]: eternal_wire::v2::control::Offer
     pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
         if peer.link.is_usb() {
             return Some(None);
         }
-        (self.required && self.is_paired(hello) && !self.ipads.has_moved(hello.device_id))
-            .then_some(Some(self.token))
+        (self.required && self.is_paired(hello) && hello.device_id != 0).then_some(Some(self.token))
     }
 
-    /// Whether `hello` comes from an iPad this PC is paired with.
+    /// Whether `hello` comes from an iPad this PC is paired with. One that
+    /// moved to v3 has a key instead, and its token doesn't count.
     pub fn is_paired(&self, hello: &Hello2) -> bool {
-        bool::from(hello.auth_token.ct_eq(&self.token))
+        bool::from(hello.auth_token.ct_eq(&self.token)) && !self.has_moved(hello)
+    }
+
+    fn has_moved(&self, hello: &Hello2) -> bool {
+        self.private && self.ipads.has_moved(hello.device_id)
     }
 
     /// Somebody sent a code unsealed to a PC that takes only sealed
@@ -447,8 +457,8 @@ impl Pairing {
             // Turning pairing off lets iPads in, never a browser.
             return Err(HelloStatus::Unauthorized);
         }
-        if !self.required {
-            let paired = peer.link.is_usb() || bool::from(hello.auth_token.ct_eq(&self.token));
+        if !self.required && (peer.link.is_usb() || !self.has_moved(hello)) {
+            let paired = peer.link.is_usb() || self.is_paired(hello);
             // One that shows nothing but its buttons has none until it is
             // paired, so it still is asked to.
             if paired || hello.feature_caps & FEATURE_ONLY_DECK == 0 {
@@ -568,7 +578,7 @@ impl Pairing {
         if blocked || self.sealed_budget.paused(now) {
             Err(Refusal::Paused)
         } else if !self.code_counts(now) {
-            Err(Refusal::Wrong)
+            Err(Refusal::NotShown)
         } else {
             Ok(self.code)
         }
@@ -674,7 +684,8 @@ pub(crate) struct FailedRequest {
 }
 
 /// How often somebody at one address can have the window ask who it is: as
-/// often as it may try to pair.
+/// often as it may try to pair. The address that has waited longest makes room
+/// for another, so that many of them never keep a new one out.
 #[derive(Default)]
 pub(crate) struct Asks(RateLimiter);
 
@@ -689,6 +700,7 @@ impl Asks {
             return true;
         };
         let blocked = self.0.blocked(source, now);
+        self.0.make_room(source);
         self.0.fail(source, ask.into(), now);
         !blocked
     }
@@ -741,6 +753,16 @@ impl RateLimiter {
             .get(&source)
             .or(self.overflow.as_ref())
             .is_some_and(|entry| entry.blocked(now))
+    }
+    /// Forgets the oldest entry if `source` would find no place.
+    fn make_room(&mut self, source: Source) {
+        if self.entries.len() < MAX_IPS || self.entries.contains_key(&source) {
+            return;
+        }
+        let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.since);
+        if let Some(oldest) = oldest.map(|(source, _)| *source) {
+            self.entries.remove(&oldest);
+        }
     }
     /// True only when this failure starts a ban (one warning per ban).
     fn fail(&mut self, source: Source, request: FailedRequest, now: Instant) -> bool {
@@ -1165,6 +1187,51 @@ mod tests {
             guess(&mut pairing, 200, later).err(),
             Some(HelloStatus::RateLimited)
         );
+    }
+
+    #[test]
+    fn a_sealed_code_counts_only_while_the_window_shows_it() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        pairing.turn_private();
+        let now = Instant::now();
+        assert!(pairing.code_for(wifi(1), now).is_ok(), "there is no window");
+        pairing.has_window();
+        assert_eq!(pairing.code_for(wifi(1), now), Err(Refusal::NotShown));
+        pairing.code_is_shown(now);
+        let last = now + CODE_SHOWN - Duration::from_millis(1);
+        assert_eq!(pairing.code_for(wifi(1), last), Ok(pairing.code()));
+        let over = pairing.code_for(wifi(1), now + CODE_SHOWN);
+        assert_eq!(over, Err(Refusal::NotShown));
+        // The next code hasn't been shown yet.
+        pairing.rotate_code().unwrap();
+        assert_eq!(pairing.code_for(wifi(1), now), Err(Refusal::NotShown));
+    }
+
+    #[test]
+    fn the_pauses_for_sealed_codes_get_longer_until_a_device_pairs() {
+        let mut pairing = Pairing::new(true, [7; 16]).unwrap();
+        pairing.turn_private();
+        let mut now = Instant::now();
+        let mut n = 0u32;
+        let mut pause = |pairing: &mut Pairing| {
+            for _ in 0..CODE_BUDGET {
+                assert_eq!(pairing.code_pairing_paused(now), None);
+                n += 1;
+                let mut nonce = [0; 16];
+                nonce[..4].copy_from_slice(&n.to_le_bytes());
+                pairing.wrong_code(wifi(n), nonce, now);
+            }
+            assert_eq!(pairing.code_for(wifi(n + 1), now), Err(Refusal::Paused));
+            let left = pairing.code_pairing_paused(now).unwrap();
+            now += left;
+            left.as_secs() / BUDGET_WINDOW.as_secs()
+        };
+        assert_eq!([(); 3].map(|()| pause(&mut pairing)), [1, 2, 4]);
+        pairing.paired(NewPairing {
+            name: "iPad".into(),
+            slot: None,
+        });
+        assert_eq!([(); 2].map(|()| pause(&mut pairing)), [1, 2]);
     }
 
     #[test]

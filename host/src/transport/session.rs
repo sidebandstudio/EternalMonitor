@@ -2176,9 +2176,9 @@ impl Session {
     /// An iPad checking that this is the PC it paired with, at the address
     /// it asked, before it reconnects there. It starts no session and works
     /// while another device streams, and through the standby responder while
-    /// nothing streams. Only Wi-Fi asks, within
-    /// [`IdentifyLimiter`]'s bounds. It proves the pairing token, or `key`,
-    /// the v3 key the iPad asked about.
+    /// nothing streams. On Wi-Fi within [`IdentifyLimiter`]'s bounds. It
+    /// proves the pairing token, or `key`, the v3 key the iPad asked about;
+    /// only that also over the cable, which has no address.
     pub(super) fn answer_identify(
         &mut self,
         source: PeerId,
@@ -2188,8 +2188,11 @@ impl Session {
         now: Instant,
     ) -> Actions {
         let mut actions = Actions::default();
-        let (LinkId::Udp, Some(asker)) = (source.link, source.addr) else {
-            return actions;
+        let over_cable = source.link.is_usb() && key.is_some();
+        let asker = match (source.link, source.addr) {
+            (LinkId::Udp, Some(asker)) => Some(asker.ip()),
+            _ if over_cable => None,
+            _ => return actions,
         };
         let Some(pairing) = config.pairing() else {
             return actions;
@@ -2197,10 +2200,15 @@ impl Session {
         if request.version != eternal_wire::v2::control::IDENTIFY_VERSION {
             return actions;
         }
-        let Some((port, addresses)) = config.identity_endpoints() else {
+        let endpoints = if over_cable {
+            Some((0, Vec::new()))
+        } else {
+            config.identity_endpoints()
+        };
+        let Some((port, addresses)) = endpoints else {
             return actions;
         };
-        if !self.identify_limiter.allow(asker.ip(), now) {
+        if asker.is_some_and(|ip| !self.identify_limiter.allow(ip, now)) {
             return actions;
         }
         let addresses: Vec<[u8; 4]> = addresses

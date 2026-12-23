@@ -9,7 +9,7 @@ use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
-use crate::i18n::{self, tr, Lang};
+use crate::i18n::{self, tr, trf, Lang};
 use crate::pairing::NewPairing;
 use crate::transport::session::Connections;
 use crate::transport::v3::NoList;
@@ -265,18 +265,26 @@ impl AnalyzerApp {
         let Some(takes) = crate::transport::v3::takes_older(&self.control.shared) else {
             return;
         };
-        let text = if takes {
-            tr("Turns off by itself once all your iPads have a newer app.")
-        } else {
-            tr("An older app has to be updated before it connects.")
+        let days = {
+            let pairing = self.control.shared.pairing.lock();
+            pairing.ipads.days_left(crate::ipads::now_s())
+        };
+        let text = match (takes, days) {
+            (true, Some(days)) => trf(
+                "They can't connect privately yet. Days until this turns off by itself: {number}",
+                &[("number", &days.to_string())],
+            ),
+            (true, None) => tr("They can't connect privately yet. This turns off by itself once all your iPads have a newer app.").to_owned(),
+            (false, _) => tr("They can't connect privately. Update EternalMonitor on the iPad, then it connects.").to_owned(),
         };
         let mut take = takes;
-        widgets::setting_row(ui, tr("Let older iPad apps connect"), text, 64.0, |ui| {
+        widgets::setting_row(ui, tr("Let older iPad apps connect"), &text, 64.0, |ui| {
             widgets::toggle(ui, &mut take, "Let older iPad apps connect");
         });
         widgets::rule(ui);
         if take != takes {
             crate::transport::v3::take_older(&self.control.shared, take);
+            self.save_new_token();
         }
     }
 

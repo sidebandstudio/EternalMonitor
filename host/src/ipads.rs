@@ -5,10 +5,11 @@
 //! until every one it has seen in the last 90 days has moved to v3. Then it
 //! stops by itself. A PC that was in use before it kept this list can't know
 //! about every iPad yet: it waits 90 days from the first start with the list.
-//! The switch in Settings stops it sooner, or lets those iPads in again for
-//! as long. Nothing else does: that it stopped is written down twice, in this
-//! list and beside the keys ([`Ipads::beside_the_keys`]), and either is
-//! enough.
+//! 180 days after the first v3 pairing it stops in any case, whoever connects
+//! until then, and the window says so once. The switch in Settings stops it
+//! sooner, or lets those iPads in again for 30 days. Nothing else does: that
+//! it stopped is written down twice, in this list and beside the keys
+//! ([`Ipads::beside_the_keys`]), and either is enough.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +27,10 @@ const LET_IN: &str = "let in";
 const TURNED_AWAY: &str = "turned away";
 const DAY: u64 = 24 * 60 * 60;
 const REMEMBERED: u64 = 90 * DAY;
+/// From the first v3 pairing to the last day.
+const MOVING: u64 = 180 * DAY;
+/// And from the switch in Settings.
+const LET_IN_AGAIN: u64 = 30 * DAY;
 const MAX_IPADS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +55,19 @@ struct Saved {
     /// iPads without v3 are turned away.
     #[serde(default)]
     closed: bool,
+    /// When they are at the latest. Which iPads connect never moves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_day: Option<u64>,
+    /// The last day came, and the window hasn't said so.
+    #[serde(default)]
+    unsaid: bool,
+}
+
+/// Why iPads without v3 are turned away from now on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    AllMoved,
+    LastDay,
 }
 
 /// The list, and the file it's kept in.
@@ -58,9 +76,9 @@ pub struct Ipads {
     saved: Saved,
     path: Option<PathBuf>,
     saver: Arc<RecordSaver>,
-    /// The file held no list that can be read: whether iPads without v3 were
+    /// There was no list that can be read: whether iPads without v3 were
     /// turned away is unknown.
-    unreadable: bool,
+    is_new: bool,
     note: Option<PathBuf>,
     note_saver: Arc<RecordSaver>,
 }
@@ -108,8 +126,8 @@ impl Ipads {
             complete: fresh && !there,
             ..Saved::default()
         };
+        ipads.is_new = true;
         if there {
-            ipads.unreadable = true;
             ipads.set_aside();
         }
         ipads.save();
@@ -148,7 +166,7 @@ impl Ipads {
     /// Without a list, a PC that has one goes on as if it had stopped taking
     /// iPads without v3.
     pub fn keys_opened(&mut self, paired: bool) {
-        if std::mem::take(&mut self.unreadable) && paired {
+        if std::mem::take(&mut self.is_new) && paired {
             self.saved.closed = true;
         }
         self.save();
@@ -174,6 +192,9 @@ impl Ipads {
         let seen = self.saved.ipads.iter_mut().map(|ipad| &mut ipad.seen);
         for at in seen.chain([&mut self.saved.since]) {
             *at = (*at).min(now_s);
+        }
+        if let Some(last) = &mut self.saved.last_day {
+            *last = (*last).min(now_s + MOVING);
         }
     }
 
@@ -272,23 +293,58 @@ impl Ipads {
         if takes {
             self.saved.since = now_s;
             self.saved.complete = false;
+            self.saved.last_day = Some(now_s + LET_IN_AGAIN);
         }
+        self.saved.unsaid = false;
         self.save();
         self.write_note();
     }
 
-    /// Turns iPads without v3 away from now on, if all have moved. `paired`:
-    /// an iPad has a v3 pairing.
-    pub fn close_if_all_moved(&mut self, paired: bool, now_s: u64) -> bool {
+    /// The days left until the last one, once that is known.
+    pub fn days_left(&self, now_s: u64) -> Option<u64> {
+        let left = self.saved.last_day?.saturating_sub(now_s);
+        Some(left.div_ceil(DAY))
+    }
+
+    /// Whether the window has to say that the last day came.
+    pub fn last_day_came(&self) -> bool {
+        self.saved.unsaid
+    }
+
+    /// The person has seen it.
+    pub fn last_day_seen(&mut self) {
+        self.saved.unsaid = false;
+        self.save();
+    }
+
+    /// Turns iPads without v3 away from now on, if all have moved or the last
+    /// day is over. `paired`: an iPad has a v3 pairing. The first one sets
+    /// that day.
+    pub fn close_in_time(&mut self, paired: bool, now_s: u64) -> Option<Closed> {
         self.no_later_than(now_s);
-        if self.saved.closed || !paired || !self.all_moved(now_s) {
-            return false;
+        if self.saved.closed {
+            return None;
         }
-        info!("Every iPad this PC knows has the new connection: older ones are turned away now");
+        if paired && self.saved.last_day.is_none() {
+            self.saved.last_day = Some(now_s + MOVING);
+            self.save();
+        }
+        let why = if paired && self.all_moved(now_s) {
+            info!(
+                "Every iPad this PC knows has the new connection: older ones are turned away now"
+            );
+            Closed::AllMoved
+        } else if self.saved.last_day.is_some_and(|last| now_s >= last) {
+            info!("The last day for iPads without the new connection is over: they are turned away now");
+            self.saved.unsaid = true;
+            Closed::LastDay
+        } else {
+            return None;
+        };
         self.saved.closed = true;
         self.save();
         self.write_note();
-        true
+        Some(why)
     }
 }
 
@@ -309,26 +365,33 @@ mod tests {
         }
     }
 
+    /// Whether this closes it because all have moved.
+    fn closes(ipads: &mut Ipads, paired: bool, now_s: u64) -> bool {
+        let why = ipads.close_in_time(paired, now_s);
+        assert_ne!(why, Some(Closed::LastDay));
+        why.is_some()
+    }
+
     #[test]
     fn a_new_pc_stops_taking_older_ipads_once_its_own_have_moved() {
         let mut ipads = list(true);
-        assert!(!ipads.close_if_all_moved(false, DAY), "it has none yet");
+        assert!(!closes(&mut ipads, false, DAY), "it has none yet");
         ipads.seen(1, false, DAY);
         ipads.seen(2, false, DAY);
         ipads.moved(1, &SLOT, DAY);
-        assert!(!ipads.close_if_all_moved(true, 2 * DAY));
+        assert!(!closes(&mut ipads, true, 2 * DAY));
         ipads.moved(2, &[8; 16], DAY);
-        assert!(ipads.close_if_all_moved(true, 2 * DAY));
+        assert!(closes(&mut ipads, true, 2 * DAY));
         assert!(!ipads.takes_older());
-        assert!(!ipads.close_if_all_moved(true, 2 * DAY), "only once");
+        assert!(!closes(&mut ipads, true, 2 * DAY), "only once");
     }
 
     #[test]
     fn an_ipad_not_seen_for_90_days_holds_nothing_up() {
         let mut ipads = list(true);
         ipads.seen(1, false, DAY);
-        assert!(!ipads.close_if_all_moved(true, 90 * DAY));
-        assert!(ipads.close_if_all_moved(true, 91 * DAY));
+        assert!(!closes(&mut ipads, true, 90 * DAY));
+        assert!(closes(&mut ipads, true, 91 * DAY));
     }
 
     #[test]
@@ -336,7 +399,7 @@ mod tests {
         let mut ipads = list(true);
         ipads.seen(0, true, DAY);
         assert_eq!(ipads.not_moved(DAY), 0);
-        assert!(ipads.close_if_all_moved(true, DAY));
+        assert!(closes(&mut ipads, true, DAY));
     }
 
     #[test]
@@ -356,9 +419,9 @@ mod tests {
         ipads.saved.since = 1_000 * DAY;
         ipads.seen(1, false, 1_000 * DAY);
         // The clock was wrong, and is right again.
-        assert!(!ipads.close_if_all_moved(true, 100 * DAY));
-        assert!(!ipads.close_if_all_moved(true, 189 * DAY));
-        assert!(ipads.close_if_all_moved(true, 190 * DAY));
+        assert!(!closes(&mut ipads, true, 100 * DAY));
+        assert!(!closes(&mut ipads, true, 189 * DAY));
+        assert!(closes(&mut ipads, true, 190 * DAY));
     }
 
     #[test]
@@ -366,13 +429,92 @@ mod tests {
         let mut ipads = list(false);
         ipads.seen(1, false, DAY);
         ipads.moved(1, &SLOT, DAY);
-        assert!(!ipads.close_if_all_moved(true, 90 * DAY));
-        assert!(ipads.close_if_all_moved(true, 91 * DAY));
-        // And as long again once the switch lets them in.
-        ipads.take_older(true, 100 * DAY);
-        assert!(ipads.takes_older());
-        assert!(!ipads.close_if_all_moved(true, 189 * DAY));
-        assert!(ipads.close_if_all_moved(true, 190 * DAY));
+        assert!(!closes(&mut ipads, true, 90 * DAY));
+        assert!(closes(&mut ipads, true, 91 * DAY));
+    }
+
+    #[test]
+    fn the_last_day_comes_whoever_connects_until_then() {
+        let mut ipads = list(true);
+        assert_eq!(
+            ipads.close_in_time(false, 500 * DAY),
+            None,
+            "no pairing yet"
+        );
+        assert_eq!(ipads.days_left(500 * DAY), None);
+        // The first pairing sets the day. One more device each week, that never
+        // moves, changes nothing about it.
+        for week in 0..25 {
+            let now = (500 + 7 * week) * DAY;
+            ipads.seen(100 + week, true, now);
+            assert_eq!(ipads.close_in_time(true, now), None, "week {week}");
+            assert_eq!(ipads.days_left(now), Some(180 - 7 * week));
+        }
+        ipads.seen(1, true, 679 * DAY);
+        assert_eq!(ipads.close_in_time(true, 680 * DAY - 1), None);
+        assert!(!ipads.last_day_came());
+        let closed = ipads.close_in_time(true, 680 * DAY);
+        assert_eq!(closed, Some(Closed::LastDay));
+        assert!(!ipads.takes_older());
+        assert_eq!(ipads.close_in_time(true, 681 * DAY), None, "only once");
+
+        // The window says so once.
+        assert!(ipads.last_day_came());
+        ipads.last_day_seen();
+        assert!(!ipads.last_day_came());
+
+        // The switch lets them in for 30 days more.
+        ipads.take_older(true, 700 * DAY);
+        ipads.seen(1, true, 728 * DAY);
+        assert_eq!(ipads.close_in_time(true, 730 * DAY - 1), None);
+        let closed = ipads.close_in_time(true, 730 * DAY);
+        assert_eq!(closed, Some(Closed::LastDay));
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_never_puts_the_last_day_off() {
+        let mut ipads = list(true);
+        ipads.seen(1, true, 1_000 * DAY);
+        assert_eq!(ipads.close_in_time(true, 1_000 * DAY), None);
+        ipads.seen(1, true, 100 * DAY);
+        assert_eq!(ipads.close_in_time(true, 100 * DAY), None);
+        assert_eq!(ipads.days_left(100 * DAY), Some(180));
+    }
+
+    #[test]
+    fn a_note_beside_the_keys_is_enough_to_stay_closed() {
+        let dir = std::env::temp_dir().join(format!("em-older-apps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (note, takes) in [
+            (None, true),
+            (Some(LET_IN), true),
+            (Some(TURNED_AWAY), false),
+            (Some(""), false),
+        ] {
+            if let Some(note) = note {
+                std::fs::write(dir.join(NOTE), note).unwrap();
+            }
+            let mut ipads = list(true);
+            ipads.beside_the_keys(&dir);
+            assert_eq!(ipads.takes_older(), takes, "{note:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn without_its_list_a_pc_with_private_pairings_stays_closed() {
+        let dir = std::env::temp_dir().join(format!("em-no-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for paired in [false, true] {
+            let path = dir.join(format!("{paired}.json"));
+            let mut ipads = Ipads::open(path, false, DAY);
+            ipads.keys_opened(paired);
+            assert_eq!(ipads.takes_older(), !paired);
+            for saver in ipads.savers() {
+                assert!(saver.flush(std::time::Duration::from_secs(20)));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -384,6 +526,7 @@ mod tests {
         ipads.seen(1, false, DAY);
         ipads.seen(2, false, DAY);
         ipads.moved(1, &SLOT, DAY);
+        assert_eq!(ipads.close_in_time(true, DAY), None);
         ipads.take_older(false, DAY);
         for saver in ipads.savers() {
             assert!(saver.flush(std::time::Duration::from_secs(20)));
@@ -393,5 +536,6 @@ mod tests {
         assert!(!again.takes_older());
         assert_eq!(again.not_moved(2 * DAY), 1);
         assert_eq!(again.saved.since, DAY);
+        assert_eq!(again.days_left(2 * DAY), Some(179));
     }
 }

@@ -909,17 +909,20 @@ impl AnalyzerApp {
     // ── Connecting ──────────────────────────────────────────────────────────
 
     fn pairing(&mut self, ui: &mut Ui, device: &str, cable_works: bool) {
-        let (code, paused) = {
-            let pairing = self.control.shared.pairing.lock();
+        let (code, paused, open, private) = {
+            let now = Instant::now();
+            let mut pairing = self.control.shared.pairing.lock();
+            let paused = pairing.code_pairing_paused(now);
+            if paused.is_none() && widgets::in_front(ui) {
+                pairing.code_is_shown(now);
+            }
             (
                 format!("{:06}", pairing.code()),
-                pairing.code_pairing_paused(Instant::now()),
+                paused,
+                pairing.code_counts(now),
+                pairing.is_private(),
             )
         };
-        if paused.is_none() {
-            let mut pairing = self.control.shared.pairing.lock();
-            pairing.code_is_shown(Instant::now());
-        }
         let type_it = match device {
             "" => self
                 .platform
@@ -930,21 +933,30 @@ impl AnalyzerApp {
                 .to_owned(),
             name => trf("Type this code on {device}", &[("device", name)]),
         };
-        let (mut resume, mut not_mine) = (false, false);
+        let (mut resume, mut not_mine, mut show) = (false, false, false);
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
             if let Some(left) = paused {
                 widgets::wrapped(ui, tr("Too many wrong codes"), title);
                 ui.add_space(6.0);
-                widgets::wrapped(ui, &code_pairing_paused_text(left, cable_works), muted);
+                let mut text = code_pairing_paused_text(left, cable_works);
+                if private {
+                    let who = tr("They came from a device on your Wi-Fi. None of them let it in.");
+                    text = i18n::join(&[who, &text]);
+                }
+                widgets::wrapped(ui, &text, muted);
                 ui.add_space(14.0);
                 resume = widgets::button(ui, Tone::Primary, None, tr("Show a new code")).clicked();
             } else {
                 widgets::wrapped(ui, &type_it, title);
                 ui.add_space(10.0);
-                let shown = format!("{} {}", &code[..3], &code[3..]);
-                let text = mono(&shown, 44.0).color(ACCENT).extra_letter_spacing(5.0);
-                ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+                if open {
+                    let shown = format!("{} {}", &code[..3], &code[3..]);
+                    let text = mono(&shown, 44.0).color(ACCENT).extra_letter_spacing(5.0);
+                    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+                } else {
+                    show = widgets::button(ui, Tone::Primary, None, tr("Show the code")).clicked();
+                }
                 ui.add_space(8.0);
                 widgets::wrapped(
                     ui,
@@ -962,6 +974,10 @@ impl AnalyzerApp {
                 widgets::wrapped(ui, tr("There is no new code yet. Try again."), warning);
             }
         });
+        if show {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.code_is_shown(Instant::now());
+        }
         if resume {
             self.home.code_failed = !self.resume_code_pairing();
         }
