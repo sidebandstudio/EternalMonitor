@@ -42,6 +42,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#StagingDir}\..\out
 OutputBaseFilename=EternalMonitor-Setup
+; EternalMonitor can run near the clock with its window closed. Windows only
+; ends its second process, which has no window, when told to use force, and
+; without that closes neither. The app itself is asked first and ends as always.
+CloseApplications=force
 Compression=lzma2/max
 SolidCompression=yes
 ; --- Branding (see docs/design.md) --------------------------------------------
