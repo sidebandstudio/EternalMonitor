@@ -205,6 +205,23 @@ deduped host-side, which buys loss tolerance without retransmit machinery.
 Injection maps through the captured output's desktop rectangle, so
 multi-monitor and virtual-display layouts land clicks on the right screen.
 
+### Fingers as a touchscreen say how they are, not what changed
+
+With **Fingers work as** on Touchscreen, the iPad doesn't interpret anything.
+Each `FINGERS` message names every finger that is down and those that lifted
+in the last 300 ms, and it is repeated ten times a second while a finger
+rests. The newest message counts, so a lost one needs no answer, and a finger
+that is no longer named ends without a tap. The host gives Windows all fingers
+in one synthetic touch frame, moves first, then lifts, then new ones, and
+names resting fingers again itself, because Windows drops a contact it hears
+nothing of. After half a second of silence, at the end of a session and when
+the picture changes its size, everything that is down is cancelled, not
+lifted: Windows then does nothing with it.
+
+The host tells the iPad in `more`, a second set of capability bits at the end
+of HELLO_ACK, HEARTBEAT and the v3 accept, that it takes fingers. Older apps
+skip bytes they don't know. Without the bit, the iPad stays with the mouse.
+
 ## Versioning & release
 
 - One version, single-sourced from `host/Cargo.toml` (`env!` into the

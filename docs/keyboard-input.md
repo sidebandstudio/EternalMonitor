@@ -2,6 +2,19 @@
 
 Turn on **Touch controls this PC** under **iPad settings** in the PC window. With an older app on one side, it is **Touch controls the PC** in the iPad's own Settings. A connected host that supports keyboard input shows a **Keyboard** button beside the stream settings. The button opens the iPad keyboard and a row of PC keys. Done, Hide keyboard, and the iPad keyboard's own dismiss button close it.
 
+## What fingers work as
+
+On a Windows PC, **Fingers work as** under **iPad settings** has two choices. Each iPad keeps its own.
+
+- **Mouse**, the first choice: tap to click, drag to move, scroll with two fingers, hold to right-click. Three fingers open the controls.
+- **Touchscreen**: Windows gets every finger as it is, up to ten at once, as from a touchscreen. Programs scroll, zoom and turn as they do on a tablet, press and hold opens the menu, and gestures with three and four fingers go to Windows too. The small bar at the top opens the controls.
+
+iPadOS keeps gestures with four and five fingers for switching apps. To give them to Windows, turn off **Settings > Multitasking & Gestures > Four & Five Finger Gestures** on the iPad.
+
+As a touchscreen, a finger ends without a tap when the Apple Pencil comes down, the picture changes its size, the controls open, or the app goes to the background. A resting hand counts for nothing while the Pencil draws. Drawing mode and the graphics tablet use no fingers on the picture. If Windows gives no touch device, the page says so and fingers work as a mouse. The choice needs a current app on both sides, and a Mac doesn't have it: macOS takes no touch from another program.
+
+## Keys, mouse and trackpad
+
 The accessory row has Esc, Tab, Ctrl, Alt, Win, arrows, Home, End and Delete. Ctrl, Alt and Win stay selected for one key, then release. Tap a selected modifier again to cancel it. On narrow screens the keys scroll horizontally; Done stays visible. Text goes directly to the focused application on the PC. EternalMonitor does not keep a local text field.
 
 A hardware keyboard sends physical HID keys, including both sides of each modifier, function keys and the numeric keypad. **⌘ key acts as** defaults to Ctrl for familiar copy and paste shortcuts. Choose Win to send the Windows key instead. iPadOS reserves Globe and system shortcuts such as ⌘H, ⌘Tab and ⌘Space, so those may not reach the PC. Keyboard layout affects physical keys and modifier shortcuts. Ordinary software-keyboard text is sent as UTF-16, including two units for a surrogate pair.
