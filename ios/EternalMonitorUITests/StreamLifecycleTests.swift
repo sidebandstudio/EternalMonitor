@@ -77,7 +77,7 @@ final class StreamLifecycleTests: UITestCase {
 
     private func readHostLog() -> String { (try? String(contentsOf: hostLog, encoding: .utf8)) ?? "" }
 
-    private func lostCard(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["Reconnecting to your PC"] }
+    private func lostCard(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["display.reconnecting"] }
 
     /// The handle shows while there is a session, and the card over the held
     /// picture while its signal is lost. One accessibility snapshot answers
@@ -86,7 +86,7 @@ final class StreamLifecycleTests: UITestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let tree = try? app.snapshot(), Self.contains(tree, { $0.identifier == "display.handle" }),
-               !Self.contains(tree, { $0.label == "Reconnecting to your PC" }) { return }
+               !Self.contains(tree, { $0.identifier == "display.reconnecting" }) { return }
             Thread.sleep(forTimeInterval: 0.25)
         }
         XCTFail("The picture never showed", file: file, line: line)

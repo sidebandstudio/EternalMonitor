@@ -34,20 +34,27 @@ pub fn announce(shared: SharedControl, port: u16) -> Announced {
     let started = std::thread::Builder::new()
         .name("local-network".into())
         .spawn(move || {
+            let computer = shared.computer.clone();
+            let start = || Announcement::start(port, &computer.shown());
+            let mut names_seen = 0;
             once_allowed(
                 shared.this_mac,
                 || CGPreflightScreenCaptureAccess(),
                 || std::thread::sleep(LOOKS),
-                || *slot.lock() = Announcement::start(port),
+                || {
+                    computer.wait_for_change(&mut names_seen, Duration::ZERO);
+                    *slot.lock() = start();
+                },
             );
-            if !shared.this_mac {
-                return;
-            }
             loop {
-                let missing = shared.client_connected() || {
-                    look(&shared, &slot, send_nothing, || Announcement::start(port))
-                };
-                std::thread::sleep(if missing { LOOKS } else { LOOKS_AGAIN });
+                let missing = shared.this_mac
+                    && (shared.client_connected() || look(&shared, &slot, send_nothing, start));
+                let pause = if missing { LOOKS } else { LOOKS_AGAIN };
+                if computer.wait_for_change(&mut names_seen, pause) {
+                    if let Some(service) = slot.lock().as_ref() {
+                        service.rename(&computer.shown());
+                    }
+                }
             }
         });
     if let Err(error) = started {

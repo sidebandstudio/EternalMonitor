@@ -8,6 +8,7 @@ struct DeckScreen: View {
     @EnvironmentObject private var controls: StreamControlsModel
     @ObservedObject var model: DeckModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
 
     @State private var editing = false
     @State private var shown: UInt32?
@@ -89,11 +90,14 @@ struct DeckScreen: View {
             : L("No connection. Trying again by itself.")
     }
 
+    /// The same while the connection comes back.
+    private var computer: Computer? { connection.sessionComputer ?? connection.attemptComputer }
+
     private var header: some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
-            Image(systemName: "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
-            Text(model.deck.computer.isEmpty ? connection.hostInfo?.hostName ?? L("Your PC") : model.deck.computer)
+            Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
+            Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
                 .font(.app(17, .semibold, relativeTo: .headline))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)

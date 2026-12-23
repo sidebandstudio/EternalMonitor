@@ -60,6 +60,9 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Download | Descargar | تنزيل | 下载 | डाउनलोड करें | Скачать | ダウンロード | Baixar | Télécharger | Herunterladen | 다운로드 |
 | Cable | cable | كابل | 线缆 | केबल | кабель | ケーブル | cabo | câble | Kabel | 케이블 |
 | Code (the six digits) | código | رمز | 配对码 | कोड | код | コード | código | code | Code | 코드 |
+| Windows PC (kind of computer) | PC con Windows | كمبيوتر Windows | Windows 电脑 | Windows PC | ПК с Windows | Windows PC | PC com Windows | PC Windows | Windows-PC | Windows PC |
+| Mac (kind of computer) | Mac | Mac | Mac | Mac | Mac | Mac | Mac | Mac | Mac | Mac |
+| Computer (a Windows PC or a Mac) | computadora | الكمبيوتر | 电脑 | कंप्यूटर | компьютер | コンピューター | computador | ordinateur | Computer | 컴퓨터 |
 | Show a new code | Mostrar un código nuevo | عرض رمز جديد | 显示新配对码 | नया कोड दिखाएँ | Показать новый код | 新しいコードを表示 | Mostrar um novo código | Afficher un nouveau code | Neuen Code anzeigen | 새 코드 표시 |
 | Connection | Conexión | الاتصال | 连接 | कनेक्शन | Подключение | 接続 | Conexão | Connexion | Verbindung | 연결 |
 | Cancel | Cancelar | إلغاء | 取消 | रद्द करें | Отменить | キャンセル | Cancelar | Annuler | Abbrechen | 취소 |

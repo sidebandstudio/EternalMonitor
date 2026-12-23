@@ -78,6 +78,7 @@ const COMMON_WORDS: &[&str] = &[
     "apple",
     "qualcomm",
     "realtek",
+    "eternalmonitor",
 ];
 
 /// Fields whose values are tokens, numbers or hardware descriptions. Outside
@@ -538,6 +539,11 @@ pub(crate) fn note_audio_device(name: &str) {
 /// generic one. Call it before logging the name.
 pub(crate) fn note_client_device(name: &str) {
     NAMES.write().note_device(name, DEVICE_NAME);
+}
+
+/// Uploads leave out what the user calls this computer.
+pub(crate) fn note_computer_name(name: &str) {
+    NAMES.write().note_device(name, COMPUTERNAME);
 }
 
 /// No device name inside `description`, a graphics card's, is replaced.
@@ -1904,6 +1910,19 @@ mod tests {
                 r"dir=C:\Users\%USERNAME%\AppData"
             );
         }
+    }
+
+    /// What the user calls this computer stays out, unless it is this
+    /// program's own name.
+    #[test]
+    fn the_name_given_to_the_computer_is_left_out() {
+        let mut names = Names::new(None, None, None);
+        names.note_device("Main PC", COMPUTERNAME);
+        names.note_device("EternalMonitor", COMPUTERNAME);
+        assert_eq!(
+            redact("EternalMonitor shows Main PC now", &names),
+            "EternalMonitor shows %COMPUTERNAME% now"
+        );
     }
 
     /// Diagnostic fields keep their tokens, so the daily check still reads

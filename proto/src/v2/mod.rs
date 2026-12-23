@@ -75,6 +75,9 @@ pub enum PacketType {
     /// sides know the buttons ([`control::FEATURE_DECK`],
     /// [`control::HOSTCAP_DECK`]).
     Talk = 0x24,
+    /// Host → client: what the computer is and what its owner calls it. Sent
+    /// only to clients with [`control::FEATURE_COMPUTER`].
+    Computer = 0x25,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -106,6 +109,7 @@ impl PacketType {
             0x20 => Self::InputEvent,
             0x21 => Self::Call,
             0x24 => Self::Talk,
+            0x25 => Self::Computer,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,

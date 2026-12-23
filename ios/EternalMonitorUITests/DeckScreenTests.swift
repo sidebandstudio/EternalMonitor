@@ -3,13 +3,15 @@ import XCTest
 /// The buttons of a made-up PC, on a screen of their own and in the panel
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
-    private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil) -> XCUIApplication {
+    private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
+                        named name: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES"]
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
+        app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
         launchCleanly(app)
         return app
     }
@@ -53,6 +55,14 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
         app.buttons["deck.more"].tap()
         XCTAssertTrue(app.buttons["Show the screen here"].waitForExistence(timeout: 5))
+    }
+
+    /// The computer goes by the name its owner gave it, also while it's away.
+    func testItSaysWhichComputerItIs() {
+        for trouble in [nil, "lost"] {
+            let app = launch("deck", trouble, named: "Main PC")
+            XCTAssertTrue(app.staticTexts["Main PC"].waitForExistence(timeout: 15), trouble ?? "connected")
+        }
     }
 
     /// On its own screen and in the panel. This PC never answers, so what

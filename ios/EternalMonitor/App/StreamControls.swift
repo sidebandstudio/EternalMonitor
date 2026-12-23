@@ -156,6 +156,7 @@ struct StreamControls: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage(ControlsHandle.placeKey) private var handlePlace = 0.5
@@ -330,7 +331,7 @@ struct StreamControls: View {
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
             hasDeck: connection.sessionHasDeck,
-            pc: connection.hostInfo?.hostName,
+            pc: connection.sessionComputer,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

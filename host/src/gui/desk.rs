@@ -21,7 +21,7 @@ use super::theme::*;
 use super::widgets::{self, Dot};
 use super::Platform;
 use crate::arrangement::{has_left_and_right, nearest_side, Screen, Side};
-use crate::i18n::tr;
+use crate::i18n::{self, bidi, tr};
 
 /// The size the picture is laid out on.
 pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
@@ -62,6 +62,8 @@ pub(super) struct Desk<'a> {
     pub platform: Platform,
     pub screens: &'a [Screen],
     pub pc: &'a str,
+    /// The PC has a new name since a moment ago.
+    pub renamed: bool,
     pub ipad: &'a str,
     /// The iPad's width over its height, as it stands.
     pub shape: f32,
@@ -454,10 +456,19 @@ impl Motion {
 
 // ── The widget ──────────────────────────────────────────────────────────────
 
+/// What came of drawing the desk.
+pub(super) struct Shown {
+    pub outer: Rect,
+    /// Where the iPad is drawn.
+    pub ipad: Rect,
+    /// The side the user just put the iPad on.
+    pub put: Option<Side>,
+    /// The user wants to rename the PC: what they clicked.
+    pub rename: Option<Id>,
+}
+
 /// Draws the desk `scale` times its canvas, across the width there is.
-/// The side the user just put the iPad on, if they did, and where the iPad
-/// is drawn.
-pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> (Option<Side>, Rect) {
+pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     let size = vec2(ui.available_width(), (CANVAS.y + 2.0) * scale);
     let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.id().with("desk");
@@ -548,6 +559,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> (Option<Side>, R
         .is_some_and(|response| response.hovered() || response.has_focus());
     paint_ipad(ui, &painter, id, desk, rect, scale, live, hovered);
 
+    let mut rename = None;
     if held.is_none() && scale > SMALL_DESK {
         let align = if places.names_centred {
             Align2::CENTER_CENTER
@@ -555,15 +567,19 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> (Option<Side>, R
             Align2::LEFT_CENTER
         };
         // Side by side, neither reaches into the other.
-        let room = if places.names_centred {
-            (places.names[0].x - places.names[1].x).abs() * scale - 12.0
-        } else {
-            f32::INFINITY
-        };
-        for (moving, name) in motion.names.iter().zip([desk.pc, desk.ipad]) {
-            let at = to_window(moving.now(time, seconds)).min;
-            paint_name(ui, &painter, at, align, name, scale, room);
-        }
+        let between = (places.names[0].x - places.names[1].x).abs() * scale - 12.0;
+        let [pc, ipad] = [0, 1].map(|n| {
+            let at = to_window(motion.names[n].now(time, seconds)).min;
+            let room = if places.names_centred {
+                between
+            } else {
+                outer.right() - 14.0 - at.x
+            };
+            (at, room)
+        });
+        let clicked = pc_name(ui, &painter, pc.0, align, desk, scale, pc.1, code);
+        rename = clicked.then(|| pc_name_id(ui));
+        paint_name(ui, &painter, ipad.0, align, desk.ipad, scale, ipad.1);
     }
     if let Some(mark) = desk.mark {
         let ipad = places.ipad;
@@ -592,7 +608,12 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> (Option<Side>, R
         widgets::automation_id(&response, tr("QR code"));
     }
     ui.data_mut(|data| data.insert_temp(id, motion));
-    (put, rect)
+    Shown {
+        outer,
+        ipad: rect,
+        put,
+        rename,
+    }
 }
 
 /// Where the user holds the iPad now, and the side they put it on. Escape
@@ -1049,6 +1070,107 @@ fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) {
     }
 }
 
+/// `name` on one line, cut at its end where `room` is short. "Your iPad" and
+/// the like stand here too, which [`tr`] has already put in drawing order.
+fn name_galley(
+    painter: &Painter,
+    name: &str,
+    family: FontFamily,
+    color: Color32,
+    scale: f32,
+    room: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = FontId::new(12.0 * scale.clamp(1.0, 1.15), family);
+    let line = |text: String, room: f32| {
+        let mut job = LayoutJob::simple_singleline(text, font.clone(), color);
+        job.wrap = TextWrapping::truncate_at_width(room);
+        painter.layout_job(job)
+    };
+    let written = i18n::reading_order(name);
+    let name = written.as_deref().unwrap_or(name);
+    let shown = bidi::visual_name(name);
+    let whole = line(shown.clone(), f32::INFINITY);
+    if whole.size().x <= room {
+        whole
+    } else if name.chars().any(bidi::is_arabic) {
+        // Its end is drawn on the left.
+        let measure = |text: &str| line(text.to_owned(), f32::INFINITY).size().x;
+        line(bidi::truncate(name, room, measure), f32::INFINITY)
+    } else {
+        line(shown, room)
+    }
+}
+
+fn pc_name_id(ui: &Ui) -> Id {
+    ui.id().with("desk-pc-name")
+}
+
+/// The PC's name, a button with a pencil that renames it. In a field beside
+/// the QR code, where a new user first sees it. Whether it was clicked.
+#[allow(clippy::too_many_arguments)]
+fn pc_name(
+    ui: &Ui,
+    painter: &Painter,
+    at: Pos2,
+    align: Align2,
+    desk: &Desk<'_>,
+    scale: f32,
+    room: f32,
+    field: bool,
+) -> bool {
+    const PAD: Vec2 = vec2(9.0, 5.0);
+    const PENCIL: f32 = 12.0;
+    const GAP: f32 = 7.0;
+    let room = room - 2.0 * PAD.x - GAP - PENCIL;
+    let galley = name_galley(painter, desk.pc, medium(), TEXT, scale, room);
+    let size = galley.size() + 2.0 * PAD + vec2(GAP + PENCIL, 0.0);
+    let at = if align.x() == egui::Align::Center {
+        at
+    } else {
+        at - vec2(PAD.x, 0.0)
+    };
+    let rect = align.anchor_size(at, size);
+    let action = desk
+        .platform
+        .says(tr("Rename this PC"), tr("Rename this Mac"));
+    let response = ui.interact(rect, pc_name_id(ui), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, action));
+    widgets::automation_id(&response, action);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_description(desk.pc);
+    });
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let rest = if field { SURFACE } else { Color32::TRANSPARENT };
+    let edge = if field {
+        Stroke::new(1.0, BORDER_STRONG)
+    } else {
+        Stroke::NONE
+    };
+    painter.rect(
+        rect,
+        8.0,
+        rest.lerp_to_gamma(SURFACE_HOVER, hover),
+        edge,
+        StrokeKind::Inside,
+    );
+    widgets::focus_ring(ui, &response, rect, 8.0);
+    painter.galley(rect.min + PAD, galley, TEXT);
+    let icon = pos2(rect.right() - PAD.x - PENCIL / 2.0, rect.center().y);
+    let (picture, color) = if desk.renamed {
+        (Icon::Check, ACCENT)
+    } else {
+        (Icon::Pencil, TEXT_MUTED.lerp_to_gamma(TEXT, hover))
+    };
+    let icon = Rect::from_center_size(icon, Vec2::splat(PENCIL));
+    icons::paint(painter, icon, picture, color);
+    response
+        .on_hover_text(action)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .clicked()
+}
+
 fn paint_name(
     ui: &Ui,
     painter: &Painter,
@@ -1058,10 +1180,14 @@ fn paint_name(
     scale: f32,
     room: f32,
 ) {
-    let font = FontId::new(12.0 * scale.clamp(1.0, 1.15), FontFamily::Proportional);
-    let mut job = LayoutJob::simple_singleline(name.to_owned(), font, TEXT_MUTED);
-    job.wrap = TextWrapping::truncate_at_width(room);
-    let galley = painter.layout_job(job);
+    let galley = name_galley(
+        painter,
+        name,
+        FontFamily::Proportional,
+        TEXT_MUTED,
+        scale,
+        room,
+    );
     let rect = align.anchor_size(at, galley.size());
     painter.galley(rect.min, galley, TEXT_MUTED);
     let response = ui.interact(rect, ui.id().with(("desk-name", name)), Sense::hover());

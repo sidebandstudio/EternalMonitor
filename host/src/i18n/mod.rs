@@ -179,7 +179,7 @@ pub fn from_system_tag(tag: &str) -> Lang {
 }
 
 #[cfg(windows)]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 
@@ -203,14 +203,14 @@ fn system_tag() -> Option<String> {
 /// The first of the languages chosen in System Settings, as an app without
 /// its own list gets it.
 #[cfg(target_os = "macos")]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     objc2_foundation::NSLocale::preferredLanguages()
         .firstObject()
         .map(|tag| tag.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     None
 }
 
@@ -349,18 +349,39 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
 /// device, which can speak another language than the window and lays out
 /// Arabic itself.
 pub fn spoken(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let logical = match lang {
-        Lang::En => None,
-        lang => table(lang).logical.get(key).copied(),
-    };
-    let mut text = logical.unwrap_or(key).to_string();
+    if !lang.is_rtl() {
+        return text_in(lang, key, args);
+    }
+    let apart: Vec<_> = args
+        .iter()
+        .map(|(name, value)| (*name, format!("{}{value}{}", bidi::FSI, bidi::PDI)))
+        .collect();
+    let args: Vec<_> = apart
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    text_in(lang, key, &args)
+}
+
+/// `name`, which may be in Arabic, for a value of [`trf`]. In an Arabic
+/// window that puts it in order itself.
+pub fn name_in_text(name: &str) -> String {
+    if is_rtl() {
+        name.to_string()
+    } else {
+        bidi::visual_name(name)
+    }
+}
+
+/// [`spoken`] with nothing around the values, for text that is kept.
+pub fn text_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let mut text = match lang {
+        Lang::En => key,
+        lang => table(lang).logical.get(key).copied().unwrap_or(key),
+    }
+    .to_string();
     for (name, value) in args {
-        let value = if lang.is_rtl() {
-            format!("{}{value}{}", bidi::FSI, bidi::PDI)
-        } else {
-            (*value).to_string()
-        };
-        text = text.replace(&format!("{{{name}}}"), &value);
+        text = text.replace(&format!("{{{name}}}"), value);
     }
     text
 }

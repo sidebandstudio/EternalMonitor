@@ -162,6 +162,10 @@ pub struct SettingsFile {
     /// when the installer's choice applies (see `i18n::resolve`).
     #[serde(default)]
     pub language: Option<String>,
+    /// What the user calls this computer on their iPads, or none for the
+    /// suggestion (see `computer_name`).
+    #[serde(default)]
+    pub computer_name: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -396,6 +400,7 @@ impl Default for SettingsFile {
             gpu_switch: None,
             fix_resume: None,
             language: None,
+            computer_name: None,
         }
     }
 }
