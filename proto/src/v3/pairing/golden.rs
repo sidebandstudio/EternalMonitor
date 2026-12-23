@@ -1,4 +1,4 @@
-//! Golden vectors for QR pairing: `testdata/v3/pairing_golden.txt`.
+//! Golden vectors for pairing: `testdata/v3/pairing_golden.txt`.
 //!
 //! One pairing with fixed keys and ephemerals: the QR code, the context and
 //! keys made from it, both handshake messages, and every record either side
@@ -93,7 +93,7 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
     let mut rng = SeededRandom::new(RANDOM_SEED);
     let start = |rng: &mut SeededRandom| {
         PairingClient::start_inner(
-            &qr,
+            &(&qr).into(),
             &slot_id,
             IPAD_VERSION,
             &hello,
@@ -105,8 +105,9 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
     };
     let mut ipad = start(&mut rng);
     let msg1 = ipad.msg1().to_vec();
-    let pair1 = wire::parse_pair1(&msg1).unwrap();
+    let pair1 = wire::parse_pair1(PairMethod::Qr, &msg1).unwrap();
     let ctx = pairing_ctx(
+        PairMethod::Qr,
         IPAD_VERSION,
         &qr.host_version,
         &slot_id,
@@ -118,6 +119,23 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
     out.push(("ctx", ctx.clone()));
     out.push(("psk", psk.to_vec()));
     out.push(("cookie_key", cookie::pairing_key(&psk).to_vec()));
+    // The same from an offer, for an iPad with the v2 token.
+    let token: Id16 = pattern(0x5E, 1);
+    let offered = pairing_ctx(
+        PairMethod::Offer,
+        IPAD_VERSION,
+        &qr.host_version,
+        &slot_id,
+        &qr.host_id,
+        &pair1.nonce_i,
+        &qr.nonce_r,
+    );
+    out.push(("offer.token", token.to_vec()));
+    out.push((
+        "offer.secret",
+        offer_secret(&qr.secret, Some(&token)).to_vec(),
+    ));
+    out.push(("offer.ctx", offered));
 
     // The host's side, with a fixed ephemeral.
     let mut state = builder(&psk, &ctx)
@@ -129,7 +147,7 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
     assert_eq!(PairHello::parse(&payload[..len]).unwrap(), hello);
     let mut noise = [0u8; MAX_NOISE_MESSAGE];
     let len = state.write_message(&accept.encode(), &mut noise).unwrap();
-    let msg2 = wire::encode_pair2(&noise[..len]);
+    let msg2 = wire::encode_pair2(PairMethod::Qr, &noise[..len]);
     let keys = split(&mut state);
     let h = *keys.handshake_hash();
     let (mut host_send, host_recv) = keys.responder(accept.session_id);
@@ -138,7 +156,7 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
     let cookie: [u8; 16] = pattern(0xC0, 1);
     let reply = cookie::seal(
         &cookie::pairing_key(&psk),
-        EXT_PAIR_QR,
+        PairMethod::Qr.tag(),
         pattern(0x0A, 1),
         &cookie,
         &cookie::msg1_digest(&msg1),
@@ -203,6 +221,10 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
         assert_eq!(ipad.handle_record(&record), Some(expected));
         out.push((name, record));
     }
+    let asked = crate::v2::control::identity_message(&pattern(0xA0, 1), 9876, &[[192, 0, 2, 10]]);
+    let proof = identity_mac(&old.k_dev, &asked);
+    out.push(("identity.message", asked));
+    out.push(("identity.proof", proof.to_vec()));
     out
 }
 

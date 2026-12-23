@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -73,6 +74,14 @@ public struct ClientKey: CustomStringConvertible {
     }
 
     public var description: String { "ClientKey(devId: \(devId))" }
+
+    /// Whether a host that holds this key made `proof` over `message`:
+    /// `HMAC-SHA-256(kDev, "identify" || message)`. It answers a v2 IDENTIFY
+    /// that names the key.
+    public func proves<Proof: ContiguousBytes, Message: Sequence>(_ proof: Proof, of message: Message) -> Bool
+    where Message.Element == UInt8 {
+        HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Array("identify".utf8) + message, using: kDev.symmetricKey)
+    }
 }
 
 public enum ClientClose: Equatable, Sendable {

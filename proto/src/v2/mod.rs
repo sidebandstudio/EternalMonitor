@@ -69,6 +69,8 @@ pub enum PacketType {
     InputEvent = 0x20,
     /// Both ways over a cable: whether a call should become a session.
     Call = 0x21,
+    /// Host → client, in place of a HELLO_ACK: come back over v3.
+    Offer = 0x26,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -99,6 +101,7 @@ impl PacketType {
             0x1F => Self::ScreenState,
             0x20 => Self::InputEvent,
             0x21 => Self::Call,
+            0x26 => Self::Offer,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,

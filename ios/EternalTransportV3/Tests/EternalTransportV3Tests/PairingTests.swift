@@ -11,7 +11,7 @@ final class PairingTests: XCTestCase {
 
     private func client(_ v: Vectors) throws -> PairingClient {
         try PairingClient(
-            now: t0, qr: XCTUnwrap(QRPayload(text(v["qr.with_token"]))), slotId: v.id("input.slot_id"),
+            now: t0, invitation: XCTUnwrap(Invitation(qr: text(v["qr.with_token"]))), slotId: v.id("input.slot_id"),
             version: text(v["input.ipad_version"]), deviceName: "Test iPad", rights: [.screen, .controls],
             listenPort: le16(v["input.listen_port"], 0), random: SeededRandom(le64(v["input.random_seed"], 0)),
             ephemeral: ephemeral(v["input.init_ephemeral"]))
@@ -24,7 +24,7 @@ final class PairingTests: XCTestCase {
     func testTranscript() throws {
         let v = try Vectors("pairing_golden.txt")
         for name in ["qr.with_token", "qr.without_token", "qr.later_fields"] {
-            let qr = try XCTUnwrap(QRPayload(text(v[name])), name)
+            let qr = try XCTUnwrap(Invitation(qr: text(v[name])), name)
             XCTAssertEqual(qr.hostId, v.id("input.host_id"))
             XCTAssertEqual(qr.nonceR, v.id("input.nonce_r"))
             XCTAssertEqual(bytes(qr.secret), v["input.secret"])
@@ -32,19 +32,27 @@ final class PairingTests: XCTestCase {
             XCTAssertFalse("\(qr)".contains(hex(v["input.secret"])))
         }
         for name in v.names(withPrefix: "reject_qr.") {
-            XCTAssertNil(QRPayload(text(v[name])), name)
+            XCTAssertNil(Invitation(qr: text(v[name])), name)
         }
-        XCTAssertNil(QRPayload("eternaldisplay://192.168.1.5:47700"))
+        XCTAssertNil(Invitation(qr: "eternaldisplay://192.168.1.5:47700"))
 
-        let qr = try XCTUnwrap(QRPayload(text(v["qr.with_token"])))
+        let qr = try XCTUnwrap(Invitation(qr: text(v["qr.with_token"])))
         var nonceI = [UInt8](repeating: 0, count: 16)
         SeededRandom(le64(v["input.random_seed"], 0)).fill(&nonceI)
-        let ctx = PairingClient.context(version: text(v["input.ipad_version"]), qr: qr, slotId: v.id("input.slot_id"), nonceI: nonceI)
+        let ctx = PairingClient.context(version: text(v["input.ipad_version"]), invitation: qr, slotId: v.id("input.slot_id"), nonceI: nonceI)
         XCTAssertEqual(hex(ctx), hex(v["ctx"]))
         let psk = PairingClient.psk(secret: qr.secret, context: ctx)
         XCTAssertEqual(hex(bytes(psk)), hex(v["psk"]))
         XCTAssertEqual(Cookie.pairingKey(psk: psk), SymmetricKey(data: v["cookie_key"]))
         XCTAssertEqual(v["input.hello_payload"], [9] + Array("Test iPad".utf8) + [3])
+
+        let offered = try XCTUnwrap(Invitation(offerFrom: qr.hostId, nonceR: qr.nonceR, secret: v["input.secret"], hostVersion: "0.4.0",
+                                               token: v["offer.token"]))
+        XCTAssertEqual(hex(bytes(offered.secret)), hex(v["offer.secret"]))
+        XCTAssertEqual(hex(PairingClient.context(version: text(v["input.ipad_version"]), invitation: offered, slotId: v.id("input.slot_id"),
+                                                 nonceI: nonceI)), hex(v["offer.ctx"]))
+        XCTAssertEqual(try bytes(XCTUnwrap(Invitation(offerFrom: qr.hostId, nonceR: qr.nonceR, secret: v["input.secret"],
+                                                      hostVersion: "0.4.0", token: nil)).secret), v["input.secret"])
 
         // Message 1, then again with the cookie.
         let ipad = try client(v)
@@ -85,11 +93,15 @@ final class PairingTests: XCTestCase {
 
         // The keys both sides have, and the abort under its own counter.
         let noise = try NoiseInitiator(psk: psk, prologue: ctx, payload: v["input.hello_payload"], ephemeral: ephemeral(v["input.init_ephemeral"]))
-        let keys = try noise.read(try Wire.parsePairMsg2(v["msg2"])).keys
+        let keys = try noise.read(try Wire.parsePairMsg2(.qr, v["msg2"])).keys
         XCTAssertEqual(hex(keys.handshakeHash), hex(v["handshake_hash"]))
         let (sealer, _) = keys.initiator(sessionId: le32(v["input.accept_payload"], 0))
         sealer.skip(to: 2)
         XCTAssertEqual(hex(try sealer.seal(innerType: PairMessage.innerAbort, body: [])), hex(v["record.abort"]))
+
+        XCTAssertTrue(old.proves(v["identity.proof"], of: v["identity.message"]))
+        XCTAssertFalse(old.proves(v["identity.proof"], of: v["identity.message"] + [0]))
+        XCTAssertFalse(key.proves(v["identity.proof"], of: v["identity.message"]))
         XCTAssertEqual(v.unused, [])
     }
 
@@ -177,9 +189,9 @@ final class PairingTests: XCTestCase {
 
     func testAVersionTheHostWouldNotReadStartsNoPairing() throws {
         let v = try Vectors("pairing_golden.txt")
-        let qr = try XCTUnwrap(QRPayload(text(v["qr.with_token"])))
+        let qr = try XCTUnwrap(Invitation(qr: text(v["qr.with_token"])))
         for version in ["", "0.4 beta", String(repeating: "1", count: 33)] {
-            XCTAssertThrowsError(try PairingClient(now: t0, qr: qr, slotId: id16(1), version: version, deviceName: "",
+            XCTAssertThrowsError(try PairingClient(now: t0, invitation: qr, slotId: id16(1), version: version, deviceName: "",
                                                    rights: .screen, listenPort: 1))
         }
     }

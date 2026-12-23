@@ -107,7 +107,7 @@ final class FuzzTests: XCTestCase {
              } }),
             ("classify", [s["msg1"], s["msg2"], s["record.input"], s["reject_framing.msg1_protocol_2"]],
              { [Self.kinds[Wire.classify($0)]!] }),
-            ("pair_msg2", [p["msg2"], s["msg2"]], { try? Wire.parsePairMsg2($0) }),
+            ("pair_msg2", [p["msg2"], s["msg2"]], { try? Wire.parsePairMsg2(.qr, $0) }),
             ("pair_accept", [p["input.accept_payload"]],
              { (try? PairAccept.parse($0)).map { a in
                  var out: [UInt8] = []
@@ -174,10 +174,10 @@ final class FuzzTests: XCTestCase {
             _ = try? HelloPayload.parse(input)
             _ = try? SlotStatus.parse(input)
             _ = try? Msg2Payload.parse(input)
-            _ = try? Wire.parsePairMsg2(input)
+            _ = try? Wire.parsePairMsg2(.qr, input)
             _ = try? PairAccept.parse(input)
             _ = try? Cookie.Reply.parse(input)
-            _ = QRPayload("eternaldisplay://10.0.0.1:1?" + String(decoding: input, as: UTF8.self))
+            _ = Invitation(qr: "eternaldisplay://10.0.0.1:1?" + String(decoding: input, as: UTF8.self))
             if let first = input.first {
                 _ = try? SessionMessage.parse(innerType: first, body: Array(input.dropFirst()))
                 _ = try? PairMessage.parse(innerType: first, body: Array(input.dropFirst()))

@@ -38,8 +38,8 @@
 use std::time::Duration;
 
 use super::pairing::hkdf32;
-use super::wire::{self, V3Kind, EXTENSION_HEADER_SIZE, MSG1_EXTENSION_OFFSET};
-use super::{Id16, Key32, Random, Zeroizing, EXT_PAIR_QR, EXT_SESSION};
+use super::wire::{self, PairMethod, V3Kind, EXTENSION_HEADER_SIZE, MSG1_EXTENSION_OFFSET};
+use super::{Id16, Key32, Random, Zeroizing, EXT_SESSION};
 use crate::v2::control::CONTROL_HEADER_SIZE;
 use crate::v2::{WireError, MAGIC, VERSION};
 
@@ -157,7 +157,7 @@ pub fn attach(msg1: &[u8], cookie: &[u8; COOKIE_LEN]) -> Vec<u8> {
 /// A cookie reply as it arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CookieReply {
-    /// The handshake it answers: [`EXT_SESSION`] or [`EXT_PAIR_QR`].
+    /// The handshake it answers: [`EXT_SESSION`] or a [`PairMethod`]'s.
     pub tag: u16,
     pub nonce: [u8; 12],
     /// The sealed cookie and its tag.
@@ -198,7 +198,7 @@ impl CookieReply {
             return Err(WireError::InvalidField("header"));
         }
         let tag = u16::from_le_bytes([datagram[16], datagram[17]]);
-        if tag != EXT_SESSION && tag != EXT_PAIR_QR {
+        if tag != EXT_SESSION && PairMethod::of_tag(tag).is_none() {
             return Err(WireError::InvalidField("extension_tag"));
         }
         if datagram[18..20] != 44u16.to_le_bytes() {

@@ -35,6 +35,7 @@ enum Wire {
         case screenState = 0x1F
         case inputEvent = 0x20
         case call = 0x21
+        case offer = 0x26
         case identify = 0x1A
         case identity = 0x1B
         case error = 0x7F
@@ -573,6 +574,9 @@ struct WireIdentify: Equatable {
     static let bodySize = 1 + 16 + 2 + 1 + 4 * maxAddresses + 32
     var version = WireIdentify.version
     var nonce: Data
+    /// The v3 key to prove instead of the pairing token (16 bytes). A PC
+    /// that doesn't hold it proves the token.
+    var devId: Data?
 }
 
 /// PC → iPad, session 0: the port the PC receives the stream on, its home
@@ -613,6 +617,21 @@ struct WireInputEvent: Equatable {
     var tiltY: Int16 = 0
 }
 
+/// Host → client, session_id 0: what a PC with sealed connections answers a
+/// HELLO2 whose `protoMax` is 3, over the cable or for an iPad it is paired
+/// with. The iPad connects with the key it has for that PC, or pairs with
+/// this first.
+struct WireOffer: Equatable {
+    /// The pairing takes this iPad's pairing token too.
+    var withToken: Bool
+    /// 16 bytes each.
+    var hostId: Data
+    var nonce: Data
+    /// 32 bytes, for one pairing.
+    var secret: Data
+    var hostVersion: String
+}
+
 enum ControlMessage: Equatable {
     case hello2(Hello2)
     case helloAck(HelloAck)
@@ -632,6 +651,7 @@ enum ControlMessage: Equatable {
     case screenAsk(ScreenAsk)
     case screenState(ScreenState)
     case call(CallWish)
+    case offer(WireOffer)
 
     var packetType: Wire.PacketType {
         switch self {
@@ -653,6 +673,7 @@ enum ControlMessage: Equatable {
         case .screenAsk: return .screenAsk
         case .screenState: return .screenState
         case .call: return .call
+        case .offer: return .offer
         }
     }
 }
@@ -761,10 +782,11 @@ extension Wire {
         case .streamConfig(let cfg):
             cfg.encode(into: &body)
         case .identify(let i):
-            precondition(i.nonce.count == 16)
+            precondition(i.nonce.count == 16 && i.devId?.count ?? 16 == 16)
             body.append(i.version)
             body.append(i.nonce)
-            body.append(Data(repeating: 0, count: WireIdentify.bodySize - 17))
+            body.append(i.devId ?? Data(count: 16))
+            body.append(Data(repeating: 0, count: WireIdentify.bodySize - 33))
         case .identity(let i):
             precondition(i.nonce.count == 16 && i.proof.count == 32 && i.addresses.count <= WireIdentify.maxAddresses
                          && i.addresses.allSatisfy { $0.count == 4 })
@@ -789,6 +811,11 @@ extension Wire {
             body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit])
         case .call(let wish):
             body.append(wish.rawValue)
+        case .offer(let o):
+            body.append(o.withToken ? 1 : 0)
+            for part in [o.hostId, o.nonce, o.secret] { body.append(part) }
+            body.append(UInt8(o.hostVersion.utf8.count))
+            body.append(contentsOf: o.hostVersion.utf8)
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -923,8 +950,9 @@ extension Wire {
                 flags: flags, shapeId: shapeId, x: Int32(bitPattern: x), y: Int32(bitPattern: y),
                 hostTimeUs: time))
         case .identify:
-            guard let version = r.readU8(), let nonce = r.take(16), r.take(WireIdentify.bodySize - 17) != nil else { return nil }
-            message = .identify(WireIdentify(version: version, nonce: Data(nonce)))
+            guard let version = r.readU8(), let nonce = r.take(16), let devId = r.take(16),
+                  r.take(WireIdentify.bodySize - 33) != nil else { return nil }
+            message = .identify(WireIdentify(version: version, nonce: Data(nonce), devId: devId.contains { $0 != 0 } ? Data(devId) : nil))
         case .identity:
             guard let version = r.readU8(), let nonce = r.take(16), let port = r.readU16(), let count = r.readU8(),
                   Int(count) <= WireIdentify.maxAddresses, let slots = r.take(4 * WireIdentify.maxAddresses),
@@ -947,6 +975,11 @@ extension Wire {
         case .call:
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)
+        case .offer:
+            guard let flags = r.readU8(), let hostId = r.take(16), let nonce = r.take(16), let secret = r.take(32),
+                  let version = r.readName() else { return nil }
+            message = .offer(WireOffer(withToken: flags & 1 != 0, hostId: Data(hostId), nonce: Data(nonce), secret: Data(secret),
+                                       hostVersion: version))
         case .media, .mediaFec, .audio, .error:
             return nil
         }

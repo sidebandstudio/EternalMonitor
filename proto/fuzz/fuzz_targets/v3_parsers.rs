@@ -6,7 +6,8 @@ use eternal_wire::v3::cookie::{self, CookieReply};
 use eternal_wire::v3::pairing::QrPayload;
 use eternal_wire::v3::record::RecordHeader;
 use eternal_wire::v3::wire::{
-    self, HelloPayload, Msg2Payload, PairAccept, PairHello, PairMessage, SessionMessage, SlotStatus,
+    self, HelloPayload, Msg2Payload, PairAccept, PairHello, PairMessage, PairMethod, SessionMessage,
+    SlotStatus,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -43,9 +44,13 @@ fuzz_target!(|data: &[u8]| {
         let again = wire::encode_msg1(msg1.client_nonce, port, &msg1.dev_id, msg1.noise);
         assert_eq!(again, data, "message 1 has exactly one encoding");
     }
-    if let Ok(pair1) = wire::parse_pair1(data) {
+    for method in [PairMethod::Qr, PairMethod::Offer] {
+        let Ok(pair1) = wire::parse_pair1(method, data) else {
+            continue;
+        };
         let port = u16::from_le_bytes([data[22], data[23]]);
         let again = wire::encode_pair1(
+            method,
             pair1.client_nonce,
             port,
             &pair1.slot_id,
@@ -56,9 +61,12 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(again, data, "pairing message 1 has exactly one encoding");
         assert!(wire::parse_msg1(data).is_err());
     }
-    if let Ok(noise) = wire::parse_pair2(data) {
+    for method in [PairMethod::Qr, PairMethod::Offer] {
+        let Ok(noise) = wire::parse_pair2(method, data) else {
+            continue;
+        };
         assert_eq!(
-            wire::encode_pair2(noise),
+            wire::encode_pair2(method, noise),
             data,
             "pairing message 2 has exactly one encoding"
         );

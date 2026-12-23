@@ -529,6 +529,9 @@ pub const IDENTITY_MAX_ADDRESSES: usize = 4;
 pub struct Identify {
     pub version: u8,
     pub nonce: [u8; 16],
+    /// The v3 key to prove instead ([`crate::v3::pairing::identity_mac`]);
+    /// zeros for none. A host that doesn't hold it proves the pairing token.
+    pub dev_id: Option<[u8; 16]>,
 }
 
 /// Host → client, session_id 0: the port the host receives the stream on and
@@ -548,6 +551,34 @@ pub struct Identity {
 /// Both bodies: version, nonce, port, address count, the address slots
 /// (unused ones zero) and the proof.
 pub const IDENTIFY_BODY_SIZE: usize = 1 + 16 + 2 + 1 + 4 * IDENTITY_MAX_ADDRESSES + 32;
+
+/// Host → client, session_id 0: the answer of a host with v3 to a HELLO2
+/// whose `proto_max` is 3 or more, from an iPad on its cable or one it paired
+/// with. The iPad connects with the v3 key it has for `host_id`, or pairs
+/// with this first ([`crate::v3::pairing::Invitation::from_offer`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The pairing takes the iPad's v2 token too.
+    pub with_token: bool,
+    pub host_id: [u8; 16],
+    pub nonce_r: [u8; 16],
+    /// Random, for one pairing.
+    pub secret: [u8; 32],
+    pub host_version: String,
+}
+
+impl std::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offer")
+            .field("with_token", &self.with_token)
+            .field("host_id", &self.host_id)
+            .field("host_version", &self.host_version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`Offer`] flags.
+const OFFER_WITH_TOKEN: u8 = 1 << 0;
 
 /// What an [`Identity`] proof signs: `nonce ‖ IDENTIFY_CONTEXT ‖ port (LE) ‖
 /// count ‖ addresses`. Only the first [`IDENTITY_MAX_ADDRESSES`] count.
@@ -793,6 +824,7 @@ pub enum ControlMessage {
     ScreenAsk(ScreenAsk),
     ScreenState(ScreenState),
     Call(CallWish),
+    Offer(Offer),
 }
 
 impl ControlMessage {
@@ -816,6 +848,7 @@ impl ControlMessage {
             Self::ScreenAsk(_) => PacketType::ScreenAsk,
             Self::ScreenState(_) => PacketType::ScreenState,
             Self::Call(_) => PacketType::Call,
+            Self::Offer(_) => PacketType::Offer,
         }
     }
 }
@@ -949,7 +982,8 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
         ControlMessage::Identify(i) => {
             body.push(i.version);
             body.extend_from_slice(&i.nonce);
-            body.extend_from_slice(&[0; IDENTIFY_BODY_SIZE - 17]);
+            body.extend_from_slice(&i.dev_id.unwrap_or_default());
+            body.extend_from_slice(&[0; IDENTIFY_BODY_SIZE - 33]);
         }
         ControlMessage::Identity(i) => {
             let count = i.addresses.len().min(IDENTITY_MAX_ADDRESSES);
@@ -1016,6 +1050,14 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             ]);
         }
         ControlMessage::Call(wish) => body.push(*wish as u8),
+        ControlMessage::Offer(o) => {
+            body.push(if o.with_token { OFFER_WITH_TOKEN } else { 0 });
+            body.extend_from_slice(&o.host_id);
+            body.extend_from_slice(&o.nonce_r);
+            body.extend_from_slice(&o.secret);
+            body.push(o.host_version.len() as u8);
+            body.extend_from_slice(o.host_version.as_bytes());
+        }
     }
 
     let mut datagram = vec![0u8; CONTROL_HEADER_SIZE + body.len()];
@@ -1294,8 +1336,13 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Identify => {
             let version = r.u8()?;
             let nonce = r.take(16)?.try_into().unwrap();
-            r.take(IDENTIFY_BODY_SIZE - 17)?;
-            ControlMessage::Identify(Identify { version, nonce })
+            let dev_id = r.take(16)?.try_into().unwrap();
+            r.take(IDENTIFY_BODY_SIZE - 33)?;
+            ControlMessage::Identify(Identify {
+                version,
+                nonce,
+                dev_id: (dev_id != [0; 16]).then_some(dev_id),
+            })
         }
         PacketType::Identity => {
             let version = r.u8()?;
@@ -1344,6 +1391,13 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Call => ControlMessage::Call(
             CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
         ),
+        PacketType::Offer => ControlMessage::Offer(Offer {
+            with_token: r.u8()? & OFFER_WITH_TOKEN != 0,
+            host_id: r.take(16)?.try_into().unwrap(),
+            nonce_r: r.take(16)?.try_into().unwrap(),
+            secret: r.take(32)?.try_into().unwrap(),
+            host_version: r.name()?,
+        }),
         PacketType::Media | PacketType::MediaFec | PacketType::Audio | PacketType::Error => {
             return Err(WireError::InvalidField("packet_type"));
         }
@@ -1643,6 +1697,12 @@ mod tests {
             ControlMessage::Identify(Identify {
                 version: IDENTIFY_VERSION,
                 nonce: [7; 16],
+                dev_id: None,
+            }),
+            ControlMessage::Identify(Identify {
+                version: IDENTIFY_VERSION,
+                nonce: [7; 16],
+                dev_id: Some([8; 16]),
             }),
             ControlMessage::Identity(Identity {
                 version: IDENTIFY_VERSION,
@@ -1713,6 +1773,13 @@ mod tests {
                 fit: FIT_FILL,
             }),
             ControlMessage::Call(CallWish::Connect),
+            ControlMessage::Offer(Offer {
+                with_token: true,
+                host_id: [1; 16],
+                nonce_r: [2; 16],
+                secret: [3; 32],
+                host_version: "0.4.0".into(),
+            }),
         ]
     }
 

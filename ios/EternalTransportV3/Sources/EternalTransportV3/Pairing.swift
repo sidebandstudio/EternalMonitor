@@ -15,21 +15,34 @@ import Foundation
 //    `HMAC(K_new, "confirm" || h)`. If it holds the slot's active key, it
 //    proves that too, and the host replaces that record;
 // 4. the host stores its record and answers with the slot status.
+//
+// A host's offer, over its cable or to an iPad it paired with before v3, is
+// another way to such a secret. The rest is the same.
 
-/// What a QR code holds for v3, beside the address and the v2 token
-/// `PairingCode` reads.
-public struct QRPayload: CustomStringConvertible {
+/// Where a pairing's secret comes from.
+public enum PairMethod: Sendable {
+    case qr, offer
+
+    var tag: UInt16 { self == .qr ? V3.extPairQR : V3.extPairOffer }
+    /// Its item in the context.
+    var name: [UInt8] { Array((self == .qr ? "qr" : "offer").utf8) }
+}
+
+/// What a pairing starts from.
+public struct Invitation: CustomStringConvertible {
+    public let method: PairMethod
     public let hostId: Id16
     public let nonceR: Id16
-    /// 32 random bytes, fresh for each QR code.
+    /// 32 bytes, for one pairing.
     public let secret: SecretBytes
     /// Part of the context, which the iPad needs before its first message.
     public let hostVersion: String
 
-    /// Reads `eternaldisplay://<address>?[t=..&]v=3&h=..&n=..&s=..&hv=..`,
+    /// What a QR code holds for v3, beside the address and the v2 token
+    /// `PairingCode` reads. Reads `eternaldisplay://<address>?[t=..&]v=3&h=..&n=..&s=..&hv=..`,
     /// with lowercase hex. Nil if it isn't a v3 code. Fields after those are
     /// for later versions, and ignored.
-    public init?(_ text: String) {
+    public init?(qr text: String) {
         guard let mark = text.firstIndex(of: "?") else { return nil }
         var fields = text[text.index(after: mark)...].split(separator: "&", omittingEmptySubsequences: false)[...]
         if fields.first?.hasPrefix("t=") == true {
@@ -46,13 +59,28 @@ public struct QRPayload: CustomStringConvertible {
         else { return nil }
         defer { wipe(&secret) }
         guard let version = field("hv").map(String.init), V3.isVersion(version) else { return nil }
+        method = .qr
         self.hostId = hostId
         self.nonceR = nonceR
         self.secret = SecretBytes(copying: secret)
         hostVersion = version
     }
 
-    public var description: String { "QRPayload(hostId: \(hostId), hostVersion: \(hostVersion))" }
+    /// From a host's offer. `token` is the v2 token this iPad has for the
+    /// host, if the offer takes one. Nil if the offer isn't valid.
+    public init?(offerFrom hostId: Id16, nonceR: Id16, secret: [UInt8], hostVersion: String, token: [UInt8]?) {
+        guard secret.count == 32, V3.isVersion(hostVersion) else { return nil }
+        method = .offer
+        self.hostId = hostId
+        self.nonceR = nonceR
+        self.secret = token.map {
+            SecretBytes(copying: HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: $0), salt: Array("EM v3 offer".utf8),
+                                                        info: secret, outputByteCount: 32))
+        } ?? SecretBytes(copying: secret)
+        self.hostVersion = hostVersion
+    }
+
+    public var description: String { "Invitation(hostId: \(hostId), hostVersion: \(hostVersion))" }
 
     private static func unhex(_ text: Substring) -> [UInt8]? {
         func digit(_ c: UInt8) -> UInt8? {
@@ -120,6 +148,7 @@ public final class PairingClient {
     }
 
     private let config: PairingConfig
+    private let method: PairMethod
     private var step: Step
     /// When this step began, and when it last sent.
     private var started: Duration
@@ -130,30 +159,30 @@ public final class PairingClient {
     /// The host's newest cookie, once one came.
     private var cookie: [UInt8]?
 
-    /// Starts pairing from a scanned QR code: send `outputs`, then feed it
-    /// datagrams and `poll`. `slotId` is the iPad's place on this host
+    /// Starts pairing: send `message1`, then feed it datagrams and `poll`. `slotId` is the iPad's place on this host
     /// (`KeyRing.slotId`).
-    public convenience init(now: Duration, qr: QRPayload, slotId: Id16, version: String, deviceName: String, rights: DeviceRights,
+    public convenience init(now: Duration, invitation: Invitation, slotId: Id16, version: String, deviceName: String, rights: DeviceRights,
                             listenPort: UInt16, config: PairingConfig = PairingConfig(), random: RandomSource = SystemRandom()) throws {
-        try self.init(now: now, qr: qr, slotId: slotId, version: version, deviceName: deviceName, rights: rights,
+        try self.init(now: now, invitation: invitation, slotId: slotId, version: version, deviceName: deviceName, rights: rights,
                       listenPort: listenPort, config: config, random: random, ephemeral: Curve25519.KeyAgreement.PrivateKey())
     }
 
     /// With a fixed ephemeral, for golden transcripts only.
-    init(now: Duration, qr: QRPayload, slotId: Id16, version: String, deviceName: String, rights: DeviceRights, listenPort: UInt16,
+    init(now: Duration, invitation: Invitation, slotId: Id16, version: String, deviceName: String, rights: DeviceRights, listenPort: UInt16,
          config: PairingConfig = PairingConfig(), random: RandomSource, ephemeral: Curve25519.KeyAgreement.PrivateKey) throws {
         guard V3.isVersion(version) else { throw V3Error.wire(.invalidField("version")) }
         var nonceI = [UInt8](repeating: 0, count: 16)
         random.fill(&nonceI)
         var clientNonce = [UInt8](repeating: 0, count: 4)
         random.fill(&clientNonce)
-        let ctx = Self.context(version: version, qr: qr, slotId: slotId, nonceI: nonceI)
-        let psk = Self.psk(secret: qr.secret, context: ctx)
+        let ctx = Self.context(version: version, invitation: invitation, slotId: slotId, nonceI: nonceI)
+        let psk = Self.psk(secret: invitation.secret, context: ctx)
         var hello: [UInt8] = []
         appendName(&hello, deviceName)
         hello.append(rights.rawValue)
         let noise = try NoiseInitiator(psk: psk, prologue: ctx, payload: hello, ephemeral: ephemeral)
-        msg1 = Wire.encodePairMsg1(clientNonce: le32(clientNonce, 0), listenPort: listenPort, slotId: slotId,
+        method = invitation.method
+        msg1 = Wire.encodePairMsg1(method, clientNonce: le32(clientNonce, 0), listenPort: listenPort, slotId: slotId,
                                    nonceI: nonceI, version: version, noise: noise.message1)
         cookieKey = Cookie.pairingKey(psk: psk)
         self.config = config
@@ -174,7 +203,7 @@ public final class PairingClient {
             if Cookie.isReply(datagram) {
                 return handleCookie(now: now, datagram)
             }
-            guard let sealed = try? Wire.parsePairMsg2(datagram), var (payload, keys) = try? noise.read(sealed) else { return [] }
+            guard let sealed = try? Wire.parsePairMsg2(method, datagram), var (payload, keys) = try? noise.read(sealed) else { return [] }
             defer { wipe(&payload) }
             // Only the host could write it: whatever it says, this handshake
             // is over.
@@ -209,7 +238,7 @@ public final class PairingClient {
     /// first is worth sending at once, so replies that come again never make
     /// the iPad send more than its own retries do.
     private func handleCookie(now: Duration, _ datagram: [UInt8]) -> [PairingOutput] {
-        guard let reply = try? Cookie.Reply.parse(datagram), reply.tag == V3.extPairQR,
+        guard let reply = try? Cookie.Reply.parse(datagram), reply.tag == method.tag,
               let value = Cookie.open(reply, key: cookieKey, msg1: msg1)
         else { return [] }
         let first = cookie == nil
@@ -276,12 +305,12 @@ public final class PairingClient {
     }
 
     /// The binding context: the Noise prologue, and the PSK's info.
-    static func context(version: String, qr: QRPayload, slotId: Id16, nonceI: [UInt8]) -> [UInt8] {
+    static func context(version: String, invitation: Invitation, slotId: Id16, nonceI: [UInt8]) -> [UInt8] {
         V3.lvCat([
             Array("EternalMonitor pairing v1".utf8), [V3.protocolVersion],
-            Array(version.utf8), Array(qr.hostVersion.utf8), Array("qr".utf8),
-            Array("ipad:".utf8) + slotId.bytes, Array("host:".utf8) + qr.hostId.bytes,
-            nonceI, qr.nonceR.bytes,
+            Array(version.utf8), Array(invitation.hostVersion.utf8), invitation.method.name,
+            Array("ipad:".utf8) + slotId.bytes, Array("host:".utf8) + invitation.hostId.bytes,
+            nonceI, invitation.nonceR.bytes,
         ])
     }
 

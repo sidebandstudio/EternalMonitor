@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 58,
+            Self.vectors.count, 60,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -50,6 +50,9 @@ final class WireProtocolGoldenTests: XCTestCase {
         XCTAssertEqual(asked, .identify(WireIdentify(version: 1, nonce: nonce)))
         XCTAssertEqual(requestHeader.sessionId, 0)
         XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: asked), request)
+        let named = WireIdentify(version: 1, nonce: nonce, devId: Data(0xB0...0xBF))
+        XCTAssertEqual(Wire.parseControl(try vector("identify_v3"))?.message, .identify(named))
+        XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(named)), try vector("identify_v3"))
 
         let answer = try vector("identity")
         XCTAssertEqual(answer.count, request.count, "never longer than the request")
@@ -65,6 +68,13 @@ final class WireProtocolGoldenTests: XCTestCase {
         five[16 + 1 + 16 + 2] = 5
         XCTAssertNil(Wire.parseControl(five))
         XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: message), answer)
+    }
+
+    func testOffer() throws {
+        let data = try vector("offer")
+        let offer = WireOffer(withToken: true, hostId: Data(0x30...0x3F), nonce: Data(0x50...0x5F), secret: Data(0x80...0x9F), hostVersion: "0.4.0")
+        XCTAssertEqual(Wire.parseControl(data)?.message, .offer(offer))
+        XCTAssertEqual(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .offer(offer)), data)
     }
 
     func testTabletNegotiation() throws {

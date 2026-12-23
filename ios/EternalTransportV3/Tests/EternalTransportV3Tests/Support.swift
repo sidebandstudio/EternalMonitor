@@ -144,27 +144,50 @@ struct XorShift {
     }
 }
 
-/// The host's side of the reconnect handshake, for tests: the Noise
-/// responder of NNpsk0 on the module's own `SymmetricState`. The golden
-/// tests check its bytes against the Rust host's.
-final class TestResponder {
+/// The host's side of a handshake, for tests: the Noise responder of NNpsk0
+/// on the module's own `SymmetricState`. The golden tests check its bytes
+/// against the Rust host's.
+final class TestNoise {
     private var state: SymmetricState
     private let initiatorEphemeral: [UInt8]
+    /// What message 1 says.
+    let payload: [UInt8]
+
+    init(message1: [UInt8], psk: SecretBytes, prologue: [UInt8]) throws {
+        var state = SymmetricState(protocolName: V3.noiseParams)
+        state.mixHash(prologue)
+        // -> psk, e
+        state.mixKeyAndHash(psk)
+        initiatorEphemeral = Array(message1[..<32])
+        state.mixHash(initiatorEphemeral)
+        state.mixKey(initiatorEphemeral)
+        payload = try state.decryptAndHash(Array(message1[32...]))
+        self.state = state
+    }
+
+    func message2(_ payload: [UInt8], ephemeral: Curve25519.KeyAgreement.PrivateKey) -> [UInt8] {
+        // <- e, ee
+        let ephemeralPublic = Array(ephemeral.publicKey.rawRepresentation)
+        state.mixHash(ephemeralPublic)
+        state.mixKey(ephemeralPublic)
+        let peer = try! Curve25519.KeyAgreement.PublicKey(rawRepresentation: initiatorEphemeral)
+        try! ephemeral.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { state.mixKey($0) }
+        return ephemeralPublic + state.encryptAndHash(payload)
+    }
+
+    var keys: SessionKeys { SessionKeys(split: state.split(), handshakeHash: state.handshakeHash) }
+}
+
+/// The host's side of the reconnect handshake, for tests.
+final class TestResponder {
+    private let noise: TestNoise
     let payload: HelloPayload
     let msg1: Msg1
 
     init(msg1 datagram: [UInt8], kDev: SecretBytes, hostId: Id16) throws {
         msg1 = try Wire.parseMsg1(datagram)
-        var state = SymmetricState(protocolName: V3.noiseParams)
-        state.mixHash(V3.sessionPrologue(devId: msg1.devId, hostId: hostId))
-        // -> psk, e
-        state.mixKeyAndHash(kDev)
-        initiatorEphemeral = Array(msg1.noise[..<32])
-        state.mixHash(initiatorEphemeral)
-        state.mixKey(initiatorEphemeral)
-        let plaintext = try state.decryptAndHash(Array(msg1.noise[32...]))
-        payload = try HelloPayload.parse(plaintext)
-        self.state = state
+        noise = try TestNoise(message1: msg1.noise, psk: kDev, prologue: V3.sessionPrologue(devId: msg1.devId, hostId: hostId))
+        payload = try HelloPayload.parse(noise.payload)
     }
 
     /// Writes message 2 and returns it with the keys for an `Accept`.
@@ -175,15 +198,46 @@ final class TestResponder {
     /// Message 2 around any payload bytes, as only a holder of `K_dev` can
     /// write.
     func writeRaw(_ payload: [UInt8], ephemeral: Curve25519.KeyAgreement.PrivateKey = .init(), keys: Bool = false) -> ([UInt8], SessionKeys?) {
-        // <- e, ee
-        let ephemeralPublic = Array(ephemeral.publicKey.rawRepresentation)
-        state.mixHash(ephemeralPublic)
-        state.mixKey(ephemeralPublic)
-        let peer = try! Curve25519.KeyAgreement.PublicKey(rawRepresentation: initiatorEphemeral)
-        try! ephemeral.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { state.mixKey($0) }
-        let ciphertext = state.encryptAndHash(payload)
-        let datagram = Wire.encodeMsg2(noise: ephemeralPublic + ciphertext)
-        return (datagram, keys ? SessionKeys(split: state.split(), handshakeHash: state.handshakeHash) : nil)
+        let datagram = Wire.encodeMsg2(noise: noise.message2(payload, ephemeral: ephemeral))
+        return (datagram, keys ? noise.keys : nil)
+    }
+}
+
+/// The host's side of a pairing, for tests: it gives out `key`.
+final class TestPairing {
+    let sealer: Sealer
+    let opener: Opener
+    let handshakeHash: [UInt8]
+    let msg2: [UInt8]
+    let rights: DeviceRights
+
+    init(msg1: [UInt8], invitation: Invitation, key: ClientKey, hostName: String, sessionId: UInt32) throws {
+        var reader = ByteReader(Array(msg1[V3.msg1ExtensionOffset...]))
+        var ext = ByteReader(try Wire.extensionPayload(&reader, tag: invitation.method.tag))
+        let slotId = try ext.id16()
+        let nonceI = try ext.take(16)
+        let version = String(decoding: try ext.take(Int(try ext.u8())), as: UTF8.self)
+        let ctx = PairingClient.context(version: version, invitation: invitation, slotId: slotId, nonceI: nonceI)
+        let noise = try TestNoise(message1: ext.rest(), psk: PairingClient.psk(secret: invitation.secret, context: ctx), prologue: ctx)
+        rights = DeviceRights(rawValue: noise.payload.last ?? 0)
+        var accept: [UInt8] = []
+        appendLE(&accept, sessionId)
+        accept += key.devId.bytes + bytes(key.kDev)
+        appendName(&accept, hostName)
+        accept.append(rights.rawValue)
+        // A session's message 2, but for its tag.
+        var msg2 = Wire.encodeMsg2(noise: noise.message2(accept, ephemeral: .init()))
+        msg2[V2.controlHeaderSize] = UInt8(invitation.method.tag)
+        self.msg2 = msg2
+        let keys = noise.keys
+        handshakeHash = keys.handshakeHash
+        (sealer, opener) = keys.responder(sessionId: sessionId)
+    }
+
+    /// The sealed answer once the host has stored the key.
+    func done(_ status: SlotStatus) throws -> [UInt8] {
+        let message = PairMessage.done(status)
+        return try sealer.seal(innerType: message.innerType, body: message.encodeBody())
     }
 }
 

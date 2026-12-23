@@ -181,7 +181,15 @@ fn hkdf_and_hmac_match_their_rfc_vectors() {
 /// values were computed independently with Python's `hashlib` and `hmac`.
 #[test]
 fn pairing_vectors() {
-    let ctx = pairing_ctx("0.4.0", "0.4.1", &SLOT, &HOST, &[0x11; 16], &[0x22; 16]);
+    let ctx = pairing_ctx(
+        PairMethod::Qr,
+        "0.4.0",
+        "0.4.1",
+        &SLOT,
+        &HOST,
+        &[0x11; 16],
+        &[0x22; 16],
+    );
     let mut expected = vec![25u8];
     expected.extend_from_slice(b"EternalMonitor pairing v1");
     expected.extend_from_slice(&[1, 3, 5]);
@@ -986,4 +994,70 @@ fn alternating_recorded_pairing_cookie_replies_never_make_the_ipad_send_more() {
         &cookie::attach(&msg1, &value)[..],
         "the newest cookie"
     );
+}
+
+/// With an offer: the same pairing under the other method. One for an iPad
+/// that has the v2 token needs that token, and a QR's pairing takes none.
+#[test]
+fn an_offer_pairs_an_ipad_once_and_needs_the_token_it_is_for() {
+    const TOKEN: Id16 = [0x5E; 16];
+    let creds = Creds::default();
+    let hello = PairHello {
+        device_name: "Test iPad".into(),
+        rights: 0xFF,
+    };
+    let start = |offer: &Offer, token: &Id16, seed| {
+        let invitation = Invitation::from_offer(offer, token);
+        let mut rng = SeededRandom::new(seed);
+        PairingClient::start_from(&invitation, &SLOT, "0.4.0", &hello, 50_000, &mut rng).unwrap()
+    };
+    for (token, cookies) in [
+        (None, CookieMode::UnderLoad),
+        (Some(&TOKEN), CookieMode::Always),
+    ] {
+        let mut host = PairingHost::<u32>::new(
+            PairingConfig {
+                method: PairMethod::Offer,
+                cookies,
+                ..PairingConfig::default()
+            },
+            HOST,
+            "0.4.0",
+            "Test PC",
+            Box::new(SeededRandom::new(1)),
+        );
+        let offer = host.offer(T0, token);
+        assert_eq!(offer.with_token, token.is_some());
+
+        if token.is_some() {
+            let mut other = start(&offer, &[0x11; 16], 8);
+            let out = sends(&host.handle_datagram(T0, &ADDR, other.msg1(), &creds));
+            assert_eq!(other.handle_cookie(&out[0]), None, "another token");
+        }
+        let mut ipad = start(&offer, &TOKEN, 7);
+        let mut out = sends(&host.handle_datagram(T0, &ADDR, ipad.msg1(), &creds));
+        if cookies == CookieMode::Always {
+            let msg1 = ipad.handle_cookie(&out[0]).unwrap();
+            out = sends(&host.handle_datagram(T0, &ADDR, &msg1, &creds));
+        }
+        ipad.read_msg2(&out[0]).unwrap();
+        let confirm = ipad.confirm(None).unwrap();
+        let pending = store_of(host.handle_datagram(T0, &ADDR, &confirm, &creds)).unwrap();
+        assert_eq!(pending.device_name, "Test iPad");
+        let out = host.stored(T0, &pending.dev_id, StoreResult::Stored, &creds);
+        assert!(matches!(
+            ipad.handle_record(&sends(&out)[0]),
+            Some(PairResult::Done(_))
+        ));
+        assert!(!host.is_open(), "for one iPad");
+    }
+
+    // It ends on its own, and is no QR.
+    let mut host = host();
+    let offer = host.offer(T0, None);
+    let ipad = start(&offer, &TOKEN, 9);
+    let none = host.handle_datagram(T0, &ADDR, ipad.msg1(), &creds);
+    assert!(none.is_empty(), "this host takes QR pairings");
+    host.poll(T0 + OFFER_LIFETIME);
+    assert!(!host.is_open());
 }

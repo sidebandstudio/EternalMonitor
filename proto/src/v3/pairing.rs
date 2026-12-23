@@ -1,5 +1,6 @@
 //! QR pairing (design §4.1, method P1): how an iPad gets its first key for a
-//! host, or a new one.
+//! host, or a new one. Pairing with a host's offer ([`Offer`]) is the same
+//! with another method: the secret comes from the host's message.
 //!
 //! The host shows a QR code with a fresh 32-byte secret `S`. The iPad scans
 //! it and runs `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with a PSK derived from
@@ -39,12 +40,11 @@ use super::handshake::{builder, map_snow, split};
 use super::host::{PeerAddr, ResendSlots, SourceLimiter};
 use super::record::{Opener, RecordHeader, Sealer};
 use super::wire::{
-    self, PairAccept, PairHello, PairMessage, SlotStatus, V3Kind, MAX_NOISE_MESSAGE,
+    self, PairAccept, PairHello, PairMessage, PairMethod, SlotStatus, V3Kind, MAX_NOISE_MESSAGE,
     PAIR_REFUSED_TOO_MANY, RIGHT_CONTROLS, RIGHT_SCREEN,
 };
-use super::{
-    lv_cat, Id16, Key32, Random, V3Error, Zeroizing, EXT_PAIR_QR, PROTOCOL_VERSION, SESSION_ID_FLAG,
-};
+use super::{lv_cat, Id16, Key32, Random, V3Error, Zeroizing, PROTOCOL_VERSION, SESSION_ID_FLAG};
+use crate::v2::control::Offer;
 use crate::v2::WireError;
 
 /// First item of `ctx`.
@@ -55,8 +55,10 @@ pub const QR_PSK_SALT: &[u8] = b"EM v3 qr psk";
 pub const QR_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// The QR's URL scheme.
 pub const QR_SCHEME: &str = "eternaldisplay://";
-/// The method item of `ctx` for QR pairing.
-pub const METHOD_QR: &[u8] = b"qr";
+/// HKDF salt of an offer's secret for an iPad that has the v2 token.
+pub const OFFER_SALT: &[u8] = b"EM v3 offer";
+/// How long an offer is valid. The iPad answers it at once.
+pub const OFFER_LIFETIME: Duration = Duration::from_secs(60);
 
 /// What the QR code carries.
 #[derive(Clone, PartialEq, Eq)]
@@ -201,10 +203,56 @@ impl QrPayload {
     }
 }
 
+/// What an iPad starts a pairing from: a scanned QR, or a host's offer.
+pub struct Invitation {
+    pub method: PairMethod,
+    pub host_id: Id16,
+    pub nonce_r: Id16,
+    pub secret: Zeroizing<Key32>,
+    pub host_version: String,
+}
+
+impl From<&QrPayload> for Invitation {
+    fn from(qr: &QrPayload) -> Self {
+        Self {
+            method: PairMethod::Qr,
+            host_id: qr.host_id,
+            nonce_r: qr.nonce_r,
+            secret: qr.secret.clone(),
+            host_version: qr.host_version.clone(),
+        }
+    }
+}
+
+impl Invitation {
+    /// From an offer. `v2_token` is the token this iPad has for the host.
+    pub fn from_offer(offer: &Offer, v2_token: &Id16) -> Self {
+        Self {
+            method: PairMethod::Offer,
+            host_id: offer.host_id,
+            nonce_r: offer.nonce_r,
+            secret: offer_secret(&offer.secret, offer.with_token.then_some(v2_token)),
+            host_version: offer.host_version.clone(),
+        }
+    }
+}
+
+/// The secret both sides take from an offer: the one in it, or, for an iPad
+/// that has the v2 token, HKDF-SHA-256 with salt `"EM v3 offer"`, IKM the
+/// token and info the offer's secret.
+pub fn offer_secret(secret: &Key32, v2_token: Option<&Id16>) -> Zeroizing<Key32> {
+    match v2_token {
+        Some(token) => hkdf32(OFFER_SALT, token, secret),
+        None => Zeroizing::new(*secret),
+    }
+}
+
 /// The binding context, `lv_cat` of: the label, protocol 3, the iPad and
-/// host versions, the method, `"ipad:" ‖ slot_id`, `"host:" ‖ host_id`,
-/// `nonce_i` and `nonce_r`. It's the Noise prologue and the PSK's info.
+/// host versions, the method (`"qr"` or `"offer"`), `"ipad:" ‖ slot_id`,
+/// `"host:" ‖ host_id`, `nonce_i` and `nonce_r`. It's the Noise prologue and
+/// the PSK's info.
 pub fn pairing_ctx(
+    method: PairMethod,
     ipad_version: &str,
     host_version: &str,
     slot_id: &Id16,
@@ -219,7 +267,10 @@ pub fn pairing_ctx(
         &[PROTOCOL_VERSION],
         ipad_version.as_bytes(),
         host_version.as_bytes(),
-        METHOD_QR,
+        match method {
+            PairMethod::Qr => b"qr",
+            PairMethod::Offer => b"offer",
+        },
         &ipad,
         &host,
         nonce_i,
@@ -227,7 +278,7 @@ pub fn pairing_ctx(
     ])
 }
 
-/// The QR pairing PSK: HKDF-SHA-256, salt `"EM v3 qr psk"`, IKM `S`, info
+/// The pairing PSK: HKDF-SHA-256, salt `"EM v3 qr psk"`, IKM `S`, info
 /// `SHA-256(ctx)`, 32 bytes.
 pub fn qr_psk(secret: &Key32, ctx: &[u8]) -> Zeroizing<Key32> {
     let info = ring::digest::digest(&ring::digest::SHA256, ctx);
@@ -281,6 +332,12 @@ pub fn confirm_mac(k_new: &Key32, h: &[u8; 32]) -> [u8; 32] {
 /// `HMAC-SHA-256(K_old, "replace" ‖ h)`.
 pub fn replace_mac(k_old: &Key32, h: &[u8; 32]) -> [u8; 32] {
     mac(k_old, b"replace", h)
+}
+
+/// `HMAC-SHA-256(K_dev, "identify" ‖ message)`: the proof in a v2 `Identity`
+/// that names this key, over [`crate::v2::control::identity_message`].
+pub fn identity_mac(k_dev: &Key32, message: &[u8]) -> [u8; 32] {
+    hmac(k_dev, &[b"identify", message])
 }
 
 /// What the host's credential store answers during pairing. In-memory
@@ -345,6 +402,7 @@ pub enum PairOutput<A> {
 /// Timing and limits of the host's side.
 #[derive(Debug, Clone)]
 pub struct PairingConfig {
+    pub method: PairMethod,
     /// How long a pairing waits for its `PairConfirm` after message 2.
     pub confirm_lifetime: Duration,
     /// How long a finished pairing still answers retried confirms.
@@ -377,6 +435,7 @@ pub struct PairingConfig {
 impl Default for PairingConfig {
     fn default() -> Self {
         Self {
+            method: PairMethod::Qr,
             confirm_lifetime: Duration::from_secs(5),
             answered_lifetime: Duration::from_secs(30),
             reanswer_interval: Duration::from_millis(50),
@@ -449,9 +508,9 @@ impl<A> Attempt<A> {
     }
 }
 
-/// The host's side of QR pairing, as a sans-IO state machine like
-/// [`super::host::HostSessions`]: one QR window and at most one pairing in
-/// flight.
+/// The host's side of pairing with one method, as a sans-IO state machine like
+/// [`super::host::HostSessions`]: one window for a QR (or an offer) and at
+/// most one pairing in flight.
 pub struct PairingHost<A: PeerAddr> {
     config: PairingConfig,
     host_id: Id16,
@@ -507,20 +566,7 @@ impl<A: PeerAddr> PairingHost<A> {
     /// authorized ends; one already authorized finishes its write, and only
     /// its own window is used up when it does.
     pub fn open(&mut self, now: Duration, addr: SocketAddr) -> QrPayload {
-        let mut secret = Zeroizing::new([0u8; 32]);
-        self.rng.fill(&mut *secret);
-        let mut nonce_r = [0u8; 16];
-        self.rng.fill(&mut nonce_r);
-        let generation = self.next_generation;
-        self.next_generation += 1;
-        self.window = Some(Window {
-            generation,
-            secret: secret.clone(),
-            nonce_r,
-            expires: now + QR_LIFETIME,
-            handled: Vec::new(),
-        });
-        self.attempt.take_if(|a| !a.authorized);
+        let (secret, nonce_r) = self.open_window(now + QR_LIFETIME, None);
         QrPayload {
             addr,
             host_id: self.host_id,
@@ -529,6 +575,43 @@ impl<A: PeerAddr> PairingHost<A> {
             host_version: self.host_version.clone(),
             v2_token: None,
         }
+    }
+
+    /// Opens the window with a fresh offer, as [`open`](Self::open) does with
+    /// a QR. `v2_token` is for an iPad that has it: the offer is no use
+    /// without.
+    pub fn offer(&mut self, now: Duration, v2_token: Option<&Id16>) -> Offer {
+        let (secret, nonce_r) = self.open_window(now + OFFER_LIFETIME, v2_token);
+        Offer {
+            with_token: v2_token.is_some(),
+            host_id: self.host_id,
+            nonce_r,
+            secret: *secret,
+            host_version: self.host_version.clone(),
+        }
+    }
+
+    /// A new window, and the random secret and nonce for the iPad.
+    fn open_window(
+        &mut self,
+        expires: Duration,
+        v2_token: Option<&Id16>,
+    ) -> (Zeroizing<Key32>, Id16) {
+        let mut secret = Zeroizing::new([0u8; 32]);
+        self.rng.fill(&mut *secret);
+        let mut nonce_r = [0u8; 16];
+        self.rng.fill(&mut nonce_r);
+        let generation = self.next_generation;
+        self.next_generation += 1;
+        self.window = Some(Window {
+            generation,
+            secret: offer_secret(&secret, v2_token),
+            nonce_r,
+            expires,
+            handled: Vec::new(),
+        });
+        self.attempt.take_if(|a| !a.authorized);
+        (secret, nonce_r)
     }
 
     /// The name message 2 gives the iPad from the next pairing on.
@@ -548,6 +631,10 @@ impl<A: PeerAddr> PairingHost<A> {
     /// landed.
     pub fn abandon(&mut self) {
         self.attempt = None;
+    }
+
+    pub fn method(&self) -> PairMethod {
+        self.config.method
     }
 
     /// Whether a QR is open.
@@ -597,9 +684,10 @@ impl<A: PeerAddr> PairingHost<A> {
         key: &Key32,
         out: &mut Vec<PairOutput<A>>,
     ) {
+        let tag = self.config.method.tag();
         let reply = self
             .cookies
-            .reply(now, binding, key, EXT_PAIR_QR, msg1, self.rng.as_mut());
+            .reply(now, binding, key, tag, msg1, self.rng.as_mut());
         self.cookie_replies += 1;
         out.push(PairOutput::Send {
             to: from.clone(),
@@ -618,9 +706,7 @@ impl<A: PeerAddr> PairingHost<A> {
     ) -> Vec<PairOutput<A>> {
         let mut out = Vec::new();
         match wire::classify(datagram) {
-            V3Kind::Handshake1 if wire::extension_tag(datagram) == Some(EXT_PAIR_QR) => {
-                self.handle_msg1(now, from, datagram, &mut out)
-            }
+            V3Kind::Handshake1 => self.handle_msg1(now, from, datagram, &mut out),
             V3Kind::Sealed => self.handle_record(now, from, datagram, creds, &mut out),
             _ => {}
         }
@@ -638,7 +724,8 @@ impl<A: PeerAddr> PairingHost<A> {
             return;
         };
         let (canon, mac) = cookie::split(datagram);
-        let Ok(pair1) = wire::parse_pair1(&canon) else {
+        let method = self.config.method;
+        let Ok(pair1) = wire::parse_pair1(method, &canon) else {
             return;
         };
         self.arrivals.record(now);
@@ -653,6 +740,7 @@ impl<A: PeerAddr> PairingHost<A> {
         // the QR's holder can derive.
         let cookie_key = || {
             let ctx = pairing_ctx(
+                method,
                 pair1.ipad_version,
                 &self.host_version,
                 &pair1.slot_id,
@@ -730,6 +818,7 @@ impl<A: PeerAddr> PairingHost<A> {
             return;
         }
         let ctx = pairing_ctx(
+            method,
             pair1.ipad_version,
             &self.host_version,
             &pair1.slot_id,
@@ -768,7 +857,7 @@ impl<A: PeerAddr> PairingHost<A> {
             return;
         };
         noise.truncate(len);
-        let msg2 = wire::encode_pair2(&noise);
+        let msg2 = wire::encode_pair2(method, &noise);
         let keys = split(&mut state);
         let h = *keys.handshake_hash();
         let (sealer, opener) = keys.responder(session_id);
@@ -954,10 +1043,11 @@ impl<A: PeerAddr> PairingHost<A> {
     }
 }
 
-/// The iPad's side of QR pairing: the reference for the Swift client, and
+/// The iPad's side of a pairing: the reference for the Swift client, and
 /// the counterpart in tests. Its caller retries; the Swift one has the
 /// timers.
 pub struct PairingClient {
+    method: PairMethod,
     state: Option<HandshakeState>,
     /// Message 1 without a cookie.
     msg1: Vec<u8>,
@@ -997,11 +1087,31 @@ impl PairingClient {
         listen_port: u16,
         rng: &mut dyn Random,
     ) -> Result<Self, V3Error> {
-        Self::start_inner(qr, slot_id, ipad_version, hello, listen_port, rng, None)
+        Self::start_from(&qr.into(), slot_id, ipad_version, hello, listen_port, rng)
+    }
+
+    /// Starts pairing, as [`start`](Self::start) does.
+    pub fn start_from(
+        invitation: &Invitation,
+        slot_id: &Id16,
+        ipad_version: &str,
+        hello: &PairHello,
+        listen_port: u16,
+        rng: &mut dyn Random,
+    ) -> Result<Self, V3Error> {
+        Self::start_inner(
+            invitation,
+            slot_id,
+            ipad_version,
+            hello,
+            listen_port,
+            rng,
+            None,
+        )
     }
 
     fn start_inner(
-        qr: &QrPayload,
+        invitation: &Invitation,
         slot_id: &Id16,
         ipad_version: &str,
         hello: &PairHello,
@@ -1014,14 +1124,15 @@ impl PairingClient {
         let mut client_nonce = [0u8; 4];
         rng.fill(&mut client_nonce);
         let ctx = pairing_ctx(
+            invitation.method,
             ipad_version,
-            &qr.host_version,
+            &invitation.host_version,
             slot_id,
-            &qr.host_id,
+            &invitation.host_id,
             &nonce_i,
-            &qr.nonce_r,
+            &invitation.nonce_r,
         );
-        let psk = qr_psk(&qr.secret, &ctx);
+        let psk = qr_psk(&invitation.secret, &ctx);
         let mut noise_builder = builder(&psk, &ctx);
         if let Some(e) = ephemeral {
             noise_builder = noise_builder.fixed_ephemeral_key_for_testing_only(e);
@@ -1033,6 +1144,7 @@ impl PairingClient {
             .map_err(map_snow)?;
         noise.truncate(len);
         let msg1 = wire::encode_pair1(
+            invitation.method,
             u32::from_le_bytes(client_nonce),
             listen_port,
             slot_id,
@@ -1041,6 +1153,7 @@ impl PairingClient {
             &noise,
         );
         Ok(Self {
+            method: invitation.method,
             state: Some(state),
             msg1,
             cookie_key: cookie::pairing_key(&psk),
@@ -1065,7 +1178,7 @@ impl PairingClient {
     pub fn handle_cookie(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
         self.state.as_ref()?;
         let reply = CookieReply::parse(datagram).ok()?;
-        if reply.tag != EXT_PAIR_QR {
+        if reply.tag != self.method.tag() {
             return None;
         }
         let value = cookie::open(&self.cookie_key, &reply, &cookie::msg1_digest(&self.msg1))?;
@@ -1081,7 +1194,7 @@ impl PairingClient {
     /// stores `dev_id` and `K_new` durably, then calls
     /// [`confirm`](Self::confirm), or [`abort`](Self::abort) if it couldn't.
     pub fn read_msg2(&mut self, datagram: &[u8]) -> Result<&PairAccept, V3Error> {
-        let noise = wire::parse_pair2(datagram)?;
+        let noise = wire::parse_pair2(self.method, datagram)?;
         let state = self.state.as_mut().ok_or(V3Error::Handshake)?;
         let mut payload = Zeroizing::new(vec![0u8; MAX_NOISE_MESSAGE]);
         let len = state.read_message(noise, &mut payload).map_err(map_snow)?;

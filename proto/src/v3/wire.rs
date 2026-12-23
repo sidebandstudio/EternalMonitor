@@ -7,7 +7,10 @@
 //! cleartext handshake framing is exact: no trailing bytes.
 
 use super::record::RECORD_OVERHEAD;
-use super::{Id16, Key32, Zeroizing, EXT_PAIR_QR, EXT_SESSION, HANDSHAKE2_TYPE, PROTOCOL_VERSION};
+use super::{
+    Id16, Key32, Zeroizing, EXT_PAIR_OFFER, EXT_PAIR_QR, EXT_SESSION, HANDSHAKE2_TYPE,
+    PROTOCOL_VERSION,
+};
 use crate::v2::audio::AUDIO_HEADER_SIZE;
 use crate::v2::control::{StreamConfig, CONTROL_HEADER_SIZE, MAX_NAME_LEN};
 use crate::v2::media::MEDIA_HEADER_SIZE;
@@ -147,9 +150,36 @@ pub struct Pair1<'a> {
     pub noise: &'a [u8],
 }
 
+/// Where a pairing's one-time secret comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairMethod {
+    /// The QR code on the host's screen.
+    Qr,
+    /// The host's [`Offer`](crate::v2::control::Offer), over its cable or to
+    /// an iPad it paired with before v3.
+    Offer,
+}
+
+impl PairMethod {
+    pub fn of_tag(tag: u16) -> Option<Self> {
+        [Self::Qr, Self::Offer]
+            .into_iter()
+            .find(|method| method.tag() == tag)
+    }
+
+    /// The extension tag of its messages.
+    pub fn tag(self) -> u16 {
+        match self {
+            Self::Qr => EXT_PAIR_QR,
+            Self::Offer => EXT_PAIR_OFFER,
+        }
+    }
+}
+
 /// Builds pairing message 1: the HELLO2 shell of [`encode_msg1`], with the
-/// QR pairing extension.
+/// method's extension.
 pub fn encode_pair1(
+    method: PairMethod,
     client_nonce: u32,
     listen_port: u16,
     slot_id: &Id16,
@@ -164,12 +194,12 @@ pub fn encode_pair1(
     ext.push(ipad_version.len() as u8);
     ext.extend_from_slice(ipad_version.as_bytes());
     ext.extend_from_slice(noise);
-    hello2_with_extension(client_nonce, listen_port, EXT_PAIR_QR, &ext)
+    hello2_with_extension(client_nonce, listen_port, method.tag(), &ext)
 }
 
 /// Parses pairing message 1, exactly: the shell [`encode_msg1`] writes and
-/// the QR pairing extension.
-pub fn parse_pair1(datagram: &[u8]) -> Result<Pair1<'_>, WireError> {
+/// the method's extension.
+pub fn parse_pair1(method: PairMethod, datagram: &[u8]) -> Result<Pair1<'_>, WireError> {
     let body = control_body(datagram, PacketType::Hello2 as u8)?;
     let mut r = Reader::new(body);
     let shell = r.take(HELLO2_SHELL_SIZE)?;
@@ -183,7 +213,7 @@ pub fn parse_pair1(datagram: &[u8]) -> Result<Pair1<'_>, WireError> {
     if datagram[8..16] != [0, 0, 0, 0, 1, 0, 0, 0] {
         return Err(WireError::InvalidField("header"));
     }
-    let ext = extension(&mut r, EXT_PAIR_QR)?;
+    let ext = extension(&mut r, method.tag())?;
     let mut e = Reader::new(ext);
     let slot_id = e.array16()?;
     let nonce_i = e.array16()?;
@@ -200,24 +230,24 @@ pub fn parse_pair1(datagram: &[u8]) -> Result<Pair1<'_>, WireError> {
 }
 
 /// Builds pairing message 2 around a Noise message.
-pub fn encode_pair2(noise: &[u8]) -> Vec<u8> {
+pub fn encode_pair2(method: PairMethod, noise: &[u8]) -> Vec<u8> {
     let body_len = EXTENSION_HEADER_SIZE + noise.len();
     let mut out = vec![0u8; CONTROL_HEADER_SIZE];
     encode_raw_prefix(&mut out, HANDSHAKE2_TYPE, body_len);
-    out.extend_from_slice(&EXT_PAIR_QR.to_le_bytes());
+    out.extend_from_slice(&method.tag().to_le_bytes());
     out.extend_from_slice(&(noise.len() as u16).to_le_bytes());
     out.extend_from_slice(noise);
     out
 }
 
 /// Parses pairing message 2 and returns its Noise message.
-pub fn parse_pair2(datagram: &[u8]) -> Result<&[u8], WireError> {
+pub fn parse_pair2(method: PairMethod, datagram: &[u8]) -> Result<&[u8], WireError> {
     let body = control_body(datagram, HANDSHAKE2_TYPE)?;
     if datagram[8..16] != [0; 8] {
         return Err(WireError::InvalidField("header"));
     }
     let mut r = Reader::new(body);
-    let noise = extension(&mut r, EXT_PAIR_QR)?;
+    let noise = extension(&mut r, method.tag())?;
     check_noise_len(noise)?;
     Ok(noise)
 }
@@ -412,7 +442,8 @@ impl PairMessage {
 /// The kind of a v3 datagram, from its first bytes only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum V3Kind {
-    /// A HELLO2 asking for protocol 3: hand to [`parse_msg1`].
+    /// A HELLO2 for protocol 3 alone: hand to [`parse_msg1`]. One that takes
+    /// v2 as well is a v2 HELLO2.
     Handshake1,
     Handshake2,
     Sealed,
@@ -420,7 +451,7 @@ pub enum V3Kind {
     Other,
 }
 
-/// Routes a datagram without copying or parsing beyond the first 18 bytes.
+/// Routes a datagram without copying or parsing beyond the first 17 bytes.
 pub fn classify(datagram: &[u8]) -> V3Kind {
     if datagram.len() < PREFIX_SIZE
         || datagram[0..2] != MAGIC.to_le_bytes()
@@ -432,8 +463,9 @@ pub fn classify(datagram: &[u8]) -> V3Kind {
         t if t == super::SEALED_TYPE => V3Kind::Sealed,
         HANDSHAKE2_TYPE => V3Kind::Handshake2,
         t if t == PacketType::Hello2 as u8
-            && datagram.len() > CONTROL_HEADER_SIZE + 1
-            && datagram[CONTROL_HEADER_SIZE + 1] >= PROTOCOL_VERSION =>
+            && datagram
+                .get(CONTROL_HEADER_SIZE)
+                .is_some_and(|&proto_min| proto_min >= PROTOCOL_VERSION) =>
         {
             V3Kind::Handshake1
         }
@@ -1070,6 +1102,9 @@ mod tests {
             }),
         );
         assert_eq!(classify(&v2), V3Kind::Other);
+        let mut either = v2.clone();
+        either[CONTROL_HEADER_SIZE + 1] = PROTOCOL_VERSION;
+        assert_eq!(classify(&either), V3Kind::Other);
         assert!(parse_msg1(&v2).is_err());
     }
 
@@ -1298,7 +1333,15 @@ mod tests {
     #[test]
     fn pair1_is_a_v2_hello2_and_rejects_any_shell_or_framing_change() {
         let noise = vec![0x5A; 64];
-        let datagram = encode_pair1(7, 50_000, &[1; 16], &[2; 16], "0.4.0", &noise);
+        let datagram = encode_pair1(
+            PairMethod::Qr,
+            7,
+            50_000,
+            &[1; 16],
+            &[2; 16],
+            "0.4.0",
+            &noise,
+        );
         let (_, message) = parse_control(&datagram).expect("v2 parser accepts the shell");
         assert!(
             matches!(message, ControlMessage::Hello2(h) if (h.proto_min, h.proto_max) == (3, 3))
@@ -1309,7 +1352,7 @@ mod tests {
             parse_msg1(&datagram).is_err(),
             "never read as a session message 1"
         );
-        let parsed = parse_pair1(&datagram).unwrap();
+        let parsed = parse_pair1(PairMethod::Qr, &datagram).unwrap();
         assert_eq!(
             (
                 parsed.slot_id,
@@ -1327,7 +1370,7 @@ mod tests {
                 // The version's length moves a byte between it and the Noise
                 // message: it parses as another version, which `ctx` binds,
                 // so the handshake fails.
-                let parsed = parse_pair1(&bad).unwrap();
+                let parsed = parse_pair1(PairMethod::Qr, &bad).unwrap();
                 assert_ne!(parsed.ipad_version, "0.4.0");
                 continue;
             }
@@ -1335,23 +1378,28 @@ mod tests {
                 || (MSG1_EXTENSION_OFFSET + 4..version_at).contains(&at) // ids
                 || (at > version_at && bad[at].is_ascii_alphanumeric()) // version
                 || at >= version_at + 1 + 5; // Noise bytes
-            assert_eq!(parse_pair1(&bad).is_ok(), allowed, "byte {at}");
+            assert_eq!(
+                parse_pair1(PairMethod::Qr, &bad).is_ok(),
+                allowed,
+                "byte {at}"
+            );
         }
-        assert!(parse_pair1(&datagram[..datagram.len() - 1]).is_err());
+        assert!(parse_pair1(PairMethod::Qr, &datagram[..datagram.len() - 1]).is_err());
         let session = encode_msg1(1, 2, &[9; 16], &[0x5A; 64]);
-        assert!(parse_pair1(&session).is_err());
+        assert!(parse_pair1(PairMethod::Qr, &session).is_err());
+        assert!(parse_pair1(PairMethod::Offer, &datagram).is_err());
         assert_eq!(extension_tag(&session), Some(EXT_SESSION));
     }
 
     #[test]
     fn pair2_and_versions() {
         let noise = vec![0x33; 80];
-        let datagram = encode_pair2(&noise);
+        let datagram = encode_pair2(PairMethod::Qr, &noise);
         assert_eq!(classify(&datagram), V3Kind::Handshake2);
         assert_eq!(extension_tag(&datagram), Some(EXT_PAIR_QR));
-        assert_eq!(parse_pair2(&datagram).unwrap(), &noise[..]);
+        assert_eq!(parse_pair2(PairMethod::Qr, &datagram).unwrap(), &noise[..]);
         assert!(parse_msg2(&datagram).is_err());
-        assert!(parse_pair2(&encode_msg2(&noise)).is_err());
+        assert!(parse_pair2(PairMethod::Qr, &encode_msg2(&noise)).is_err());
         for good in [
             "0.4.0",
             "1",

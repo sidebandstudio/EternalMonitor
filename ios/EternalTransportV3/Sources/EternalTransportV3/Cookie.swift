@@ -23,7 +23,7 @@ enum Cookie {
 
     /// A cookie reply as it arrives.
     struct Reply: Equatable {
-        /// The handshake it answers: `V3.extSession` or `V3.extPairQR`.
+        /// The handshake it answers: `V3.extSession` or a `PairMethod`'s.
         let tag: UInt16
         let nonce: [UInt8]
         /// The sealed cookie, then its tag.
@@ -34,7 +34,7 @@ enum Cookie {
             var reader = ByteReader(try Wire.controlBody(datagram, packetType: Cookie.type))
             guard datagram[8..<16].allSatisfy({ $0 == 0 }) else { throw WireError.invalidField("header") }
             let tag = try reader.u16()
-            guard tag == V3.extSession || tag == V3.extPairQR else { throw WireError.invalidField("extension_tag") }
+            guard tag == V3.extSession || tag == V3.extPairQR || tag == V3.extPairOffer else { throw WireError.invalidField("extension_tag") }
             guard try reader.u16() == sealedSize else { throw WireError.lengthMismatch }
             return Reply(tag: tag, nonce: try reader.take(12), sealed: reader.rest())
         }

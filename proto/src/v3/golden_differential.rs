@@ -40,7 +40,8 @@ use super::golden::check;
 use super::record::RecordHeader;
 use super::vectors::load;
 use super::wire::{
-    self, HelloPayload, Msg2Payload, PairAccept, PairMessage, SessionMessage, SlotStatus, V3Kind,
+    self, HelloPayload, Msg2Payload, PairAccept, PairMessage, PairMethod, SessionMessage,
+    SlotStatus, V3Kind,
 };
 
 const CASES: usize = 4000;
@@ -146,7 +147,9 @@ fn msg2(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn pair_msg2(input: &[u8]) -> Option<Vec<u8>> {
-    wire::parse_pair2(input).ok().map(<[u8]>::to_vec)
+    wire::parse_pair2(PairMethod::Qr, input)
+        .ok()
+        .map(<[u8]>::to_vec)
 }
 
 fn pair_accept(input: &[u8]) -> Option<Vec<u8>> {

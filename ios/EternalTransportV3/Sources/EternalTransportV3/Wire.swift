@@ -26,6 +26,8 @@ public enum V3 {
     public static let extSession: UInt16 = 0x0001
     /// Extension tag of the QR pairing handshake.
     public static let extPairQR: UInt16 = 0x0002
+    /// Extension tag of pairing with a host's offer.
+    public static let extPairOffer: UInt16 = 0x0003
     /// Sealed inner types below this are v2 messages, the application's;
     /// from here up they are the protocol's own, and one this side doesn't
     /// know is dropped, never counted as application data.
@@ -178,9 +180,9 @@ public enum Wire {
     }
 
     /// Builds pairing message 1 around a Noise message.
-    static func encodePairMsg1(clientNonce: UInt32, listenPort: UInt16, slotId: Id16, nonceI: [UInt8], version: String,
+    static func encodePairMsg1(_ method: PairMethod, clientNonce: UInt32, listenPort: UInt16, slotId: Id16, nonceI: [UInt8], version: String,
                                noise: [UInt8]) -> [UInt8] {
-        encodeHello2(clientNonce: clientNonce, listenPort: listenPort, tag: V3.extPairQR,
+        encodeHello2(clientNonce: clientNonce, listenPort: listenPort, tag: method.tag,
                      slotId.bytes + nonceI + [UInt8(version.utf8.count)] + Array(version.utf8) + noise)
     }
 
@@ -243,8 +245,8 @@ public enum Wire {
     }
 
     /// Parses pairing message 2 and returns its Noise message.
-    static func parsePairMsg2(_ datagram: [UInt8]) throws -> [UInt8] {
-        try parseMsg2(datagram, tag: V3.extPairQR)
+    static func parsePairMsg2(_ method: PairMethod, _ datagram: [UInt8]) throws -> [UInt8] {
+        try parseMsg2(datagram, tag: method.tag)
     }
 
     private static func parseMsg2(_ datagram: [UInt8], tag: UInt16) throws -> [UInt8] {
@@ -256,7 +258,7 @@ public enum Wire {
         return noise
     }
 
-    /// Routes a datagram from its first 18 bytes, without parsing further.
+    /// Routes a datagram from its first 17 bytes, without parsing further.
     public static func classify(_ datagram: [UInt8]) -> V3Kind {
         guard datagram.count >= V2.prefixSize,
               le16(datagram, 0) == V2.magic,
@@ -267,8 +269,8 @@ public enum Wire {
             return .sealed
         case V3.handshake2Type:
             return .handshake2
-        case V2.hello2Type where datagram.count > V2.controlHeaderSize + 1
-            && datagram[V2.controlHeaderSize + 1] >= V3.protocolVersion:
+        case V2.hello2Type where datagram.count > V2.controlHeaderSize
+            && datagram[V2.controlHeaderSize] >= V3.protocolVersion:
             return .handshake1
         default:
             return .other

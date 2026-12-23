@@ -509,6 +509,19 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             &ControlMessage::Identify(Identify {
                 version: IDENTIFY_VERSION,
                 nonce,
+                dev_id: None,
+            }),
+        ),
+    ));
+    vectors.push((
+        "identify_v3",
+        encode_control(
+            0,
+            1,
+            &ControlMessage::Identify(Identify {
+                version: IDENTIFY_VERSION,
+                nonce,
+                dev_id: Some(std::array::from_fn(|index| 0xB0 + index as u8)),
             }),
         ),
     ));
@@ -759,6 +772,20 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     ] {
         vectors.push((name, encode_control(0, 57, &ControlMessage::Call(wish))));
     }
+    vectors.push((
+        "offer",
+        encode_control(
+            0,
+            1,
+            &ControlMessage::Offer(Offer {
+                with_token: true,
+                host_id: std::array::from_fn(|i| 0x30 + i as u8),
+                nonce_r: std::array::from_fn(|i| 0x50 + i as u8),
+                secret: std::array::from_fn(|i| 0x80 + i as u8),
+                host_version: "0.4.0".into(),
+            }),
+        ),
+    ));
     vectors
 }
 
@@ -903,6 +930,7 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::ScreenAsk as u8, 0x1E);
     assert_eq!(PacketType::ScreenState as u8, 0x1F);
     assert_eq!(PacketType::Call as u8, 0x21);
+    assert_eq!(PacketType::Offer as u8, 0x26);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
     assert_eq!(PacketType::Identity as u8, 0x1B);

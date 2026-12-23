@@ -96,6 +96,9 @@ pub const EXT_SESSION: u16 = 0x0001;
 /// Extension tag for QR pairing (method P1). Code pairing (CPace, phase 4)
 /// takes another.
 pub const EXT_PAIR_QR: u16 = 0x0002;
+/// Extension tag for pairing with a host's offer
+/// ([`crate::v2::control::Offer`]).
+pub const EXT_PAIR_OFFER: u16 = 0x0003;
 
 /// Set in every `session_id` a v3 handshake assigns, and in no v2 session's:
 /// a host that serves both tells from the id alone which one a packet is for.
