@@ -1354,8 +1354,7 @@ final class ConnectionManager: ObservableObject {
         if isUSB && cableTookOver { showCableNotice() }
         cableTookOver = false
         transportMode = isUSB ? "USB" : "WiFi"
-        UIApplication.shared.isIdleTimerDisabled =
-            UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        StaysAwake.forPicture = UserDefaults.standard.flag(forKey: "keepScreenAwake")
         var saved = true
         if let move = attemptMove {
             saved = savedMove(move, to: (normalizedHost, port), pairingAddress: pairingAddress)
@@ -3511,7 +3510,7 @@ final class ConnectionManager: ObservableObject {
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
         hostStreamConfig = nil
-        UIApplication.shared.isIdleTimerDisabled = false
+        StaysAwake.forPicture = false
     }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,

@@ -14,7 +14,11 @@ final class CameraFeed: @unchecked Sendable {
     enum End: Equatable {
         /// This device has no such camera, or another app has it.
         case noCamera
+        /// iPadOS gives no camera to one of several apps on the screen.
+        case notAlone
         case tooWarm
+        /// It started, and showed nothing.
+        case noPicture
     }
 
     /// Sends one message to the PC. It never waits.
@@ -29,10 +33,12 @@ final class CameraFeed: @unchecked Sendable {
     private static let mostWaiting = 300
 
     let source: CameraSource
-    private let send: Send
+    private let gate: Gate
     private let onEvent: (Event) -> Void
     private let thermalState: () -> ProcessInfo.ThermalState
-    private let queue = DispatchQueue(label: "camera", qos: .userInitiated)
+    /// One for all: the next camera starts when the last one is off.
+    private static let queue = DispatchQueue(label: "camera", qos: .userInitiated)
+    private var queue: DispatchQueue { Self.queue }
 
     // On `queue`.
     private var side: CameraSide?
@@ -51,14 +57,17 @@ final class CameraFeed: @unchecked Sendable {
     /// `onEvent` is called on the main queue.
     init(source: CameraSource, thermalState: @escaping () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
          send: @escaping Send, onEvent: @escaping (Event) -> Void) {
-        (self.source, self.send, self.onEvent, self.thermalState) = (source, send, onEvent, thermalState)
+        (self.source, self.onEvent, self.thermalState) = (source, onEvent, thermalState)
+        gate = Gate(send)
         source.onPicture = { [weak self] picture, time in self?.took(picture, at: time) }
-        source.onEnd = { [weak self] in self?.end(.noCamera) }
+        source.onEnd = { [weak self] in self?.end($0) }
     }
 
     /// Starts the camera, or changes its side.
     func start(_ side: CameraSide, wanted: Int) {
+        gate.sawPicture()
         queue.async { [self] in
+            guard gate.isOpen else { return }
             if heat == nil {
                 heat = NotificationCenter.default.addObserver(
                     forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil
@@ -81,10 +90,23 @@ final class CameraFeed: @unchecked Sendable {
         }
     }
 
-    /// The camera is off when this returns, and nothing more is sent.
+    /// Nothing more is sent when this returns. The camera itself is off as
+    /// soon as iPadOS is done with what it does, which this doesn't wait for.
+    @MainActor
     func stop() {
-        queue.sync { close() }
+        gate.close()
+        let app = UIApplication.shared
+        // Also when the app just left the screen.
+        var time = UIBackgroundTaskIdentifier.invalid
+        time = app.beginBackgroundTask { app.endBackgroundTask(time) }
+        queue.async { [self] in
+            close()
+            DispatchQueue.main.async { app.endBackgroundTask(time) }
+        }
     }
+
+    /// How long there has been no picture.
+    var darkFor: Duration { gate.darkFor }
 
     func heard(_ kind: UInt8, _ body: Data) {
         queue.async { [self] in
@@ -160,6 +182,7 @@ final class CameraFeed: @unchecked Sendable {
     private func encoded(_ picture: CameraEncoder.Picture, epoch: UInt32) {
         guard side != nil, epoch == sender.epoch else { return }
         let time = UInt64(max(0, CMTimeConvertScale(picture.time, timescale: 1_000_000, method: .default).value))
+        gate.sawPicture()
         put(sender.pieces(of: picture.data, isWhole: picture.isWhole, time: time))
     }
 
@@ -172,13 +195,29 @@ final class CameraFeed: @unchecked Sendable {
     }
 
     private func sendGroup() {
-        for body in waiting.prefix(Self.group) { send(CameraMessage.piece, body) }
+        for body in waiting.prefix(Self.group) { gate.send(CameraMessage.piece, body) }
         waiting.removeFirst(min(Self.group, waiting.count))
         guard !waiting.isEmpty else {
             isSending = false
             return
         }
         queue.asyncAfter(deadline: .now() + Self.groupTime) { [weak self] in self?.sendGroup() }
+    }
+
+    /// What leaves here goes through this. Any thread may close it.
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let out: Send
+        private var open = true
+        private var pictureAt = ContinuousClock.now
+
+        init(_ out: @escaping Send) { self.out = out }
+
+        var isOpen: Bool { lock.withLock { open } }
+        var darkFor: Duration { lock.withLock { ContinuousClock.now - pictureAt } }
+        func close() { lock.withLock { open = false } }
+        func sawPicture() { lock.withLock { pictureAt = .now } }
+        func send(_ kind: UInt8, _ body: Data) { lock.withLock { if open { out(kind, body) } } }
     }
 
     private final class Epochs: @unchecked Sendable {
