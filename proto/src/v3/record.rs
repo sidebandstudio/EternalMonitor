@@ -147,12 +147,12 @@ impl Sealer {
     }
 
     /// Seals `inner_type || body` as one record into `out`, replacing its
-    /// contents. Each call uses the next counter, so a retransmit sealed again
-    /// never reuses a nonce.
+    /// contents; `body` is the concatenation of its parts. Each call uses the
+    /// next counter, so a retransmit sealed again never reuses a nonce.
     pub fn seal_into(
         &mut self,
         inner_type: u8,
-        body: &[u8],
+        body: &[&[u8]],
         out: &mut Vec<u8>,
     ) -> Result<(), V3Error> {
         if self.next >= MAX_RECORDS_PER_DIRECTION {
@@ -165,9 +165,12 @@ impl Sealer {
         self.next += 1;
         out.clear();
         out.resize(RECORD_HEADER_SIZE, 0);
-        header.encode_into(out, 1 + body.len() + TAG_SIZE);
+        let body_len: usize = body.iter().map(|part| part.len()).sum();
+        header.encode_into(out, 1 + body_len + TAG_SIZE);
         out.push(inner_type);
-        out.extend_from_slice(body);
+        for part in body {
+            out.extend_from_slice(part);
+        }
         let (aad, plaintext) = out.split_at_mut(RECORD_HEADER_SIZE);
         let tag = self
             .key
@@ -179,7 +182,7 @@ impl Sealer {
 
     pub fn seal(&mut self, inner_type: u8, body: &[u8]) -> Result<Vec<u8>, V3Error> {
         let mut out = Vec::with_capacity(RECORD_OVERHEAD + body.len());
-        self.seal_into(inner_type, body, &mut out)?;
+        self.seal_into(inner_type, &[body], &mut out)?;
         Ok(out)
     }
 }
@@ -236,6 +239,21 @@ impl Opener {
         self.window.lock().unwrap().top()
     }
 
+    /// Steps 1 and 2 of [`open_in_place`](Self::open_in_place).
+    fn checked_header(&self, datagram: &[u8]) -> Result<RecordHeader, V3Error> {
+        let header = RecordHeader::parse(datagram)?;
+        if header.session_id != self.session_id {
+            return Err(V3Error::Wire(WireError::InvalidField("session_id")));
+        }
+        if header.counter >= MAX_RECORDS_PER_DIRECTION {
+            return Err(V3Error::Replay);
+        }
+        if !self.window.lock().unwrap().check(header.counter) {
+            return Err(V3Error::Replay);
+        }
+        Ok(header)
+    }
+
     /// Opens a record in place. On success returns the counter, the inner
     /// type and the body, which borrows from `datagram`. In order:
     /// 1. framing, the session id and the counter limit;
@@ -248,16 +266,7 @@ impl Opener {
         &self,
         datagram: &'a mut [u8],
     ) -> Result<(u64, u8, &'a [u8]), V3Error> {
-        let header = RecordHeader::parse(datagram)?;
-        if header.session_id != self.session_id {
-            return Err(V3Error::Wire(WireError::InvalidField("session_id")));
-        }
-        if header.counter >= MAX_RECORDS_PER_DIRECTION {
-            return Err(V3Error::Replay);
-        }
-        if !self.window.lock().unwrap().check(header.counter) {
-            return Err(V3Error::Replay);
-        }
+        let header = self.checked_header(datagram)?;
         let (aad, sealed) = datagram.split_at_mut(RECORD_HEADER_SIZE);
         let plain = self
             .key
@@ -268,6 +277,22 @@ impl Opener {
         }
         let (inner_type, body) = plain.split_first().ok_or(V3Error::Auth)?;
         Ok((header.counter, *inner_type, body))
+    }
+
+    /// The inner type of a record that would open now. It stays unopened: a
+    /// caller that puts it off can still open it later.
+    pub fn peek(&self, datagram: &[u8]) -> Result<u8, V3Error> {
+        let header = self.checked_header(datagram)?;
+        let mut sealed = datagram[RECORD_HEADER_SIZE..].to_vec();
+        let plain = self
+            .key
+            .open_in_place(
+                nonce(header.counter),
+                Aad::from(&datagram[..RECORD_HEADER_SIZE]),
+                &mut sealed,
+            )
+            .map_err(|_| V3Error::Auth)?;
+        plain.first().copied().ok_or(V3Error::Auth)
     }
 
     /// [`open_in_place`](Self::open_in_place) on a copy.
@@ -376,6 +401,20 @@ mod tests {
             second[20..],
             "fresh counter, fresh ciphertext"
         );
+    }
+
+    #[test]
+    fn a_record_looked_at_opens_later_and_only_once() {
+        let (mut sealer, opener) = pair();
+        let record = sealer.seal(0x18, b"which").unwrap();
+        assert_eq!(opener.peek(&record), Ok(0x18));
+        assert_eq!(opener.peek(&record), Ok(0x18));
+        assert_eq!(opener.highest(), None, "the window stays as it was");
+        assert_eq!(opener.open(&record).unwrap().body, b"which");
+        assert_eq!(opener.peek(&record), Err(V3Error::Replay));
+        let mut bad = sealer.seal(0x18, b"which").unwrap();
+        bad[RECORD_HEADER_SIZE] ^= 1;
+        assert_eq!(opener.peek(&bad), Err(V3Error::Auth));
     }
 
     #[test]

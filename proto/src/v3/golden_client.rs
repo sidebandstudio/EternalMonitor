@@ -10,6 +10,7 @@
 //! - message 2s whose Noise read authenticates but whose payload doesn't
 //!   parse (design gap 7): the attempt is over, and the genuine message 2
 //!   that arrives next is refused too;
+//! - video and audio packets, and the records that carry them;
 //! - name truncation, slot status encodings, and payloads every parser must
 //!   reject;
 //! - a long replay window script.
@@ -24,7 +25,9 @@ use super::wire::{
     self, Accept, Declined, HelloPayload, Msg2Payload, RecordState, SessionMessage, SlotStatus,
 };
 use super::{session_prologue, Key32, V3Error, NOISE_PARAMS};
+use crate::v2::audio::AudioHeader;
 use crate::v2::control::{HelloStatus, StreamConfig};
+use crate::v2::media::{MediaHeader, MEDIA_HEADER_SIZE};
 use crate::v2::PacketType;
 
 /// The same fixed inputs as `session_golden.txt`, so message 1 is the same.
@@ -57,9 +60,40 @@ fn inputs() -> Inputs {
             preferred_fps: 120,
             device_id: 0x0102_0304_0506_0708,
             device_name: "Test iPad".into(),
-            role: wire::ROLE_COMPANION,
+            role: wire::ROLE_SCREEN,
         },
     }
+}
+
+/// One v2 video packet of a session, with both of its flags set.
+fn video_datagram(session_id: u32) -> Vec<u8> {
+    let mut datagram = vec![0; MEDIA_HEADER_SIZE];
+    MediaHeader {
+        session_id,
+        stream_epoch: 7,
+        frame_seq: 0x0001_0203,
+        frag_index: 2,
+        frag_count: 9,
+        is_keyframe: true,
+        is_retransmit: true,
+        capture_ts_us: 0x0102_0304_0506_0708,
+        payload_len: 48,
+    }
+    .encode_into(&mut datagram);
+    datagram.extend((0..48u8).map(|n| n.wrapping_mul(29)));
+    datagram
+}
+
+fn audio_datagram(session_id: u32) -> Vec<u8> {
+    AudioHeader {
+        session_id,
+        stream_epoch: 7,
+        audio_seq: 0x0A0B_0C0D,
+        capture_ts_us: 0x1112_1314_1516_1718,
+        discontinuity: true,
+    }
+    .encode(&[0xF8, 0xFF, 0xFE])
+    .unwrap()
 }
 
 fn initiator(i: &Inputs) -> Initiator {
@@ -254,6 +288,31 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
         assert!(ipad_recv.open(record).is_ok(), "{name}");
     }
     out.extend(sealed);
+    for (input, name, datagram) in [
+        (
+            "input.video_datagram",
+            "accept_max.record.video",
+            video_datagram(session_id),
+        ),
+        (
+            "input.audio_datagram",
+            "accept_max.record.audio",
+            audio_datagram(session_id),
+        ),
+    ] {
+        let mut record = Vec::new();
+        host_send
+            .seal_into(datagram[3], &wire::media_body(&datagram), &mut record)
+            .unwrap();
+        let opened = ipad_recv.open(&record).unwrap();
+        assert_eq!(
+            wire::media_datagram(opened.inner_type, session_id, &opened.body).as_ref(),
+            Some(&datagram),
+            "{name}"
+        );
+        out.push((input, datagram));
+        out.push((name, record));
+    }
     out.push((
         "accept_max.record.confirm",
         ipad_send
@@ -307,6 +366,7 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
     // Encodings.
     let mut hello = i.hello.clone();
     hello.device_name = long_device_name();
+    hello.role = wire::ROLE_COMPANION;
     let encoded = hello.encode();
     assert_eq!(
         HelloPayload::parse(&encoded).unwrap().device_name,

@@ -3,6 +3,7 @@
 //! sealed heartbeats, input through the v2 session, reconnects, roaming,
 //! the three record operations, and crashes inside each of them.
 
+use super::super::usb::TransportLinks;
 use super::*;
 use std::net::SocketAddr;
 
@@ -14,7 +15,7 @@ use eternal_wire::v2::control::{
     HOSTCAP_V3,
 };
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
-use eternal_wire::v3::wire::{HelloPayload, PairHello, RecordState};
+use eternal_wire::v3::wire::{media_datagram, HelloPayload, PairHello, RecordState};
 use eternal_wire::v3::SeededRandom;
 
 const HOST_ID: Id16 = [0xB0; 16];
@@ -1978,7 +1979,33 @@ fn a_store_that_closes_ends_pairing() {
     }
 }
 
-/// Any other v2 message the host has for the iPad goes sealed, too.
+/// Connects `pad` with record 0x21 and returns its session.
+fn connect_shared(shared: &crate::control::SharedControl, pad: &mut Pad, start: Instant) -> u32 {
+    let clock = WALL_S * 1_000_000;
+    let key = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let from = PeerId::udp(pad.addr);
+    let mut to_host: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
+    while let Some(output) = to_host.pop_front() {
+        let ClientOutput::Send(datagram) = output else {
+            continue;
+        };
+        let actions = on_datagram(shared, from, &datagram, &TestConfig, start).unwrap();
+        for (_, reply) in actions.replies {
+            to_host.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
+        }
+    }
+    // Its ack waits for the store; a heartbeat makes it live as well.
+    for (_, reply) in tick(shared, &TestConfig, true, start).replies {
+        pad.client.handle_datagram(Duration::ZERO, &reply, clock);
+    }
+    pad.live().expect("connected")
+}
+
+/// Any other v2 message the host has for the iPad goes sealed, too, and
+/// nowhere once its session is over.
 #[test]
 fn a_screen_state_reaches_the_ipad_sealed() {
     let world = world(&[(0x21, 2, None, true, 0)]);
@@ -1990,32 +2017,24 @@ fn a_screen_state_reaches_the_ipad_sealed() {
     let mut pad = Pad::new(50_000);
     let from = PeerId::udp(pad.addr);
     let state = ControlMessage::ScreenState(Default::default());
-    assert!(encode_for_client(&shared, &state, start).is_none());
+    connect_shared(&shared, &mut pad, start);
 
-    let clock = WALL_S * 1_000_000;
-    let key = ClientKey {
-        dev_id: id(0x21),
-        k_dev: key(0x21),
-    };
-    let mut to_host: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
-    while let Some(output) = to_host.pop_front() {
-        let ClientOutput::Send(datagram) = output else {
-            continue;
-        };
-        let actions = on_datagram(&shared, from, &datagram, &TestConfig, start).unwrap();
-        for (_, reply) in actions.replies {
-            to_host.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
-        }
-    }
-
-    let (to, datagram) = encode_for_client(&shared, &state, start).expect("connected");
+    let (to, datagram) = shared.session.lock().encode_for_client(&state).unwrap();
     assert_eq!(to, from);
-    assert_eq!(datagram[3], eternal_wire::v3::SEALED_TYPE);
+    let Seal::Sealed(datagram) = seal(&shared.v3, &datagram, start) else {
+        panic!("connected");
+    };
     let body = encode_control(0, 0, &state)[CONTROL_HEADER_SIZE..].to_vec();
+    let clock = WALL_S * 1_000_000;
     let delivered = pad.client.handle_datagram(Duration::ZERO, &datagram, clock);
     assert!(delivered.iter().any(
         |o| matches!(o, ClientOutput::Deliver { inner_type, body: b, .. }
             if *inner_type == PacketType::ScreenState as u8 && *b == body)
+    ));
+    let (_, datagram) = shared.session.lock().encode_for_client(&state).unwrap();
+    assert!(matches!(
+        seal(&parking_lot::Mutex::new(None), &datagram, start),
+        Seal::Over
     ));
 }
 
@@ -2101,16 +2120,242 @@ fn a_browser_connects_beside_v3_and_an_ipad_waits_its_turn() {
     ));
 }
 
-/// Sealed, a pointer image chunk is larger than a datagram may be.
-#[test]
-fn the_pointer_stays_in_the_video() {
-    use eternal_wire::v2::control::{FEATURE_DRAWS_POINTER, HOSTCAP_POINTER};
-    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
-    let mut pad = Pad::with_features(50_000, FEATURE_DRAWS_POINTER);
-    connect(&mut rig, &mut pad, 0x21);
-    assert!(rig.session.v3_session_id().is_some());
-    assert_eq!(rig.session.pointer_session_id(), None);
-    assert_eq!(rig.host.creds.accept.host_caps & HOSTCAP_POINTER, 0);
+/// The transport's own links and a connected v3 iPad on a socket of its own.
+struct Connected {
+    shared: crate::control::SharedControl,
+    links: TransportLinks,
+    host: SocketAddr,
+    client: tokio::net::UdpSocket,
+    pad: Pad,
+    session_id: u32,
+    /// Keeps the store's writer waiting.
+    _go: std::sync::mpsc::Sender<()>,
+}
+
+impl Connected {
+    async fn with_features(features: u16) -> Self {
+        let world = world(&[(0x21, 2, None, true, 0)]);
+        let start = Instant::now();
+        let (writer, snapshot, go, _thread) = panicking_writer(&world, 0);
+        let shared = runtime_with(writer, snapshot, start);
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let host = socket.local_addr().unwrap();
+        let links = TransportLinks::new(socket, &shared);
+        let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = client.local_addr().unwrap();
+        let mut pad = Pad::with_features(address.port(), features);
+        pad.addr = address;
+        let session_id = connect_shared(&shared, &mut pad, start);
+        *shared.target_addr.lock() = PeerId::udp(address);
+        Self {
+            shared,
+            links,
+            host,
+            client,
+            pad,
+            session_id,
+            _go: go,
+        }
+    }
+
+    /// The next packet from the PC, which must be sealed, as the v2 datagram
+    /// it carries.
+    async fn next(&mut self) -> Vec<u8> {
+        let mut buffer = [0; 2048];
+        let (len, _) =
+            tokio::time::timeout(Duration::from_secs(10), self.client.recv_from(&mut buffer))
+                .await
+                .expect("a packet from the PC")
+                .unwrap();
+        assert!(len <= eternal_wire::v2::MAX_DGRAM_SIZE, "{len} bytes");
+        assert_eq!(buffer[3], eternal_wire::v3::SEALED_TYPE);
+        let clock = WALL_S * 1_000_000;
+        let out = self
+            .pad
+            .client
+            .handle_datagram(Duration::ZERO, &buffer[..len], clock);
+        let [ClientOutput::Deliver {
+            session_id,
+            counter,
+            inner_type,
+            body,
+            ..
+        }] = &out[..]
+        else {
+            panic!("one message: {out:?}");
+        };
+        media_datagram(*inner_type, *session_id, body)
+            .or_else(|| rebuild_control(*inner_type, *session_id, *counter, body))
+            .unwrap()
+    }
+
+    async fn send(&mut self, kind: PacketType, message: &ControlMessage) {
+        let body = encode_control(0, 0, message)[CONTROL_HEADER_SIZE..].to_vec();
+        let record = self
+            .pad
+            .client
+            .seal(Duration::ZERO, kind as u8, &body)
+            .unwrap();
+        self.client.send_to(&record, self.host).await.unwrap();
+    }
+}
+
+/// The largest pointer image chunks and the position both arrive, sealed.
+#[tokio::test]
+async fn an_ipad_that_draws_the_pointer_gets_it_apart_from_the_video() {
+    use crate::capture::pointer::{PointerImage, Position};
+    use eternal_wire::v2::control::{FEATURE_DRAWS_POINTER, POINTER_CHUNK_MAX};
+    let mut link = Connected::with_features(FEATURE_DRAWS_POINTER).await;
+    assert_eq!(
+        link.shared.session.lock().pointer_session_id(),
+        Some(link.session_id)
+    );
+    let live = crate::supervisor::Publisher::live(&link.shared);
+    let bytes: Vec<u8> = (0..64 * 64 * 4).map(|n| (n % 251) as u8).collect();
+    let image = PointerImage {
+        source_type: 2,
+        flags: 0,
+        width: 64,
+        height: 64,
+        hot: (0, 0),
+        bytes: bytes.clone(),
+    };
+    link.shared.pointer.set_shape(live, image);
+    let live = crate::supervisor::Publisher::live(&link.shared);
+    let position = Position {
+        visible: true,
+        x: 10,
+        y: 20,
+        host_time_us: 0,
+    };
+    link.shared.pointer.set_position(live, position);
+    let mut sender = crate::transport::pointer::PointerSender::default();
+    crate::transport::send_pointer(&mut sender, &link.links, &link.shared).await;
+    let mut got = vec![0; bytes.len()];
+    let mut placed = None;
+    let mut chunks = 0;
+    while chunks < bytes.len().div_ceil(POINTER_CHUNK_MAX) || placed.is_none() {
+        match parsed(&link.next().await) {
+            ControlMessage::PointerShape(chunk) => {
+                let at = chunk.offset as usize;
+                got[at..at + chunk.data.len()].copy_from_slice(&chunk.data);
+                chunks += 1;
+            }
+            ControlMessage::PointerState(state) => placed = Some((state.x, state.y)),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(got, bytes);
+    assert_eq!(placed, Some((10, 20)));
+}
+
+#[tokio::test]
+async fn sound_goes_sealed() {
+    use eternal_wire::v2::control::FEATURE_WANTS_AUDIO;
+    let mut link = Connected::with_features(FEATURE_WANTS_AUDIO).await;
+    link.shared
+        .audio_enabled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let packet = crate::audio::SessionPacket {
+        session_id: link.session_id,
+        stream: crate::stats::PIPELINE_STATS.lock().audio.stream,
+        packet: crate::audio::AudioPacket {
+            seq: 3,
+            capture_ts_us: crate::clock::host_now_us(),
+            discontinuity: false,
+            opus: vec![0xF8, 0xFF, 0xFE],
+        },
+    };
+    crate::transport::audio::AudioSender::default()
+        .send(packet, &link.links, &link.shared, 7)
+        .await;
+    let datagram = link.next().await;
+    let (header, opus) = eternal_wire::v2::audio::AudioHeader::decode(&datagram).unwrap();
+    assert_eq!((header.audio_seq, header.stream_epoch), (3, 7));
+    assert_eq!(opus, [0xF8, 0xFF, 0xFE]);
+}
+
+/// The iPad asks for a lost packet while the frame is still being sent: the
+/// answer doesn't wait for the frame's end. Its other messages do, unopened.
+#[tokio::test]
+async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
+    use crate::transport::*;
+    use eternal_wire::v2::control::{Nack, Ping, FEATURE_SUPPORTS_NACK};
+    let mut link = Connected::with_features(FEATURE_SUPPORTS_NACK).await;
+    let mut state = LoopState {
+        tablet_display: None,
+        tablet_gate: Default::default(),
+        retransmit_ring: Default::default(),
+        fault: FaultInjector::new(0.0, 0.0, Duration::ZERO),
+        input: crate::input::InputThread::default().begin(Default::default()),
+        abr: AbrController::new(15_000_000, true),
+        pointer: Default::default(),
+    };
+    let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
+    MediaHeader {
+        session_id: link.session_id,
+        stream_epoch: 1,
+        frame_seq: 9,
+        frag_index: 0,
+        frag_count: 1,
+        is_keyframe: false,
+        is_retransmit: false,
+        capture_ts_us: 1234,
+        payload_len: 1,
+    }
+    .encode_into(&mut original);
+    state.retransmit_ring.insert(1, 9, vec![original]);
+    link.send(PacketType::Ping, &ControlMessage::Ping(Ping { t1_us: 42 }))
+        .await;
+    let nack = ControlMessage::Nack(Nack {
+        stream_epoch: 1,
+        frame_seq: 9,
+        frag_count: 1,
+        missing: vec![0],
+    });
+    link.send(PacketType::Nack, &nack).await;
+
+    let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
+    let supervisor = StreamSupervisor {
+        tx: supervisor_tx,
+        generation: 1,
+    };
+    let mut deferred = DeferredControl::new();
+    // The links leave the fixture: the frame is sent by one task, and the
+    // iPad's side of the test runs beside it.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let links = std::mem::replace(&mut link.links, TransportLinks::new(socket, &link.shared));
+    let shared = link.shared.clone();
+    let (sent, still_sending) = tokio::sync::oneshot::channel::<()>();
+    let sending = async {
+        let timer = async {
+            let _ = still_sending.await;
+        };
+        repair_while_pacing(
+            &links,
+            &mut state,
+            &shared,
+            &TestConfig,
+            &supervisor,
+            timer,
+            &mut deferred,
+        )
+        .await;
+    };
+    let repaired = async {
+        let datagram = link.next().await;
+        let (header, _) = MediaHeader::decode(&datagram).unwrap();
+        assert!(header.is_retransmit && header.frame_seq == 9);
+        sent.send(()).unwrap();
+    };
+    tokio::join!(sending, repaired);
+
+    let Some(LinkEvent::Datagram(from, ping)) = deferred.pop_front() else {
+        panic!("the ping waits");
+    };
+    assert!(deferred.is_empty());
+    let answered = on_datagram(&shared, from, &ping, &TestConfig, Instant::now()).unwrap();
+    assert_eq!(answered.replies.len(), 1, "a pong");
 }
 
 /// A host that takes both, with `records` in its store.

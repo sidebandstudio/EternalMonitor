@@ -86,9 +86,12 @@ public enum V2 {
     public static let version: UInt8 = 2
     public static let prefixSize = 8
     public static let controlHeaderSize = 16
+    public static let mediaHeaderSize = 32
+    public static let audioHeaderSize = 28
     public static let maxNameLength = 64
 
     public static let mediaType: UInt8 = 0x01
+    public static let audioType: UInt8 = 0x03
     public static let hello2Type: UInt8 = 0x10
     public static let heartbeatType: UInt8 = 0x12
     public static let byeType: UInt8 = 0x13
@@ -234,6 +237,33 @@ public enum Wire {
         default:
             return .other
         }
+    }
+
+    /// The v2 datagram an application record carried. A control message's
+    /// body is the record's, under the record's counter as `msg_seq`. A video
+    /// or audio packet's is its flags, then everything after its session id.
+    /// Nil for a video or audio record too short for its header, and for a
+    /// control message whose counter no `msg_seq` holds.
+    public static func v2Datagram(_ opened: Opened, sessionId: UInt32) -> [UInt8]? {
+        var out: [UInt8] = []
+        out.reserveCapacity(V2.controlHeaderSize + opened.body.count)
+        switch opened.innerType {
+        case V2.mediaType, V2.audioType:
+            let headerSize = opened.innerType == V2.mediaType ? V2.mediaHeaderSize : V2.audioHeaderSize
+            let payloadLength = opened.body.count - 1 - (headerSize - V2.prefixSize - 4)
+            guard let flags = opened.body.first, payloadLength >= 0 else { return nil }
+            appendPrefix(&out, packetType: opened.innerType, bodyLength: payloadLength)
+            out[4] = flags
+            appendLE(&out, sessionId)
+            out.append(contentsOf: opened.body.dropFirst())
+        default:
+            guard let msgSeq = UInt32(exactly: opened.counter) else { return nil }
+            appendPrefix(&out, packetType: opened.innerType, bodyLength: opened.body.count)
+            appendLE(&out, sessionId)
+            appendLE(&out, msgSeq)
+            out.append(contentsOf: opened.body)
+        }
+        return out
     }
 
     // MARK: - Shared framing

@@ -1375,14 +1375,11 @@ impl Session {
     /// of kilobytes), and capture keeps the pointer in the video for it, as
     /// for any other client. Pointer messages start once the iPad answers;
     /// capture switches then, once, and never again in the session.
-    ///
-    /// None for a v3 session: a sealed image chunk doesn't fit a datagram.
     pub fn pointer_session_id(&self) -> Option<u32> {
         self.active
             .as_ref()
             .filter(|session| {
                 session.answered
-                    && !session.v3
                     && session.info.feature_caps & eternal_wire::v2::control::FEATURE_DRAWS_POINTER
                         != 0
             })

@@ -294,9 +294,8 @@ final class GoldenTests: XCTestCase {
         let v = try Vectors("client_golden.txt")
         let key = ClientKey(devId: s.id("input.dev_id"), kDev: s.secret("input.k_dev"))!
         let hostId = s.id("input.host_id")
-        var hello = Self.goldenHello()
-        hello.role = SessionRole.companion.rawValue
-        let freshInitiator = { [hello] in
+        let hello = Self.goldenHello()
+        let freshInitiator = {
             try Initiator(key: key, hostId: hostId, clientNonce: 0xA1B2_C3D4, payload: hello,
                           ephemeral: ephemeral(s["input.init_ephemeral"]))
         }
@@ -369,6 +368,10 @@ final class GoldenTests: XCTestCase {
             XCTAssertEqual(try SessionMessage.parse(innerType: opened.innerType, body: opened.body),
                            try SessionMessage.parse(innerType: message.0, body: message.1), name)
         }
+        for name in ["video", "audio"] {
+            let opened = try ipadRecv.open(v["accept_max.record.\(name)"])
+            XCTAssertEqual(Wire.v2Datagram(opened, sessionId: accept.sessionId), v["input.\(name)_datagram"], name)
+        }
         XCTAssertEqual(hex(try ipadSend.seal(innerType: SessionMessage.innerConfirm, body: [])), hex(v["accept_max.record.confirm"]))
         XCTAssertEqual(try hostRecv.open(v["accept_max.record.confirm"]).innerType, SessionMessage.innerConfirm)
 
@@ -391,6 +394,7 @@ final class GoldenTests: XCTestCase {
         XCTAssertEqual(v["input.hello_long_name"], Array(longDeviceName.utf8))
         var longHello = hello
         longHello.deviceName = longDeviceName
+        longHello.role = SessionRole.companion.rawValue
         XCTAssertEqual(hex(longHello.encode()), hex(v["hello_long_name.payload"]))
         XCTAssertEqual(try HelloPayload.parse(v["hello_long_name.payload"]).deviceName, String(repeating: "n", count: 62))
         var full: [UInt8] = []

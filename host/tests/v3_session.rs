@@ -8,7 +8,7 @@
 //! and for every store job to be answered before it moves time, so a busy
 //! machine can't change the result.
 //!
-//! Covered: connect and stream, the ack after the write, an idle session
+//! Covered: connect and stream, a lost packet, the ack after the write, an idle session
 //! kept alive by the sealed heartbeat, a reconnect, a roam to a new address,
 //! a refusal with a tombstone, a Remove mid-session, and that cleartext
 //! control naming the live session does nothing.
@@ -17,6 +17,7 @@
 //! real, so these run everywhere else.
 #![cfg(not(windows))]
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -29,14 +30,16 @@ use eternal_host::input::{recorder, CaptureGeometry, Injection, KIND_KEY, PHASE_
 use eternal_host::transport;
 use eternal_host::transport::probe;
 use eternal_wire::v2::control::{
-    encode_control, ControlMessage, InputEvent, ReceiverReport, CAP_DECODE_H264,
-    CONTROL_HEADER_SIZE, FEATURE_WANTS_INPUT,
+    encode_control, ControlMessage, InputEvent, Nack, ReceiverReport, CAP_DECODE_H264,
+    CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_INPUT,
 };
 use eternal_wire::v2::media::MediaHeader;
-use eternal_wire::v2::{classify, Classified, PacketType};
+use eternal_wire::v2::{classify, Classified, PacketType, MAX_DGRAM_SIZE};
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
 use eternal_wire::v3::pairing::{PairResult, PairingClient};
-use eternal_wire::v3::wire::{HelloPayload, PairHello, RecordState, RIGHT_CONTROLS, RIGHT_SCREEN};
+use eternal_wire::v3::wire::{
+    media_datagram, HelloPayload, PairHello, RecordState, RIGHT_CONTROLS, RIGHT_SCREEN,
+};
 use eternal_wire::v3::{Id16, SeededRandom, Zeroizing};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -53,6 +56,14 @@ const REAL_LIMIT: Duration = Duration::from_secs(10);
 
 fn id(n: u8) -> Id16 {
     [n; 16]
+}
+
+/// A frame of the fake encoder: three packets' worth, all of them full but
+/// the last.
+fn frame(is_keyframe: bool) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 1, if is_keyframe { 0x65 } else { 0x41 }];
+    data.extend((0..3_000u32).map(|n| (n * 31 % 251) as u8));
+    data
 }
 
 /// Waits until `done`, without moving the paused clock.
@@ -133,9 +144,16 @@ struct Ipad {
     received: u64,
     delivered: u64,
     seen: Vec<(Duration, ClientOutput)>,
-    /// Session and keyframe flag of each video datagram.
+    /// Session and keyframe flag of each video frame it has whole.
     video: Vec<(u32, bool)>,
-    /// Cleartext control that reached the iPad.
+    /// The packets of the frames still on their way, by session and number.
+    partial: BTreeMap<(u32, u32), BTreeMap<u16, Vec<u8>>>,
+    /// Loses the next middle packet of a frame.
+    lose_one: bool,
+    lost: Option<MediaHeader>,
+    /// Packets sent again.
+    repaired: Vec<MediaHeader>,
+    /// Cleartext packets that reached the iPad.
     cleartext: usize,
     next_report: Duration,
     /// A QR pairing in progress, and the key and answer it got.
@@ -151,7 +169,7 @@ impl Ipad {
         let hello = HelloPayload {
             listen_port: address.port(),
             decoder_caps: CAP_DECODE_H264,
-            feature_caps: FEATURE_WANTS_INPUT,
+            feature_caps: FEATURE_WANTS_INPUT | FEATURE_SUPPORTS_NACK,
             screen_px_w: 1280,
             screen_px_h: 720,
             screen_pt_w: 1280,
@@ -176,6 +194,10 @@ impl Ipad {
             delivered: 0,
             seen: Vec::new(),
             video: Vec::new(),
+            partial: BTreeMap::new(),
+            lose_one: false,
+            lost: None,
+            repaired: Vec::new(),
             cleartext: 0,
             next_report: Duration::MAX,
             pairing: None,
@@ -263,6 +285,15 @@ impl Ipad {
         for output in outputs {
             match output {
                 ClientOutput::Send(datagram) => self.send(&datagram).await,
+                ClientOutput::Deliver {
+                    session_id,
+                    inner_type,
+                    body,
+                    ..
+                } if inner_type == PacketType::Media as u8 => {
+                    let packet = media_datagram(inner_type, session_id, &body).unwrap();
+                    self.take_video(&packet);
+                }
                 other => {
                     if let ClientOutput::Live { .. } = other {
                         self.next_report = self.now() + Duration::from_millis(500);
@@ -270,6 +301,28 @@ impl Ipad {
                     self.seen.push((self.now(), other));
                 }
             }
+        }
+    }
+
+    fn take_video(&mut self, packet: &[u8]) {
+        let (header, chunk) = MediaHeader::decode(packet).unwrap();
+        if header.is_retransmit {
+            self.repaired.push(header);
+        } else if header.frag_index == 1 && std::mem::take(&mut self.lose_one) {
+            self.lost = Some(header);
+            return;
+        }
+        let key = (header.session_id, header.frame_seq);
+        if header.is_retransmit && !self.partial.contains_key(&key) {
+            return; // a second copy, of a frame that's whole by now
+        }
+        let packets = self.partial.entry(key).or_default();
+        packets.insert(header.frag_index, chunk.to_vec());
+        if packets.len() == usize::from(header.frag_count) {
+            let whole = self.partial.remove(&key).unwrap();
+            let whole = whole.into_values().flatten().collect::<Vec<_>>();
+            assert_eq!(whole, frame(header.is_keyframe));
+            self.video.push((header.session_id, header.is_keyframe));
         }
     }
 
@@ -304,12 +357,11 @@ impl Ipad {
             };
             self.received += 1;
             let datagram = bytes[..len].to_vec();
+            assert!(len <= MAX_DGRAM_SIZE, "{len} bytes");
             match classify(&datagram) {
-                Classified::Media { .. } => {
-                    let (header, _) = MediaHeader::decode(&datagram).unwrap();
-                    self.video.push((header.session_id, header.is_keyframe));
+                Classified::Media { .. } | Classified::Audio { .. } | Classified::Control(_) => {
+                    self.cleartext += 1;
                 }
-                Classified::Control(_) => self.cleartext += 1,
                 _ if self.pairing_datagram(&datagram).await => {}
                 _ => {
                     let (now, clock) = (self.now(), self.clock_us());
@@ -452,7 +504,7 @@ impl Sim {
                     next += FRAME_INTERVAL;
                     let is_keyframe = force.swap(false, Ordering::SeqCst);
                     let nal = NALUnit {
-                        data: vec![0, 0, 0, 1, if is_keyframe { 0x65 } else { 0x41 }, 0xAA],
+                        data: frame(is_keyframe),
                         sequence,
                         timestamp: Instant::now().into_std(),
                         encode_duration_us: 0,
@@ -633,6 +685,49 @@ fn a_v3_ipad_connects_streams_reconnects_roams_and_is_removed() {
         assert!(sim
             .ipad
             .saw(|o| matches!(o, ClientOutput::AttemptFailed { .. })));
+        sim.stop().await;
+    });
+}
+
+/// The iPad asks for a packet it never got, twice, as when the first answer
+/// is lost too: each time it comes under a number of its own, and the frame
+/// is whole.
+#[test]
+fn a_lost_packet_is_sent_again_as_often_as_the_ipad_asks() {
+    run(async {
+        let mut sim = Sim::start(&[(0x21, 2, None, true)]).await;
+        sim.ipad.connect(0x21).await;
+        sim.run_for(Duration::from_secs(1)).await;
+        sim.ipad.lose_one = true;
+        let lost = loop {
+            sim.run_for(STEP).await;
+            if let Some(lost) = sim.ipad.lost {
+                break lost;
+            }
+        };
+        sim.run_for(Duration::from_millis(50)).await;
+        assert_eq!(sim.ipad.partial.len(), 1, "one frame has a hole");
+        let nack = ControlMessage::Nack(Nack {
+            stream_epoch: lost.stream_epoch,
+            frame_seq: lost.frame_seq,
+            frag_count: lost.frag_count,
+            missing: vec![lost.frag_index],
+        });
+        // The host answers a packet asked for again only after a few real
+        // milliseconds, which this clock skips: ask until it does.
+        let limit = std::time::Instant::now() + REAL_LIMIT;
+        while sim.ipad.repaired.len() < 2 {
+            assert!(std::time::Instant::now() < limit, "{:?}", sim.ipad.repaired);
+            sim.ipad.seal_and_send(PacketType::Nack, &nack).await;
+            sim.run_for(STEP).await;
+        }
+        assert_eq!(sim.ipad.partial.len(), 0, "the frame is whole");
+        assert!(sim
+            .ipad
+            .repaired
+            .iter()
+            .all(|h| (h.frame_seq, h.frag_index) == (lost.frame_seq, lost.frag_index)));
+        assert_eq!(sim.ipad.cleartext, 0, "nothing in the clear");
         sim.stop().await;
     });
 }

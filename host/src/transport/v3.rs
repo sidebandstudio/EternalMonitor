@@ -30,8 +30,12 @@
 //! - **Application records.** A record's inner type below 0x40 is a v2
 //!   control message with its v2 body: it's rebuilt and handed to
 //!   [`Session`], with the record counter as its `msg_seq`. Everything
-//!   [`Session`] sends to a v3 session (heartbeats, pongs, stream configs) is
-//!   sealed; its goodbye becomes the session table's sealed BYE.
+//!   [`Session`] answers a v3 session is sealed here, and its goodbye becomes
+//!   the session table's sealed BYE.
+//! - **Everything else for a v3 session** (video, sound, the pointer, news of
+//!   the stream) is made as a v2 datagram that names it, and sealed as it
+//!   leaves ([`seal`], in `TransportLinks`). What waits to be sent again waits
+//!   unsealed, so each copy goes under a counter of its own.
 //! - **Record operations.** Remove and Expire end the records' sessions
 //!   and stop accepting their handshakes at once (step 1 of the
 //!   invalidation procedure), then the store retires them. A Finalize that
@@ -46,7 +50,7 @@ use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, HelloStatus, Pong, CONTROL_HEADER_SIZE,
     FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
-    HOSTCAP_NACK, HOSTCAP_POINTER, HOSTCAP_TABLET,
+    HOSTCAP_NACK, HOSTCAP_TABLET,
 };
 use eternal_wire::v2::{CommonPrefix, PacketType};
 use eternal_wire::v3::cookie::CookieMode;
@@ -56,9 +60,10 @@ use eternal_wire::v3::host::{
 use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairingConfig, PairingHost, QrPayload, StoreResult,
 };
+use eternal_wire::v3::record::RECORD_OVERHEAD;
 use eternal_wire::v3::wire::{
-    Accept, Declined, HelloPayload, SlotStatus, RIGHT_CONTROLS, RIGHT_SCREEN, ROLE_COMPANION,
-    ROLE_SCREEN,
+    media_body, Accept, Declined, HelloPayload, SlotStatus, RIGHT_CONTROLS, RIGHT_SCREEN,
+    ROLE_COMPANION, ROLE_SCREEN, SEALED_MEDIA_EXTRA,
 };
 use eternal_wire::v3::{Id16, Key32, Random, Zeroizing, EXT_PAIR_QR, SESSION_ID_FLAG};
 use tracing::{info, warn};
@@ -515,9 +520,8 @@ impl V3Host {
             report_interval_ms: REPORT_INTERVAL_MS,
             liveness_timeout_ms: LIVENESS_TIMEOUT.as_millis() as u16,
             stream_config,
-            // Every v3 iPad knows these. The pointer stays in the video
-            // (`Session::pointer_session_id`).
-            host_caps: (config.host_caps() & !HOSTCAP_POINTER)
+            // Every v3 iPad knows these.
+            host_caps: config.host_caps()
                 | if config.tablet_mode() {
                     HOSTCAP_TABLET
                 } else {
@@ -741,7 +745,7 @@ impl V3Host {
                 } => {
                     let from = Live { dev_id, session_id };
                     if self.companion == Some(from) {
-                        self.hear_companion(from, inner_type, &body, now, actions);
+                        self.hear_companion(from, inner_type, &body, actions);
                         continue;
                     }
                     if self.streaming != Some(from) {
@@ -881,7 +885,6 @@ impl V3Host {
         from: Live,
         inner_type: u8,
         body: &[u8],
-        now: Instant,
         actions: &mut Actions,
     ) {
         let ping = rebuild_control(inner_type, from.session_id, 0, body)
@@ -899,13 +902,9 @@ impl V3Host {
                 t3_us: crate::clock::host_now_us(),
             }),
         );
-        let sealed = self.sessions.seal(
-            self.at(now),
-            &from.dev_id,
-            PacketType::Pong as u8,
-            &pong[CONTROL_HEADER_SIZE..],
-        );
-        actions.replies.extend(sealed);
+        let peer = self.sessions.live_peer(&from.dev_id).copied();
+        // Sealed with the other replies of this pass.
+        actions.replies.extend(peer.map(|peer| (peer, pong)));
     }
 
     /// Whether finalizing `dev_id` would conflict, counting the Finalizes
@@ -1178,8 +1177,7 @@ impl V3Host {
     /// Seals what [`Session`] decided to send a v3 session: its control
     /// replies, and its goodbye, which becomes the session table's BYE. A v2
     /// session's go out as they are. Call it on every [`Actions`] that
-    /// [`Session`] produced outside this module (its own ticks, stream config
-    /// notifies).
+    /// [`Session`] produced outside this module (its own ticks).
     pub fn seal(&mut self, session: &Session, now: Instant, actions: &mut Actions) {
         let at = self.at(now);
         actions.replies = std::mem::take(&mut actions.replies)
@@ -1217,12 +1215,48 @@ impl V3Host {
     ) -> Option<(PeerId, Vec<u8>)> {
         match split_control(&datagram) {
             Some((packet_type, session_id, body)) if session_id & SESSION_ID_FLAG != 0 => {
-                let streaming = self.streaming.filter(|s| s.session_id == session_id)?;
-                self.sessions.seal(at, &streaming.dev_id, packet_type, body)
+                let live = self.live(session_id)?;
+                self.sessions.seal(at, &live.dev_id, packet_type, body)
             }
             // A v2 session's, a refused HELLO2, or a record sealed before.
             _ => Some((to, datagram)),
         }
+    }
+
+    /// The live session with this id.
+    fn live(&self, session_id: u32) -> Option<Live> {
+        [self.streaming, self.companion]
+            .into_iter()
+            .flatten()
+            .find(|live| live.session_id == session_id)
+    }
+
+    /// A v2 datagram for a live session, sealed ([`seal`]).
+    fn seal_datagram(&mut self, now: Instant, datagram: &[u8]) -> Option<Vec<u8>> {
+        let session_id = u32::from_le_bytes(datagram.get(8..12)?.try_into().ok()?);
+        let live = self.live(session_id)?;
+        let packet_type = datagram[3];
+        let [head, rest] =
+            if packet_type == PacketType::Media as u8 || packet_type == PacketType::Audio as u8 {
+                media_body(datagram)
+            } else {
+                [&[], datagram.get(CONTROL_HEADER_SIZE..)?]
+            };
+        let mut record = Vec::with_capacity(RECORD_OVERHEAD + head.len() + rest.len());
+        self.sessions.seal_into(
+            self.at(now),
+            &live.dev_id,
+            packet_type,
+            &[head, rest],
+            &mut record,
+        )?;
+        Some(record)
+    }
+
+    fn is_nack(&self, datagram: &[u8]) -> bool {
+        self.streaming.is_some_and(|streaming| {
+            self.sessions.peek(&streaming.dev_id, datagram) == Some(PacketType::Nack as u8)
+        })
     }
 
     /// [`Session`]'s goodbye: a v3 session's ends it in the session table.
@@ -1267,6 +1301,14 @@ impl V3Host {
             })
             .collect()
     }
+}
+
+/// Whether this is a v2 datagram that names a v3 session. The host makes
+/// them; none leaves it unsealed ([`seal`]).
+fn names_v3(datagram: &[u8]) -> bool {
+    datagram.len() >= 12
+        && datagram[3] < eternal_wire::v3::SEALED_TYPE
+        && datagram[11] & (SESSION_ID_FLAG >> 24) as u8 != 0
 }
 
 /// A v2 control datagram's type, `session_id` and body.
@@ -1566,41 +1608,47 @@ pub fn open_pairing(
     Some(runtime.host.open_pairing(Instant::now(), addr, host_name))
 }
 
-/// [`Session::encode_for_client`], sealed in v3 mode.
-pub fn encode_for_client(
-    shared: &crate::control::SharedControl,
-    message: &ControlMessage,
-    now: Instant,
-) -> Option<(PeerId, Vec<u8>)> {
-    let mut v3 = shared.v3.lock();
-    let (to, datagram) = shared.session.lock().encode_for_client(message)?;
-    match v3.as_mut() {
-        Some(runtime) => {
-            let at = runtime.host.at(now);
-            runtime.host.seal_reply(at, to, datagram)
-        }
-        None => Some((to, datagram)),
+/// How a datagram leaves ([`seal`]).
+pub enum Seal {
+    /// As it is: it names no v3 session.
+    Clear,
+    Sealed(Vec<u8>),
+    /// Not at all: the v3 session it names is over.
+    Over,
+}
+
+/// Seals a v2 datagram that names a v3 session. Every datagram the transport
+/// sends passes here on its way out.
+pub fn seal(v3: &parking_lot::Mutex<Option<V3Runtime>>, datagram: &[u8], now: Instant) -> Seal {
+    if !names_v3(datagram) {
+        return Seal::Clear;
+    }
+    let mut v3 = v3.lock();
+    v3.as_mut()
+        .and_then(|runtime| runtime.host.seal_datagram(now, datagram))
+        .map_or(Seal::Over, Seal::Sealed)
+}
+
+/// How much larger a media or audio datagram of this session is once it has
+/// left.
+pub fn media_extra(session_id: u32) -> usize {
+    if session_id & SESSION_ID_FLAG == 0 {
+        0
+    } else {
+        SEALED_MEDIA_EXTRA
     }
 }
 
-/// Seals control datagrams [`Session`] made outside a pass of this module
-/// (a stream config notify), in v3 mode; unchanged with v3 off.
-pub fn seal_replies(
-    shared: &crate::control::SharedControl,
-    replies: Vec<(PeerId, Vec<u8>)>,
-    now: Instant,
-) -> Vec<(PeerId, Vec<u8>)> {
-    let mut v3 = shared.v3.lock();
-    let Some(runtime) = v3.as_mut() else {
-        return replies;
-    };
-    let session = shared.session.lock();
-    let mut actions = Actions {
-        replies,
-        ..Actions::default()
-    };
-    runtime.host.seal(&session, now, &mut actions);
-    actions.replies
+/// Whether this is a sealed request for lost packets from the iPad the host
+/// streams to. It stays to be handled.
+pub fn is_nack(shared: &crate::control::SharedControl, datagram: &[u8]) -> bool {
+    use eternal_wire::v3::wire::{classify, V3Kind};
+    classify(datagram) == V3Kind::Sealed
+        && shared
+            .v3
+            .lock()
+            .as_ref()
+            .is_some_and(|runtime| runtime.host.is_nack(datagram))
 }
 
 /// The goodbye an update left for a stopped stream, sealed in v3 mode.

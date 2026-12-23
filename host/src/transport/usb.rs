@@ -20,6 +20,7 @@ use super::browser::{AccessUnit, BrowserLinks, BrowserPort};
 use super::congestion::{is_no_buffer_space, SendCongestion};
 use super::link::{CloseReport, FramedLink, Line, Link, LinkId, PeerId, UdpLink};
 use super::usbmuxd::{self, BoxedTunnel, Client};
+use super::v3::Seal;
 use crate::control::SharedControl;
 use crate::stats::{PipelineStats, PIPELINE_STATS};
 
@@ -465,6 +466,8 @@ pub struct TransportLinks {
     pub udp: UdpLink,
     /// UDP sends the system had no buffer space for.
     pub congestion: Mutex<SendCongestion>,
+    /// Seals what goes to a v3 session ([`v3::seal`](super::v3::seal)).
+    v3: Arc<Mutex<Option<super::v3::V3Runtime>>>,
     usb: HashMap<LinkId, ActiveLink>,
     events: mpsc::Receiver<HubEvent>,
     _subscription: HubToken,
@@ -488,6 +491,7 @@ impl TransportLinks {
         let mut links = Self {
             udp: UdpLink::new(socket),
             congestion: Mutex::default(),
+            v3: Arc::clone(&shared.v3),
             usb: HashMap::new(),
             events: subscription.events,
             _subscription: HubToken(subscription.token),
@@ -547,6 +551,16 @@ impl TransportLinks {
         peer: PeerId,
         waited: &mut Duration,
     ) -> io::Result<()> {
+        let sealed;
+        let bytes = match super::v3::seal(&self.v3, bytes, super::now()) {
+            Seal::Clear => bytes,
+            Seal::Sealed(record) => {
+                sealed = record;
+                &sealed
+            }
+            // Its session just ended: there is nobody to send it to.
+            Seal::Over => return Ok(()),
+        };
         match peer.link {
             LinkId::Udp => {
                 let sent = self.udp.send_with_wait(peer, bytes, waited).await;

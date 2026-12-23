@@ -812,11 +812,13 @@ pub async fn start_sender(
                     shared.max_dgram.load(Ordering::SeqCst),
                     |asked| shared.max_dgram.load(Ordering::SeqCst).min(u32::from(asked)),
                 );
-                let payload_size = media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD);
+                let extra = v3::media_extra(session_id);
+                let payload_size =
+                    media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD) - extra;
                 let frag_count_usize = payload.len().div_ceil(payload_size).max(1);
                 // Held back until the client answers; the frames after it
                 // wait for the keyframe its answer asks for.
-                let wire_bytes = payload.len() + frag_count_usize * MEDIA_HEADER_SIZE;
+                let wire_bytes = payload.len() + frag_count_usize * (MEDIA_HEADER_SIZE + extra);
                 if !shared.session.lock().may_send_media(session_id, wire_bytes, now()) {
                     awaiting_keyframe = true;
                     continue;
@@ -1245,17 +1247,25 @@ async fn repair_while_pacing(
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
-                // A v3 session's NACK comes sealed: it waits with the rest.
-                let control = parse_control(&bytes[..len])
-                    .ok()
-                    .filter(|(header, _)| header.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
-                if let Some((header, message @ ControlMessage::Nack(_))) = control {
+                let nack = if v3::is_nack(shared, &bytes[..len]) {
+                    v3::on_datagram(shared, peer, &bytes[..len], config, now())
+                } else {
+                    match parse_control(&bytes[..len]) {
+                        Ok((header, message @ ControlMessage::Nack(_)))
+                            if header.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0 =>
+                        {
+                            Some(shared.session.lock().handle_datagram(
+                                peer, &header, message, len, config, now(),
+                            ))
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(actions) = nack {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
                         probe::taken(addr);
                     }
-                    let actions = shared.session.lock().handle_datagram(peer, &header,
-                        message, len, config, now());
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }
@@ -1473,7 +1483,7 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
         return;
     };
     let message = ControlMessage::ScreenState(state);
-    let datagram = v3::encode_for_client(shared, &message, now());
+    let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
     }
@@ -1606,7 +1616,7 @@ async fn apply_bitrate(
         // One immediate notify; the 1s heartbeat's embedded config
         // self-heals any loss.
         let notify = shared.session.lock().stream_config_notify(config);
-        for (destination, datagram) in v3::seal_replies(shared, notify, now()) {
+        for (destination, datagram) in notify {
             let _ = links.send_to(&datagram, destination).await;
         }
     }

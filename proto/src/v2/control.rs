@@ -99,7 +99,7 @@ pub const HOSTCAP_TABLET: u16 = 1 << 9;
 /// in review.
 pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
 /// The host takes v3 connections ([`crate::v3`]) beside this one.
-pub const HOSTCAP_V3: u16 = 1 << 12;
+pub const HOSTCAP_V3: u16 = 1 << 13;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -577,9 +577,12 @@ pub const POINTER_VISIBLE: u8 = 1 << 0;
 pub const POINTER_MAX_SIDE: u16 = 512;
 /// The fixed fields of a POINTER_SHAPE body, before its bytes.
 pub const POINTER_SHAPE_FIXED_SIZE: usize = 26;
-/// Image bytes in one POINTER_SHAPE datagram.
-pub const POINTER_CHUNK_MAX: usize =
-    super::MAX_DGRAM_SIZE - CONTROL_HEADER_SIZE - POINTER_SHAPE_FIXED_SIZE;
+/// Image bytes in one POINTER_SHAPE datagram, which still fits a datagram
+/// once it is sealed (v3).
+pub const POINTER_CHUNK_MAX: usize = super::MAX_DGRAM_SIZE
+    - CONTROL_HEADER_SIZE
+    - POINTER_SHAPE_FIXED_SIZE
+    - crate::v3::wire::SEALED_CONTROL_EXTRA;
 pub const POINTER_STATE_SIZE: usize = 24;
 
 /// Bytes of a pointer image: `height` rows of `width` premultiplied BGRA

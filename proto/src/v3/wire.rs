@@ -6,8 +6,11 @@
 //! control bodies: decoders ignore trailing bytes they don't understand. The
 //! cleartext handshake framing is exact: no trailing bytes.
 
+use super::record::RECORD_OVERHEAD;
 use super::{Id16, Key32, Zeroizing, EXT_PAIR_QR, EXT_SESSION, HANDSHAKE2_TYPE, PROTOCOL_VERSION};
+use crate::v2::audio::AUDIO_HEADER_SIZE;
 use crate::v2::control::{StreamConfig, CONTROL_HEADER_SIZE, MAX_NAME_LEN};
+use crate::v2::media::MEDIA_HEADER_SIZE;
 use crate::v2::{CommonPrefix, PacketType, WireError, MAGIC, PREFIX_SIZE, VERSION};
 
 /// HELLO2 shell body: 22 fixed bytes with an empty name, then the 29-byte tail.
@@ -699,9 +702,47 @@ impl Msg2Payload {
 pub const FIRST_PROTOCOL_INNER_TYPE: u8 = 0x40;
 
 /// Whether `inner_type` carries an application message (a v2 control
-/// message): below [`FIRST_PROTOCOL_INNER_TYPE`].
+/// message, video or audio): below [`FIRST_PROTOCOL_INNER_TYPE`].
 pub fn is_application(inner_type: u8) -> bool {
     inner_type < FIRST_PROTOCOL_INNER_TYPE
+}
+
+/// How much larger a v2 control datagram is once a record carries its body.
+pub const SEALED_CONTROL_EXTRA: usize = RECORD_OVERHEAD - CONTROL_HEADER_SIZE;
+/// How much larger a v2 media or audio datagram is once a record carries it
+/// ([`media_body`]).
+pub const SEALED_MEDIA_EXTRA: usize = RECORD_OVERHEAD + 1 - MEDIA_FIELDS_AT;
+/// Where a media or audio header's fields after its `session_id` start.
+const MEDIA_FIELDS_AT: usize = PREFIX_SIZE + 4;
+
+/// The body, in two parts, of the record that carries a v2 media or audio
+/// datagram: the prefix's flags, then everything after the `session_id`. The
+/// inner type is the packet type, and the record names the session.
+pub fn media_body(datagram: &[u8]) -> [&[u8]; 2] {
+    [&datagram[4..5], &datagram[MEDIA_FIELDS_AT..]]
+}
+
+/// The v2 media or audio datagram a record carried ([`media_body`]), or
+/// `None` for another inner type or a body too short for its header.
+pub fn media_datagram(inner_type: u8, session_id: u32, body: &[u8]) -> Option<Vec<u8>> {
+    let packet_type = PacketType::from_u8(inner_type)?;
+    let header = match packet_type {
+        PacketType::Media => MEDIA_HEADER_SIZE,
+        PacketType::Audio => AUDIO_HEADER_SIZE,
+        _ => return None,
+    };
+    let (&flags, fields) = body.split_first()?;
+    let payload_len = fields.len().checked_sub(header - MEDIA_FIELDS_AT)?;
+    let mut datagram = vec![0; MEDIA_FIELDS_AT];
+    CommonPrefix {
+        packet_type,
+        flags,
+        payload_len: u16::try_from(payload_len).ok()?,
+    }
+    .encode_into(&mut datagram);
+    datagram[PREFIX_SIZE..].copy_from_slice(&session_id.to_le_bytes());
+    datagram.extend_from_slice(fields);
+    Some(datagram)
 }
 
 /// Inner types of the session messages sealed in records: 0x50-0x53, and
@@ -948,8 +989,11 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::record::Sealer;
     use super::*;
+    use crate::v2::audio::AudioHeader;
     use crate::v2::control::{parse_control, ControlMessage, HelloStatus};
+    use crate::v2::media::MediaHeader;
 
     fn sample_status() -> SlotStatus {
         SlotStatus {
@@ -1163,6 +1207,51 @@ mod tests {
             (busy.inner_type(), busy.encode_body()),
             (0x53, vec![HelloStatus::Busy as u8, 0])
         );
+    }
+
+    #[test]
+    fn video_and_audio_come_out_of_a_record_as_they_went_in() {
+        let mut video = vec![0; MEDIA_HEADER_SIZE];
+        MediaHeader {
+            session_id: 0x8000_0007,
+            stream_epoch: 3,
+            frame_seq: 9,
+            frag_index: 1,
+            frag_count: 2,
+            is_keyframe: true,
+            is_retransmit: true,
+            capture_ts_us: 0x0102_0304_0506_0708,
+            payload_len: 5,
+        }
+        .encode_into(&mut video);
+        video.extend_from_slice(b"slice");
+        let audio = AudioHeader {
+            session_id: 0x8000_0007,
+            stream_epoch: 3,
+            audio_seq: 4,
+            capture_ts_us: 5,
+            discontinuity: true,
+        }
+        .encode(b"opus")
+        .unwrap();
+        let mut sealer = Sealer::new(&[7; 32], 0x8000_0007);
+        for (kind, datagram) in [(PacketType::Media, video), (PacketType::Audio, audio)] {
+            let mut record = Vec::new();
+            sealer
+                .seal_into(kind as u8, &media_body(&datagram), &mut record)
+                .unwrap();
+            assert_eq!(record.len(), datagram.len() + SEALED_MEDIA_EXTRA);
+            let body = media_body(&datagram).concat();
+            assert_eq!(
+                media_datagram(kind as u8, 0x8000_0007, &body),
+                Some(datagram)
+            );
+        }
+        assert_eq!(media_datagram(PacketType::Media as u8, 1, &[0; 20]), None);
+        assert_eq!(media_datagram(PacketType::Audio as u8, 1, &[0; 16]), None);
+        assert_eq!(media_datagram(PacketType::Audio as u8, 1, &[]), None);
+        assert_eq!(media_datagram(PacketType::Ping as u8, 1, &[0; 64]), None);
+        assert_eq!((SEALED_CONTROL_EXTRA, SEALED_MEDIA_EXTRA), (21, 26));
     }
 
     #[test]

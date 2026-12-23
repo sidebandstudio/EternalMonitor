@@ -40,7 +40,7 @@ use std::time::Duration;
 
 use super::cookie::{self, CookieJar, CookieMode, LoadMeter};
 use super::handshake::Responder;
-use super::record::{Opener, RecordHeader, Sealer};
+use super::record::{Opener, RecordHeader, Sealer, RECORD_OVERHEAD};
 use super::wire::{
     self, Accept, Declined, HelloPayload, Msg1, Msg2Payload, SessionMessage, SlotStatus, V3Kind,
 };
@@ -1756,12 +1756,34 @@ impl<A: PeerAddr> HostSessions<A> {
         inner_type: u8,
         body: &[u8],
     ) -> Option<(A, Vec<u8>)> {
+        let mut record = Vec::with_capacity(RECORD_OVERHEAD + body.len());
+        let to = self.seal_into(now, dev_id, inner_type, &[body], &mut record)?;
+        Some((to, record))
+    }
+
+    /// [`seal`](Self::seal) into a buffer of the caller's, with the body in
+    /// parts: for video, where this runs thousands of times a second.
+    pub fn seal_into(
+        &mut self,
+        now: Duration,
+        dev_id: &Id16,
+        inner_type: u8,
+        body: &[&[u8]],
+        out: &mut Vec<u8>,
+    ) -> Option<A> {
         let live = self.devices.get_mut(dev_id)?.live.as_mut()?;
         if now.saturating_sub(live.established) >= self.config.max_age {
             return None;
         }
-        let record = live.sealer.seal(inner_type, body).ok()?;
-        Some((live.peer.clone(), record))
+        live.sealer.seal_into(inner_type, body, out).ok()?;
+        Some(live.peer.clone())
+    }
+
+    /// The inner type of a record of `dev_id`'s live session, which stays
+    /// to be handled ([`Opener::peek`]).
+    pub fn peek(&self, dev_id: &Id16, datagram: &[u8]) -> Option<u8> {
+        let live = self.devices.get(dev_id)?.live.as_ref()?;
+        live.opener.peek(datagram).ok()
     }
 
     /// Runs the timers: pending and decision deadlines, liveness, maximum

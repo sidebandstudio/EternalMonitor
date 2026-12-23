@@ -23,7 +23,7 @@ fn measure(body: usize, budget: Duration) -> (f64, f64) {
     while start.elapsed() < budget {
         for _ in 0..1000 {
             sealer
-                .seal_into(0x01, black_box(&payload), &mut out)
+                .seal_into(0x01, &[black_box(&payload)], &mut out)
                 .unwrap();
             black_box(&out);
         }
