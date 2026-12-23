@@ -8,8 +8,8 @@
 
 use super::record::RECORD_OVERHEAD;
 use super::{
-    Id16, Key32, Zeroizing, EXT_PAIR_OFFER, EXT_PAIR_QR, EXT_SESSION, HANDSHAKE2_TYPE,
-    PROTOCOL_VERSION,
+    Id16, Key32, Zeroizing, EXT_PAIR_CODE, EXT_PAIR_OFFER, EXT_PAIR_QR, EXT_SESSION,
+    HANDSHAKE2_TYPE, PROTOCOL_VERSION,
 };
 use crate::v2::audio::AUDIO_HEADER_SIZE;
 use crate::v2::control::{StreamConfig, CONTROL_HEADER_SIZE, MAX_NAME_LEN};
@@ -158,11 +158,13 @@ pub enum PairMethod {
     /// The host's [`Offer`](crate::v2::control::Offer), over its cable or to
     /// an iPad it paired with before v3.
     Offer,
+    /// The six digits on the host's screen ([`super::code`]).
+    Code,
 }
 
 impl PairMethod {
     pub fn of_tag(tag: u16) -> Option<Self> {
-        [Self::Qr, Self::Offer]
+        [Self::Qr, Self::Offer, Self::Code]
             .into_iter()
             .find(|method| method.tag() == tag)
     }
@@ -172,6 +174,7 @@ impl PairMethod {
         match self {
             Self::Qr => EXT_PAIR_QR,
             Self::Offer => EXT_PAIR_OFFER,
+            Self::Code => EXT_PAIR_CODE,
         }
     }
 }
@@ -891,6 +894,23 @@ fn control_body(datagram: &[u8], packet_type: u8) -> Result<&[u8], WireError> {
     Ok(&datagram[CONTROL_HEADER_SIZE..])
 }
 
+/// A datagram of `packet_type` with session 0 and no number.
+pub(super) fn encode_plain(packet_type: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; CONTROL_HEADER_SIZE];
+    encode_raw_prefix(&mut out, packet_type, body.len());
+    out.extend_from_slice(body);
+    out
+}
+
+/// The body of what [`encode_plain`] writes.
+pub(super) fn parse_plain(datagram: &[u8], packet_type: u8) -> Result<&[u8], WireError> {
+    let body = control_body(datagram, packet_type)?;
+    if datagram[8..16] != [0; 8] {
+        return Err(WireError::InvalidField("header"));
+    }
+    Ok(body)
+}
+
 /// Reads one extension with tag `want` that runs exactly to the end of the
 /// body.
 fn extension<'a>(r: &mut Reader<'a>, want: u16) -> Result<&'a [u8], WireError> {
@@ -961,20 +981,20 @@ impl<'a> Reader<'a> {
         self.data.len() - self.at
     }
 
-    fn rest(&mut self) -> &'a [u8] {
+    pub(super) fn rest(&mut self) -> &'a [u8] {
         let rest = &self.data[self.at..];
         self.at = self.data.len();
         rest
     }
 
-    fn take(&mut self, len: usize) -> Result<&'a [u8], WireError> {
+    pub(super) fn take(&mut self, len: usize) -> Result<&'a [u8], WireError> {
         let end = self.at.checked_add(len).ok_or(WireError::Truncated)?;
         let slice = self.data.get(self.at..end).ok_or(WireError::Truncated)?;
         self.at = end;
         Ok(slice)
     }
 
-    fn u8(&mut self) -> Result<u8, WireError> {
+    pub(super) fn u8(&mut self) -> Result<u8, WireError> {
         Ok(self.take(1)?[0])
     }
 
@@ -990,16 +1010,16 @@ impl<'a> Reader<'a> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 
-    fn array16(&mut self) -> Result<Id16, WireError> {
+    pub(super) fn array16(&mut self) -> Result<Id16, WireError> {
         Ok(self.take(16)?.try_into().unwrap())
     }
 
-    fn array32(&mut self) -> Result<[u8; 32], WireError> {
+    pub(super) fn array32(&mut self) -> Result<[u8; 32], WireError> {
         Ok(self.take(32)?.try_into().unwrap())
     }
 
     /// A length-prefixed app version ([`valid_version`]).
-    fn version(&mut self) -> Result<&'a str, WireError> {
+    pub(super) fn version(&mut self) -> Result<&'a str, WireError> {
         let len = usize::from(self.u8()?);
         let bytes = self.take(len)?;
         let version = std::str::from_utf8(bytes).map_err(|_| WireError::InvalidField("version"))?;

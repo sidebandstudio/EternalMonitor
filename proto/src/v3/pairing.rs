@@ -1,6 +1,7 @@
 //! QR pairing (design §4.1, method P1): how an iPad gets its first key for a
 //! host, or a new one. Pairing with a host's offer ([`Offer`]) is the same
-//! with another method: the secret comes from the host's message.
+//! with another method: the secret comes from the host's message. So is pairing
+//! with a typed code, whose secret both sides agree on first ([`super::code`]).
 //!
 //! The host shows a QR code with a fresh 32-byte secret `S`. The iPad scans
 //! it and runs `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with a PSK derived from
@@ -25,7 +26,7 @@
 //!
 //! `h` is the Noise handshake hash. A retried `PairConfirm` is a new record
 //! with a fresh counter; once the record is stored, the host answers it with
-//! the same `PairDone`, sealed again. Code pairing (CPace) is phase 4.
+//! the same `PairDone`, sealed again.
 //!
 //! [`EXT_PAIR_QR`]: super::EXT_PAIR_QR
 
@@ -248,7 +249,7 @@ pub fn offer_secret(secret: &Key32, v2_token: Option<&Id16>) -> Zeroizing<Key32>
 }
 
 /// The binding context, `lv_cat` of: the label, protocol 3, the iPad and
-/// host versions, the method (`"qr"` or `"offer"`), `"ipad:" ‖ slot_id`,
+/// host versions, the method (`"qr"`, `"offer"` or `"code"`), `"ipad:" ‖ slot_id`,
 /// `"host:" ‖ host_id`, `nonce_i` and `nonce_r`. It's the Noise prologue and
 /// the PSK's info.
 pub fn pairing_ctx(
@@ -270,6 +271,7 @@ pub fn pairing_ctx(
         match method {
             PairMethod::Qr => b"qr",
             PairMethod::Offer => b"offer",
+            PairMethod::Code => b"code",
         },
         &ipad,
         &host,
@@ -601,17 +603,22 @@ impl<A: PeerAddr> PairingHost<A> {
         self.rng.fill(&mut *secret);
         let mut nonce_r = [0u8; 16];
         self.rng.fill(&mut nonce_r);
+        self.open_with(expires, offer_secret(&secret, v2_token), nonce_r);
+        (secret, nonce_r)
+    }
+
+    /// A new window for a secret the iPad has already.
+    pub(super) fn open_with(&mut self, expires: Duration, secret: Zeroizing<Key32>, nonce_r: Id16) {
         let generation = self.next_generation;
         self.next_generation += 1;
         self.window = Some(Window {
             generation,
-            secret: offer_secret(&secret, v2_token),
+            secret,
             nonce_r,
             expires,
             handled: Vec::new(),
         });
         self.attempt.take_if(|a| !a.authorized);
-        (secret, nonce_r)
     }
 
     /// The name message 2 gives the iPad from the next pairing on.

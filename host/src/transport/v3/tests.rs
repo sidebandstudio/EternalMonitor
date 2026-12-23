@@ -15,6 +15,7 @@ use eternal_wire::v2::control::{
     HOSTCAP_V3,
 };
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
+use eternal_wire::v3::code::{CodeClient, CodeEvent};
 use eternal_wire::v3::wire::{media_datagram, HelloPayload, PairHello, RecordState};
 use eternal_wire::v3::SeededRandom;
 
@@ -1925,6 +1926,85 @@ fn a_paired_ipad_on_wifi_is_offered_v3() {
     assert_eq!(ask(Both, true, 3, [0; 16]), None);
     assert_eq!(ask(V3, true, 3, TOKEN), None, "v2 is closed");
     assert_eq!(ask(Both, false, 3, [0; 16]), Some(false), "pairing is off");
+}
+
+/// An iPad pairs with the six digits the host shows, which then shows others.
+/// Wrong ones are refused, and too many pause pairing with a code.
+#[test]
+fn an_ipad_pairs_with_the_typed_code() {
+    let pairing = parking_lot::Mutex::new(Pairing::new(true, [0x22; 16]).unwrap());
+    let config = WithPairing(&pairing);
+    let mut rig = Rig::new(&world(&[]));
+    let mut rng = SeededRandom::new(5);
+    // What the host answers, once it stored what it has to.
+    let send = |rig: &mut Rig, from: PeerId, datagram: &[u8]| {
+        let at = rig.at();
+        let host = &mut rig.host;
+        let mut actions = host
+            .handle_datagram(&mut rig.session, from, datagram, &config, at)
+            .expect("v3's own");
+        for job in host.take_jobs() {
+            let done = run_job(rig.store.as_mut().unwrap(), job);
+            actions.merge(host.job_done(&mut rig.session, done, &config, at));
+        }
+        actions.replies.pop().map(|(_, datagram)| datagram)
+    };
+    let mut pair = |rig: &mut Rig, from: PeerId, code: u32| {
+        let mut ipad = CodeClient::new(code, "0.4.0", &mut rng);
+        let mut ask = ipad.ask();
+        let invitation = loop {
+            let answer = send(rig, from, &ask)?;
+            match ipad.handle(&answer, |_| id(2), &mut rng)? {
+                CodeEvent::Send(next) => ask = next,
+                CodeEvent::Agreed(invitation) => break invitation,
+                CodeEvent::Refused(why) => return Some(Err(why)),
+            }
+        };
+        let hello = asking("iPad");
+        let mut paired =
+            PairingClient::start_from(&invitation, &id(2), "0.4.0", &hello, 50_000, &mut rng)
+                .unwrap();
+        let answer = send(rig, from, paired.msg1())?;
+        if let Ok(Answer::Refused { why, .. }) = Answer::parse(&answer) {
+            return Some(Err(why));
+        }
+        let accept = paired.read_msg2(&answer).unwrap();
+        assert_eq!(accept.host_name, TestConfig.host_name());
+        let confirm = paired.confirm(None).unwrap();
+        paired.handle_record(&send(rig, from, &confirm)?).map(Ok)
+    };
+    let peer = |last| PeerId::udp(SocketAddr::from(([10, 0, 0, last], 50_000)));
+
+    let code = pairing.lock().code();
+    let result = pair(&mut rig, peer(5), code);
+    assert!(matches!(result, Some(Ok(PairResult::Done(_)))));
+    assert_eq!(rig.host.snapshot().devices().len(), 1);
+    assert_ne!(pairing.lock().code(), code, "one iPad for each code");
+    assert_eq!(
+        pair(&mut rig, PeerId::usb(3), code),
+        None,
+        "over Wi-Fi only"
+    );
+
+    let wrong = pairing.lock().code() % 999_999 + 1;
+    let tries = crate::pairing::CODE_BUDGET as u8;
+    for n in 0..tries {
+        rig.now += Duration::from_secs(1);
+        let result = pair(&mut rig, peer(10 + n), wrong);
+        assert_eq!(result, Some(Err(Refusal::Wrong)));
+    }
+    rig.now += Duration::from_secs(1);
+    assert!(pairing.lock().code_pairing_paused(rig.at()).is_some());
+    let code = pairing.lock().code();
+    let result = pair(&mut rig, peer(5), code);
+    assert_eq!(result, Some(Err(Refusal::Paused)));
+
+    // Without its store the host leaves it to v2, if it takes that.
+    rig.host.pairings = Pairings::Unavailable("a test".into());
+    let result = pair(&mut rig, peer(5), code);
+    assert_eq!(result, Some(Err(Refusal::Closed)));
+    rig.session.set_connections(Connections::Both);
+    assert_eq!(pair(&mut rig, peer(5), code), None);
 }
 
 /// An iPad that names a key it holds gets the proof of that key; one the

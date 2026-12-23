@@ -346,6 +346,34 @@ impl CookieJar {
             })
     }
 
+    /// `binding`'s current cookie, for an answer anyone may read.
+    pub fn issue(
+        &mut self,
+        now: Duration,
+        binding: &[u8],
+        rng: &mut dyn Random,
+    ) -> [u8; COOKIE_LEN] {
+        self.rotate(now, rng);
+        cookie_value(&self.current, binding)
+    }
+
+    /// Whether `cookie` came from [`issue`](Self::issue) for `binding`.
+    pub fn issued(
+        &mut self,
+        now: Duration,
+        binding: &[u8],
+        cookie: &[u8; COOKIE_LEN],
+        rng: &mut dyn Random,
+    ) -> bool {
+        self.rotate(now, rng);
+        std::iter::once(&self.current)
+            .chain(self.previous.as_ref())
+            .any(|secret| {
+                use subtle::ConstantTimeEq;
+                bool::from(cookie_value(secret, binding).ct_eq(cookie))
+            })
+    }
+
     /// A reply to `msg1` (without any cookie) carrying `binding`'s current
     /// cookie, sealed under `key`.
     pub fn reply(

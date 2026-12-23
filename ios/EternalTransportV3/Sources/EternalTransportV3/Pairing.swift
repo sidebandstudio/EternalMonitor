@@ -17,15 +17,29 @@ import Foundation
 // 4. the host stores its record and answers with the slot status.
 //
 // A host's offer, over its cable or to an iPad it paired with before v3, is
-// another way to such a secret. The rest is the same.
+// another way to such a secret, and so is the code on its screen, once typed
+// (`CodeExchange`). The rest is the same.
 
 /// Where a pairing's secret comes from.
 public enum PairMethod: Sendable {
-    case qr, offer
+    case qr, offer, code
 
-    var tag: UInt16 { self == .qr ? V3.extPairQR : V3.extPairOffer }
+    var tag: UInt16 {
+        switch self {
+        case .qr: return V3.extPairQR
+        case .offer: return V3.extPairOffer
+        case .code: return V3.extPairCode
+        }
+    }
+
     /// Its item in the context.
-    var name: [UInt8] { Array((self == .qr ? "qr" : "offer").utf8) }
+    var name: [UInt8] {
+        switch self {
+        case .qr: return Array("qr".utf8)
+        case .offer: return Array("offer".utf8)
+        case .code: return Array("code".utf8)
+        }
+    }
 }
 
 /// What a pairing starts from.
@@ -37,6 +51,14 @@ public struct Invitation: CustomStringConvertible {
     public let secret: SecretBytes
     /// Part of the context, which the iPad needs before its first message.
     public let hostVersion: String
+
+    init(method: PairMethod, hostId: Id16, nonceR: Id16, secret: SecretBytes, hostVersion: String) {
+        self.method = method
+        self.hostId = hostId
+        self.nonceR = nonceR
+        self.secret = secret
+        self.hostVersion = hostVersion
+    }
 
     /// What a QR code holds for v3, beside the address and the v2 token
     /// `PairingCode` reads. Reads `eternaldisplay://<address>?[t=..&]v=3&h=..&n=..&s=..&hv=..`,

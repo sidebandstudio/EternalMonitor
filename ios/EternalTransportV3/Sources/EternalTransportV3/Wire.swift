@@ -28,6 +28,8 @@ public enum V3 {
     public static let extPairQR: UInt16 = 0x0002
     /// Extension tag of pairing with a host's offer.
     public static let extPairOffer: UInt16 = 0x0003
+    /// Extension tag for pairing with a typed code.
+    public static let extPairCode: UInt16 = 0x0004
     /// Sealed inner types below this are v2 messages, the application's;
     /// from here up they are the protocol's own, and one this side doesn't
     /// know is dropped, never counted as application data.

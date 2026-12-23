@@ -320,9 +320,40 @@ impl Pairing {
                 new_pairing: true,
             });
         }
+        if self.fail(source, browser, hello.into(), now) {
+            return Err(HelloStatus::RateLimited);
+        }
+        Err(HelloStatus::Unauthorized)
+    }
+
+    /// The code a v3 iPad at `peer` may have typed, or `None` while codes are
+    /// paused for it.
+    pub fn code_for(&mut self, peer: PeerId, now: Instant) -> Option<u32> {
+        let blocked = Source::of(peer).is_some_and(|source| self.limiter.blocked(source, now));
+        (!blocked && !self.budget.paused(now)).then_some(self.code)
+    }
+
+    /// A v3 iPad at `peer` typed a wrong code. `nonce` is its own for the try.
+    pub fn wrong_code(&mut self, peer: PeerId, nonce: [u8; 16], now: Instant) {
+        let request = FailedRequest {
+            nonce: 0,
+            code: u32::MAX,
+            token: nonce,
+        };
+        self.fail(Source::of(peer), false, request, now);
+    }
+
+    /// Counts a failed request. True if it is one too many.
+    fn fail(
+        &mut self,
+        source: Option<Source>,
+        browser: bool,
+        request: FailedRequest,
+        now: Instant,
+    ) -> bool {
         let mut limited = false;
         if let Some(source) = source {
-            if self.limiter.fail(source, FailedRequest::from(hello), now) {
+            if self.limiter.fail(source, request, now) {
                 match source {
                     Source::Address(ip) => warn!(%ip, "Pairing rate limited for 60 seconds"),
                     Source::Browsers => {
@@ -333,7 +364,7 @@ impl Pairing {
             }
         }
         if browser {
-            if hello.pairing_code != 0 && self.browser_budget.spend(hello.into(), now) {
+            if request.code != 0 && self.browser_budget.spend(request, now) {
                 warn!(
                     wrong_codes = CODE_BUDGET,
                     minutes = BUDGET_WINDOW.as_secs() / 60,
@@ -341,7 +372,7 @@ impl Pairing {
                 );
                 limited = true;
             }
-        } else if hello.pairing_code != 0 && self.budget.spend(FailedRequest::from(hello), now) {
+        } else if request.code != 0 && self.budget.spend(request, now) {
             warn!(
                 wrong_codes = CODE_BUDGET,
                 minutes = BUDGET_WINDOW.as_secs() / 60,
@@ -352,10 +383,7 @@ impl Pairing {
             }
             limited = true;
         }
-        if limited {
-            return Err(HelloStatus::RateLimited);
-        }
-        Err(HelloStatus::Unauthorized)
+        limited
     }
 }
 

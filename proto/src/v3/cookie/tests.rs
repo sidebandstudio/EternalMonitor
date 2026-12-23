@@ -128,7 +128,7 @@ fn the_reply_parser_takes_exactly_what_the_encoder_writes() {
         bad[at] ^= 1;
         assert!(CookieReply::parse(&bad).is_err(), "header byte {at}");
     }
-    for tag in [0u16, 4, EXT_COOKIE, 0x0100] {
+    for tag in [0u16, 5, EXT_COOKIE, 0x0100] {
         let mut bad = good.clone();
         bad[16..18].copy_from_slice(&tag.to_le_bytes());
         assert!(CookieReply::parse(&bad).is_err(), "tag {tag:#x}");

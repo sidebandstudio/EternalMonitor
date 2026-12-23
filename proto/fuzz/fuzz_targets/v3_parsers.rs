@@ -2,12 +2,13 @@
 //! re-encodes to something that parses back to the same value.
 #![no_main]
 
+use eternal_wire::v3::code::{Answer, Ask};
 use eternal_wire::v3::cookie::{self, CookieReply};
 use eternal_wire::v3::pairing::QrPayload;
 use eternal_wire::v3::record::RecordHeader;
 use eternal_wire::v3::wire::{
-    self, HelloPayload, Msg2Payload, PairAccept, PairHello, PairMessage, PairMethod, SessionMessage,
-    SlotStatus,
+    self, HelloPayload, Msg2Payload, PairAccept, PairHello, PairMessage, PairMethod,
+    SessionMessage, SlotStatus,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -23,6 +24,15 @@ fuzz_target!(|data: &[u8]| {
         );
         assert!(cookie::is_reply(data));
         assert_eq!(wire::classify(data), wire::V3Kind::Other);
+    }
+    if let Ok(ask) = Ask::parse(data) {
+        let again = ask.encode();
+        // `Who` is padded, and whatever the padding is counts for nothing.
+        assert_eq!(again.len(), data.len());
+        assert_eq!(Ask::parse(&again), Ok(ask));
+    }
+    if let Ok(answer) = Answer::parse(data) {
+        assert_eq!(answer.encode(), data, "an answer has exactly one encoding");
     }
     match cookie::split(data) {
         (canon, Some(mac)) => {
@@ -44,7 +54,7 @@ fuzz_target!(|data: &[u8]| {
         let again = wire::encode_msg1(msg1.client_nonce, port, &msg1.dev_id, msg1.noise);
         assert_eq!(again, data, "message 1 has exactly one encoding");
     }
-    for method in [PairMethod::Qr, PairMethod::Offer] {
+    for method in [PairMethod::Qr, PairMethod::Offer, PairMethod::Code] {
         let Ok(pair1) = wire::parse_pair1(method, data) else {
             continue;
         };
@@ -61,7 +71,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(again, data, "pairing message 1 has exactly one encoding");
         assert!(wire::parse_msg1(data).is_err());
     }
-    for method in [PairMethod::Qr, PairMethod::Offer] {
+    for method in [PairMethod::Qr, PairMethod::Offer, PairMethod::Code] {
         let Ok(noise) = wire::parse_pair2(method, data) else {
             continue;
         };

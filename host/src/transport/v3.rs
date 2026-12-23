@@ -40,6 +40,9 @@
 //! - **Without a scan.** A HELLO2 from an iPad that knows v3 and is on the
 //!   cable, or was paired before v3, gets an [`Offer`]: the iPad pairs with
 //!   it, as with a QR, or connects with the key it already has.
+//! - **With the typed code.** Both sides agree on a secret from it first
+//!   ([`CodeHost`]). A wrong one counts against the budget it shares with v2,
+//!   and a new one shows once an iPad paired.
 //! - **Record operations.** Remove and Expire end the records' sessions
 //!   and stop accepting their handshakes at once (step 1 of the
 //!   invalidation procedure), then the store retires them. A Finalize that
@@ -57,6 +60,7 @@ use eternal_wire::v2::control::{
     HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
 };
 use eternal_wire::v2::{CommonPrefix, PacketType};
+use eternal_wire::v3::code::{Answer, Ask, CodeHost, Refusal};
 use eternal_wire::v3::cookie::CookieMode;
 use eternal_wire::v3::host::{
     CloseReason, HostConfig, HostCredentials, HostOutput, HostSessions, PeerAddr,
@@ -407,6 +411,8 @@ pub struct V3Host {
     qr: Option<(QrPayload, Instant)>,
     /// Pairing with an [`Offer`], in the same way.
     offers: PairingHost<PeerId>,
+    /// Pairing with the typed code.
+    codes: CodeHost<PeerId>,
     /// The open offer, the v2 token it is for, and until when it's given.
     offered: Option<(Offer, Option<Id16>, Instant)>,
     /// A job came back with the store closed: it stays closed until the
@@ -494,6 +500,12 @@ impl V3Host {
             pairing_before: pairing(PairMethod::Qr),
             qr: None,
             offers: pairing(PairMethod::Offer),
+            codes: CodeHost::new(
+                PairingConfig::default(),
+                host_id,
+                env!("CARGO_PKG_VERSION"),
+                Box::new(eternal_wire::v3::SystemRandom::default()),
+            ),
             offered: None,
             store_closed: false,
             queued: Vec::new(),
@@ -581,6 +593,13 @@ impl V3Host {
                     return Some(session.answer_identify(source, asked, Some(&key), config, now));
                 }
             }
+            if let Ok(ask) = Ask::parse(datagram) {
+                let answer = self.answer_code(session, source, ask, config, now);
+                actions
+                    .replies
+                    .extend(answer.map(|answer| (source, answer)));
+                return Some(actions);
+            }
             let control = split_control(datagram);
             let hello = control.is_some_and(|(kind, ..)| kind == PacketType::Hello2 as u8);
             let names_v3 = control.is_some_and(|(_, id, _)| id & SESSION_ID_FLAG != 0);
@@ -605,12 +624,24 @@ impl V3Host {
             .flatten()
             .map(|header| header.session_id);
         if self.pairings == Pairings::Ready {
+            if method == Some(PairMethod::Code) {
+                let code = self.code_for(source, config, now);
+                let heard = self
+                    .codes
+                    .handle_msg1(at, &source, datagram, code, &self.creds);
+                if let (Some(nonce), Some(pairing)) = (heard.wrong, config.pairing()) {
+                    pairing.lock().wrong_code(source, nonce, now);
+                }
+                self.apply_pairing(heard.out, now, &mut actions);
+                return Some(actions);
+            }
             let mut out = Vec::new();
             let mut taken = false;
             for pairing in [
                 &mut self.pairing,
                 &mut self.pairing_before,
                 &mut self.offers,
+                &mut self.codes.pairing,
             ] {
                 // A message 1 doesn't say which QR it is for.
                 if method == Some(pairing.method())
@@ -749,6 +780,43 @@ impl V3Host {
         });
         let offer = ControlMessage::Offer(offer.clone());
         Some(eternal_wire::v2::control::encode_control(0, 1, &offer))
+    }
+
+    /// The code an iPad at `source` may have typed, or why it can't pair with
+    /// one.
+    fn code_for(
+        &self,
+        source: PeerId,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Result<u32, Refusal> {
+        let pairing = config.pairing().ok_or(Refusal::Closed)?;
+        let code = pairing.lock().code_for(source, now);
+        code.ok_or(Refusal::Paused)
+    }
+
+    /// The answer to an iPad on the network whose user typed the code. While
+    /// the store can't be used, the host leaves it to v2 if it takes that.
+    fn answer_code(
+        &mut self,
+        session: &Session,
+        source: PeerId,
+        ask: Ask,
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        if source.link != LinkId::Udp {
+            return None;
+        }
+        if self.pairings != Pairings::Ready {
+            let (Ask::Who { nonce } | Ask::Share { nonce, .. }) = ask;
+            let why = Refusal::Closed;
+            let refused = Answer::Refused { nonce, why };
+            return (session.connections() == Connections::V3).then(|| refused.encode());
+        }
+        self.codes.pairing.set_host_name(&config.host_name());
+        let code = self.code_for(source, config, now);
+        self.codes.answer(self.at(now), &source, ask, code)
     }
 
     /// Closes the pairing window: its QR stops working.
@@ -1182,6 +1250,7 @@ impl V3Host {
                 &mut self.pairing,
                 &mut self.pairing_before,
                 &mut self.offers,
+                &mut self.codes.pairing,
             ] {
                 pairing.close();
                 pairing.abandon();
@@ -1257,6 +1326,14 @@ impl V3Host {
                 ] {
                     out.extend(pairing.stored(at, &dev_id, result, &self.creds));
                 }
+                let by_code = self.codes.pairing.stored(at, &dev_id, result, &self.creds);
+                let paired = |out: &PairOutput<_>| matches!(out, PairOutput::Paired { .. });
+                if let Some(pairing) = config.pairing().filter(|_| by_code.iter().any(paired)) {
+                    if let Err(error) = pairing.lock().rotate_code() {
+                        warn!(%error, "Pairing code rotation failed");
+                    }
+                }
+                out.extend(by_code);
                 self.apply_pairing(out, now, &mut actions);
             }
         }
@@ -1278,6 +1355,7 @@ impl V3Host {
         self.pairing.poll(at);
         self.pairing_before.poll(at);
         self.offers.poll(at);
+        self.codes.poll(at);
         if now >= self.next_expire_check && !self.expiring {
             self.next_expire_check = now + EXPIRE_CHECK;
             let now_s = self.wall_s(now);

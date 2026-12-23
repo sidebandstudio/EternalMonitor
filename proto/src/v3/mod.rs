@@ -58,7 +58,9 @@
 //! Integers are little-endian throughout, like v2.
 
 pub mod client;
+pub mod code;
 pub mod cookie;
+pub mod cpace;
 pub mod handshake;
 pub mod host;
 pub mod pairing;
@@ -90,15 +92,22 @@ pub const SEALED_TYPE: u8 = 0x40;
 /// Packet type of handshake message 2.
 pub const HANDSHAKE2_TYPE: u8 = 0x41;
 
+/// Packet type of an iPad's ask before it pairs with a typed code
+/// ([`code::Ask`]).
+pub const CODE_ASK_TYPE: u8 = 0x43;
+/// Packet type of the host's answer ([`code::Answer`]).
+pub const CODE_ANSWER_TYPE: u8 = 0x44;
+
 /// Extension tag for the reconnect handshake. Pairing methods take other
 /// tags.
 pub const EXT_SESSION: u16 = 0x0001;
-/// Extension tag for QR pairing (method P1). Code pairing (CPace, phase 4)
-/// takes another.
+/// Extension tag for QR pairing (method P1).
 pub const EXT_PAIR_QR: u16 = 0x0002;
 /// Extension tag for pairing with a host's offer
 /// ([`crate::v2::control::Offer`]).
 pub const EXT_PAIR_OFFER: u16 = 0x0003;
+/// Extension tag for pairing with a typed code (method P2, [`code`]).
+pub const EXT_PAIR_CODE: u16 = 0x0004;
 
 /// Set in every `session_id` a v3 handshake assigns, and in no v2 session's:
 /// a host that serves both tells from the id alone which one a packet is for.
@@ -271,6 +280,8 @@ mod tests {
         use crate::v2::{classify, Classified, PacketType};
         assert_eq!(PacketType::from_u8(SEALED_TYPE), None);
         assert_eq!(PacketType::from_u8(HANDSHAKE2_TYPE), None);
+        assert_eq!(PacketType::from_u8(CODE_ASK_TYPE), None);
+        assert_eq!(PacketType::from_u8(CODE_ANSWER_TYPE), None);
         let mut record = vec![0u8; 40];
         record[..2].copy_from_slice(&crate::v2::MAGIC.to_le_bytes());
         record[2] = crate::v2::VERSION;
