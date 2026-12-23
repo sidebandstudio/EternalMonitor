@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -104,6 +105,7 @@ impl Sample {
     }
 }
 
+#[track_caller]
 fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
     let started = Instant::now();
     loop {
@@ -115,6 +117,7 @@ fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+#[track_caller]
 fn at(link: &Link, stage: Stage) {
     until(|| (link.seen().stage == stage && !link.seen().trying).then_some(()));
 }
@@ -129,6 +132,7 @@ fn connected(obs: &Sample) -> Obs {
     Obs::new(link)
 }
 
+#[track_caller]
 fn looks(obs: &mut Obs, what: &Do, look: Look) -> Now {
     until(|| {
         obs.refresh();
@@ -239,8 +243,10 @@ fn the_buttons_wait_for_obs_to_come_back() {
     let sample = Sample::open();
     let mut obs = connected(&sample);
     looks(&mut obs, &talking(), Look::On);
-    let connection = sample.connection.lock().take().unwrap();
-    connection.shutdown(std::net::Shutdown::Both).unwrap();
+    // It says goodbye, as OBS does when it quits.
+    let mut connection = sample.connection.lock().take().unwrap();
+    connection.write_all(&[0x88, 0]).unwrap();
+    drop(connection);
     let now = looks(&mut obs, &talking(), Look::Gone);
     assert_eq!(now.says, Some(say("OBS is closed")));
     looks(&mut obs, &talking(), Look::On);
