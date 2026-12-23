@@ -60,7 +60,7 @@ struct ContentView: View {
         .overlay { if showsControls { StreamControls(asksForRole: asksForRole) } }
         .overlay {
             if asksForRole {
-                RoleChoice(pc: pc) { only in
+                RoleChoice(pc: pc, mac: connectionManager.sessionHostIsMac) { only in
                     if only { connectionManager.beOnlyDeck(true) } else { onlyDeck = false }
                 }
                 .transition(.opacity)

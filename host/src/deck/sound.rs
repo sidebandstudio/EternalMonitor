@@ -10,23 +10,33 @@ const STEP: i32 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Levels {
     /// The volume in percent and whether the sound is off. None without
-    /// anything that could play it.
+    /// anything that could play it, and with [`Self::fixed`].
     pub sound: Option<(u8, bool)>,
+    /// What plays the sound has a volume only of its own, as a monitor has.
+    pub fixed: bool,
     /// Whether every microphone is off, so that nobody can hear anything.
     /// None without a microphone.
     pub mic_muted: Option<bool>,
+    /// One that is on can't be turned off.
+    pub mic_fixed: bool,
 }
 
 pub(crate) trait Card {
     fn levels(&mut self) -> Levels;
     fn set_volume(&mut self, percent: u8) -> bool;
     fn mute(&mut self, muted: bool) -> bool;
+    /// All of them or none. Turning them on leaves alone those that were off
+    /// before.
     fn mute_mic(&mut self, muted: bool) -> bool;
+    /// Whether a microphone that is there is off because of this program,
+    /// or of its last start. Without the program nobody would find what turns
+    /// it on.
+    fn keeps_off(&mut self) -> bool;
 }
 
 pub(crate) struct Sound<C> {
-    card: C,
-    levels: Levels,
+    pub(super) card: C,
+    pub(super) levels: Levels,
 }
 
 impl<C: Card> Sound<C> {
@@ -42,8 +52,12 @@ fn action(what: &str) -> Do {
     Do::new("sound", what, Value::Null)
 }
 
-fn no_sound() -> Words {
-    say("Nothing here plays sound.")
+fn no_sound(levels: Levels) -> Words {
+    if levels.fixed {
+        say("Use the buttons on your monitor or speaker.")
+    } else {
+        say("Nothing here plays sound.")
+    }
 }
 
 fn no_mic() -> Words {
@@ -78,7 +92,7 @@ impl<C: Card> Source for Sound<C> {
 
     fn face(&mut self, what: &Do) -> Face {
         let sound = match self.levels.sound {
-            None => Now::new(Look::Gone, no_sound()),
+            None => Now::new(Look::Gone, no_sound(self.levels)),
             Some((_, true)) => Now::new(Look::Muted, say("Muted")),
             Some((percent, false)) => {
                 let percent = percent.to_string();
@@ -117,24 +131,29 @@ impl<C: Card> Source for Sound<C> {
         self.refresh();
         let done = match (what.what.as_str(), press.part) {
             ("volume", Part::Less | Part::More) => {
-                let (percent, muted) = self.levels.sound.ok_or_else(no_sound)?;
+                let (percent, muted) = self.levels.sound.ok_or_else(|| no_sound(self.levels))?;
                 let step = if press.part == Part::More {
                     STEP
                 } else {
                     -STEP
                 };
                 let percent = (i32::from(percent) + step).clamp(0, 100) as u8;
-                // Louder is meant to be heard.
-                let heard = !(muted && press.part == Part::More) || self.card.mute(false);
-                heard && self.card.set_volume(percent)
+                // Louder is meant to be heard, but not as loud as before.
+                let heard = |card: &mut C| !(muted && press.part == Part::More) || card.mute(false);
+                self.card.set_volume(percent) && heard(&mut self.card)
             }
             ("volume" | "mute", _) => {
-                let (_, muted) = self.levels.sound.ok_or_else(no_sound)?;
+                let (_, muted) = self.levels.sound.ok_or_else(|| no_sound(self.levels))?;
                 self.card.mute(!muted)
             }
             ("microphone", _) => {
                 let muted = self.levels.mic_muted.ok_or_else(no_mic)?;
-                self.card.mute_mic(!muted)
+                let done = self.card.mute_mic(!muted);
+                if !done && !muted && self.levels.mic_fixed {
+                    self.refresh();
+                    return Err(say("This microphone can't be turned off."));
+                }
+                done
             }
             _ => return Err(super::unknown()),
         };
@@ -166,12 +185,16 @@ mod tests {
             self.0.mic_muted = Some(muted);
             true
         }
+        fn keeps_off(&mut self) -> bool {
+            self.0.mic_muted == Some(true)
+        }
     }
 
     fn sound(percent: u8, muted: bool, mic_muted: Option<bool>) -> Sound<Fake> {
         let mut sound = Sound::new(Fake(Levels {
             sound: Some((percent, muted)),
             mic_muted,
+            ..Levels::default()
         }));
         sound.refresh();
         sound
@@ -218,5 +241,21 @@ mod tests {
         assert_eq!(sound.face(&mic).now.says, Some(say("On")));
         sound.card.0.mic_muted = None;
         assert_eq!(sound.press(&mic, &Press::on(Part::Middle)), Err(no_mic()));
+    }
+
+    #[test]
+    fn a_monitor_with_its_own_volume_is_not_called_missing() {
+        let mut sound = Sound::new(Fake(Levels::default()));
+        let mute = action("mute");
+        for (fixed, says) in [
+            (false, "Nothing here plays sound."),
+            (true, "Use the buttons on your monitor or speaker."),
+        ] {
+            sound.card.0.fixed = fixed;
+            sound.refresh();
+            assert_eq!(sound.face(&mute).now.says, Some(say(says)));
+            let pressed = sound.press(&mute, &Press::on(Part::Middle));
+            assert_eq!(pressed, Err(say(says)));
+        }
     }
 }
