@@ -89,6 +89,9 @@ pub enum Injection {
     Pen(PenSample),
     /// One finger of a touchscreen's frame, in desktop pixels too.
     Touch(TouchContact),
+    /// The touchscreen went, and what was down on it is cancelled.
+    #[cfg(not(windows))]
+    TouchGone,
     KeyDown {
         scan: u16,
         extended: bool,
@@ -605,7 +608,9 @@ impl touch::TouchApi for RecordedTouch {
     fn create(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
-    fn destroy(&mut self, (): ()) {}
+    fn destroy(&mut self, (): ()) {
+        recorder::record(&[Injection::TouchGone]);
+    }
     fn inject(&mut self, (): (), frame: &[TouchContact]) -> touch::Taken {
         let frame: Vec<_> = frame.iter().copied().map(Injection::Touch).collect();
         recorder::record(&frame);
@@ -911,7 +916,7 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
-        self.touch.reset(std::time::Instant::now());
+        self.touch.reset();
         self.dropped = DroppedPresses::default();
         self.session = None;
         self.pen_sequence = None;

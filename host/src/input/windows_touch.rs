@@ -96,7 +96,6 @@ fn pointer(contact: &TouchContact, x: i32, y: i32) -> POINTER_TYPE_INFO {
         TouchPhase::Down => DOWN | INRANGE | INCONTACT,
         TouchPhase::Move => UPDATE | INRANGE | INCONTACT,
         TouchPhase::Up => UP,
-        TouchPhase::Cancel => UP | CANCELED,
     };
     let mut touch = POINTER_TOUCH_INFO {
         pointerInfo: POINTER_INFO {

@@ -3391,7 +3391,7 @@ mod tests {
         // A finger may have been named again before its end.
         let started = Instant::now();
         let mut ended = Vec::new();
-        while !ended.iter().any(|i| phase(i) == Some(TouchPhase::Cancel)) {
+        while !ended.contains(&Injection::TouchGone) {
             assert!(started.elapsed() < Duration::from_secs(5), "{ended:?}");
             ended.extend(injected(1));
         }
@@ -3401,7 +3401,7 @@ mod tests {
             [
                 Injection::KeyUp { .. },
                 Injection::LeftUp { .. },
-                Injection::Touch(_)
+                Injection::TouchGone
             ]
         ));
     }

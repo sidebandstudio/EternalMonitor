@@ -8,8 +8,11 @@
 //!
 //! Portable, so tests can play Windows; `windows_touch.rs` makes the calls.
 //! Windows wants every finger that is down in every frame, a finger to lift
-//! or be cancelled where it last was, and a resting one named again before
-//! it expires. A frame it refuses ends every finger it held.
+//! where it last was, and a resting one named again before it expires. It
+//! takes every end of a finger in a frame for a lift, and so for a tap, also
+//! one marked as cancelled and one that expired. Only the fingers of a device
+//! that goes away end without one. So to cancel one finger, the device goes,
+//! and with it every other finger; the next touch gets a new one.
 
 use std::time::{Duration, Instant};
 
@@ -32,7 +35,6 @@ pub enum TouchPhase {
     Down,
     Move,
     Up,
-    Cancel,
 }
 
 /// One finger in one frame.
@@ -55,7 +57,7 @@ pub enum Taken {
     Yes,
     /// Nothing of it: the same frame can go again.
     NotYet,
-    /// Refused, and every finger it held is cancelled.
+    /// Refused, and what Windows makes of the fingers it held isn't known.
     No,
 }
 
@@ -64,7 +66,7 @@ pub trait TouchApi {
     type Handle: Copy + std::fmt::Debug;
     type Error: std::fmt::Display;
     fn create(&mut self) -> Result<Self::Handle, Self::Error>;
-    /// Ends whatever the device still holds.
+    /// Cancels whatever the device still holds.
     fn destroy(&mut self, handle: Self::Handle);
     fn inject(&mut self, handle: Self::Handle, frame: &[TouchContact]) -> Taken;
 }
@@ -166,16 +168,13 @@ impl<A: TouchApi> TouchDevice<A> {
                 }
             }
             _ => {
-                self.cancel_all(now);
-                if !self.held.is_empty() {
-                    self.close();
-                }
+                self.cancel_all();
                 self.done.clear();
             }
         }
         self.session = Some((session, message.number));
         self.heard = Some(now);
-        self.follow(output, now);
+        self.follow(output);
         self.done
             .retain(|done| message.fingers.iter().any(|f| f.contact == *done));
         self.wanted.clear();
@@ -212,13 +211,13 @@ impl<A: TouchApi> TouchDevice<A> {
     /// again, and cancels them when the iPad went silent.
     pub fn tick(&mut self, output: Option<CaptureGeometry>, now: Instant) {
         if let Some(output) = output {
-            self.follow(output, now);
+            self.follow(output);
         }
         let silent = self
             .heard
             .is_some_and(|heard| now.saturating_duration_since(heard) >= SILENCE);
         if silent && self.tick_needed() {
-            self.cancel_all(now);
+            self.cancel_all();
         }
         self.settle(now);
         let rested = self
@@ -237,8 +236,7 @@ impl<A: TouchApi> TouchDevice<A> {
     /// The session ended, or may not touch the PC any more: cancels every
     /// finger and gives the device back. After a refusal it asks Windows
     /// again, so the answer to the next session is right.
-    pub fn reset(&mut self, now: Instant) {
-        self.cancel_all(now);
+    pub fn reset(&mut self) {
         self.close();
         if self.refused {
             self.open();
@@ -247,17 +245,37 @@ impl<A: TouchApi> TouchDevice<A> {
 
     /// The display moved or changed its size: Windows cancels its touches,
     /// and where the fingers are means something else now.
-    fn follow(&mut self, output: CaptureGeometry, now: Instant) {
+    fn follow(&mut self, output: CaptureGeometry) {
         if self.output.replace(output).is_some_and(|old| old != output) {
-            self.cancel_all(now);
+            self.cancel_all();
         }
     }
 
     /// Cancels every finger. Those the iPad still names stay out until they
     /// lift.
-    fn cancel_all(&mut self, now: Instant) {
-        self.done.extend(self.wanted.drain(..).map(|w| w.contact));
-        self.settle(now);
+    fn cancel_all(&mut self) {
+        if self.held.is_empty() {
+            self.waiting = None;
+            self.end_all();
+        } else {
+            self.close();
+        }
+    }
+
+    /// Cancels every finger Windows holds if the iPad cancelled one, or no
+    /// longer names it. New ones still come down.
+    fn cancel_held(&mut self) {
+        let goes_on = |held: &Held| {
+            let mut wanted = self.wanted.iter();
+            wanted.any(|w| w.contact == held.contact && w.phase != FingerPhase::Cancelled)
+        };
+        if self.held.iter().all(goes_on) {
+            return;
+        }
+        let mut new = std::mem::take(&mut self.wanted);
+        new.retain(|w| self.held.iter().all(|held| held.contact != w.contact));
+        self.close();
+        self.wanted = new;
     }
 
     fn open(&mut self) {
@@ -297,6 +315,7 @@ impl<A: TouchApi> TouchDevice<A> {
 
     /// Sends frames until Windows has the fingers as the iPad has them.
     fn settle(&mut self, now: Instant) {
+        self.cancel_held();
         while let Some((frame, new)) = self.next_frame() {
             if self.handle.is_none() {
                 self.open();
@@ -332,7 +351,7 @@ impl<A: TouchApi> TouchDevice<A> {
                 false
             }
             Taken::No => {
-                // What it held should be cancelled; without the device it is.
+                // Without the device what it held is cancelled.
                 if self.held.is_empty() {
                     self.waiting = None;
                     self.end_all();
@@ -351,7 +370,7 @@ impl<A: TouchApi> TouchDevice<A> {
                 continue;
             };
             match contact.phase {
-                TouchPhase::Up | TouchPhase::Cancel => {
+                TouchPhase::Up => {
                     self.done.push(self.held.remove(at).contact);
                 }
                 TouchPhase::Down | TouchPhase::Move => {
@@ -377,16 +396,13 @@ impl<A: TouchApi> TouchDevice<A> {
     /// come down. So a second tap never comes before the first one's end. A
     /// touch that lifted before Windows heard of it still comes down first.
     fn next_frame(&mut self) -> Option<(Vec<TouchContact>, Vec<u8>)> {
-        let mut cancels = false;
         let mut lifts = false;
         let mut lifts_elsewhere = false;
         let mut moves = false;
         let mut frame = Vec::with_capacity(MAX_FINGERS_DOWN);
         for held in &self.held {
             let wanted = self.wanted.iter().find(|w| w.contact == held.contact);
-            let Some(wanted) = wanted.filter(|w| w.phase != FingerPhase::Cancelled) else {
-                cancels = true;
-                frame.push(held.as_contact(TouchPhase::Cancel));
+            let Some(wanted) = wanted else {
                 continue;
             };
             let moved = (wanted.x, wanted.y) != (held.x, held.y);
@@ -402,7 +418,7 @@ impl<A: TouchApi> TouchDevice<A> {
                 radius: wanted.radius,
             });
         }
-        if cancels || lifts_elsewhere {
+        if lifts_elsewhere {
             return Some((frame, Vec::new()));
         }
         if lifts {
@@ -450,7 +466,6 @@ impl<A: TouchApi + Default> Default for TouchDevice<A> {
 
 impl<A: TouchApi> Drop for TouchDevice<A> {
     fn drop(&mut self) {
-        self.cancel_all(Instant::now());
         self.close();
     }
 }
@@ -500,7 +515,7 @@ mod tests {
                 let fits = match contact.phase {
                     TouchPhase::Down => held.is_none(),
                     TouchPhase::Move => held.is_some(),
-                    TouchPhase::Up | TouchPhase::Cancel => held == Some(&(contact.x, contact.y)),
+                    TouchPhase::Up => held == Some(&(contact.x, contact.y)),
                 };
                 if !fits || usize::from(contact.slot) >= MAX_FINGERS_DOWN {
                     return Err(format!("{contact:?} after {held:?}"));
@@ -548,10 +563,6 @@ mod tests {
                     }
                     TouchPhase::Up => {
                         self.ups += 1;
-                        self.down.remove(&contact.slot);
-                    }
-                    TouchPhase::Cancel => {
-                        self.cancels += 1;
                         self.down.remove(&contact.slot);
                     }
                 }
@@ -629,7 +640,7 @@ mod tests {
         finger(contact, FingerPhase::Lifted, x)
     }
 
-    use TouchPhase::{Cancel, Down, Move, Up};
+    use TouchPhase::{Down, Move, Up};
 
     #[test]
     fn a_tap_goes_down_and_up_where_it_was() {
@@ -652,7 +663,7 @@ mod tests {
             radius: 11,
         };
         assert_eq!(frames, [vec![contact(Down)], vec![contact(Up)]]);
-        desk.touch.reset(desk.now);
+        desk.touch.reset();
         assert_eq!(desk.windows().open, None, "no touchscreen once it's over");
     }
 
@@ -748,6 +759,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_finger_takes_the_others_along_but_no_new_one() {
+        for end in [vec![], vec![finger(1, FingerPhase::Cancelled, 700)]] {
+            let mut windows = Windows::default();
+            let mut desk = Desk::new(&mut windows);
+            desk.say(&[down(1, 700), down(2, 900)]);
+            let mut fingers = end;
+            fingers.extend([down(2, 950), down(3, 5_000)]);
+            desk.say(&fingers);
+            assert_eq!((desk.windows().ups, desk.windows().cancels), (0, 2));
+            assert_eq!(desk.windows().down.len(), 1);
+            desk.say(&[lifted(2, 950), lifted(3, 5_000)]);
+            assert_eq!((desk.windows().ups, desk.windows().cancels), (1, 2));
+            assert_eq!(desk.windows().devices, 2);
+        }
+    }
+
+    #[test]
     fn old_and_repeated_messages_change_nothing() {
         let mut windows = Windows::default();
         let mut desk = Desk::new(&mut windows);
@@ -788,10 +816,8 @@ mod tests {
         desk.say(&[down(1, 700), down(2, 900)]);
         desk.number = 0;
         desk.say_as(2, &[down(1, 40_000)], false);
-        assert_eq!(
-            desk.phases(),
-            [vec![Down, Down], vec![Cancel, Cancel], vec![Down]]
-        );
+        assert_eq!(desk.phases(), [vec![Down, Down], vec![Down]]);
+        assert_eq!(desk.windows().cancels, 2);
     }
 
     #[test]
@@ -799,11 +825,12 @@ mod tests {
         let mut windows = Windows::default();
         let mut desk = Desk::new(&mut windows);
         desk.say(&[down(1, 700)]);
-        desk.touch.reset(desk.now);
+        desk.touch.reset();
         desk.say(&[down(1, 800)]);
         assert!(desk.windows().down.is_empty());
         desk.say(&[lifted(1, 800), down(2, 800)]);
-        assert_eq!(desk.phases(), [[Down], [Cancel], [Down]]);
+        assert_eq!(desk.phases(), [[Down], [Down]]);
+        assert_eq!(desk.windows().cancels, 1);
     }
 
     #[test]
@@ -818,7 +845,7 @@ mod tests {
         desk.say(&[down(1, 700)]);
         desk.now += Duration::from_millis(50);
         desk.touch.tick(Some(turned), desk.now);
-        assert_eq!(desk.phases(), [[Down], [Cancel]]);
+        assert_eq!((desk.windows().ups, desk.windows().cancels), (0, 1));
         let still = message(desk.number + 1, &[down(1, 700)]);
         desk.touch.fingers(1, &still, turned, false, desk.now);
         assert!(desk.windows().down.is_empty());
@@ -878,12 +905,12 @@ mod tests {
         assert!(!desk.touch.refused(), "nobody asked yet");
         desk.say(&[down(1, 700)]);
         assert!(desk.touch.refused());
-        desk.touch.reset(desk.now);
+        desk.touch.reset();
         assert!(desk.touch.refused());
         desk.windows().refuse_device = false;
         desk.say(&[down(2, 700)]);
         assert!(desk.touch.refused(), "not in the middle of a session");
-        desk.touch.reset(desk.now);
+        desk.touch.reset();
         assert!(!desk.touch.refused());
         desk.say_as(2, &[down(3, 700)], false);
         assert_eq!(desk.windows().down.len(), 1);
@@ -942,7 +969,7 @@ mod tests {
                     desk.touch.fingers(1, &message, SCREEN, late, desk.now);
                 }
                 if roll(30) == 0 {
-                    desk.touch.reset(desk.now);
+                    desk.touch.reset();
                 }
                 desk.now += Duration::from_millis(roll(30));
                 if roll(3) == 0 {
