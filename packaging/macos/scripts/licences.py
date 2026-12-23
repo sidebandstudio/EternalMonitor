@@ -83,7 +83,8 @@ def main():
         "License 2.1 or later. Their source is at https://ffmpeg.org/releases/, and\n"
         "packaging/macos/build-ffmpeg.sh in\n"
         "https://github.com/sidebandstudio/EternalMonitor builds them from it. You may\n"
-        "replace them with your own build.\n"
+        "replace them with your own build. macOS only loads libraries signed by the same\n"
+        "team as the app, so sign the app and its libraries again afterwards.\n"
     )
     with open(out, "w", encoding="utf-8") as file:
         file.write(intro + RULE + RULE.join(sections) + "\n")
