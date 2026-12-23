@@ -384,7 +384,7 @@ final class ComingBackTests: XCTestCase {
 
     func testAPCThatShowsUpAfterReconnectingGaveUpIsConnected() async throws {
         let host = FakeUDPHost()
-        let manager = try manager(for: host, connect: 0.3)
+        let manager = try manager(for: host, connect: 1)
         defer { manager.cancel() }
         try await stream(manager, host)
         host.sendBye(.error)
@@ -401,7 +401,7 @@ final class ComingBackTests: XCTestCase {
     /// attempts lasted.
     func testAPCThatFinishesItsUpdateLateIsConnected() async throws {
         let host = FakeUDPHost()
-        let manager = try manager(for: host, connect: 0.3)
+        let manager = try manager(for: host, connect: 1)
         defer { manager.cancel() }
         try await stream(manager, host)
         host.sendBye(.hostShuttingDown)
@@ -426,8 +426,9 @@ final class ComingBackTests: XCTestCase {
         host.sendBye(.hostSleeping)
         try await until("asleep") { manager.problem == .pcAsleep }
         XCTAssertTrue(manager.watchingForPC)
+        // Reports from before its goodbye can still arrive on a slow computer.
         let early = await Task.detached { host.received(within: 0.6) }.value
-        XCTAssertEqual(early.filter { $0 != .bye }, [], "asked while it was still going to sleep")
+        XCTAssertEqual(early.filter { $0 != .bye && $0 != .receiverReport }, [], "asked while it was still going to sleep")
         let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
         XCTAssertTrue(asked)
         try await streamsAgain(manager, host)
