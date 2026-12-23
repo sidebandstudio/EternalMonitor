@@ -203,14 +203,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pairing.log_code();
         pairing.log_if_off();
     }
+    shared.computer.restore(persisted.computer_name.as_deref());
     shared
         .computer
-        .choose(persisted.computer_name.as_deref().unwrap_or_default());
-    {
-        let computer = shared.computer.clone();
-        let language = eternal_host::i18n::resolve(persisted.language.as_deref());
-        std::thread::spawn(move || computer.suggest(language));
-    }
+        .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.
     let overrides = eternal_host::troubleshooting::Overrides::from_process(&persisted)

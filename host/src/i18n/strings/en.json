@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name} (chosen)",
   "There is no new code yet. Try again.": "There is no new code yet. Try again.",
   "{name}'s PC": "{name}'s PC",
+  "{name}'s laptop": "{name}'s laptop",
   "Rename this PC": "Rename this PC",
   "Name of this PC": "Name of this PC",
   "Save": "Save",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "Your iPhone and iPad show this name. Windows keeps its own.",
+  "Devices on your network can see this name. Windows keeps its own.": "Devices on your network can see this name. Windows keeps its own.",
   "Leave it empty to use the suggested name.": "Leave it empty to use the suggested name.",
   "It can't be longer than this.": "It can't be longer than this.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "Another PC near you has this name too. A different one is easier to tell apart.",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.",
   "Rename this Mac": "Rename this Mac",
   "Name of this Mac": "Name of this Mac",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "Your iPhone and iPad show this name. macOS keeps its own."
+  "Devices on your network can see this name. macOS keeps its own.": "Devices on your network can see this name. macOS keeps its own."
 }

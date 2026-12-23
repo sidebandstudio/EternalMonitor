@@ -3,16 +3,14 @@
 //! pair and reconnect by its network name (`discovery::hostname`), which stays
 //! as it is.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use eternal_wire::v2::control::{Computer, COMPUTER_MAC, COMPUTER_WINDOWS, MAX_COMPUTER_NAME_LEN};
+use eternal_wire::name;
+use eternal_wire::v2::control::{Computer, COMPUTER_MAC, COMPUTER_WINDOWS};
 use parking_lot::{Condvar, Mutex};
 
 use crate::i18n::{self, Lang};
-
-/// The longest name, in characters. A character has four bytes at most, so it
-/// fits in the message too.
-pub const MAX_CHARS: usize = MAX_COMPUTER_NAME_LEN / 4;
 
 pub struct ComputerName {
     names: Mutex<Names>,
@@ -27,6 +25,8 @@ pub struct ComputerName {
 struct Names {
     chosen: Option<String>,
     suggested: String,
+    /// The language to suggest a name in.
+    lang: Lang,
     /// Counts the changes of what is shown.
     changes: u64,
 }
@@ -43,6 +43,7 @@ impl Default for ComputerName {
             names: Mutex::new(Names {
                 chosen: None,
                 suggested: network_name(),
+                lang: Lang::En,
                 changes: 0,
             }),
             changed: Condvar::new(),
@@ -64,8 +65,15 @@ impl ComputerName {
         self.names.lock().chosen.clone()
     }
 
-    /// The user's name for it, as typed or saved. An empty one, or the
-    /// suggestion itself, goes back to the suggestion.
+    /// The name saved the last time, as it is. Whether it is also what this
+    /// computer would be called without it doesn't matter.
+    pub fn restore(&self, saved: Option<&str>) {
+        let saved = saved.map(clean).filter(|name| !name.is_empty());
+        self.change(|names| names.chosen = saved);
+    }
+
+    /// The user's name for it, as typed. An empty one, or the suggestion
+    /// itself, goes back to the suggestion.
     pub fn choose(&self, typed: &str) {
         let name = clean(typed);
         self.change(|names| {
@@ -73,11 +81,31 @@ impl ComputerName {
         });
     }
 
-    /// Suggests a name in `lang`. Windows can take a moment to say whose
-    /// account this is, the first time.
-    pub fn suggest(&self, lang: Lang) {
-        let suggested = suggestion(lang, owner());
-        self.change(|names| names.suggested = suggested);
+    /// Suggests a name in `lang`. The first time, Windows can take long to say
+    /// whose account this is: a company's PC asks its domain. The suggestion
+    /// changes once it has.
+    pub fn suggest(self: &Arc<Self>, lang: Lang) {
+        static OWNER: OnceLock<Owner> = OnceLock::new();
+        self.suggest_after(lang, &OWNER, Owner::read);
+    }
+
+    fn suggest_after(
+        self: &Arc<Self>,
+        lang: Lang,
+        owner: &'static OnceLock<Owner>,
+        read: impl FnOnce() -> Owner + Send + 'static,
+    ) {
+        self.names.lock().lang = lang;
+        if let Some(owner) = owner.get() {
+            return self.use_owner(owner);
+        }
+        let computer = self.clone();
+        std::thread::spawn(move || computer.use_owner(owner.get_or_init(read)));
+    }
+
+    /// In the language chosen last, whichever call this is for.
+    fn use_owner(&self, owner: &Owner) {
+        self.change(|names| names.suggested = suggestion(names.lang, owner));
     }
 
     fn change(&self, change: impl FnOnce(&mut Names)) {
@@ -135,24 +163,9 @@ pub(crate) fn platform() -> &'static str {
     }
 }
 
-/// `typed` as one line without anything that would change the text around
-/// it. One that is too long ends in "…".
+/// See [`name::clean`]. The message for it has room for every name.
 pub fn clean(typed: &str) -> String {
-    let words = typed
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .map(|word| {
-            word.chars()
-                .filter(|c| !i18n::bidi::is_bidi_control(*c))
-                .collect::<String>()
-        })
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if words.chars().count() <= MAX_CHARS {
-        return words;
-    }
-    let start: String = words.chars().take(MAX_CHARS - 1).collect();
-    format!("{}…", start.trim_end())
+    name::clean(typed, None)
 }
 
 fn network_name() -> String {
@@ -162,54 +175,166 @@ fn network_name() -> String {
         .unwrap_or_else(|| "EternalMonitor".to_string())
 }
 
-/// "Sam's PC" after the owner of a Windows account, else the computer's own
-/// name.
-fn suggestion(lang: Lang, owner: Option<&str>) -> String {
-    match owner {
-        Some(owner) => clean(&i18n::text_in(lang, "{name}'s PC", &[("name", owner)])),
-        None => network_name(),
+/// "Sam's PC" or "Sam's laptop" after the owner of a Windows account, else
+/// the computer's own name.
+fn suggestion(lang: Lang, owner: &Owner) -> String {
+    let Some(name) = owner.first_name.as_deref() else {
+        return network_name();
+    };
+    let text = if owner.laptop {
+        "{name}'s laptop"
+    } else {
+        "{name}'s PC"
+    };
+    clean(&i18n::text_in(lang, text, &[("name", name)]))
+}
+
+/// Whose computer this is, and what to call it.
+struct Owner {
+    first_name: Option<String>,
+    laptop: bool,
+}
+
+impl Owner {
+    fn read() -> Self {
+        Self {
+            first_name: owners_name(&account_names(), family_name_first()),
+            laptop: has_battery(),
+        }
     }
 }
 
-/// The first name of whoever is signed in to Windows, read once.
-fn owner() -> Option<&'static str> {
-    static OWNER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    OWNER
-        .get_or_init(|| account_names().iter().find_map(|name| first_name(name)))
-        .as_deref()
+/// The owner's first name, from the names of the account, best first. The
+/// first real one decides: when that isn't a person's, a user name made of it
+/// isn't either.
+fn owners_name(accounts: &[String], family_first: bool) -> Option<String> {
+    let mut accounts = accounts.iter().map(|account| clean(account));
+    let account = accounts.find(|name| !name.is_empty() && !name.contains(['@', '\\']))?;
+    first_name(&account, family_first)
 }
 
-/// Account names that are nobody's.
-const NOBODY: [&str; 12] = [
-    "user",
-    "users",
-    "admin",
-    "administrator",
-    "owner",
-    "guest",
-    "default",
-    "defaultuser0",
-    "home",
-    "pc",
-    "windows",
-    "microsoft",
-];
+/// Words in the names of accounts that are no person's: what Windows and PC
+/// makers call them, and families, companies and places.
+const NOBODY: &str = "
+    defaultuser defaultaccount wdagutilityaccount default windows microsoft hp dell
+    lenovo asus acer msi samsung medion user users admin administrator owner guest
+    account home house family office work school pc computer laptop desktop test gaming
+    gamer team company corp corporation inc ltd llc co group service support reception
+    and usuario usuária usuário administrador administradora propietario propietaria
+    proprietário proprietária invitado invitada convidado convidada cuenta conta casa
+    familia família oficina escritório trabajo trabalho escuela escola ordenador
+    computadora computador equipo empresa sa ltda utilisateur utilisatrice
+    administrateur propriétaire invité invitée compte maison famille bureau travail
+    école ordinateur entreprise sarl benutzer nutzer anwender besitzer gast konto
+    zuhause familie büro arbeit schule rechner firma gmbh ag kg ug verein und
+    пользователь юзер админ администратор владелец гость дом семья офис работа школа пк
+    компьютер ноутбук ооо مستخدم المستخدم مسؤول المسؤول مدير المدير مالك المالك ضيف
+    الضيف عائلة منزل البيت مكتب المكتب شركة كمبيوتر حاسوب उपयोगकर्ता यूज़र यूजर एडमिन
+    व्यवस्थापक प्रशासक स्वामी मालिक अतिथि मेहमान घर परिवार ऑफ़िस कार्यालय कंप्यूटर";
 
-/// The first name in an account's name: "Sam Miller", "Miller, Sam" or "sam".
-fn first_name(account: &str) -> Option<String> {
-    let account = clean(account);
-    let given = match account.split_once(',') {
-        Some((_, given)) if !given.trim().is_empty() => given,
-        _ => &account,
+/// Said before a person's name.
+const TITLES: &str = "
+    dr prof professor mr mrs ms miss mx sir jr phd sr sra srta dra mme mlle monsieur
+    madame herr frau dipl ing г-н г-жа д-р доктор профессор د دكتور الدكتور الدكتورة
+    السيد السيدة أستاذ الأستاذ श्री श्रीमती सुश्री डॉ";
+
+/// A name that begins with one of these is another kind, or a first name of
+/// more than one word.
+const NOT_FIRST: &str = "
+    the my our der die das mein unser el los las mi la le les mon os meu мой عبد أبو ابو
+    أم मेरा";
+
+/// The first name in an account's name: "Sam Miller", "Miller, Sam", "sam" or
+/// "sam.miller". None when it may be nobody's or the family's.
+fn first_name(account: &str, family_first: bool) -> Option<String> {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| c.is_whitespace() || c.is_numeric() || ".,_()/".contains(c))
+            .map(|word| word.trim_matches('-').to_string())
+            .filter(|word| !word.is_empty())
+            .collect()
     };
-    let first = given.split_whitespace().next()?;
-    let nobody = NOBODY.contains(&first.to_lowercase().as_str());
-    if nobody || first.contains(['@', '\\']) || !first.chars().any(char::is_alphabetic) {
+    let is_in = |word: &String, list: &str| {
+        let word = word.to_lowercase();
+        list.split_whitespace().any(|entry| entry == word)
+    };
+    let all = words(account);
+    let several = account.contains(['&', '+']);
+    if several || all.iter().any(|word| is_in(word, NOBODY)) || account.chars().any(is_east_asian) {
+        return None;
+    }
+    let after_comma = account.split_once(',').map(|(_, given)| words(given));
+    let after_comma = after_comma.filter(|given| !given.is_empty());
+    if family_first && after_comma.is_none() {
+        return None;
+    }
+    let named_so = after_comma.is_some();
+    let mut given = after_comma.unwrap_or(all);
+    let before = given.len();
+    given.retain(|word| !is_in(word, TITLES));
+    let first = given.first()?;
+    // "Dr. Miller" has only the family name.
+    let only_family = !named_so && given.len() < before && given.len() == 1;
+    // One letter stands for a name.
+    let initial = first.chars().filter(|c| c.is_alphabetic()).count() < 2;
+    if only_family || initial || is_in(first, NOT_FIRST) {
         return None;
     }
     let mut letters = first.chars();
     let initial = letters.next()?;
     Some(initial.to_uppercase().chain(letters).collect())
+}
+
+/// Chinese, Japanese and Korean write the family name first, often without a
+/// space after it.
+fn is_east_asian(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{9FFF}' | '\u{A960}'..='\u{A97F}'
+        | '\u{AC00}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF66}'..='\u{FFDC}'
+        | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// Whether people here put the family name first, also in Latin letters, by
+/// the languages Windows is set to.
+#[cfg(windows)]
+fn family_name_first() -> bool {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+
+    let mut buffer = [0u16; 85];
+    // SAFETY: Windows writes no more than the buffer holds.
+    let length = unsafe { GetUserDefaultLocaleName(&mut buffer) }.max(1) as usize;
+    let format = String::from_utf16_lossy(&buffer[..length - 1]);
+    [Some(format), i18n::system_tag()]
+        .iter()
+        .flatten()
+        .any(|tag| puts_family_name_first(tag))
+}
+
+#[cfg(not(windows))]
+fn family_name_first() -> bool {
+    false
+}
+
+#[cfg(any(windows, test))]
+fn puts_family_name_first(tag: &str) -> bool {
+    let language = tag.split(['-', '_']).next().unwrap_or_default();
+    ["hu", "ja", "ko", "vi", "zh"].contains(&language.to_ascii_lowercase().as_str())
+}
+
+/// Whether this is a laptop: it has a battery to work on, not one that only
+/// bridges a power cut.
+#[cfg(windows)]
+fn has_battery() -> bool {
+    use windows::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
+
+    let mut power = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: Windows fills in the struct it is given.
+    let known = unsafe { GetPwrCapabilities(&mut power) }.as_bool();
+    known && power.SystemBatteriesPresent.as_bool() && !power.BatteriesAreShortTerm.as_bool()
+}
+
+#[cfg(not(windows))]
+fn has_battery() -> bool {
+    false
 }
 
 /// What Windows calls the signed-in account, best first: its full name, then
@@ -258,41 +383,150 @@ fn account_names() -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_name_is_one_plain_line_of_forty_characters() {
-        assert_eq!(clean("  Main \t PC\r\n"), "Main PC");
-        assert_eq!(clean("a\u{0}b\u{1b}[31m"), "a b [31m");
-        assert_eq!(clean("\u{202e}CP niaM\u{2066}"), "CP niaM");
-        assert_eq!(clean(" \u{200f} \n"), "");
-        assert_eq!(clean("<b>{pc}</b> %s"), "<b>{pc}</b> %s");
-        assert_eq!(clean("حاسوب سامي"), "حاسوب سامي");
-        // One picture made of several characters stays whole.
-        assert_eq!(
-            clean("\u{1F468}\u{200D}\u{1F4BB} PC"),
-            "\u{1F468}\u{200D}\u{1F4BB} PC"
-        );
-        assert_eq!(MAX_CHARS, 40);
-        assert_eq!(clean(&"x".repeat(40)), "x".repeat(40));
-        let cut = format!("{}…", "x".repeat(39));
-        assert_eq!(clean(&"x".repeat(41)), cut);
-        assert_eq!(clean(&cut), cut);
-        let words = format!("{} yyy", "x".repeat(38));
-        assert_eq!(clean(&words), format!("{}…", "x".repeat(38)));
+    fn owner(first_name: Option<&str>, laptop: bool) -> Owner {
+        Owner {
+            first_name: first_name.map(str::to_string),
+            laptop,
+        }
     }
 
     #[test]
     fn a_windows_pc_is_suggested_its_owners_first_name() {
-        let suggested = |account: &str| suggestion(Lang::En, first_name(account).as_deref());
-        assert_eq!(suggested("Sam Miller"), "Sam's PC");
-        assert_eq!(suggested("Miller, Sam J."), "Sam's PC");
-        assert_eq!(suggested("sam"), "Sam's PC");
-        assert_eq!(suggested("سامي حداد"), "سامي's PC");
-        for nobody in ["", " ", "User", "admin", "sam@example.com", "1234"] {
-            assert_eq!(suggested(nobody), network_name(), "{nobody:?}");
-        }
-        assert_eq!(suggestion(Lang::De, Some("Sam")), "PC von Sam");
         for lang in Lang::ALL {
-            assert!(suggestion(lang, Some("Sam")).contains("Sam"));
+            let pc = suggestion(lang, &owner(Some("Sam"), false));
+            let laptop = suggestion(lang, &owner(Some("Sam"), true));
+            assert!(pc.contains("Sam") && laptop.contains("Sam"));
+            assert_ne!(pc, laptop, "{lang:?}");
+        }
+        assert_eq!(suggestion(Lang::En, &owner(Some("Sam"), false)), "Sam's PC");
+        assert_eq!(
+            suggestion(Lang::En, &owner(Some("Sam"), true)),
+            "Sam's laptop"
+        );
+        assert_eq!(
+            suggestion(Lang::De, &owner(Some("Sam"), false)),
+            "PC von Sam"
+        );
+        for laptop in [true, false] {
+            assert_eq!(suggestion(Lang::En, &owner(None, laptop)), network_name());
+        }
+    }
+
+    #[test]
+    fn the_first_name_is_only_ever_a_persons_first_name() {
+        for (account, name) in [
+            ("Sam Miller", "Sam"),
+            ("Miller, Sam J.", "Sam"),
+            ("Miller, Dr. Sam", "Sam"),
+            ("sam", "Sam"),
+            ("john.smith", "John"),
+            ("john_smith2", "John"),
+            ("Dr. Sam Miller", "Sam"),
+            ("Prof. Dr.-Ing. Sam Miller", "Sam"),
+            ("Frau Kim Weber", "Kim"),
+            ("Jean-Luc Martin", "Jean-Luc"),
+            ("élodie", "Élodie"),
+            ("سامي حداد", "سامي"),
+            ("श्री राम शर्मा", "राम"),
+            ("Иван Петров", "Иван"),
+        ] {
+            assert_eq!(first_name(account, false).as_deref(), Some(name));
+        }
+        for nobody in [
+            "",
+            " ",
+            "1234",
+            "J. Smith",
+            "Dr. Miller",
+            "Herr Weber",
+            "Dr.",
+        ] {
+            assert_eq!(first_name(nobody, false), None, "{nobody:?}");
+        }
+        // Accounts as Windows and people call them.
+        let accounts = "User | user1 | admin | HP | WDAGUtilityAccount | defaultuser0 | Usuario | \
+            Administrador | Usuário | Convidado | Benutzer | Gast | Utilisateur | Invité | \
+            Пользователь | Гость | المستخدم | ضيف | उपयोगकर्ता | अतिथि | ユーザー | 管理者 | 用户 | \
+            来宾 | 사용자 | 관리자";
+        // More than one person, or none.
+        let others = "The Miller Family | The Boss | Familie Weber | Familia García | Acme Corp | \
+            Weber GmbH | Sam & Kim | My Laptop | Sam+Kim";
+        // Its first word is no name.
+        let compound = "عبد الله حداد";
+        // Family name and first name can't be told apart.
+        let family_first = "王小明 | 김민수 | 山田 太郎 | やまだ たろう";
+        for nobodies in [accounts, others, compound, family_first] {
+            for nobody in nobodies.split(" | ") {
+                assert_eq!(first_name(nobody, false), None, "{nobody:?}");
+            }
+        }
+        for tag in ["hu-HU", "hu", "ja-JP", "zh-Hant-TW", "ko-KR", "vi-VN"] {
+            assert!(puts_family_name_first(tag));
+        }
+        assert!(!puts_family_name_first("en-US") && !puts_family_name_first(""));
+        assert_eq!(first_name("Nagy Péter", true), None);
+        assert_eq!(first_name("Nagy, Péter", true).as_deref(), Some("Péter"));
+    }
+
+    #[test]
+    fn the_first_real_name_of_the_account_decides() {
+        let name = |accounts: &[&str]| {
+            let accounts: Vec<_> = accounts.iter().map(|name| name.to_string()).collect();
+            owners_name(&accounts, false)
+        };
+        assert_eq!(name(&["Sam Miller", "samue"]).as_deref(), Some("Sam"));
+        let unnamed = ["", "WORK\\sam", "sam@example.com", "sam"];
+        assert_eq!(name(&unnamed).as_deref(), Some("Sam"));
+        // Not "Mille's PC".
+        assert_eq!(name(&["The Miller Family", "mille"]), None);
+        assert_eq!(name(&[]), None);
+    }
+
+    /// As on a company's PC whose domain doesn't answer.
+    #[test]
+    fn a_new_language_never_waits_for_windows_to_name_the_owner() {
+        static OWNER: OnceLock<Owner> = OnceLock::new();
+        let (asks, asked) = std::sync::mpsc::channel();
+        let (answer, domain) = std::sync::mpsc::channel();
+        let computer = Arc::new(ComputerName::default());
+        computer.suggest_after(Lang::En, &OWNER, move || {
+            asks.send(()).unwrap();
+            domain.recv().unwrap();
+            owner(Some("Sam"), false)
+        });
+        asked.recv().unwrap();
+        computer.suggest_after(Lang::De, &OWNER, || unreachable!());
+        computer.suggest_after(Lang::Fr, &OWNER, || unreachable!());
+        let mut seen = 0;
+        answer.send(()).unwrap();
+        assert!(computer.wait_for_change(&mut seen, Duration::from_secs(60)));
+        assert_eq!(computer.shown(), "PC de Sam", "in the last language");
+        computer.suggest_after(Lang::De, &OWNER, || unreachable!());
+        assert_eq!(computer.shown(), "PC von Sam", "known from now on");
+    }
+
+    /// Also one that is the computer's own name, which is the suggestion
+    /// until the owner is known.
+    #[test]
+    fn a_saved_name_is_kept_as_it_is() {
+        static OWNER: OnceLock<Owner> = OnceLock::new();
+        OWNER.get_or_init(|| owner(Some("Sam"), false));
+        let own = network_name();
+        for _start in 0..2 {
+            let computer = Arc::new(ComputerName::default());
+            computer.restore(Some(&own));
+            assert_eq!(computer.chosen().as_ref(), Some(&own));
+            computer.suggest_after(Lang::En, &OWNER, || unreachable!());
+            assert_eq!(computer.shown(), own);
+            assert_eq!(computer.chosen().as_ref(), Some(&own));
+            // Typed again, it is still another one than the suggestion.
+            computer.choose(&own);
+            assert_eq!(computer.chosen().as_ref(), Some(&own));
+        }
+        for nothing in [None, Some(""), Some("\u{200B}")] {
+            let computer = ComputerName::default();
+            computer.restore(nothing);
+            assert_eq!(computer.chosen(), None);
         }
     }
 
@@ -305,7 +539,7 @@ mod tests {
         assert_eq!(name.shown(), "Brother's PC");
         assert_eq!(name.chosen().as_deref(), Some("Brother's PC"));
         assert_eq!(name.told().name, "Brother's PC");
-        for back in ["", " \n", suggested.as_str()] {
+        for back in ["", " \n", "\u{200B}", "\u{3164}", suggested.as_str()] {
             name.choose("Main PC");
             name.choose(back);
             assert_eq!((name.shown(), name.chosen()), (suggested.clone(), None));

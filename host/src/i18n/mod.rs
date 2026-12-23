@@ -179,7 +179,7 @@ pub fn from_system_tag(tag: &str) -> Lang {
 }
 
 #[cfg(windows)]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 
@@ -203,14 +203,14 @@ fn system_tag() -> Option<String> {
 /// The first of the languages chosen in System Settings, as an app without
 /// its own list gets it.
 #[cfg(target_os = "macos")]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     objc2_foundation::NSLocale::preferredLanguages()
         .firstObject()
         .map(|tag| tag.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn system_tag() -> Option<String> {
+pub(crate) fn system_tag() -> Option<String> {
     None
 }
 

@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name} (مختار)",
   "There is no new code yet. Try again.": "لا يوجد رمز جديد بعد. حاول مرة أخرى.",
   "{name}'s PC": "كمبيوتر {name}",
+  "{name}'s laptop": "لابتوب {name}",
   "Rename this PC": "إعادة تسمية هذا الكمبيوتر",
   "Name of this PC": "اسم هذا الكمبيوتر",
   "Save": "حفظ",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "يظهر هذا الاسم على iPhone وiPad. ويحتفظ Windows باسمه.",
+  "Devices on your network can see this name. Windows keeps its own.": "يمكن للأجهزة على شبكتك رؤية هذا الاسم. ويحتفظ Windows باسمه.",
   "Leave it empty to use the suggested name.": "اتركه فارغًا لاستخدام الاسم المقترح.",
   "It can't be longer than this.": "لا يمكن أن يكون أطول من ذلك.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "هناك كمبيوتر آخر قريب بهذا الاسم أيضًا. اسم مختلف يسهّل التمييز بينهما.",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "قد تتأخر الصورة وقد يسخن الـ Mac. انقر على «إعادة التشغيل» لتجربة مرمّز الفيديو في الـ Mac مرة أخرى.",
   "Rename this Mac": "إعادة تسمية هذا الـ Mac",
   "Name of this Mac": "اسم هذا الـ Mac",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "يظهر هذا الاسم على iPhone وiPad. ويحتفظ macOS باسمه."
+  "Devices on your network can see this name. macOS keeps its own.": "يمكن للأجهزة على شبكتك رؤية هذا الاسم. ويحتفظ macOS باسمه."
 }

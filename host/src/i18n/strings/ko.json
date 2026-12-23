@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name} (선택됨)",
   "There is no new code yet. Try again.": "아직 새 코드가 없습니다. 다시 시도하세요.",
   "{name}'s PC": "{name}의 PC",
+  "{name}'s laptop": "{name}의 노트북",
   "Rename this PC": "이 PC 이름 바꾸기",
   "Name of this PC": "이 PC의 이름",
   "Save": "저장",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "iPhone과 iPad에 이 이름이 표시됩니다. Windows의 이름은 그대로입니다.",
+  "Devices on your network can see this name. Windows keeps its own.": "네트워크에 있는 기기에서 이 이름을 볼 수 있습니다. Windows의 이름은 그대로입니다.",
   "Leave it empty to use the suggested name.": "비워 두면 추천 이름을 사용합니다.",
   "It can't be longer than this.": "이보다 길게 쓸 수 없습니다.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "근처의 다른 PC도 이 이름을 사용합니다. 다른 이름을 쓰면 구분하기 쉽습니다.",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "화면이 늦거나 Mac이 뜨거워질 수 있습니다. [다시 시작]을 클릭해 Mac의 비디오 인코더를 다시 시도하세요.",
   "Rename this Mac": "이 Mac 이름 바꾸기",
   "Name of this Mac": "이 Mac의 이름",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "iPhone과 iPad에 이 이름이 표시됩니다. macOS의 이름은 그대로입니다."
+  "Devices on your network can see this name. macOS keeps its own.": "네트워크에 있는 기기에서 이 이름을 볼 수 있습니다. macOS의 이름은 그대로입니다."
 }

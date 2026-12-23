@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name}（選択中）",
   "There is no new code yet. Try again.": "新しいコードはまだありません。もう一度お試しください。",
   "{name}'s PC": "{name}のPC",
+  "{name}'s laptop": "{name}のノートPC",
   "Rename this PC": "このPCの名前を変更",
   "Name of this PC": "このPCの名前",
   "Save": "保存",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "iPhoneとiPadにはこの名前が表示されます。Windowsの名前は変わりません。",
+  "Devices on your network can see this name. Windows keeps its own.": "この名前は同じネットワーク上のデバイスから見えます。Windowsの名前は変わりません。",
   "Leave it empty to use the suggested name.": "空欄のままにすると、おすすめの名前が使われます。",
   "It can't be longer than this.": "これより長くはできません。",
   "Another PC near you has this name too. A different one is easier to tell apart.": "近くにある別のPCも同じ名前です。違う名前にすると見分けやすくなります。",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "映像が遅れたり、Macが熱くなったりすることがあります。「再起動」をクリックして、Macのビデオエンコーダーをもう一度試してください。",
   "Rename this Mac": "このMacの名前を変更",
   "Name of this Mac": "このMacの名前",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "iPhoneとiPadにはこの名前が表示されます。macOSの名前は変わりません。"
+  "Devices on your network can see this name. macOS keeps its own.": "この名前は同じネットワーク上のデバイスから見えます。macOSの名前は変わりません。"
 }

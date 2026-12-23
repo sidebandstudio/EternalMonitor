@@ -7,11 +7,12 @@
 use eframe::egui::{
     self, vec2, Align2, Color32, FontId, Frame, Id, Key, Margin, Rect, RichText, Stroke, Ui,
 };
+use eternal_wire::name::MAX_CHARS;
 
 use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, Platform};
-use crate::computer_name::{self, MAX_CHARS};
+use crate::computer_name;
 use crate::discovery::NearbyNames;
 use crate::i18n::tr;
 
@@ -156,8 +157,8 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
     } else {
         (
             platform.says(
-                tr("Your iPhone and iPad show this name. Windows keeps its own."),
-                tr("Your iPhone and iPad show this name. macOS keeps its own."),
+                tr("Devices on your network can see this name. Windows keeps its own."),
+                tr("Devices on your network can see this name. macOS keeps its own."),
             ),
             TEXT_MUTED,
         )

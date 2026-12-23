@@ -130,8 +130,7 @@ fn shared() -> SharedControl {
     let saved = SettingsFile::load();
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
-    let name = saved.computer_name.unwrap_or_default();
-    shared.computer.choose(&name);
+    shared.computer.restore(saved.computer_name.as_deref());
     shared.desk.seen(0, vec![pc_screen(0, 1920, 1080)], None);
     shared
 }
@@ -1424,7 +1423,7 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     press(&mut home, RENAME);
     assert!(shows(
         &home,
-        "Your iPhone and iPad show this name. Windows keeps its own."
+        "Devices on your network can see this name. Windows keeps its own."
     ));
     snapshot(&mut home, "home-name-box");
 

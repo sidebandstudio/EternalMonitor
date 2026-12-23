@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name} (выбрано)",
   "There is no new code yet. Try again.": "Нового кода пока нет. Попробуйте ещё раз.",
   "{name}'s PC": "ПК ({name})",
+  "{name}'s laptop": "Ноутбук ({name})",
   "Rename this PC": "Переименовать этот ПК",
   "Name of this PC": "Имя этого ПК",
   "Save": "Сохранить",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "Это имя видно на iPhone и iPad. В Windows остаётся своё.",
+  "Devices on your network can see this name. Windows keeps its own.": "Это имя видно устройствам в вашей сети. В Windows остаётся своё.",
   "Leave it empty to use the suggested name.": "Оставьте поле пустым, чтобы использовать предложенное имя.",
   "It can't be longer than this.": "Длиннее нельзя.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "Рядом есть ещё один ПК с таким именем. С другим именем их проще различить.",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "Изображение может запаздывать, а Mac нагреваться. Нажмите «Перезапустить», чтобы снова попробовать видеокодер Mac.",
   "Rename this Mac": "Переименовать этот Mac",
   "Name of this Mac": "Имя этого Mac",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "Это имя видно на iPhone и iPad. В macOS остаётся своё."
+  "Devices on your network can see this name. macOS keeps its own.": "Это имя видно устройствам в вашей сети. В macOS остаётся своё."
 }

@@ -159,10 +159,11 @@
   "{name} (chosen)": "{name} (elegido)",
   "There is no new code yet. Try again.": "Todavía no hay un código nuevo. Inténtalo de nuevo.",
   "{name}'s PC": "PC de {name}",
+  "{name}'s laptop": "Laptop de {name}",
   "Rename this PC": "Cambiar el nombre de este PC",
   "Name of this PC": "Nombre de este PC",
   "Save": "Guardar",
-  "Your iPhone and iPad show this name. Windows keeps its own.": "Tu iPhone y tu iPad muestran este nombre. Windows conserva el suyo.",
+  "Devices on your network can see this name. Windows keeps its own.": "Los dispositivos de tu red pueden ver este nombre. Windows conserva el suyo.",
   "Leave it empty to use the suggested name.": "Déjalo vacío para usar el nombre sugerido.",
   "It can't be longer than this.": "No puede ser más largo.",
   "Another PC near you has this name too. A different one is easier to tell apart.": "Otro PC cercano también se llama así. Con otro nombre es más fácil distinguirlos.",
@@ -847,5 +848,5 @@
   "The picture may lag and the Mac may run hot. Click Restart to try the Mac's video encoder again.": "La imagen puede ir con retraso y la Mac calentarse. Haz clic en “Reiniciar” para volver a probar el codificador de video de la Mac.",
   "Rename this Mac": "Cambiar el nombre de esta Mac",
   "Name of this Mac": "Nombre de esta Mac",
-  "Your iPhone and iPad show this name. macOS keeps its own.": "Tu iPhone y tu iPad muestran este nombre. macOS conserva el suyo."
+  "Devices on your network can see this name. macOS keeps its own.": "Los dispositivos de tu red pueden ver este nombre. macOS conserva el suyo."
 }
