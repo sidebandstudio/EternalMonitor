@@ -180,6 +180,13 @@ impl<H: Hal> Speakers<H> {
             .change(|all| all.retain(|name, _| !on.contains(name)));
     }
 
+    fn turn_on(&mut self, microphone: Device, how: Off) -> bool {
+        match how {
+            Off::Switch => self.hal.set_muted(microphone, Side::Input, false),
+            Off::Volume(v) => self.hal.set_volume(microphone, Side::Input, v),
+        }
+    }
+
     /// Turns on those that were turned off here, and no other. One that isn't
     /// connected now follows when it is.
     fn bring_back(&mut self) -> bool {
@@ -188,11 +195,10 @@ impl<H: Hal> Speakers<H> {
         let mut all = true;
         for microphone in self.hal.microphones() {
             let name = self.hal.name(microphone);
-            let done = match self.turned_off.microphones.get(&name) {
-                None => continue,
-                Some(Off::Switch) => self.hal.set_muted(microphone, Side::Input, false),
-                Some(Off::Volume(v)) => self.hal.set_volume(microphone, Side::Input, *v),
+            let Some(how) = self.turned_off.microphones.get(&name).copied() else {
+                continue;
             };
+            let done = self.turn_on(microphone, how);
             if done {
                 self.turned_off
                     .change(|all| all.retain(|one, _| *one != name));
@@ -223,12 +229,16 @@ impl<H: Hal> Speakers<H> {
         let names = on.iter().map(|(one, how)| (self.hal.name(*one), *how));
         let names: Vec<_> = names.collect();
         self.turned_off.change(|all| all.extend(names));
-        for (microphone, how) in on {
+        for (at, &(microphone, how)) in on.iter().enumerate() {
             let told = match how {
                 Off::Switch => self.hal.set_muted(microphone, Side::Input, true),
                 Off::Volume(_) => self.hal.set_volume(microphone, Side::Input, 0.0),
             };
             if !told || !self.soon(|it| it.is_off(microphone) == Some(true)) {
+                // Whatever they say: one may only be late.
+                for (microphone, how) in &on[..=at] {
+                    self.turn_on(*microphone, *how);
+                }
                 self.bring_back();
                 return false;
             }
@@ -781,6 +791,16 @@ mod tests {
             }
             assert!(sound.card.turned_off.microphones.is_empty());
         }
+    }
+
+    /// It says that it is on for longer than anyone waits.
+    #[test]
+    fn a_microphone_that_is_late_is_told_to_stay_on() {
+        let mut speakers = four_microphones();
+        speakers.hal.lies = Some(4);
+        assert!(!speakers.mute_mic(true));
+        assert_eq!(speakers.hal.set, [0.0, 0.7]);
+        assert_eq!(state(&speakers), (false, true, 0.7, 0.0));
     }
 
     /// A program starts to listen to one that can't be turned off while the
