@@ -4,7 +4,9 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
@@ -1960,18 +1962,28 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
     home.get_by_role_and_label(Role::Image, "QR code");
 }
 
-/// A program that takes pictures of 1280 by 720 all the time.
-struct Taking;
+/// A program that takes pictures of 1280 by 720 all the time, and while it is
+/// told so another one with it.
+#[derive(Clone, Default)]
+struct Taking {
+    is_shared: Arc<AtomicBool>,
+}
 
 impl Programs for Taking {
     fn wanted(&mut self) -> Option<Taken> {
+        let program = |name: &str, file: &str| Program {
+            id: file.into(),
+            name: Some(name.into()),
+            file: Some(file.into()),
+        };
+        let mut programs = vec![program("Video Call", "VideoCall.exe")];
+        if self.is_shared.load(Ordering::Relaxed) {
+            programs.push(program("Recorder", "Recorder.exe"));
+        }
         Some(Taken {
             size: 1,
             at: Instant::now(),
-            program: Program {
-                id: "video call".into(),
-                name: Some("Video Call".into()),
-            },
+            programs,
         })
     }
     fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
@@ -1990,14 +2002,16 @@ fn comes(harness: &mut Harness<'_, AnalyzerApp>, text: &str) {
 }
 
 fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
-    const WANTS: &str = "Video Call wants the camera";
+    const WANTS: &str = "“Video Call” wants the camera";
     pc.afresh();
     let shared = shared();
     live(&shared, wifi());
     let (mut harness, _commands) = window(&shared, OPENS, 1.0);
     assert!(!shows(&harness, WANTS), "nobody runs the camera");
 
-    let camera = Camera::start(true, |on| Ok(on.then_some(Taking))).unwrap();
+    let programs = Taking::default();
+    let theirs = programs.clone();
+    let camera = Camera::start(true, move |on| Ok(on.then(|| theirs.clone()))).unwrap();
     assert!(shared.camera.set(camera.clone()).is_ok());
     comes(
         &mut harness,
@@ -2009,7 +2023,7 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
         IPAD.into(),
         Box::new(move |kind, body| {
             if kind == wire::WANTED {
-                let _ = tell.send(Wanted::read(body).unwrap().wish);
+                let _ = tell.send(Wanted::read(body).unwrap());
             }
         }),
     );
@@ -2020,17 +2034,36 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
     snapshot(&mut harness, "home-camera-asks");
 
     let answer = |doing| {
+        let wanted = told.try_iter().last().unwrap();
         let state = State {
-            wish: told.try_iter().last().unwrap(),
+            wish: wanted.wish,
             doing,
             side: wire::Side::Front,
             epoch: 1,
+            // The person says no to every other program.
+            other: wanted.other.map(|other| (other.question, false)),
         };
         camera.heard(IPAD_ID, wire::STATE, &state.write());
     };
     answer(Doing::On);
     comes(&mut harness, "The camera of Test iPad is on");
     snapshot(&mut harness, "home-camera-on");
+    // Another program takes the same pictures.
+    programs.is_shared.store(true, Ordering::Relaxed);
+    comes(&mut harness, "“Recorder” wants the camera");
+    assert!(shows(&harness, "Recorder.exe"));
+    snapshot(&mut harness, "home-camera-another-asks");
+    answer(Doing::On);
+    comes(
+        &mut harness,
+        "No program sees it while “Recorder” is using it too.",
+    );
+    assert!(shows(&harness, "The camera of Test iPad is on"));
+    programs.is_shared.store(false, Ordering::Relaxed);
+    comes(
+        &mut harness,
+        "Programs on this PC see it as EternalMonitor. No sound is sent.",
+    );
     press(&mut harness, "Stop the camera");
     comes(&mut harness, "The camera is off");
     press(&mut harness, "Ask again");

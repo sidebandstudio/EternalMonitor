@@ -22,16 +22,26 @@ struct CameraWanted: Equatable {
     var height: UInt16
     /// What the program calls itself. Nil when the PC doesn't know.
     var program: String?
+    /// Another program that wants to see this camera. Until it is answered
+    /// here, no program does.
+    var other: Other?
 
-    init(wish: UInt32, height: UInt16, program: String?) {
-        (self.wish, self.height, self.program) = (wish, height, program)
+    struct Other: Equatable {
+        /// Each question has a number of its own.
+        var question: UInt32
+        var program: String?
+    }
+
+    init(wish: UInt32, height: UInt16, program: String?, other: Other? = nil) {
+        (self.wish, self.height, self.program, self.other) = (wish, height, program, other)
     }
 
     init?(_ body: Data) {
         var reader = CameraReader(body)
-        guard let wish = reader.u32(), let height = reader.u16(), let length = reader.u8(),
-              let program = reader.bytes(Int(length)) else { return nil }
-        self.init(wish: wish, height: height, program: Computer.clean(String(decoding: program, as: UTF8.self)))
+        guard let wish = reader.u32(), let height = reader.u16(), let program = reader.name(),
+              let question = reader.u32(), let other = reader.name() else { return nil }
+        self.init(wish: wish, height: height, program: Computer.clean(program),
+                  other: question == 0 ? nil : Other(question: question, program: Computer.clean(other)))
     }
 }
 
@@ -56,12 +66,21 @@ struct CameraState: Equatable {
     var side: CameraSide
     /// The pictures that belong to it, while it is on.
     var epoch: UInt32
+    /// The last answer about another program.
+    var other: Other?
+
+    struct Other: Equatable {
+        var question: UInt32
+        var maySee: Bool
+    }
 
     var body: Data {
         var body = Data()
         body.appendLE(wish)
         body.append(contentsOf: [doing.rawValue, side.rawValue])
         body.appendLE(epoch)
+        body.appendLE(other?.question ?? 0)
+        body.append(other?.maySee == true ? 1 : 0)
         return body
     }
 }
@@ -161,6 +180,11 @@ private struct CameraReader {
         guard rest.count >= count else { return nil }
         defer { rest = rest.dropFirst(count) }
         return rest.prefix(count)
+    }
+
+    /// Its length, then so many bytes.
+    mutating func name() -> String? {
+        u8().flatMap { bytes(Int($0)) }.map { String(decoding: $0, as: UTF8.self) }
     }
 
     mutating func u8() -> UInt8? { rest.popFirst() }

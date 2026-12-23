@@ -6,6 +6,11 @@
 //! asking. The wish ends when the program lets go. It is that program's alone:
 //! another one is a new wish.
 //!
+//! Programs can also share a camera, and Windows then gives all of them the
+//! same pictures. So while one takes them that has no yes, none sees the
+//! camera. It gets a question of its own, on the device whose camera runs. A
+//! no holds as long as that program stays.
+//!
 //! A camera that stopped stays off for this wish, unless the person starts it
 //! again on that device or asks again here. When the connection of a running
 //! camera drops, the wish begins anew: every device asks again, also the one
@@ -15,7 +20,9 @@ use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
 use eternal_wire::camera::feed::SIZES;
-use eternal_wire::camera::wire::{Doing, Side, State, Wanted};
+use eternal_wire::camera::wire::{self, Doing, Side, State, Wanted};
+
+use super::Program;
 
 /// A device's connection, as whoever carries the messages numbers it.
 pub type Device = u64;
@@ -46,13 +53,27 @@ pub enum Status {
 #[derive(Debug, Default)]
 pub struct Wishes {
     devices: BTreeMap<Device, Known>,
-    /// The size the program takes, while there is one.
-    program: Option<usize>,
-    /// What it calls itself, if that is known.
-    name: Option<String>,
-    /// The number of the newest wish.
+    /// The size the programs take, while there is a wish.
+    size: Option<usize>,
+    /// Those that may see the camera of this wish: the one it began with, and
+    /// others the person let in since.
+    programs: Vec<Program>,
+    /// One that takes pictures along with them, and may not see it.
+    other: Option<Other>,
     wish: u32,
+    /// The highest number so far, of a wish or of a question about another
+    /// program.
+    newest: u32,
     whom: Whom,
+}
+
+/// A program without a yes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Other {
+    pub program: Program,
+    /// The person said not now. Until then the question is on the device.
+    pub is_refused: bool,
+    question: u32,
 }
 
 #[derive(Debug)]
@@ -79,41 +100,139 @@ impl Wishes {
     /// run of the app from those of the last.
     pub fn new() -> Self {
         Self {
-            wish: RandomState::new().build_hasher().finish() as u32,
+            newest: RandomState::new().build_hasher().finish() as u32,
             ..Self::default()
         }
     }
 
-    /// A program begins to take pictures of this size.
-    pub fn program_came(&mut self, name: Option<String>, size: usize) {
+    /// These programs take pictures of this size now. `is_steady` says which of
+    /// them did for a while: nobody is asked for the others. True when the
+    /// devices need to hear something new.
+    pub fn taken(
+        &mut self,
+        size: usize,
+        programs: &[Program],
+        is_steady: impl Fn(&Program) -> bool,
+    ) -> bool {
+        // A question that was open when the camera went off gets no yes.
+        if let (None, Some(other)) = (self.camera(), &mut self.other) {
+            other.is_refused = true;
+        }
+        let ours = programs.iter().find(|program| self.is_let_in(program));
+        let resized = ours.is_some() && self.size.replace(size) != Some(size);
+        // One at a time, and the one already asked about first.
+        let is_other = |program: &&Program| {
+            let other = self.other.as_ref();
+            other.is_some_and(|other| other.program.id == program.id)
+        };
+        let mut others = programs.iter().filter(|program| !self.is_let_in(program));
+        let known = others.clone().find(is_other);
+        let Some(program) = known.or_else(|| others.find(|program| is_steady(program))) else {
+            return resized;
+        };
+        let was_asked = known.is_some();
+        let is_refused = was_asked && self.other.as_ref().is_some_and(|other| other.is_refused);
+        match ours.cloned() {
+            _ if is_refused => return resized,
+            // What it opened goes on with this one.
+            None if is_steady(program) => self.program_came(program.clone(), size),
+            Some(_) if self.camera().is_some() && !was_asked => {
+                self.other = Some(Other {
+                    program: program.clone(),
+                    is_refused: false,
+                    question: self.next_number(),
+                });
+            }
+            // The one that got a no stays, and leaves the wish to this one.
+            Some(ours) if self.status() == Status::Off => {
+                self.program_came(program.clone(), size);
+                self.other = Some(Other {
+                    program: ours,
+                    is_refused: true,
+                    question: 0,
+                });
+            }
+            _ => return resized,
+        }
+        true
+    }
+
+    /// A program is a new wish.
+    fn program_came(&mut self, program: Program, size: usize) {
+        (self.programs, self.size) = (vec![program], Some(size));
+        self.other = None;
         self.begin();
-        (self.name, self.program) = (name, Some(size));
     }
 
-    /// The program takes this size now, or with `None` it let go. True when
-    /// the devices need to hear of it.
-    pub fn program_takes(&mut self, size: Option<usize>) -> bool {
-        std::mem::replace(&mut self.program, size) != size
+    /// Only the programs for which `stays` is true are still there. True when
+    /// the devices need to hear something new.
+    pub fn keep(&mut self, stays: impl Fn(&Program) -> bool) -> bool {
+        let other = self.other.take_if(|other| !stays(&other.program));
+        let before = self.programs.len();
+        self.programs.retain(stays);
+        let is_gone = self.programs.len() != before;
+        if self.programs.is_empty() && is_gone {
+            match self.other.take() {
+                // It still waits, with its no.
+                Some(other) => {
+                    self.programs.push(other.program);
+                    self.begin();
+                    self.stop();
+                }
+                None => self.size = None,
+            }
+        }
+        other.is_some() || is_gone
     }
 
-    /// What the program calls itself, while there is one and that is known.
-    pub fn program(&self) -> Option<&str> {
-        self.name.as_deref().filter(|_| self.program.is_some())
+    /// No program can take pictures any more.
+    pub fn end(&mut self) {
+        (self.size, self.other) = (None, None);
+        self.programs.clear();
     }
 
-    /// The size the program takes, while there is one.
+    /// Whether this program may see the camera of this wish.
+    pub fn is_let_in(&self, program: &Program) -> bool {
+        self.programs.iter().any(|ours| ours.id == program.id)
+    }
+
+    /// The program that wants the camera.
+    pub fn program(&self) -> Option<&Program> {
+        self.programs.first()
+    }
+
+    /// The one that keeps the others from seeing it.
+    pub fn other(&self) -> Option<&Other> {
+        self.other.as_ref().filter(|_| self.camera().is_some())
+    }
+
+    /// The size the programs take, while there is a wish.
     pub fn size(&self) -> Option<usize> {
-        self.program
+        self.size
     }
 
-    /// Asks every device anew.
-    pub fn begin(&mut self) {
-        // 0 says that nothing is wanted.
-        self.wish = self.wish.wrapping_add(1).max(1);
+    /// The person wants to be asked again, about every program.
+    pub fn ask_again(&mut self) {
+        self.other = None;
+        self.begin();
+    }
+
+    /// Asks every device anew. The question names one program, so the others
+    /// need their own again.
+    fn begin(&mut self) {
+        self.wish = self.next_number();
         self.whom = Whom::Everybody;
+        self.programs.truncate(1);
+        self.other.take_if(|other| !other.is_refused);
         for device in self.devices.values_mut() {
             device.answer = None;
         }
+    }
+
+    fn next_number(&mut self) -> u32 {
+        // 0 says that there is none.
+        self.newest = self.newest.wrapping_add(1).max(1);
+        self.newest
     }
 
     /// The person stopped the camera on this PC.
@@ -157,7 +276,7 @@ impl Wishes {
     /// A device says what its camera does. True when the others need to hear
     /// something new.
     pub fn answered(&mut self, device: Device, state: State) -> bool {
-        let asked = self.program.is_some() && state.wish == self.wish && self.may_answer(device);
+        let asked = self.size.is_some() && state.wish == self.wish && self.may_answer(device);
         let Some(known) = self.devices.get_mut(&device).filter(|_| asked) else {
             return false;
         };
@@ -166,8 +285,29 @@ impl Wishes {
         let first_yes = state.doing == Doing::On && self.whom == Whom::Everybody;
         if first_yes {
             self.whom = Whom::Only(device);
+        } else if state.doing == Doing::SwitchedOff && self.whom == Whom::Only(device) {
+            // As good as gone: the others may have it.
+            self.begin();
+            return true;
         }
-        first_yes || was_on != (state.doing == Doing::On)
+        let answered = state.other.is_some_and(|other| self.answered_other(other));
+        answered || first_yes || was_on != (state.doing == Doing::On)
+    }
+
+    /// The person answered about another program. True when that is new.
+    fn answered_other(&mut self, (question, may_see): (u32, bool)) -> bool {
+        let is_on = self.camera().is_some();
+        let asked = |other: &mut Other| is_on && !other.is_refused && other.question == question;
+        let Some(mut other) = self.other.take_if(asked) else {
+            return false;
+        };
+        if may_see {
+            self.programs.push(other.program);
+        } else {
+            other.is_refused = true;
+            self.other = Some(other);
+        }
+        true
     }
 
     fn may_answer(&self, device: Device) -> bool {
@@ -180,11 +320,18 @@ impl Wishes {
 
     /// What to tell this device now.
     pub fn wanted(&self, device: Device) -> Wanted {
-        match self.program.filter(|_| self.may_answer(device)) {
+        match self.size.filter(|_| self.may_answer(device)) {
             Some(size) => Wanted {
                 wish: self.wish,
                 height: SIZES[size].height as u16,
-                program: self.name.clone(),
+                program: self.program().and_then(|program| program.name.clone()),
+                other: self
+                    .other()
+                    .filter(|other| !other.is_refused)
+                    .map(|other| wire::Other {
+                        question: other.question,
+                        program: other.program.name.clone(),
+                    }),
             },
             None => Wanted::default(),
         }
@@ -192,7 +339,7 @@ impl Wishes {
 
     /// The device whose pictures count, and the first epoch of them.
     pub fn camera(&self) -> Option<(Device, u32)> {
-        self.program?;
+        self.size?;
         let Whom::Only(device) = self.whom else {
             return None;
         };
@@ -205,7 +352,7 @@ impl Wishes {
     }
 
     pub fn status(&self) -> Status {
-        if self.program.is_none() {
+        if self.size.is_none() {
             return Status::Idle;
         }
         if self.devices.is_empty() {
@@ -273,8 +420,23 @@ mod tests {
         let mut wishes = Wishes::default();
         wishes.came(IPAD, "iPad".into());
         wishes.came(PHONE, "iPhone".into());
-        wishes.program_came(Some("Video Call".into()), 1);
+        assert!(takes(&mut wishes, 1, &["Video Call"]));
         wishes
+    }
+
+    fn program(name: &str) -> Program {
+        Program {
+            id: name.into(),
+            name: Some(name.into()),
+            file: None,
+        }
+    }
+
+    /// These programs have been taking pictures for a while, and nobody else.
+    fn takes(wishes: &mut Wishes, size: usize, names: &[&str]) -> bool {
+        let programs: Vec<_> = names.iter().map(|name| program(name)).collect();
+        let changed = wishes.taken(size, &programs, |_| true);
+        wishes.keep(|program| programs.contains(program)) | changed
     }
 
     fn state(wishes: &Wishes, doing: Doing) -> State {
@@ -283,7 +445,18 @@ mod tests {
             doing,
             side: Side::Front,
             epoch: 5,
+            other: None,
         }
+    }
+
+    /// The camera goes on, with this answer about the other program.
+    fn answers(wishes: &mut Wishes, device: Device, may_see: bool) -> bool {
+        let question = wishes.wanted(device).other.expect("a question").question;
+        let state = State {
+            other: Some((question, may_see)),
+            ..state(wishes, Doing::On)
+        };
+        wishes.answered(device, state)
     }
 
     fn on(device: &str) -> Status {
@@ -302,7 +475,7 @@ mod tests {
         assert_eq!(wanted.program.as_deref(), Some("Video Call"));
         assert_eq!(wishes.camera(), None);
 
-        assert!(wishes.program_takes(None));
+        assert!(takes(&mut wishes, 1, &[]));
         assert_eq!(wishes.program(), None);
         assert_eq!(wishes.status(), Status::Idle);
         assert_eq!(wishes.wanted(IPAD).wish, 0);
@@ -328,7 +501,7 @@ mod tests {
         let mut wishes = with_both();
         let yes = state(&wishes, Doing::On);
         wishes.answered(PHONE, yes);
-        assert!(wishes.program_takes(Some(0)));
+        assert!(takes(&mut wishes, 0, &["Video Call"]));
         assert_eq!(wishes.wanted(PHONE).height, 1080);
         assert_eq!(wishes.wanted(PHONE).wish, yes.wish);
         assert_eq!(wishes.camera(), Some((PHONE, 5)));
@@ -360,7 +533,7 @@ mod tests {
         assert_eq!(wishes.wanted(IPAD).wish, 0);
         assert!(!wishes.answered(IPAD, yes));
 
-        wishes.begin();
+        wishes.ask_again();
         assert_ne!(wishes.wanted(IPAD).wish, yes.wish);
         assert_eq!(wishes.status(), Status::Asking);
         assert!(!wishes.answered(IPAD, yes), "the yes was for before");
@@ -404,8 +577,8 @@ mod tests {
         assert_eq!(wishes.status(), Status::Asking);
         wishes.answered(PHONE, no);
         assert_eq!(wishes.status(), Status::Off);
-        wishes.program_takes(None);
-        wishes.program_came(None, 2);
+        takes(&mut wishes, 1, &[]);
+        takes(&mut wishes, 2, &["Video Call"]);
         assert_eq!(wishes.status(), Status::Asking);
         assert_ne!(wishes.wanted(IPAD).wish, no.wish);
     }
@@ -427,7 +600,7 @@ mod tests {
             assert_eq!(wishes.camera(), None);
             let device = "iPhone".into();
             assert_eq!(wishes.status(), Status::NoPicture { device });
-            wishes.begin();
+            wishes.ask_again();
             assert_eq!(wishes.status(), Status::Asking);
         }
     }
@@ -460,5 +633,141 @@ mod tests {
         // Switched on there, the question comes.
         wishes.answered(IPAD, state(&wishes, Doing::Asking));
         assert_eq!(wishes.status(), Status::Asking);
+    }
+
+    /// Then the camera is as good as gone.
+    #[test]
+    fn a_camera_switched_off_in_a_call_leaves_the_wish_to_the_others() {
+        let mut wishes = with_both();
+        let yes = state(&wishes, Doing::On);
+        wishes.answered(IPAD, yes);
+        assert!(wishes.answered(IPAD, state(&wishes, Doing::SwitchedOff)));
+        assert_ne!(wishes.wanted(PHONE).wish, 0);
+        wishes.answered(IPAD, state(&wishes, Doing::SwitchedOff));
+        assert_eq!(wishes.status(), Status::Asking);
+        wishes.answered(PHONE, state(&wishes, Doing::On));
+        assert_eq!(wishes.status(), on("iPhone"));
+    }
+
+    /// The first program's yes is not the other's, and the camera runs on
+    /// while the person is asked about it.
+    #[test]
+    fn a_program_that_joins_has_a_question_of_its_own() {
+        for may_see in [true, false] {
+            let mut wishes = with_both();
+            // Nothing runs that it could join.
+            assert!(!takes(&mut wishes, 1, &["Video Call", "Another"]));
+            let yes = state(&wishes, Doing::On);
+            wishes.answered(IPAD, yes);
+            assert!(takes(&mut wishes, 1, &["Video Call", "Another"]));
+            let wanted = wishes.wanted(IPAD);
+            assert_eq!(wanted.wish, yes.wish);
+            assert_eq!(wanted.program.as_deref(), Some("Video Call"));
+            let other = wanted.other.unwrap();
+            assert_eq!(other.program.as_deref(), Some("Another"));
+            assert_eq!(wishes.wanted(PHONE), Wanted::default());
+            assert!(!wishes.is_let_in(&program("Another")));
+
+            let early = State {
+                other: Some((other.question.wrapping_sub(1), true)),
+                ..yes
+            };
+            assert!(!wishes.answered(IPAD, early), "to another question");
+            assert!(answers(&mut wishes, IPAD, may_see));
+            assert_eq!(wishes.is_let_in(&program("Another")), may_see);
+            assert_eq!(wishes.other().is_some(), !may_see);
+            assert_eq!(wishes.camera(), Some((IPAD, 5)));
+            // Nobody is asked again.
+            assert!(!takes(&mut wishes, 1, &["Video Call", "Another"]));
+            assert_eq!(wishes.wanted(IPAD).other, None);
+
+            // Gone, and there again.
+            assert!(takes(&mut wishes, 1, &["Video Call"]));
+            assert_eq!(wishes.other(), None);
+            assert_eq!(wishes.camera(), Some((IPAD, 5)));
+            assert!(takes(&mut wishes, 1, &["Video Call", "Another"]));
+            assert!(wishes.wanted(IPAD).other.is_some());
+        }
+    }
+
+    #[test]
+    fn the_one_that_joined_goes_on_with_the_answer_it_got() {
+        for may_see in [true, false] {
+            let mut wishes = with_both();
+            let yes = state(&wishes, Doing::On);
+            wishes.answered(IPAD, yes);
+            takes(&mut wishes, 1, &["Video Call", "Another"]);
+            answers(&mut wishes, IPAD, may_see);
+            assert!(takes(&mut wishes, 1, &["Another"]));
+            assert_eq!(wishes.program(), Some(&program("Another")));
+            assert_eq!(wishes.camera().is_some(), may_see);
+            if !may_see {
+                assert_eq!(wishes.status(), Status::Off);
+                assert_eq!(wishes.wanted(IPAD).wish, 0);
+                wishes.ask_again();
+                let wanted = wishes.wanted(IPAD);
+                assert_eq!(wanted.program.as_deref(), Some("Another"));
+            }
+        }
+    }
+
+    /// Stop is for all of them.
+    #[test]
+    fn after_stop_nobody_asks_about_the_one_that_joined() {
+        let both = ["Video Call", "Another"];
+        for here in [true, false] {
+            let mut wishes = with_both();
+            wishes.answered(IPAD, state(&wishes, Doing::On));
+            takes(&mut wishes, 1, &both);
+            if here {
+                wishes.stop();
+            } else {
+                wishes.answered(IPAD, state(&wishes, Doing::Off));
+            }
+            assert!(!takes(&mut wishes, 1, &both));
+            assert_eq!(wishes.status(), Status::Off);
+
+            wishes.ask_again();
+            let wanted = wishes.wanted(IPAD);
+            assert_eq!(wanted.program.as_deref(), Some("Video Call"));
+            wishes.answered(IPAD, state(&wishes, Doing::On));
+            assert!(takes(&mut wishes, 1, &both));
+            assert!(wishes.wanted(IPAD).other.is_some());
+        }
+    }
+
+    /// The person said no to the first one. That isn't an answer to the next,
+    /// and holds while the first one stays.
+    #[test]
+    fn a_no_to_one_is_no_answer_to_the_next() {
+        let both = ["Video Call", "Another"];
+        let mut wishes = with_both();
+        let no = state(&wishes, Doing::NotNow);
+        wishes.answered(IPAD, no);
+        wishes.answered(PHONE, no);
+        assert!(takes(&mut wishes, 1, &both));
+        let wanted = wishes.wanted(IPAD);
+        assert_eq!(wanted.program.as_deref(), Some("Another"));
+        assert_ne!(wanted.wish, no.wish);
+        wishes.answered(IPAD, state(&wishes, Doing::On));
+        assert!(!takes(&mut wishes, 1, &both));
+        assert!(wishes.other().is_some_and(|other| other.is_refused));
+    }
+
+    /// Each yes names what it is for.
+    #[test]
+    fn a_lost_connection_forgets_a_yes_but_no_no() {
+        for may_see in [true, false] {
+            let both = ["Video Call", "Another"];
+            let mut wishes = with_both();
+            wishes.answered(IPAD, state(&wishes, Doing::On));
+            takes(&mut wishes, 1, &both);
+            answers(&mut wishes, IPAD, may_see);
+            wishes.left(IPAD);
+            wishes.answered(PHONE, state(&wishes, Doing::On));
+            assert!(!wishes.is_let_in(&program("Another")));
+            assert_eq!(takes(&mut wishes, 1, &both), may_see);
+            assert_eq!(wishes.wanted(PHONE).other.is_some(), may_see);
+        }
     }
 }

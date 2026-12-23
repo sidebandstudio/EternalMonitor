@@ -124,6 +124,23 @@ final class DisplayStateTests: UITestCase {
         add(screenshot)
     }
 
+    func testAWeakWiFiIsNamedOverThePictureAndNotOverThePanel() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-tourWaits", "NO", "-allowUSB", "NO"]
+        app.launchEnvironment["EM_UI_PREVIEW"] = "weak-wifi"
+        launchCleanly(app)
+        let note = app.descendants(matching: .any)["display.weakWiFi"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "a picture that lags must say why")
+        XCTAssertEqual(note.label, "Weak Wi-Fi")
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "weak-wifi"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.openControls()
+        XCTAssertTrue(app.buttons["display.disconnect"].isHittable)
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5), "the open panel must not be covered")
+    }
+
     func testALockedPCSaysSoOverTheHeldPicture() {
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
